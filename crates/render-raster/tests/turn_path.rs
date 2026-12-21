@@ -581,6 +581,10 @@ fn band(value: &str, at: usize) -> Band {
 /// misspelt is a failure rather than a figure nobody judges.
 fn parse(text: &str) -> Check {
     let mut check = Check::default();
+    // The keys the header or the row being read has stated: a key stated twice is how a row whose
+    // `[[page]]` header was left out reads, its figures landing on the row above, and taking the
+    // second would drop the first from the check without a word (review 2346, Q05).
+    let mut stated: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     for (index, line) in text.lines().enumerate() {
         let at = index.saturating_add(1);
         let line = line.trim();
@@ -589,12 +593,17 @@ fn parse(text: &str) -> Check {
         }
         if line == "[[page]]" {
             check.pages.push(Row::default());
+            stated.clear();
             continue;
         }
         let (key, value) = line
             .split_once('=')
             .unwrap_or_else(|| panic!("line {at} is not `key = value`"));
         let (key, value) = (key.trim(), value.trim());
+        assert!(
+            stated.insert(key.to_owned()),
+            "line {at} states `{key}` a second time; is a [[page]] header missing above it?"
+        );
         let text = || value.trim_matches('"').to_owned();
         let count = || -> usize {
             value
@@ -1242,6 +1251,21 @@ fn the_check_file_states_a_band_for_every_row() {
             .unwrap_or_else(|complaint| panic!("{complaint}"));
         every_row_is_banded(&parse(&text));
     }
+}
+
+/// A row stating one figure twice is refused, naming the second line, rather than read with the
+/// second band in place of the first (review 2346, Q05).
+#[test]
+#[should_panic(expected = "line 4 states `turn_ms` a second time")]
+fn a_figure_stated_twice_in_one_row_is_refused_by_its_line() {
+    parse("[[page]]\npath = \"a.pdf\"\nturn_ms = 1.0 .. 2.0\nturn_ms = 3.0 .. 4.0\n");
+}
+
+/// The same key in the next row is that row's own.
+#[test]
+fn a_figure_stated_once_in_each_of_two_rows_is_read() {
+    let check = parse("[[page]]\nturn_ms = 1.0 .. 2.0\n[[page]]\nturn_ms = 3.0 .. 4.0\n");
+    assert_eq!(check.pages.len(), 2);
 }
 
 /// What [`the_check_file_states_a_band_for_every_row`] asks of one machine's merged file.

@@ -22,7 +22,13 @@ pub(crate) fn this_process_may_run_on() -> Option<usize> {
     let parallelism = std::thread::available_parallelism()
         .ok()
         .map(std::num::NonZeroUsize::get);
-    match (cores_in_the_affinity_mask(), parallelism) {
+    ceiling(cores_in_the_affinity_mask(), parallelism)
+}
+
+/// The smaller of the cores counted in the affinity mask and the CPUs a quota leaves, each where
+/// it was read: the count a child meets.
+fn ceiling(cores: Option<usize>, cpus: Option<usize>) -> Option<usize> {
+    match (cores, cpus) {
         (Some(cores), Some(cpus)) => Some(cores.min(cpus)),
         (cores, cpus) => cores.or(cpus),
     }
@@ -38,19 +44,27 @@ fn cores_in_the_affinity_mask() -> Option<usize> {
                 .find_map(|line| line.strip_prefix("Cpus_allowed_list:"))
                 .and_then(|list| cpu_list(list.trim()))
         })?;
-    let mut cores = BTreeSet::new();
-    for cpu in allowed {
+    cores_among(&allowed, |cpu| {
         let topology = format!("/sys/devices/system/cpu/cpu{cpu}/topology");
-        let (Ok(core), Ok(package)) = (
-            std::fs::read_to_string(format!("{topology}/core_id")),
-            std::fs::read_to_string(format!("{topology}/physical_package_id")),
-        ) else {
-            // A CPU in the set whose placement is unread is counted as a core of its own, which
-            // can only raise the ceiling to the CPU count and never past it.
-            cores.insert((format!("cpu{cpu}"), String::new()));
-            continue;
-        };
-        cores.insert((package.trim().to_owned(), core.trim().to_owned()));
+        let core = std::fs::read_to_string(format!("{topology}/core_id")).ok()?;
+        let package = std::fs::read_to_string(format!("{topology}/physical_package_id")).ok()?;
+        Some((package.trim().to_owned(), core.trim().to_owned()))
+    })
+}
+
+/// How many physical cores `cpus` fall on, where `placement` answers a CPU's package and core, or
+/// `None` for an empty set.
+///
+/// A core is counted once however many of its hardware threads are in the set. A CPU whose
+/// placement is unread is counted as a core of its own, which can only raise the count to the CPU
+/// count and never past it.
+fn cores_among(
+    cpus: &[usize],
+    placement: impl Fn(usize) -> Option<(String, String)>,
+) -> Option<usize> {
+    let mut cores = BTreeSet::new();
+    for &cpu in cpus {
+        cores.insert(placement(cpu).unwrap_or_else(|| (format!("cpu{cpu}"), String::new())));
     }
     (!cores.is_empty()).then_some(cores.len())
 }
@@ -79,7 +93,7 @@ pub(crate) fn cpu_list(list: &str) -> Option<Vec<usize>> {
 
 #[cfg(test)]
 mod tests {
-    use super::cpu_list;
+    use super::{ceiling, cores_among, cpu_list};
 
     /// The list shapes the kernel writes: ranges, singles, and the two mixed.
     #[test]
@@ -92,20 +106,33 @@ mod tests {
         assert_eq!(cpu_list("a"), None);
     }
 
-    /// **The ceiling is no more than the CPUs this process may run on** (review 2346, Q02): a
-    /// core count past the affinity mask is a ceiling a child cannot be scheduled under.
+    /// **A core is counted once however many of its threads are in the set**, and a CPU whose
+    /// placement is unread is a core of its own: eight CPUs, two threads to a core on two packages,
+    /// one CPU's placement unread.
     #[test]
-    #[cfg(target_os = "linux")]
-    fn the_cores_counted_are_no_more_than_the_cpus_this_process_may_run_on() {
-        // Imported here and not beside `cpu_list`: the test is Linux's alone, and an import the
-        // other platforms never use is an unused import there.
-        use super::this_process_may_run_on;
-
-        let cores = this_process_may_run_on().expect("a Linux process can read its own CPUs");
-        let cpus = std::thread::available_parallelism().map_or(usize::MAX, usize::from);
-        assert!(
-            cores <= cpus,
-            "{cores} cores counted on a process that may run on {cpus} CPUs"
+    fn the_cores_counted_are_the_distinct_placements_of_the_cpus_in_the_set() {
+        // CPU n is thread n % 2 of core (n / 2) % 2 on package n / 4; CPU 7's placement is unread.
+        let placement =
+            |cpu: usize| (cpu != 7).then(|| ((cpu / 4).to_string(), ((cpu / 2) % 2).to_string()));
+        assert_eq!(cores_among(&[0, 1, 2, 3, 4, 5, 6, 7], placement), Some(5));
+        assert_eq!(
+            cores_among(&[0, 1], placement),
+            Some(1),
+            "two threads, one core"
         );
+        assert_eq!(cores_among(&[0, 2, 4, 6], placement), Some(4));
+        assert_eq!(cores_among(&[], placement), None);
+    }
+
+    /// **The ceiling is no more than the CPUs this process may run on** (review 2346, Q02): a core
+    /// count past what a quota leaves is a ceiling a child cannot be scheduled under, and either
+    /// count stands alone where the other is unread.
+    #[test]
+    fn the_ceiling_is_the_smaller_of_the_cores_and_the_cpus_a_quota_leaves() {
+        assert_eq!(ceiling(Some(32), Some(48)), Some(32));
+        assert_eq!(ceiling(Some(32), Some(8)), Some(8));
+        assert_eq!(ceiling(None, Some(8)), Some(8));
+        assert_eq!(ceiling(Some(32), None), Some(32));
+        assert_eq!(ceiling(None, None), None);
     }
 }

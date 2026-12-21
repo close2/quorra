@@ -803,7 +803,7 @@ impl ViewState {
                     super::annotations::Gate::Responds,
                     document,
                     page,
-                    Some(self),
+                    self,
                     (Some(id), dict),
                     (x, y),
                 )
@@ -837,16 +837,14 @@ impl ViewState {
         // A caret is the widget responding to a click, which Table 227 withholds from a read-only
         // field's widget; the one on top is asked rather than the next one down, which is not the
         // one under the pointer (ADR 3413).
-        let widget = widgets_at(document, page, Some(self), x, y)
-            .last()
-            .copied()?;
+        let widget = widgets_at(document, page, self, x, y).last().copied()?;
         let dict = document.get(widget).as_dict().cloned()?;
         super::annotations::passes(
             super::annotations::Gate::Responds,
             document,
             Some(widget),
             &dict,
-            Some(self),
+            self,
         )
         .then_some((widget, dict))
     }

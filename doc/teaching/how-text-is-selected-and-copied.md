@@ -215,8 +215,9 @@ the font and the paint for the whole string (ADR 8645).
    permission to choose a code: a refused simple font with no `/ToUnicode` leaves each box with no
    characters, bar the single-byte code 32 that §9.3.3 identifies with a space (ADR 8709). One kind of code is read back as nothing in every font: a code shown inside
    a Type 3 glyph's own description is that glyph's implementation, not the page's text, so
-   `readback.rs::read_back` answers nothing for it and its `Placed` spans no characters; the code
-   that invoked the glyph is what the page showed.
+   `readback.rs::read_back` answers nothing for it and `place_in_text_layer` places no `Placed` for
+   it (ADR 3356, ADR 9322); the code that invoked the glyph is what the page showed, and its one
+   entry is the one the redaction's walk of the page's own content counts.
 5. **Which provisional spaces stay is decided when the page is finished.**
    `crates/pdf-model/src/content/text/readback.rs::settle_word_gaps` reads each font's own threshold off
    every step it showed on the page (`crates/pdf-model/src/content/text/word_gaps.rs::own_threshold`,
@@ -254,7 +255,8 @@ flowchart LR
 `crates/pdf-model/src/content/report.rs`, `crates/pdf-font/src/loading/codes.rs`,
 `crates/pdf-font/src/loading/opening.rs`, `crates/pdf-model/src/type3.rs`, `crates/pdf-transform/src/redact.rs`,
 `crates/pdf-transform/tests/redact.rs`, `crates/pdf-model/tests/text_layer.rs`, ADR 0118,
-ADR 1490, ADR 1502, ADR 1515, ADR 2304, ADR 2320, ADR 5557, ADR 8709 and ADR 8758. Redraw it when the readback stops being written by the drawing
+ADR 1490, ADR 1502, ADR 1515, ADR 2304, ADR 2320, ADR 3356, ADR 5557, ADR 8709, ADR 8758 and
+ADR 9322. Redraw it when the readback stops being written by the drawing
 pass, when §9.10.2's methods change order, when the word gap stops being decided per font at the
 page's end, or when the text layer stops carrying one entry per code.
 

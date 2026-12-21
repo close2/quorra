@@ -534,6 +534,7 @@ fn text_shown_inside_a_glyph_description_is_not_read_back() {
             // The square's description shows a character of the page's own font instead of
             // painting a rectangle, which is `pr4922.pdf`'s shape in four operators.
             square: "1000 0 0 0 750 750 d1\nBT /FT3 10 Tf (b) Tj ET",
+            char_procs: "<< /A 8 0 R /colon 9 0 R >>",
             ..Fixture::default()
         }
         .build(),
@@ -550,6 +551,39 @@ fn text_shown_inside_a_glyph_description_is_not_read_back() {
         "A:",
         "the description's own show operator is the glyph being painted"
     );
+}
+
+/// A code a glyph description shows places no entry in the page's text layer: the page shows the
+/// code that invoked the description (§9.6.4's Table 110: the description "constructs and paints
+/// the glyph for that character"), so one code the page shows is one entry, whatever its
+/// description shows to draw it.
+///
+/// The same reason as the readback's gate above (ADR 3356). Before the gate the layer held an
+/// entry per code the description showed too, an empty span a drag across the glyph highlighted.
+#[test]
+fn text_shown_inside_a_glyph_description_places_no_text_layer_entry() {
+    let bytes = String::from_utf8(
+        Fixture {
+            square: "1000 0 0 0 750 750 d1\nBT /FT3 10 Tf (b) Tj ET",
+            char_procs: "<< /A 8 0 R /colon 9 0 R >>",
+            ..Fixture::default()
+        }
+        .build(),
+    )
+    .expect("the fixture is ASCII");
+    let bytes = bytes.replace(
+        "/Differences [97 /square /triangle]",
+        "/Differences [97 /A /colon]",
+    );
+    let document = Document::open(rebuilt(&bytes)).expect("the fixture is a valid PDF");
+    let page = pdf_model::Pages::new(&document).get(0).expect("page one");
+    let interpretation = pdf_model::interpret(&document, &page);
+    let spans: Vec<&str> = interpretation
+        .text_layer
+        .iter()
+        .map(|placed| interpretation.text.get(placed.span.clone()).unwrap_or("?"))
+        .collect();
+    assert_eq!(spans, ["A", ":"], "one entry per code the page shows");
 }
 
 /// A glyph description's *own* `/Resources` is searched before the font's and the page's.

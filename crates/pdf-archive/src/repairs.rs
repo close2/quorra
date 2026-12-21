@@ -235,6 +235,11 @@ pub static MAPPING: &[Mapped] = &[
     // the file states it, and the output's own check refuses by the class's name (ADR 3621).
     base("model/resource-category-not-a-dictionary"),
     base("model/halftone-transfer-function-unreadable"),
+    // A Type 3 font's entries of a shape Table 110 does not give them, read as §9.6.4 reads an
+    // absent one or from the six numbers the entry states: section 5.1 alone.
+    base("model/type3-font-matrix-long"),
+    base("model/type3-resources-not-a-dictionary"),
+    base("model/type3-glyph-not-a-stream"),
     // A rich text string's and a coordinate system's string, read where a field's or a free text
     // note's appearance is built and where a measure dictionary is read: outside content, so the
     // whole-file rewrite carries each string as the file states it, and the output's own check

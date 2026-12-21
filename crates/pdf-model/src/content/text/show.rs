@@ -372,6 +372,13 @@ impl Interpreter<'_> {
         let glyph_to_user = glyph_to_text.then(text.matrix);
         let transform = glyph_to_user.then(state.transform);
         let quad = glyph_quad(advance_em, extent, transform);
+        // A code a Type 3 glyph description shows is how the outer glyph is painted (Table 110:
+        // the description "constructs and paints the glyph for that character"), and the page's
+        // text layer holds the codes the page shows — the readback's gate, for the same reason
+        // (ADR 3356, ADR 9322).
+        if self.glyph_depth > 0 {
+            return (transform, glyph_to_user);
+        }
         if reversing {
             show.reversed_quads.push(quad);
         } else {

@@ -323,26 +323,25 @@ impl PageLabels {
         ranges.sort_by_key(|range| range.first);
         let _ = prefixes.end(document);
         let labels = Self { ranges };
-        if labels.passes_a_bound(document, &catalog) {
+        if labels.passes_a_bound(crate::Pages::new(document).len()) {
             document.record_repair(&crate::repair::PAGE_LABEL_PAST_A_BOUND, Site::WholeFile);
         }
         labels
     }
 
-    /// Whether a page of the document is numbered past [`Style::largest`] of its range's style,
-    /// which [`Self::label`] writes in decimal instead (ADR 3967).
+    /// Whether a page of a document of `pages` pages is numbered past [`Style::largest`] of its
+    /// range's style, which [`Self::label`] writes in decimal instead (ADR 3967).
     ///
     /// A range's last page is the one before the next range's first, and the last range's is the
-    /// last of the page tree root's `/Count`. Each style's rendering grows with the value, so the
-    /// range's last value is the one asked about.
-    fn passes_a_bound(&self, document: &Document, catalog: &Dictionary) -> bool {
-        let root = document.get_key(catalog, "Pages");
-        // not a repair: a count the page tree reads and logs itself, asked here only to bound
-        // the last range; a document stating none labels its first range's first page.
-        let count = root
-            .as_dict()
-            .and_then(|root| document.get_key(root, "Count").as_integer())
-            .unwrap_or(0);
+    /// document's last. `pages` is the page tree's count as [`crate::Pages`] reads it — `/Count`
+    /// where it is believed, the leaves counted where it is absent or unusable — because that is
+    /// the count every caller of [`Self::label`] asks by; the root's `/Count` read raw stood at
+    /// zero where it was absent, and the last range's pages were then never asked about (ADR 9318).
+    /// Each style's rendering grows with the value, so the range's last value is the one asked
+    /// about.
+    fn passes_a_bound(&self, pages: usize) -> bool {
+        // not a repair: a page count this reader computed, past `i64` only on no real machine.
+        let count = i64::try_from(pages).unwrap_or(i64::MAX);
         self.ranges.iter().enumerate().any(|(at, range)| {
             let Some(style) = range.style else {
                 return false;
@@ -588,6 +587,33 @@ mod tests {
                 .repairs()
                 .iter()
                 .any(|repair| repair.class.name.starts_with("model/page-label")),
+            "{:?}",
+            document.repair_classes()
+        );
+    }
+
+    /// A page tree root stating no `/Count` has its leaves counted by the page tree, and the
+    /// last range is bounded by that count: the second of two pages numbered from 3999 in Roman
+    /// numerals is written `4000`, and the bound is said. Read against the raw `/Count`, the
+    /// range ended at zero pages and nothing was said.
+    #[test]
+    fn the_bound_is_asked_of_the_pages_the_tree_holds() {
+        let body = "%PDF-1.7\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R /PageLabels << /Nums \
+                    [0 << /S /R /St 3999 >>] >> >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids \
+                    [3 0 R 4 0 R] >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox \
+                    [0 0 10 10] >>\nendobj\n4 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox \
+                    [0 0 10 10] >>\nendobj\ntrailer\n<< /Root 1 0 R /Size 5 >>\n%%EOF\n";
+        let document =
+            pdf_syntax::Document::open(body.as_bytes().to_vec()).expect("the fixture opens");
+        assert_eq!(crate::Pages::new(&document).len(), 2);
+        let labels = PageLabels::read(&document);
+        assert_eq!(labels.label(0).as_deref(), Some("MMMCMXCIX"));
+        assert_eq!(labels.label(1).as_deref(), Some("4000"));
+        assert!(
+            document
+                .repairs()
+                .iter()
+                .any(|repair| repair.class.name == "model/page-label-past-a-bound"),
             "{:?}",
             document.repair_classes()
         );

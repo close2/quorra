@@ -27,7 +27,8 @@ impl Interpreter<'_> {
         // §9.6.4 b): "If the name is not present as a key in CharProcs, no glyph shall be
         // painted." Neither that nor a code the encoding does not name is a failure — both
         // are defined outcomes — so neither is reported, and both still advance the text
-        // position, which the caller does whatever happens here.
+        // position, which the caller does whatever happens here. A key present with a value that
+        // is no content stream is drawn the same way, and `glyph` records it as a repair.
         let Some(glyph) = font.glyph(self.document, code) else {
             return;
         };

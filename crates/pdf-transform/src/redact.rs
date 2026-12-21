@@ -4070,11 +4070,12 @@ fn write_document(
     // identifier is the source's and only the changing one is new (ADR 3971, ADR 4036).
     assembly.set_permanent_identifier(pdf_syntax::serialize::permanent_identifier(document));
     // §12.8.1: a signature was computed over the source's bytes, which this file is not, so
-    // every signed field crosses without its `/V` and the catalog without `/Perms`, as every
-    // other whole-file verb writes them (`signatures`, ADR 3969, ADR 4036). An edited catalog is
-    // replaced rather than copied, so `/Perms` is never walked.
+    // every signed field crosses without its `/V` and the catalog without `/Perms` or `/DSS`, as
+    // every other whole-file verb writes them (`signatures`, ADR 3969, ADR 4036, ADR 9319). An
+    // edited catalog is replaced rather than copied, so neither is walked.
     let mut unsigned =
         unsigning.unsigned_objects(document, root, &pdf_syntax::serialize::Edits::new());
+    crate::optimize::without_the_security_store(document, root, &mut unsigned);
     let unsigned_catalog = unsigned.remove(&root);
     let catalog = match &unsigned_catalog {
         Some(Object::Dictionary(edited)) => edited.clone(),

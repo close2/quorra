@@ -109,7 +109,45 @@ fn the_first_read_leaves_the_binding_an_eager_definition_would_have_left() {
 #[test]
 fn a_write_before_the_first_read_replaces_the_matrix() {
     assert_eq!(
-        value_of("Matrix2D = 7; event.value = String(Matrix2D);"),
-        "7"
+        value_of(
+            "Matrix2D = 7; var stood = Object.getOwnPropertyDescriptor(this, 'Matrix2D'); \
+             event.value = [String(Matrix2D), typeof stood.get, stood.value].join(',');"
+        ),
+        "7,undefined,7"
+    );
+}
+
+/// ADR 9320: what the accessor `Matrix2D` is until its first read differs from the binding the
+/// script's own declaration makes, in the three ways that ADR states, each pinned here so that a
+/// change to any of them is seen. Before the first read the property is configurable, so `delete`
+/// takes it and a document's own lexical declaration of the name is accepted; after it, the
+/// declaration's binding is not configurable, so `delete` answers `false`.
+#[test]
+fn before_its_first_read_the_matrix_is_a_configurable_accessor() {
+    assert_eq!(
+        value_of("event.value = String(delete Matrix2D) + ',' + typeof this.Matrix2D;"),
+        "true,undefined"
+    );
+    assert_eq!(
+        value_of("new Matrix2D(); event.value = String(delete Matrix2D);"),
+        "false"
+    );
+    assert_eq!(
+        value_of("let Matrix2D = 1; event.value = String(Matrix2D);"),
+        "1"
+    );
+}
+
+/// ADR 9320: a global object frozen before the first read keeps the declaration from being made,
+/// so the first `new Matrix2D()` throws the `TypeError` ECMA-262's `CanDeclareGlobalFunction`
+/// answers, where an eager binding would have been frozen with the matrix in it.
+#[test]
+fn a_global_frozen_before_the_first_read_has_no_matrix_to_construct() {
+    assert_eq!(
+        value_of(
+            "Object.freeze(this); \
+             try { new Matrix2D(); event.value = 'made'; } catch (e) { event.value = e.name; }"
+        ),
+        "TypeError"
     );
 }

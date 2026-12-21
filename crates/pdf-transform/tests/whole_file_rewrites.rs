@@ -96,7 +96,8 @@ fn file_of(bodies: &[String]) -> Vec<u8> {
 }
 
 /// Two pages, the first carrying a signed signature field whose widget is merged into it, the
-/// catalog stating `/SigFlags 3` and a §12.8.2.2 certification through `/Perms`.
+/// catalog stating `/SigFlags 3`, a §12.8.2.2 certification through `/Perms` and §12.8.4.3's
+/// validation data in `/DSS`.
 ///
 /// Objects: 1 catalog, 2 pages, 3 and 4 the pages, 5 the content, 6 the field, 7 the signature.
 fn signed() -> Vec<u8> {
@@ -106,7 +107,7 @@ fn signed() -> Vec<u8> {
                      /TransformParams << /Type /TransformParams /P 2 /V /1.2 >> >>] >>";
     file_of(&[
         "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [6 0 R] /SigFlags 3 >> \
-         /Perms << /DocMDP 7 0 R >> >>"
+         /Perms << /DocMDP 7 0 R >> /DSS << /Certs [] >> >>"
             .to_owned(),
         "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>".to_owned(),
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << >> \
@@ -127,9 +128,15 @@ fn signed() -> Vec<u8> {
 /// a destination that lands, an outline item that lands, a structure element on the page, an
 /// associated file, a base URI, document actions.
 fn every_catalog_entry() -> Vec<u8> {
+    every_catalog_entry_and("")
+}
+
+/// [`every_catalog_entry`] with `more` stated in its catalog too.
+fn every_catalog_entry_and(more: &str) -> Vec<u8> {
     file_of(&[
         // 1
-        "<< /Type /Catalog /Pages 2 0 R /Version /2.0 \
+        format!(
+            "<< /Type /Catalog {more} /Pages 2 0 R /Version /2.0 \
          /Extensions << /ADBE << /BaseVersion /1.7 /ExtensionLevel 3 >> >> \
          /PageLabels << /Nums [0 << /S /r >>] >> \
          /Names << /Dests << /Names [(here) [3 0 R /Fit]] >> >> \
@@ -143,7 +150,7 @@ fn every_catalog_entry() -> Vec<u8> {
          /Private 1 >> >> /OCProperties << /OCGs [] /D << >> >> /Perms << >> /Legal << >> \
          /Requirements [] /Collection << /Type /Collection >> /NeedsRendering false \
          /DSS << /Certs [] >> /AF [13 0 R] /DPartRoot 14 0 R >>"
-            .to_owned(),
+        ),
         // 2
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
         // 3
@@ -322,6 +329,15 @@ fn assert_unsigned(report: &Report, document: &Document, verb: &str) {
         catalog.get("Perms").is_none(),
         "{verb}: §12.8.2.2's certification signature does not cross either"
     );
+    assert!(
+        catalog.get("DSS").is_none(),
+        "{verb}: §12.8.4.3's validation data of the source's signatures does not cross"
+    );
+    assert!(
+        names_entry(report, "DSS"),
+        "{verb}: and its absence is named: {:?}",
+        report.warnings
+    );
 }
 
 #[test]
@@ -417,6 +433,28 @@ fn every_catalog_entry_a_split_does_not_carry_is_named() {
 fn every_catalog_entry_a_merge_does_not_carry_is_named() {
     let (report, outputs) = run(&merge_plan(1), &[&every_catalog_entry()]);
     assert_every_entry_has_a_fate(&report, &only(outputs), "merge");
+}
+
+/// A catalog entry Table 29 does not list — a producer's private key — is named by difference
+/// when split and merge leave it out, which is what makes each verb's catalog fate exhaustive
+/// rather than a closed list of the table's 32 keys (ADR 3970).
+#[test]
+fn a_catalog_entry_table_29_does_not_list_is_named_when_it_is_left() {
+    let source = every_catalog_entry_and("/ExamplePrivate 1");
+    for (verb, plan) in [("split", split_plan("1")), ("merge", merge_plan(1))] {
+        let (report, outputs) = run(&plan, &[&source]);
+        let document = only(outputs);
+        let catalog = document.catalog().expect("a catalog");
+        assert!(
+            catalog.get("ExamplePrivate").is_some() || names_entry(&report, "ExamplePrivate"),
+            "{verb}: an entry no table lists left without a word: {:#?}",
+            report.warnings
+        );
+        assert!(
+            catalog.get("ExamplePrivate").is_none(),
+            "{verb}: the by-difference branch is the one under test"
+        );
+    }
 }
 
 #[test]

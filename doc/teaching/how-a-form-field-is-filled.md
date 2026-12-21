@@ -139,7 +139,10 @@ field may have `/Kids` — more fields, or widget annotations — and the tree i
    one page's widgets into `FormField`s — the control a field is (`Control`), its flags, its value
    and each widget's rectangle — so that a toolkit can place a real text entry there.
    `viewer_core::Query::Fields` answers with them (`crates/viewer-core/src/viewer/geometry.rs::form_fields`),
-   and `crates/pdf-model/src/view/fields.rs::field_at` is what a click asks (`Query::FieldAt`).
+   and `crates/pdf-model/src/view/fields.rs::field_at_in_view` is what a click asks
+   (`Query::FieldAt`, in `crates/viewer-core/src/viewer/answers.rs`), under the open view state;
+   `fields.rs::field_at` is the same test under the state the document opens in, so a widget on a
+   layer its default configuration turns off is no field under the pointer by either (ADR 9321).
 
 ```mermaid
 flowchart LR
@@ -161,8 +164,8 @@ flowchart LR
 `crates/pdf-model/src/inheritance.rs`, `crates/pdf-model/src/form.rs`,
 `crates/pdf-model/src/view/fields.rs`, `crates/viewer-core/src/query.rs`,
 `crates/viewer-core/src/viewer/geometry.rs`, `crates/pdf-syntax/src/document.rs`,
-`crates/pdf-syntax/src/document/objects.rs`, `crates/pdf-model/src/view/field_name.rs`, ADR 1653,
-ADR 2448, ADR 4458 and ADR 4657. Redraw it
+`crates/pdf-syntax/src/document/objects.rs`, `crates/pdf-model/src/view/field_name.rs`,
+`crates/viewer-core/src/viewer/answers.rs`, ADR 1653, ADR 2448, ADR 4458, ADR 4657 and ADR 9321. Redraw it
 when the field table stops being kept once per document, when a host is handed something other than `FormField`, or when a field
 comes to be addressed by anything but its fully qualified name.
 

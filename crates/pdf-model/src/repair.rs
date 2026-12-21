@@ -294,6 +294,22 @@ classes! {
         "a halftone's /TransferFunction that could not be read was ignored, and the transfer \
          function of the graphics state used for its component";
 
+    // ---- a Type 3 font, §9.6.4 ----------------------------------------------------------------
+
+    /// A Type 3 font's `/FontMatrix` of more than the six numbers Table 110 states.
+    TYPE3_FONT_MATRIX_LONG = "model/type3-font-matrix-long", "ISO 32000-2 §9.6.4",
+        "a Type 3 /FontMatrix of more than six elements was read from its first six, each a \
+         number";
+    /// A Type 3 font's `/Resources` that is present and is no dictionary.
+    TYPE3_RESOURCES_NOT_A_DICTIONARY = "model/type3-resources-not-a-dictionary",
+        "ISO 32000-2 §9.6.4",
+        "a Type 3 font's /Resources that is no dictionary was read as absent, its glyphs read \
+         against the page's resources";
+    /// A Type 3 font's `/CharProcs` value that is present and is no content stream.
+    TYPE3_GLYPH_NOT_A_STREAM = "model/type3-glyph-not-a-stream", "ISO 32000-2 §9.6.4",
+        "a Type 3 /CharProcs value that is no content stream was read as no glyph description, \
+         the code painting nothing and advancing by its width";
+
     // ---- rich text, §12.7.4.3 and the XFA 3.3 grammar it names ---------------------------------
 
     /// A field's `/RV` or an annotation's `/RC` that is not well-formed XML.

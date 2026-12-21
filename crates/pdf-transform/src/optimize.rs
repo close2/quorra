@@ -263,7 +263,8 @@ pub(crate) fn run(
     // the source's (ADR 3971).
     assembly.set_permanent_identifier(pdf_syntax::serialize::permanent_identifier(document));
     let unsigning = Unsigning::of(document);
-    let edits = unsigning.unsigned_objects(document, root, &Edits::new());
+    let mut edits = unsigning.unsigned_objects(document, root, &Edits::new());
+    without_the_security_store(document, root, &mut edits);
     let mut images = plan
         .images
         .map(|asked| ImageRecompressor::new(asked, plan.streams));
@@ -636,8 +637,29 @@ fn copy_document(
     Ok(())
 }
 
+/// Takes §12.8.4.3's `/DSS` out of the catalog a whole-file rewrite writes, as split and merge
+/// leave it out (ADR 9319).
+///
+/// §12.8.4.2 gives the store one purpose: "\[t]o facilitate long term signature validation", it
+/// holds the certificates, CRLs and OCSP responses that verify a signature "at a later time". A
+/// rewrite states no signature of the source ([`Unsigning::unsigned_objects`]), so the store
+/// validates nothing in the file it would be written into; [`report_unsigning`] names it.
+pub(crate) fn without_the_security_store(document: &Document, root: ObjectId, edits: &mut Edits) {
+    let catalog = edits
+        .get(&root)
+        .cloned()
+        .unwrap_or_else(|| document.get(root));
+    let Object::Dictionary(mut catalog) = catalog else {
+        return;
+    };
+    if catalog.remove("DSS").is_some() {
+        edits.insert(root, Object::Dictionary(catalog));
+    }
+}
+
 /// The warnings for every signature the rewritten file no longer states
-/// ([`Unsigning::unsigned_objects`]).
+/// ([`Unsigning::unsigned_objects`]), and for the validation data it no longer carries
+/// ([`without_the_security_store`]).
 pub(crate) fn report_unsigning(
     document: &Document,
     root: ObjectId,
@@ -660,6 +682,18 @@ pub(crate) fn report_unsigning(
             detail: "§12.8.2.2 and §12.8.2.3: the catalog's /Perms names signatures computed \
                      over this source's bytes, which the rewritten file is not, so it states no \
                      /Perms"
+                .to_owned(),
+        });
+    }
+    if document
+        .get_key_of(root, "DSS")
+        .is_some_and(|store| !store.is_null())
+    {
+        report.warnings.push(Warning {
+            source,
+            page: None,
+            detail: "§12.8.4.3: the catalog's /DSS holds the validation data of this source's \
+                     signatures, which the rewritten file does not state, so it states no /DSS"
                 .to_owned(),
         });
     }

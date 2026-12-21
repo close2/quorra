@@ -342,7 +342,7 @@ impl Type3Font {
             char_procs_damage,
             widths,
             first_char,
-            resources: document.get_key(dict, "Resources").as_dict().cloned(),
+            resources: resources(document, dict),
             to_unicode: pdf_font::to_unicode(document, dict),
             metrics_only: false,
         })
@@ -418,10 +418,24 @@ impl Type3Font {
         // … an exact binary match", so the probe carries the encoding's own bytes. A trip
         // through `str` would lose a name a producer wrote with a byte no UTF-8 sequence
         // begins, and would make two such names one (ADR 0438, ADR 0439).
-        document
-            .get_key_by_name(&self.char_procs, name)
-            .as_stream()
-            .cloned()
+        let entry = document.get_key_by_name(&self.char_procs, name);
+        if let Some(glyph) = entry.as_stream() {
+            return Some(Arc::clone(glyph));
+        }
+        // Table 110: each `/CharProcs` value "shall be a content stream". §9.6.4 b) defines the
+        // outcome for a name "not present as a key", and §7.3.10 makes a null value that; a
+        // value of another type is a damaged description, drawn as that outcome and said.
+        if !matches!(entry, Object::Null) {
+            noted(
+                document,
+                &crate::repair::TYPE3_GLYPH_NOT_A_STREAM,
+                self.char_procs
+                    .get_by_name(name)
+                    .and_then(Object::as_reference)
+                    .map_or(pdf_syntax::Site::WholeFile, pdf_syntax::Site::Object),
+            );
+        }
+        None
     }
 
     /// The object a character code's glyph description is, where `/CharProcs` names it by
@@ -716,6 +730,27 @@ fn char_procs(
     ))
 }
 
+/// The font's `/Resources`, where it states a dictionary.
+///
+/// §9.6.4 defines what a glyph is read against when the entry is absent — the page's resources —
+/// and Table 110 gives the entry no other type than a dictionary. A value of another type is a
+/// damaged entry rather than a deliberate omission, so it is read as absent with
+/// `model/type3-resources-not-a-dictionary` recorded; §7.3.10's null is absent.
+fn resources(document: &Document, dict: &Dictionary) -> Option<Dictionary> {
+    let entry = document.get_key(dict, "Resources");
+    if let Some(resources) = entry.as_dict() {
+        return Some(resources.clone());
+    }
+    if !matches!(entry, Object::Null) {
+        noted(
+            document,
+            &crate::repair::TYPE3_RESOURCES_NOT_A_DICTIONARY,
+            entry_site(dict, "Resources"),
+        );
+    }
+    None
+}
+
 /// `/FontBBox` read as §7.9.5's rectangle: "any two diagonally opposite corners", put in the
 /// order lower-left, upper-right. `None` where the entry is not four numbers, or where all
 /// four are zero, which Table 110 says states nothing about glyph sizes.
@@ -739,20 +774,34 @@ fn font_bbox(document: &Document, dict: &Dictionary) -> Option<[f32; 4]> {
 }
 
 /// Reads `/FontMatrix`, which Table 110 requires and this does not invent.
+///
+/// Table 110 states the entry's shape: "An array of six numbers specifying the font matrix".
+/// The six coefficients are positional, so an array whose first six elements are not all numbers
+/// states no matrix and is refused as an absent one is — dropping the odd element would move every
+/// coefficient after it one place and read a glyph space the file never wrote. An array of six
+/// numbers followed by more has stated the matrix whole, and is read from its first six with
+/// `model/type3-font-matrix-long` recorded.
 fn matrix(document: &Document, dict: &Dictionary) -> Option<Transform> {
     let entry = document.get_key(dict, "FontMatrix");
-    let values: Vec<f32> = entry
-        .as_array()?
-        .iter()
-        .map(|item| document.resolve(item))
-        .filter_map(|item| item.as_number())
-        .map(narrow)
-        .collect();
-    (values.len() >= 6).then(|| {
-        Transform::new(
-            values[0], values[1], values[2], values[3], values[4], values[5],
-        )
-    })
+    let items = entry.as_array()?;
+    let mut values = [0.0_f32; 6];
+    if items.len() < values.len() {
+        return None;
+    }
+    for (value, item) in values.iter_mut().zip(items.iter()) {
+        *value = narrow(document.resolve(item).as_number()?);
+    }
+    if items.len() > values.len() {
+        noted(
+            document,
+            &crate::repair::TYPE3_FONT_MATRIX_LONG,
+            entry_site(dict, "FontMatrix"),
+        );
+    }
+    let [scale_x, skew_y, skew_x, scale_y, shift_x, shift_y] = values;
+    Some(Transform::new(
+        scale_x, skew_y, skew_x, scale_y, shift_x, shift_y,
+    ))
 }
 
 /// Builds the code-to-glyph-name table from the font's `/Encoding` entry.
@@ -1038,5 +1087,88 @@ mod tests {
         let mut beyond = String::new();
         assert!(!font.text(256, &mut beyond));
         assert_eq!(beyond, "");
+    }
+
+    /// A document whose catalog's `/F` is a Type 3 font dictionary holding `entries` beside a
+    /// `/CharProcs` that names `/a`, an `/Encoding` that maps code 97 to it, and `/Widths`.
+    fn type3_font(entries: &str) -> (Document, Dictionary) {
+        let body = format!(
+            "%PDF-1.7\n1 0 obj\n<< /Type /Catalog /F 2 0 R >>\nendobj\n\
+             2 0 obj\n<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] \
+             /Encoding << /Differences [97 /a] >> /FirstChar 97 /LastChar 97 /Widths [500] \
+             {entries} >>\nendobj\ntrailer\n<< /Root 1 0 R /Size 3 >>\n%%EOF\n"
+        );
+        let document = Document::open(body.into_bytes()).expect("the fixture opens");
+        let catalog = document.catalog().expect("the catalog reads");
+        let font = document
+            .get_key(&catalog, "F")
+            .as_dict()
+            .cloned()
+            .expect("the font is a dictionary");
+        (document, font)
+    }
+
+    /// Whether a repair of the class named `class` was recorded reading `document`.
+    fn recorded(document: &Document, class: &str) -> bool {
+        document
+            .repairs()
+            .iter()
+            .any(|repair| repair.class.name == class)
+    }
+
+    /// Table 110's `/FontMatrix` is "\[a]n array of six numbers": six numbers and a seventh
+    /// read from the first six, said; a non-number among the first six refuses the font rather
+    /// than move the coefficients after it one place.
+    #[test]
+    fn a_font_matrix_not_of_six_numbers_is_said_or_refused() {
+        let (document, dict) =
+            type3_font("/FontMatrix [0.001 0 0 0.001 0 0 7] /CharProcs << /a 3 0 R >>");
+        let font = Type3Font::read(&document, &dict, "F1").expect("six numbers read");
+        assert_eq!(
+            font.font_matrix(),
+            Transform::new(0.001, 0.0, 0.0, 0.001, 0.0, 0.0)
+        );
+        assert!(recorded(&document, "model/type3-font-matrix-long"));
+
+        let (document, dict) =
+            type3_font("/FontMatrix [0.001 /x 0 0 0.001 0 0] /CharProcs << /a 3 0 R >>");
+        assert!(matches!(
+            Type3Font::read(&document, &dict, "F1"),
+            Err(Type3Error::NoFontMatrix { .. })
+        ));
+
+        let (document, dict) =
+            type3_font("/FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /a 3 0 R >>");
+        assert!(Type3Font::read(&document, &dict, "F1").is_ok());
+        assert!(!recorded(&document, "model/type3-font-matrix-long"));
+    }
+
+    /// A `/Resources` that is no dictionary and a `/CharProcs` value that is no content stream
+    /// are drawn as their absence is, and each is said; an absent `/Resources` and a null value
+    /// are §9.6.4's defined outcomes and say nothing.
+    #[test]
+    fn a_wrong_typed_resources_or_glyph_is_said() {
+        let (document, dict) = type3_font(
+            "/FontMatrix [0.001 0 0 0.001 0 0] /Resources [1 2] /CharProcs << /a 5 /b null >>",
+        );
+        let font = Type3Font::read(&document, &dict, "F1").expect("the font reads");
+        assert!(font.resources.is_none());
+        assert!(recorded(
+            &document,
+            "model/type3-resources-not-a-dictionary"
+        ));
+        assert!(font.glyph(&document, 97).is_none());
+        assert!(recorded(&document, "model/type3-glyph-not-a-stream"));
+
+        let (document, dict) = type3_font(
+            "/FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /a null >> /Resources null",
+        );
+        let font = Type3Font::read(&document, &dict, "F1").expect("the font reads");
+        assert!(font.glyph(&document, 97).is_none());
+        assert!(!recorded(
+            &document,
+            "model/type3-resources-not-a-dictionary"
+        ));
+        assert!(!recorded(&document, "model/type3-glyph-not-a-stream"));
     }
 }

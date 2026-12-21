@@ -481,6 +481,25 @@ fn every_machine_s_clock_bands_merge_and_parse() {
     }
 }
 
+/// A row stating one figure twice is refused, naming the second line, rather than read with the
+/// second band in place of the first (review 2346, Q05).
+#[test]
+fn a_figure_stated_twice_in_one_row_is_refused_by_its_line() {
+    let text = "[[document]]\npath = \"a.pdf\"\nwarm_open_ms = 1.0 .. 2.0\n\
+                warm_open_ms = 3.0 .. 4.0\n";
+    let complaint = parse(text).expect_err("a key stated twice");
+    assert!(
+        complaint.starts_with("line 4 states `warm_open_ms` a second time"),
+        "{complaint}"
+    );
+    // The same key in the next row is that row's own.
+    let two_rows = "[[document]]\nwarm_open_ms = 1.0 .. 2.0\n[[document]]\n\
+                    warm_open_ms = 1.0 .. 2.0\n";
+    if let Err(complaint) = parse(two_rows) {
+        assert!(!complaint.contains("a second time"), "{complaint}");
+    }
+}
+
 /// A counted child's `measured` line — the script stage's example prints the same shape — read into
 /// its `key=number` fields.
 fn stage_said(line: &str) -> HashMap<String, f64> {
@@ -2220,6 +2239,10 @@ fn finish(partial: Partial, at: usize, into: &mut Vec<Row>) -> Result<(), String
 fn parse(text: &str) -> Result<Check, String> {
     let mut check = Check::default();
     let mut partial: Option<Partial> = None;
+    // The keys the header or the row being read has stated: a key stated twice is how a row whose
+    // `[[document]]` header was left out reads, its figures landing on the row above, and taking
+    // the second would drop the first from the check without a word (review 2346, Q05).
+    let mut stated: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     for (index, line) in text.lines().enumerate() {
         let at = index.saturating_add(1);
         let line = line.trim();
@@ -2231,12 +2254,18 @@ fn parse(text: &str) -> Result<Check, String> {
                 finish(previous, at, &mut check.documents)?;
             }
             partial = Some(Partial::default());
+            stated.clear();
             continue;
         }
         let Some((key, value)) = line.split_once('=') else {
             return Err(format!("line {at} is neither a key nor a header: {line}"));
         };
         let (key, value) = (key.trim(), value.trim());
+        if !stated.insert(key.to_owned()) {
+            return Err(format!(
+                "line {at} states `{key}` a second time; is a [[document]] header missing above it?"
+            ));
+        }
         let quoted = || {
             value
                 .strip_prefix('"')

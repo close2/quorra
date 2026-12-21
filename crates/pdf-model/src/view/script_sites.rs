@@ -790,7 +790,7 @@ impl ViewState {
                     super::annotations::Gate::Responds,
                     document,
                     page_object,
-                    Some(self),
+                    self,
                     (entry.as_reference(), annotation),
                     (x, y),
                 )

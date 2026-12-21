@@ -357,7 +357,7 @@ pub fn annotation_interacts(document: &Document, annotation: ObjectId, view: &Vi
     let resolved = document.get(annotation);
     resolved
         .as_dict()
-        .is_some_and(|dict| passes(Gate::Responds, document, Some(annotation), dict, Some(view)))
+        .is_some_and(|dict| passes(Gate::Responds, document, Some(annotation), dict, view))
 }
 
 /// Whether an annotation is there for a person at all — [`annotation_interacts`] but for a
@@ -370,7 +370,7 @@ pub fn annotation_present(document: &Document, annotation: ObjectId, view: &View
     let resolved = document.get(annotation);
     resolved
         .as_dict()
-        .is_some_and(|dict| passes(Gate::Present, document, Some(annotation), dict, Some(view)))
+        .is_some_and(|dict| passes(Gate::Present, document, Some(annotation), dict, view))
 }
 
 /// Which of the two questions of Table 167's interaction bits a route asks (ADR 3413).
@@ -390,22 +390,21 @@ pub(super) enum Gate {
 /// The interaction gate, one function every route asks with the [`Gate`] it needs.
 ///
 /// A script's `readonly` on a widget's field is the view state's, and stands over the file's flag
-/// as it does for the value (ADR 1603). `view` is `None` for a caller that asks about the file
-/// alone, [`super::field_at`]'s. ADR 3413.
+/// as it does for the value (ADR 1603). A caller that asks about the file alone,
+/// [`super::field_at`], asks under [`ViewState::of`], so §8.11.4.3's default configuration hides
+/// what it hides there too (ADR 9321). ADR 3413.
 pub(super) fn passes(
     gate: Gate,
     document: &Document,
     id: Option<ObjectId>,
     dict: &Dictionary,
-    view: Option<&ViewState>,
+    view: &ViewState,
 ) -> bool {
-    let annotation = view.map_or_else(AnnotationView::default, |view| view.annotation_of(id));
+    let annotation = view.annotation_of(id);
     match gate {
         Gate::Present => crate::annotation::present(document, dict, annotation),
         Gate::Responds => {
-            let scripted = view
-                .zip(id)
-                .and_then(|(view, id)| view.widget_script_read_only(document, id));
+            let scripted = id.and_then(|id| view.widget_script_read_only(document, id));
             crate::annotation::interacts_under(document, dict, annotation, scripted)
         }
     }
@@ -418,20 +417,20 @@ pub(super) fn reaches(
     gate: Gate,
     document: &Document,
     page: &crate::Page,
-    view: Option<&ViewState>,
+    view: &ViewState,
     (id, dict): (Option<ObjectId>, &Dictionary),
     (x, y): (f32, f32),
 ) -> bool {
     if !passes(gate, document, id, dict, view) {
         return false;
     }
-    let annotation = view.map_or_else(AnnotationView::default, |view| view.annotation_of(id));
+    let annotation = view.annotation_of(id);
     let geometry = crate::annotation::ViewGeometry {
         rotate: page.rotate,
         // A pointer is on a screen, so the screen's magnification is the one §12.5.3 holds a
-        // NoZoom annotation against; a caller with no view state states none, and NoZoom then
-        // changes nothing, as it does for the drawing (ADR 2813).
-        magnification: view.and_then(ViewState::magnification),
+        // NoZoom annotation against; a view state that states none, as one a document opens in
+        // does, leaves NoZoom changing nothing, as it does for the drawing (ADR 2813).
+        magnification: view.magnification(),
         media_box: page.media_box,
     };
     let (x, y) = crate::annotation::unaltered_point(document, dict, annotation, geometry, (x, y));
@@ -466,7 +465,7 @@ pub fn annotation_at(
             Gate::Responds,
             document,
             page,
-            Some(view),
+            view,
             (Some(id), &dict),
             (x, y),
         ) {
@@ -505,7 +504,7 @@ pub fn arrangeable_on(
                 subtype.as_name().map(pdf_syntax::Name::as_bytes),
                 Some(b"Popup" | b"Widget")
             );
-            kept && passes(Gate::Present, document, Some(*id), dict, Some(view))
+            kept && passes(Gate::Present, document, Some(*id), dict, view)
         })
         .filter_map(|(id, dict)| Some((id, crate::annotation::rectangle(document, &dict, "Rect")?)))
         .collect()
@@ -533,15 +532,7 @@ pub fn link_at(
         .rev()
         .find_map(|(id, dict)| {
             let link = crate::link::read(document, id, &dict)?;
-            reaches(
-                Gate::Responds,
-                document,
-                page,
-                Some(view),
-                (id, &dict),
-                (x, y),
-            )
-            .then_some(link)
+            reaches(Gate::Responds, document, page, view, (id, &dict), (x, y)).then_some(link)
         })
 }
 

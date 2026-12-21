@@ -1736,6 +1736,24 @@ fn interaction_on_a_layer() -> Document {
     Document::open(bytes).expect("the fixture is a valid PDF")
 }
 
+/// The file alone is the state a document opens in, so §8.11.4.3's default configuration hides a
+/// widget from `field_at` as it does from `field_at_in_view`: the field on a layer that is off is
+/// no field under the pointer, by either route.
+#[test]
+fn a_widget_on_a_layer_the_default_configuration_turns_off_is_no_field_under_the_pointer() {
+    use pdf_model::view::{ViewState, field_at, field_at_in_view};
+
+    let document = interaction_on_a_layer();
+    let pages = pdf_model::Pages::new(&document);
+    let page = pages.get(0).expect("page one");
+    let view = ViewState::of(&document);
+    assert!(field_at_in_view(&document, &page, &view, 60.0, 60.0).is_none());
+    assert!(
+        field_at(&document, &page, 60.0, 60.0).is_none(),
+        "the file's own /D hides the widget"
+    );
+}
+
 /// §8.11.3.3: an annotation with `/OC` "shall be visible for screen or print only if … the group
 /// or membership dictionary indicates it shall be visible", and §12.5.3's `Hidden` already says
 /// that an annotation not displayed is not interacted with. So a link and a widget on a layer

@@ -1442,12 +1442,14 @@ pub(crate) fn alternative_name(document: &Document, widget: ObjectId) -> Option<
 /// A widget Table 167 withdraws — `Hidden`, `NoView` — is no field under the pointer, and a
 /// `NoRotate` widget is found where §12.5.3 turns it. A widget of a read-only field *is* named:
 /// Table 227 withholds a response to the click, and a host names the field in refusing it rather
-/// than dropping the click (trap 5). With no view state there is no
-/// magnification, so `NoZoom` moves nothing; [`field_at_in_view`] is the same test under one
-/// (ADRs 3413, 3414).
+/// than dropping the click (trap 5). The file alone is the state a document opens in,
+/// [`ViewState::of`]: §8.11.4.3's default configuration, under which a widget on a layer that is
+/// off is no field under the pointer, as it is to [`field_at_in_view`] (ADR 9321); and no
+/// magnification, so `NoZoom` moves nothing. [`field_at_in_view`] is the same test under a
+/// state a session has changed (ADRs 3413, 3414).
 #[must_use]
 pub fn field_at(document: &Document, page: &crate::Page, x: f32, y: f32) -> Option<FieldName> {
-    named(document, page, &widgets_at(document, page, None, x, y))
+    field_at_in_view(document, page, &ViewState::of(document), x, y)
 }
 
 /// [`field_at`] under what a view state says: a hide action, an import's flags, and the
@@ -1461,11 +1463,7 @@ pub fn field_at_in_view(
     x: f32,
     y: f32,
 ) -> Option<FieldName> {
-    named(
-        document,
-        page,
-        &widgets_at(document, page, Some(view), x, y),
-    )
+    named(document, page, &widgets_at(document, page, view, x, y))
 }
 
 /// The field the last of `widgets` belongs to that §12.7.4.2's tree names.
@@ -1499,7 +1497,7 @@ fn named(document: &Document, page: &crate::Page, widgets: &[ObjectId]) -> Optio
 pub(super) fn widgets_at(
     document: &Document,
     page: &crate::Page,
-    view: Option<&ViewState>,
+    view: &ViewState,
     x: f32,
     y: f32,
 ) -> Vec<ObjectId> {
