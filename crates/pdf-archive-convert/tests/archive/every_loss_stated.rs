@@ -417,3 +417,275 @@ fn the_signatures_record_writes_only_where_it_names() {
         );
     }
 }
+
+/// The signatures' `preserve` with every record and the signed original attached (ADR 9166).
+const ATTACHING_THE_SOURCE: &str = "[site.\"file-structure/document-signature-states-no-digest\"]
+remedy = \"preserve\"
+record = [\"report\", \"history\", \"page\"]
+attach-source = true
+";
+
+/// [`a_signed_part_four_source`], its document information dictionary stating `/ModDate`, which
+/// ISO 32000-2 Table 45 requires of an associated file's stream and §14.13.2 makes "the latest
+/// modification date of the source file".
+fn a_signed_part_four_source_stating_its_date() -> Vec<u8> {
+    a_signed_form(
+        Conforming {
+            catalog: "/Requirements [<< /Type /Requirement /S /EnableJavaScripts >>]".to_owned(),
+            info: Some("/ModDate (D:20260101000000Z)".to_owned()),
+            ..Conforming::default()
+        },
+        DOC_MDP_REFERENCE,
+    )
+}
+
+#[test]
+fn the_signatures_preserve_attaches_the_signed_original_whole_at_four_f_and_four_e() {
+    // ADR 9166. A rewrite leaves no signature that verifies (ISO 32000-2 §12.8.1); ISO 19005-4
+    // Annex A (4f) and Annex B (4e) lift section 6.9's requirement that an embedded file conform,
+    // so the signed source is kept there byte for byte as an embedded file: §14.13.2's valid MIME
+    // type, which for a file read as a PDF is the one Table 240 names, `application/pdf`; Table
+    // 43's `Source` ("the original source material for the associated content"); Table 45's
+    // `/ModDate` from the source's own; §14.13.3's catalog `/AF`.
+    let source = a_signed_part_four_source_stating_its_date();
+    for target in [Target::Four(Flavour::F), Target::Four(Flavour::E)] {
+        let (report, output) = convert_with_plan(&source, &plan_of(ATTACHING_THE_SOURCE, target));
+        let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+        let held = holds(&output, target);
+        assert_eq!(
+            held.verdict(),
+            Verdict::Conforms,
+            "{target}: {}",
+            held.render()
+        );
+        let converted = conversion(&report);
+        let attached = converted
+            .attached
+            .iter()
+            .find(|row| row.site == "file-structure/document-signature-states-no-digest")
+            .unwrap_or_else(|| panic!("{target}: the report names the attachment"));
+        assert_eq!(attached.name, "signed-original.pdf");
+        assert_eq!(attached.size, source.len());
+        assert_eq!(attached.media_type, "application/pdf");
+        assert_eq!(attached.relationship, "Source");
+
+        let document =
+            Document::open_with_limits(output.clone(), Limits::DEFAULT).expect("the output parses");
+        let catalog = document.catalog().expect("a catalog");
+        let names = document.get_key(&catalog, "Names");
+        let tree = document.get_key(
+            names.as_dict().expect("the name dictionary"),
+            "EmbeddedFiles",
+        );
+        let entries = document.get_key(tree.as_dict().expect("the tree"), "Names");
+        let entries = entries.as_array().expect("one Names node");
+        let at = entries
+            .iter()
+            .position(|key| {
+                key.as_string()
+                    .is_some_and(|key| key == b"signed-original.pdf")
+            })
+            .unwrap_or_else(|| panic!("{target}: the tree files the original"));
+        let specification = document.resolve(entries.get(at + 1).expect("the value"));
+        let specification = specification.as_dict().expect("a file specification");
+        assert_eq!(
+            document
+                .get_key(specification, "AFRelationship")
+                .as_name()
+                .map(|name| name.as_bytes().to_vec()),
+            Some(b"Source".to_vec())
+        );
+        let files = document.get_key(specification, "EF");
+        let embedded = document.get_key(files.as_dict().expect("Table 43's EF"), "F");
+        let embedded = embedded
+            .as_stream()
+            .expect("§7.11.4's embedded file stream");
+        assert_eq!(
+            document.decoded_stream_data(embedded).as_deref(),
+            Some(source.as_slice()),
+            "{target}: the source, byte for byte as it was signed"
+        );
+        assert_eq!(
+            document
+                .get_key(&embedded.dict, "Subtype")
+                .as_name()
+                .map(|name| name.as_bytes().to_vec()),
+            Some(b"application/pdf".to_vec())
+        );
+        let params = document.get_key(&embedded.dict, "Params");
+        assert_eq!(
+            stated_date(
+                &document,
+                params.as_dict().expect("Table 45's Params"),
+                "ModDate"
+            ),
+            pdf_syntax::Date::parse("D:20260101000000Z")
+        );
+        let associated = document.get_key(&catalog, "AF");
+        assert!(
+            associated
+                .as_array()
+                .expect("catalog /AF")
+                .iter()
+                .any(|entry| document.resolve(entry).as_dict() == Some(specification)),
+            "{target}: §14.13.3's association with the document"
+        );
+
+        names_the_original_on_the_page_and_in_the_history(&output, converted);
+    }
+}
+
+/// The page names the file each signature can still be verified in, and the history names the
+/// attachment (ADR 9166).
+fn names_the_original_on_the_page_and_in_the_history(
+    output: &[u8],
+    converted: &pdf_archive_convert::Conversion,
+) {
+    // The page names the file each signature can still be verified in, and the history names
+    // the attachment.
+    let statement = converted
+        .statement
+        .clone()
+        .unwrap_or_else(|| panic!("no statement: {}", converted.render()));
+    let page = stated(output, &statement);
+    assert!(holds_fact(&page, "Name: Test Signer"), "{page}");
+    assert!(
+        holds_fact(
+            &page,
+            "Still carried by: the signed original, embedded whole in this document as the \
+             file signed-original.pdf, over whose bytes the signature can be verified"
+        ),
+        "{page}"
+    );
+    let packet = String::from_utf8(document_packet(output)).expect("the packet is UTF-8");
+    assert!(
+        packet.contains("filed as signed-original.pdf")
+            && packet.contains("signatures are recorded, not carried"),
+        "{packet}"
+    );
+}
+
+#[test]
+fn a_signed_original_that_cannot_be_attached_refuses_the_source_by_name() {
+    // ADR 9166: the signatures' row binds no requirement at part 4, so no decision refuses for
+    // it; a source whose information dictionary states no `/ModDate` has no date for Table 45's
+    // required entry (`doc/adr/2820`), and the loss is taken only with the file, so the source is
+    // refused with the attachment's own reason rather than converted with the original nowhere.
+    // At 4e, where no Annex A.2 asks an embedded file of a source holding none.
+    let source = a_signed_part_four_source();
+    let target = Target::Four(Flavour::E);
+    let refusal = pdf_archive_convert::convert(
+        &plan_of(ATTACHING_THE_SOURCE, target),
+        &[&Source::new(source)],
+        &MemorySinks::new(),
+        &Policy::default(),
+        &Budget::default(),
+    )
+    .expect_err("the original cannot be attached");
+    let pdf_transform::Refusal::Reconstructed(sentence) = refusal else {
+        panic!("another variant: {refusal}");
+    };
+    assert!(
+        sentence.contains("asks the source attached whole") && sentence.contains("ModDate"),
+        "{sentence}"
+    );
+}
+
+#[test]
+fn without_the_key_nothing_is_attached() {
+    // The page and the history are written as ADR 9134 has them, and no file is: the original is
+    // attached only where `attach-source` asks for it.
+    let source = a_signed_part_four_source_stating_its_date();
+    let target = Target::Four(Flavour::E);
+    let text = ATTACHING_THE_SOURCE.replace("attach-source = true\n", "");
+    let (report, output) = convert_with_plan(&source, &plan_of(&text, target));
+    let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+    let converted = conversion(&report);
+    assert_eq!(converted.attached, Vec::new());
+    let statement = converted
+        .statement
+        .clone()
+        .expect("the page lists the signature");
+    let page = stated(&output, &statement);
+    assert!(!page.contains("Still carried by"), "{page}");
+}
+
+/// A part 4 source whose permissions dictionary names a handler ISO 32000-2 Table 263 does not
+/// define, which ISO 19005-4 section 6.1.11 forbids; its information dictionary states `/ModDate`
+/// for Table 45's associated-file entry.
+fn a_foreign_handler_source() -> Vec<u8> {
+    Conforming {
+        catalog: "/Perms << /XX (value) >>".to_owned(),
+        info: Some("/ModDate (D:20260101000000Z)".to_owned()),
+        ..Conforming::default()
+    }
+    .build()
+}
+
+/// The permissions' `preserve` with the history and, where `attach` says, the source attached.
+fn permissions_preserve(attach: bool) -> String {
+    format!(
+        "[site.\"file-structure/permissions-dictionary-keys\"]\nremedy = \"preserve\"\nrecord = \
+         [\"report\", \"history\"]\n{}",
+        if attach { "attach-source = true\n" } else { "" }
+    )
+}
+
+#[test]
+fn the_permissions_preserve_names_each_removed_handler_in_the_history() {
+    // ADR 9167. §12.8.6 makes each key a permission handler's name; one outside Table 263 names a
+    // handler no conforming processor can consult, so the removal is `Mechanical` and the
+    // `preserve` keeps what the producer wrote: the key, in the output's own `xmpMM:History`.
+    let source = a_foreign_handler_source();
+    let target = Target::Four(Flavour::Plain);
+    let (report, output) =
+        convert_with_plan(&source, &plan_of(&permissions_preserve(false), target));
+    let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+    assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+    assert_eq!(conversion(&report).attached, Vec::new());
+    let packet = String::from_utf8(document_packet(&output)).expect("the packet is UTF-8");
+    assert!(
+        packet.contains("named handlers ISO 32000-2 Table 263 does not define")
+            && packet.contains("/XX"),
+        "{packet}"
+    );
+    // Without `history` nothing is written there.
+    let text = permissions_preserve(false).replace(", \"history\"", "");
+    let (report, output) = convert_with_plan(&source, &plan_of(&text, target));
+    let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+    let packet = String::from_utf8(document_packet(&output)).expect("the packet is UTF-8");
+    assert!(!packet.contains("Table 263"), "{packet}");
+}
+
+#[test]
+fn the_permissions_preserve_attaches_the_source_at_four_e() {
+    // ADR 9167: Annex B lifts section 6.9's conformance requirement at 4e, so the source is kept
+    // whole, `application/pdf`, `Source`, its `/Perms` as the producer wrote it.
+    let source = a_foreign_handler_source();
+    let target = Target::Four(Flavour::E);
+    let (report, output) =
+        convert_with_plan(&source, &plan_of(&permissions_preserve(true), target));
+    let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+    let held = holds(&output, target);
+    assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
+    let converted = conversion(&report);
+    let attached = converted
+        .attached
+        .iter()
+        .find(|row| row.site == "file-structure/permissions-dictionary-keys")
+        .unwrap_or_else(|| panic!("the report names the attachment: {:?}", converted.attached));
+    assert_eq!(attached.name, "original.pdf");
+    assert_eq!(attached.size, source.len());
+    assert_eq!(attached.media_type, "application/pdf");
+}
+
+#[test]
+fn the_permissions_preserve_refuses_the_page_and_an_attachment_where_no_file_is_held() {
+    let page = "[site.\"file-structure/permissions-dictionary-keys\"]\nremedy = \
+                \"preserve\"\nrecord = [\"report\", \"page\"]\n";
+    let error = Configuration::read(page, Target::Four(Flavour::E)).expect_err("no loss to state");
+    assert!(error.to_string().contains("takes none"), "{error}");
+    let error = Configuration::read(&permissions_preserve(true), Target::Two(Level::B))
+        .expect_err("2b holds no file unchanged");
+    assert!(error.to_string().contains("attach-source"), "{error}");
+}

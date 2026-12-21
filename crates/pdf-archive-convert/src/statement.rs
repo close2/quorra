@@ -493,11 +493,14 @@ const SIGNATURE_LOSS: &str = "this conversion rewrote the bytes the signature co
 /// (`super::report::describe_signature`): what holds it, its kind, `/Name`, `/M` and `/Reason`
 /// as the source states them, and the coverage, integrity and authenticity sentences this program
 /// wrote when it verified the signature over the source's bytes. A value the source states is
-/// written with every character outside printable ASCII as `<U+XXXX>`.
+/// written with every character outside printable ASCII as `<U+XXXX>`. Where the signed original
+/// is attached, `signed_original` is the name it is filed under, and each entry says the
+/// signature can still be verified there (ADR 9166).
 pub(super) fn signature_entries(
     out: &mut String,
     before: usize,
     signatures: &[super::SourceSignature],
+    signed_original: Option<&str>,
 ) -> Result<(), &'static str> {
     if signatures.len() > MOST_STATED_OBJECTS {
         return Err(TOO_MANY_STATED);
@@ -542,6 +545,14 @@ pub(super) fn signature_entries(
             escaped(&signature.integrity),
             escaped(&signature.authenticity),
         );
+        if let Some(name) = signed_original {
+            let _ = writeln!(
+                out,
+                "   Still carried by: the signed original, embedded whole in this document as the \
+                 file {}, over whose bytes the signature can be verified",
+                escaped(name)
+            );
+        }
     }
     if out.len() > MOST_STATEMENT_BYTES {
         return Err(STATEMENT_TOO_LONG);

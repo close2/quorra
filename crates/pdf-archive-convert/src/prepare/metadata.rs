@@ -2324,6 +2324,9 @@ pub(super) struct Recording<'a> {
     /// What each removed signature stated, where the profile's `record` asks it in the history
     /// (ADR 9134).
     pub(super) signatures: Option<&'a str>,
+    /// Each permission handler removed, where the permissions' `record` asks it in the history
+    /// (ADR 9167).
+    pub(super) permissions: Option<&'a str>,
     /// What this viewer recovered of the page tree and the file now states (`doc/adr/2502`).
     pub(super) recovered: Option<&'a str>,
     /// What an appended page preserved, where one was appended (`doc/adr/1014` section 5).
@@ -2499,7 +2502,7 @@ fn recorded_events<'a>(recording: &Recording<'a>) -> Vec<xmp::Event<'a>> {
         .edited
         .described
         .and_then(|described| described.history.as_deref());
-    let actions: [(&'a str, Option<&'a str>); 34] = [
+    let actions: [(&'a str, Option<&'a str>); 35] = [
         (DEFAULT_CMYK_ACTION, recording.default_cmyk),
         (REMOVED_PROPERTIES_ACTION, non_empty(recording.removals)),
         (REMOVED_PROPERTIES_ACTION, non_empty(recording.discards)),
@@ -2511,6 +2514,7 @@ fn recorded_events<'a>(recording: &Recording<'a>) -> Vec<xmp::Event<'a>> {
         (RESOLVED_ACTION, recording.resolved),
         (DECRYPTED_ACTION, recording.protection),
         (SIGNATURES_RECORDED_ACTION, recording.signatures),
+        (SIGNATURES_RECORDED_ACTION, recording.permissions),
         (RECOVERED_ACTION, recording.recovered),
         (ATTACHED_ACTION, recording.attached),
         (PRESERVED_ACTION, recording.preserved),

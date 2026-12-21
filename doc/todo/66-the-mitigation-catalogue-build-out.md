@@ -108,9 +108,15 @@ Grouped by the code one build unlocks, not by clause; every site's own entry in
   `xmpMM:History` entry of the report's own per-signature sentences, and `page` a section of the
   statement page of its own, one entry per signature naming no requirement (who signed, when, the
   `DocMDP` permission, and what verifying over the source found), both only where the removal is
-  carried out. What is not built is its `attach-source` (4f/4e, the signed original attached whole),
-  which no shipped profile states at this row. `file-structure/permissions-dictionary-keys`'s answer
-  is `Mechanical`, and its `preserve`, which also names `attach-source`, is unbuilt.
+  carried out. `attach-source = true` attaches the signed original whole at 4f and 4e (ADR 9166):
+  the source's bytes as signed, `signed-original.pdf`, `application/pdf`, `Source`, its `/ModDate` the
+  document's own, in the catalog's `/AF`, each page entry naming the file; a conversion whose
+  attachment fails is refused by name, and the key is refused naming the target at 2a, 2b, 2u and 4,
+  so no profile read at all six states it. `file-structure/permissions-dictionary-keys`'s answer is
+  `Mechanical`, and its `preserve` is **built** (ADR 9167): `history` names each removed key, `page`
+  is refused (the removal takes no loss to state), and `attach-source` files the source as above.
+  Left at this row: the attachment's refusal for a source stating no Info `/ModDate` (three of the
+  five signed witnesses), ADR 2820's to reopen.
 - **Colour** (`graphics/separations-of-one-name-agree`): **built** as a `supply` —
   `winner = "first" | "most-used"` names which of the file's own definitions of an ink the archive
   keeps, so every byte written is the producer's (ADR 1188). `no-overprint-mode-one-under-icc-cmyk`'s

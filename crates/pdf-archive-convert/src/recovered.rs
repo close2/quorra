@@ -135,6 +135,9 @@ pub(super) struct Stated<'a> {
     pub(super) unmapped: &'a [(String, usize)],
     /// Each signature the conversion removes, where they are to be stated; empty otherwise.
     pub(super) signatures: &'a [super::SourceSignature],
+    /// The name the signed original is filed under, where the signatures' `preserve` asks it
+    /// attached as well: each signature's entry names the file that still carries it (ADR 9166).
+    pub(super) signed_original: Option<&'static str>,
 }
 
 impl Stated<'_> {

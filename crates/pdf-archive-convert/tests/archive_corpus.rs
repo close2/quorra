@@ -1475,6 +1475,7 @@ fn preserve_sweep(root: &Path, part: &str, target: Target) -> Preserved {
                         statement: None,
                         keeps_the_claim: false,
                         claim_in_history: false,
+                        attaches_the_source: false,
                         unreadable: pdf_archive_convert::RemedyKind::Stop,
                         disagreeing: pdf_archive_convert::RemedyKind::Stop,
                     })

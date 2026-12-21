@@ -1049,15 +1049,18 @@ pub(super) fn appends_derived_pages(
 /// `doc/adr/1270`. Two sites reach here and the bytes are the producer's at both: the XMP packet
 /// [`Rewrite::FreshMetadataPacket`](super::super::rewrite::Rewrite::FreshMetadataPacket) replaces, kept under ISO 19005-2 section 6.6.2.1's row with
 /// `original = "attach"`, and the XFA resource [`Rewrite::XfaRemoved`](super::super::rewrite::Rewrite::XfaRemoved) takes out of the
-/// interactive form dictionary, kept under section 6.4.2's row with `keep-xfa = "attach"`.
+/// interactive form dictionary, kept under section 6.4.2's row with `keep-xfa = "attach"`. A third
+/// is the source itself, `signed_source`, with the requirement whose `preserve` asked for it with
+/// `attach-source = true`: the signatures' wherever the conversion removes them (ADR 9166), the
+/// permissions' where its row failed (ADR 9167).
 ///
-/// **Nothing is attached that no failed requirement asked for**, which is `doc/adr/0947`'s first
-/// rule: a site the operator answered but this document passed keeps nothing, because there is
-/// nothing being taken away.
+/// **Nothing is attached that no failed requirement or taken loss asked for**, which is
+/// `doc/adr/0947`'s first rule: a site the operator answered but this document passed keeps
+/// nothing, because there is nothing being taken away.
 #[expect(
     clippy::too_many_arguments,
     reason = "each is one source of what the tree holds — the packets, the XFA resource, the \
-              files a removed annotation named — and the catalog and the spare numbers they are \
+              files a removed annotation named, the signed source — and the catalog and the spare numbers they are \
               filed with; a struct bundling them would be this function's arguments renamed"
 )]
 pub(super) fn the_attached_files(
@@ -1069,6 +1072,7 @@ pub(super) fn the_attached_files(
     xfa: Option<Site>,
     forbidden: Option<&ForbiddenAnnotations>,
     embedded: Option<&sites::EmbeddedFiles>,
+    signed_source: Option<(&'static str, Result<&[u8], Because>)>,
     spare: &mut Spare,
 ) -> Result<super::super::attach::Attached, Because> {
     let asked = |site: &'static str| {
@@ -1123,7 +1127,11 @@ pub(super) fn the_attached_files(
     let mut filings =
         kept_attachments(document, failed, forbidden, embedded.map(|files| &files.at));
     filings.extend(kept_media(document, plan, failed, forbidden));
-    if packets.is_empty() && resource.is_none() && filings.is_empty() {
+    let signed_source = match signed_source {
+        Some((site, bytes)) => Some((site, bytes?)),
+        None => None,
+    };
+    if packets.is_empty() && resource.is_none() && filings.is_empty() && signed_source.is_none() {
         return Err(Because::NotBuiltYet(NOT_ASKED_FOR));
     }
     let mut keeps: Vec<super::super::attach::Keeping<'_>> = Vec::new();
@@ -1139,6 +1147,7 @@ pub(super) fn the_attached_files(
                         at.number, at.generation
                     ),
                     bytes,
+                    media_type: super::super::attach::MEDIA_TYPE,
                 }),
         );
     }
@@ -1150,9 +1159,41 @@ pub(super) fn the_attached_files(
                           wrote it"
                 .to_owned(),
             bytes,
+            media_type: super::super::attach::MEDIA_TYPE,
         });
     }
+    if let Some((site, bytes)) = signed_source {
+        keeps.push(source_keeping(site, bytes));
+    }
     super::super::attach::attach(document, catalog, &keeps, &filings, spare)
+}
+
+/// The source, whole, kept under `site`: for a signed one the only way an archive keeps the
+/// cryptography itself, as a separate file somebody can still verify (`doc/pdf-a-mitigations.md`,
+/// ADR 9166); for one whose permissions dictionary named handlers no conforming processor can
+/// consult, the producer's bytes as they were (ADR 9167). The signatures' row binds part 2 alone,
+/// so the caller asks this off the profile and the removal rather than off a failed row.
+fn source_keeping<'a>(site: &'static str, bytes: &'a [u8]) -> super::super::attach::Keeping<'a> {
+    let signed = site == super::super::config::SIGNATURES_RECORDED;
+    super::super::attach::Keeping {
+        site,
+        name: if signed {
+            super::super::attach::SIGNED_ORIGINAL_NAME
+        } else {
+            super::super::attach::ORIGINAL_NAME
+        }
+        .to_owned(),
+        description: if signed {
+            "the signed document this archive was converted from, byte for byte as its \
+             signatures were made over it"
+        } else {
+            "the document this archive was converted from, byte for byte, its permissions \
+             dictionary as the producer wrote it"
+        }
+        .to_owned(),
+        bytes,
+        media_type: super::super::attach::SIGNED_ORIGINAL_MEDIA_TYPE,
+    }
 }
 
 /// ISO 19005-4 section 6.3.1's `FileAttachment` row: the files its removed annotations named.

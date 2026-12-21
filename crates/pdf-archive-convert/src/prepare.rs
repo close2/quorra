@@ -442,6 +442,14 @@ pub(super) struct Prepared {
     /// no row that would notice. A conforming source is copied and never reaches here, so
     /// nothing is walked or hashed for it.
     pub(super) signatures: Signatures,
+    /// The requirement whose `preserve` asks the source attached whole, where one does and its
+    /// condition holds: the signatures' where their removal is carried out (ADR 9166), the
+    /// permissions' where its row failed (ADR 9167). A conversion whose attachments are filed
+    /// without the source is refused (`super::convert`), so nothing names a file the output lacks.
+    pub(super) source_kept: Option<&'static str>,
+    /// What the `xmpMM:History` entry naming each removed permission handler says, where the
+    /// permissions' `preserve` names `history` in `record` and the row failed (ADR 9167).
+    pub(super) permissions_history: Option<String>,
     /// `doc/pdf-a-mitigations.md` section 13.3's *owed, not optional* preparations.
     ///
     /// One field rather than seven because they are one class of work — see [`Owed`] — and
@@ -2304,10 +2312,18 @@ impl Prepared {
         // `record` asks for it there, and a page listing it is one an output intent is prepared
         // for; the packet's history names the same signatures further down (ADR 9134).
         let signatures = signatures_if_rewritten(document, source, input);
+        // The page names the attached original only where the attachment is asked and the removal
+        // carried out; a conversion whose attachment then fails is refused, so the page never
+        // names a file the output does not hold (ADR 9166).
+        let source_attached = !signatures_recorded(plan, &signatures, |preservation| {
+            preservation.attaches_the_source
+        })
+        .is_empty();
         let stated = super::recovered::Stated {
             signatures: signatures_recorded(plan, &signatures, |preservation| {
                 preservation.keeps_the_claim
             }),
+            signed_original: source_attached.then_some(super::attach::SIGNED_ORIGINAL_NAME),
             ..provenance.stated
         };
         let FailedRows {
@@ -2582,6 +2598,31 @@ impl Prepared {
             provenance.decided,
             &mut spare,
         );
+        // The signed original, where the signatures' `preserve` asks it attached and the removal
+        // is carried out: the bytes every signature was made over, which are `source`'s even where
+        // `document` is a structure this reader rebuilt from them (ADR 9166).
+        // Or the source with its permissions dictionary as the producer wrote it, where the
+        // permissions' `preserve` asks it attached and the row failed (ADR 9167): one file either
+        // way, filed under the signatures' row where both ask.
+        let source_kept = if source_attached {
+            Some(super::config::SIGNATURES_RECORDED)
+        } else {
+            (failed.contains(super::config::PERMISSIONS_RECORDED)
+                && plan.preservations.iter().any(|preservation| {
+                    preservation.site == super::config::PERMISSIONS_RECORDED
+                        && preservation.attaches_the_source
+                }))
+            .then_some(super::config::PERMISSIONS_RECORDED)
+        };
+        let signed_source = source_kept.map(|site| {
+            (
+                site,
+                source
+                    .bytes()
+                    .whole()
+                    .map_err(|_| Because::NotBuiltYet(SOURCE_NOT_HELD)),
+            )
+        });
         let attached = the_attached_files(
             plan,
             document,
@@ -2591,6 +2632,7 @@ impl Prepared {
             xfa.as_ref().ok().copied(),
             forbidden_annotations.as_ref().ok(),
             embedded_files.as_ref().ok(),
+            signed_source,
             &mut spare,
         );
         // The statement's own entry beside what the pages preserved: it carries no content of
@@ -2825,6 +2867,7 @@ impl Prepared {
             font_maps_history,
         } = FontRestatements::of(&reads, &substitutes);
         let signatures_history = signatures_history(plan, &signatures);
+        let permissions_history = permissions_history(plan, document, &failed);
         let now = xmp::instant(plan.clock.now());
         let metadata = the_packet(
             plan.target,
@@ -2852,6 +2895,7 @@ impl Prepared {
                 resolved: provenance.resolved,
                 protection: provenance.protection,
                 signatures: signatures_history.as_deref(),
+                permissions: permissions_history.as_deref(),
                 recovered: provenance.recovered,
                 preserved: preserved_history.as_deref(),
                 attachments: attachments_history.as_deref(),
@@ -3178,6 +3222,8 @@ impl Prepared {
             metrics,
             structure,
             signatures,
+            source_kept,
+            permissions_history,
             owed,
             ended_by_retyping,
             smoothing_recorded,
@@ -4115,6 +4161,41 @@ fn signatures_history(plan: &ArchivePlan, signatures: &Signatures) -> Option<Str
         each.join("; ")
     ))
 }
+
+/// Why the source cannot be attached where the process cannot hold the file.
+const SOURCE_NOT_HELD: &str = "the preserve asks the source attached whole, and this process \
+     cannot hold the whole file in memory to file it as one embedded file stream (ADR 9166)";
+
+/// The `xmpMM:History` parameters naming each permission handler the conversion removes, where the
+/// profile's `preserve` at `file-structure/permissions-dictionary-keys` names `history` in `record`
+/// and the row failed (ADR 9167).
+///
+/// The removal is `Mechanical` — no conforming processor can consult a handler Table 263 does not
+/// define (ISO 32000-2 §12.8.6) — so nothing a reader saw is lost; what the entry keeps is what the
+/// producer wrote, in the file rather than only in a report somebody may not have kept.
+fn permissions_history(
+    plan: &ArchivePlan,
+    document: &Document,
+    failed: &BTreeSet<&'static str>,
+) -> Option<String> {
+    let wanted = plan.preservations.iter().any(|preservation| {
+        preservation.site == super::config::PERMISSIONS_RECORDED && preservation.claim_in_history
+    });
+    if !wanted || !failed.contains(super::config::PERMISSIONS_RECORDED) {
+        return None;
+    }
+    let handlers = signatures::foreign_handlers(document).ok()?;
+    if handlers.keys.is_empty() {
+        return None;
+    }
+    let keys: Vec<String> = handlers.keys.iter().map(|key| format!("/{key}")).collect();
+    Some(format!("{HANDLERS_NO_LONGER_NAMED}: {}", keys.join(", ")))
+}
+
+/// The sentence the history entry carries in front of the permission handlers a conversion removed.
+const HANDLERS_NO_LONGER_NAMED: &str = "this document's permissions dictionary named handlers ISO \
+     32000-2 Table 263 does not define, which no conforming processor can consult, and they are \
+     removed";
 
 /// The sentence the history entry carries in front of the signatures a conversion removed.
 const SIGNATURES_NO_LONGER_CARRIED: &str = "this document's signatures are recorded, not carried, because no rewritten file can carry one \

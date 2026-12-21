@@ -175,8 +175,8 @@ on-missing-password = "stop"
 
 [site."file-structure/permissions-dictionary-keys"]
 remedy = "preserve"
-record = ["report", "history", "page"]
-attach-source = true       # 4f/4e: the signed original, which is the only way cryptography keeps
+record = ["report", "history"]   # no "page": the removal takes no loss to state (ADR 9167)
+# attach-source reads at 4f and 4e alone, so a profile read at all six cannot name it (ADR 9167)
 
 [site."file-structure/document-signature-states-no-digest"]
 remedy = "preserve"

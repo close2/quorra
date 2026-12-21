@@ -714,8 +714,9 @@ fn run_pass(
             unmapped: unmapped
                 .as_deref()
                 .map_or(&[], lowering::Lowering::unmapped),
-            // Read by the preparation, which finds the signatures (ADR 9134).
+            // Read by the preparation, which finds the signatures (ADR 9134, ADR 9166).
             signatures: &[],
+            signed_original: None,
         },
         // Read off the decisions, which `decide_every_failure` takes before the page (ADR 6973).
         decided: &[],
@@ -817,6 +818,24 @@ fn run_pass(
             "{} {verb} to be stated on an appended page, and that page cannot be composed: \
              {because}",
             losses.join(" and ")
+        )));
+    }
+    // And where a `preserve` asks the source attached whole: the removal is carried out only
+    // with the file. The signatures' row binds part 2 alone and the permissions' removal is
+    // `Mechanical`, so no decision would refuse for either, and a removal whose attachment failed
+    // would otherwise be carried out with the source kept nowhere (ADR 9166, ADR 9167).
+    if conversion.proceeds()
+        && let Some(site) = prepared.source_kept
+        && !conversion.attached.iter().any(|row| row.site == site)
+    {
+        let because = prepared
+            .attached
+            .as_ref()
+            .err()
+            .map_or(SIGNED_ORIGINAL_NOT_ATTACHED, |because| because.sentence());
+        return Err(Refusal::Reconstructed(format!(
+            "the preserve at {site} asks the source attached whole, and it cannot be attached: \
+             {because}"
         )));
     }
     conversion.recovered_structure = recovered_note;
@@ -1960,6 +1979,15 @@ const FOUR_F_CLIP_NOT_FILED: &str = "ISO 19005-4 Annex A.2 makes an EmbeddedFile
 /// Why a site whose declared tool was run and did not answer keeps its refusal.
 const DERIVATION_DID_NOT_ANSWER: &str = "this configuration answers this requirement by deriving      a new representation with a program it declares, the program was run, and what came back      did not answer it — it failed, it declined, or it produced something other than the media      type the tool promised. doc/rfc/0007 section 4.2 does not trust what comes back, so the      requirement keeps its refusal rather than being answered by a remedy nobody asked for; the      report's derived row says which of the three happened";
 
+/// Why a conversion whose `preserve` asks the source attached is refused where the attachments
+/// were filed without it.
+///
+/// The preparation files the source wherever it is asked and fails as a whole otherwise, so
+/// nothing reaches this; it is a refusal rather than a comment claiming the case away, which is
+/// what the rest of this verb does with an impossible shape (ADR 9166).
+const SIGNED_ORIGINAL_NOT_ATTACHED: &str = "the attachments were filed without the source the \
+     profile asked for";
+
 /// Why a `preserve` at a site the table answers with no single rewrite is refused.
 ///
 /// `preserve` keeps what a rewrite takes away, so it needs the rewrite: a site whose answer
@@ -2281,6 +2309,7 @@ fn apply_the_decisions(
         // The removed signatures are named in the history where the profile's `record` asked
         // (ADR 9134).
         attachments_recorded
+            || prepared.permissions_history.is_some()
             || !prepare::signatures_recorded(plan, &prepared.signatures, |preservation| {
                 preservation.claim_in_history
             })

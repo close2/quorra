@@ -11,11 +11,12 @@
 //!
 //! # What is attached, and what is claimed about it
 //!
-//! Two sites, and the bytes are the producer's at both: the XMP packet
-//! [`super::rewrite::Rewrite::FreshMetadataPacket`] replaces, and the XFA resource
-//! [`super::rewrite::Rewrite::XfaRemoved`] takes out of the interactive form dictionary. Neither
-//! is re-encoded, re-indented or re-parsed on the way in — `CLAUDE.md`'s provenance fence is what
-//! makes this remedy `preserve` rather than authoring.
+//! Three sites, and the bytes are the producer's at each: the XMP packet
+//! [`super::rewrite::Rewrite::FreshMetadataPacket`] replaces, the XFA resource
+//! [`super::rewrite::Rewrite::XfaRemoved`] takes out of the interactive form dictionary, and the
+//! signed source itself, whose signatures no rewrite can carry (ISO 32000-2 §12.8.1; ADR 9166).
+//! None is re-encoded, re-indented or re-parsed on the way in — `CLAUDE.md`'s provenance fence is
+//! what makes this remedy `preserve` rather than authoring.
 //!
 //! **The media type is the standard's own, and it is a `shall` rather than a choice.** §14.13.2
 //! states both halves of it for an embedded file used as an associated file:
@@ -26,7 +27,8 @@
 //! The bytes here arrive from a site whose whole subject is that this program could not read them
 //! — a packet that broke ISO 16684-1's grammar, a resource this program has no engine for — so
 //! the type is not known, and the clause says what to write when it is not. [`MEDIA_TYPE`] is
-//! that value. `doc/adr/1270`.
+//! that value. `doc/adr/1270`. The signed source is the one file whose type *is* known — it is the
+//! file this conversion read as a PDF — and it states [`SIGNED_ORIGINAL_MEDIA_TYPE`] (ADR 9166).
 //!
 //! # What the file says about the attachment
 //!
@@ -55,6 +57,32 @@ use super::prepare::Spare;
 /// type is not known and the clause states what stands in its place. Nothing here is a choice.
 pub(super) const MEDIA_TYPE: &str = "application/octet-stream";
 
+/// The media type the source states, attached whole, signed or not.
+///
+/// §14.13.2's first sentence, which [`MEDIA_TYPE`] answers for bytes nobody read:
+///
+/// > The embedded file stream dictionary shall include a valid MIME type value for the Subtype
+/// > key.
+///
+/// The signed source is not such bytes: it is the file this conversion opened as a PDF and
+/// verified each signature over, so its type is known, and the value ISO 32000-2 itself names for
+/// a document submitted "as PDF, using the MIME media type application/pdf as defined by Internet
+/// RFC 8118" (§12.7.6.2, Table 240) is the one it states (ADR 9166).
+pub(super) const SIGNED_ORIGINAL_MEDIA_TYPE: &str = "application/pdf";
+
+/// The §7.9.6 key and §7.11.2 file name the signed original is filed under.
+///
+/// A name this converter chooses, and a convention rather than a declaration: the media type is
+/// where the claim about the bytes is ([`SIGNED_ORIGINAL_MEDIA_TYPE`]). One source is attached
+/// per conversion, so no object number is needed to make it unique; a document that already
+/// files something under it is refused by [`NAME_ALREADY_FILED`] rather than renamed.
+pub(super) const SIGNED_ORIGINAL_NAME: &str = "signed-original.pdf";
+
+/// The name the source is filed under where the permissions' `preserve` asks it attached and the
+/// signatures' does not: the same convention as [`SIGNED_ORIGINAL_NAME`], for a source that need
+/// not be signed (ADR 9167).
+pub(super) const ORIGINAL_NAME: &str = "original.pdf";
+
 /// The relationship every file this module attaches states.
 ///
 /// §7.11.3's Table 43 defines the value, and the definition is the reason it is the right one:
@@ -64,7 +92,8 @@ pub(super) const MEDIA_TYPE: &str = "application/octet-stream";
 ///
 /// What is attached is in every case the producer's original of something this conversion
 /// replaced — the packet a fresh one stands in for, the XFA resource the `AcroForm` now stands
-/// for — so `Source` is what the relationship is. Table 43's NOTE 2 is why `Unspecified` would be
+/// for, the signed file the whole archive was converted from — so `Source` is what the
+/// relationship is. Table 43's NOTE 2 is why `Unspecified` would be
 /// wrong: "Unspecified is to be used only when no other value correctly reflects the
 /// relationship."
 pub(super) const RELATIONSHIP: &str = "Source";
@@ -140,6 +169,9 @@ pub(super) struct Keeping<'a> {
     pub(super) description: String,
     /// The bytes, the producer's own.
     pub(super) bytes: &'a [u8],
+    /// The media type §14.13.2 has the stream state: [`MEDIA_TYPE`] for bytes this program did
+    /// not read, [`SIGNED_ORIGINAL_MEDIA_TYPE`] for the source it did.
+    pub(super) media_type: &'static str,
 }
 
 /// One file the document already holds, filed in the name tree because what named it is removed.
@@ -323,7 +355,7 @@ pub(super) fn attach(
         // a packet it happened to hold came into being.
         written.push((
             stream,
-            filing::embedded_file_stream_dated(keep.bytes, Some(MEDIA_TYPE), None, modified),
+            filing::embedded_file_stream_dated(keep.bytes, Some(keep.media_type), None, modified),
         ));
         let Object::Dictionary(mut dict) =
             filing::file_specification(&key, stream, Some(&keep.description))
@@ -346,7 +378,7 @@ pub(super) fn attach(
             name: keep.name.clone(),
             description: keep.description.clone(),
             size: keep.bytes.len(),
-            media_type: MEDIA_TYPE,
+            media_type: keep.media_type,
             relationship: RELATIONSHIP,
         });
     }

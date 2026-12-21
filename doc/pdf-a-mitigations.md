@@ -483,9 +483,16 @@ session 986** (ADR 1007): the first `Mechanical`, the second an authorised loss
   found — before its value goes, under `--authorise signature-assertion`. A `preserve` row at the
   signature row takes that loss at every target (ADR 9134); its `record` writes the same sentences
   into one `xmpMM:History` entry (`history`) and onto a section of the statement page of its own,
-  one entry per signature (`page`), wherever the removal is carried out. The attached source is
-  **not** built, so `attach-source` is not read, and a `preserve` at the permissions row is named
-  unbuilt.
+  one entry per signature (`page`), wherever the removal is carried out. `attach-source = true`
+  attaches the signed original whole at 4f and 4e (ADR 9166): the bytes every signature was made over,
+  filed as `signed-original.pdf` with the media type `application/pdf` — §14.13.2's "valid MIME type"
+  for a file this conversion read as a PDF, which Table 240 names — Table 43's `Source`, the
+  document's own `/ModDate` and the catalog's `/AF`; each page entry names the file the signature can
+  still be verified in, and a conversion whose attachment fails is refused by name rather than
+  written with the original nowhere. The permissions row's `preserve` is built too (ADR 9167):
+  `history` names each removed key in the output's `xmpMM:History`, `page` is refused because the
+  removal takes no loss for the page to state, and `attach-source` files the source the same way
+  (`original.pdf` where the signatures' row does not ask).
   **And the first row is not a signature row at all**, which this
   entry had lumped in with the second: a key outside Table 263 names a permission handler ISO 32000
   does not define, so no conforming processor could ever consult it and removing it is
@@ -499,8 +506,11 @@ session 986** (ADR 1007): the first `Mechanical`, the second an authorised loss
   reader can still read in twenty years. Under 4f the original signed file can be attached whole,
   which preserves the cryptography itself in the only way an archive can: as a separate object
   somebody can still verify.
-- **By target** — the attach-the-original answer is 4f and 4e only (section 1.2's 4f preserve). The
-  page and the history entry are available under all six.
+- **By target** — the attach-the-original answer is 4f and 4e only (section 1.2's 4f preserve), and
+  naming it at 2a, 2b, 2u or 4 is the configuration error naming both; since a configuration is read
+  at all six targets before any document (RFC 0014 section 6), a profile meant for every target
+  cannot state it, and the three shipped profiles do not. The signatures' page and history are
+  available under all six; the permissions row's history under all six, its page under none.
 - **From a configuration** — `remedy = "preserve"`, `record = ["report", "history", "page"]`,
   `attach-source = true` (4f/4e only; naming it under another target is RFC 0007 section 4.6's error
   naming both). The operator needs one sentence: the output carries no valid signature and cannot,

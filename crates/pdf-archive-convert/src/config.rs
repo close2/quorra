@@ -1074,10 +1074,15 @@ pub struct Preservation {
     /// page: the statement then writes what the source's encryption or signatures asserted under
     /// the loss (`doc/adr/9062`, ADR 9134).
     pub keeps_the_claim: bool,
-    /// Whether the row is `file-structure/document-signature-states-no-digest`'s `preserve` with
-    /// `record` naming `history`: what each signature stated goes into the output's
-    /// `xmpMM:History` (ADR 9134).
+    /// Whether the row is `file-structure/document-signature-states-no-digest`'s or
+    /// `file-structure/permissions-dictionary-keys`' `preserve` with `record` naming `history`:
+    /// what each signature stated, or each permission handler removed, goes into the output's
+    /// `xmpMM:History` (ADR 9134, ADR 9167).
     pub claim_in_history: bool,
+    /// Whether the row is one of those two `preserve`s with `attach-source = true`: the source is
+    /// attached whole as an embedded file, which the configuration admits at PDF/A-4f and PDF/A-4e
+    /// alone (ADR 9166, ADR 9167).
+    pub attaches_the_source: bool,
 }
 
 /// The requirements a built `preserve` may answer by appending pages.
@@ -1308,6 +1313,26 @@ pub(super) const CLAIM_RECORDED: &str = "file-structure/no-encryption";
 /// page (ADR 9134).
 pub(super) const SIGNATURES_RECORDED: &str = "file-structure/document-signature-states-no-digest";
 
+/// The requirement whose `preserve` records the permission handlers its removal takes out.
+///
+/// ISO 32000-2 §12.8.6 makes each key of a permissions dictionary the name of a permission handler,
+/// and Table 263 defines two; a key outside them names a handler no conforming processor can
+/// consult, so the removal is `Mechanical` and takes no loss (`doc/adr/1007`). What the `preserve`
+/// keeps is what the producer wrote: each removed key named in the report always, in the output's
+/// `xmpMM:History` where `record` names `history`, and the source itself attached whole where
+/// `attach-source = true` and the target holds a file unchanged. `record = ["page"]` is refused:
+/// the statement page states losses, and this removal takes none (ADR 9167).
+pub(super) const PERMISSIONS_RECORDED: &str = "file-structure/permissions-dictionary-keys";
+
+/// The places `record` may name at [`PERMISSIONS_RECORDED`].
+const PERMISSIONS_RECORDS: [&str; 2] = ["report", "history"];
+
+/// Why `record` naming `page` is refused at [`PERMISSIONS_RECORDED`].
+const NO_LOSS_TO_STATE: &str = "the statement page states the losses a conversion took, and \
+     removing a key Table 263 does not define takes none: no conforming processor could consult \
+     the handler it names. Name \"report\" and \"history\", and attach-source at PDF/A-4f or \
+     PDF/A-4e to keep the producer's bytes whole (ADR 9167)";
+
 /// The two sites whose `preserve` keeps a claim while the thing claiming it goes.
 const CLAIMS_RECORDED: [&str; 2] = [CLAIM_RECORDED, SIGNATURES_RECORDED];
 
@@ -1319,10 +1344,13 @@ const ONLY_STOP_WITHOUT_A_PASSWORD: &str = "a document this conversion cannot op
      password it was not given cannot be read at all, so it is refused whatever the row says; \
      `stop` is the one answer this version carries out (doc/adr/9062)";
 
-/// Why `attach-source` is refused at [`SIGNATURES_RECORDED`].
-const SOURCE_NOT_ATTACHED: &str = "this version records each signature in the report, the \
-     history and the page, and does not attach the signed original; leave the key out, or answer \
-     the row with `stop` to keep every signed source unconverted (ADR 9134)";
+/// Why `attach-source` is refused at [`SIGNATURES_RECORDED`] and [`PERMISSIONS_RECORDED`] at a
+/// target that holds no file unchanged.
+const SOURCE_NOT_ATTACHED: &str = "ISO 19005-2 section 6.8 and ISO 19005-4 section 6.9 require \
+     every embedded file to conform to a part of ISO 19005, and the source attached whole is the \
+     document as its producer wrote it, which this conversion exists because it does not conform; \
+     only PDF/A-4f (Annex A) and PDF/A-4e (Annex B) hold it unchanged, so leave the key out at \
+     this target and `record` keeps what it names (ADR 9166, ADR 9167)";
 
 /// Whether a row is the `preserve` of one of [`CLAIMS_RECORDED`], which takes the site's loss and
 /// keeps its claim.
@@ -1338,19 +1366,65 @@ struct ClaimRecords {
     /// `"history"`: in the output's `xmpMM:History`. The encryption's entry is written wherever its
     /// loss is taken (`doc/adr/1187`), so this decides only the signatures' (ADR 9134).
     history: bool,
+    /// `attach-source = true` at [`SIGNATURES_RECORDED`] or [`PERMISSIONS_RECORDED`]: the source
+    /// kept whole as an embedded file, where the target holds one unchanged (ADR 9166, ADR 9167).
+    source: bool,
+}
+
+/// Reads `record` and `attach-source` at [`PERMISSIONS_RECORDED`]'s `preserve` (ADR 9167).
+fn permissions_record_key(tbl: &toml::Table) -> Result<ClaimRecords, ConfigError> {
+    let site = PERMISSIONS_RECORDED;
+    if let Some(value) = tbl.get("record")
+        && value.as_list().is_none()
+    {
+        return Err(ConfigError::WrongValue {
+            line: tbl.line,
+            site: site.to_owned(),
+            key: "record".to_owned(),
+            wanted: "a list of \"report\" and \"history\"",
+            found: value.kind(),
+        });
+    }
+    let records = string_list(tbl, "record");
+    if records.iter().any(|record| record == "page") {
+        return Err(ConfigError::NotBuiltThatWay {
+            line: tbl.line,
+            site: site.to_owned(),
+            asked: "record = [\"page\"]".to_owned(),
+            why: NO_LOSS_TO_STATE,
+        });
+    }
+    if records
+        .iter()
+        .any(|record| !PERMISSIONS_RECORDS.contains(&record.as_str()))
+    {
+        return Err(ConfigError::WrongValue {
+            line: tbl.line,
+            site: site.to_owned(),
+            key: "record".to_owned(),
+            wanted: "a list of \"report\" and \"history\"",
+            found: "another word",
+        });
+    }
+    Ok(ClaimRecords {
+        page: false,
+        history: records.iter().any(|record| record == "history"),
+        source: tbl.get("attach-source").and_then(Value::as_bool) == Some(true),
+    })
 }
 
 /// Reads `record` and `on-missing-password` at a [`CLAIMS_RECORDED`] site's `preserve`: where the
 /// claim goes besides the report, or the error naming a word this version does not carry out.
 ///
-/// Elsewhere the two keys belong to a row whose `preserve` is not built —
-/// `file-structure/permissions-dictionary-keys` — and are left to [`Configuration::unbuilt`]'s
-/// note, which names the row.
+/// [`PERMISSIONS_RECORDED`]'s `preserve` reads its own two keys ([`permissions_record_key`]).
 fn claim_record_key(
     tbl: &toml::Table,
     site: &str,
     remedy: Kind,
 ) -> Result<ClaimRecords, ConfigError> {
+    if site == PERMISSIONS_RECORDED && remedy == Kind::Preserve {
+        return permissions_record_key(tbl);
+    }
     if !CLAIMS_RECORDED.contains(&site) || remedy != Kind::Preserve {
         return Ok(ClaimRecords::default());
     }
@@ -1378,19 +1452,6 @@ fn claim_record_key(
             found: "another word",
         });
     }
-    // The signed original attached whole (4f/4e, `doc/pdf-a-mitigations.md`) is not built, and a
-    // row read as built while that word went unread would be a request accepted and not carried
-    // out (ADR 9134).
-    if site == SIGNATURES_RECORDED
-        && tbl.get("attach-source").and_then(Value::as_bool) == Some(true)
-    {
-        return Err(ConfigError::NotBuiltThatWay {
-            line: tbl.line,
-            site: site.to_owned(),
-            asked: "attach-source = true".to_owned(),
-            why: SOURCE_NOT_ATTACHED,
-        });
-    }
     match tbl.get("on-missing-password").and_then(Value::as_text) {
         None | Some("stop") => {}
         Some(word) => {
@@ -1405,6 +1466,10 @@ fn claim_record_key(
     Ok(ClaimRecords {
         page: records.iter().any(|record| record == "page"),
         history: site == SIGNATURES_RECORDED && records.iter().any(|record| record == "history"),
+        // Whether the target holds the file unchanged is [`check_rows`]'s question, asked once the
+        // target is known (ADR 9166).
+        source: site == SIGNATURES_RECORDED
+            && tbl.get("attach-source").and_then(Value::as_bool) == Some(true),
     })
 }
 
@@ -1793,9 +1858,13 @@ struct Row {
     /// `record` naming `"page"` at a [`CLAIMS_RECORDED`] site: the claim the removal keeps is
     /// written on the statement page as well (`doc/adr/9062`, ADR 9134).
     claim_on_page: bool,
-    /// `record` naming `"history"` at [`SIGNATURES_RECORDED`]: what each signature stated is
-    /// written into the output's `xmpMM:History` (ADR 9134).
+    /// `record` naming `"history"` at [`SIGNATURES_RECORDED`] or [`PERMISSIONS_RECORDED`]: what
+    /// each signature stated, or each handler removed, is written into the output's `xmpMM:History`
+    /// (ADR 9134, ADR 9167).
     claim_in_history: bool,
+    /// `attach-source = true` at either site's `preserve`: the source is attached whole (ADR 9166,
+    /// ADR 9167).
+    attach_source: bool,
     /// The 1-based line its header sits on, for an error a person can find.
     line: usize,
 }
@@ -2178,6 +2247,8 @@ impl Configuration {
                 // history are written wherever the loss is taken, and `record` adds the page
                 // ([`CLAIM_RECORDED`]).
                 Kind::Preserve if CLAIMS_RECORDED.contains(&row.site.as_str()) => true,
+                // The permission handlers' record and the source attached (ADR 9167).
+                Kind::Preserve if row.site == PERMISSIONS_RECORDED => true,
                 // ISO 19005-4 section 6.1.3's two rows: the move is built, and the one answer
                 // this version recognises and does not carry out is the container over a
                 // namespace no file states ([`UNMAPPED_NEEDS_A_NAMESPACE`]).
@@ -2353,7 +2424,11 @@ impl Configuration {
                         && row.states_the_loss
                         && (DERIVABLE.contains(&row.site.as_str())
                             || statement_hands_on(&row.site)))
-                    || (keeps_the_claim(row) && (row.claim_on_page || row.claim_in_history))
+                    || (keeps_the_claim(row)
+                        && (row.claim_on_page || row.claim_in_history || row.attach_source))
+                    || (row.remedy == Kind::Preserve
+                        && row.site == PERMISSIONS_RECORDED
+                        && (row.claim_in_history || row.attach_source))
             })
             .map(|row| Preservation {
                 site: row.site.clone(),
@@ -2369,6 +2444,7 @@ impl Configuration {
                                 && !PRESERVABLE_INFORMATION.contains(&row.site.as_str())
                                 && !PRESERVABLE_XFA.contains(&row.site.as_str())
                                 && !CLAIMS_RECORDED.contains(&row.site.as_str())
+                                && row.site != PERMISSIONS_RECORDED
                         }
                     },
                 by_attachment: row.original.is_some_and(Original::attaches_it)
@@ -2389,7 +2465,9 @@ impl Configuration {
                 keeps_media: row.keep_media == Some(Placement::Attach),
                 statement: steps::statement(row),
                 keeps_the_claim: keeps_the_claim(row) && row.claim_on_page,
-                claim_in_history: keeps_the_claim(row) && row.claim_in_history,
+                // Read only at the two sites `claim_record_key` reads it for (ADR 9134, ADR 9167).
+                claim_in_history: row.claim_in_history,
+                attaches_the_source: row.attach_source,
                 unmapped: row.unmapped,
                 unreadable: row.unreadable,
                 disagreeing: row.disagreeing,
@@ -2408,6 +2486,22 @@ impl Configuration {
             .cloned()
             .collect()
     }
+}
+
+/// `attach-source = true` at a target that holds no file unchanged: RFC 0007 section 4.6's error
+/// naming both, at the signatures' and the permissions' rows. Asked at every target rather than where
+/// the requirement binds: the signatures' row is read at every target, as its loss is asked at
+/// every target, and part 4 binds it nowhere (ADR 9166, ADR 9167).
+fn check_source_row(row: &Row, target: Target) -> Result<(), ConfigError> {
+    if row.attach_source && !holds_a_file_unchanged(target) {
+        return Err(ConfigError::NotBuiltThatWay {
+            line: row.line,
+            site: row.site.clone(),
+            asked: format!("attach-source = true at the target {target}"),
+            why: SOURCE_NOT_ATTACHED,
+        });
+    }
+    Ok(())
 }
 
 /// What a `preserve` row at the external-data site owes, checked once.
@@ -2541,6 +2635,7 @@ fn check_rows(
                 why: ATTACHING_NEEDS_A_FLAVOUR,
             });
         }
+        check_source_row(row, target)?;
         check_fetching_row(row, target)?;
         if answers_by_derivation(row) && row.on_failure != Kind::Stop {
             return Err(ConfigError::NotBuiltThatWay {
@@ -2828,6 +2923,7 @@ fn row(tbl: &toml::Table, site: String, remedy: Kind) -> Result<Row, ConfigError
     let ClaimRecords {
         page: claim_on_page,
         history: claim_in_history,
+        source: attach_source,
     } = claim_record_key(tbl, &site, remedy)?;
     let (unmapped, language) = (unmapped_key(tbl, &site)?, language_key(tbl, &site)?);
     let (media_types, role_map) = (string_map(tbl, "media-types"), string_map(tbl, "role-map"));
@@ -2878,6 +2974,7 @@ fn row(tbl: &toml::Table, site: String, remedy: Kind) -> Result<Row, ConfigError
         field_descriptions,
         claim_on_page,
         claim_in_history,
+        attach_source,
         line: tbl.line,
     })
 }
@@ -4870,8 +4967,8 @@ on-missing-password = \"ask\"
     }
 
     #[test]
-    fn the_signatures_preserve_is_read_at_every_target_and_refuses_the_attachment_it_does_not_make()
-    {
+    fn the_signatures_preserve_is_read_at_every_target_and_attaches_the_source_where_a_file_is_held()
+     {
         // ADR 9134: the row binds part 2 alone, and its loss is asked at every target, so its
         // `preserve` is read and authorises at part 4 too.
         let text = "\
@@ -4898,14 +4995,47 @@ record = [\"report\", \"history\", \"page\"]
                 .expect("the record is asked for");
             assert!(kept.keeps_the_claim && kept.claim_in_history && !kept.by_page);
         }
-        let error = Configuration::read(
-            &format!("{text}attach-source = true\n"),
-            Target::Four(Flavour::F),
-        )
-        .expect_err("the original is not attached");
+        // ADR 9166: the signed original is attached whole where the target holds a file
+        // unchanged, and refused naming the target everywhere else.
+        let attaching = format!("{text}attach-source = true\n");
+        for target in [Target::Four(Flavour::F), Target::Four(Flavour::E)] {
+            let config = Configuration::read(&attaching, target).expect("it reads");
+            let preservations = config.preservations(target);
+            let kept = preservations
+                .iter()
+                .find(|preservation| preservation.site == SIGNATURES_RECORDED)
+                .expect("the record is asked for");
+            assert!(kept.attaches_the_source && !kept.by_attachment, "{target}");
+        }
+        for target in [
+            TWO_B,
+            Target::Two(Level::U),
+            Target::Two(Level::A),
+            Target::Four(Flavour::Plain),
+        ] {
+            let error = Configuration::read(&attaching, target).expect_err("no file is held");
+            assert!(
+                matches!(error, ConfigError::NotBuiltThatWay { ref asked, .. }
+                    if asked.contains("attach-source") && asked.contains(&target.to_string())),
+                "{error}"
+            );
+        }
+        // And the key alone asks for the attachment: no `record` beyond the report is needed.
+        let alone = "\
+[site.\"file-structure/document-signature-states-no-digest\"]
+remedy = \"preserve\"
+attach-source = true
+";
+        let target = Target::Four(Flavour::F);
+        let config = Configuration::read(alone, target).expect("it reads");
         assert!(
-            matches!(error, ConfigError::NotBuiltThatWay { ref asked, .. } if asked.contains("attach-source")),
-            "{error}"
+            config
+                .preservations(target)
+                .iter()
+                .any(|preservation| preservation.site == SIGNATURES_RECORDED
+                    && preservation.attaches_the_source
+                    && !preservation.keeps_the_claim
+                    && !preservation.claim_in_history)
         );
     }
 

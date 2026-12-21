@@ -1043,8 +1043,13 @@ fn statement_of(
         before = before.saturating_add(recovery.unmapped.len());
     }
     if !recovery.signatures.is_empty() {
-        statement::signature_entries(&mut text, before, recovery.signatures)
-            .map_err(Because::NotBuiltYet)?;
+        statement::signature_entries(
+            &mut text,
+            before,
+            recovery.signatures,
+            recovery.signed_original,
+        )
+        .map_err(Because::NotBuiltYet)?;
     }
     Ok(Some(text))
 }
