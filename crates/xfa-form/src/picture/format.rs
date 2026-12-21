@@ -63,6 +63,8 @@ fn clause(category: Category, tokens: &[Token], value: &str) -> Option<String> {
                 fraction: None,
             },
         ),
+        // A zero's fraction digits say how it was written and not what it is, so a clause that has
+        // no place for them writes it all the same: `0.00` is the zero page 1184's clause is for.
         Category::Zero => {
             let zero = canonical::decimal(value)?;
             (zero.whole.is_empty()
@@ -70,7 +72,16 @@ fn clause(category: Category, tokens: &[Token], value: &str) -> Option<String> {
                     .fraction
                     .as_deref()
                     .is_none_or(|f| f.bytes().all(|b| b == b'0')))
-            .then(|| number(tokens, &zero))
+            .then(|| {
+                number(
+                    tokens,
+                    &Decimal {
+                        negative: false,
+                        whole: String::new(),
+                        fraction: None,
+                    },
+                )
+            })
             .flatten()
         }
         Category::Null => None,

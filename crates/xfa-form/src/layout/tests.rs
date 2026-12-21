@@ -13,6 +13,7 @@ use crate::template::{Aspect, Figure, Font, Template};
 use crate::xml::parse;
 
 mod barcodes;
+mod displayed;
 mod draw_widgets;
 mod flowed;
 mod kerning;
@@ -21,7 +22,9 @@ mod page_aligned;
 mod page_sets;
 mod paginated;
 mod plain_direction;
+mod progress;
 mod rich;
+mod sets;
 mod tables;
 mod tabs;
 mod turned;

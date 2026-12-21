@@ -253,6 +253,9 @@ impl Run<'_> {
             // Out of layout by its presence (page 732): there is nothing to align.
             return Ok(());
         }
+        self.looked_at = self
+            .looked_at
+            .saturating_add(self.nodes.len().saturating_sub(mark.nodes));
         let (plan, warnings) = self.measure_plan(mark.nodes, form, columns);
         self.rewind(&mark, parent);
         for what in warnings {
@@ -280,18 +283,31 @@ impl Run<'_> {
                 .get(&table)
                 .map_or_default(|plan| plan.columns.iter().copied().map(Some).collect()),
         };
+        // The members of each node of the table, in order, from one look at each: a row asked for
+        // its cells by a look at every later node would cost the table's rows times its nodes. A
+        // node comes after its parent, so they are all after it.
+        let mut members: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for (child, node) in self.nodes.iter().enumerate().skip(at.saturating_add(1)) {
+            if let Some(parent) = node.parent {
+                members.entry(parent).or_default().push(child);
+            }
+        }
+        let children_of = |at: usize| {
+            members
+                .get(&at)
+                .map_or(&[][..], Vec::as_slice)
+                .iter()
+                .copied()
+        };
         let rows: Vec<usize> = match columns {
-            Columns::Own => self
-                .children_of(at)
-                .filter(|&row| self.is_row(row))
-                .collect(),
+            Columns::Own => children_of(at).filter(|&row| self.is_row(row)).collect(),
             Columns::Of(_) => vec![at],
         };
         // Each row's cells: natural width, natural height and `colSpan` (page 330).
         let measured: Vec<Vec<(f64, f64, i64)>> = rows
             .iter()
             .map(|&row| {
-                self.children_of(row)
+                children_of(row)
                     .filter_map(|cell| {
                         // Page 286: a turned cell is measured by the box it covers turned.
                         let node = self.nodes.get(cell)?;
@@ -337,17 +353,6 @@ impl Run<'_> {
             })
             .collect();
         (Plan { columns, rows }, warnings)
-    }
-
-    /// The layout nodes whose parent is `at`, in order: a node comes after its parent, so they
-    /// are all after it.
-    fn children_of(&self, at: usize) -> impl Iterator<Item = usize> + '_ {
-        self.nodes
-            .iter()
-            .enumerate()
-            .skip(at.saturating_add(1))
-            .filter(move |(_, node)| node.parent == Some(at))
-            .map(|(child, _)| child)
     }
 
     /// Whether the layout node `at` is a row (page 327).
@@ -416,15 +421,17 @@ impl Run<'_> {
             *reach = was;
         }
         if let Some((_, members)) = self.flowing.get_mut(&parent) {
-            members.retain(|&member| member < from);
+            // The members close in document order, so what the first layout added is at the end.
+            let kept = members.partition_point(|&member| member < from);
+            members.truncate(kept);
         }
-        self.flowing.retain(|&at, _| at < from);
-        self.flows.retain(|&at, _| at < from);
-        self.paragraphs.retain(|&at, _| at < from);
-        self.aligning.tables.retain(|&at, _| at < from);
-        self.aligning.rows.retain(|&at, _| at < from);
-        self.aligning.cells.retain(|&at, _| at < from);
-        self.aligning.widths.retain(|&at, _| at < from);
+        forget(&mut self.flowing, from);
+        forget(&mut self.flows, from);
+        forget(&mut self.paragraphs, from);
+        forget(&mut self.aligning.tables, from);
+        forget(&mut self.aligning.rows, from);
+        forget(&mut self.aligning.cells, from);
+        forget(&mut self.aligning.widths, from);
         self.layout.declined.truncate(mark.declined);
         self.layout.warned.truncate(mark.warned);
         self.placed = mark.placed;
@@ -442,6 +449,16 @@ impl Run<'_> {
         } else {
             self.layout.declined.push(remark);
         }
+    }
+}
+
+/// Drops what `kept` holds of the layout nodes from `from` on. Each is taken from the end, so that
+/// a form of many tables does not look at every node before a table to take that table back.
+fn forget<T>(kept: &mut BTreeMap<usize, T>, from: usize) {
+    while let Some(last) = kept.last_entry()
+        && *last.key() >= from
+    {
+        last.remove();
     }
 }
 

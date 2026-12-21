@@ -734,6 +734,11 @@ fn listed(
         // the tag gap take; an item tagged with nothing takes the gap alone.
         ListIndent::Minimal => advance + TAG_GAP,
     };
+    // Page 1214's `text-indent`: "this property is ignored for list items", so that the first
+    // line meets its tag.
+    if paragraph.tag.is_some() {
+        resolved.indent = 0.0;
+    }
     if right_to_left {
         resolved.right += indent;
     } else {
@@ -1446,7 +1451,7 @@ impl Record {
     ) -> f64 {
         let broken = self.broken_at(end);
         let mut advance = 0.0;
-        for span in &self.spans {
+        for span in self.crossed(start, end) {
             let (from, to) = (span.from.max(start), span.to.min(end));
             for (from, to, level) in level_runs(levels, start, from, to) {
                 let Some(part) = self.text.get(from..to) else {
@@ -1474,6 +1479,15 @@ impl Record {
         }
     }
 
+    /// The spans the bytes `start..end` cross. The spans follow one another through the record, so
+    /// the first is found by halving: a look at each of the record's for each of its lines would
+    /// cost their product (ADR 9548).
+    fn crossed(&self, start: usize, end: usize) -> impl Iterator<Item = &Span> {
+        let first = self.spans.partition_point(|span| span.to <= start);
+        let spans = self.spans.iter().skip(first);
+        spans.take_while(move |span| span.from < end)
+    }
+
     /// The bytes `start..end` as runs, one for each span they cross that shows something, and
     /// where `levels` — the UAX #9 level of each byte from `start` — are given, one for each
     /// stretch of a span at one level (page 57's segments).
@@ -1486,7 +1500,7 @@ impl Record {
     ) -> Vec<Segment> {
         let broken = self.broken_at(end);
         let mut segments = Vec::new();
-        for span in &self.spans {
+        for span in self.crossed(start, end) {
             let (from, to) = (span.from.max(start), span.to.min(end));
             for (from, to, level) in level_runs(levels, start, from, to) {
                 let Some(part) = self.text.get(from..to) else {

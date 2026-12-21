@@ -130,6 +130,55 @@ pub(crate) fn format(
     Ok(None)
 }
 
+/// Formats a null value under `picture` in the prevailing `locale`: the output of the first of its
+/// alternatives that is a null clause and nothing else (page 1184), `Ok(None)` where it holds none.
+/// The other alternatives are not asked, since a value that is absent is no text, date or number of
+/// theirs; so one this reader does not read takes nothing from it.
+///
+/// # Errors
+///
+/// As [`format()`], where the picture may hold a null clause and is not read.
+pub(crate) fn format_null(
+    picture: &str,
+    locale: &str,
+    locales: &LocaleSet,
+) -> Result<Option<String>, String> {
+    if !picture.contains("null") {
+        return Ok(None);
+    }
+    if picture.len() > MAX_PICTURE {
+        return Err(format!(
+            "its picture clause is {} bytes, past this reader's {MAX_PICTURE}",
+            picture.len()
+        ));
+    }
+    for alternative in split_unquoted(picture, '|') {
+        let alternative = alternative.trim();
+        if !matches!(opener(alternative), Some((Some(Some(Category::Null)), ..))) {
+            continue;
+        }
+        let clauses = clauses(alternative, None, locale, locales, Purpose::Format)?;
+        let null = clauses
+            .iter()
+            .all(|piece| matches!(piece, Piece::Clause(Category::Null, _) | Piece::Literal(_)));
+        if null && let Some(formatted) = format::pieces(&clauses, "") {
+            return Ok(Some(formatted));
+        }
+    }
+    Ok(None)
+}
+
+/// Whether the canonical `value` is of the content type `value_type`, `date`, `time` or
+/// `dateTime` (pages 1045–1047).
+pub(crate) fn is_of_type(value_type: Option<&str>, value: &str) -> bool {
+    match value_type {
+        Some("date") => canonical::date(value).is_some(),
+        Some("time") => canonical::time(value).is_some(),
+        Some("dateTime") => canonical::is_date_time(value),
+        _ => false,
+    }
+}
+
 /// Formats the canonical `value` under `picture` for a caller outside a form's template, which
 /// states no value type and no locale: the category is inferred from the picture's symbols alone
 /// (page 1157), and the locale is the one `locales` makes prevail — the configuration's, else
@@ -2122,5 +2171,24 @@ mod tests {
             Some("1999-02-01")
         );
         assert_eq!(parsed("YYYY-MM-JJJ", "en_US", "1999-12-032"), None);
+    }
+
+    /// Page 1184: "[z]ero-category picture clauses specify output formatting for zero values", and
+    /// `0.00` is a zero, though its clause has no place for the fraction it is written with.
+    #[test]
+    fn a_zero_clause_writes_a_zero_however_it_is_written() {
+        let locales = LocaleSet::default();
+        for (picture, value, expected) in [
+            ("zero{'none'}|num{zz9.99}", "0.00", "none"),
+            ("zero{9}", "0.0", "0"),
+            ("zero{9}", "0", "0"),
+        ] {
+            assert_eq!(
+                format(picture, None, "en_US", &locales, value),
+                Ok(Some(expected.to_owned())),
+                "{picture} {value}"
+            );
+        }
+        assert_eq!(format("zero{9}", None, "en_US", &locales, "0.01"), Ok(None));
     }
 }

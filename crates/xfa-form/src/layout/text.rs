@@ -312,15 +312,12 @@ pub(super) fn break_measured(
     room: f64,
     advance: &dyn Fn(usize, usize) -> f64,
 ) -> Vec<(usize, usize)> {
+    let places = Places::of(record);
     let mut lines = Vec::new();
     let mut start = 0;
     let mut width = first_room;
     loop {
-        // not a repair: `start` is a line's end, a character boundary inside the record.
-        let rest = record.get(start..).unwrap_or_default();
-        let end = start.saturating_add(fit(rest, width, &|end| {
-            advance(start, start.saturating_add(end))
-        }));
+        let end = places.fit(record, start, width, advance);
         lines.push((start, end));
         if end >= record.len() {
             return lines;
@@ -330,70 +327,105 @@ pub(super) fn break_measured(
     }
 }
 
-/// How many bytes of `rest` go on a line `room` wide: all of it where its units fit; otherwise
-/// up to the last break opportunity whose units fit, white space included; otherwise — its first
-/// word wider than the region — the most characters of that word that fit, and never fewer than
-/// one, so that every line takes something and the loop ends (page 58). `advance(end)` measures
-/// the first `end` bytes of `rest`.
-fn fit(rest: &str, room: f64, advance: &dyn Fn(usize) -> f64) -> usize {
-    let fits = |end: usize| {
-        rest.get(..end)
-            .is_some_and(|line| advance(line.trim_end_matches(breaks_after).len()) <= room)
-    };
-    if fits(rest.len()) {
-        return rest.len();
+/// Where a record may be cut, found once for all its lines: a line that classified the whole of
+/// what is left of its record would cost the record's length for each of them (ADR 9548).
+struct Places {
+    /// The byte offsets UAX #14 allows a break at, classified over the whole record, as the
+    /// annex reads a text.
+    breaks: Vec<usize>,
+    /// The byte offsets a word too wide for its region may be broken at (page 58): before every
+    /// character but one that combines with the character before it, or that follows a soft
+    /// hyphen, whose line would be shown with a mark the longer line has not; and the end.
+    characters: Vec<usize>,
+}
+
+impl Places {
+    fn of(record: &str) -> Self {
+        let mut previous = None;
+        let characters = record
+            .char_indices()
+            .filter(|&(at, c)| {
+                let after_hyphen = previous.replace(c) == Some(SOFT_HYPHEN);
+                at > 0 && !combines(c) && !after_hyphen
+            })
+            .map(|(at, _)| at)
+            .chain([record.len()])
+            .collect();
+        Self {
+            breaks: opportunities(record).collect(),
+            characters,
+        }
     }
-    let mut taken = None;
-    for end in opportunities(rest) {
+
+    /// Where a line `room` wide that starts at byte `start` of `record` ends: the end where the
+    /// rest's units fit; otherwise the last break opportunity whose units fit, white space
+    /// included; otherwise — its first word wider than the region — after the most characters of
+    /// that word that fit, and never fewer than one, so that every line takes something and the
+    /// loop ends (page 58). `advance(from, to)` measures those bytes of `record`.
+    ///
+    /// The prefixes' advances are taken to grow with their length, which a host's kerning does
+    /// not undo by a whole character, so the longest that fits is found by doubling a prefix
+    /// until one does not and halving between the last two: what is measured is the line's length
+    /// a few times over, and never the record's.
+    fn fit(
+        &self,
+        record: &str,
+        start: usize,
+        room: f64,
+        advance: &dyn Fn(usize, usize) -> f64,
+    ) -> usize {
+        let fits = |end: usize| {
+            record.get(start..end).is_some_and(|line| {
+                let units = line.trim_end_matches(breaks_after).len();
+                advance(start, start.saturating_add(units)) <= room
+            })
+        };
+        let rest = {
+            let from = self.characters.partition_point(|&at| at <= start);
+            // not a repair: `from` is a place among the offsets, or their end.
+            self.characters.get(from..).unwrap_or_default()
+        };
+        // How many of `rest`'s offsets fit: `low` do, and `high` is the least known not to.
+        let nth = |count: usize| count.checked_sub(1).and_then(|at| rest.get(at).copied());
+        let (mut low, mut high) = (0_usize, 1_usize);
+        while nth(high).is_some_and(fits) {
+            low = high;
+            high = high.saturating_mul(2).min(rest.len().saturating_add(1));
+        }
+        while high.saturating_sub(low) > 1 {
+            let middle = low.midpoint(high);
+            if nth(middle).is_some_and(fits) {
+                low = middle;
+            } else {
+                high = middle;
+            }
+        }
+        // Page 58: a character too wide for the region by itself extends beyond it, so a line
+        // takes at least one.
+        // not a repair: `rest` is empty only for an empty record, whose one line is all of it.
+        let longest = nth(low.max(1)).unwrap_or(record.len());
+        if longest >= record.len() && low > 0 {
+            return record.len();
+        }
         // A line of white space alone holds no unit, so the opportunity after leading spaces
         // ends no line: the first unit goes on with them, broken if it must be.
-        let holds_a_unit = rest.get(..end).is_some_and(|line| {
-            !line
-                .trim_end_matches(breaks_after)
-                .trim_start_matches(breaks_after)
-                .is_empty()
-        });
-        if !holds_a_unit {
-            continue;
-        }
-        if !fits(end) {
-            break;
-        }
-        taken = Some(end);
+        let unit = record
+            .get(start..)
+            .and_then(|rest| rest.find(|c| !breaks_after(c)))
+            .map_or(record.len(), |spaces| start.saturating_add(spaces));
+        let within = self.breaks.partition_point(|&at| at <= longest);
+        // not a repair: `within` is a place among the breaks, or their end.
+        self.breaks
+            .get(..within)
+            .unwrap_or_default()
+            .iter()
+            .rev()
+            .copied()
+            .take_while(|&end| end > unit)
+            .find(|&end| fits(end))
+            // not a repair: a line no opportunity ends takes page 58's characters.
+            .unwrap_or(longest)
     }
-    if let Some(end) = taken {
-        return end;
-    }
-    // Page 58: a word too wide for the region is broken between characters. The prefixes'
-    // advances are taken to grow with their length, which a host's kerning does not undo by a
-    // whole character, so a binary search finds the longest that fits. A combining mark stays
-    // with the character it combines with, and a joiner with the character before it, as `LB9` keeps them.
-    let boundaries: Vec<usize> = rest
-        .char_indices()
-        .skip(1)
-        .filter(|&(_, c)| !combines(c))
-        .map(|(at, _)| at)
-        .chain([rest.len()])
-        .collect();
-    let end_of = |count: usize| {
-        count
-            .checked_sub(1)
-            .and_then(|at| boundaries.get(at).copied())
-    };
-    let (mut low, mut high) = (0_usize, boundaries.len());
-    while low < high {
-        let middle = low.saturating_add(high.saturating_sub(low).div_ceil(2));
-        if end_of(middle).is_some_and(fits) {
-            low = middle;
-        } else {
-            high = middle.saturating_sub(1);
-        }
-    }
-    // Page 58: a character too wide for the region by itself extends beyond it, so a line takes
-    // at least one.
-    // not a repair: `rest` is never empty here, since an empty one fits, so a first boundary
-    //   exists and the default is never taken.
-    end_of(low.max(1)).unwrap_or(rest.len())
 }
 
 /// The byte offsets in `text` where UAX #14 allows a break: between two characters, never at
@@ -829,7 +861,34 @@ pub(super) fn unit_bounds(line: &str) -> Vec<(usize, usize, f64)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Class, class, opportunities};
+    use super::{Class, break_measured, class, opportunities};
+
+    /// A line is found by its own length and not by its record's: a record twice as long, broken
+    /// into twice the lines, measures twice the text, whether its lines end at opportunities or
+    /// inside one word (page 58). XFA 3.3 states no limit on a value's length, so this is
+    /// principle 3's.
+    #[test]
+    fn a_long_record_breaks_in_linear_work() {
+        let measured = |record: &str| {
+            let bytes = std::cell::Cell::new(0_usize);
+            let lines = break_measured(record, 20.0, 20.0, &|from, to| {
+                bytes.set(bytes.get().saturating_add(to.saturating_sub(from)));
+                record
+                    .get(from..to)
+                    .map_or(0.0, |part| part.chars().fold(0.0, |n, _| n + 5.0))
+            });
+            (lines.len(), bytes.get())
+        };
+        for (word, count) in [("abc ", 1 << 13), ("abcd", 1 << 13)] {
+            let small = measured(&word.repeat(count));
+            let large = measured(&word.repeat(2 * count));
+            assert_eq!((small.0, large.0), (count, 2 * count), "{word:?}");
+            assert!(
+                large.1 <= small.1.saturating_mul(2).saturating_add(64),
+                "{word:?}: {small:?} and {large:?}"
+            );
+        }
+    }
 
     /// `text` cut at each opportunity UAX #14 allows.
     fn cut(text: &str) -> Vec<&str> {

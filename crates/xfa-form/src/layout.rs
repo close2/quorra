@@ -106,9 +106,10 @@
 //! Every length is in points from the page's top-left corner, the `pageArea`'s origin (page 267),
 //! x to the right and y down.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub use barcode::{BarcodeRefusal, PlacedBarcode};
+use cuts::Tag;
 use page_aligned::PageLeader;
 pub use turn::{Matrix, Turn};
 
@@ -145,6 +146,17 @@ const ROTATE_UNUSABLE: &str = "is rotated by an angle that is not a multiple of 
 /// bound ([`crate::merge::MAX_FORM_NODES`]) can still ask for its node count times its `draw`s.
 /// Four times the merge's bound is far past every sampled form's page one.
 pub const MAX_LAYOUT_NODES: usize = 1 << 20;
+
+/// How many looks at its nodes and lines pagination takes for each node of its budget.
+///
+/// A cut looks at the members it crosses, found by their heights, so an ordinary form is looked
+/// at a few times a node; a form whose members all reach past every page crosses each of them
+/// with every cut, the square of its size within [`MAX_LAYOUT_NODES`]. XFA 3.3 states no limit,
+/// so this too is a resource bound (principle 3; ADR 9544).
+const LOOKS_FOR_EACH_NODE: usize = 64;
+
+/// The most looks one layout's pagination takes.
+pub const MAX_LAYOUT_LOOKS: usize = MAX_LAYOUT_NODES * LOOKS_FOR_EACH_NODE;
 
 /// What a broken line holding a character whose UAX #14 class the `text` module does not read
 /// says (page 56; ADRs 7581 and 7925).
@@ -218,6 +230,11 @@ pub enum LayoutError {
     /// The layout would make more than [`MAX_LAYOUT_NODES`] nodes.
     #[error("the layout would make more than {MAX_LAYOUT_NODES} nodes")]
     TooLarge,
+    /// Cutting the form into pages would take more than [`MAX_LAYOUT_LOOKS`] looks at its nodes.
+    #[error(
+        "cutting the form into pages would look at its nodes more than {MAX_LAYOUT_LOOKS} times"
+    )]
+    TooMuchWork,
 }
 
 /// A rectangle on the page, in points: its top-left corner, its width and its height.
@@ -571,6 +588,19 @@ pub struct Remark {
     pub what: &'static str,
 }
 
+/// The decline of a field whose `format` picture the picture module does not read.
+const PICTURE_UNREAD: &str = "states a format picture this reader does not read, so its value is \
+                              shown unformatted";
+
+/// Whether `locale` is an English one (page 155's `language_country`).
+fn english(locale: &str) -> bool {
+    locale
+        .trim()
+        .split(['_', '-'])
+        .next()
+        .is_some_and(|language| language.eq_ignore_ascii_case("en"))
+}
+
 /// The decline of a prototype reference the template reading did not follow
 /// ([`Template::prototypes_unfollowed`], ADR 8447): the object a remark of it names is the
 /// reference as written.
@@ -658,6 +688,7 @@ fn lay_out_counting(
         form: form.nodes(),
         laid: &instances.nodes,
         laid_roots: instances.roots.clone(),
+        laid_short: instances.short.clone(),
         laying: Vec::new(),
         breaking: false,
         dom: form,
@@ -901,6 +932,8 @@ struct Run<'a> {
     laid: &'a [FormNode],
     /// Each leader or trailer subform's instance root, by its template index.
     laid_roots: BTreeMap<usize, usize>,
+    /// The leader and trailer subforms whose instances the merge's bound cut short.
+    laid_short: BTreeSet<usize>,
     /// The leader and trailer instances being laid out, one inside another.
     laying: Vec<usize>,
     /// Each table's columns and rows by its Form DOM node, measured once at their natural sizes
@@ -918,15 +951,6 @@ struct Run<'a> {
     /// are taken: a tiled member that breaks before, or follows one that breaks after, then
     /// begins a new line (ADR 8934).
     breaking: bool,
-}
-
-/// Which paragraph of its node a text run sets a line of, and that paragraph's `orphans` and
-/// `widows` (pages 291, 801 and 803).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Tag {
-    paragraph: usize,
-    orphans: u32,
-    widows: u32,
 }
 
 /// A flowing layout this module places (pages 280–282).
@@ -1015,6 +1039,26 @@ struct Flowed {
     height: f64,
 }
 
+impl<'a> Run<'a> {
+    /// The value of the exclusion group the check button `form` lies in, where data gave the
+    /// group its value and the button none: page 196's short exclusion format, in which "the
+    /// fields rely on the value of their parent exclusion group to determine whether they are on
+    /// or off". `None` for every other field, which relies on its own value (the long format).
+    fn group_value(&self, form: usize, container: &Container) -> Option<&'a str> {
+        let node = self.node(form)?;
+        if node.data.is_some() || container.check_button.is_none() {
+            return None;
+        }
+        let parent = node.parent?;
+        let group = self.node(parent)?;
+        if self.class_of(parent) != Some(Class::ExclGroup) || group.data.is_none() {
+            return None;
+        }
+        // not a repair: a data value of no characters names no button, so every one is off.
+        Some(group.value.as_deref().unwrap_or_default())
+    }
+}
+
 impl Run<'_> {
     /// Lays out the members of the Form DOM node `form` — its containers' instances and its
     /// template container's `draw`s, in document order — inside the layout node `parent`.
@@ -1054,6 +1098,28 @@ impl Run<'_> {
         Ok(())
     }
 
+    /// Lays out the subform set `form` inside `parent`, the layout node its members lie in: its
+    /// members in the Form DOM's order, which is the order the merge puts them in — data order
+    /// for the matched members of an `unordered` one, "regardless of the order in which they are
+    /// declared" (pages 349 and 852) — between its bookend leader and trailer (pages 314 and 625).
+    /// A set holds subforms and sets alone, so no `draw`'s place among them is lost with the
+    /// template's order.
+    fn lay_set(
+        &mut self,
+        form: usize,
+        container: &Container,
+        parent: usize,
+    ) -> Result<(), LayoutError> {
+        let bookend = &container.paging.bookend;
+        self.lay_bookend(form, bookend.leader.as_deref(), parent)?;
+        let members: Vec<usize> = self.form_children(form).collect();
+        self.looked_at = self.looked_at.saturating_add(members.len());
+        for member in members {
+            self.lay_container(member, parent)?;
+        }
+        self.lay_bookend(form, bookend.trailer.as_deref(), parent)
+    }
+
     /// Lays out the Form DOM node `form`, a container, inside the layout node `parent`: a table,
     /// or a row laid alone against one, twice — at its natural sizes, then aligned (page 329).
     fn lay_container(&mut self, form: usize, parent: usize) -> Result<(), LayoutError> {
@@ -1086,7 +1152,7 @@ impl Run<'_> {
                          break at (page 851); this layout does not place its break yet",
                     );
                 }
-                return self.lay_members(form, parent);
+                return self.lay_set(form, container, parent);
             }
             Class::Subform | Class::Field | Class::ExclGroup | Class::Area => {}
         }
@@ -1105,6 +1171,9 @@ impl Run<'_> {
             unapplied.extend(node.properties.iter().filter(|p| is_value(&p.target)));
             node.value.as_deref()
         };
+        // Page 196: a button of a group given its data in the short format is on or off by the
+        // group's value, whatever its own default is.
+        let value = self.group_value(form, container).or(value);
         self.unapplied(&label(container), &unapplied);
         let content = if container.class == Class::Field {
             self.field_content(
@@ -1147,19 +1216,19 @@ impl Run<'_> {
         // Page 268: an area always lays out positioned. Pages 268 and 280 make an exclusion group
         // transparent to layout strategy, taking its parent's; the grammar still lists a `layout`
         // for it (page 714), and one it states is its own (ADR 7605).
+        let inherits = container.class == Class::ExclGroup && !container.box_model.layout_stated;
         let flow = match container.class {
             Class::Area => Ok(None),
-            Class::ExclGroup if !container.box_model.layout_stated => {
-                Ok(self.flowing.get(&parent).map(|(flow, _)| *flow))
-            }
+            Class::ExclGroup if inherits => Ok(self.flowing.get(&parent).map(|(flow, _)| *flow)),
             _ => Flow::of(&container.box_model.strategy),
         };
         match flow {
             Ok(flow) => {
                 if let Some(flow) = flow {
-                    self.flow_opened(at, form, parent, flow);
+                    self.flow_opened(at, form, parent, (flow, !inherits));
                 }
-                // not a repair: page 625 gives only a subform a bookend; any other has none.
+                // not a repair: page 625 gives a bookend to a subform and to a subform set, which
+                //   `lay_set` lays down; any other container has none.
                 let bookend = bookend.unwrap_or_default();
                 self.lay_bookend(form, bookend.leader.as_deref(), at)?;
                 self.lay_members(form, at)?;
@@ -1171,15 +1240,17 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// The node `at` of the Form DOM node `form`, in `parent`, opened as a flow by `flow`: a table
-    /// aligned where its plan is held, and a row outside a table declined (page 327).
-    fn flow_opened(&mut self, at: usize, form: usize, parent: usize, flow: Flow) {
+    /// The node `at` of the Form DOM node `form`, in `parent`, opened as a flow by `flow`, which
+    /// the container states itself where `stated` and inherited from its parent otherwise (page
+    /// 280): a table aligned where its plan is held, and a container that states itself a row
+    /// outside a table declined (page 327).
+    fn flow_opened(&mut self, at: usize, form: usize, parent: usize, (flow, stated): (Flow, bool)) {
         self.flowing.insert(at, (flow, Vec::new()));
         self.flows.insert(at, flow);
         if flow == Flow::Table {
             self.aligning.table_opened(at, form, &self.plans);
         }
-        if flow.row() && !self.flows_as(parent, Flow::Table) {
+        if stated && flow.row() && !self.flows_as(parent, Flow::Table) {
             self.row_outside_a_table(form, at);
         }
     }
@@ -1582,11 +1653,12 @@ impl Run<'_> {
                 return list.content();
             }
             None | Some("textEdit" | "numericEdit" | "dateTimeEdit" | "choiceList") => {
-                return value
-                    .filter(|value| !value.is_empty())
-                    .map_or(Content::Nothing, |value| {
-                        Content::Text(self.displayed(at, container, items, ui, value))
-                    });
+                return match value.filter(|value| !value.is_empty()) {
+                    Some(value) => Content::Text(self.displayed(at, container, items, ui, value)),
+                    None => self
+                        .null_displayed(at, container)
+                        .map_or(Content::Nothing, Content::Text),
+                };
             }
             Some(_) => declined("holds a ui element this layout does not lay out"),
         };
@@ -1598,8 +1670,10 @@ impl Run<'_> {
     }
 
     /// A field's `value` as it is displayed: a choice list's display item for the saved one
-    /// (page 758), from the items step 5's `bindItems` made where it made some (page 212), then the output picture's formatting where the field states one (page 164,
-    /// Rule 3). Page 527: a value the picture cannot write is shown as it is.
+    /// (page 758), from the items step 5's `bindItems` made where it made some (page 212), then
+    /// the output picture's formatting where the field states one (page 164, Rule 3), and its
+    /// value type's default where it states none (page 165, Rule 4) or its picture cannot write
+    /// the value (page 157).
     fn displayed(
         &mut self,
         at: usize,
@@ -1618,23 +1692,100 @@ impl Run<'_> {
             //   other is shown as it is.
             .unwrap_or(value);
         let Some(picture) = container.pictures.format.as_deref() else {
-            return shown.to_owned();
+            return self.displayed_by_default(at, container, ui, shown);
         };
         // not a repair: a field with no `ui` leaves the hint to its value type alone (page 1157).
         let hint = crate::datasets::value_hint(container, ui.unwrap_or_default());
         let locale = self.locales.prevailing(self.template.locale(at));
         match crate::picture::format(picture, hint, &locale, self.locales, shown) {
             Ok(Some(formatted)) => formatted,
-            // not a repair: page 527, a value the picture clause does not match is shown as it is.
-            Ok(None) => shown.to_owned(),
+            Ok(None) => self.displayed_by_default(at, container, ui, shown),
             Err(_) => {
                 self.layout.declined.push(Remark {
                     object: label(container),
-                    what: "states a format picture this reader does not read, so its value is \
-                           shown unformatted",
+                    what: PICTURE_UNREAD,
                 });
                 shown.to_owned()
             }
+        }
+    }
+
+    /// `value` as page 165's Rule 4 displays it where no picture of the field's formats it, by
+    /// the content element of its `value`: a date or a time by the locale's default picture, a
+    /// date-time by both joined by a `T`, a decimal or a float with the locale's radix and no
+    /// separators. Page 493 would expand the locale's numeric pattern, separators and all; the
+    /// two pages part, and Rule 4 is the rule for every container (ADR 9547). A value of another
+    /// type, and one that is not of its type, is shown as it is.
+    fn displayed_by_default(
+        &mut self,
+        at: usize,
+        container: &Container,
+        ui: Option<&str>,
+        value: &str,
+    ) -> String {
+        if ui == Some("choiceList") {
+            // Page 758: what is shown is the item's own text, not a value of the type.
+            return value.to_owned();
+        }
+        let locale = self.locales.prevailing(self.template.locale(at));
+        let picture = match container.value_type.as_deref() {
+            Some("date") => "date.default{}",
+            Some("time") => "time.default{}",
+            Some("dateTime") => "date.default{}'T'time.default{}",
+            Some("decimal" | "float") => {
+                if crate::canonical::decimal(value).is_none() || !value.contains('.') {
+                    return value.to_owned();
+                }
+                return match self.locales.symbol(&locale, false, "decimal") {
+                    Ok(radix) => value.replacen('.', radix, 1),
+                    // Page 158: a locale inherits what it leaves out "from corresponding but
+                    // progressively more generic" ones, the last of them "essentially US
+                    // English", whose radix is the canonical one.
+                    Err(_) if english(&locale) => value.to_owned(),
+                    Err(_) => {
+                        self.default_unread(container);
+                        value.to_owned()
+                    }
+                };
+            }
+            _ => return value.to_owned(),
+        };
+        // A value that is not of its type has no picture to be asked for.
+        if crate::picture::is_of_type(container.value_type.as_deref(), value) {
+            match crate::picture::format(picture, None, &locale, self.locales, value) {
+                Ok(Some(formatted)) => return formatted,
+                // not a repair: page 493, "[i]f all of the above fail it displays the data exactly
+                //   as it is in the Data DOM".
+                Ok(None) => {}
+                Err(_) => self.default_unread(container),
+            }
+        }
+        value.to_owned()
+    }
+
+    /// Declines a value whose default picture the form's locales do not state.
+    fn default_unread(&mut self, container: &Container) {
+        self.layout.declined.push(Remark {
+            object: label(container),
+            what: "holds a date, a time or a number no picture of its own formats, which page 165 \
+                   displays by its locale's default, and the form's localeSet does not state that \
+                   default (page 158); its value is shown in canonical form",
+        });
+    }
+
+    /// What a field with no value shows: the output of its format picture's null clause (page
+    /// 1184, `null{'n/a'}`), and nothing where the picture holds none.
+    fn null_displayed(&mut self, at: usize, container: &Container) -> Option<String> {
+        let picture = container.pictures.format.as_deref()?;
+        let locale = self.locales.prevailing(self.template.locale(at));
+        if let Ok(shown) = crate::picture::format_null(picture, &locale, self.locales) {
+            shown.filter(|shown| !shown.is_empty())
+        } else {
+            self.layout.declined.push(Remark {
+                object: label(container),
+                what: PICTURE_UNREAD,
+            });
+            None
         }
     }
 
@@ -3448,6 +3599,7 @@ fn label(container: &Container) -> String {
 }
 
 mod barcode;
+mod cuts;
 mod direction;
 mod leaders;
 mod page_aligned;

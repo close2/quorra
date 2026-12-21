@@ -285,7 +285,8 @@ to each `occur` maximum per asserting subform, inherited and stopped by an empty
 an ordered page set nested in an ordered one by its occurrences, a qualified one entered by a break
 that terminates the set left (309–311). A leader or trailer named by a SOM expression is resolved
 as a break target is (page 322, ADR 8254), and an overflow's target taken (pages 366 and 791, ADR
-8230). A subform set as leader and a qualified set in an ordered one are declined by name; a missing
+8230). A subform set's own `bookend` and `overflow` are carried out (314, 791; ADR 9546). A subform set
+as leader and a qualified set in an ordered one are declined by name; a missing
 leader, one that is no subform, and one named by text that is no SOM expression are warned (323, ADR
 9070).
 
@@ -412,6 +413,17 @@ A comb places one character to a cell between tines drawn with its widget border
 and a signature widget is held back only by a signed signature that ISO 32000-2 §12.7.5.5 leaves visible (ADR 8750).
 Still declined by name: a stretch, an open list whose value is rich text, auto-hyphenation, a comb's rich or
 right-to-left value, a visible signed signature's appearance.
+
+**Built (ADRs 9543–9548)**, the pour's progress and a value's default display: every page laid down
+takes content or is asked for by a count that ends, and is charged when it is laid down (pages 295 and
+298); a cut found by its height, its looks bounded; a duplex form's last back surface (306); a rich
+`draw` that states it may split doing so (292); an `unordered` set in data order (349); a button of a
+group bound in the short format taking its state from the group (196); a value with no picture by its
+locale's default (165), a null clause for a field with no value (1184); text broken in linear work;
+no first-line indent for a list item (1214). **Owed from the same review, in the shared markup
+reader** (`rich_text/markup.rs`, `rich_text/style.rs`): the innermost list margin rather than their
+sum (1214), and `orphans`, `widows` and `page-break-*` of a rich paragraph (1188–1198), dropped
+without a word today. A subform set's break is declined by name.
 
 **The next slices, in order** — section 5's census ranks what holds pages back, most documents first;
 images, layout targets and tab stops hold back none (an external `href`, never fetched, is the only

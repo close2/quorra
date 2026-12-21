@@ -31,6 +31,9 @@ use crate::template::{Class, Construct, SomNode, Template, Unresolved};
 pub(super) struct Instances {
     pub(super) nodes: Vec<FormNode>,
     pub(super) roots: BTreeMap<usize, usize>,
+    /// The leader and trailer subforms the merge's own bound left no room for, in whole or in
+    /// part.
+    pub(super) short: BTreeSet<usize>,
 }
 
 /// The instances of every subform a target of a leader or trailer names in `template`, their
@@ -41,6 +44,7 @@ pub(super) fn instances(template: &Template, dom: &FormDom, offset: usize) -> In
     let mut made = Instances {
         nodes: Vec::new(),
         roots: BTreeMap::new(),
+        short: BTreeSet::new(),
     };
     // Each template container with a target only the Form DOM's instances answer.
     let mut by_instance = BTreeSet::new();
@@ -89,12 +93,15 @@ pub(super) fn instances(template: &Template, dom: &FormDom, offset: usize) -> In
 impl Instances {
     /// The instance of the leader or trailer subform `subform`, where it has none yet.
     fn add(&mut self, template: &Template, subform: usize, offset: usize) {
-        if self.roots.contains_key(&subform) {
+        if self.roots.contains_key(&subform) || self.short.contains(&subform) {
             return;
         }
-        let root = offset.saturating_add(self.nodes.len());
-        if build(template, subform, &mut self.nodes, offset) {
-            self.roots.insert(subform, root);
+        let first = self.nodes.len();
+        if !build(template, subform, &mut self.nodes, offset) {
+            self.short.insert(subform);
+        }
+        if self.nodes.len() > first {
+            self.roots.insert(subform, offset.saturating_add(first));
         }
     }
 }
@@ -164,21 +171,25 @@ enum Named {
 }
 
 /// Adds the instance of the subform `subform` and what it holds to `nodes`, numbered from
-/// `offset`; `false` where the merge's own bound leaves no room for it.
+/// `offset`; `false` where the merge's own bound left no room for all of it.
 fn build(template: &Template, subform: usize, nodes: &mut Vec<FormNode>, offset: usize) -> bool {
-    if nodes.len() >= MAX_FORM_NODES {
-        return false;
-    }
-    // An explicit stack of (template container, parent's index in `nodes`, instance number), in
-    // document order, so that a deep leader costs a vector and not the call stack.
-    let mut pending = vec![(subform, None::<usize>, 0_u32)];
-    while let Some((at, parent, instance)) = pending.pop() {
+    // An explicit stack of (template container, parent's index in `nodes`, instance number, the
+    // instances asked for), in document order, so that a deep leader costs a vector and not the
+    // call stack. One entry stands for every instance still to be made of its container: a
+    // template may ask for four thousand million of them.
+    let mut pending = vec![(subform, None::<usize>, 0_u32, 1_u32)];
+    while let Some((at, parent, instance, initial)) = pending.pop() {
+        let next = instance.saturating_add(1);
+        if next < initial {
+            pending.push((at, parent, next, initial));
+        }
         let Some(container) = template.get(at) else {
             continue;
         };
         if nodes.len() >= MAX_FORM_NODES {
-            // A resource bound (principle 3), the merge's own: what does not fit is not made.
-            break;
+            // A resource bound (principle 3), the merge's own: what does not fit is not made,
+            // and the caller says so.
+            return false;
         }
         let own = nodes.len();
         nodes.push(FormNode {
@@ -204,8 +215,8 @@ fn build(template: &Template, subform: usize, nodes: &mut Vec<FormNode>, offset:
                 continue;
             }
             // Page 339: an empty merge makes `initial` instances of each.
-            for k in (0..member.occur.initial).rev() {
-                pending.push((child, Some(own), k));
+            if member.occur.initial > 0 {
+                pending.push((child, Some(own), 0, member.occur.initial));
             }
         }
     }
@@ -229,7 +240,16 @@ impl<'a> Run<'a> {
             here,
         };
         match named(scope, spec) {
-            Ok(Some(subform)) => self.laid_roots.get(&subform).copied(),
+            Ok(Some(subform)) => {
+                if self.laid_short.contains(&subform) {
+                    self.decline(
+                        form,
+                        "names a leader or trailer whose instances (page 339) pass the merge's \
+                         bound of form nodes; what is past the bound is not laid down",
+                    );
+                }
+                self.laid_roots.get(&subform).copied()
+            }
             Ok(None) => {
                 self.note(
                     form,

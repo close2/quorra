@@ -696,6 +696,28 @@ fn examples_27_31_to_27_33s_lists_are_indented_and_tagged() {
     );
 }
 
+/// Page 1214's table for lists: `text-indent` "is ignored for list items", whether the markup or the
+/// `para` states it, and a paragraph in no list keeps its own.
+#[test]
+fn a_list_item_takes_no_first_line_indent() {
+    let first = |para: &str, inside: &str| {
+        let (template, layout) = laid(&format!(
+            "<draw name=\"L\" w=\"4in\" h=\"2in\">{para}<value><exData contentType=\"text/html\">\
+             <body {XHTML}>{inside}</body></exData></value></draw>"
+        ));
+        assert_eq!(layout.declined, []);
+        let runs = &named(&template, &layout, "L").text;
+        runs.iter().find(|run| run.text == "a").map(|run| run.x)
+    };
+    let para = "<para textIndent=\"20pt\"/>";
+    assert_eq!(
+        first("", "<ol><li style=\"text-indent:20pt\">a</li></ol>"),
+        Some(36.0)
+    );
+    assert_eq!(first(para, "<ol><li>a</li></ol>"), Some(36.0));
+    assert_eq!(first(para, "<p>a</p>"), Some(20.0));
+}
+
 /// Example 27.34 (page 1218): text inside a list that is in no item aligns with the items'
 /// content ("Both list item and non-list-item content align at this position"), the list's own
 /// left margin (0.3 in) beneath its indent; and an item outside any list has "minimal list indent",
