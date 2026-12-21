@@ -1,0 +1,279 @@
+[
+ {
+  "id": "3173-S01",
+  "kind": "unbounded memory",
+  "severity": "high",
+  "principle": "CLAUDE.md principle 3 (explicit memory and time budgets against pathological content)",
+  "summary": "Nested `exData` copies its whole content at every level. `markup_of` keeps an owned copy of the markup between the tags of every `exData` element, so an `exData` inside another is stored once for itself and once in each ancestor. The reader admits 256 levels and a packet of 32 MiB: about 250 nested elements around 31 MB of text ask for some 8 GiB, from a stream that deflates to tens of kilobytes. It happens in `xml::parse`, for every packet read, whether or not a layout follows.",
+  "code": "crates/xfa-form/src/xml.rs:601-616 (`markup_of`, the copy at :611), :586 (called for every parse), :279 (the field), :28 (`MAX_DEPTH` 256); reached through `Resource::read` from crates/pdf-model/src/view/writing.rs:375, view/scripts/form.rs:830, submission.rs:399, xfa/redaction.rs:231 and xfa.rs:357",
+  "source": "Read here at the lines given.",
+  "failing_test": "xml.rs unit test: parse 10 nested `<exData>` around 1000 bytes of text and assert the summed length of `Tree::markup` is under twice the input, where today it is about ten times it.",
+  "change": "Keep a byte range into the packet's text for each `exData` and slice when asked; or charge the copies to a byte budget and refuse past it by name.",
+  "fix_group": "G1 xml-and-prototype: crates/xfa-form/src/{xml.rs, merge.rs, template/prototype.rs, template/prototype/by_som.rs}",
+  "execution": "Not run: read-only round. Sizes are arithmetic from the code's stated bounds."
+ },
+ {
+  "id": "3173-S02",
+  "kind": "unbounded memory",
+  "severity": "high",
+  "principle": "CLAUDE.md principle 3 (explicit memory and time budgets against pathological content)",
+  "summary": "Prototype inheritance counts elements and not bytes. `inherit` clones the prototype's text and its attributes into every element that names it, and nothing charges them; `MAX_COPIED` counts only the child elements `copy` makes. One `<text id=\"t\">` of 16 MB in a `proto` and some hundred thousand `<text use=\"#t\"/>`, all inside one 32 MiB packet, ask for more than a terabyte. The bounds are right by count, which is what 3169 held; the bytes are open.",
+  "code": "crates/xfa-form/src/template/prototype.rs:419-478 (`inherit`: attributes :423-428 and :436-440, text :429 and :441), :499-530 (`copy`, count only), :70 (`MAX_COPIED`)",
+  "source": "Read here; XFA 3.3 page 230 for the inheritance itself, which the code follows.",
+  "failing_test": "prototype.rs unit test with the byte bound lowered for the test: a prototype text of 1 KB and enough uses to pass the bound; assert the uses past it carry an `Unfollowed` with the bound's reason and that the total text held stays under it. A second test does the same with one long attribute.",
+  "change": "Charge inherited text and attribute bytes, in `inherit` and in `copy`, to one budget per template and stop with a named `Stop` past it; or share text as `Rc<str>`.",
+  "fix_group": "G1 xml-and-prototype: crates/xfa-form/src/{xml.rs, merge.rs, template/prototype.rs, template/prototype/by_som.rs}",
+  "clauses": [
+   "XFA 3.3 page 230"
+  ],
+  "execution": "Not run: read-only round. Sizes are arithmetic from the code's stated bounds."
+ },
+ {
+  "id": "3173-S03",
+  "kind": "unbounded memory",
+  "severity": "high",
+  "principle": "CLAUDE.md principle 3 (explicit memory and time budgets against pathological content)",
+  "summary": "A 64 KB rich text string clones its inherited lists into every paragraph and run. `Block::inherited` clones the `tab_stops` vector and `Character` its `families`; neither parser bounds the count. `0` is a valid length, so `<body style=\"tab-stops:0 0 0 ...\">` buys a stop for two bytes: 32 KB is about 16 000 stops, and the other half of the 64 KB `MAX_MARKUP` holds thousands of `<p>a</p>`, so tens of millions of stops are kept, several GiB. `font-family:a,a,a...` does the same for each run, each entry a heap string. The input is a PDF's own `/RV`, `/V` or `/DS` as well as XFA's `exData`, so an ordinary annotation reaches it.",
+  "code": "crates/xfa-form/src/rich_text/style.rs:538-543 (`inherited`), :812-814 (`tab-stops`), :636 and :1173 (families), :442-450 (`TabStop`); crates/xfa-form/src/rich_text/markup.rs:413 (`top`), :682 (`start_paragraph`); reached from crates/pdf-model/src/rich_text.rs, crates/pdf-model/src/popup/rich.rs and crates/xfa-form/src/layout/rich.rs:80",
+  "source": "Read here at the lines given.",
+  "failing_test": "markup.rs unit test: a body of 1000 stops over 100 paragraphs; assert the paragraphs share one list (`Rc::ptr_eq`) or that the list was cut at a named bound and noted. The same for a 1000-name `font-family` over 100 `<span>`s.",
+  "change": "Hold `tab_stops` and `families` as `Rc<[_]>`, so inheriting costs a count; a cap on each list, noted when it cuts, is the smaller change.",
+  "fix_group": "G2 rich-text: crates/xfa-form/src/rich_text/{markup.rs, style.rs}",
+  "execution": "Not run: read-only round. Sizes are arithmetic from the code's stated bounds."
+ },
+ {
+  "id": "3173-S04",
+  "kind": "wrong value, silent",
+  "severity": "medium",
+  "principle": "CLAUDE.md principle 5 (the specification is the only source of truth)",
+  "summary": "A script's SOM index is inferred from the wrong level. Pages 117-118 lend an unindexed step the index of the corresponding node on the way up the tree: \"Its index is borrowed\". `resolve_path` gives every inferred step the index of the script's own container instead, so in Example 3.41 `Distance.Distances.Cell` asked from `Times[3].Cell[2]` reads `Distances[2].Cell[2]` where the page gives `Distances[3].Cell[2]`: a calculated value that is wrong with nothing said. A name reaching below the container's level takes [0] (page 119), where the code uses the container's index again, and a relative index is counted from the same borrowed one (page 120), so it shares the fault. `own_index` also counts under the true parent only, so same-named siblings inside nameless subforms (page 95) are miscounted. `som.rs`'s `Resolution`, used for the template's own references, already borrows per level.",
+  "code": "crates/pdf-model/src/xfa/calculate.rs:320 (`resolve_path`), :356 (`descend`), :409-437 (`select`, `own_index` at :431 and :437); crates/xfa-form/src/template/som.rs:1136 (`own_index`)",
+  "source": "XFA 3.3 pages 95, 117-120, Example 3.41 steps 4 and 5.",
+  "failing_test": "calculate.rs unit test on Example 3.41's template and data: a FormCalc `Distance.Distances.Cell` in `Times[3].Cell[2]` reads `Distances[3].Cell[2]`. A second reads a repeated child below the container's level from an instance with index 2, and expects [0].",
+  "change": "Resolve a script's path with the per-level rule `Resolution` implements, over the merged nodes, rather than with one index for all steps.",
+  "fix_group": "G3 script-som: crates/pdf-model/src/xfa/calculate.rs, crates/pdf-model/src/xfa/calculate/activate.rs, crates/pdf-model/src/xfa/{validate.rs, redaction.rs}, crates/xfa-form/src/template.rs, crates/xfa-form/src/template/som.rs, crates/pdf-script-worker/src/client.rs",
+  "clauses": [
+   "XFA 3.3 pages 95, 117-120"
+  ],
+  "execution": "Not run: read-only round. Sizes are arithmetic from the code's stated bounds."
+ },
+ {
+  "id": "3173-S05",
+  "kind": "unbounded time",
+  "severity": "medium",
+  "principle": "CLAUDE.md principle 3 (explicit memory and time budgets against pathological content)",
+  "summary": "SOM resolution is bounded for each expression and never in all. A prototype reference may visit `MAX_VISITS` (2^18) nodes, is read twice, clones a whole child list before a visit is charged, and is not remembered: hundreds of thousands of `<font use=\"x\"/>` siblings cost 10^10 to 10^11 visits. The same shape stands where a form's events, format tests, validations and redacted fields each resolve a name, and in the script host, where each of a worker's 10 000 questions may rescan the nameless subtrees at every ancestor level with no charge to the run.",
+  "code": "crates/xfa-form/src/template/prototype/by_som.rs:111-129, :141, :242; crates/xfa-form/src/template/som.rs:56 (`MAX_VISITS`), :1001 (`resolve_from`), :1116 (`unqualified`); crates/pdf-model/src/xfa/calculate.rs:263; crates/pdf-model/src/xfa/calculate/activate.rs:640; crates/pdf-model/src/xfa/validate.rs:128,159,192,240; crates/pdf-model/src/xfa/redaction.rs:630; crates/pdf-script-worker/src/client.rs:1241-1284",
+  "source": "Read here. `activate.rs:2041` (`hooks`) charges steps to the run and is the precedent.",
+  "failing_test": "by_som.rs unit test: 2000 siblings each naming a prototype that matches nothing; assert the visits spent by the whole template stay under one stated budget, and that references past it are `Unfollowed` with that reason. The question path gets the same with a count on the form host.",
+  "change": "Give the template and the script run one visit budget each, spent by every resolution, and remember an answer by (parent, expression) for prototypes. Charge a child list before cloning it.",
+  "fix_group": "Split by file. Prototype references: G1 xml-and-prototype: crates/xfa-form/src/{xml.rs, merge.rs, template/prototype.rs, template/prototype/by_som.rs}. Per-field names and questions: G3 script-som: crates/pdf-model/src/xfa/calculate.rs, crates/pdf-model/src/xfa/calculate/activate.rs, crates/pdf-model/src/xfa/{validate.rs, redaction.rs}, crates/xfa-form/src/template.rs, crates/xfa-form/src/template/som.rs, crates/pdf-script-worker/src/client.rs",
+  "execution": "Not run: read-only round. Sizes are arithmetic from the code's stated bounds."
+ },
+ {
+  "id": "3173-S06",
+  "kind": "unbounded time",
+  "severity": "medium",
+  "principle": "CLAUDE.md principle 3 (explicit memory and time budgets against pathological content)",
+  "summary": "A namespace lookup is uncharged for each prefixed attribute. `Tree::namespace` scans up to 256 ancestors of up to 128 declarations each, and the merge calls it for every prefixed attribute it lists. A 32 MB packet holds millions of `x:a=\"\"`, so a deep element with full declaration lists above it costs about 10^11 string comparisons.",
+  "code": "crates/xfa-form/src/xml.rs:374-396 (`namespace`); crates/xfa-form/src/merge.rs:764-782 (`attributes`)",
+  "source": "Read here at the lines given.",
+  "failing_test": "xml.rs unit test with a counter on declarations compared: 100 levels of 100 declarations and 100 elements of 100 attributes sharing one prefix; assert the count grows with elements and prefixes, not with attributes times declarations.",
+  "change": "Resolve each prefix once per element, in the reader, and keep the answer with the attribute.",
+  "fix_group": "G1 xml-and-prototype: crates/xfa-form/src/{xml.rs, merge.rs, template/prototype.rs, template/prototype/by_som.rs}",
+  "execution": "Not run: read-only round. Sizes are arithmetic from the code's stated bounds."
+ },
+ {
+  "id": "3173-S07",
+  "kind": "bound not held",
+  "severity": "medium",
+  "principle": "CLAUDE.md principle 3 (explicit memory and time budgets against pathological content)",
+  "summary": "A greyscale PNG decodes past the bound its own comment states: \"no more than [`MAX_SAMPLES`] four bytes each\". The budget is `MAX_SAMPLES * 4` bytes on the decoder's output, where grey is one byte a pixel, and only afterwards does the reader expand to four. Up to 2^30 grey pixels are accepted, about 4 GiB once expanded; grey with alpha grows twofold and RGB by a third. Width times height is never compared with `MAX_SAMPLES`, as the JPEG, BMP, TIFF and GIF paths do.",
+  "code": "crates/pdf-model/src/xfa/generated/drawing/picture.rs:185-245 (`png`, budget at :188), :40 (`MAX_SAMPLES`), :152 (the JPEG check)",
+  "source": "Read here at the lines given.",
+  "failing_test": "picture.rs unit test: a PNG header of 16385 by 16385, 8-bit grey; assert the refusal names the pixel bound before anything is decoded.",
+  "change": "Compare width times height with `MAX_SAMPLES` from the header, before decoding.",
+  "fix_group": "G4 generated-page-media: crates/pdf-model/src/xfa/generated/{drawing.rs, drawing/picture.rs, scripted.rs}, crates/pdf-model/src/xfa/tiff.rs",
+  "execution": "Not run: read-only round. Sizes are arithmetic from the code's stated bounds."
+ },
+ {
+  "id": "3173-S08",
+  "kind": "unbounded memory, latent",
+  "severity": "medium",
+  "principle": "CLAUDE.md principle 3 (explicit memory and time budgets against pathological content)",
+  "summary": "A generated page has no image budget in total. `Painter::image` decodes each placed node afresh and keeps its own raster, so a 40-byte GIF with a 16384 by 16384 logical screen keeps 1 GiB for each time it is placed, and `occur min=\"100\"` places it a hundred times. The bound for one image is the PDF image reader's own; the sum is what is open. Only examples reach the generated page today.",
+  "code": "crates/pdf-model/src/xfa/generated/drawing.rs:227-250 (`image`)",
+  "source": "Read here at the lines given.",
+  "failing_test": "drawing.rs unit test: one small GIF placed 100 times; assert one raster is shared, and with the page budget lowered for the test, that the image past it is declined by name.",
+  "change": "Share a decoded picture by its source, and charge distinct pictures to one page budget.",
+  "fix_group": "G4 generated-page-media: crates/pdf-model/src/xfa/generated/{drawing.rs, drawing/picture.rs, scripted.rs}, crates/pdf-model/src/xfa/tiff.rs",
+  "execution": "Not run: read-only round. Sizes are arithmetic from the code's stated bounds."
+ },
+ {
+  "id": "3173-S09",
+  "kind": "wrong marks, silent",
+  "severity": "medium",
+  "principle": "CLAUDE.md principle 5 (the specification is the only source of truth)",
+  "summary": "An empty list item's tag moves to the next paragraph. `open_item` leaves the tag waiting, closing the item never settles it, and `start_paragraph` takes it for whatever comes next. `<ul><li/></ul><p>after</p>` draws \"after\" with a bullet and a list indent, and `<ol><li/><li>b</li></ol>` loses item 1's tag. `finish` settles the tag at the end of the string only, where its comment says an empty item still shows its tag.",
+  "code": "crates/xfa-form/src/rich_text/markup.rs:819 (`open_item`), :693 (`start_paragraph` takes the tag), :865 (`finish`), :260 (`close`)",
+  "source": "Read here; XFA 3.3 page 1217 gives the tag to list item elements only.",
+  "failing_test": "markup.rs unit tests on the two strings: the first gives an empty tagged paragraph and then \"after\" with no tag and no list indent; the second gives tags 1 and 2.",
+  "change": "Settle a waiting tag when its `li` closes, by writing the empty paragraph `finish` writes.",
+  "fix_group": "G2 rich-text: crates/xfa-form/src/rich_text/{markup.rs, style.rs}",
+  "clauses": [
+   "XFA 3.3 page 1217"
+  ],
+  "execution": "Not run: read-only round. Sizes are arithmetic from the code's stated bounds."
+ },
+ {
+  "id": "3173-S10",
+  "kind": "dropped property, silent",
+  "severity": "medium",
+  "principle": "CLAUDE.md principle 5 (the specification is the only source of truth)",
+  "summary": "A `body` inside an `html` loses its margins and vertical alignment. The body's block is recorded only while the stack holds two entries or fewer; the parser's own wrapper and `html` already fill them, so a real `body` one level down is skipped, and its margins, which do not inherit, are lost with nothing noted. Page 1189 says the text \"may also be enclosed in a body element that is itself within an html element\".",
+  "code": "crates/xfa-form/src/rich_text/markup.rs:503-510; read by crates/xfa-form/src/layout/rich.rs:133,379,487 and crates/pdf-model/src/rich_text/layout.rs:1165",
+  "source": "XFA 3.3 page 1189.",
+  "failing_test": "markup.rs unit test: `<html><body style=\"margin-left:1in;text-valign:middle\"><p>x</p></body></html>` parses equal to the same string without its `html`.",
+  "change": "Record the first `body` element met, by its kind and not by the depth of the stack.",
+  "fix_group": "G2 rich-text: crates/xfa-form/src/rich_text/{markup.rs, style.rs}",
+  "clauses": [
+   "XFA 3.3 page 1189"
+  ],
+  "execution": "Not run: read-only round. Sizes are arithmetic from the code's stated bounds."
+ },
+ {
+  "id": "3173-S11",
+  "kind": "unbounded time, latent",
+  "severity": "low",
+  "principle": "CLAUDE.md principle 3 (explicit memory and time budgets against pathological content)",
+  "summary": "The presence-script reader repeats its text scans. `presence_scripts` scans a script again for every Form DOM instance that carries it, up to 2^18 of them, and `follows` strips the comments of a whole script object for every function followed into it, and `declares` does so again. Work is instances times script length, and functions times object length. Only examples reach the generated page today.",
+  "code": "crates/pdf-model/src/xfa/generated/scripted.rs:73 (`presence_scripts`), :123 (`reaches_presence`), :191-214 (`follows`), :487 (`declares`)",
+  "source": "Read here at the lines given.",
+  "failing_test": "scripted.rs unit test with a counter on `uncommented`: 100 instances of one container and an object of 50 functions; assert one strip per script and one per object.",
+  "change": "Remember the answer per template container and the stripped text per script object.",
+  "fix_group": "G4 generated-page-media: crates/pdf-model/src/xfa/generated/{drawing.rs, drawing/picture.rs, scripted.rs}, crates/pdf-model/src/xfa/tiff.rs",
+  "execution": "Not run: read-only round. Sizes are arithmetic from the code's stated bounds."
+ },
+ {
+  "id": "3173-S12",
+  "kind": "construct unread",
+  "severity": "low",
+  "principle": "CLAUDE.md principle 5 (the specification is the only source of truth); CLAUDE.md principle 1 (no silent error swallowing)",
+  "summary": "The escaped period in a name is neither read nor declined by name. Page 105 writes `My\\.childs-toy` for a node whose name holds a period. Three readers split on every period, so the name becomes two and ends as an ordinary no-match; for a prototype that is reported as a reference that names nothing, which is not the reason. `Step::path`, the scripts' reader, does refuse it by name.",
+  "code": "crates/xfa-form/src/template/som.rs:257; crates/xfa-form/src/merge.rs:1199 (`steps`); crates/xfa-form/src/template.rs:1610-1621 (`explicit`)",
+  "source": "XFA 3.3 page 105.",
+  "failing_test": "som.rs unit test: `parse(\"form.My\\\\.childs-toy\")` gives two steps, the second named `My.childs-toy`. One like it in merge.rs and template.rs.",
+  "change": "One splitter that honours the escape, used by the three readers.",
+  "fix_group": "som.rs and template.rs: G3 script-som: crates/pdf-model/src/xfa/calculate.rs, crates/pdf-model/src/xfa/calculate/activate.rs, crates/pdf-model/src/xfa/{validate.rs, redaction.rs}, crates/xfa-form/src/template.rs, crates/xfa-form/src/template/som.rs, crates/pdf-script-worker/src/client.rs. merge.rs: G1 xml-and-prototype: crates/xfa-form/src/{xml.rs, merge.rs, template/prototype.rs, template/prototype/by_som.rs}",
+  "clauses": [
+   "XFA 3.3 page 105"
+  ],
+  "execution": "Not run: read-only round. Sizes are arithmetic from the code's stated bounds."
+ },
+ {
+  "id": "3173-S13",
+  "kind": "silent no-match",
+  "severity": "low",
+  "principle": "CLAUDE.md principle 1 (no silent error swallowing)",
+  "summary": "`Step::path` takes `.*` as a container named `*`. Page 100 makes it every child node; its own documentation says each part it does not support is refused by name, and this one resolves to nothing instead.",
+  "code": "crates/pdf-model/src/xfa/calculate.rs:87-130 (`Step::path`)",
+  "source": "XFA 3.3 page 100: \"The syntax \".*\" can be used to select all child nodes, regardless of their names\".",
+  "failing_test": "calculate.rs unit test: `Step::path(\"Receipt.*\")` is an error naming the construct, or resolves to every child of `Receipt`.",
+  "change": "Refuse it by name, or select every child.",
+  "fix_group": "G3 script-som: crates/pdf-model/src/xfa/calculate.rs, crates/pdf-model/src/xfa/calculate/activate.rs, crates/pdf-model/src/xfa/{validate.rs, redaction.rs}, crates/xfa-form/src/template.rs, crates/xfa-form/src/template/som.rs, crates/pdf-script-worker/src/client.rs",
+  "clauses": [
+   "XFA 3.3 page 100"
+  ],
+  "execution": "Not run: read-only round. Sizes are arithmetic from the code's stated bounds."
+ },
+ {
+  "id": "3173-S14",
+  "kind": "wrong name, silent",
+  "severity": "low",
+  "principle": "CLAUDE.md principle 5 (the specification is the only source of truth)",
+  "summary": "FormCalc lower-cases a reserved word after a separator. The parser accepts a keyword there so that a container named like one can be reached, but the token no longer holds its spelling, so `Detail.Step` looks for `step`. Identifiers are case sensitive, and page 1057 also says a keyword \"may not be used\" as one, so what the code offers is reached only by a container whose name is all lower case.",
+  "code": "crates/pdf-formcalc/src/parse.rs:676-678; crates/pdf-formcalc/src/lex.rs (`Kind::Keyword`)",
+  "source": "XFA 3.3 page 1057.",
+  "failing_test": "parse.rs unit test: `Detail.Step` gives a path whose second step is `Step`, or a syntax error that names the reserved word.",
+  "change": "Refuse the reserved word, which is the page's rule; or keep the source spelling in the token.",
+  "fix_group": "G5 formcalc-and-barcode: crates/pdf-formcalc/src/{lex.rs, parse.rs, eval.rs}, crates/xfa-form/src/{layout/barcode.rs, template/drawing/barcode.rs}",
+  "clauses": [
+   "XFA 3.3 page 1057"
+  ],
+  "execution": "Not run: read-only round. Sizes are arithmetic from the code's stated bounds."
+ },
+ {
+  "id": "3173-S15",
+  "kind": "wrong value, silent",
+  "severity": "low",
+  "principle": "CLAUDE.md principle 5 (the specification is the only source of truth)",
+  "summary": "`HasValue(x[*])` answers from the first occurrence. Page 1068 makes a set of values given to an argument that takes one an error exception, and page 1067 names the functions that take sets, `HasValue` not among them.",
+  "code": "crates/pdf-formcalc/src/eval.rs:997 (`has_value`, `nodes.first()`)",
+  "source": "XFA 3.3 pages 1067-1068.",
+  "failing_test": "eval.rs unit test: `HasValue(Item[*])` over two occurrences raises the exception the other single-valued arguments raise.",
+  "change": "Use the reader the other single-valued arguments use.",
+  "fix_group": "G5 formcalc-and-barcode: crates/pdf-formcalc/src/{lex.rs, parse.rs, eval.rs}, crates/xfa-form/src/{layout/barcode.rs, template/drawing/barcode.rs}",
+  "clauses": [
+   "XFA 3.3 pages 1067-1068"
+  ],
+  "execution": "Not run: read-only round. Sizes are arithmetic from the code's stated bounds."
+ },
+ {
+  "id": "3173-S16",
+  "kind": "unread tag, silent",
+  "severity": "low",
+  "principle": "CLAUDE.md principle 1 (no silent error swallowing)",
+  "summary": "A TIFF's `Orientation` (tag 274) is ignored without a word. Values 2 to 8 draw turned or mirrored, while the module says every arrangement it does not read is declined by its name. ADR 8813 does not mention the tag.",
+  "code": "crates/pdf-model/src/xfa/tiff.rs:35-47 (the module's claim), and its tag list, which has no 274",
+  "source": "Read here; ADR 8813.",
+  "failing_test": "tiff.rs unit test: a 2 by 1 image with tag 274 = 3 comes out turned by 180 degrees, or is refused by a message naming `Orientation`.",
+  "change": "Apply the eight orientations, which are index arithmetic, or decline the value by name.",
+  "fix_group": "G4 generated-page-media: crates/pdf-model/src/xfa/generated/{drawing.rs, drawing/picture.rs, scripted.rs}, crates/pdf-model/src/xfa/tiff.rs",
+  "execution": "Not run: read-only round. Sizes are arithmetic from the code's stated bounds."
+ },
+ {
+  "id": "3173-S17",
+  "kind": "unsaid substitution",
+  "severity": "low",
+  "principle": "CLAUDE.md principle 1 (no silent error swallowing)",
+  "summary": "A `checksum` keyword the page does not list draws a barcode without its check character. `prepare` turns an unknown keyword into `Checksum::None` under a comment saying it is refused below; nothing below refuses it, and the template reader notes no unusable attribute.",
+  "code": "crates/xfa-form/src/layout/barcode.rs:225-229; crates/xfa-form/src/template/drawing/barcode.rs:173",
+  "source": "XFA 3.3 page 613 lists the keywords.",
+  "failing_test": "layout/barcode.rs unit test: `code3Of9` with `checksum=\"Auto\"` is refused, or drawn with a note naming the attribute and its value.",
+  "change": "Return a refusal for a keyword `from_keyword` does not know, and correct the comment.",
+  "fix_group": "G5 formcalc-and-barcode: crates/pdf-formcalc/src/{lex.rs, parse.rs, eval.rs}, crates/xfa-form/src/{layout/barcode.rs, template/drawing/barcode.rs}",
+  "clauses": [
+   "XFA 3.3 page 613"
+  ],
+  "execution": "Not run: read-only round. Sizes are arithmetic from the code's stated bounds."
+ },
+ {
+  "id": "3173-S18",
+  "kind": "unsaid malformed input",
+  "severity": "low",
+  "principle": "CLAUDE.md principle 1 (no silent error swallowing)",
+  "summary": "Mismatched and unclosed tags in rich text pass as well-formed. `ElementEnd::Close` closes the top element without comparing names and nothing checks for open elements at the end, so `<p>One</b>` gives no `ReadPast::Malformed`, though that variant's documentation and its reader in the layout say such markup is noted.",
+  "code": "crates/xfa-form/src/rich_text/markup.rs:260 (`Close(..)`), :863 (`finish`); crates/xfa-form/src/layout/rich.rs:81-90",
+  "source": "Read here; XML 1.0 requires the end tag's name to match the start tag's.",
+  "failing_test": "markup.rs unit test: `<p>One</b>` and `<p>One` each read \"One\" and note `Malformed`.",
+  "change": "Keep each open element's name, compare it at the close, and note what is open at the end.",
+  "fix_group": "G2 rich-text: crates/xfa-form/src/rich_text/{markup.rs, style.rs}",
+  "execution": "Not run: read-only round. Sizes are arithmetic from the code's stated bounds."
+ },
+ {
+  "id": "3173-S19",
+  "kind": "text dropped, silent",
+  "severity": "low",
+  "principle": "CLAUDE.md principle 1 (no silent error swallowing)",
+  "summary": "Rich text namespaces are read by the spelling of the prefix. Only an element with no prefix is XHTML and only the prefix `xfa` carries the embedding attributes. `<h:p xmlns:h=\"http://www.w3.org/1999/xhtml\">` disappears with its text, and another prefix bound to the XFA data namespace loses its `embed`; neither is noted. Text nested deeper than 64 elements disappears the same way.",
+  "code": "crates/xfa-form/src/rich_text/markup.rs:231 (`xhtml`), :479-492 and :647-653 (`attribute(\"xfa\", ..)`), :421 (depth)",
+  "source": "Read here; Namespaces in XML 1.0, where the prefix is a proxy for the name it is bound to; XFA 3.3 page 1187.",
+  "failing_test": "markup.rs unit test: `<h:p xmlns:h=\"http://www.w3.org/1999/xhtml\">x</h:p>` reads \"x\"; 65 nested `<span>` around \"x\" either read it or note it.",
+  "change": "Resolve prefixes from the declarations in the string, with `xfa` bound as today where a string declares nothing; note text that is passed over.",
+  "fix_group": "G2 rich-text: crates/xfa-form/src/rich_text/{markup.rs, style.rs}",
+  "clauses": [
+   "XFA 3.3 page 1187"
+  ],
+  "execution": "Not run: read-only round. Sizes are arithmetic from the code's stated bounds."
+ }
+]
