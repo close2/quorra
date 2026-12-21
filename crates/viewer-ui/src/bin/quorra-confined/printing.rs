@@ -294,6 +294,7 @@ impl Host {
         let Some(job) = self.print.job.as_mut() else {
             return;
         };
+        let rendering = job.rendering();
         job.start_crossed(
             index,
             crossed.map(|crossed| {
@@ -305,7 +306,14 @@ impl Host {
                     press,
                 } = crossed;
                 (
-                    PrintingPage::crossed_onto(page, list, target, reports, press.as_ref()),
+                    PrintingPage::crossed_onto(
+                        page,
+                        list,
+                        target,
+                        reports,
+                        press.as_ref(),
+                        rendering,
+                    ),
                     press,
                 )
             }),

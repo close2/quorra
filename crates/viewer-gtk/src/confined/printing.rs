@@ -595,6 +595,7 @@ impl ConfinedWindow {
         let Some(index) = awaiting.take() else {
             return;
         };
+        let rendering = print.rendering();
         print.start_crossed(
             index,
             crossed.map(|crossed| {
@@ -606,7 +607,14 @@ impl ConfinedWindow {
                     press,
                 } = *crossed;
                 (
-                    PrintingPage::crossed_onto(page, list, target, reports, press.as_ref()),
+                    PrintingPage::crossed_onto(
+                        page,
+                        list,
+                        target,
+                        reports,
+                        press.as_ref(),
+                        rendering,
+                    ),
                     press,
                 )
             }),

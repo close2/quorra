@@ -471,7 +471,10 @@ print bound for a press whose own space the page composited in takes the same ro
 differently: `CpuRasterizer::rasterize_press` (`crates/render-cpu/src/press.rs`) reads the two
 rasters of the page's four components as ink on paper instead of converting them for a screen,
 because §11.4.7 converts a page only into a space it is not already in (ADR 9142), after putting
-§10.5's transfer functions on those planes, each colourant through its own (ADR 9174).
+§10.5's transfer functions on those planes, each colourant through its own (ADR 9174). A print
+converted into its press at the output instead takes `CpuRasterizer::rasterize_for_conversion`, the
+screen's road with the screen's three functions left off, because the device is the press: the
+press's four go on the converted ink afterwards (`CpuRasterizer::transfer_converted`, ADR 9206).
 
 ### The window's road for the same rectangle
 
@@ -545,7 +548,7 @@ flowchart TD
 `raster/crates/raster-gpu/src/raster.rs`, `raster/crates/raster-gpu/src/compute/price.rs`,
 `crates/viewer-device/src/renderer/sharp.rs`,
 `crates/viewer-device/src/renderer/lanes.rs`, ADR 1201, ADR 1082, ADR 1341, ADR 6309, ADR 6421, ADR 7949, ADR 8221, ADR 6469, ADR 0139, ADR 1758,
-ADR 0697, ADR 1831, ADR 8801, ADR 9142, ADR 9174 and `doc/oracle-and-corpus.md`. Redraw it when a rasteriser is added or retired, when the oracle
+ADR 0697, ADR 1831, ADR 8801, ADR 9142, ADR 9174, ADR 9206 and `doc/oracle-and-corpus.md`. Redraw it when a rasteriser is added or retired, when the oracle
 changes, when the window's lane changes the order of scene, viewport and device, or when
 ADR 1201 is superseded (it supersedes the *record* of ADR 0002 and is the current account of
 which rasteriser does what).

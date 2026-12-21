@@ -131,5 +131,5 @@ pub use thin_segment::{
 };
 pub use transfer_channel::{
     OpaqueFor, TransferBuilder, TransferChannel, TransferDevice, TransferMap, TransferRun,
-    resolve_press_transfers, resolve_transfers, shape_of,
+    resolve_converted_transfers, resolve_press_transfers, resolve_transfers, shape_of,
 };

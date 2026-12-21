@@ -160,7 +160,8 @@ impl Spool {
     /// Adds one page drawn in `press`'s own components (ADR 9142), `width` × `height` points on
     /// the sheet: its ink written as it is, under the press's profile, with nothing converted —
     /// §11.4.7's spaces are equivalent, so §8.6.5.7's conversion "from 4 components to 3 and back
-    /// to 4" is not made.
+    /// to 4" is not made. A page already converted into the press, its §10.5 functions on the
+    /// ink (ADR 9206), is written the same way: its ink is as final as a page drawn in the press.
     ///
     /// # Errors
     ///
@@ -393,6 +394,10 @@ impl SpoolingJob {
             self.add_inked(number, &inked, press);
             return;
         }
+        if let Some(converted) = sheet.converted {
+            self.add_converted(number, &converted, press);
+            return;
+        }
         let Some(raster) = sheet.raster else {
             return;
         };
@@ -417,20 +422,52 @@ impl SpoolingJob {
             other => other,
         };
         match added {
-            Ok(Colourants::PressCmyk) => {
-                self.in_press = self.in_press.saturating_add(1);
-                let named = press
-                    .and_then(|press| press.intent.condition.clone())
-                    .unwrap_or_else(|| "its output intent's press".to_owned());
-                if !self.presses_named.contains(&named) {
-                    self.notes.push(format!(
-                        "printing in the colourants of {named}, through the output intent's \
-                         \"from CIE\" table (ISO 32000-2 §14.11.5)"
-                    ));
-                    self.presses_named.push(named);
-                }
-            }
+            Ok(Colourants::PressCmyk) => self.converted_into(press),
             Ok(Colourants::Rgb) => self.in_rgb = self.in_rgb.saturating_add(1),
+            Err(error) => self
+                .notes
+                .push(format!("page {number} did not print: {error}")),
+        }
+    }
+
+    /// One more page in a press's colourants through its `B2A` table, the press said once a job.
+    fn converted_into(&mut self, press: Option<&PrintPress>) {
+        self.in_press = self.in_press.saturating_add(1);
+        let named = press
+            .and_then(|press| press.intent.condition.clone())
+            .unwrap_or_else(|| "its output intent's press".to_owned());
+        if !self.presses_named.contains(&named) {
+            self.notes.push(format!(
+                "printing in the colourants of {named}, through the output intent's \
+                 \"from CIE\" table (ISO 32000-2 §14.11.5)"
+            ));
+            self.presses_named.push(named);
+        }
+    }
+
+    /// A page converted into its press on its own thread, its §10.5 functions already on the
+    /// press's components (ADR 9206): written as it came, under the press's profile. Only a job
+    /// that spools in the press's colourants asks for one, so one reaching a job that does not is
+    /// said and left out, as [`Self::add_inked`] leaves out a page drawn in the press.
+    fn add_converted(
+        &mut self,
+        number: usize,
+        converted: &render_cpu::PressRaster,
+        press: Option<&PrintPress>,
+    ) {
+        let Some(press) = press.filter(|_| self.press_cmyk) else {
+            self.notes.push(format!(
+                "page {number} did not print: it was converted into its press's colourants, \
+                 which this job does not send"
+            ));
+            return;
+        };
+        let (width, height) = (
+            raster_points(converted.width, self.scale),
+            raster_points(converted.height, self.scale),
+        );
+        match self.spool.add_inked_page(converted, width, height, press) {
+            Ok(()) => self.converted_into(Some(press)),
             Err(error) => self
                 .notes
                 .push(format!("page {number} did not print: {error}")),
@@ -531,7 +568,7 @@ pub fn spool_granted(
         };
         let press = printed.press.clone();
         let sheet = if press_cmyk {
-            crate::printing::PrintingPage::start_onto(printed)
+            crate::printing::PrintingPage::start_onto(printed, rendering)
         } else {
             crate::printing::PrintingPage::start(printed)
         }

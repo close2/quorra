@@ -66,10 +66,8 @@ functions: where do they go?
 
 ## What is left
 
-- A page composited in RGB and converted through the intent's `B2A` takes its transfer
-  functions on the screen's RGB before the conversion (ADR 3909's path); §10.5 puts them on the
-  press's four components after it. Building that needs the functions applied to the converted
-  spool, which `print_conversion` does not yet see.
+- Nothing. A page composited in RGB and converted through the intent's `B2A` takes its transfer
+  functions on the press's four components after the conversion (ADR 9206).
 
 ## What it costs
 

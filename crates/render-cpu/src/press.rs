@@ -15,10 +15,10 @@
 //! is laid on paper and read as ink. Which press the list composites in is the interpreter's to
 //! say, and whether it is the print's is the caller's (`pdf_model::output_intent::PrintPress`).
 
-use pdf_render::{DisplayList, TargetSpec};
+use pdf_render::{DisplayList, Raster, TargetSpec};
 
 use crate::surface::Surface;
-use crate::{CpuRasterError, CpuRasterizer};
+use crate::{CpuRasterError, CpuRasterizer, ScreenTransfers};
 
 /// A page drawn in a press's own four components and laid on paper: four bytes a pixel, row-major
 /// with no padding, each a colourant's ink from 0 (none) to 255 (solid), in the order cyan,
@@ -128,6 +128,61 @@ impl CpuRasterizer {
             width: target.width,
             height: target.height,
             cmyk,
+        })
+    }
+
+    /// [`pdf_render::Rasterizer::rasterize`] of a page a print converts into a CMYK press at the
+    /// output (ADR 3909): the same draw, with §10.5's functions left off the screen's colour. ISO
+    /// 32000-2 §10.5:
+    ///
+    /// > In the sequence of steps for processing colours, the PDF processor shall apply the
+    /// > transfer function after performing any needed conversions between colour spaces.
+    ///
+    /// and the device here is the press, not the screen, so the functions go on its four
+    /// components once the raster is converted into them, [`Self::transfer_converted`]. On a page
+    /// that states no transfer the raster is the one `rasterize` draws. A page drawn as §10.8.3's
+    /// simulated press keeps that device's functions on its planes. ADR 9206.
+    ///
+    /// # Errors
+    ///
+    /// As [`pdf_render::Rasterizer::rasterize`].
+    pub fn rasterize_for_conversion(
+        &mut self,
+        list: &DisplayList,
+        target: TargetSpec,
+    ) -> Result<Raster, CpuRasterError> {
+        self.draw_shown(
+            list,
+            Surface::whole(target),
+            ScreenTransfers::LeftForTheOutput,
+        )
+    }
+
+    /// §10.5's functions on a page [`Self::rasterize_for_conversion`] drew and the caller converted
+    /// into a CMYK press: `cmyk` four bytes a pixel as [`PressRaster::cmyk`] holds them, laid on
+    /// paper, `target`'s size. Each pixel takes the function §11.7.5.2 chooses for it, on all four
+    /// of the press's components, "a CMYK device shall use all four"
+    /// (`pdf_render::resolve_converted_transfers`). Nothing happens on a page that states no
+    /// transfer, or one drawn as the simulated press, whose functions are already on its planes.
+    ///
+    /// # Errors
+    ///
+    /// A shape list's coverage the rasteriser could not draw.
+    pub fn transfer_converted(
+        &self,
+        list: &DisplayList,
+        target: TargetSpec,
+        cmyk: &mut [u8],
+    ) -> Result<(), CpuRasterError> {
+        let Some(channel) = list
+            .transfers()
+            .filter(|channel| channel.device() == pdf_render::TransferDevice::Screen)
+        else {
+            return Ok(());
+        };
+        let whole = Surface::whole(target);
+        pdf_render::resolve_converted_transfers(channel, list, target, cmyk, |shapes| {
+            self.coverage(shapes, target, whole)
         })
     }
 }

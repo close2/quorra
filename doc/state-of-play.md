@@ -497,7 +497,8 @@ on its own side, a worker that goes ending the job with nothing sent (ADR 9110).
 route a page whose group composites in that same press is drawn in it and written as drawn, with
 nothing converted (§11.4.7, §8.6.5.7; ADR 9142); the press is the job's output device, so a page
 that states no blending space composites in it too, and §10.5's transfer functions go on its
-planes (ADR 9174); and an `ipps://` printer is reached over `rustls`
+planes (ADR 9174), or, on a page converted through the intent's `B2A`, on the press's four
+components after the conversion (ADR 9206); and an `ipps://` printer is reached over `rustls`
 once its address passes the check a submit-form URL passes (ADR 9143). The resolution is the printer's, clamped to 150–600 dots per inch with 300 where none is
 reported, and §12.2's half of Table 147 — scaling, duplex, tray, page range, copies — is what a
 dialogue opens on, the tray box putting each page on paper of its own size where it is checked (ADR

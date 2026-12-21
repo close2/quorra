@@ -24,8 +24,9 @@
 //! # What this module is
 //!
 //! The channel is what carries the clause's answer from `pdf_model`'s interpreter to a backend,
-//! and [`resolve_transfers`] — with [`resolve_press_transfers`] for the simulated press, which
-//! chooses by the same walk — is the one statement of what it means — **trap 2**: two backends
+//! and [`resolve_transfers`] — with [`resolve_press_transfers`] for the simulated press and
+//! [`resolve_converted_transfers`] for a page converted into a press at the output, which choose
+//! by the same walk — is the one statement of what it means — **trap 2**: two backends
 //! asked to decide which function a pixel takes would answer it apart, and the divergence would
 //! be invisible.
 //!
@@ -301,7 +302,9 @@ pub struct TransferChannel {
 /// > function only, and a CMYK device shall use all four.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum TransferDevice {
-    /// The screen, an RGB device: [`resolve_transfers`], over the finished raster.
+    /// The screen, an RGB device: [`resolve_transfers`], over the finished raster — or, where the
+    /// page is printed by converting it into a CMYK press at the output, that press:
+    /// [`resolve_converted_transfers`], over the converted page (ADR 9206).
     #[default]
     Screen,
     /// §10.8.3's simulated press, a CMYK device with spot colourants:
@@ -641,9 +644,7 @@ pub fn resolve_press_transfers<E>(
             let every = OpaqueFor::new([true; 4], Vec::new());
             let opaque_for = run.opaque_for().unwrap_or(&every);
             Some(PressTables {
-                process: std::array::from_fn(|index| {
-                    map.process.get(index).filter(|_| opaque_for.process(index))
-                }),
+                process: process_tables(run)?,
                 spots: (0..spots
                     .len()
                     .saturating_mul(crate::separation::COLOURANTS_PER_PLANE))
@@ -694,6 +695,65 @@ pub fn resolve_press_transfers<E>(
         }
     }
     Ok(())
+}
+
+/// Applies §11.7.5.2's chosen function to a page converted into a CMYK press at the output — the
+/// counterpart of [`resolve_press_transfers`] for a page that was composited in the screen's colour
+/// and separated afterwards through the press's own table (`pdf_colour::print_conversion`, ADR
+/// 3909). ISO 32000-2 §10.5:
+///
+/// > In the sequence of steps for processing colours, the PDF processor shall apply the transfer
+/// > function after performing any needed conversions between colour spaces.
+///
+/// and "a CMYK device shall use all four", so the screen's three are not applied to the page before
+/// its conversion and the press's four are applied to it here, after. `cmyk` is the converted page,
+/// four bytes a pixel in the order cyan, magenta, yellow, black, each a colourant's ink from 0 (none)
+/// to 255 (solid), laid on paper and therefore opaque: a component is its straight value, and the
+/// clause's "converted to additive form by subtracting it from 1.0" is the complement of the byte,
+/// in and out. The choice of function per pixel is [`resolve_transfers`]'s walk, and a run whose
+/// marks overprint a component from the backdrop leaves that component to the page's default
+/// ([`OpaqueFor`], ADR 3806). ADR 9206.
+///
+/// # Errors
+///
+/// Whatever `coverage` returns: a backend's own failure to rasterise a shape list.
+pub fn resolve_converted_transfers<E>(
+    channel: &TransferChannel,
+    list: &DisplayList,
+    target: TargetSpec,
+    cmyk: &mut [u8],
+    coverage: impl FnMut(&DisplayList) -> Result<Vec<u8>, E>,
+) -> Result<(), E> {
+    let chosen = choose(channel, list, target, coverage)?;
+    let tables: Vec<Option<[Option<&[u8; 256]>; 4]>> =
+        channel.runs().iter().map(process_tables).collect();
+    for (pixel, slot) in cmyk.as_chunks_mut::<4>().0.iter_mut().zip(&chosen) {
+        let Some(process) = slot
+            .and_then(|number| tables.get(number as usize))
+            .and_then(Option::as_ref)
+        else {
+            continue;
+        };
+        for (ink, table) in pixel.iter_mut().zip(process) {
+            let additive = usize::from(u8::MAX.saturating_sub(*ink));
+            if let Some(&mapped) = table.and_then(|table| table.get(additive)) {
+                *ink = u8::MAX.saturating_sub(mapped);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A run's table for each of a press's process colourants — cyan, magenta, yellow and black — or
+/// `None` for the whole run where it carries no function, and for a component it leaves to the
+/// page's default because its marks overprint that component from the backdrop ([`OpaqueFor`]).
+fn process_tables(run: &TransferRun) -> Option<[Option<&[u8; 256]>; 4]> {
+    let map = run.map()?;
+    let every = OpaqueFor::new([true; 4], Vec::new());
+    let opaque_for = run.opaque_for().unwrap_or(&every);
+    Some(std::array::from_fn(|index| {
+        map.process.get(index).filter(|_| opaque_for.process(index))
+    }))
 }
 
 /// One run's table for each component of §10.8.3's simulated press, or `None` where the run leaves

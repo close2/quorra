@@ -19,7 +19,10 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::Duration;
 
-use pdf_render::{DisplayList, Interrupt, Raster, Rasterizer as _, TargetSpec};
+use pdf_model::icc::Rendering;
+use pdf_model::output_intent::PrintPress;
+use pdf_model::print_conversion::PrintConversion;
+use pdf_render::{DisplayList, Interrupt, Raster, Rasterizer as _, TargetSpec, TransferDevice};
 use render_cpu::{CpuRasterError, CpuRasterizer, PressRaster};
 
 /// How long a toolkit waits for a sheet before it turns its loop once more.
@@ -36,6 +39,9 @@ pub enum Drawn {
     /// The page as its press's own components on paper, where it composites in the press its
     /// print is for (ADR 9142).
     Inked(PressRaster),
+    /// The page converted into its print's press through the intent's `B2A` table, with §10.5's
+    /// functions on the press's four components after the conversion (ADRs 3909, 9206).
+    Converted(PressRaster),
     /// The reader stopped the job while this page was drawing; nothing of it is printed.
     Stopped,
     /// The rasteriser refused the page, in its words.
@@ -61,7 +67,7 @@ impl SheetDrawing {
     /// to remove.
     #[must_use]
     pub fn start(list: Arc<DisplayList>, target: TargetSpec) -> Self {
-        Self::start_on(list, target, false)
+        Self::start_on(list, target, false, None)
     }
 
     /// [`Self::start`], drawing the page in its press's own components where it composites in
@@ -69,11 +75,20 @@ impl SheetDrawing {
     /// refuses is drawn as [`Self::start`] draws it, for the conversion at the output.
     #[must_use]
     pub fn start_inked(list: Arc<DisplayList>, target: TargetSpec) -> Self {
-        Self::start_on(list, target, true)
+        Self::start_on(list, target, true, None)
     }
 
-    /// The draw, inked or as the screen draws it.
-    fn start_on(list: Arc<DisplayList>, target: TargetSpec, inked: bool) -> Self {
+    /// The draw, inked or as the screen draws it — or, where `conversion` is the press the job
+    /// spools in and the page carries §10.5's functions, converted here so that they go on the
+    /// press's components after the conversion rather than on the screen's before it (ADR 9206).
+    /// A page that carries none is converted where the spool converts every other page, which
+    /// gives the same ink.
+    fn start_on(
+        list: Arc<DisplayList>,
+        target: TargetSpec,
+        inked: bool,
+        conversion: Option<PrintConversion>,
+    ) -> Self {
         let interrupt = Interrupt::new();
         let (sending, answer) = mpsc::channel();
         let raised = interrupt.clone();
@@ -89,8 +104,14 @@ impl SheetDrawing {
                 } else {
                     None
                 };
-                let drawn = pressed
-                    .unwrap_or_else(|| rasterizer.rasterize(&list, target).map(Drawn::Drawn));
+                let conversion = conversion.filter(|_| {
+                    list.transfers()
+                        .is_some_and(|channel| channel.device() == TransferDevice::Screen)
+                });
+                let drawn = pressed.unwrap_or_else(|| match conversion {
+                    Some(conversion) => converted(&mut rasterizer, &list, target, &conversion),
+                    None => rasterizer.rasterize(&list, target).map(Drawn::Drawn),
+                });
                 // A job that has gone has nobody to hand the sheet to.
                 let _ = sending.send(drawn);
             });
@@ -151,6 +172,37 @@ impl SheetDrawing {
     }
 }
 
+/// A page converted into its print's press with §10.5's functions on the press's four components.
+/// ISO 32000-2 §10.5:
+///
+/// > In the sequence of steps for processing colours, the PDF processor shall apply the transfer
+/// > function after performing any needed conversions between colour spaces.
+///
+/// So the page is drawn with its functions left off the screen's colour, converted by the
+/// intent's table exactly as the spool converts every other page, and mapped on the ink.
+///
+/// # Errors
+///
+/// As the rasteriser's draw and coverage; a converted raster of the wrong shape is a refusal.
+fn converted(
+    rasterizer: &mut CpuRasterizer,
+    list: &DisplayList,
+    target: TargetSpec,
+    conversion: &PrintConversion,
+) -> Result<Drawn, CpuRasterError> {
+    let raster = rasterizer.rasterize_for_conversion(list, target)?;
+    let mut cmyk = match conversion.separate(&raster.data, raster.width, raster.height) {
+        Ok(cmyk) => cmyk,
+        Err(shape) => return Ok(Drawn::Refused(shape.to_string())),
+    };
+    rasterizer.transfer_converted(list, target, &mut cmyk)?;
+    Ok(Drawn::Converted(PressRaster {
+        width: raster.width,
+        height: raster.height,
+        cmyk,
+    }))
+}
+
 /// A sheet nobody waits for any longer — a job ended, a window closed — is not worth the processor
 /// time and the raster's memory, so letting go of it stops its draw.
 impl Drop for SheetDrawing {
@@ -184,6 +236,9 @@ pub struct PrintedSheet {
     pub raster: Option<Raster>,
     /// Its press's components on paper, where it was drawn in them instead (ADR 9142).
     pub inked: Option<PressRaster>,
+    /// Its press's components on paper, where it was converted into them on its own thread
+    /// because it carries §10.5's functions (ADR 9206).
+    pub converted: Option<PressRaster>,
     /// Every sentence the page leaves: the core's reports, what its draw met afterwards, and why
     /// it did not print where it did not.
     pub reports: Vec<String>,
@@ -195,24 +250,30 @@ impl PrintingPage {
     /// Starts drawing the page `Query::PrintPage` answered with.
     #[must_use]
     pub fn start(printed: Box<viewer_core::PrintPage>) -> Self {
-        Self::start_as(printed, false)
+        Self::start_as(printed, false, None)
     }
 
     /// Starts drawing the page `Query::PrintPage` answered with, for a job that spools in its
     /// press's colourants: in the press's own components where the page composites in them
     /// ([`pdf_model::output_intent::PrintPress::drawn_in`], ADR 9142), otherwise as
-    /// [`Self::start`] draws it.
+    /// [`Self::start`] draws it — converted into the press under `rendering` on the sheet's own
+    /// thread where the page carries §10.5's functions (ADR 9206).
     #[must_use]
-    pub fn start_onto(printed: Box<viewer_core::PrintPage>) -> Self {
+    pub fn start_onto(printed: Box<viewer_core::PrintPage>, rendering: Rendering) -> Self {
         let inked = printed.press.as_ref().is_some_and(|press| press.drawn_in);
-        Self::start_as(printed, inked)
+        let conversion = conversion_into(printed.press.as_ref(), rendering);
+        Self::start_as(printed, inked, conversion)
     }
 
-    /// The page's draw, inked or as the screen draws it.
-    fn start_as(printed: Box<viewer_core::PrintPage>, inked: bool) -> Self {
-        let drawing = printed
-            .target
-            .map(|target| SheetDrawing::start_on(Arc::clone(&printed.list), target, inked));
+    /// The page's draw, inked, converted or as the screen draws it.
+    fn start_as(
+        printed: Box<viewer_core::PrintPage>,
+        inked: bool,
+        conversion: Option<PrintConversion>,
+    ) -> Self {
+        let drawing = printed.target.map(|target| {
+            SheetDrawing::start_on(Arc::clone(&printed.list), target, inked, conversion)
+        });
         Self {
             page: printed.page,
             reports: printed.reports.clone(),
@@ -246,21 +307,24 @@ impl PrintingPage {
 
     /// [`Self::crossed`], for a job that spools in `press`'s colourants: drawn in the press's own
     /// components where the worker said the page composites in them, as [`Self::start_onto`]
-    /// draws an in-process page (ADR 9142).
+    /// draws an in-process page (ADR 9142), and converted under `rendering` where it carries
+    /// §10.5's functions (ADR 9206).
     #[must_use]
     pub fn crossed_onto(
         page: usize,
         list: Arc<DisplayList>,
         target: Option<TargetSpec>,
         reports: Vec<String>,
-        press: Option<&pdf_model::output_intent::PrintPress>,
+        press: Option<&PrintPress>,
+        rendering: Rendering,
     ) -> Self {
         let inked = press.is_some_and(|press| press.drawn_in);
+        let conversion = conversion_into(press, rendering);
         Self {
             page,
             reports,
             asked_after: None,
-            drawing: target.map(|target| SheetDrawing::start_on(list, target, inked)),
+            drawing: target.map(|target| SheetDrawing::start_on(list, target, inked, conversion)),
         }
     }
 
@@ -293,6 +357,7 @@ impl PrintingPage {
                 page,
                 raster: None,
                 inked: None,
+                converted: None,
                 reports,
                 stopped: false,
             };
@@ -303,6 +368,7 @@ impl PrintingPage {
                 page,
                 raster: None,
                 inked: None,
+                converted: None,
                 reports,
                 stopped: true,
             };
@@ -312,26 +378,35 @@ impl PrintingPage {
         if let Some(printed) = asked_after {
             reports.extend(printed.faults_after_drawing());
         }
-        let (raster, inked) = match drawn {
-            Drawn::Drawn(raster) => (Some(raster), None),
-            Drawn::Inked(inked) => (None, Some(inked)),
+        let (raster, inked, converted) = match drawn {
+            Drawn::Drawn(raster) => (Some(raster), None, None),
+            Drawn::Inked(inked) => (None, Some(inked), None),
+            Drawn::Converted(converted) => (None, None, Some(converted)),
             Drawn::Refused(refusal) => {
                 reports.push(format!(
                     "page {} did not print: {refusal}",
                     page.saturating_add(1)
                 ));
-                (None, None)
+                (None, None, None)
             }
-            Drawn::Stopped => (None, None),
+            Drawn::Stopped => (None, None, None),
         };
         PrintedSheet {
             page,
             raster,
             inked,
+            converted,
             reports,
             stopped: false,
         }
     }
+}
+
+/// The conversion into `press` under `rendering`, where the press can be converted into: one with
+/// no `B2A` is none, and its page is drawn as the screen draws it, for the spool to send in RGB and
+/// say why (`crate::spool::SpoolingJob::add_sheet`).
+fn conversion_into(press: Option<&PrintPress>, rendering: Rendering) -> Option<PrintConversion> {
+    press.and_then(|press| PrintConversion::new(Arc::clone(&press.profile), rendering).ok())
 }
 
 #[cfg(test)]

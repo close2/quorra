@@ -304,3 +304,77 @@ fn a_page_stating_no_blending_space_prints_in_the_press_it_is_printed_on() {
     let spooled = spool_granted(&mut viewer, 0..1, scale, false, Rendering::compensating());
     assert_eq!((spooled.in_press, spooled.in_rgb), (0, 1));
 }
+
+/// ISO 32000-2 §10.5 on a page converted into the press at the output (ADR 9206): "the PDF
+/// processor shall apply the transfer function after performing any needed conversions between
+/// colour spaces", and "a CMYK device shall use all four". A page whose group states RGB is
+/// converted through the intent's `B2A`, so its `/TR`, here the Type 2 function `1 − x`, goes on
+/// the press's four components after that conversion: each ink `c` is passed as additive `1 − c`
+/// and comes back as `c`, additive, so the spooled ink is `1 − c` of the red the page painted. The
+/// expected value is the same page drawn with no function, converted, then complemented — and it
+/// is not what converting the screen's mapped colour, cyan, would give. Sent to a printer that
+/// takes no CMYK the device is the screen's RGB, and red maps to cyan.
+#[test]
+fn a_converted_page_takes_its_transfer_functions_after_the_conversion() {
+    let group = b"/Group << /S /Transparency /CS /DeviceRGB >> /Resources << /ExtGState << /G \
+                  << /TR << /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >> >> >> >>";
+    let mapped = || document_of(group, b"/G gs 1 0 0 rg 0 0 20 10 re f");
+    let (mut viewer, scale) = granted_of(mapped());
+    let rendering = Rendering::compensating();
+    let spooled = spool_granted(&mut viewer, 0..1, scale, true, rendering);
+    assert_eq!(
+        (spooled.in_press, spooled.in_rgb),
+        (1, 0),
+        "{:?}",
+        spooled.notes
+    );
+    assert!(
+        spooled
+            .notes
+            .iter()
+            .any(|note| note.contains("\"from CIE\" table")),
+        "{:?}",
+        spooled.notes
+    );
+    let (plain, _) = granted_of(document_of(
+        b"/Group << /S /Transparency /CS /DeviceRGB >>",
+        b"1 0 0 rg 0 0 20 10 re f",
+    ));
+    let Answer::PrintPage(printed) = plain.query(Query::PrintPage(0)) else {
+        panic!("the granted job hands out page one");
+    };
+    let raster = CpuRasterizer::new()
+        .rasterize(&printed.list, printed.target.expect("a target"))
+        .expect("the page draws");
+    let press = Arc::new(Profile::parse(PRESS).expect("the press parses"));
+    let conversion = PrintConversion::new(press, rendering).expect("GRACoL carries B2A tables");
+    let red = conversion
+        .separate(&raster.data, raster.width, raster.height)
+        .expect("the raster's shape");
+    let expected: Vec<u8> = red.iter().map(|ink| u8::MAX - ink).collect();
+    let (document, image) = spooled_image(spooled.bytes);
+    let samples = document
+        .decoded_stream_data(&image)
+        .expect("the image decodes");
+    assert_eq!(&samples[..], expected.as_slice());
+    let before = conversion.cmyk_of([0.0, 1.0, 1.0]).map(|ink| ink * 255.0);
+    assert!(
+        samples
+            .get(0..4)
+            .zip(Some(before))
+            .is_some_and(|(spooled, before)| spooled
+                .iter()
+                .zip(before)
+                .any(|(&ink, old)| (f32::from(ink) - old).abs() > 8.0)),
+        "the functions on the screen's colour before the conversion give another ink"
+    );
+
+    let (mut viewer, scale) = granted_of(mapped());
+    let spooled = spool_granted(&mut viewer, 0..1, scale, false, rendering);
+    assert_eq!((spooled.in_press, spooled.in_rgb), (0, 1));
+    let (document, image) = spooled_image(spooled.bytes);
+    let samples = document
+        .decoded_stream_data(&image)
+        .expect("the image decodes");
+    assert_eq!(&samples[0..3], &[0, 255, 255]);
+}

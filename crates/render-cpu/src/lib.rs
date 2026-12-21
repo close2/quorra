@@ -495,8 +495,19 @@ impl Rasterizer for CpuRasterizer {
     }
 
     fn rasterize(&mut self, list: &DisplayList, target: TargetSpec) -> Result<Raster, Self::Error> {
-        self.draw_shown(list, Surface::whole(target))
+        self.draw_shown(list, Surface::whole(target), ScreenTransfers::Applied)
     }
+}
+
+/// Whether a draw applies §10.5's functions to the screen's colour, where the page's channel is the
+/// screen's: everywhere but a page converted into a press at the output, whose functions belong on
+/// the press's components after that conversion (ADR 9206).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ScreenTransfers {
+    /// On the finished raster, which is the screen's: [`Rasterizer::rasterize`].
+    Applied,
+    /// Left for the device the raster is converted into: [`CpuRasterizer::rasterize_for_conversion`].
+    LeftForTheOutput,
 }
 
 /// What [`CpuRasterizer::composite_page`] hands its callers: the page composited onto transparency,
@@ -527,7 +538,11 @@ impl CpuRasterizer {
         page: TargetSpec,
         window: Shown,
     ) -> Result<Raster, CpuRasterError> {
-        self.draw_shown(list, Surface::showing(page, window))
+        self.draw_shown(
+            list,
+            Surface::showing(page, window),
+            ScreenTransfers::Applied,
+        )
     }
 
     /// [`Rasterizer::rasterize`] of what `whole` shows: the page, or a window of it. `target` below
@@ -705,7 +720,12 @@ impl CpuRasterizer {
         Ok((pixmap, pair))
     }
 
-    fn draw_shown(&mut self, list: &DisplayList, whole: Surface) -> Result<Raster, CpuRasterError> {
+    fn draw_shown(
+        &mut self,
+        list: &DisplayList,
+        whole: Surface,
+        screen_transfers: ScreenTransfers,
+    ) -> Result<Raster, CpuRasterError> {
         let target = whole.shown.target(whole.page);
         let (mut pixmap, pair) = self.composite_page(list, whole)?;
         if let Some((space, ink)) = pair {
@@ -748,11 +768,13 @@ impl CpuRasterizer {
         // Nothing runs here on a list that states no transfer, which is all but one of the corpus
         // (`pdf-model`'s `examples/transfer_function_census`).
         //
-        // On §10.8.3's simulated press the functions were applied to the planes above instead.
-        if let Some(channel) = list
-            .transfers()
-            .filter(|channel| channel.device() == pdf_render::TransferDevice::Screen)
-        {
+        // On §10.8.3's simulated press the functions were applied to the planes above instead,
+        // and a page bound for a conversion into a press at the output takes them after it
+        // (`Self::rasterize_for_conversion`, ADR 9206).
+        if let Some(channel) = list.transfers().filter(|channel| {
+            channel.device() == pdf_render::TransferDevice::Screen
+                && screen_transfers == ScreenTransfers::Applied
+        }) {
             pdf_render::resolve_transfers(channel, list, target, &mut data, |shapes| {
                 self.coverage(shapes, target, whole)
             })?;

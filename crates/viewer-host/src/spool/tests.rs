@@ -132,6 +132,7 @@ fn an_inked_page_is_spooled_as_drawn_under_the_presss_profile() {
         page: 0,
         raster: None,
         inked: Some(inked.clone()),
+        converted: None,
         reports: Vec::new(),
         stopped: false,
     };

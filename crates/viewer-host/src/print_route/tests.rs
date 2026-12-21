@@ -29,6 +29,7 @@ fn drawn(page: usize, report: &str) -> PrintedSheet {
             data: vec![255, 0, 0, 255, 0, 0, 255, 255],
         }),
         inked: None,
+        converted: None,
         reports: vec![report.to_owned()],
         stopped: false,
     }

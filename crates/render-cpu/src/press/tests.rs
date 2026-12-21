@@ -170,3 +170,64 @@ fn transfer_functions_go_on_the_presss_planes() {
     assert_eq!(at(&drawn, 2, 2), [255, 255, 255, 0]);
     assert_eq!(at(&drawn, 7, 2), [0, 0, 0, 0]);
 }
+
+/// ISO 32000-2 §10.5 on a page converted into a press at the output: "the PDF processor shall
+/// apply the transfer function after performing any needed conversions between colour spaces", and
+/// "a CMYK device shall use all four". So the draw for the conversion leaves the screen's colour as
+/// the page painted it — a red `1 0 0 rg` square stays `(255, 0, 0)` though `rasterize` maps it
+/// through `1 − x` to `(0, 255, 255)` — and the functions go on the converted ink. There, each
+/// colourant `c` is passed as additive `1 − c` ("converted to additive form by subtracting it from
+/// 1.0") and `1 − x` answers `c`, additive again, so the ink is `1 − c`: a converted
+/// `(255, 128, 0, 64)` becomes `(0, 127, 255, 191)` under the mark. Paper outside it takes the
+/// page's default and keeps whatever the conversion gave it.
+#[test]
+fn a_converted_page_takes_its_transfer_functions_on_the_presss_four() {
+    let mut list = page();
+    let mark = fill(
+        square(0.0, 0.0, 5.0),
+        Color {
+            r: 1.0,
+            g: 0.0,
+            b: 0.0,
+            a: 1.0,
+        },
+    );
+    let mut table = [0_u8; 256];
+    for (input, output) in (0_u8..=255).zip(table.iter_mut()) {
+        *output = 255 - input;
+    }
+    let mut transfers = pdf_render::TransferBuilder::default();
+    transfers.push(
+        Some(Arc::new(pdf_render::TransferMap::uniform(table))),
+        &mark,
+    );
+    list.push(mark);
+    list.set_transfers(transfers.finish().expect("one mark carries a function"));
+    let mut rasterizer = CpuRasterizer::new();
+    let pixel = |raster: &pdf_render::Raster, x: usize, y: usize| -> [u8; 4] {
+        *raster
+            .data
+            .as_chunks::<4>()
+            .0
+            .get(y * SIDE as usize + x)
+            .expect("a pixel of the raster")
+    };
+    let screen = pdf_render::Rasterizer::rasterize(&mut rasterizer, &list, target())
+        .expect("the screen's draw");
+    assert_eq!(pixel(&screen, 2, 2), [0, 255, 255, 255]);
+    let unmapped = rasterizer
+        .rasterize_for_conversion(&list, target())
+        .expect("the draw a conversion takes");
+    assert_eq!(pixel(&unmapped, 2, 2), [255, 0, 0, 255]);
+    let mut cmyk = [255_u8, 128, 0, 64].repeat(SIDE as usize * SIDE as usize);
+    rasterizer
+        .transfer_converted(&list, target(), &mut cmyk)
+        .expect("the functions on the converted page");
+    let converted = crate::PressRaster {
+        width: SIDE,
+        height: SIDE,
+        cmyk,
+    };
+    assert_eq!(at(&converted, 2, 2), [0, 127, 255, 191]);
+    assert_eq!(at(&converted, 7, 7), [255, 128, 0, 64]);
+}

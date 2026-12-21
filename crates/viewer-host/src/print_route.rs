@@ -453,6 +453,8 @@ pub struct PressPrint {
     queue: String,
     /// The scale every page is drawn at.
     scale: f32,
+    /// The transform and compensation every page is converted into its press under.
+    rendering: Rendering,
     /// The pages still to draw, zero-based, in order.
     pages: std::collections::VecDeque<usize>,
     /// How many pages the job prints.
@@ -484,13 +486,15 @@ impl PressPrint {
         let scale = grant.scale(dpi);
         let queue = route.queue.clone();
         let of = pages.len();
+        let rendering = Rendering::default();
         Self {
             queue,
             scale,
+            rendering,
             pages: pages.into(),
             of,
             drawing: None,
-            job: PressJob::start(route, grant, scale, Rendering::default(), title, template),
+            job: PressJob::start(route, grant, scale, rendering, title, template),
             closed: false,
             said: Vec::new(),
             stopped: None,
@@ -501,6 +505,13 @@ impl PressPrint {
     #[must_use]
     pub fn scale(&self) -> f32 {
         self.scale
+    }
+
+    /// The transform and compensation every page is converted into its press under: what a
+    /// confined window hands `crate::printing::PrintingPage::crossed_onto` for a page it draws.
+    #[must_use]
+    pub fn rendering(&self) -> Rendering {
+        self.rendering
     }
 
     /// How many pages the job prints.
@@ -515,7 +526,10 @@ impl PressPrint {
         match answer {
             Some(printed) => {
                 let press = printed.press.clone();
-                self.drawing = Some((crate::printing::PrintingPage::start_onto(printed), press));
+                self.drawing = Some((
+                    crate::printing::PrintingPage::start_onto(printed, self.rendering),
+                    press,
+                ));
             }
             None => self.stop_on(crate::printing::not_to_print(index)),
         }
