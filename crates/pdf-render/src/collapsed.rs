@@ -1162,6 +1162,8 @@ impl Coverage {
         range: &core::ops::Range<usize>,
         count: i32,
     ) {
+        #[cfg(test)]
+        tests::visited_a_node();
         if range.end <= span.start || span.end <= range.start {
             return;
         }
@@ -1197,6 +1199,8 @@ impl Coverage {
         span: core::ops::Range<usize>,
         range: &core::ops::Range<usize>,
     ) -> i32 {
+        #[cfg(test)]
+        tests::visited_a_node();
         if range.end <= span.start || span.end <= range.start {
             return 0;
         }
@@ -1369,36 +1373,63 @@ mod tests {
         assert_eq!(region.commands(), expected.as_slice());
     }
 
+    std::thread_local! {
+        /// The nodes of [`super::Coverage`]'s two trees this thread has visited.
+        static NODES_VISITED: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+    }
+
+    /// Counts one node of a coverage tree, adding or asking.
+    pub(super) fn visited_a_node() {
+        NODES_VISITED.with(|visited| visited.set(visited.get().saturating_add(1)));
+    }
+
     /// A clip that is a grid of hairline rules beside an area is decided in one sweep, not by
-    /// comparing every rule with every other: a hundred and twenty thousand rules, a pixel row apart, under the
-    /// even-odd rule, are one fill, and asking costs what sorting them costs.
+    /// comparing every rule with every other: sixteen rules, a pixel row apart, under the even-odd
+    /// rule, are one fill, and deciding it visits a path of each tree per question asked.
+    ///
+    /// Counted rather than timed, so the claim is the same on a loaded machine and under Miri, and
+    /// a tree walked whole for each question passes the bound more than three times over at this size
+    /// (ADR 9519).
     #[test]
     fn a_grid_of_many_hairline_rules_is_one_fill_and_decided_in_a_sweep() {
+        const RULES: usize = 16;
         let mut grid = path(&rectangle(Point::new(200.0, 0.0), Point::new(210.0, 10.0)));
         let mut y = 0.5_f32;
-        for _ in 0..120_000 {
+        for _ in 0..RULES {
             grid.extend(zero_height_rectangle(y).commands());
             y += 2.0;
         }
-        let started = std::time::Instant::now();
+        let before = NODES_VISITED.with(core::cell::Cell::get);
         let region =
             super::clip_region(&grid, crate::paint::FillRule::EvenOdd, Transform::IDENTITY);
-        let spent = started.elapsed();
+        let visited = NODES_VISITED.with(core::cell::Cell::get) - before;
         assert!(
             matches!(region, Some(super::ClipRegion::One(..))),
             "no rule meets another or the square"
         );
-        // Pairwise, this is seven thousand million rectangle comparisons; a sweep is well under
-        // a second even unoptimised, and the bound is loose so that a loaded machine passes.
+        // Every rule is asked about against the areas and against the open rules, and added at
+        // its left side and taken out at its right: four descents, each at least the root.
         assert!(
-            spent < std::time::Duration::from_secs(5),
-            "deciding the region took {spent:?}"
+            visited >= 4 * RULES,
+            "each rule is asked about, opened and closed in the trees: {visited}"
+        );
+        // A rule covers one slot of at most `2 * (RULES + 1)`, so a descent visits the root and
+        // two halves a level. The square covers several slots and is allowed as many descents as
+        // it has levels.
+        let levels = (2 * (RULES + 1)).next_power_of_two().ilog2() as usize;
+        let descent = 1 + 2 * levels;
+        assert!(
+            visited <= (4 * RULES + 4 * levels) * descent,
+            "a descent visits one path of a tree, so {RULES} rules are not {visited} visits"
         );
     }
 
     /// The sweep gives the pairwise answer: on rectangles drawn from a small grid of coordinates,
     /// so that shared sides, shared corners and exact coincidences are common, it agrees with
     /// comparing every mark with every area and, under the even-odd rule, with every other mark.
+    ///
+    /// Four thousand draws, and the first twenty-five of them under Miri: the agreement is a claim about
+    /// arithmetic, which every other gate makes in full (ADR 9519).
     #[test]
     fn the_sweep_agrees_with_comparing_every_pair() {
         use crate::geom::Rect;
@@ -1424,7 +1455,7 @@ mod tests {
             let (x, y) = (next(), next());
             Rect::from_corners(Point::new(x, y), Point::new(x + next(), y + next()))
         };
-        for _ in 0..4000 {
+        for _ in 0..if cfg!(miri) { 25 } else { 4000 } {
             let areas: Vec<Rect> = (0..2).map(|_| rect()).collect();
             let marks: Vec<Rect> = (0..3).map(|_| rect()).collect();
             for even_odd in [false, true] {

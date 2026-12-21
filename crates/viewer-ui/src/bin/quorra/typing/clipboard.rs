@@ -101,7 +101,7 @@ impl App {
                 // took out of §12.7.4.3's value is text they meant to paste somewhere, and a
                 // viewer whose form fields copy only into themselves is the half-feature this
                 // round exists to close. Table 231 bit 14's password field never reaches here —
-                // `aim_at_field` refuses the keyboard to one — so nothing this puts on the
+                // `typed_into_value` consumes both keys in one — so nothing this puts on the
                 // session's clipboard is a value the document said to obscure.
                 if let Err(error) = self.platform_clipboard.put(&self.clipboard) {
                     println!("note: {error}, so the copy stayed inside this program");

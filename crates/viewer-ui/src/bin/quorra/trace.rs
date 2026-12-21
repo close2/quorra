@@ -7,7 +7,7 @@
 //! stack's own voice is here for the same reason: it is silent until something receives it, and
 //! `--trace` is what does.
 
-use viewer_core::{Command, Event};
+use viewer_core::{Command, Edit, Entered, Event};
 use winit::event::WindowEvent;
 
 /// What a trace line is *about*.
@@ -448,6 +448,15 @@ pub(crate) fn describe_command(command: &Command) -> String {
         Command::OpeningList { field } => format!("drop down the list of field {field:?}"),
         Command::OpenedList { field } => format!("the list of field {field:?} is displayed"),
         Command::Presented => "the first frame presented: the open sequence".to_owned(),
+        // A field's characters are counted and not printed: the field may be Table 231 bit 14's
+        // password, and nothing in the command says so.
+        Command::Edit(Edit::SetField {
+            field,
+            value: Entered::Text(text),
+        }) => format!(
+            "edit field {field:?}, {} character(s)",
+            text.chars().count()
+        ),
         Command::Edit(edit) => format!("edit {edit:?}"),
         Command::Undo => "undo".to_owned(),
         Command::Redo => "redo".to_owned(),

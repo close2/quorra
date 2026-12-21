@@ -6,11 +6,11 @@
 //! to a value — is shared. The clipboard is here because the same three keys serve a field's
 //! value and the page's own selection, and because what a copy *is* belongs to a host.
 //!
-//! **The `impl App` is continued in five modules by what a key press does**, the way `surface` is
+//! **The `impl App` is continued in six modules by what a key press does**, the way `surface` is
 //! (ADR 2424): `clipboard` (a copy off the page, and the field's own copy, cut and paste),
 //! `aiming` (which control a press or a focus addresses), `choices` (§12.7.5.4's open list),
-//! `annotations` (the free text being drawn and the note being typed into) and `keys` (one press
-//! while a field has the keyboard). The types, the caret arithmetic they share and its tests stay here.
+//! `annotations` (the free text being drawn and the note being typed into), `keys` (one press
+//! while a field has the keyboard) and `obscured` (what is typed into a password field). The types, the caret arithmetic they share and its tests stay here.
 
 use pdf_syntax::ObjectId;
 use viewer_host::form::ControlKind;
@@ -25,6 +25,10 @@ mod choices;
 mod clipboard;
 #[path = "typing/keys.rs"]
 mod keys;
+#[path = "typing/obscured.rs"]
+mod obscured;
+
+pub(crate) use obscured::Obscured;
 
 // The colour §12.5.6.6's text is written in when this host creates one: the three windows' one
 // choice, stated where they share it (ADR 4148).

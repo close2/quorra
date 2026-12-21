@@ -1341,3 +1341,150 @@ fn the_grant_opens_the_print_panel_which_takes_the_keys_until_escape() {
     );
     app.dispatch(Command::Print(viewer_core::Printing::Finish));
 }
+
+/// A window on a form of one password field named `pin`, stated by `entries`, and a button that
+/// submits it as §12.7.6.2's HTML form (Table 239, `/Flags` 4).
+fn password_form(name: &str, entries: &str) -> App {
+    let document = temporary(name);
+    let field = format!(
+        "<< /Type /Annot /Subtype /Widget /P 3 0 R /FT /Tx /T (pin) /DA (/Helv 12 Tf 0 g) \
+         {entries} >>"
+    );
+    std::fs::write(
+        &document,
+        file_of(&[
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 6 0 R] \
+             /DA (/Helv 12 Tf 0 g) /DR << /Font << /Helv 5 0 R >> >> >> >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Annots [4 0 R 6 0 R] >>",
+            &field,
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+            "<< /Type /Annot /Subtype /Widget /P 3 0 R /FT /Btn /T (send) /Ff 65536 \
+             /Rect [20 200 120 230] /A << /S /SubmitForm /Flags 4 \
+             /F << /FS /URL /F (https://example.invalid/cgi) >> >> >>",
+        ]),
+    )
+    .expect("write the form");
+    let app = window_on(&document, viewer_host::ReaderWords::default());
+    let _ = std::fs::remove_file(&document);
+    app
+}
+
+/// What the document answers the password field holds: its bullets.
+fn shown_password(app: &App) -> Option<String> {
+    let Answer::Fields(fields) = app.viewer.query(Query::Fields) else {
+        panic!("the window's core answers its fields");
+    };
+    fields
+        .into_iter()
+        .find(|one| one.name.qualified == "pin")
+        .and_then(|one| one.value)
+        .map(|value| value.text)
+}
+
+/// The submission's body, the one answer of the document that carries the password's characters.
+/// Asked of the core and not through the window, which would ask a person first.
+fn sent_password(app: &mut App) -> String {
+    let button = at(app, 70.0, 215.0);
+    let mut events = Vec::new();
+    for action in [
+        viewer_core::PointerAction::Pressed,
+        viewer_core::PointerAction::Released,
+    ] {
+        events.extend(app.viewer.handle(Command::Pointer { at: button, action }));
+    }
+    events
+        .into_iter()
+        .find_map(|event| match event {
+            viewer_core::Event::Submit { submission, .. } => {
+                Some(String::from_utf8_lossy(&submission.body).into_owned())
+            }
+            _ => None,
+        })
+        .expect("the button submits the form")
+}
+
+/// ISO 32000-2 §12.7.5.3, Table 231 bit 14: a password field is typed into, shows one bullet for
+/// each character, and holds the characters. What it holds is read as §12.7.6.2's submission
+/// would transmit it, the one answer of the document that carries them (ADR 9520).
+#[test]
+fn a_password_is_typed_and_edited_under_its_bullets_and_never_copied() {
+    let mut app = password_form(
+        "password.pdf",
+        "/V (old) /Ff 8192 /MaxLen 5 /Rect [20 300 220 330]",
+    );
+    let field = at(&app, 120.0, 315.0);
+    app.click_page(field, ElementState::Pressed);
+    app.click_page(field, ElementState::Released);
+    assert!(app.typing.is_some(), "the press aims the keyboard at it");
+
+    // The file's password is not known here, so the first character replaces it whole.
+    app.pressed(&Key::Character("a"));
+    app.pressed(&Key::Character("é"));
+    app.pressed(&Key::Character("c"));
+    assert_eq!(shown_password(&app).as_deref(), Some("•••"));
+    // Between the characters, by the arrows: a caret in the echo is a place in what was typed.
+    app.pressed(&Key::Named(NamedKey::ArrowLeft));
+    app.pressed(&Key::Named(NamedKey::Backspace));
+    app.pressed(&Key::Character("b"));
+
+    // Table 232's /MaxLen refuses what is typed past it rather than dropping the value's end.
+    app.pressed(&Key::Named(NamedKey::Home));
+    for character in ["1", "2", "3"] {
+        app.pressed(&Key::Character(character));
+    }
+    assert_eq!(shown_password(&app).as_deref(), Some("•••••"));
+
+    // Copy and cut read nothing out of it and take nothing from it.
+    "before".clone_into(&mut app.clipboard);
+    app.shift = true;
+    app.pressed(&Key::Named(NamedKey::End));
+    app.shift = false;
+    app.control = true;
+    app.pressed(&Key::Character("c"));
+    app.pressed(&Key::Character("x"));
+    app.control = false;
+    assert_eq!(app.clipboard, "before", "nothing reaches the clipboard");
+    assert_eq!(shown_password(&app).as_deref(), Some("•••••"));
+
+    app.pressed(&Key::Named(NamedKey::Enter));
+    assert!(app.typing.is_none(), "Enter gives the keyboard back");
+    assert!(app.obscured.is_none(), "and the characters are let go");
+    assert_eq!(sent_password(&mut app), "pin=12abc");
+
+    // Aimed at again, the password is one selection: what is typed replaces it, and Backspace
+    // empties the field.
+    app.click_page(field, ElementState::Pressed);
+    app.click_page(field, ElementState::Released);
+    app.pressed(&Key::Named(NamedKey::ArrowLeft));
+    app.pressed(&Key::Character("z"));
+    assert_eq!(sent_password(&mut app), "pin=z");
+    app.click_page(field, ElementState::Pressed);
+    app.click_page(field, ElementState::Released);
+    app.pressed(&Key::Named(NamedKey::Backspace));
+    assert_eq!(shown_password(&app).as_deref(), Some(""));
+}
+
+/// ISO 32000-2 §12.7.5.3, Table 231 bit 24 beside bit 14: "\[o]nce the field is full, no further
+/// text shall be accepted for interactive form filling", and the characters this window holds
+/// stay the ones the field took, so that the next edit is of those (ADR 9520).
+#[test]
+fn a_full_password_field_keeps_what_it_took() {
+    let mut app = password_form("full-password.pdf", "/Ff 8396800 /Rect [20 300 60 330]");
+    let field = at(&app, 40.0, 315.0);
+    app.click_page(field, ElementState::Pressed);
+    app.click_page(field, ElementState::Released);
+    let typed = "abcdefghijklmnopqrstuvwxyz";
+    for character in typed.chars() {
+        let mut key = [0; 4];
+        app.pressed(&Key::Character(character.encode_utf8(&mut key)));
+    }
+    let took = shown_password(&app).map_or(0, |echo| echo.chars().count());
+    assert!(
+        (2..typed.len()).contains(&took),
+        "the field filled at {took}"
+    );
+    app.pressed(&Key::Named(NamedKey::Backspace));
+    let kept = typed.get(..took - 1).expect("ASCII");
+    assert_eq!(sent_password(&mut app), format!("pin={kept}"));
+}

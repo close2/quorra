@@ -9,7 +9,8 @@ use crate::app::App;
 impl App {
     /// One key press, while a field has the keyboard. Answers whether it was consumed.
     ///
-    /// **Nothing is buffered here.** Every press re-asks the core what the field says and sends
+    /// **Nothing is buffered here**, but for a password field's characters, which the core does not
+    /// answer with (`obscured`, ADR 9520). Every press re-asks the core what the field says and sends
     /// back that value with one character added or one removed, so §12.7.5.3's `DoNotScroll`
     /// truncating a value is a thing the host *reads* rather than a thing it has to predict
     /// (ADR 0197). It costs a query per keystroke, which is a walk of one page's annotations.
@@ -30,12 +31,15 @@ impl App {
             // The field or the annotation went away — a page turned under the pointer — so the
             // keyboard goes back.
             self.typing = None;
+            self.obscured = None;
             return false;
         };
         // The caret is clamped to the value *this* press starts from, because the last one may
         // have been truncated by §12.7.5.3's `DoNotScroll` — the same reason nothing is buffered.
-        let caret = caret_boundary(&current, typing.caret);
-        let anchor = caret_boundary(&current, typing.anchor);
+        let echo = self.echo(typing).map(|(_, echo)| echo);
+        let (caret, anchor) = self.ends_in(typing, &current, echo.as_deref());
+        let caret = caret_boundary(&current, caret);
+        let anchor = caret_boundary(&current, anchor);
         let (low, high) = (caret.min(anchor), caret.max(anchor));
         // **Shift holds the anchor still and moves only the caret**, which is this host's
         // convention and no clause's — the standard states neither a cursor nor a selection inside
@@ -48,6 +52,11 @@ impl App {
             // (`viewer_host::keys`). The field shows what it showed before the typing began, and
             // a file-select control's pathname chooses no file (ADR 2756).
             Key::Named(NamedKey::Escape) => return self.abandon_on_escape(&aim),
+            // Table 231 bit 14's password is not to be read, and a clipboard is where it would be.
+            Key::Character("c" | "x") if self.control && echo.is_some() => {
+                println!("note: a password field's value is not copied");
+                return true;
+            }
             // Ctrl + C, X and V, which needed no message at all — see `clipped`.
             Key::Character(text) if self.control => match self.clipped(text, &current, (low, high))
             {
@@ -121,6 +130,10 @@ impl App {
             }
             _ => return false,
         };
+        if let Some(echo) = echo {
+            let edit = (next, moved, anchored);
+            return self.typed_into_password(typing, aim, (&current, &echo), low, edit);
+        }
         self.typing = Some(Typing {
             caret: moved,
             anchor: anchored,
@@ -136,6 +149,18 @@ impl App {
             self.redraw();
             return true;
         };
+        self.send_typed(typing, aim, next, (moved, anchored));
+        true
+    }
+
+    /// Sends the value a key press asked for, and stands the caret in what the field took of it.
+    fn send_typed(
+        &mut self,
+        typing: Typing,
+        aim: Aim,
+        next: String,
+        (moved, anchored): (usize, usize),
+    ) {
         // Through `dispatch`, not through `Viewer::handle` directly: the events an edit raises
         // are what asks for the next frame, and a host that counted them instead of pumping them
         // would type into a page that never redraws. (It did, for one run.)
@@ -158,6 +183,5 @@ impl App {
                 ..typing
             });
         }
-        true
     }
 }

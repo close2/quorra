@@ -213,6 +213,10 @@ There are two shapes of window, and the difference is who draws the field.
 are six `Edit::SetField` commands, each carrying everything the field now says
 (`typing.rs::spliced` in `quorra`; each toolkit's changed signal in the others), because the core
 decides how much of a value a widget accepts (stage 3) and a key would leave that to the host.
+What the field says is read back from the core before each key in `quorra`, with one exception: a
+password field answers with bullets (Table 231 bit 14), so `quorra` holds the characters itself while
+that field has the keyboard, as the toolkits' password controls do
+(`crates/viewer-ui/src/bin/quorra/typing/obscured.rs::Obscured`, ADR 9520).
 A file-select field's pathname is ordinary text while it is typed, and
 `crates/viewer-host/src/form.rs::commit_of` reads the file it names once, at the commit (ADRs 1216,
 3041) — in `quorra` at Enter and at the Tab, the press elsewhere or the page turn that takes the
@@ -267,8 +271,9 @@ flowchart TD
 `crates/viewer-ui/src/bin/quorra/window.rs`, `crates/viewer-ui/src/winit_input.rs`,
 `crates/viewer-ui/src/bin/quorra-confined/typing.rs`, `crates/viewer-gtk/src/controls.rs`, `crates/viewer-qt/src/host/forms.rs`,
 `crates/viewer-qt/cpp/window.cpp`, `crates/viewer-core/src/command.rs`, ADR 0244, ADR 0245,
-ADR 0526, ADR 0713, ADR 1216, ADR 1592, ADR 2092, ADR 2756, ADR 3041, ADR 9086, ADR 9326 and ADR 9440, and `crates/viewer-ui/src/bin/quorra/typing/keys.rs`,
-`crates/pdf-model/src/tab_order.rs` and `crates/viewer-core/src/viewer/editing.rs`. Redraw it when a host stops sending whole values, when
+ADR 0526, ADR 0713, ADR 1216, ADR 1592, ADR 2092, ADR 2756, ADR 3041, ADR 9086, ADR 9326, ADR 9440 and ADR 9520, and `crates/viewer-ui/src/bin/quorra/typing/keys.rs`,
+`crates/viewer-ui/src/bin/quorra/typing/obscured.rs`, `crates/pdf-model/src/tab_order.rs` and
+`crates/viewer-core/src/viewer/editing.rs`. Redraw it when a host stops sending whole values, when
 `quorra` places a toolkit control, when a field starts taking Tab, when Tab stops crossing pages, when a new host joins — the .NET host of
 `doc/rfc/0010-a-windows-native-host-in-dotnet-on-the-c-abi.md` will — or when the commit stops
 being a message of its own.

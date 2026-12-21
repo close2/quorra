@@ -17,7 +17,7 @@ use crate::presentation::Presentation;
 use crate::surface::State;
 use crate::timing::{FrameLog, Launch};
 use crate::trace::Trace;
-use crate::typing::{Choosing, Drawing, Typing};
+use crate::typing::{Choosing, Drawing, Obscured, Typing};
 
 /// What the one outstanding question is about, at `CLAUDE.md`'s *ask* level.
 ///
@@ -674,6 +674,9 @@ pub(crate) struct App {
     ///
     /// `None` is a host that is not typing, which is every host until somebody clicks a field.
     pub(crate) typing: Option<Typing>,
+    /// What has been typed into the password field that has the keyboard, which the core answers
+    /// with bullets (ISO 32000-2 §12.7.5.3, Table 231 bit 14; ADR 9520).
+    pub(crate) obscured: Option<Obscured>,
     /// §12.7.5.4's choice field whose options are on the screen, if one is.
     ///
     /// **The tier-2 counterpart of a `GtkDropDown` and a `QComboBox`**, and it is state rather
@@ -1046,6 +1049,7 @@ impl App {
             articles: Vec::new(),
             collection: None,
             typing: None,
+            obscured: None,
             choosing: None,
             list_asked: None,
             clipboard: String::new(),

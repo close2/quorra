@@ -3,6 +3,7 @@
 use viewer_core::{Answer, Command, Edit, Query};
 use viewer_host::form::{Clicked, ControlKind, control_kind};
 
+use super::obscured::Held;
 use super::{Aim, Pressed, Target, Typing};
 use crate::app::App;
 
@@ -31,22 +32,21 @@ impl App {
             return;
         }
         self.typing = match self.viewer.query(Query::FieldAt(at)) {
-            // Table 231 bit 14, refused rather than mishandled (ADR 0247's third amendment). This
-            // host reads a field's value back after every keystroke (ADR 0201) and a password field
-            // answers with bullets, so what it would send as the next value is those bullets with a
-            // character appended. Refusing is trap 5: `viewer-gtk` and `viewer-qt` type into a
-            // `GtkPasswordEntry` and a `QLineEdit` in `Password` echo mode, which are the
-            // platform's own secure controls, and this host draws its own page and has none.
+            // Table 231 bit 14: the value answers as bullets, so the characters are this window's
+            // to hold while it has the keyboard (`obscured`, ADR 9520).
             Answer::Field {
                 name,
                 value: Some(shown),
             } if shown.obscured => {
                 println!(
-                    "note: {} is a Table 231 bit 14 password field, which this host does not type \
-                     into: its value answers as bullets and cannot be read back (ADR 0247)",
+                    "note: typing into the password field {}, which shows bullets",
                     crate::said(&name.shown())
                 );
-                None
+                let offset = match self.viewer.query(Query::Offset { at, point: at }) {
+                    Answer::Offset(offset) => offset,
+                    _ => shown.text.len(),
+                };
+                Some(self.aimed_at_password(at, &shown.text, offset))
             }
             // **Table 233 bit 19's other half, which this host disobeyed for its whole life.**
             // `Answer::Field` answers a combo box with characters whether or not the flag is set —
@@ -136,6 +136,7 @@ impl App {
             return false;
         };
         self.typing = None;
+        self.obscured = None;
         // A path that named no readable file abandons the typing, which is Escape's command:
         // committing it would put the wrong value under the right name (trap 5, ADR 3041).
         self.dispatch(if read {
@@ -163,6 +164,7 @@ impl App {
     pub(crate) fn leave_field(&mut self, to: Option<(f32, f32)>) {
         let Some(typing) = self.typing else { return };
         let Some((current, aim)) = self.aimed(typing) else {
+            self.obscured = None;
             return;
         };
         let Aim::Field(field) = &aim else { return };
@@ -172,6 +174,7 @@ impl App {
         {
             return;
         }
+        self.obscured = None;
         if !self.commit_chosen_file(&aim, &current) {
             self.dispatch(Command::CancelField {
                 field: field.clone(),
@@ -183,6 +186,7 @@ impl App {
     /// for a field what was typed abandoned (ADR 2756).
     pub(super) fn abandon_on_escape(&mut self, aim: &Aim) -> bool {
         self.typing = None;
+        self.obscured = None;
         if let Aim::Field(field) = aim {
             self.dispatch(Command::CancelField {
                 field: field.clone(),
@@ -339,10 +343,17 @@ impl App {
             f32::midpoint(quad[1], quad[5]),
         );
         self.typing = match self.viewer.query(Query::FieldAt(at)) {
-            // The same refusal a click makes, for the same reason — see `aim_at_field`.
+            // As a click aims at one — see `aim_at_field`.
             Answer::Field {
-                value: Some(shown), ..
-            } if shown.obscured => None,
+                name,
+                value: Some(shown),
+            } if shown.obscured => {
+                println!(
+                    "note: typing into the password field {}, which shows bullets",
+                    crate::said(&name.shown())
+                );
+                Some(self.aimed_at_password(at, &shown.text, shown.text.len()))
+            }
             // Table 233 bit 19, refused exactly as the click above refuses it: §12.5.1's walk is a
             // second way into a field and a rule that held for one of them would be a rule with a
             // hole in it.
@@ -385,12 +396,15 @@ impl App {
     pub(super) fn aimed(&self, typing: Typing) -> Option<(String, Aim)> {
         match typing.target {
             Target::Field => match self.viewer.query(Query::FieldAt(typing.at)) {
-                // A value that is Table 231 bit 14's echo is not a value to append to, which is
-                // why `aim_at_field` never puts the keyboard here; this is the same refusal one
-                // step later, so that the two cannot come apart. ADR 0247.
+                // Table 231 bit 14's field answers with its echo, and what stands behind it is
+                // this window's to know: `password_held` says which of the two this is (ADR 9520).
                 Answer::Field {
-                    value: Some(shown), ..
-                } if shown.obscured => None,
+                    name,
+                    value: Some(shown),
+                } if shown.obscured => {
+                    let (Held::Typed(text) | Held::Unread(text)) = self.password_held(typing)?;
+                    Some((text, Aim::Field(name.qualified)))
+                }
                 Answer::Field { name, value } => Some((
                     value.map_or_else(String::new, |shown| shown.text),
                     Aim::Field(name.qualified.clone()),

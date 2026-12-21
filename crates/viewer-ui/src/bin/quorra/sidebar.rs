@@ -300,6 +300,10 @@ impl App {
         if self.dragging
             && let Some(typing) = self.typing
         {
+            // A password field whose characters are not known here is one selection (ADR 9520).
+            if self.password_is_unread() {
+                return;
+            }
             if let Answer::Offset(offset) = self.viewer.query(Query::Offset {
                 at: typing.at,
                 point,
