@@ -3824,6 +3824,28 @@ fn anchor_revocation_sentence(
     })
 }
 
+/// Which of ETSI TS 119 172-4 REQ-4.2-03's constraints a validation did not meet, each said apart so
+/// that a missing signed reference is not read as a stale revocation (review 2388 Y12, ADR 9283).
+fn unmet_constraints(validation: pdf_signature::verdict::level::Validation) -> &'static str {
+    match (
+        validation.references_its_certificate,
+        validation.status_checked_and_fresh,
+    ) {
+        (false, false) => {
+            "nothing the signer signed references the signing certificate (h), and the revocation \
+             status was not established from information fresh at the best signature time under \
+             the chosen applicability rules (c)"
+        }
+        (false, true) => "nothing the signer signed references the signing certificate (h)",
+        // `NotQualified` is the join's answer only where the validation did not pass, so the
+        // pair that met both is never asked of here; it is worded as the status run all the same.
+        (true, _) => {
+            "the revocation status was not established from information fresh at the best \
+             signature time under the chosen applicability rules (c)"
+        }
+    }
+}
+
 /// ETSI TS 119 172-4 clause 4.4.2's answer for a listed valid signature, with the requirement that
 /// decided it and Annex A's type where the outputs support one — the only place a report says
 /// "qualified" about a signature (ADRs 2835, 2866).
@@ -3852,11 +3874,10 @@ fn level_sentence(level: Option<&pdf_signature::verdict::Level>) -> String {
         (Answer::NotQualified, _, certificate) => format!(
             "The signer's certificate is an EU qualified certificate for electronic {} and its key \
              is in a qualified creation device, but the validation under ETSI TS 119 172-4 \
-             REQ-4.2-03's constraints (revocation status checked, from information fresh at the \
-             best signature time under the chosen applicability rules, and a signed reference to \
-             the signing certificate) did not pass, so this is not determined as an EU qualified \
-             electronic signature or seal ({requirement})",
-            certificate.map_or("signatures or seals", of)
+             REQ-4.2-03's constraints did not pass ({}), so this is not determined as an EU \
+             qualified electronic signature or seal ({requirement})",
+            certificate.map_or("signatures or seals", of),
+            unmet_constraints(level.validation)
         ),
         (_, Requirement::Device, Some(purpose)) => format!(
             "The signer's certificate is an EU qualified certificate for electronic {} \
@@ -6931,12 +6952,12 @@ mod tests {
     #[test]
     fn a_level_is_worded_from_the_joins_own_output() {
         use pdf_signature::verdict::Level;
-        use pdf_signature::verdict::level::{Answer, Purpose, Requirement};
+        use pdf_signature::verdict::level::{Answer, Purpose, Requirement, Validation};
         let qualified = super::level_sentence(Some(&Level {
             answer: Answer::Qualified(Purpose::Signature),
             decided_by: Requirement::Join,
             certificate: Some(Purpose::Signature),
-            total_passed: true,
+            validation: Validation::PASSED,
         }));
         for named in [
             "technically suitable to implement an EU qualified electronic signature (QES, \
@@ -6949,7 +6970,7 @@ mod tests {
             answer: Answer::Indeterminate,
             decided_by: Requirement::Device,
             certificate: Some(Purpose::Seal),
-            total_passed: true,
+            validation: Validation::PASSED,
         }));
         for named in [
             "EU qualified certificate for electronic seals",
@@ -6965,7 +6986,10 @@ mod tests {
             answer: Answer::Indeterminate,
             decided_by: Requirement::Certificate,
             certificate: None,
-            total_passed: false,
+            validation: Validation {
+                references_its_certificate: true,
+                status_checked_and_fresh: false,
+            },
         }));
         assert!(not_qualified.contains("REQ-4.4.2-02"), "{not_qualified}");
         assert!(!not_qualified.contains("type"), "{not_qualified}");
@@ -6973,11 +6997,20 @@ mod tests {
             answer: Answer::NotQualified,
             decided_by: Requirement::Join,
             certificate: Some(Purpose::Signature),
-            total_passed: false,
+            validation: Validation {
+                references_its_certificate: false,
+                status_checked_and_fresh: true,
+            },
         }));
         assert!(
             joined_without_validation.contains("not determined as an EU qualified")
                 && joined_without_validation.contains("REQ-4.4.2-06"),
+            "{joined_without_validation}"
+        );
+        // Review 2388 Y12: the constraint that failed is the one said, and the other is not.
+        assert!(
+            joined_without_validation.contains("references the signing certificate (h)")
+                && !joined_without_validation.contains("fresh"),
             "{joined_without_validation}"
         );
         assert!(

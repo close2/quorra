@@ -2375,6 +2375,9 @@ pub(super) struct Recording<'a> {
     pub(super) cid_to_gid: Option<&'a str>,
     /// Which fonts had their maps written as this reader read them, where any did (ADR 3570).
     pub(super) font_maps: Option<&'a str>,
+    /// One entry per rewrite `named_rewrites` names from the validator's own places, where any
+    /// was taken (ADR 9278).
+    pub(super) named_rewrites: &'a [String],
     /// How many parent tree entries were rebuilt, where any were (`doc/adr/2674`).
     pub(super) parent_tree: Option<&'a str>,
     /// Whether the identification schema's properties are deliberately omitted (`A59`).
@@ -2493,6 +2496,8 @@ pub(super) fn document_packet(
 /// file's own provenance has to carry, all at the one instant `recording.when` states. The table
 /// pairs each action with the parameters its remedy recorded, and an action whose remedy recorded
 /// nothing is left out; a remedy that gains a history entry adds one row here and nothing else.
+/// The rewrites `named_rewrites` names, one construction for all of them, follow the table, one
+/// entry each.
 fn recorded_events<'a>(recording: &Recording<'a>) -> Vec<xmp::Event<'a>> {
     let Some(when) = recording.when else {
         return Vec::new();
@@ -2539,8 +2544,13 @@ fn recorded_events<'a>(recording: &Recording<'a>) -> Vec<xmp::Event<'a>> {
         (REMOVED_PROPERTIES_ACTION, recording.modification),
         (NAMED_TYPES_ACTION, named_types),
     ];
+    let named_rewrites = recording
+        .named_rewrites
+        .iter()
+        .map(|entry| (SMOOTHING_OFF_ACTION, Some(entry.as_str())));
     actions
         .into_iter()
+        .chain(named_rewrites)
         .filter_map(|(action, parameters)| {
             parameters.map(|parameters| xmp::Event {
                 action,

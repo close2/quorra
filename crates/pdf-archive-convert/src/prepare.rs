@@ -47,6 +47,7 @@ mod files_and_structure;
 mod font_rewrites;
 mod history_entries;
 mod metadata;
+mod named_rewrites;
 mod same_value;
 
 pub use annotations_and_attachments::WrittenAppearance;
@@ -92,6 +93,7 @@ use metadata::{
     prepare_properties, prepare_respellings, prepare_schema_descriptions, schema_packets,
     the_packet,
 };
+pub(super) use named_rewrites::NAMED_HERE;
 
 /// The `parameters` field of that action.
 ///
@@ -147,6 +149,12 @@ const NO_PLACE_TO_RECORD_A_REBUILD: &str = "rebuilding the structural parent tre
 const NO_PLACE_TO_RECORD_SMOOTHING: &str = "turning an image's smoothing off writes the images \
      it reached into this file's own xmpMM:History, and this document's XMP packet will not take \
      that entry — so the images stay as they are and no file is written (doc/adr/2498)";
+
+/// Why a rewrite [`named_rewrites::NAMED_HERE`] lists was not taken: its entry has no place.
+const NO_PLACE_TO_RECORD_A_REWRITE: &str = "this rewrite alters what the file shows, prints or \
+     asserts, and it writes the clause, the loss and the objects it reached into this file's own \
+     xmpMM:History; this document's XMP packet will not take that entry - so the objects stay as \
+     they are and no file is written (ADR 9278)";
 
 /// Why a press statement was not taken out even though its loss was authorised.
 const NO_PLACE_TO_RECORD_A_PRESS: &str = "taking a halftone's name, or an overprint mode a \
@@ -462,6 +470,9 @@ pub(super) struct Prepared {
     /// Whether the file's history can name each halftone whose `HalftoneName` goes
     /// (`doc/adr/2693`).
     pub(super) halftone_names_recorded: Result<(), Because>,
+    /// The rewrites of [`named_rewrites::NAMED_HERE`] whose entry the file's history names, and
+    /// whether it can (ADR 9278).
+    pub(super) named_rewrites: (BTreeSet<Rewrite>, Result<(), Because>),
     /// Whether the file's history can name each annotation whose appearance dictionary selected
     /// no stream and is written drawing nothing (ADR 7093).
     pub(super) unselected_recorded: Result<(), Because>,
@@ -2727,6 +2738,16 @@ impl Prepared {
             as_drawn.as_ref().ok(),
             type3_widths.as_ref().ok().filter(|_| type3_granted),
         );
+        // The rewrites named from the validator's own places, each a condition of its rewrite as
+        // smoothing's entry is of its own; `/DefaultRGB` is taken only where it was built, so its
+        // entry is asked of the construction rather than of the table alone (ADR 9278).
+        let named_rewrites = named_rewrites::entries(input, &failed, |rewrite| {
+            wanted(rewrite) && (rewrite != Rewrite::DefaultRgb || default_rgb.is_ok())
+        });
+        let named_rewrite_history: Vec<String> = named_rewrites
+            .iter()
+            .map(|(_, entry)| entry.clone())
+            .collect();
         let written: Vec<&BTreeMap<ObjectId, Object>> = [
             hexadecimal.as_ref().ok().map(|completed| &completed.at),
             languages.as_ref().ok().map(|restated| &restated.streams),
@@ -2917,6 +2938,7 @@ impl Prepared {
                 cmap: cmap_history.as_deref(),
                 cid_to_gid: cid_to_gid_history.as_deref(),
                 font_maps: font_maps_history.as_deref(),
+                named_rewrites: &named_rewrite_history,
                 when: now.as_deref(),
                 // At most one of the two constructions is prepared, so one entry says which.
                 default_cmyk: if let Ok(supplied) = &supplied_cmyk {
@@ -2948,6 +2970,22 @@ impl Prepared {
             .as_ref()
             .is_ok_and(|cleaned| cleaned.removed.is_empty());
         let default_cmyk = unless_recorded(default_cmyk, recorded_it, NO_PLACE_TO_RECORD);
+        let named_rewrites: BTreeSet<Rewrite> = named_rewrites
+            .into_iter()
+            .map(|(rewrite, _)| rewrite)
+            .collect();
+        let named_rewrites_recorded = if named_rewrites.is_empty() || recorded_it {
+            Ok(())
+        } else {
+            Err(Because::NotBuiltYet(NO_PLACE_TO_RECORD_A_REWRITE))
+        };
+        // `/DefaultRGB` is decided on its construction rather than through `obstacle`, so its
+        // entry's condition is put on the construction itself, as `/DefaultCMYK`'s is.
+        let default_rgb = unless_recorded(
+            default_rgb,
+            recorded_it || !named_rewrites.contains(&Rewrite::DefaultRgb),
+            NO_PLACE_TO_RECORD_A_REWRITE,
+        );
         let cmyk_not_recorded = match &supplied_cmyk {
             Ok(supplied) if supplied.press == super::supplied_cmyk::Press::Assumed => {
                 super::supplied_cmyk::ASSUMED_NO_PLACE_TO_RECORD
@@ -3228,6 +3266,7 @@ impl Prepared {
             ended_by_retyping,
             smoothing_recorded,
             halftone_names_recorded,
+            named_rewrites: (named_rewrites, named_rewrites_recorded),
             unselected_recorded,
             overprint_modes_recorded,
             as_drawn_recorded,
@@ -3281,6 +3320,17 @@ impl Prepared {
             .is_ok_and(|fresh| fresh.packets.is_empty() && !fresh.respelled.is_empty())
     }
 
+    /// Why `rewrite` is withdrawn for want of its `xmpMM:History` entry, where it is one of
+    /// [`NAMED_HERE`] and this document's packet will not take the entry (ADR 9278).
+    pub(super) fn unrecorded(&self, rewrite: Rewrite) -> Option<Because> {
+        let (named, recorded) = &self.named_rewrites;
+        if named.contains(&rewrite) {
+            recorded.as_ref().err().cloned()
+        } else {
+            None
+        }
+    }
+
     /// Why `requirement`'s own reading of ISO 19005 section 6.2.4.2 cannot take the profile
     /// alternate route, where it is one the route was asked for and cannot answer.
     ///
@@ -3308,6 +3358,11 @@ impl Prepared {
                   become several"
     )]
     pub(super) fn obstacle(&self, rewrite: Rewrite) -> Option<Because> {
+        // A rewrite whose entry the packet would not take is withdrawn whatever its own
+        // preparation says (ADR 9278).
+        if let Some(because) = self.unrecorded(rewrite) {
+            return Some(because);
+        }
         match rewrite {
             Rewrite::IdentificationSchema => self.metadata.as_ref().err().cloned(),
             Rewrite::InterpolationOff => self.smoothing_recorded.as_ref().err().cloned(),

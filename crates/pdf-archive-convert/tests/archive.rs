@@ -1833,7 +1833,8 @@ fn an_images_alternates_and_opi_are_removed() {
     let output = output.expect("the document converts");
     let held = holds(&output, Target::Four(Flavour::Plain));
     assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
-    let text = String::from_utf8_lossy(&output);
+    // Outside the packet: the history entry names what went (ADR 9278).
+    let text = outside_the_packet(&output);
     assert!(!text.contains("/OPI") && !text.contains("/Alternates"));
 }
 
@@ -3748,7 +3749,8 @@ fn a_form_xobjects_opi_and_postscript_passthrough_are_removed() {
         Decision::Mechanical(Rewrite::FormPostScript)
     );
     let output = output.expect("the document converts");
-    let text = String::from_utf8_lossy(&output);
+    // Outside the packet: the history entry names what went (ADR 9278).
+    let text = outside_the_packet(&output);
     assert!(!text.contains("/OPI") && !text.contains("/Subtype2") && !text.contains("/PS "));
 }
 
@@ -16114,7 +16116,8 @@ fn a_halftone_origin_is_a_loss_at_part_four() {
     let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
     let held = holds(&output, Target::Four(Flavour::Plain));
     assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
-    assert!(!String::from_utf8_lossy(&output).contains("HTO"));
+    // Outside the packet: the history entry names what went (ADR 9278).
+    assert!(!outside_the_packet(&output).contains("HTO"));
     assert_eq!(drawn(&source), drawn(&output));
 }
 
@@ -20147,6 +20150,8 @@ mod assumed_inks_default;
 mod carried_information;
 #[path = "archive/constructed_appearance_fonts.rs"]
 mod constructed_appearance_fonts;
+#[path = "archive/named_rewrites.rs"]
+mod named_rewrites;
 #[path = "archive/overprint_beside_a_default.rs"]
 mod overprint_beside_a_default;
 #[path = "archive/press_assumed.rs"]

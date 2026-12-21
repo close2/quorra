@@ -1112,6 +1112,52 @@ fn a_crypt_stage_that_is_not_first_is_refused_by_name() {
     }
 }
 
+/// 2388-Y20. The writer asks the question the reader asks: a `/Crypt` that is not the first stage is
+/// not the stream's filter (§7.4.10: "The Crypt filter shall be the first filter in the Filter
+/// array entry"), so the reader decrypts the stream under `/StmF`, and a whole copy encrypts it
+/// under `/StmF` again rather than by the later stage's `/Name` — here `Identity`, which would
+/// have written the stream the source held encrypted in the clear (ADR 9281).
+#[test]
+fn a_crypt_stage_that_is_not_first_does_not_choose_the_copys_filter() {
+    let filters = "/CF << /StdCF << /Type /CryptFilter /CFM /V2 /Length 16 /AuthEvent /DocOpen >> >> \
+         /StmF /StdCF /StrF /StdCF";
+    let (dictionary, key) = older_dictionary(REVISION_4, 4, filters);
+    let chain = "/Filter [/FlateDecode /Crypt] \
+         /DecodeParms [null << /Type /CryptFilterDecodeParms /Name /Identity >>]";
+    let content = stream(&encrypt(Method::Rc4, &key, 4, CONTENT), chain);
+    let bytes = document_around(&dictionary, &key, content, Method::Rc4, false);
+    let document = open(&bytes, USER).expect("the document opens");
+    let copy = pdf_syntax::write::fresh_copy(
+        &document,
+        &std::collections::BTreeMap::new(),
+        &[],
+        &pdf_syntax::Dictionary::new(),
+        pdf_syntax::write::CopyEncryption::Carried,
+        &mut Counting(0),
+    )
+    .expect("a whole copy is written");
+    assert!(
+        !copy
+            .bytes
+            .windows(CONTENT.len())
+            .any(|window| window == CONTENT),
+        "the stream the source held under /StmF is not written in the clear"
+    );
+    let reopened = open(&copy.bytes, USER).expect("the user password opens the copy");
+    let object = reopened.resolve(&Object::Reference(pdf_syntax::ObjectId {
+        number: 4,
+        generation: 0,
+    }));
+    let stream = object.as_stream().expect("object 4 is a stream");
+    assert_eq!(
+        reopened.decoded_stream_data_reported(stream).err(),
+        Some(pdf_syntax::StreamRefusal::Chain(
+            pdf_syntax::MalformedChain::CryptNotFirst { index: 1 }
+        )),
+        "the copy's chain is still refused by name"
+    );
+}
+
 /// 2334-P03. §7.6.6: "PDF readers and security handlers shall treat any attempt to access a
 /// stream for which authorization has failed as an error." An `AESV2` body that is not a whole
 /// number of 16-byte blocks is no output of §7.6.3.2's CBC encryption, so it fails to decrypt;

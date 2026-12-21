@@ -370,7 +370,11 @@ rebuilt document to decide over (ADR 9135).
    that row's `Answer`, a compound requirement taking the most constraining of its parts'
    answers (`decide_as_underlying`); only a requirement with no `REMEDIES` row is looked up in
    the refused-by-name rows (`refused_by_name_rows`), and one in neither is refused as not built
-   yet. The three tables are per-family slices under `crates/pdf-archive-convert/src/decision/`;
+   yet. Whatever the table answered, `decide` then asks `Prepared::unrecorded` of the rewrite the
+   answer names: a rewrite that `crates/pdf-archive-convert/src/prepare/named_rewrites.rs::NAMED_HERE` lists, and whose
+   `xmpMM:History` entry this document's packet will not take, is `Refused` with that reason however
+   the row reached it, because several rows route on a preparation of their own rather than through
+   `Prepared::obstacle` (ADR 9278). The three tables are per-family slices under `crates/pdf-archive-convert/src/decision/`;
    `REMEDIES` and `WRITER_EMITS` are concatenated into one array each, and the refused-by-name rows
    are read through the slices, because a `Because` can carry the error behind it and so is not
    `Copy`, which the concatenation needs (ADR 6653). A
@@ -448,7 +452,7 @@ flowchart TD
     EACH["decide_every_failure: for each Failed or raised judgement, departures skipped"]
     FILE["decided_by_the_file, then appended_pages"]
     CONFIGURED["configured: the operator's answer"]
-    DECIDE["decision.rs::decide(input, judgement, authorised and configured, prepared)<br/>photograph and repair answers, WRITER_EMITS, REMEDIES (refused_by_name_rows on a miss), decide_as_underlying"]
+    DECIDE["decision.rs::decide(input, judgement, authorised and configured, prepared)<br/>photograph and repair answers, WRITER_EMITS, REMEDIES (refused_by_name_rows on a miss), decide_as_underlying;<br/>then Prepared::unrecorded: a NAMED_HERE rewrite whose history entry has no place is Refused, ADR 9278"]
     MET["met_by_the_replacement, an_earlier_edit, restatement, retyping, normal_again; actions.rs removal, resetting_nothing, triggers;<br/>relocation; removing_nothing_shown, removing_nothing: rewrite rows another remedy meets, or the file at no cost"]
     DECISION["Decision: Mechanical, Stated, Authorised, Unauthorised, Configured, Refused(Because)"]
     REFUSED["report.refused, nothing written"]
@@ -475,6 +479,7 @@ flowchart TD
 **Maintenance note.** Depends on: `crates/pdf-archive-convert/src/lib.rs`,
 `crates/pdf-archive-convert/src/decision.rs`, `crates/pdf-archive-convert/src/decision/`,
 `crates/pdf-archive-convert/src/prepare.rs`, `crates/pdf-archive-convert/src/prepare/metadata.rs`,
+`crates/pdf-archive-convert/src/prepare/named_rewrites.rs`,
 `crates/pdf-archive-convert/src/remedies.rs`, `crates/pdf-archive-convert/src/recovered.rs`,
 `crates/pdf-archive/src/lib.rs`, `crates/pdf-archive/src/report.rs`,
 `crates/pdf-archive/src/examination.rs`, `crates/pdf-archive/src/table.rs`,
@@ -488,7 +493,7 @@ flowchart TD
 2596, ADR 2670, ADR 5725, ADR 6269, ADR 6597, ADR 6629, ADR 6653, ADR 6686, ADR 6774, ADR 6798
 ADR 6973, ADR 7294, ADR 7382, ADR 7445, ADR 7509, ADR 7621, ADR 7725, ADR 7789, ADR 7853, ADR
 8333, ADR 8437, ADR 8453, ADR 8485, ADR 8621, ADR 8653, ADR 8733, ADR 8768, ADR 8773, ADR 8789, ADR
-8805, ADR 8847, ADR 8863, ADR 8871, ADR 8879, ADR 9134, ADR 9135, ADR 9166 and ADR 9167.
+8805, ADR 8847, ADR 8863, ADR 8871, ADR 8879, ADR 9134, ADR 9135, ADR 9166, ADR 9167 and ADR 9278.
 Redraw it when a refusal joins or leaves the routes outside the decision list, when the
 decision table stops being one answer per requirement, when a sixth kind of *no* joins `Because`,
 when the configured answer stops coming before the table's, when a fifth place answers a
@@ -622,14 +627,24 @@ take the entry, `unless_recorded` turns the remedy back into a refusal: the perm
 condition are one thing. The font restatements are among them, prepared before the packet so
 that their entries are in it: an absent `/CIDToGIDMap` written `Identity`, whose entry says whether
 the value is ISO 32000-1's default or this reader's reading of Table 115's silence (ADRs 2246, 7157
-and 7197) and names the value of each one stating a name the window refused (ADR 7382), and a font's maps written as this reader read them (ADRs 3570 and 7197). Stage 3's
+and 7197) and names the value of each one stating a name the window refused (ADR 7382), and a font's maps written as this reader read them (ADRs 3570 and 7197). The rewrites that alter
+what a page shows, a press prints or a signature asserts, and whose own module writes no entry —
+an annotation's flags, a halftone replaced or moved to its origin, an `/OPI` or `/Alternates`
+entry taken out, a blend mode or a rendering intent
+restated, a language restated, a signature value removed — share one construction,
+`crates/pdf-archive-convert/src/prepare/named_rewrites.rs::NAMED_HERE` and `entries`: one entry for each that is taken, naming the
+clause the requirement cites, what the rewrite does, the loss the decision table names and the
+objects the validator found the requirement failing at, handed to the packet by
+`Recording::named_rewrites` after the table's rows, and a rewrite whose entry the packet will not
+take is turned back into a refusal by `Prepared::unrecorded`, as `unless_recorded` does for the
+rest (ADR 9278). Stage 3's
 `Rewriter` writes the packet `Prepared` holds wherever a rewrite that records an entry is wanted
 (`wants_metadata`). An entry whose action is no rewrite of its own, such as the structure this program
 rebuilt, what a removed encryption asserted, the data a tool fetched, a file kept as an attachment,
 each signature removed where the signature row's `record` names the history (ADR 9134), each
 permission handler removed where the permissions row's does (ADR 9167), or
-each run written as the number this reader draws, makes `IdentificationSchema` wanted in
-`rewrites_wanted`, so that a source already claiming its target, which asks for no identification,
+each run written as the number this reader draws, or any rewrite `NAMED_HERE` lists, makes
+`IdentificationSchema` wanted in `rewrites_wanted`, so that a source already claiming its target, which asks for no identification,
 still carries the entry its report names (ADR 8701). The report names each action by its own fields and losses; the `Conversion`'s
 `recorded` field repeats three of the entries word for word: the header, the default CMYK and the
 substituted faces.
@@ -665,7 +680,8 @@ flowchart TD
 `crates/pdf-archive-convert/src/smoothing.rs`, `crates/pdf-archive-convert/src/supplied_cmyk.rs`,
 `crates/pdf-archive-convert/src/statement.rs`,
 `crates/pdf-archive-convert/src/prepare/colour_and_graphics.rs`,
-`crates/pdf-archive-convert/src/prepare/metadata.rs`, `crates/pdf-archive-convert/src/transfer.rs`,
+`crates/pdf-archive-convert/src/prepare/metadata.rs`,
+`crates/pdf-archive-convert/src/prepare/named_rewrites.rs`, `crates/pdf-archive-convert/src/transfer.rs`,
 `crates/pdf-archive-convert/src/boundaries.rs`, `crates/pdf-archive-convert/src/actions.rs`,
 `crates/pdf-archive-convert/src/report.rs`,
 `crates/pdf-archive-convert/src/prepare/annotations_and_attachments.rs`,
@@ -673,7 +689,7 @@ flowchart TD
 `crates/pdf-model/src/appearance.rs`, `crates/pdf-archive-convert/src/inline_filters.rs`,
 `crates/pdf-archive-convert/src/prepare/history_entries.rs`, ADR 0927, ADR 1014, ADR
 1123, ADR 1285, ADR 2130, ADR 2306, ADR 2394, ADR 2516, ADR 2518, ADR 2562, ADR 2600, ADR 2747, ADR 3358, ADR 4065, ADR 6629,
-ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197, ADR 7229, ADR 7382, ADR 8453, ADR 8501, ADR 8621, ADR 8677, ADR 8701, ADR 8733, ADR 8773, ADR 8878, ADR 9102, ADR 9134, ADR 9166 and ADR 9167, `crates/pdf-archive-convert/src/attach.rs`, ADR 1270. Redraw it when a page stating a loss may carry text that
+ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197, ADR 7229, ADR 7382, ADR 8453, ADR 8501, ADR 8621, ADR 8677, ADR 8701, ADR 8733, ADR 8773, ADR 8878, ADR 9102, ADR 9134, ADR 9166, ADR 9167 and ADR 9278, `crates/pdf-archive-convert/src/attach.rs`, ADR 1270. Redraw it when a page stating a loss may carry text that
 is neither a fact computed from the file nor the fixed vocabulary, when a remedy is carried out
 without an `xmpMM:History` entry, or when `rewrite.rs` starts deciding.
 

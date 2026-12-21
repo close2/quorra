@@ -531,7 +531,7 @@ impl Encryption {
             }
         }
 
-        let pairing = version_and_revision(version, revision)?;
+        let pairing = version_and_revision(version, revision, flags)?;
 
         let CryptFilters {
             stream,
@@ -1814,8 +1814,10 @@ enum Pairing {
 /// ISO 32000-2 Tables 20 and 21: whether the standard security handler can read `/V` beside
 /// `/R`, and if so whether by the tables' own pairing or under a stated repair (ADR 3985).
 ///
-/// Table 21's `/R` row gives revision 2 "a V value less than 2", revision 3 "a V value of 2 or
-/// 3" (or `/V` 1 with a revision 3 permission cleared), revision 4 "a V value of 4" and revision
+/// Table 21's `/R` row gives revision 2 "a V value less than 2" with none of the revision 3
+/// permissions cleared, revision 3 "a V value of 2 or 3" or any of those permissions cleared (so
+/// `/V` 1 goes with revision 2 or 3 by `/P` alone, [`clears_a_revision_3_permission`]), revision
+/// 4 "a V value of 4" and revision
 /// 6 "a V value of 5"; revision 5 "\[s]hall not be used" and is read beside `/V` 5 as the
 /// `ExtensionLevel` 3 supplement wrote it. Table 20's `/V` 0 is "undocumented" and `/V` 3
 /// "unpublished": neither states an algorithm, so each is read as the revision's handler reads
@@ -1832,7 +1834,7 @@ enum Pairing {
 /// # Errors
 ///
 /// [`SyntaxError::UnsupportedEncryption`], naming the pair, where no rule reads it.
-fn version_and_revision(version: i64, revision: i64) -> SyntaxResult<Pairing> {
+fn version_and_revision(version: i64, revision: i64, flags: i64) -> SyntaxResult<Pairing> {
     let refused = |why: &str| {
         Err(SyntaxError::UnsupportedEncryption {
             detail: format!("/V {version} with /R {revision}: {why} (Tables 20 and 21)"),
@@ -1845,9 +1847,24 @@ fn version_and_revision(version: i64, revision: i64) -> SyntaxResult<Pairing> {
         }
         (4, 2) => refused("revision 2 fixes a 40-bit key and /V 4 fixes 128 bits"),
         (5, ..=4) => refused("the revision derives at most 128 bits and /V 5 fixes 256"),
-        (1, 2) | (1..=2, 3) | (4, 4) | (5, 5..) => Ok(Pairing::Tabled),
+        (1, 2) if !clears_a_revision_3_permission(flags) => Ok(Pairing::Tabled),
+        (1, 3) if clears_a_revision_3_permission(flags) => Ok(Pairing::Tabled),
+        (2, 3) | (4, 4) | (5, 5..) => Ok(Pairing::Tabled),
         _ => Ok(Pairing::Repaired),
     }
+}
+
+/// Whether `/P` clears one of the permissions Table 22 designates "Security handlers of revision 3
+/// or greater", the condition Table 21's `/R` row puts between revisions 2 and 3 beside a `/V`
+/// below 2 (ADR 9280).
+///
+/// Those are bits 9, 11 and 12. Bit 3 is not among them: the table gives it a meaning under
+/// revision 2 as well, so clearing it is a permission revision 2 can state. Bits 13 to 32 are
+/// "\[r]eserved. Must be 1." rather than permissions, and the reserved bits are not read here.
+const fn clears_a_revision_3_permission(flags: i64) -> bool {
+    /// Bits 9, 11 and 12 of Table 22, counted from 1 at the low-order bit.
+    const REVISION_3_PERMISSIONS: i64 = (1 << 8) | (1 << 10) | (1 << 11);
+    flags & REVISION_3_PERMISSIONS != REVISION_3_PERMISSIONS
 }
 
 /// §7.6.4.3.2 step (a): pads or truncates a password to exactly 32 bytes.
@@ -2732,19 +2749,42 @@ mod tests {
 
     #[test]
     fn a_version_and_revision_are_read_as_tables_20_and_21_pair_them() {
-        // Table 21's `/R` row names the `/V` each revision goes with (ADR 3985).
-        for (version, revision) in [(1, 2), (1, 3), (2, 3), (4, 4), (5, 5), (5, 6)] {
-            assert_eq!(version_and_revision(version, revision), Ok(Pairing::Tabled));
-        }
-        for (version, revision) in [(0, 2), (3, 3), (2, 2), (4, 3), (1, 4), (4, 6)] {
+        // Table 21's `/R` row names the `/V` each revision goes with (ADR 3985). Every Table 22
+        // permission granted, so `/V` 1 is revision 2's.
+        let all = -4;
+        for (version, revision) in [(1, 2), (2, 3), (4, 4), (5, 5), (5, 6)] {
             assert_eq!(
-                version_and_revision(version, revision),
+                version_and_revision(version, revision, all),
+                Ok(Pairing::Tabled)
+            );
+        }
+        for (version, revision) in [(0, 2), (3, 3), (2, 2), (4, 3), (1, 4), (4, 6), (1, 3)] {
+            assert_eq!(
+                version_and_revision(version, revision, all),
                 Ok(Pairing::Repaired)
             );
         }
         for (version, revision) in [(2, 6), (0, 5), (4, 2), (5, 4), (6, 4), (-1, 3)] {
-            assert!(version_and_revision(version, revision).is_err());
+            assert!(version_and_revision(version, revision, all).is_err());
         }
+    }
+
+    #[test]
+    fn a_version_1_goes_with_revision_3_only_where_a_revision_3_permission_is_cleared() {
+        // Table 21's `/R` row: revision 2 "if the document is encrypted with a V value less than
+        // 2 ... and does not have any of the access permissions set to 0 ... that are designated
+        // 'Security handlers of revision 3 or greater'", revision 3 if it "has any" of them set to
+        // 0. Table 22 designates bits 9, 11 and 12 (ADR 9280).
+        let all: i64 = -4;
+        for bit in [9, 11, 12] {
+            let cleared = all & !(1 << (bit - 1));
+            assert_eq!(version_and_revision(1, 3, cleared), Ok(Pairing::Tabled));
+            assert_eq!(version_and_revision(1, 2, cleared), Ok(Pairing::Repaired));
+        }
+        // Bit 3 means printing under revision 2 as well, so clearing it keeps `/V` 1 revision 2's.
+        let no_print = all & !(1 << 2);
+        assert_eq!(version_and_revision(1, 2, no_print), Ok(Pairing::Tabled));
+        assert_eq!(version_and_revision(1, 3, no_print), Ok(Pairing::Repaired));
     }
 
     /// **A `/Length` outside Table 20's range is refused before anything is sliced by it.**

@@ -202,9 +202,11 @@ extern "C" {
 #define QUORRA_FOCUS_PREVIOUS  1u
 #define QUORRA_FOCUS_NONE      2u
 
-/* How much of what a document asserts about its reader this viewer obeys. OFF is the default, for
- * every operation: CLAUDE.md says a document's restrictions are low priority and that turning them
- * off shall always be possible, because this program is the reader's (ADR 1144). */
+/* How much of what a document asserts about its reader this viewer obeys. OFF is the default for
+ * every operation but two, QUORRA_RESTRICTED_ENFORCE at WARN and QUORRA_RESTRICTED_READ_ONLY at ON,
+ * each the owner's choice beside its constant: CLAUDE.md says a document's restrictions are low
+ * priority and that turning them off shall always be possible, because this program is the
+ * reader's (ADR 1144). */
 #define QUORRA_RESTRICT_ON   0u
 #define QUORRA_RESTRICT_OFF  1u
 /* ASK holds the edit behind a QUORRA_EVENT_ASKING until quorra_answer; WARN does it and then sends a
@@ -2383,8 +2385,9 @@ typedef struct quorra_owed quorra_owed;
  * The reader's levels a window opens under (RFC 0010 section 5, ADR 2120), stated before it opens
  * on a handle built one call at a time — no struct crosses, so a policy added later is a constant
  * an old caller never passes. A new handle holds what a window with no command line holds: every
- * restriction off, a link, a remote document, an embedded one, a submission and a print's losses
- * at ASK, scripts at REFUSE (off) and the separation simulation off.
+ * restriction off but QUORRA_RESTRICTED_ENFORCE at WARN and QUORRA_RESTRICTED_READ_ONLY at ON, a
+ * link, a remote document, an embedded one, a submission and a print's losses at ASK, scripts at
+ * REFUSE (off) and the separation simulation off.
  *
  * quorra_settings_take and quorra_settings_take_next read a command-line word as quorra,
  * quorra-gtk, quorra-qt and quorra-confined read theirs, so a host with a command line takes the

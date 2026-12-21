@@ -2980,7 +2980,10 @@ fn rewrites_wanted(
         || wanted.contains(&Rewrite::Type3WidthRestated)
         || wanted.contains(&Rewrite::AsciiDataAsDecoded)
         || wanted.contains(&Rewrite::DamagedDataAsDecoded)
-        || wanted.contains(&Rewrite::RunWrittenAsDrawn);
+        || wanted.contains(&Rewrite::RunWrittenAsDrawn)
+        || prepare::NAMED_HERE
+            .iter()
+            .any(|rewrite| wanted.contains(rewrite));
     if omit_identification || departed || configured || told || recorded_removal {
         wanted.insert(Rewrite::IdentificationSchema);
     }

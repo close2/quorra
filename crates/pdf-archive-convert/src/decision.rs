@@ -2568,10 +2568,31 @@ fn bound_names_answer(
 
 /// The decision the table takes about one requirement the document failed.
 ///
-/// `configured` is the operator's own answer to a row, where the configuration gave one; the
-/// table asks it of each rule a compound row names ([`decide_as_underlying`]), because the
-/// conversion answers that rule's places with it whatever row they are reported under (ADR 2850).
+/// `answers` is the caller's authorisations and `configured`, the operator's own answer to a row
+/// where the configuration gave one; the table asks it of each rule a compound row names
+/// ([`decide_as_underlying`]), because the conversion answers that rule's places with it whatever
+/// row they are reported under (ADR 2850).
 pub(super) fn decide(
+    input: &pdf_archive::Report,
+    judgement: &Judgement,
+    answers: (Authorisations, &dyn Fn(&'static str) -> Option<Decision>),
+    prepared: &Prepared,
+) -> Decision {
+    // A rewrite whose `xmpMM:History` entry the packet will not take is withdrawn however the row
+    // reached it: several rows route on a preparation of their own rather than on
+    // `Prepared::obstacle`, so the condition is put on the decision itself (ADR 9278).
+    let decided = decide_by_the_table(input, judgement, answers, prepared);
+    match decided
+        .rewrite()
+        .and_then(|rewrite| prepared.unrecorded(rewrite))
+    {
+        Some(because) => Decision::Refused(because),
+        None => decided,
+    }
+}
+
+/// [`decide`]'s answer before the condition every recorded rewrite carries is put on it.
+fn decide_by_the_table(
     input: &pdf_archive::Report,
     judgement: &Judgement,
     (authorised, configured): (Authorisations, &dyn Fn(&'static str) -> Option<Decision>),

@@ -11,6 +11,12 @@ use super::*;
 use crate::trusted_list::determination::qscd::Qscd;
 use crate::trusted_list::determination::{Determination, Indication};
 
+/// A validation whose signed reference is present and whose status run did not pass.
+const NOT_FRESH: Validation = Validation {
+    references_its_certificate: true,
+    status_checked_and_fresh: false,
+};
+
 /// Clause 4.4's outputs with `status` and `results`, and clause 4.5's with `device_status` and
 /// `device`.
 fn determined(
@@ -50,14 +56,14 @@ fn on_a_device(results: &[Indication]) -> Qualification {
 /// (-05 a)), and clause 4.2 `TOTAL-PASSED` — an EU qualified electronic signature, Annex A i).
 #[test]
 fn a_qualified_certificate_on_a_device_with_a_passed_validation_is_a_qualified_signature() {
-    let level = join(&on_a_device(&[Indication::QcForESig]), true);
+    let level = join(&on_a_device(&[Indication::QcForESig]), Validation::PASSED);
     assert_eq!(
         level,
         Level {
             answer: Answer::Qualified(Purpose::Signature),
             decided_by: Requirement::Join,
             certificate: Some(Purpose::Signature),
-            total_passed: true,
+            validation: Validation::PASSED,
         }
     );
     assert_eq!(level.annex_a(), Some(Type::QualifiedSignature));
@@ -72,7 +78,7 @@ fn a_qualified_certificate_on_a_device_with_a_passed_validation_is_a_qualified_s
 /// REQ-4.4.2-06, first branch, "respectively" for seals: `QC_For_eSeal` — Annex A iv).
 #[test]
 fn a_qualified_seal_certificate_on_a_device_with_a_passed_validation_is_a_qualified_seal() {
-    let level = join(&on_a_device(&[Indication::QcForESeal]), true);
+    let level = join(&on_a_device(&[Indication::QcForESeal]), Validation::PASSED);
     assert_eq!(level.answer, Answer::Qualified(Purpose::Seal));
     assert_eq!(level.certificate, Some(Purpose::Seal));
     assert_eq!(level.annex_a(), Some(Type::QualifiedSeal));
@@ -83,14 +89,14 @@ fn a_qualified_seal_certificate_on_a_device_with_a_passed_validation_is_a_qualif
 /// `TOTAL-PASSED` — not determined as qualified, and NOTE 5 supports no Annex A type.
 #[test]
 fn without_a_passed_validation_the_join_does_not_determine_a_qualified_signature() {
-    let level = join(&on_a_device(&[Indication::QcForESig]), false);
+    let level = join(&on_a_device(&[Indication::QcForESig]), NOT_FRESH);
     assert_eq!(
         level,
         Level {
             answer: Answer::NotQualified,
             decided_by: Requirement::Join,
             certificate: Some(Purpose::Signature),
-            total_passed: false,
+            validation: NOT_FRESH,
         }
     );
     assert_eq!(level.annex_a(), None);
@@ -107,14 +113,14 @@ fn a_key_not_on_a_device_is_indeterminate_and_advanced_on_a_qualified_certificat
         QcStatus::Passed,
         Some(QscdIndication::No),
     );
-    let level = join(&qualification, true);
+    let level = join(&qualification, Validation::PASSED);
     assert_eq!(
         level,
         Level {
             answer: Answer::Indeterminate,
             decided_by: Requirement::Device,
             certificate: Some(Purpose::Signature),
-            total_passed: true,
+            validation: Validation::PASSED,
         }
     );
     assert_eq!(
@@ -125,7 +131,7 @@ fn a_key_not_on_a_device_is_indeterminate_and_advanced_on_a_qualified_certificat
         Type::AdvancedSignatureOnQualifiedCertificate.identifier(),
         Some("0.4.0.191724.1.2.2")
     );
-    assert_eq!(join(&qualification, false).annex_a(), None);
+    assert_eq!(join(&qualification, NOT_FRESH).annex_a(), None);
 }
 
 /// REQ-4.4.2-05 b) for a seal: `QSCD_INDETERMINATE` (PRO-4.5.4-03 a) 2) sets it with
@@ -139,7 +145,7 @@ fn an_indeterminate_device_for_a_seal_is_indeterminate_and_advanced_on_a_qualifi
             QcStatus::PassedWithWarning,
             Some(QscdIndication::Indeterminate),
         ),
-        true,
+        Validation::PASSED,
     );
     assert_eq!(level.answer, Answer::Indeterminate);
     assert_eq!(level.decided_by, Requirement::Device);
@@ -164,7 +170,7 @@ fn a_device_found_with_a_warning_does_not_meet_req_05() {
             QcStatus::PassedWithWarning,
             Some(QscdIndication::Yes),
         ),
-        true,
+        Validation::PASSED,
     );
     assert_eq!(level.answer, Answer::Indeterminate);
     assert_eq!(level.decided_by, Requirement::Device);
@@ -180,7 +186,7 @@ fn a_failed_device_determination_is_indeterminate() {
             QcStatus::Failed,
             None,
         ),
-        true,
+        Validation::PASSED,
     );
     assert_eq!(level.answer, Answer::Indeterminate);
     assert_eq!(level.decided_by, Requirement::Device);
@@ -193,19 +199,19 @@ fn a_failed_device_determination_is_indeterminate() {
 #[test]
 fn a_certificate_not_qualified_is_indeterminate_and_advanced() {
     let qualification = on_a_device(&[Indication::NotQualified]);
-    let level = join(&qualification, true);
+    let level = join(&qualification, Validation::PASSED);
     assert_eq!(
         level,
         Level {
             answer: Answer::Indeterminate,
             decided_by: Requirement::Certificate,
             certificate: None,
-            total_passed: true,
+            validation: Validation::PASSED,
         }
     );
     assert_eq!(level.annex_a(), Some(Type::Advanced));
     assert_eq!(Type::Advanced.identifier(), None);
-    assert_eq!(join(&qualification, false).annex_a(), None);
+    assert_eq!(join(&qualification, NOT_FRESH).annex_a(), None);
 }
 
 /// REQ-4.4.2-02 names `PROCESS_PASSED`: `QC_For_eSig` under `PROCESS_PASSED_WITH_WARNING` (PRO-4.4.4-36
@@ -219,7 +225,7 @@ fn a_certificate_found_with_a_warning_does_not_meet_req_02() {
             QcStatus::Passed,
             Some(QscdIndication::Yes),
         ),
-        true,
+        Validation::PASSED,
     );
     assert_eq!(level.answer, Answer::Indeterminate);
     assert_eq!(level.decided_by, Requirement::Certificate);
@@ -241,7 +247,7 @@ fn every_other_certificate_answer_stops_at_req_02() {
             vec![Indication::QcForESig, Indication::QcForESeal],
         ),
     ] {
-        let level = join(&on_a_device_with(status, &results), true);
+        let level = join(&on_a_device_with(status, &results), Validation::PASSED);
         assert_eq!(
             (level.answer, level.decided_by),
             (Answer::Indeterminate, Requirement::Certificate),
@@ -263,7 +269,7 @@ fn a_clause_4_4_that_did_not_run_stops_at_req_02() {
         Qualification::IssuerStatesNoCountry,
         Qualification::NoCertificate,
     ] {
-        let level = join(&qualification, true);
+        let level = join(&qualification, Validation::PASSED);
         assert_eq!(level.decided_by, Requirement::Certificate);
         assert_eq!(level.answer, Answer::Indeterminate);
     }
@@ -369,7 +375,10 @@ fn a_listed_path_valid_only_by_the_hosts_acceptance_is_not_total_passed() {
             answer: Answer::Indeterminate,
             decided_by: Requirement::Certificate,
             certificate: None,
-            total_passed: false,
+            validation: Validation {
+                references_its_certificate: false,
+                status_checked_and_fresh: false,
+            },
         })
     );
 }
@@ -559,7 +568,10 @@ fn a_signature_without_a_signed_reference_to_its_certificate_is_not_total_passed
             answer: Answer::Indeterminate,
             decided_by: Requirement::Certificate,
             certificate: None,
-            total_passed: false,
+            validation: Validation {
+                references_its_certificate: false,
+                status_checked_and_fresh: true,
+            },
         }
     );
     assert_eq!(level.annex_a(), None);
@@ -571,7 +583,16 @@ fn a_signature_without_a_signed_reference_to_its_certificate_is_not_total_passed
 #[test]
 fn the_same_signer_with_revocation_issued_before_the_best_signature_time_is_not_total_passed() {
     let level = listed_level(CRL_BEFORE).expect("a listed path has a level");
-    assert!(!level.total_passed, "{level:?}");
+    // The two are said apart: the CRL is not fresh, and nothing signed references the
+    // certificate, so the notes can name each (review 2388 Y12, ADR 9283).
+    assert_eq!(
+        level.validation,
+        Validation {
+            references_its_certificate: false,
+            status_checked_and_fresh: false,
+        },
+        "{level:?}"
+    );
     assert_eq!(level.annex_a(), None);
 }
 
@@ -595,7 +616,7 @@ fn a_listed_signer_with_revocation_issued_after_the_best_signature_time_is_total
             answer: Answer::Indeterminate,
             decided_by: Requirement::Certificate,
             certificate: None,
-            total_passed: true,
+            validation: Validation::PASSED,
         }
     );
     assert_eq!(level.annex_a(), Some(Type::Advanced));
@@ -609,7 +630,8 @@ fn revocation_issued_within_a_day_before_passes_only_under_the_real_time_rules()
     let under = |rules| {
         level_of(CADES_SIGNATURE, CADES_ROOT, Some(CADES_CRL_DAY), rules)
             .expect("a listed path has a level")
-            .total_passed
+            .validation
+            .total_passed()
     };
     assert!(under(Rules::RealTimeRequired));
     assert!(!under(Rules::RealTimeNotRequired));
@@ -623,7 +645,10 @@ fn revocation_issued_a_month_before_passes_under_neither_set() {
     for rules in [Rules::RealTimeRequired, Rules::RealTimeNotRequired] {
         let level = level_of(CADES_SIGNATURE, CADES_ROOT, Some(CADES_CRL_BEFORE), rules)
             .expect("a listed path has a level");
-        assert!(!level.total_passed, "{rules:?}: {level:?}");
+        assert!(
+            !level.validation.status_checked_and_fresh,
+            "{rules:?}: {level:?}"
+        );
     }
 }
 
@@ -657,7 +682,7 @@ fn an_end_entity_certificate_representing_a_trust_anchor_is_held_to_no_constrain
         Rules::default(),
     )
     .expect("a listed path has a level");
-    assert!(level.total_passed, "{level:?}");
+    assert!(level.validation.total_passed(), "{level:?}");
 }
 
 /// EN 319 102-1 clause 5.2.6.4 step 1) b) as [`EndEntityAnchors`] puts it: a target that is
@@ -1057,7 +1082,7 @@ fn the_stores_certificates_build_the_path_clause_4_2_validates() {
         },
     };
     assert_eq!(
-        join(&qualified, level.total_passed).decided_by,
+        join(&qualified, level.validation).decided_by,
         Requirement::Device,
         "with QC_For_eSig the process passes REQ-4.4.2-02 and stops at the device"
     );
@@ -1067,12 +1092,12 @@ fn the_stores_certificates_build_the_path_clause_4_2_validates() {
             answer: Answer::Indeterminate,
             decided_by: Requirement::Certificate,
             certificate: None,
-            total_passed: true,
+            validation: Validation::PASSED,
         }
     );
     assert_eq!(level.annex_a(), Some(Type::Advanced));
     let without = stored_level(false).0.expect("a listed path has a level");
-    assert!(!without.total_passed, "{without:?}");
+    assert!(!without.validation.total_passed(), "{without:?}");
 }
 
 /// [`STORED_SIGNATURE`]'s verdict as the reader reaches it — the list publishing [`STORED_ROOT`],

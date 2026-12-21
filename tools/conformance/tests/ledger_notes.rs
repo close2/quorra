@@ -370,6 +370,36 @@ fn the_rich_media_rows_state_what_the_players_do() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// What the sound rows said before `doc/questions/A946` brought audio decoded and presented by this
+/// program into scope, each a sentence that contradicts the player the rows name (review 2389
+/// finding S06).
+const SOUND_STALE: [&str; 2] = ["the playing is excluded", "excludes the playing"];
+
+/// A row naming this program's sound player among its code says none of the sentences that
+/// described clause 13 before the player was in scope (ADR 9279).
+#[test]
+fn a_row_naming_the_sound_player_does_not_call_the_playing_excluded() {
+    let root = conformance::workspace_root();
+    let ledger = Ledger::read(&root.join(conformance::LEDGER)).expect("the ledger");
+    let mut wrong = Vec::new();
+    for row in &ledger.rows {
+        if !row
+            .code
+            .iter()
+            .any(|path| path == "crates/viewer-host/src/sound.rs")
+        {
+            continue;
+        }
+        let Some(note) = &row.note else { continue };
+        for stale in SOUND_STALE {
+            if note.contains(stale) {
+                wrong.push(format!("{}: says {stale:?}", row.clause));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// What a share of a run is a share of, where the share is a measured cost: the words that follow
 /// the percentage, as the notes wrote them before ADR 6191.
 const COST_SHARES: [&str; 8] = [

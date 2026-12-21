@@ -154,8 +154,34 @@ pub struct Level {
     pub decided_by: Requirement,
     /// REQ-4.4.2-02 a)'s determination of the signing certificate, where it was made.
     pub certificate: Option<Purpose>,
-    /// Whether clause 4.2's validation, under REQ-4.2-03's constraints, was `TOTAL-PASSED`.
-    pub total_passed: bool,
+    /// Clause 4.2's validation under REQ-4.2-03's constraints, each part said apart.
+    pub validation: Validation,
+}
+
+/// Clause 4.2's validation under REQ-4.2-03's constraints, as two answers rather than one, so
+/// that a signature lacking h)'s signed reference is not said in the words of a stale CRL
+/// (review 2388 Y12, ADR 9283).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Validation {
+    /// REQ-4.2-03 h): the signed attributes reference the signing certificate.
+    pub references_its_certificate: bool,
+    /// REQ-4.2-03 c) and d): the path reaches the listed anchor and the run over it, its status
+    /// checked from information fresh at the best signature time, is valid.
+    pub status_checked_and_fresh: bool,
+}
+
+impl Validation {
+    /// Every constraint met.
+    pub const PASSED: Self = Self {
+        references_its_certificate: true,
+        status_checked_and_fresh: true,
+    };
+
+    /// Whether the validation was `TOTAL-PASSED`: every constraint met.
+    #[must_use]
+    pub const fn total_passed(self) -> bool {
+        self.references_its_certificate && self.status_checked_and_fresh
+    }
 }
 
 impl Level {
@@ -163,7 +189,7 @@ impl Level {
     /// validation did not pass.
     #[must_use]
     pub const fn annex_a(&self) -> Option<Type> {
-        if !self.total_passed {
+        if !self.validation.total_passed() {
             return None;
         }
         Some(match (self.answer, self.certificate) {
@@ -181,12 +207,12 @@ impl Level {
 /// A [`Qualification`] other than `Determined` is a clause 4.4 that did not run, whose `QC-Status`
 /// therefore holds no `PROCESS_PASSED`: REQ-4.4.2-02 b).
 #[must_use]
-pub fn join(qualification: &Qualification, total_passed: bool) -> Level {
+pub fn join(qualification: &Qualification, validation: Validation) -> Level {
     let stopped = |decided_by, certificate| Level {
         answer: Answer::Indeterminate,
         decided_by,
         certificate,
-        total_passed,
+        validation,
     };
     let Qualification::Determined {
         determination,
@@ -215,14 +241,14 @@ pub fn join(qualification: &Qualification, total_passed: bool) -> Level {
     }
     // REQ-4.4.2-06.
     Level {
-        answer: if total_passed {
+        answer: if validation.total_passed() {
             Answer::Qualified(certificate)
         } else {
             Answer::NotQualified
         },
         decided_by: Requirement::Join,
         certificate: Some(certificate),
-        total_passed,
+        validation,
     }
 }
 
@@ -306,8 +332,8 @@ pub fn determine(valid: &Valid, asked: &Asked<'_, '_>) -> Option<Level> {
         KeyUse::Unstated,
         &inputs,
     );
-    let total_passed = references_its_certificate
-        && Anchored::listed(&trust, listing.as_ref().clone()).is_some_and(|anchored| {
+    let status_checked_and_fresh =
+        Anchored::listed(&trust, listing.as_ref().clone()).is_some_and(|anchored| {
             // REQ-4.2-03 c) i): the status is checked, and an unknown one is not accepted —
             // except on a path of no certificates, whose target d) holds to no constraint, so
             // there is no status owed (ADR 4005, ADR 4059).
@@ -328,7 +354,13 @@ pub fn determine(valid: &Valid, asked: &Asked<'_, '_>) -> Option<Level> {
             .valid()
             .is_some()
         });
-    Some(join(&listing.qualification, total_passed))
+    Some(join(
+        &listing.qualification,
+        Validation {
+            references_its_certificate,
+            status_checked_and_fresh,
+        },
+    ))
 }
 
 #[cfg(test)]

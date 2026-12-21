@@ -1425,7 +1425,7 @@ impl<'e> Protected<'e> {
     /// [`cross_reference_stream`] writes its own, after every object. An embedded file stream
     /// needs no question of its own, because this file's `/EFF` names the filter `/StmF` does.
     ///
-    /// A `/Crypt` entry a source stated survives into the output, so the filter it names is
+    /// A `/Crypt` stage a source stated first survives into the output, so the filter it names is
     /// asked of *this* file's `/CF`, which holds one name. `Identity` — and §7.6.6's default of
     /// it where the `/DecodeParms` states no `/Name` — leaves the stream in the clear, which is
     /// what a reader of the output will expect of it, and [`Written::cleartext`] counts it so
@@ -1450,10 +1450,13 @@ impl<'e> Protected<'e> {
             return Ok(crypt::Method::Identity);
         }
 
+        // §7.4.10: "The Crypt filter shall be the first filter in the Filter array entry", and
+        // the reader asks only the first stage (`Document::stream_filter`), so a `/Crypt` later in
+        // the chain is not this stream's filter and the stream goes under `/StmF` (ADR 9281).
         let filters = assembly.filter_names(dict);
-        if let Some(index) = filters.iter().position(|name| name == b"Crypt") {
+        if filters.first().is_some_and(|name| name == b"Crypt") {
             let named = assembly
-                .parms_at(dict, index)
+                .parms_at(dict, 0)
                 .and_then(|parms| assembly.through(parms.get("Name")).as_name().cloned());
             return match named {
                 None => Ok(crypt::Method::Identity),
