@@ -1,10 +1,12 @@
-//! The XML this crate reads, over a stranger's namespace declaration (review 2499's G06).
+//! The XML this crate reads, over a stranger's namespace declaration (review 2499's G06) and a
+//! stranger's count of attributes (G08).
 //!
 //! XML Namespaces 1.0 section 6.2 puts an element in the namespace of the binding in scope: one
 //! declaration's value is the namespace of every element under it. A reader that copies that value
 //! into each element holds elements × URI length, which a TS 119 172-2 policy stored in a
 //! signature and a trusted list served by anyone both choose. The suite holds that the bytes held
-//! are bounded by the bytes read and the elements counted, whatever the URI's length (ADR 6053).
+//! are bounded by the bytes read and the elements counted, whatever the URI's length (ADR 6053),
+//! and that an ordinary attribute is charged to the entry budget as a declaration is (ADR 9126).
 //!
 //! Each test runs alone in a child under a processor-time and a counted memory bound (review
 //! 2498's harness C8, ADR 4325).
@@ -14,11 +16,12 @@ mod counting_allocator;
 #[path = "../../../tools/conformance/test-support/hostile_shapes.rs"]
 mod hostile_shapes;
 
+use std::fmt::Write as _;
 use std::time::Duration;
 
 use pdf_signature::policy_rules::ts_119_172_2::{self, Reading};
-use pdf_signature::policy_rules::{MAX_ENTRIES, MAX_POLICY_OCTETS};
-use pdf_signature::trusted_list::{self, TrustedList};
+use pdf_signature::policy_rules::{MAX_ENTRIES, MAX_POLICY_OCTETS, PolicyDocumentError};
+use pdf_signature::trusted_list::{self, TrustedList, TrustedListError};
 
 /// A document whose root, in `namespace`, declares the prefix `p` with a URI of `uri_octets`
 /// octets, followed by `children` empty `<p:a/>` elements.
@@ -90,4 +93,60 @@ fn a_trusted_list_holds_its_namespace_once() {
         outcome.peak, outcome.processor
     );
     outcome.assert_within_bounds();
+}
+
+/// A root in `namespace` with `count` empty attributes, each of its own name, and nothing else.
+fn attributed(root: &str, namespace: &str, count: usize) -> Vec<u8> {
+    let mut text = format!("<{root} xmlns=\"{namespace}\"");
+    for index in 0..count {
+        // Writing to a `String` cannot fail.
+        let _ = write!(text, " a{index:x}=\"\"");
+    }
+    text.push_str("/>");
+    text.into_bytes()
+}
+
+/// A policy whose one element holds more ordinary attributes than the entry budget: each is two
+/// strings and a slot, so each is charged as an element and a declaration are, and the read is
+/// refused by name rather than holding them all.
+#[test]
+fn a_policys_attributes_are_charged_to_its_entries() {
+    let octets = attributed(
+        "SignaturePolicy",
+        ts_119_172_2::NAMESPACE[0],
+        2 * MAX_ENTRIES,
+    );
+    assert!(
+        octets.len() <= MAX_POLICY_OCTETS,
+        "the policy fits the policy bound"
+    );
+    assert!(
+        matches!(
+            Reading::parse(&octets),
+            Err(PolicyDocumentError::TooManyEntries)
+        ),
+        "a policy of more attributes than entries is refused by its entry budget"
+    );
+}
+
+/// A trusted list whose root holds one attribute more than the entry budget leaves after the root
+/// and its declaration: refused by the budget, within the list's octet bound.
+#[test]
+fn a_trusted_lists_attributes_are_charged_to_its_entries() {
+    let octets = attributed(
+        "TrustServiceStatusList",
+        trusted_list::NAMESPACE,
+        trusted_list::MAX_ENTRIES - 1,
+    );
+    assert!(
+        octets.len() <= trusted_list::MAX_LIST_OCTETS,
+        "the list fits the list bound"
+    );
+    assert!(
+        matches!(
+            TrustedList::read(&octets),
+            Err(TrustedListError::TooManyEntries)
+        ),
+        "a list of more attributes than entries is refused by its entry budget"
+    );
 }

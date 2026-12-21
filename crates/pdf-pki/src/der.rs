@@ -97,7 +97,17 @@ pub enum DerError {
     /// Values nest more than [`MAX_DEPTH`] deep.
     #[error("ASN.1 values nest more than {MAX_DEPTH} deep")]
     TooDeep,
+    /// An identifier octet whose tag-number bits are all ones, which X.690 clause 8.1.2.4 makes
+    /// the first of several identifier octets. No structure of RFC 5652, 5280, 6960 or 3161 has a
+    /// tag number above 30, so the form is refused by name rather than read: reading its second
+    /// octet as the length misframed the value and every sibling after it.
+    #[error("an ASN.1 identifier uses the high-tag-number form, which no structure read here has")]
+    HighTagNumber,
 }
+
+/// The tag-number bits of an identifier octet when they are all ones: X.690 clause 8.1.2.4's
+/// high-tag-number form, whose tag number continues in the octets after the first.
+const HIGH_TAG_NUMBER: u8 = 0x1F;
 
 /// X.690's tag class, in the two high-order bits of an identifier octet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -301,6 +311,9 @@ impl<'a> Reader<'a> {
         if identifier == 0x00 && after_identifier.first() == Some(&0x00) {
             self.rest = &[];
             return Ok(None);
+        }
+        if identifier & HIGH_TAG_NUMBER == HIGH_TAG_NUMBER {
+            return Err(DerError::HighTagNumber);
         }
         let Some((&first_length, after_length)) = after_identifier.split_first() else {
             return Err(DerError::Truncated);
@@ -780,6 +793,9 @@ fn end_of_contents(bytes: &[u8], depth: u8) -> Result<usize, DerError> {
         if identifier == 0x00 && first_length == 0x00 {
             return Ok(at);
         }
+        if identifier & HIGH_TAG_NUMBER == HIGH_TAG_NUMBER {
+            return Err(DerError::HighTagNumber);
+        }
         // Every step below moves `at` forward by at least the two header octets just read, so the
         // loop is bounded by the input's length.
         let header = at.saturating_add(2);
@@ -1155,6 +1171,26 @@ mod tests {
         let bytes = [SEQUENCE, 0x7F, 0x02, 0x01, 0x05];
         let mut reader = Reader::new(&bytes).expect("within MAX_VALUE");
         assert_eq!(reader.next_value(), Err(DerError::Truncated));
+    }
+
+    /// X.690 clause 8.1.2.4's high-tag-number form is refused by name, both where a value is read
+    /// and inside an indefinite-length value whose end is being found, rather than its second
+    /// identifier octet being read as a length.
+    #[test]
+    fn a_high_tag_number_is_refused_by_name() {
+        // Context-specific and primitive, its tag number continued into a second octet.
+        let mut reader = Reader::new(&[0x9F, 0x1F, 0x01, 0x00]).expect("small");
+        assert_eq!(reader.next_value(), Err(DerError::HighTagNumber));
+
+        // The same identifier as a child of an indefinite-length sequence.
+        let mut reader =
+            Reader::new(&[SEQUENCE, 0x80, 0x9F, 0x1F, 0x01, 0x00, 0x00, 0x00]).expect("small");
+        assert_eq!(reader.next_value(), Err(DerError::HighTagNumber));
+
+        // Tag number 30, the largest the low form holds, still reads.
+        let mut reader = Reader::new(&[0x9E, 0x01, 0x00]).expect("small");
+        let value = reader.next_value().expect("well formed").expect("a value");
+        assert_eq!(value.tag_number(), 30);
     }
 
     /// The bounds, each checked on the shape that would otherwise run away.

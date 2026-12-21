@@ -6,6 +6,10 @@
 //! clause describes. It was followed by depth alone, four levels, so a stream naming itself was
 //! decoded five times, and the `/ToUnicode` reported as past a bound with a map of five copies of
 //! itself: the wrong defect, and the work four times over.
+//!
+//! And a `/ToUnicode` that does not read for want of its bytes or its base (review 2492's U13,
+//! ADR 9127): a stream whose filter refuses it, or a `/UseCMap` naming no published map, was read
+//! as no map with nothing said, so the report could not tell it from an absent entry.
 
 #![expect(
     clippy::expect_used,
@@ -97,4 +101,99 @@ fn a_to_unicode_chain_past_the_depth_is_a_cut() {
         .map(|cut| (cut.bound.name, cut.spent, cut.limit))
         .collect();
     assert_eq!(cuts, [("font/cmap-chain-depth", 6, 5)]);
+}
+
+/// The repair classes `document` has logged, by name.
+fn logged(document: &Document) -> Vec<&'static str> {
+    document
+        .repairs()
+        .iter()
+        .map(|repair| repair.class.name)
+        .collect()
+}
+
+/// The font dictionary at object 1.
+fn font(document: &Document) -> pdf_syntax::Dictionary {
+    document
+        .get(ObjectId::new(1, 0))
+        .as_dict()
+        .cloned()
+        .expect("the font is a dictionary")
+}
+
+/// A `/ToUnicode` stream stating `/FlateDecode` over bytes that do not inflate is read as no map
+/// and logged as not decoded, not as absent and not as damaged.
+#[test]
+fn a_to_unicode_that_does_not_inflate_is_named_not_decoded() {
+    let junk = b"this is not a deflate stream";
+    let mut stream = format!(
+        "<< /Filter /FlateDecode /Length {} >>\nstream\n",
+        junk.len()
+    )
+    .into_bytes();
+    stream.extend_from_slice(junk);
+    stream.extend_from_slice(b"\nendstream");
+    let document = document(&[
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /F /ToUnicode 2 0 R >>".to_vec(),
+        stream,
+    ]);
+    let map = pdf_font::to_unicode(&document, &font(&document));
+    assert_eq!(map.mappings().count(), 0, "no map came out");
+    let names = logged(&document);
+    assert!(names.contains(&"font/to-unicode-not-decoded"), "{names:?}");
+    assert!(!names.contains(&"font/to-unicode-damaged"), "{names:?}");
+}
+
+/// A base in the chain that does not decode: the map's own mapping is kept, and the chain is
+/// logged as reaching a stream that did not decode.
+#[test]
+fn a_base_that_does_not_inflate_is_named_and_the_map_kept() {
+    let junk = b"neither is this";
+    let mut base = format!(
+        "<< /Filter /FlateDecode /Length {} >>\nstream\n",
+        junk.len()
+    )
+    .into_bytes();
+    base.extend_from_slice(junk);
+    base.extend_from_slice(b"\nendstream");
+    let document = document(&[
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /F /ToUnicode 2 0 R >>".to_vec(),
+        to_unicode_stream("/UseCMap 3 0 R"),
+        base,
+    ]);
+    let map = pdf_font::to_unicode(&document, &font(&document));
+    assert_eq!(map.char_for(0x41_u32), Some('A'));
+    let names = logged(&document);
+    assert!(names.contains(&"font/to-unicode-not-decoded"), "{names:?}");
+}
+
+/// A `/UseCMap` naming no map this binary carries: the map's own mapping is kept and the name is
+/// logged as unknown; one of Adobe's published maps is not.
+#[test]
+fn a_use_cmap_naming_no_published_map_is_named() {
+    let unknown = document_of_base("/UseCMap /No-Such-UCS2");
+    let map = pdf_font::to_unicode(&unknown, &font(&unknown));
+    assert_eq!(map.char_for(0x41_u32), Some('A'));
+    let names = logged(&unknown);
+    assert!(
+        names.contains(&"font/to-unicode-use-cmap-unknown"),
+        "{names:?}"
+    );
+
+    let published = document_of_base("/UseCMap /Adobe-Japan1-UCS2");
+    let names = logged(&published);
+    assert!(
+        !names.contains(&"font/to-unicode-use-cmap-unknown"),
+        "{names:?}"
+    );
+}
+
+/// A font whose `/ToUnicode` is [`to_unicode_stream`] with `entries`, read once.
+fn document_of_base(entries: &str) -> Document {
+    let document = document(&[
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /F /ToUnicode 2 0 R >>".to_vec(),
+        to_unicode_stream(entries),
+    ]);
+    let _ = pdf_font::to_unicode(&document, &font(&document));
+    document
 }

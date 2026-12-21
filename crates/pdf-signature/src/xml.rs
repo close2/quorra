@@ -72,8 +72,8 @@ fn take(remaining: &mut usize) -> Result<(), XmlError> {
     Ok(())
 }
 
-/// The tokenizer's events folded into a [`Tree`], every element and declaration charged to
-/// `remaining` before the work.
+/// The tokenizer's events folded into a [`Tree`], every element and attribute (a namespace
+/// declaration among them) charged to `remaining` before the work.
 pub(crate) fn read_tree(octets: &[u8], remaining: &mut usize) -> Result<Tree, XmlError> {
     let body = octets.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(octets);
     // Neither ETSI syntax names a character encoding other than UTF-8 — TS 119 612 clause 5.1.1
@@ -126,11 +126,14 @@ pub(crate) fn read_tree(octets: &[u8], remaining: &mut usize) -> Result<Tree, Xm
                 value,
                 ..
             } => {
+                // Every attribute is charged before its strings are made, a declaration and an
+                // ordinary one alike: an element's attributes are as many as the input chooses, and
+                // each one held is two strings and a slot.
+                take(remaining)?;
                 let mut expanded = String::with_capacity(value.len());
                 unescape(value.as_str(), &mut expanded);
                 let (prefix, local) = (prefix.as_str(), local.as_str());
                 if prefix == "xmlns" || (prefix.is_empty() && local == "xmlns") {
-                    take(remaining)?;
                     scope
                         .declare(
                             if prefix.is_empty() { "" } else { local },

@@ -34,7 +34,7 @@
 //! # Bounds
 //!
 //! The bytes are a stranger's: an assertion longer than [`MAX_OCTETS`] is not read, every element
-//! and namespace declaration is charged to [`MAX_ENTRIES`] by the crate's bounded XML reader (which
+//! and attribute, namespace declarations among them, is charged to [`MAX_ENTRIES`] by the crate's bounded XML reader (which
 //! refuses a document type declaration), and at most [`MAX_ATTRIBUTES`] attributes of at most
 //! [`MAX_VALUES`] values each are kept.
 
@@ -57,7 +57,7 @@ pub const ID_ETS_SIGNED_SAML: &[u8] = &[0x04, 0x00, 0x81, 0x95, 0x32, 0x03, 0x00
 /// The longest assertion read, in octets.
 pub const MAX_OCTETS: usize = 64 * 1024;
 
-/// The elements and namespace declarations one assertion may hold.
+/// The elements and attributes, namespace declarations among them, one assertion may hold.
 pub const MAX_ENTRIES: usize = 4096;
 
 /// The attributes kept of one assertion.

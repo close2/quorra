@@ -309,6 +309,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "font_draw"
+path = "fuzz_targets/font_draw.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "embed"
 path = "fuzz_targets/embed.rs"
 test = false

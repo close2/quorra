@@ -172,7 +172,7 @@ pub fn signer_of(octets: &[u8], entries: usize) -> Result<Vec<u8>, XmlSignatureE
 
 /// XML Signature 1.1 section 3.2's core validation of the enveloped signature on the list in
 /// `octets`, under the key of the one certificate its `ds:KeyInfo` carries, with `entries` as the
-/// budget every element and declaration is charged to (the caller bounds the octets).
+/// budget every element and attribute is charged to (the caller bounds the octets).
 ///
 /// # Errors
 ///
@@ -225,7 +225,7 @@ pub fn verify_enveloped(octets: &[u8], entries: usize) -> Result<Verified, XmlSi
 }
 
 /// SAML 2.0 core section 5's validation of the enveloped signature on the assertion in `octets`,
-/// with `entries` as the budget every element and declaration is charged to.
+/// with `entries` as the budget every element and attribute is charged to.
 ///
 /// Section 5.4.1 makes the signature enveloped and section 5.4.2 gives it exactly one reference,
 /// the same-document reference to the assertion's own `ID`. Section 5.4.4 lets a verifier reject a

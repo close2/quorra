@@ -10,6 +10,8 @@
 //! which the view state's appearance, a host's control and a save each read as the entry it writes
 //! (ADR 1737).
 
+use std::collections::HashMap;
+
 use boa_engine::object::builtins::JsArray;
 use boa_engine::{Context, JsNativeError, JsObject, JsResult, JsString, JsValue, NativeFunction};
 use pdf_model::form::Choice;
@@ -329,11 +331,18 @@ fn rewrite(
             .filter_map(|index| held.options.get(index))
             .map(|option| option.label.as_str())
             .collect();
+        // Each label's first place in the new list, found once: a search of the list per selected
+        // label was the options squared inside one call (ADR 9129).
+        let mut first_place: HashMap<&str, usize> = HashMap::with_capacity(rewritten.len());
+        for (index, option) in rewritten.iter().enumerate() {
+            first_place.entry(option.label.as_str()).or_insert(index);
+        }
         let still: Vec<u32> = selected_labels
             .iter()
-            .filter_map(|label| rewritten.iter().position(|option| option.label == *label))
+            .filter_map(|label| first_place.get(label).copied())
             .filter_map(|index| u32::try_from(index).ok())
             .collect();
+        drop(first_place);
         let lost = still.len() < selected_labels.len();
         let edit = ScriptEdit::Property {
             field: field.clone(),

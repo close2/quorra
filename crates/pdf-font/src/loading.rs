@@ -1568,8 +1568,8 @@ fn encoding_name(document: &Document, dict: &Dictionary) -> Option<String> {
 }
 
 /// Reads a font dictionary's `/ToUnicode` `CMap` and whatever it builds on (ISO 32000-2
-/// §9.10.3), logging on `document` an entry that is not a stream, a map that does not read and
-/// a chain past this reader's depth.
+/// §9.10.3), logging on `document` an entry that is not a stream, a map that does not read or does
+/// not decode, a base this binary does not carry and a chain past this reader's depth.
 ///
 /// Every font dictionary's `/ToUnicode` is read here, a Type 3 font's (`pdf_model::type3`) as
 /// well as those [`LoadedFont`] opens, so that one reader follows `/UseCMap` and one logs.
@@ -1582,10 +1582,10 @@ pub fn to_unicode(document: &Document, dict: &Dictionary) -> tounicode::ToUnicod
         return tounicode::ToUnicode::default();
     }
     let mut walk = crate::composite::cmap_chain_walk();
-    let mut cycle = false;
+    let mut chain = Chain::default();
     let map = match walk.enter(
         dict.get("ToUnicode").and_then(Object::as_reference),
-        |walk| read_to_unicode(document, &stated, walk, &mut cycle),
+        |walk| read_to_unicode(document, &stated, walk, &mut chain),
     ) {
         Visit::Entered(map) => map,
         _ => tounicode::ToUnicode::default(),
@@ -1593,8 +1593,14 @@ pub fn to_unicode(document: &Document, dict: &Dictionary) -> tounicode::ToUnicod
     // The depth cut is on the document's channel; the map read as far as it is what is drawn.
     let _ = walk.end(document);
     let at = || crate::repair::site(dict, "ToUnicode");
-    if cycle {
+    if chain.cycle {
         crate::repair::noted(document, &crate::repair::TO_UNICODE_USE_CMAP_CYCLE, at());
+    }
+    if chain.undecoded {
+        crate::repair::noted(document, &crate::repair::TO_UNICODE_NOT_DECODED, at());
+    }
+    if chain.unknown_base {
+        crate::repair::noted(document, &crate::repair::TO_UNICODE_USE_CMAP_UNKNOWN, at());
     }
     if stated.as_stream().is_none() {
         crate::repair::noted(document, &crate::repair::TO_UNICODE_NOT_A_STREAM, at());
@@ -1605,6 +1611,20 @@ pub fn to_unicode(document: &Document, dict: &Dictionary) -> tounicode::ToUnicod
         crate::repair::noted(document, &crate::repair::TO_UNICODE_PAST_A_BOUND, at());
     }
     map
+}
+
+/// What a walk down one `/ToUnicode` chain met that the map it hands back cannot say: each is a
+/// repair [`to_unicode`] notes at the font's entry.
+#[derive(Default)]
+struct Chain {
+    /// A `/UseCMap` naming a map already in the chain.
+    cycle: bool,
+    /// A stream in the chain whose data did not decode — a filter's refusal, the decode budget's
+    /// or a decryption's — read as no map.
+    undecoded: bool,
+    /// A `/UseCMap` entry, or a `usecmap` operator where the entry is silent, naming no `CMap`
+    /// this binary carries, read as building on nothing.
+    unknown_base: bool,
 }
 
 /// One `/ToUnicode` stream, with the `CMap` it states only its differences from beneath it.
@@ -1638,34 +1658,41 @@ pub fn to_unicode(document: &Document, dict: &Dictionary) -> tounicode::ToUnicod
 /// nothing at all.
 ///
 /// The chain is walked by the [`Walk`] `crate::composite::cmap_chain_walk` makes, the one an
-/// `/Encoding`'s chain is (ADR 4395): a `/UseCMap` naming a map already in the chain sets `cycle`
-/// and is read as building on nothing, and one past the depth is a cut, read the same way.
+/// `/Encoding`'s chain is (ADR 4395): a `/UseCMap` naming a map already in the chain sets
+/// `chain.cycle` and is read as building on nothing, and one past the depth is a cut, read the
+/// same way. A stream that does not decode and a name this binary does not carry are each read as
+/// no map and set their flag in `chain`, so that the entry says why it reads as less (ADR 9127).
 fn read_to_unicode(
     document: &Document,
     object: &Object,
     walk: &mut Walk,
-    cycle: &mut bool,
+    chain: &mut Chain,
 ) -> tounicode::ToUnicode {
     let Some(stream) = object.as_stream() else {
         return tounicode::ToUnicode::default();
     };
-    let Some(bytes) = document.decoded_stream_data(stream) else {
+    let Ok(decoded) = document.decoded_stream_data_reported(stream) else {
+        chain.undecoded = true;
         return tounicode::ToUnicode::default();
     };
+    let bytes = decoded.data;
 
     // not a repair: an absent /UseCMap is Null, the entry's absence.
     let written = stream.dict.get("UseCMap").cloned().unwrap_or(Object::Null);
+    let named = |name: &str, chain: &mut Chain| {
+        let base = predefined::unicode_cmap(name);
+        chain.unknown_base |= base.is_none();
+        base
+    };
     let base = match document.resolve(&written) {
-        Object::Name(named) => predefined::unicode_cmap(&String::from_utf8_lossy(named.as_bytes())),
-        Object::Null => {
-            predefined::used_by(&bytes).and_then(|name| predefined::unicode_cmap(&name))
-        }
+        Object::Name(name) => named(&String::from_utf8_lossy(name.as_bytes()), chain),
+        Object::Null => predefined::used_by(&bytes).and_then(|name| named(&name, chain)),
         referenced => match walk.enter(written.as_reference(), |walk| {
-            read_to_unicode(document, &referenced, walk, cycle)
+            read_to_unicode(document, &referenced, walk, chain)
         }) {
             Visit::Entered(map) => Some(map),
             Visit::Seen | Visit::Cycle => {
-                *cycle = true;
+                chain.cycle = true;
                 None
             }
             Visit::Remembered(_) | Visit::Cut => None,

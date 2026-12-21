@@ -42,7 +42,7 @@ mod window;
 pub mod xfa;
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::pin::pin;
 use std::rc::Rc;
@@ -425,6 +425,26 @@ pub(crate) struct Table {
     /// The window's view as the current event was told it, and as the run's own writes left it
     /// (ADR 1736).
     pub(crate) view: WindowView,
+    /// Each annotation's place in [`DocumentState::annotations`], by object number and
+    /// generation, made at the first write that needs it and dropped whenever the list is told
+    /// again: a search of the list per write made a loop over every annotation cost the list's
+    /// length squared (ADR 9129).
+    pub(crate) annotation_at: Option<HashMap<(u32, u16), usize>>,
+    /// Each optional content group's place in [`DocumentState::layers`], likewise.
+    pub(crate) layer_at: Option<HashMap<(u32, u16), usize>>,
+}
+
+/// The place of each item of `items` by its `id`, the first where two share one, as a search from
+/// the start finds it.
+pub(crate) fn index_of<T>(
+    items: &[T],
+    id: impl Fn(&T) -> (u32, u16),
+) -> HashMap<(u32, u16), usize> {
+    let mut places = HashMap::with_capacity(items.len());
+    for (place, item) in items.iter().enumerate() {
+        places.entry(id(item)).or_insert(place);
+    }
+    places
 }
 
 /// One run's record.
@@ -509,6 +529,8 @@ impl State {
             table.view = request.view;
             if let Some(document) = &request.document {
                 table.document.clone_from(document);
+                table.annotation_at = None;
+                table.layer_at = None;
             }
         }
         if let Ok(mut record) = state.record.try_borrow_mut() {
@@ -559,6 +581,8 @@ impl State {
         for (name, was) in std::mem::take(&mut record.touched) {
             table.fields.insert(name, was);
         }
+        // The lists restored are the ones the run changed in place, item for item in the same
+        // order, so the places `annotation_at` and `layer_at` hold stay true of them.
         if let Some(layers) = record.layers_before.take() {
             table.document.layers = layers;
         }

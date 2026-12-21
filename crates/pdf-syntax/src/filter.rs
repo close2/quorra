@@ -518,8 +518,15 @@ pub fn apply_predictor(
 
     let stride = row_len.saturating_add(1);
     // One tag byte leaves every chunk and nothing else does, so the output's length is known
-    // before a row is read, and it is one allocation the rows are written into in place.
-    let mut out = vec![0u8; data.len().saturating_sub(data.len().div_ceil(stride))];
+    // before a row is read, and it is one allocation the rows are written into in place: the
+    // `Arc` the stream's bytes are handed on in, so that the output is never copied out of a
+    // `Vec` into it and a stream at the chain's budget is held once, not twice (ADR 9128).
+    // Collecting a `repeat_n` allocates once at the exact length, because the iterator states it;
+    // that length is the data's less one tag byte a chunk, never past the bytes read.
+    let mut shared: Arc<[u8]> =
+        std::iter::repeat_n(0u8, data.len().saturating_sub(data.len().div_ceil(stride))).collect();
+    // `get_mut` cannot answer `None`: the `Arc` was made on the line above and nothing else holds it.
+    let out = Arc::get_mut(&mut shared)?;
     // **A row is unfiltered where it lands, and the row above is the output's own previous
     // row.** No row buffer is copied into and out of, and nothing is zeroed per row: a
     // cross-reference stream has one *six-byte* row per object — ISO 32000-2 has 101 318 — so
@@ -575,7 +582,7 @@ pub fn apply_predictor(
         )?;
     }
 
-    Some(Arc::from(out.as_slice()))
+    Some(shared)
 }
 
 /// Reverses one row of §7.4.4.4's PNG predictors into `current`, by the filter type its tag
@@ -728,7 +735,10 @@ fn tiff_predictor(
     bits: usize,
     row_len: usize,
 ) -> Option<Arc<[u8]>> {
-    let mut out = data.to_vec();
+    // The one copy of the data is the `Arc` handed on, undone in place (ADR 9128).
+    let mut shared: Arc<[u8]> = Arc::from(data);
+    // `get_mut` cannot answer `None`: the `Arc` was made on the line above and nothing else holds it.
+    let out = Arc::get_mut(&mut shared)?;
     match bits {
         8 => {
             for row in out.chunks_mut(row_len) {
@@ -777,7 +787,7 @@ fn tiff_predictor(
         }
         _ => return None,
     }
-    Some(Arc::from(out.as_slice()))
+    Some(shared)
 }
 
 /// The `index`th `bits`-wide component of a row, packed high-order bits first (§7.4.4.4).

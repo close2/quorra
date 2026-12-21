@@ -32,7 +32,7 @@
 //! # The bounds
 //!
 //! A list is a stranger's XML. [`MAX_LIST_OCTETS`] bounds what is read at all and
-//! [`MAX_ENTRIES`] the elements and namespace declarations; a document type declaration is refused,
+//! [`MAX_ENTRIES`] the elements and attributes, namespace declarations among them; a document type declaration is refused,
 //! which is where entity expansion would live (`crate::xml`).
 
 use crate::signature::Signature;
@@ -75,7 +75,7 @@ pub const FOR_TYPES: [&str; 3] = [
 /// is a bound on work over a stranger's input, not a reading of the standard.
 pub const MAX_LIST_OCTETS: usize = 32 << 20;
 
-/// How many elements and namespace declarations a list may hold.
+/// How many elements and attributes, namespace declarations among them, a list may hold.
 pub const MAX_ENTRIES: usize = 1 << 20;
 
 /// How many services a list may state, history instances included, before it is refused.

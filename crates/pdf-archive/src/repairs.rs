@@ -367,6 +367,10 @@ pub static MAPPING: &[Mapped] = &[
     no_row("font/to-unicode-past-a-bound", A_BOUND_OF_THIS_READER),
     // A /UseCMap chain that names a map already in it describes no map §9.10.3 can build.
     base("font/to-unicode-use-cmap-cycle"),
+    // A /ToUnicode stream whose filter refuses its bytes, and a /UseCMap naming none of Adobe's
+    // published maps, describe no map §9.10.3 can read.
+    base("font/to-unicode-not-decoded"),
+    base("font/to-unicode-use-cmap-unknown"),
     // `pdf_colour`'s readers (ADR 6397). A shading is built where a page is drawn, so this class
     // reaches a check on the terms of the interpreter's own tolerances above.
     base("colour/shading-matrix-malformed"),

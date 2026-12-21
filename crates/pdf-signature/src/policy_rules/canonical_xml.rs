@@ -68,7 +68,8 @@
 //!
 //! The policy reader's three bounds hold here in the same places, for all three methods: [`MAX_POLICY_OCTETS`] before a
 //! byte is tokenized, [`der::MAX_DEPTH`] on element nesting and [`MAX_ENTRIES`] charged for every
-//! element, every namespace declaration and every prefix of a `PrefixList`, so the canonicaliser
+//! element, every attribute (a namespace declaration among them) and every prefix of a `PrefixList`,
+//! so the canonicaliser
 //! accepts what the reader accepts.
 //! Every other cost is linear in the octets: each start tag's attributes are sorted once, a
 //! prefix is looked up in a table rather than along the stack, and the apex's inherited
@@ -265,7 +266,7 @@ pub(crate) struct Subset<'a> {
 }
 
 /// The canonical form of `subset` in `octets`, handed to `out` in pieces, with `entries` as the
-/// budget every element, declaration and prefix is charged to; `false` where the document holds
+/// budget every element, attribute and prefix is charged to; `false` where the document holds
 /// no element the subset names. The caller bounds the octets.
 ///
 /// # Errors
@@ -505,17 +506,18 @@ impl Writer<'_> {
         Ok(())
     }
 
-    /// One attribute of the start tag being read: a namespace declaration, charged to the entry
-    /// budget and held to the constraints on it, or an attribute kept for the end of the tag.
+    /// One attribute of the start tag being read, charged to the entry budget before its value is
+    /// made: a namespace declaration, held to the constraints on it, or an attribute kept for the
+    /// end of the tag.
     fn attribute(
         &mut self,
         prefix: &str,
         local: &str,
         raw: &str,
     ) -> Result<(), PolicyDocumentError> {
+        self.budget.take()?;
         let value = normalised(raw, true)?;
         if prefix == "xmlns" || (prefix.is_empty() && local == "xmlns") {
-            self.budget.take()?;
             let declared = if prefix.is_empty() { "" } else { local };
             declaration_is_admitted(declared, &value)?;
             if self.declarations.iter().any(|(seen, _)| seen == declared) {

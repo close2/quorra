@@ -36,7 +36,7 @@ use pdf_model::view::{AnnotationChange, AnnotationState, ScriptEdit};
 
 use super::bridge::{accessor, data, function, integral};
 use super::members::named;
-use super::{State, refuse};
+use super::{State, index_of, refuse};
 use crate::RefusalKind;
 
 /// The reference's sort methods for `getAnnots`, in its order: each one's place is its number.
@@ -390,13 +390,19 @@ fn write(
             ));
         }
     };
-    let before = State::table(context, |table| {
-        let before = table.document.annotations.clone();
-        let held = table
-            .document
-            .annotations
-            .iter_mut()
-            .find(|annotation| (annotation.number, annotation.generation) == id)?;
+    // The list as it was is kept for the run's first change alone, so it is copied only then: a
+    // copy per write made a loop over every annotation cost the list's length squared inside
+    // calls the wall check cannot see between (ADR 9129).
+    let first = State::with(context, |record| record.annotations_before.is_none()).unwrap_or(false);
+    let changed = State::table(context, |table| {
+        let annotations = &mut table.document.annotations;
+        let at = table
+            .annotation_at
+            .get_or_insert_with(|| index_of(annotations, |held| (held.number, held.generation)))
+            .get(&id)
+            .copied()?;
+        let before = first.then(|| annotations.clone());
+        let held = annotations.get_mut(at)?;
         match &change {
             AnnotationChange::Hidden(hidden) => held.hidden = *hidden,
             AnnotationChange::PopupOpen(open) => held.popup_open = Some(*open),
@@ -405,12 +411,14 @@ fn write(
         Some(before)
     })
     .flatten();
-    let Some(before) = before else {
+    let Some(before) = changed else {
         return Ok(());
     };
-    State::with(context, |record| {
-        record.annotations_before.get_or_insert(before);
-    });
+    if let Some(before) = before {
+        State::with(context, |record| {
+            record.annotations_before.get_or_insert(before);
+        });
+    }
     State::note(
         context,
         ScriptEdit::Annotation {

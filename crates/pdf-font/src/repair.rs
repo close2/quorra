@@ -197,6 +197,16 @@ classes! {
     TO_UNICODE_USE_CMAP_CYCLE = "font/to-unicode-use-cmap-cycle", "ISO 32000-2 §9.10.3",
         "a /ToUnicode CMap whose /UseCMap chain names a CMap already in the chain was read \
          without building on it again";
+    /// A `/ToUnicode` stream, or one its `/UseCMap` names, whose data does not decode (review
+    /// 2492, U13).
+    TO_UNICODE_NOT_DECODED = "font/to-unicode-not-decoded", "ISO 32000-2 §9.10.3",
+        "a /ToUnicode CMap stream whose data does not decode was read as no map, and a chain \
+         reaching one as building on nothing";
+    /// A `/ToUnicode` whose `/UseCMap`, or whose `usecmap` where the entry is silent, names no
+    /// `CMap` this binary carries (review 2492, U13).
+    TO_UNICODE_USE_CMAP_UNKNOWN = "font/to-unicode-use-cmap-unknown", "ISO 32000-2 §9.10.3",
+        "a /ToUnicode CMap whose /UseCMap names no CMap this reader carries was read without \
+         building on it";
 }
 
 // The bounds this crate's readers keep, each a cut on the document's channel when a reading runs

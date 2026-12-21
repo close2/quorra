@@ -131,11 +131,6 @@ const READ: &[(&str, &str, &str)] = &[
     ),
     (
         "pdf-syntax/src/filter.rs",
-        "data.len().saturating_sub(data.len().div_ceil(stride))",
-        "length: data.len() less one tag byte a chunk, and stride is row_len + 1 so it is at least two (filter.rs:522)",
-    ),
-    (
-        "pdf-syntax/src/filter.rs",
         "initial",
         "bounded: min(ceiling) where ceiling = max_stream_len+1 (filter.rs:3097,3102)",
     ),

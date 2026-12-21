@@ -26,7 +26,7 @@ use super::bridge::{
     accessor, data, field_name, function, integral, refusers, terminals, text_argument, widget_of,
     write_value,
 };
-use super::{State, guard, refuse};
+use super::{State, guard, index_of, refuse};
 use crate::surface::Holder;
 use crate::{Answer, Buttons, Icon, Question, RefusalKind};
 
@@ -645,23 +645,29 @@ enum Read {
 /// `OCG.state = on`: the group switched in the realm's record, the switch handed to the view state
 /// as an edit, which makes it as a person's layer switch does (ADR 1626).
 fn switch(id: (u32, u16), on: bool, context: &mut Context) {
+    // As an annotation's write: the list is copied for the run's first switch alone, and the
+    // group found by its index (ADR 9129).
+    let first = State::with(context, |record| record.layers_before.is_none()).unwrap_or(false);
     let switched = State::table(context, |table| {
-        let before = table.document.layers.clone();
-        let layer = table
-            .document
-            .layers
-            .iter_mut()
-            .find(|held| (held.number, held.generation) == id)?;
-        layer.on = on;
+        let layers = &mut table.document.layers;
+        let at = table
+            .layer_at
+            .get_or_insert_with(|| index_of(layers, |held| (held.number, held.generation)))
+            .get(&id)
+            .copied()?;
+        let before = first.then(|| layers.clone());
+        layers.get_mut(at)?.on = on;
         Some(before)
     })
     .flatten();
     let Some(before) = switched else {
         return;
     };
-    State::with(context, |record| {
-        record.layers_before.get_or_insert(before);
-    });
+    if let Some(before) = before {
+        State::with(context, |record| {
+            record.layers_before.get_or_insert(before);
+        });
+    }
     State::note(
         context,
         ScriptEdit::Layer {

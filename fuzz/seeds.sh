@@ -263,6 +263,30 @@ seed() {
     # The reader's open: one document of each structure and each set of entries read beyond page
     # one (review 2366, Z04).
     open) documents | python3 "$here/seed_page.py" "$t" "$root/$t" - > /dev/null ;;
+    # A font program drawn as the loader reads it (review 2492, U16): the embedded programs
+    # `sfnt`, `cff_write` and `type1_write` seed, each without its target's request bytes and
+    # behind the one byte that selects its key — 0 `/FontFile`, 1 `/FontFile2`, 2 `/FontFile3` as
+    # `/Type1C`, 3 `/FontFile3` as `/OpenType` (an sfnt opening `OTTO`).
+    font_draw)
+        framed=$(mktemp -d)
+        for recipe in sfnt cff_write type1_write; do
+            mkdir -p "$framed/$recipe"
+            documents | python3 "$here/seed_streams.py" "$recipe" "$framed/$recipe" -
+        done
+        python3 -I - "$framed" "$root/$t" <<'PY'
+import hashlib, os, sys
+framed, out = sys.argv[1], sys.argv[2]
+for recipe, skip in (("sfnt", 0), ("cff_write", 3), ("type1_write", 2)):
+    for name in os.listdir(os.path.join(framed, recipe)):
+        with open(os.path.join(framed, recipe, name), "rb") as seed:
+            program = seed.read()[skip:]
+        key = {"cff_write": 2, "type1_write": 0}.get(recipe, 3 if program[:4] == b"OTTO" else 1)
+        framed_seed = bytes([key]) + program
+        with open(os.path.join(out, hashlib.sha1(framed_seed).hexdigest()), "wb") as seed:
+            seed.write(framed_seed)
+PY
+        rm -rf "$framed"
+        ;;
     # A font's `/ToUnicode` CMap, found from the font's reference (review 2366, Z01).
     to_unicode) documents | python3 "$here/seed_streams.py" "$t" "$root/$t" - ;;
     # Rich text's markup and styles (Table 228, Table 177), as the rich text tests state them (review 2366, Z02).

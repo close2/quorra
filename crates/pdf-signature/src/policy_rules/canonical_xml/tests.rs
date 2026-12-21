@@ -224,6 +224,23 @@ fn the_three_budgets_hold_at_their_bounds_and_refuse_past_them() {
         canonical(&wide(MAX_ENTRIES + 1), &ROOT, Comments::Omitted),
         Err(PolicyDocumentError::TooManyEntries)
     ));
+    // An ordinary attribute is an entry, as the policy reader charges it: the root and its
+    // attributes at the budget read, one attribute past it is refused.
+    let attributed = |count: usize| {
+        use std::fmt::Write as _;
+        let mut document = "<doc".to_owned();
+        for index in 1..count {
+            // Writing to a `String` cannot fail.
+            let _ = write!(document, " a{index:x}=\"\"");
+        }
+        document.push_str("/>");
+        document
+    };
+    assert!(canonical(&attributed(MAX_ENTRIES), &ROOT, Comments::Omitted).is_ok());
+    assert!(matches!(
+        canonical(&attributed(MAX_ENTRIES + 1), &ROOT, Comments::Omitted),
+        Err(PolicyDocumentError::TooManyEntries)
+    ));
     let large = format!("<doc>{}</doc>", " ".repeat(MAX_POLICY_OCTETS));
     assert!(matches!(
         canonical(&large, &ROOT, Comments::Omitted),

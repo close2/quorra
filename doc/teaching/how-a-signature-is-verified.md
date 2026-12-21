@@ -227,7 +227,8 @@ ASN.1, so this stage is mostly about bounds.
    tag-length-value reader and the tree's only ASN.1. It allocates nothing — every accessor hands
    back a sub-slice of the caller's buffer — and every loop is bounded by something that is not the
    file's own arithmetic: `MAX_DEPTH` for nesting, `MAX_VALUE` for the whole input, four octets for
-   a length. ADR 0215 argues an in-tree reader over a dependency for input this hostile, and ADR
+   a length, one octet for an identifier — X.690 clause 8.1.2.4's high-tag-number form, which no
+   structure read here has, is refused by name rather than misframed (ADR 9130). ADR 0215 argues an in-tree reader over a dependency for input this hostile, and ADR
    0229 weighs a general ASN.1 package against it when the certificates had to be read too.
 2. **BER where RFC 5652 writes BER, DER where it writes DER.** Producers write indefinite lengths,
    which DER forbids — Adobe's own handler opens its `ContentInfo` with `30 80` — so the reader
@@ -286,7 +287,7 @@ the two that would call the same question unanswered and then answer it.
 ```mermaid
 flowchart TD
     VALUE["/Contents: a hex string, zero-padded"]
-    DER["der.rs: tag, length, value<br/>MAX_DEPTH, MAX_VALUE; BER accepted"]
+    DER["der.rs: tag, length, value<br/>MAX_DEPTH, MAX_VALUE, one identifier octet; BER accepted"]
     SD["cms.rs::signed_data: SignedData of slices<br/>MAX_CERTIFICATES"]
     RSA1["adbe.x509.rsa_sha1: PKCS #1 under /Cert's first certificate"]
     SIGNER["signer_certificate: issuerAndSerialNumber or subjectKeyIdentifier"]
@@ -310,7 +311,7 @@ flowchart TD
 `crates/pdf-signature/src/eddsa.rs`, `crates/pdf-pki/src/bigint.rs`,
 `crates/pdf-signature/src/ed448.rs`, `crates/pdf-pki/src/ec/brainpool_p512.rs`,
 `crates/viewer-core/src/notes.rs` (`verdicts`), ADR 0215, ADR 0229, ADR 0532, ADR 1385, ADR 1386,
-ADR 3157 and ADR 6117. Redraw it when the order of `authenticity_of`'s steps changes, when a family or a curve
+ADR 3157, ADR 6117 and ADR 9130. Redraw it when the order of `authenticity_of`'s steps changes, when a family or a curve
 is added, or when `der.rs` starts allocating.
 
 ## Stage 3 — the certification path, revocation and the instant (`pdf-signature`, `viewer-core`)
@@ -512,7 +513,9 @@ document itself.
    canonicalisation (ADRs 2604, 2644 and 2710). The ASN.1 documents are read under three budgets
    checked before anything is allocated: `MAX_POLICY_OCTETS`, `der::MAX_DEPTH` through the DER
    pre-pass `der::is_canonical` (which walks the whole document before a list is built), and
-   `MAX_ENTRIES`. Each constraint becomes a `Finding` whose `Verdict` is met, broken, or not
+   `MAX_ENTRIES`; the XML document is read and canonicalised under the same octets, depth and
+   entries, every element and every attribute charged to the entries before it is made (ADR 9126).
+   Each constraint becomes a `Finding` whose `Verdict` is met, broken, or not
    evaluated — the signing period against `SignerFacts::of`'s instant (not evaluated where no
    signature timestamp established one), the mandated attributes, the
    certificate references, the commitment types, the signer's algorithms and minimum key length —
@@ -580,7 +583,7 @@ flowchart TD
 `crates/pdf-signature/src/trust.rs` (`validate_constrained`), `crates/viewer-core/src/command.rs`
 (`PolicyCopy`), `crates/viewer-core/src/viewer/navigation.rs`, ADR 1076, ADR 1219, ADR 1738, ADR 2560,
 ADR 2580, ADR 2604, ADR 2624, ADR 2644, ADR 2710, ADR 2714, ADR 2720, ADR 2724, ADR 2787,
-ADR 6054 and ADR 6117. Redraw
+ADR 6054, ADR 6117 and ADR 9126. Redraw
 it when a fourth syntax is read, when a fetched copy stops being held to the stored copy's binding,
 or when a broken constraint stops withholding the verdict of stage 5.
 

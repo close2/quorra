@@ -1125,6 +1125,11 @@ cd fuzz && cargo +nightly fuzz run assembly     -- -max_total_time=600 -rss_limi
   # document opened under `Limits::DEFAULT` (review 2366, Z08). Each verb terminates without a panic,
   # and every file it reports writing re-opens with a catalog. Seeded by `fuzz/seeds.sh` with
   # `document`'s recipe: the smallest document of each file structure, and the hostile files.
+cd fuzz && cargo +nightly fuzz run font_draw    -- -max_total_time=600 -rss_limit_mb=2048 -timeout=20
+  # A document's own font program loaded as each of Table 124's keys and drawn at every one-byte
+  # code (review 2492, U16; ADR 9131): the load and every outline return, the outlines kept stay
+  # within `MAX_OUTLINE_BYTES`. The first byte selects the key. Seeded by `fuzz/seeds.sh` with the
+  # programs `sfnt`, `cff_write` and `type1_write` seed, each behind the byte that selects its key.
 cd fuzz && cargo +nightly fuzz run embed        -- -max_total_time=600 -rss_limit_mb=2048 -timeout=20
   # §9.9.1's `/FontFile2` program, §9.9.2's subset and the `CFF ` subsetter's charstring walk, over a
   # face the machine offers (ADRs 1425, 1438, 1449): a re-embedded subset renumbers nothing, the
