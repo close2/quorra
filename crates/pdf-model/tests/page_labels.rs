@@ -220,3 +220,114 @@ fn more_pages(count: usize) -> Vec<String> {
         })
         .collect()
 }
+
+/// A file of `objects` in order, numbered from 1, with an exact cross-reference table.
+fn file_of(objects: &[String]) -> pdf_syntax::SyntaxResult<Document> {
+    let mut out = String::from("%PDF-1.7\n");
+    let mut offsets = Vec::new();
+    for object in objects {
+        offsets.push(out.len());
+        out.push_str(object);
+    }
+    let xref_at = out.len();
+    let size = objects.len().saturating_add(1);
+    let _ = write!(out, "xref\n0 {size}\n0000000000 65535 f \n");
+    for offset in &offsets {
+        let _ = writeln!(out, "{offset:010} 00000 n ");
+    }
+    let _ = write!(
+        out,
+        "trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref_at}\n%%EOF\n"
+    );
+    Document::open(out.into_bytes())
+}
+
+/// The opening page's label is one descent of the number tree, and it is the whole read's label.
+///
+/// §12.4.2 keys each range at "the page index of the first page in a labelling range", and
+/// §7.9.7's `/Limits` and ascending keys say which leaf holds a page's range, so labelling one
+/// page reads one range (review 2309's P09, ADR 9351). The fixture states a range a page, in two
+/// leaves under `/Limits`, and every range but page zero's writes `/St 0`, which Table 161
+/// forbids ("shall be greater than or equal to 1") and which the reader logs as
+/// `model/page-label-entry-unusable` when it reads that range. So the descent for page zero logs
+/// nothing, the whole read logs it, and the two agree on every page.
+#[test]
+fn one_page_is_labelled_by_one_descent_and_as_the_whole_read_labels_it() {
+    const PAGES: usize = 40;
+    let range = |page: usize| {
+        if page == 0 {
+            "0 << /S /D >>".to_owned()
+        } else {
+            format!("{page} << /S /D /P (p{page}-) /St 0 >>")
+        }
+    };
+    let leaf = |pages: std::ops::Range<usize>| {
+        let (least, greatest) = (pages.start, pages.end - 1);
+        let nums = pages.map(range).collect::<Vec<_>>().join(" ");
+        format!("<< /Limits [{least} {greatest}] /Nums [{nums}] >>")
+    };
+    let mut objects = vec![
+        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R /PageLabels 4 0 R >>\nendobj\n".to_owned(),
+        pages_object(PAGES),
+        "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>\nendobj\n".to_owned(),
+        format!(
+            "4 0 obj\n<< /Kids [{} {}] >>\nendobj\n",
+            leaf(0..20),
+            leaf(20..PAGES)
+        ),
+    ];
+    objects.extend(more_pages(PAGES));
+    let document = file_of(&objects).expect("a valid file");
+    assert!(!document.was_recovered(), "exact offsets");
+
+    assert_eq!(
+        PageLabels::label_of_one(&document, 0),
+        Some("1".to_owned()),
+        "page zero's range is decimal from Table 161's default start"
+    );
+    assert!(
+        document.repairs().is_empty(),
+        "labelling page zero read no other range: {:?}",
+        document.repairs()
+    );
+
+    let whole = PageLabels::read(&document);
+    assert!(
+        !document.repairs().is_empty(),
+        "the whole read reads the ranges whose /St is 0"
+    );
+    for index in 0..PAGES {
+        assert_eq!(
+            PageLabels::label_of_one(&document, index),
+            whole.label(index),
+            "page {index}"
+        );
+    }
+}
+
+/// A tree that does not state its order is labelled as the whole read labels it.
+///
+/// The descent trusts `/Limits` and ascending keys only where it has checked them; a leaf whose
+/// keys are out of order is answered by the whole read, which sorts the ranges because their
+/// order "is the only thing that decides which one a page falls in".
+#[test]
+fn a_tree_out_of_order_is_labelled_as_the_whole_read_labels_it() {
+    let mut objects = vec![
+        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R /PageLabels 4 0 R >>\nendobj\n".to_owned(),
+        pages_object(6),
+        "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>\nendobj\n".to_owned(),
+        "4 0 obj\n<< /Nums [3 << /S /D /P (B-) >> 0 << /S /r >>] >>\nendobj\n".to_owned(),
+    ];
+    objects.extend(more_pages(6));
+    let document = file_of(&objects).expect("a valid file");
+    assert!(!document.was_recovered(), "exact offsets");
+    let whole = PageLabels::read(&document);
+    let shown: Vec<Option<String>> = (0..6)
+        .map(|index| PageLabels::label_of_one(&document, index))
+        .collect();
+    assert_eq!(
+        shown,
+        (0..6).map(|index| whole.label(index)).collect::<Vec<_>>()
+    );
+    assert_eq!(shown.get(4).cloned().flatten().as_deref(), Some("B-2"));
+}

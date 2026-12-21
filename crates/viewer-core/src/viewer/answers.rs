@@ -438,7 +438,7 @@ fn holds_collection(document: &pdf_syntax::Document) -> bool {
 /// string, and that is the label rather than the absence of one: answering [`None`] would hand
 /// the page to a host's own "Page n" for pages the document has labelled (ADR 2814).
 pub(super) fn label(open: &Open, index: usize) -> Option<String> {
-    open.labels.label(index)
+    open.label(index)
 }
 
 /// §8.11.4.3's `/Order`, turned into what a layer panel shows.

@@ -69,7 +69,7 @@ fn window_on(path: &Path, reader: viewer_host::ReaderWords) -> App {
     let opening = viewer_host::Loading::start({
         let path = path.to_path_buf();
         move || {
-            crate::open_document(
+            let (viewer, events) = crate::open_document(
                 &path,
                 None,
                 None,
@@ -79,7 +79,10 @@ fn window_on(path: &Path, reader: viewer_host::ReaderWords) -> App {
                     separations: false,
                     plays_here: true,
                 },
-            )
+            );
+            // As the launch's when the helper is there: a sound is played as the window plays one
+            // (ADRs 3301, 3417).
+            (viewer, events, viewer_host::sound::Hearing::Here)
         }
     });
     let mut app = launched(path, trusting, opening);
@@ -96,7 +99,7 @@ fn window_on(path: &Path, reader: viewer_host::ReaderWords) -> App {
 fn launched(
     path: &Path,
     trusting: viewer_host::Trusting,
-    opening: viewer_host::Loading<(viewer_core::Viewer, Vec<viewer_core::Event>)>,
+    opening: viewer_host::Loading<crate::Opened>,
 ) -> App {
     let launch = crate::timing::Launch::new();
     let trace = crate::trace::Trace::off(launch.began);
@@ -125,9 +128,6 @@ fn launched(
         ahead: None,
         instancing: None,
         launch,
-        // As the launch's when the helper is there: a sound is played as the window plays one
-        // (ADRs 3301, 3417).
-        hearing: viewer_host::sound::Hearing::Here,
     })
 }
 
@@ -137,9 +137,7 @@ fn launched(
 #[test]
 fn a_panic_opening_the_document_is_said_and_the_window_stays_up() {
     let opening =
-        viewer_host::Loading::start(|| -> (viewer_core::Viewer, Vec<viewer_core::Event>) {
-            panic!("the opening fell over")
-        });
+        viewer_host::Loading::start(|| -> crate::Opened { panic!("the opening fell over") });
     let mut app = launched(
         &temporary("opening-panicked.pdf"),
         viewer_host::ReaderWords::default().trusting(),
@@ -153,6 +151,52 @@ fn a_panic_opening_the_document_is_said_and_the_window_stays_up() {
         height: 1000,
         scale: 1.0,
     });
+}
+
+/// **Who plays the window's sounds is the opening thread's answer**, taken in with its document
+/// (review 2309's P07, ADR 9352): `main` no longer looks for the sound helper in front of the open,
+/// so the window holds no answer until it joins that thread, and then holds the one it handed back
+/// — here a helper found missing, which a window that looked again would not have been told.
+#[test]
+fn the_windows_hearing_is_the_one_the_opening_thread_handed_back() {
+    let path = temporary("hearing-from-the-opening.pdf");
+    std::fs::write(
+        &path,
+        file_of(&[
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>",
+        ]),
+    )
+    .expect("the temporary directory takes a test's document");
+    let missing = viewer_host::sound::Hearing::WithoutHelper("no helper beside it".to_owned());
+    let opening = viewer_host::Loading::start({
+        let path = path.clone();
+        let missing = missing.clone();
+        move || {
+            let (viewer, events) = crate::open_document(
+                &path,
+                None,
+                None,
+                crate::Policies {
+                    restrictions: RestrictionPolicy::uniform(RestrictionLevel::Off),
+                    reader: viewer_host::ReaderWords::default(),
+                    separations: false,
+                    plays_here: missing.plays_here(),
+                },
+            );
+            (viewer, events, missing)
+        }
+    });
+    let mut app = launched(
+        &path,
+        viewer_host::ReaderWords::default().trusting(),
+        opening,
+    );
+    assert_eq!(app.hearing, None, "nothing is looked up before the join");
+    app.take_the_opening();
+    assert_eq!(app.hearing, Some(missing));
+    let _ = std::fs::remove_file(&path);
 }
 
 /// **A reopen of the document in front stops the preparation the join started for it** (ADR

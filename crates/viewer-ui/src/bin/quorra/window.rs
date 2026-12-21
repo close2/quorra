@@ -1084,7 +1084,10 @@ impl App {
     fn take_the_opening(&mut self) {
         if let Some(opening) = self.opening.take() {
             match opening.join() {
-                Ok((viewer, events)) => self.take_in(viewer, events),
+                Ok((viewer, events, hearing)) => {
+                    self.hearing = Some(hearing);
+                    self.take_in(viewer, events);
+                }
                 Err(_) => self.say_the_opening_stopped(),
             }
         }

@@ -416,6 +416,146 @@ pub fn number_pairs_within(
     walk.finish(out, &objects)
 }
 
+/// What [`number_floor`] found: the pair a number tree holds at the greatest key not above the
+/// one asked, or that it holds none, or that its structure cannot say without being read whole.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Floor {
+    /// The pair with the greatest key at or below the one asked, its value resolved.
+    Found(i64, Object),
+    /// The tree holds no key at or below the one asked.
+    Below,
+    /// The path the descent took did not settle it: a node with both `/Nums` and `/Kids`, a kid
+    /// whose `/Limits` are absent, not two integers or not after its elder sibling's, keys out of
+    /// ascending order, a value-less key, a node named twice, or a bound reached. A caller that
+    /// must answer reads the whole tree ([`number_pairs_within`]), which keeps what such a file
+    /// holds and records its cut.
+    Unsaid,
+}
+
+/// The pair a number tree holds at the greatest key not above `key`, by one descent from `root`.
+///
+/// §12.4.2's page labels ask this of one page: each of the tree's keys "is the page index of the
+/// first page in a labelling range", so a page's range is the one at the greatest key not above
+/// its index. §7.9.7 makes the descent possible: a number tree's keys "shall be sorted in
+/// ascending numerical order", and Table 37's `/Limits` "specify the (numerically) least and
+/// greatest keys" below each intermediate node and leaf. So the floor lies under the last kid whose least key is
+/// not above `key`, and every other kid's subtree is never entered; at a leaf only the found
+/// value is resolved.
+///
+/// **Only a path that states its order is trusted**, where [`lookup`] treats `/Limits` as a hint:
+/// an exact lookup that searches a node with no limits still finds its key, but a floor taken
+/// from the wrong subtree is a wrong answer that looks like a right one. So every kid of a node
+/// the descent visits has its limits read and checked against its elder sibling's, and every
+/// key of the leaf it reaches is checked ascending; anything that does not state its order
+/// answers [`Floor::Unsaid`]. Bounded as every walk of a tree is, by [`TREE_OBJECTS`] and
+/// [`TREE_DEPTH`].
+#[must_use]
+pub fn number_floor(root: &Dictionary, key: i64, resolve: &dyn Fn(&Object) -> Object) -> Floor {
+    floor_under(root, key, resolve, &mut objects())
+}
+
+/// One level of [`number_floor`].
+fn floor_under(
+    node: &Dictionary,
+    key: i64,
+    resolve: &dyn Fn(&Object) -> Object,
+    objects: &mut crate::walk::Walk,
+) -> Floor {
+    match (node.get("Nums"), node.get("Kids")) {
+        (Some(pairs), None) => match objects.enter(pairs.as_reference(), |_| {
+            floor_of_pairs(&resolve(pairs), key, resolve)
+        }) {
+            Visit::Entered(found) => found,
+            _ => Floor::Unsaid,
+        },
+        (None, Some(kids)) => {
+            let chosen = objects.enter(kids.as_reference(), |objects| {
+                let Object::Array(kids) = resolve(kids) else {
+                    return None;
+                };
+                // `Some(None)` is a node whose every kid begins above the key.
+                let mut chosen: Option<Dictionary> = None;
+                let mut elder: Option<i64> = None;
+                for kid in kids.iter() {
+                    let read = objects.enter(kid.as_reference(), |_| {
+                        let child = resolve(kid);
+                        let child = child.as_dict()?;
+                        // not a repair: an absent /Limits reads as Null so that the `else` below
+                        // sees no array; the entry is optional by node kind, not a value stated.
+                        let Object::Array(limits) =
+                            resolve(child.get("Limits").unwrap_or(&Object::Null))
+                        else {
+                            return None;
+                        };
+                        let (Some(Object::Integer(least)), Some(Object::Integer(greatest))) =
+                            (limits.first().map(resolve), limits.get(1).map(resolve))
+                        else {
+                            return None;
+                        };
+                        Some((least, greatest, child.clone()))
+                    });
+                    let Visit::Entered(Some((least, greatest, child))) = read else {
+                        return None;
+                    };
+                    if greatest < least || elder.is_some_and(|elder| least <= elder) {
+                        return None;
+                    }
+                    elder = Some(greatest);
+                    if least <= key {
+                        chosen = Some(child);
+                    }
+                }
+                Some(chosen)
+            });
+            match chosen {
+                Visit::Entered(Some(None)) => Floor::Below,
+                Visit::Entered(Some(Some(child))) => {
+                    // A kid whose least key is not above `key` holds that key, so a descent
+                    // that finds nothing in it has met a node that misstates its limits.
+                    match objects.enter(None, |objects| floor_under(&child, key, resolve, objects))
+                    {
+                        Visit::Entered(Floor::Found(at, value)) => Floor::Found(at, value),
+                        _ => Floor::Unsaid,
+                    }
+                }
+                _ => Floor::Unsaid,
+            }
+        }
+        // A tree with neither holds no key, which is what reading it whole would say.
+        (None, None) => Floor::Below,
+        (Some(_), Some(_)) => Floor::Unsaid,
+    }
+}
+
+/// The floor of `key` in one `/Nums` array, which must state its keys ascending.
+///
+/// Every key is read, so that a leaf out of order is said rather than answered from its first
+/// part; only the found value is resolved.
+fn floor_of_pairs(pairs: &Object, key: i64, resolve: &dyn Fn(&Object) -> Object) -> Floor {
+    let Object::Array(pairs) = pairs else {
+        return Floor::Unsaid;
+    };
+    let (pairs, odd) = pairs.as_chunks::<2>();
+    if !odd.is_empty() {
+        return Floor::Unsaid;
+    }
+    let mut found = None;
+    let mut elder: Option<i64> = None;
+    for [candidate, value] in pairs {
+        let Object::Integer(candidate) = resolve(candidate) else {
+            return Floor::Unsaid;
+        };
+        if elder.is_some_and(|elder| candidate <= elder) {
+            return Floor::Unsaid;
+        }
+        elder = Some(candidate);
+        if candidate <= key {
+            found = Some((candidate, value));
+        }
+    }
+    found.map_or(Floor::Below, |(at, value)| Floor::Found(at, resolve(value)))
+}
+
 /// Every key-value pair in a *name* tree, in the order the tree holds them.
 ///
 /// The same walk as [`number_pairs`] over §7.9.6's `/Names` array rather than §7.9.7's `/Nums`,
@@ -776,6 +916,91 @@ mod tests {
             pairs.first().map(|(_, value)| value.clone()),
             Some(string("i"))
         );
+    }
+
+    /// A floor descends to one leaf and answers the greatest key not above the one asked.
+    ///
+    /// §7.9.7's `/Limits` under each kid; the fixture's two leaves are the reason the test can
+    /// fail: a descent that took the first leaf for every key would answer 4 for 9.
+    #[test]
+    fn a_floor_is_the_greatest_key_not_above_the_one_asked() {
+        use super::{Floor, number_floor};
+        let leaf = |least: i64, greatest: i64, pairs: Vec<Object>| {
+            Object::Dictionary(node(&[
+                (
+                    "Limits",
+                    Object::Array(vec![Object::Integer(least), Object::Integer(greatest)].into()),
+                ),
+                ("Nums", Object::Array(pairs.into())),
+            ]))
+        };
+        let root = node(&[(
+            "Kids",
+            Object::Array(
+                vec![
+                    leaf(
+                        0,
+                        4,
+                        vec![
+                            Object::Integer(0),
+                            string("i"),
+                            Object::Integer(4),
+                            string("1"),
+                        ],
+                    ),
+                    leaf(7, 7, vec![Object::Integer(7), string("A-8")]),
+                ]
+                .into(),
+            ),
+        )]);
+        assert_eq!(
+            number_floor(&root, 0, &direct),
+            Floor::Found(0, string("i"))
+        );
+        assert_eq!(
+            number_floor(&root, 3, &direct),
+            Floor::Found(0, string("i"))
+        );
+        assert_eq!(
+            number_floor(&root, 6, &direct),
+            Floor::Found(4, string("1"))
+        );
+        assert_eq!(
+            number_floor(&root, 9, &direct),
+            Floor::Found(7, string("A-8"))
+        );
+        assert_eq!(number_floor(&root, -1, &direct), Floor::Below);
+    }
+
+    /// A path that does not state its order is not answered: a floor from the wrong subtree
+    /// would look like a right one.
+    #[test]
+    fn a_floor_without_stated_order_is_unsaid() {
+        use super::{Floor, number_floor};
+        let out_of_order = node(&[(
+            "Nums",
+            Object::Array(
+                vec![
+                    Object::Integer(5),
+                    string("b"),
+                    Object::Integer(0),
+                    string("a"),
+                ]
+                .into(),
+            ),
+        )]);
+        assert_eq!(number_floor(&out_of_order, 6, &direct), Floor::Unsaid);
+        let no_limits = node(&[(
+            "Kids",
+            Object::Array(
+                vec![Object::Dictionary(node(&[(
+                    "Nums",
+                    Object::Array(vec![Object::Integer(0), string("a")].into()),
+                )]))]
+                .into(),
+            ),
+        )]);
+        assert_eq!(number_floor(&no_limits, 0, &direct), Floor::Unsaid);
     }
 
     /// A null key holds nothing, and the pairs after it keep their own values.

@@ -1832,6 +1832,7 @@ impl App {
         let label = self.documents.label_of(document);
         let missing = self
             .hearing
+            .get_or_insert_with(viewer_host::sound::Hearing::of_a_playing_window)
             .missing()
             .filter(|_| viewer_host::is_a_sound(content_type, sound.is_some()))
             .map(str::to_owned);

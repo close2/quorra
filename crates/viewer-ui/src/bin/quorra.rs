@@ -181,6 +181,10 @@ struct Policies {
     plays_here: bool,
 }
 
+/// What the opening thread hands the window: the viewer it made, the events the open produced, and
+/// who plays this window's sounds, which that thread looked up before the open (ADR 9352).
+type Opened = (Viewer, Vec<Event>, viewer_host::sound::Hearing);
+
 /// Text from outside this program — a document's, a worker's, a dropped or typed file's name — as
 /// this host prints it: through the hosts' one escape, so that nothing a document says writes an
 /// escape sequence to the reader's terminal (ADR 4040; review 2483's J04 and 2501's I03, ADR 4392).
@@ -366,14 +370,6 @@ fn main() {
     let archive = reader.archive.clone();
     let trusting = reader.trusting();
     let typing_language = reader.typing_language.clone();
-    // One look for the sound helper, which only the first sound starts (ADR 3417).
-    let hearing = viewer_host::sound::Hearing::of_a_playing_window();
-    let policies = Policies {
-        restrictions,
-        reader,
-        separations,
-        plays_here: hearing.plays_here(),
-    };
     launch.mark("arguments");
 
     // **The document opens on a thread of its own, and this is the launch path's one lever that
@@ -400,6 +396,18 @@ fn main() {
         let fragment = fragment.clone();
         let ahead = ahead.clone();
         move || {
+            // One look for the sound helper, which only the first sound starts (ADR 3417), and
+            // on this thread rather than in front of it: an environment read, the program's own
+            // path and up to three file lookups, which page one does not need and which `main`
+            // made the opening wait for (review 2309's P07, ADR 9352). It is here, before the
+            // open, because the core is told where a clip plays before any document is in it.
+            let hearing = viewer_host::sound::Hearing::of_a_playing_window();
+            let policies = Policies {
+                restrictions,
+                reader,
+                separations,
+                plays_here: hearing.plays_here(),
+            };
             let (mut viewer, mut events) =
                 open_document(&path, opens_at, fragment.as_deref(), policies);
             // **And page one interpreted on the same thread, before the window asks for it**
@@ -411,7 +419,7 @@ fn main() {
                 Some(ahead) => events.extend(ahead.anticipate(&mut viewer)),
                 None => events.extend(viewer.anticipate()),
             }
-            (viewer, events)
+            (viewer, events, hearing)
         }
     });
 
@@ -459,7 +467,6 @@ fn main() {
         ahead,
         instancing,
         launch,
-        hearing,
     });
 
     // Its own step, so that the event loop's below is `EventLoop::new` and nothing of this

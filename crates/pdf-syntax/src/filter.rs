@@ -526,7 +526,24 @@ pub fn apply_predictor(
     let mut shared: Arc<[u8]> =
         std::iter::repeat_n(0u8, data.len().saturating_sub(data.len().div_ceil(stride))).collect();
     // `get_mut` cannot answer `None`: the `Arc` was made on the line above and nothing else holds it.
-    let out = Arc::get_mut(&mut shared)?;
+    unpredict_png_rows(data, Arc::get_mut(&mut shared)?, row_len, bpp)?;
+    Some(shared)
+}
+
+/// Reverses §7.4.4.4's PNG predictors row by row, from `data` into `out`, which is exactly the
+/// data's length less one tag byte a chunk of `row_len + 1`.
+///
+/// **A function of its own, and never inlined, because its cost per row is the launch path's.**
+/// Inlined into [`decode_with_parms_reported`] it shared that function's registers, so what the
+/// caller held across the loop decided what the loop kept in them: when the output became the
+/// `Arc` handed on (ADR 9128), the rows' remaining length went to the stack and each of
+/// ISO 32000-2's 112 269 predicted rows cost 41 instructions instead of 38, 19 038.3 thousand
+/// instructions an open against 18 701.7. Called, the loop holds the two slices and two lengths
+/// and nothing of the caller's, and spends 33 a row: 18 365.1 thousand an open (`launch_path`'s
+/// count, ADR 9350). What it costs is one call per stream, not per row.
+#[inline(never)]
+fn unpredict_png_rows(data: &[u8], out: &mut [u8], row_len: usize, bpp: usize) -> Option<()> {
+    let stride = row_len.saturating_add(1);
     // **A row is unfiltered where it lands, and the row above is the output's own previous
     // row.** No row buffer is copied into and out of, and nothing is zeroed per row: a
     // cross-reference stream has one *six-byte* row per object — ISO 32000-2 has 101 318 — so
@@ -582,7 +599,7 @@ pub fn apply_predictor(
         )?;
     }
 
-    Some(shared)
+    Some(())
 }
 
 /// Reverses one row of §7.4.4.4's PNG predictors into `current`, by the filter type its tag

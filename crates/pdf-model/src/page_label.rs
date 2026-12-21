@@ -258,6 +258,43 @@ struct Range {
     start: u32,
 }
 
+impl Range {
+    /// One range from its page label dictionary, the key it is filed at being its first page.
+    fn read(
+        document: &Document,
+        first: i64,
+        dict: &Dictionary,
+        prefixes: &mut DisplayedText,
+    ) -> Self {
+        Self {
+            first,
+            style: document
+                .get_key(dict, "S")
+                .as_name()
+                .and_then(|name| Style::read(name.as_bytes())),
+            prefix: prefix(document, dict, prefixes),
+            // "shall be greater than or equal to 1. Default value: 1." A file writing zero, a
+            // negative value or no integer has said something the clause forbids, and the
+            // default is the only value it names.
+            start: start(document, dict),
+        }
+    }
+
+    /// The label of page `index`, which this range covers.
+    fn label(&self, index: i64) -> String {
+        let mut label = self.prefix.clone();
+        if let Some(style) = self.style {
+            // "Pages within a range shall be numbered sequentially in ascending order",
+            // starting at `/St`.
+            // not a repair: an offset this program computes from page indices, not a value the file
+            // states.
+            let offset = u32::try_from(index.saturating_sub(self.first)).unwrap_or(0);
+            label.push_str(&style.numeral(self.start.saturating_add(offset)));
+        }
+        label
+    }
+}
+
 /// A document's page labels, read once.
 ///
 /// Built eagerly from the number tree and then answered by binary search, because a document
@@ -302,19 +339,12 @@ impl PageLabels {
             .pairs
             .into_iter()
             .filter_map(|(first, value)| {
-                let dict = value.as_dict()?;
-                Some(Range {
+                Some(Range::read(
+                    document,
                     first,
-                    style: document
-                        .get_key(dict, "S")
-                        .as_name()
-                        .and_then(|name| Style::read(name.as_bytes())),
-                    prefix: prefix(document, dict, &mut prefixes),
-                    // "shall be greater than or equal to 1. Default value: 1." A file writing
-                    // zero, a negative value or no integer has said something the clause
-                    // forbids, and the default is the only value it names.
-                    start: start(document, dict),
-                })
+                    value.as_dict()?,
+                    &mut prefixes,
+                ))
             })
             .collect();
         // The clause requires the keys to be ascending; a file that wrote them otherwise is
@@ -357,6 +387,44 @@ impl PageLabels {
         })
     }
 
+    /// The label of one page, read by one descent of the number tree rather than by reading every
+    /// range: what [`Self::read`] then [`Self::label`] answer, for the page the document opens at.
+    ///
+    /// **Why there are two reads**: a document's open names its first page by its label, and
+    /// nothing else of the labels is wanted before that page is drawn. Reading every range is
+    /// linear in the ranges, and a file may state one a page, so the open would pay for every
+    /// page to label one (CLAUDE.md, "a 500-page document must reach its first page no slower
+    /// than a 5-page one"; review 2309's P09, ADR 9351). The descent is `pdf_syntax::tree`'s
+    /// [`number_floor`](pdf_syntax::tree::number_floor), and it resolves one range.
+    ///
+    /// **A tree that does not state its order is read whole**, through [`Self::read`]: the
+    /// descent trusts `/Limits` and sortedness only where it has checked them, and a file that
+    /// breaks either is answered as the whole read answers it. So the two reads agree on every
+    /// file, and what only the whole read records — a range numbered past a bound, a bound of the
+    /// tree's walk — is recorded when the whole read runs.
+    #[must_use]
+    pub fn label_of_one(document: &Document, index: usize) -> Option<String> {
+        let Ok(catalog) = document.catalog() else {
+            return None;
+        };
+        let entry = document.get_key(&catalog, "PageLabels");
+        let root = entry.as_dict()?;
+        // not a repair: a page index of this reader's, not a value the file states.
+        let key = i64::try_from(index).ok()?;
+        match tree::number_floor(root, key, &|object| document.resolve(object)) {
+            tree::Floor::Found(first, Object::Dictionary(dict)) => {
+                let mut prefixes = DisplayedText::new();
+                let range = Range::read(document, first, &dict, &mut prefixes);
+                let _ = prefixes.end(document);
+                Some(range.label(key))
+            }
+            tree::Floor::Below => None,
+            // A value that is no dictionary is a range the whole read leaves out, so the page
+            // falls in the range before it; that and an unsaid order are the whole read's.
+            tree::Floor::Found(..) | tree::Floor::Unsaid => Self::read(document).label(index),
+        }
+    }
+
     /// The label for a page index, or `None` where the document states none.
     ///
     /// §12.4.2:
@@ -372,17 +440,7 @@ impl PageLabels {
         let index = i64::try_from(index).ok()?;
         // The last range whose first page is at or before this one.
         let at = self.ranges.partition_point(|range| range.first <= index);
-        let range = self.ranges.get(at.checked_sub(1)?)?;
-        let mut label = range.prefix.clone();
-        if let Some(style) = range.style {
-            // "Pages within a range shall be numbered sequentially in ascending order",
-            // starting at `/St`.
-            // not a repair: an offset this program computes from page indices, not a value the file
-            // states.
-            let offset = u32::try_from(index.saturating_sub(range.first)).unwrap_or(0);
-            label.push_str(&style.numeral(range.start.saturating_add(offset)));
-        }
-        Some(label)
+        Some(self.ranges.get(at.checked_sub(1)?)?.label(index))
     }
 
     /// The Table 161 entries that restate the label of a page index, or `None` where the document

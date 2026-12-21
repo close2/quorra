@@ -67,11 +67,17 @@ pub(crate) struct Open {
     pub(crate) document: Arc<Document>,
     /// What §12.6.4's actions and §8.11's layer switches have changed since it opened.
     pub(crate) view: ViewState,
-    /// §12.4.2's labelling ranges, read once when the document opened.
+    /// §12.4.2's labelling ranges, read whole the first time a page other than the opening one
+    /// is labelled, or by a [`Preparation`].
     ///
-    /// Once rather than per page turn: the tree is a handful of ranges and reading it costs one
-    /// walk, where doing it per page would put a number-tree walk on every arrow key.
-    pub(crate) labels: PageLabels,
+    /// Once rather than per page turn: reading the tree costs one walk, where doing it per page
+    /// would put a number-tree walk on every arrow key. Not at the open, because the open labels
+    /// one page and a file may state a range per page ([`Self::opening_label`]).
+    pub(crate) labels: OnceLock<PageLabels>,
+    /// The page the document opened at and its §12.4.2 label, read by one descent of the number
+    /// tree (`PageLabels::label_of_one`): the opening announcement names that page by it, and
+    /// it is the one label wanted before the page is drawn (review 2309's P09, ADR 9351).
+    pub(crate) opening_label: (usize, Option<String>),
     /// §12.3.3's outline, read the first time something asks for it and never on the launch path.
     ///
     /// **Not read when the document opens, because page one does not need it** — `CLAUDE.md`
@@ -1462,10 +1468,6 @@ impl Open {
     pub(crate) fn around_shared(document: Arc<Document>) -> Self {
         let pages = Pages::new(&document);
         let page_count = pages.len();
-        // Read here, unlike the outline, because the opening announcement names page one by its
-        // §12.4.2 label — the caption beside page one needs it — and it is one number tree of a
-        // handful of ranges: 1.6 M instructions on ISO 32000-2, against the outline's 35.5 M.
-        let labels = PageLabels::read(&document);
         // §12.3.2.1: "the optional OpenAction entry in a document's catalog dictionary may
         // specify a destination that shall be displayed when the document is opened." Table 29
         // states the other half — an absent or unresolvable entry means the top of the first
@@ -1478,6 +1480,10 @@ impl Open {
         let page_index = open_action.map_or(0, |(index, _)| index);
         let open_view = open_action.map(|(_, view)| view);
         drop(pages);
+        // Read here, unlike the outline, because the opening announcement names the opening page
+        // by its §12.4.2 label — the caption beside it needs it — and by one descent of the
+        // number tree, so a file stating a range a page is not read whole for it (ADR 9351).
+        let opening_label = (page_index, PageLabels::label_of_one(&document, page_index));
         let view = ViewState::of(&document);
         // Table 29: the layout "shall be used when the document is opened". One name off the
         // catalog dictionary, which is already resolved — no page is read for it and no tree is
@@ -1486,7 +1492,8 @@ impl Open {
         Self {
             document,
             view,
-            labels,
+            labels: OnceLock::new(),
+            opening_label,
             outline: OnceLock::new(),
             page_indices: OnceLock::new(),
             sections: OnceLock::new(),
@@ -1744,14 +1751,15 @@ pub struct Preparation {
 }
 
 impl Preparation {
-    /// Reads the outline and places the page tree. The whole of the work, and none of it the
-    /// core's state: it touches only the file, so it may run beside anything the core does.
+    /// Reads the outline, places the page tree and reads the labelling ranges. The whole of the
+    /// work, and none of it the core's state: it touches only the file, so it may run beside anything the core does.
     ///
     /// **A raised [`PreparationStop`] ends it at the next of its parts** (review 2317 finding C08,
-    /// ADR 6805). The work is three parts — §12.3.3's outline read, §7.7.3's page tree placed, the
-    /// outline's items grouped by page — and the flag is looked at before each, so after it is
+    /// ADR 6805). The work is four parts — §12.3.3's outline read, §7.7.3's page tree placed, the
+    /// outline's items grouped by page, §12.4.2's labelling ranges read (ADR 9351) — and the flag is looked at before each, so after it is
     /// raised the part under way ends and none after it begins. That part is bounded by the budget
-    /// `pdf-model` already holds it to: 2¹⁶ outline items, 2²⁰ page-tree nodes visited. What was
+    /// `pdf-model` already holds it to: 2¹⁶ outline items, 2²⁰ page-tree nodes visited, 2²⁰
+    /// number-tree pairs. What was
     /// read before the stop is still handed back, and [`crate::Viewer::prepared`] keeps it; the
     /// rest is read where it is first used, as for a host that never prepared.
     #[must_use]
@@ -1766,7 +1774,7 @@ impl Preparation {
         self.stop.clone()
     }
 
-    /// [`Self::run`], calling `after_each` once each of the first two parts has ended — where a
+    /// [`Self::run`], calling `after_each` once each of the first three parts has ended — where a
     /// test raises the flag at a boundary of its choosing.
     fn read_parts(self, mut after_each: impl FnMut()) -> Prepared {
         let pages = Pages::new(&self.document);
@@ -1784,12 +1792,15 @@ impl Preparation {
             }
             _ => None,
         };
+        after_each();
+        let labels = self.stop.wanted().then(|| PageLabels::read(&self.document));
         Prepared {
             id: self.id,
             document: self.document,
             outline,
             indices,
             sections,
+            labels,
         }
     }
 }
@@ -1839,6 +1850,8 @@ pub struct Prepared {
     pub(crate) indices: Option<BTreeMap<ObjectId, usize>>,
     /// The outline's items by page (ADR 4460), unless the preparation was stopped first.
     pub(crate) sections: Option<Sections>,
+    /// §12.4.2's labelling ranges, read whole (ADR 9351), unless the preparation was stopped first.
+    pub(crate) labels: Option<PageLabels>,
 }
 
 #[cfg(test)]
@@ -2043,6 +2056,7 @@ mod tests {
         );
         assert!(prepared.indices.is_none(), "no part begins after the flag");
         assert!(prepared.sections.is_none(), "no part begins after the flag");
+        assert!(prepared.labels.is_none(), "no part begins after the flag");
         viewer.prepared(prepared).for_each(drop);
         assert!(
             viewer.preparation().is_some(),

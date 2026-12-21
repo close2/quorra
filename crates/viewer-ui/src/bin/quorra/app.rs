@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use pdf_render::TargetSpec;
-use viewer_core::{Answer, Command, Event, Query, Viewer};
+use viewer_core::{Answer, Command, Query, Viewer};
 use viewer_ui::chrome::{About, Chrome, FindBar, Sidebar};
 
 use crate::arguments::Backend;
@@ -324,8 +324,10 @@ pub(crate) struct App {
     /// What this window's toolkit can do for such a window on the display the loop reached, told
     /// to the core when the document is taken in (ADR 3587).
     pub(crate) media_screens: pdf_model::media::Screens,
-    /// Who plays this window's sounds, as the core was told at the launch (ADRs 3350, 3417).
-    pub(crate) hearing: viewer_host::sound::Hearing,
+    /// Who plays this window's sounds, as the core was told at the launch (ADRs 3350, 3417): the
+    /// opening thread's answer, taken in with its document (ADR 9352), and asked at the first
+    /// sound where no opening gave one.
+    pub(crate) hearing: Option<viewer_host::sound::Hearing>,
     /// Whether the last sound was handed to this machine's player for want of the helper, which
     /// the title says until the next sound, for [`Self::sounding`]'s reason (ADR 3417).
     pub(crate) handed_on: bool,
@@ -778,7 +780,7 @@ pub(crate) struct App {
     /// `viewer_host::drawing::WARN`, or on the [`viewer_host::loading::TICK`] that finds it ready
     /// for one that is not (ADR 1811). So every later event, command and query sees an ordinary
     /// `Viewer`, and what this file knows of the thread is the bar [`Self::loading`] carries.
-    pub(crate) opening: Option<viewer_host::Loading<(Viewer, Vec<Event>)>>,
+    pub(crate) opening: Option<viewer_host::Loading<crate::Opened>>,
     /// Page one drawn while it is read, on the opening thread at the target the window's size
     /// foretells (ADR 1855): told the window's size, shown while the document opens, and handed to
     /// the window's renderer — or, under `--cpu`, its composer — when the document is taken in.
@@ -890,15 +892,13 @@ pub(crate) struct Launching {
     /// The panel's fonts, where they loaded.
     pub(crate) chrome: Option<Chrome>,
     /// The thread opening the document, which the window joins when it has a size to give it.
-    pub(crate) opening: Option<viewer_host::Loading<(Viewer, Vec<Event>)>>,
+    pub(crate) opening: Option<viewer_host::Loading<crate::Opened>>,
     /// Page one's drawing while it is read.
     pub(crate) ahead: Option<viewer_host::Ahead>,
     /// The thread loading the graphics driver, where the device is to draw.
     pub(crate) instancing: Option<std::thread::JoinHandle<raster_gpu::LaunchInstance>>,
     /// The launch's clock.
     pub(crate) launch: Launch,
-    /// [`App::hearing`]'s value.
-    pub(crate) hearing: viewer_host::sound::Hearing,
 }
 
 impl App {
@@ -929,7 +929,6 @@ impl App {
             ahead,
             instancing,
             launch,
-            hearing,
         } = launching;
         Self {
             // No viewport until the window exists. The core renders nothing into one with no
@@ -979,7 +978,7 @@ impl App {
             media_window: None,
             media_screens: pdf_model::media::Screens::default(),
             handed_on: false,
-            hearing,
+            hearing: None,
             drawn_so_far: None,
             measuring: viewer_host::Measuring::default(),
             measured: String::new(),

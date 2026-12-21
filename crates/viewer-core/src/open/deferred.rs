@@ -1,14 +1,16 @@
 //! What a document reads after page one, and says about itself when first asked.
 //!
-//! The outline, the whole page tree placed, and the document's own report are each a function of
-//! the immutable file that page one does not need, so each is a [`OnceLock`] filled at first use
-//! or by a [`crate::Preparation`] a host ran on a thread of its own (ADRs 1044, 1543, 1855).
+//! The outline, the whole page tree placed, the labelling ranges and the document's own report
+//! are each a function of the immutable file that page one does not need, so each is a
+//! [`OnceLock`] filled at first use or by a [`crate::Preparation`] a host ran on a thread of its
+//! own (ADRs 1044, 1543, 1855, 9351).
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
 use pdf_model::Pages;
 use pdf_model::outline::{Outline, Sections};
+use pdf_model::page_label::PageLabels;
 use pdf_syntax::ObjectId;
 
 use super::{Open, Preparation, Prepared};
@@ -88,9 +90,29 @@ impl Open {
         self.about = OnceLock::new();
     }
 
+    /// §12.4.2's label of page `index`, where the document states one.
+    ///
+    /// The opening page's is the one read at the open, by a descent; any other page's reads the
+    /// labelling ranges whole, once (ADR 9351). Both reads answer every file alike.
+    pub(crate) fn label(&self, index: usize) -> Option<String> {
+        match self.labels.get() {
+            Some(labels) => labels.label(index),
+            None if index == self.opening_label.0 => self.opening_label.1.clone(),
+            None => self.labels().label(index),
+        }
+    }
+
+    /// §12.4.2's labelling ranges, read whole now if nothing has read them.
+    pub(crate) fn labels(&self) -> &PageLabels {
+        self.labels.get_or_init(|| PageLabels::read(&self.document))
+    }
+
     /// The work [`Preparation`] carries, where it is still to do.
     pub(crate) fn preparation(&self, id: crate::DocumentId) -> Option<Preparation> {
-        (self.outline.get().is_none() || self.page_indices.get().is_none()).then(|| Preparation {
+        (self.outline.get().is_none()
+            || self.page_indices.get().is_none()
+            || self.labels.get().is_none())
+        .then(|| Preparation {
             id,
             document: Arc::clone(&self.document),
             stop: super::PreparationStop::default(),
@@ -111,6 +133,7 @@ impl Open {
             outline,
             indices,
             sections,
+            labels,
             ..
         } = prepared;
         // A part a stopped preparation did not reach stays to be read at first use.
@@ -122,6 +145,9 @@ impl Open {
         }
         if let Some(sections) = sections {
             self.sections.get_or_init(|| sections);
+        }
+        if let Some(labels) = labels {
+            self.labels.get_or_init(|| labels);
         }
         true
     }
