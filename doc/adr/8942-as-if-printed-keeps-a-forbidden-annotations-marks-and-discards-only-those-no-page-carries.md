@@ -1,5 +1,8 @@
 # 8942 — `as-if-printed` keeps a forbidden annotation's marks, and discards only those no page carries
 
+> **Amended by ADR 9358.** `as-if-printed` now takes `tagging-of-preserved-marks`, so decision 4 below no longer
+> holds at PDF/A-2b and part 4: a tagged document's marks stand on an appended page outside its tree (`doc/questions/A2596`).
+
 Status: accepted. Session 3093. Extends ADR 2536's per-object `on-failure = "discard"` from the embedded-file rows to
 the four forbidden-annotation rows, and applies ADR 1942's first decision to `doc/profiles/as-if-printed.toml` at those
 rows. Clauses: ISO 19005-2 and ISO 19005-4 section 6.3.1, ISO 19005-2 section 6.3.3 (paraphrased: a conforming file

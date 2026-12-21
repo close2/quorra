@@ -6045,6 +6045,25 @@ mod tests {
         )
     }
 
+    /// ISO 32000-2 §9.10.3: a `beginbfrange` destination's last byte "shall not be incremented
+    /// past 255; otherwise, the result of mapping is undefined", so the span `<41> <42> <00FF>`
+    /// maps code 65 to U+00FF and code 66 to nothing (ADR 8799). Shown, code 66 is a referenced
+    /// code the map gives no Unicode value, which ISO 19005-2 section 6.2.11.7.2 answers once,
+    /// through the row asking that every shown code be mapped; the row about the values a map
+    /// states has none to judge for it (`doc/questions/A2586`).
+    #[test]
+    fn a_shown_code_carried_past_its_destinations_last_byte_is_mapped_to_nothing() {
+        let carried = type3_page_mapped("/C65 /C66", "1 beginbfrange <41> <42> <00FF> endbfrange");
+        assert_eq!(
+            findings(&carried, to_unicode_maps_every_shown_code),
+            ["code 66 is shown with a Type3 font whose ToUnicode CMap maps it to no Unicode value"]
+        );
+        assert_eq!(
+            findings(&carried, to_unicode_values_are_usable),
+            [] as [String; 0]
+        );
+    }
+
     /// ISO 32000-2 §9.4.3: a Type 3 font's codes are its string's bytes, so the two rows that ask
     /// about a shown code through the map reach it without a program (ADRs 5855, 5858); both
     /// passed over every Type 3 font while they asked `LoadedFont`, which refuses one.

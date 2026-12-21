@@ -331,3 +331,75 @@ fn a_shown_symbolic_font_stating_an_encoding_takes_the_claim_with_the_part_unmet
         "{because:?}"
     );
 }
+
+/// A tagged document claiming ISO 14289-1 with one `Sound` annotation, object 6, which ISO
+/// 19005-2 section 6.3.1 does not admit, drawing the producer's form, object 7, and tagged as ISO
+/// 14289-1 section 7.18.1 asks: an `Annot` element, object 11, names it, and it states `/Contents`.
+fn tagged_with_a_sound(target: Target) -> Vec<u8> {
+    let marks = b"0 0 40 40 re f\n";
+    Conforming {
+        target,
+        catalog: "/MarkInfo << /Marked true >> /StructTreeRoot 8 0 R /Lang (en) \
+                  /ViewerPreferences << /DisplayDocTitle true >>"
+            .to_owned(),
+        page: "/StructParents 0 /Tabs /S /Annots [6 0 R]".to_owned(),
+        objects: vec![
+            "<< /Type /Annot /Subtype /Sound /Rect [20 30 60 70] /F 4 /AP << /N 7 0 R >> \
+             /StructParent 1 /Contents (A sound) >>"
+                .to_owned(),
+        ],
+        binary_objects: vec![
+            stream(
+                &format!(
+                    "/Type /XObject /Subtype /Form /BBox [0 0 40 40] /Length {}",
+                    marks.len()
+                ),
+                marks,
+            ),
+            b"<< /Type /StructTreeRoot /K [9 0 R] /ParentTree 10 0 R /ParentTreeNextKey 2 >>"
+                .to_vec(),
+            b"<< /Type /StructElem /S /Document /P 8 0 R /K [11 0 R] >>".to_vec(),
+            b"<< /Nums [0 [] 1 11 0 R] >>".to_vec(),
+            b"<< /Type /StructElem /S /Annot /P 9 0 R /Pg 3 0 R /Alt (A sound) \
+              /K << /Type /OBJR /Obj 6 0 R >> >>"
+                .to_vec(),
+        ],
+        metadata: Packet::Stated(claiming_part_one(target)),
+        ..Conforming::part_two()
+    }
+    .build()
+}
+
+/// `as-if-printed` keeps a forbidden annotation's marks in a tagged document on an appended page
+/// that the structure tree does not describe (`doc/questions/A2596`, ADR 3509), so a reader of the
+/// tree no longer meets the whole page's content (ISO 14289-1 section 7.1): the claim goes, and the
+/// report names the appended page as the reason.
+#[test]
+fn a_tagged_documents_marks_kept_by_as_if_printed_take_the_claim() {
+    let target = Target::Two(Level::B);
+    let source = tagged_with_a_sound(target);
+    let text = pdf_archive_convert::profiles::named("as-if-printed")
+        .expect("shipped")
+        .text;
+    let mut plan = plan_from(text, target);
+    plan.authorised = pdf_archive_convert::Configuration::read(text, target)
+        .expect("it reads")
+        .authorisations(target);
+    let (report, output) = convert_with_plan(&source, &plan);
+    let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+    let held = Document::open_with_limits(output, Limits::DEFAULT).expect("it opens");
+    assert_eq!(Claim::of(&held), None, "the claim is not carried");
+    let Settlement::Removed { because, .. } = &report.report.accessibility[0].settlement else {
+        panic!("{:?}", report.report.accessibility);
+    };
+    assert!(
+        because.iter().any(|reason| matches!(
+            reason,
+            Unshown::ArchivalRewrite {
+                rewrite: "preserved-as-page",
+                ..
+            }
+        )),
+        "{because:?}"
+    );
+}

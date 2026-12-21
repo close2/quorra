@@ -201,14 +201,15 @@ fn as_if_printed_keeps_the_marks_a_page_can_carry_and_names_the_rest() {
     }
 }
 
-#[test]
-fn as_if_printed_takes_every_mark_of_a_tagged_document_with_its_annotation() {
-    // A tagged document's marks stand outside its tree only behind `tagging-of-preserved-marks`
-    // (`doc/questions/A1011`), which `as-if-printed` does not take; so no page carries them, and
-    // the row's second step takes them with the annotation instead of refusing the document.
+/// One `Sound` annotation, object 6, drawing the producer's form, object 7, in a tagged document:
+/// a structure tree of one element and nothing else.
+fn a_tagged_document_with_marks(target: Target) -> Vec<u8> {
     let marks = b"0 0 40 40 re f\n";
-    let target = Target::Two(Level::B);
-    let source = Conforming {
+    let base = match target {
+        Target::Two(_) => Conforming::part_two(),
+        Target::Four(_) => Conforming::default(),
+    };
+    Conforming {
         catalog: "/MarkInfo << /Marked true >> /StructTreeRoot 8 0 R".to_owned(),
         page: "/Annots [6 0 R]".to_owned(),
         objects: vec![
@@ -226,36 +227,52 @@ fn as_if_printed_takes_every_mark_of_a_tagged_document_with_its_annotation() {
             b"<< /Type /StructTreeRoot /K [9 0 R] >>".to_vec(),
             b"<< /Type /StructElem /S /Document /P 8 0 R >>".to_vec(),
         ],
-        ..Conforming::part_two()
+        ..base
     }
-    .build();
-    let plan = granted_plan(named("as-if-printed").expect("shipped").text, target);
-    let (report, output) = convert_with_plan(&source, &plan);
-    assert!(
-        matches!(
-            decision(&report, ROW_TWO),
-            Decision::Configured {
-                rewrite: Rewrite::ForbiddenAnnotationRemoved,
-                ..
-            }
-        ),
-        "{:?}\n{}",
-        decision(&report, ROW_TWO),
-        conversion(&report).render()
-    );
-    let output = output.expect("the document converts");
-    assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
-    assert!(
-        conversion(&report).preserved.is_empty(),
-        "no marks are kept"
-    );
-    let because = removed(&report, 6)
-        .marks_not_kept
-        .expect("the annotation is named with why its marks went");
-    assert!(
-        because.contains("structure type"),
-        "the reason is the tagged document's: {because}"
-    );
+    .build()
+}
+
+#[test]
+fn as_if_printed_keeps_a_tagged_documents_marks_on_an_appended_page_outside_its_tree() {
+    // `doc/questions/A2596`: the profile's yardstick is a print scanned back in, which carries the
+    // marks and no structure tree, so it takes `tagging-of-preserved-marks` at 2b and part 4 and the
+    // marks stand on an appended page as an artifact (ISO 32000-2 §14.8.2.2.2, ADR 3509) instead of
+    // going with their annotation.
+    let text = named("as-if-printed").expect("shipped").text;
+    for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
+        let source = a_tagged_document_with_marks(target);
+        let (report, output) = convert_with_plan(&source, &granted_plan(text, target));
+        let output = output.unwrap_or_else(|| {
+            panic!(
+                "{target}: the document converts:\n{}",
+                conversion(&report).render()
+            )
+        });
+        assert_eq!(
+            holds(&output, target).verdict(),
+            Verdict::Conforms,
+            "{target}"
+        );
+        assert_eq!(
+            page_contents(&output).len(),
+            2,
+            "{target}: one page appended"
+        );
+        let preserved = &conversion(&report).preserved;
+        let row = preserved.first().expect("the marks are kept");
+        assert_eq!(row.site, row_for(target), "{target}");
+        assert!(row.outside_the_tree, "{target}: the row carries the loss");
+        assert_eq!(
+            removed(&report, 6).marks_not_kept,
+            None,
+            "{target}: the annotation goes and its marks do not"
+        );
+        let rendered = conversion(&report).render();
+        assert!(
+            rendered.contains("losing tagging-of-preserved-marks"),
+            "{target}: the report names the loss:\n{rendered}"
+        );
+    }
 }
 
 #[test]

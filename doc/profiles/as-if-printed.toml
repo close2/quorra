@@ -61,9 +61,14 @@ unmapped-structure-type = "discard"
 # which no printed page shows. This profile keeps what paper shows, so it
 # takes the loss, named in the report and xmpMM:History.
 associated-file-relationship = "discard"
-# No `tagging-of-preserved-marks`: this profile discards an annotation the target forbids, since
-# paper never carried one, so it appends no annotation's marks to a tagged document and the loss
-# never arises (doc/questions/A1011, ADR 3509).
+# A tagged document's annotation marks, kept on an appended page by the annotation rows' preserve
+# below, stand outside its structure tree, enclosed as an artifact (ISO 32000-2 14.8.2.2.2), the
+# loss `tagging-of-preserved-marks`: a print carries the marks and no structure tree, so the tree
+# is the only thing lost, and paper never had it. The appended page is named in the report and
+# xmpMM:History, and a PDF/UA claim the document made goes with it, named there too. Taken at
+# PDF/A-2b and every PDF/A-4 flavour; Level A and Level U keep the refusal whatever this says
+# (doc/questions/A1011, doc/questions/A2596, ADR 3509, ADR 9358).
+tagging-of-preserved-marks = "discard"
 
 # A part 4 file that draws in DeviceCMYK beside an RGB destination profile has one licence left,
 # ISO 19005-4 section 6.2.4.3's device independent DefaultCMYK, and an ICC CMYK profile states a

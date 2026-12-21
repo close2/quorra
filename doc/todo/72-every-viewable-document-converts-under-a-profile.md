@@ -203,12 +203,11 @@ profiles answer it with `preserve` (ADR 1942).
   subtype rows, 3D, file attachment) answer `preserve`, `placement = "append"`, `on-failure =
   "discard"`: the annotation goes, its normal appearance stays where §12.5.5 had it, and an
   annotation whose marks no page can carry (no producer's appearance stream, no rectangle, no page
-  boxes, a tagged document without `tagging-of-preserved-marks`) goes with them, named on its line
-  of the report and in `xmpMM:History`. The row grants `forbidden-annotation`, so section 6.3.3's
-  appearance row for the same annotation is answered by the same removal. No verdict moved over
-  pdf.js, `doc/corpora` or the veraPDF corpus. `as-shown` keeps `stop` there. Left: whether
-  `as-if-printed` takes `tagging-of-preserved-marks` at 2b and part 4, so a tagged document's marks
-  stand outside its tree on an appended page rather than going.
+  boxes, a tagged document at Level A or Level U) goes with them, named on its line of the report
+  and in `xmpMM:History`. The row grants `forbidden-annotation`, so section 6.3.3's appearance row
+  for the same annotation is answered by the same removal. `as-shown` keeps `stop` there. At 2b and
+  part 4 the profile takes `tagging-of-preserved-marks` (A2596, ADR 9358): a tagged document's marks
+  stand outside its tree on an appended page, and a PDF/UA claim goes with it, named in the report.
 - **A font this machine draws from a face of its own** (ADR 0270), the reading (ADR 2162). The file
   carries no face and §9.5's NOTE 5 leaves the face of such a font to the processor, so embedding
   the shipped face loses nothing the file states. What it loses is what this viewer's window
