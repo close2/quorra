@@ -72,6 +72,9 @@ impl Interpreter<'_> {
             && !self.shows_optional_content(oc)
         {
             self.note_met_object(named, Presence::HiddenByOptionalContent);
+            if self.entered_hidden(&name, named, &stream, (group.as_ref(), resources), state) {
+                return;
+            }
             self.walk_skipped_form(named, &stream);
             // §8.9.5.4 step a), as Errata Collection 3 amends it: "[i]f the base image contains
             // an OC entry that specifies that the content is not visible, then nothing shall be
@@ -83,6 +86,9 @@ impl Interpreter<'_> {
         }
         if self.is_hidden() {
             self.note_met_object(named, Presence::HiddenByOptionalContent);
+            if self.entered_hidden(&name, named, &stream, (group.as_ref(), resources), state) {
+                return;
+            }
             self.walk_skipped_form(named, &stream);
             return;
         }
@@ -125,6 +131,30 @@ impl Interpreter<'_> {
         });
     }
 
+    /// Enters a form `XObject` §8.11 hides with nothing drawn, where the host asks for that
+    /// ([`crate::view::ViewState::enter_hidden_forms`], ADR 9423); whether it did.
+    ///
+    /// The form runs as a hidden section's content does (§8.11.3.2): every code it shows is placed
+    /// in the text layer as hidden, and no mark is made. An image is never entered, since it holds
+    /// no code.
+    fn entered_hidden(
+        &mut self,
+        name: &pdf_syntax::Name,
+        named: Option<pdf_syntax::ObjectId>,
+        stream: &std::sync::Arc<pdf_syntax::Stream>,
+        (group, resources): (Option<&Object>, &Dictionary),
+        state: &GraphicsState,
+    ) -> bool {
+        if !(self.view.hidden_forms_entered() && self.is_form(stream)) {
+            return false;
+        }
+        let label = String::from_utf8_lossy(name.as_bytes()).into_owned();
+        self.hidden = self.hidden.saturating_add(1);
+        self.draw_shown_xobject(&label, named, stream, group, resources, state);
+        self.hidden = self.hidden.saturating_sub(1);
+        true
+    }
+
     /// Records that this page met `object`, shown or hidden by §8.11 as a whole, for
     /// [`super::Interpretation::hidden_objects`].
     ///
@@ -147,7 +177,8 @@ impl Interpreter<'_> {
         self.met_objects.meet(object, presence);
     }
 
-    /// Draws a form or image `XObject` that [`Self::draw_xobject`] found, and found visible.
+    /// Draws a form or image `XObject` that [`Self::draw_xobject`] found, and found visible — or a
+    /// hidden form [`Self::entered_hidden`] enters.
     fn draw_shown_xobject(
         &mut self,
         label: &str,

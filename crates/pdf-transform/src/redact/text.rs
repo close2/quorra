@@ -33,6 +33,8 @@ pub(super) enum FontKey {
 /// §9.3.6 Table 104's modes that fill the glyphs, and those that stroke them.
 const FILLING_MODES: [f64; 4] = [0.0, 2.0, 4.0, 6.0];
 const STROKING_MODES: [f64; 4] = [1.0, 2.0, 5.0, 6.0];
+/// §9.3.6 Table 104's modes that add the glyphs to the path for clipping.
+const CLIPPING_MODES: [f64; 4] = [4.0, 5.0, 6.0, 7.0];
 
 impl Walk<'_> {
     /// `Tf`: reads the font and settles how many bytes one of its codes is (§9.6, §9.7.5).
@@ -324,6 +326,17 @@ impl Walk<'_> {
             Some(
                 "§9.4.4: the text-rendering matrix is degenerate where a glyph is removed; the \
                  page is refused"
+                    .to_owned(),
+            )
+        } else if CLIPPING_MODES.contains(&self.text_mode) {
+            // A removed code takes its outline out of the clipping path ET sets, and with every
+            // one gone "no clipping shall occur": what the glyphs clipped away would be drawn.
+            // Restating the clip without the glyphs would be a clip this program composes, so the
+            // page is refused by name (2324-D17, ADR 9424).
+            Some(
+                "§9.3.6: text shown in a clipping mode (Tr 4 to 7) meets the region, and removing \
+                 it would change the clipping path its ET sets; the page is refused rather than \
+                 draw what that clip hid"
                     .to_owned(),
             )
         } else {

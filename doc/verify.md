@@ -931,6 +931,11 @@ cd fuzz && cargo +nightly fuzz run xfa_merge    -- -runs=1000000  # XFA 3.3's me
 cd fuzz && cargo +nightly fuzz run xfa_layout   -- -runs=1000000  # XFA 3.3's positioned layout of
   # the first page of that merge, under the layout's node budget and in work linear in the page
   # (`xfa_form::layout`, review 2489-Z01)
+cd fuzz && cargo +nightly fuzz run xfa_resource -- -runs=1000000  # §K.2's array form of an XFA
+  # resource, its config and localeSet, a save's validations under the template's pictures and the
+  # datasets splice, which must parse again (review 2318-X09)
+cd fuzz && cargo +nightly fuzz run xfa_picture  -- -runs=1000000  # XFA 3.3's picture clauses for
+  # output, under a localeSet's patterns, one answer per input inside the step budget (review 2318-X09)
 cd fuzz && cargo +nightly fuzz run x509         -- -runs=1000000  # the signer's certificate and
   # the verifications that run on the key inside it: `pdf_signature::x509` walks RFC 5280's
   # structure and `pdf_signature::pkcs1`, `pss` and `dsa` run the tree's only loops whose trip

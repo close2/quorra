@@ -99,6 +99,17 @@ enum MaskText {
     Counted,
 }
 
+/// Whether a form `XObject` that §8.11 hides is skipped or entered hidden
+/// ([`ViewState::enter_hidden_forms`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HiddenForms {
+    /// Skipped as §8.11.3.1 permits, "as if there were no Do operator to invoke it".
+    Skipped,
+    /// Entered with nothing drawn, its codes in the text layer as a hidden section's are, for a
+    /// host that walks the content against the layer (ADR 9423).
+    Entered,
+}
+
 /// The device a page is drawn for, as far as §11.4.7 asks: "The page group's initial blending
 /// colour space is inherited from the native colour space of the actual, assumed or simulated
 /// output device." See [`ViewState::set_output_device`].
@@ -367,6 +378,11 @@ pub struct ViewState {
     ///
     /// A property of the host, `false` until a host says otherwise (ADR 7821).
     mask_text: MaskText,
+    /// Whether a form §8.11 hides is entered hidden rather than skipped, as a host that walks the
+    /// content stream against the layer needs; see [`Self::enter_hidden_forms`].
+    ///
+    /// A property of the host, skipped until a host says otherwise (ADR 9423).
+    hidden_forms: HiddenForms,
     /// The players the host has, which §13.2.2's viability is judged for (ADR 3350).
     players: crate::media::Players,
     /// What the host's windows can do for a clip shown here (ADR 3585).
@@ -1334,6 +1350,7 @@ impl ViewState {
             null_font_substitute: false,
             form_entry_allowance: None,
             mask_text: MaskText::Dropped,
+            hidden_forms: HiddenForms::Skipped,
             players: crate::media::Players::HandOff,
             screens: crate::media::Screens {
                 windows: false,

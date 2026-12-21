@@ -351,6 +351,7 @@ pub(crate) fn fill(
     at: Transform,
 ) -> bool {
     let suspect = overlapping
+        || wound_both_ways(path, at)
         || suspected_beyond(
             (
                 &mut buffers.cells,
@@ -636,6 +637,102 @@ fn suspected_beyond(
         overlapping_rows((cells, windows), path, at, (region, top, bottom))
     });
     overlapping.is_some_and(|(first, last)| first < own.0 || last >= own.1)
+}
+
+/// Whether `path` holds subpaths wound both ways, each enclosing at least [`RESIDUE`] of a
+/// device pixel under `at` — the suspicion no sign of the accumulator can raise.
+///
+/// Two portions wound against each other in one pixel deposit `+a` and `−b` there, and where no
+/// pixel of their row is covered more by one than by the other the row's integrals are `a − b`
+/// throughout: no cell past one winding, no running sum past one, no sign against another. Both
+/// of §8.5.3.3's rules read `|a − b|` from that, where the set they declare inside is `a + b` —
+/// two thin bands side by side, one wound each way, vanish at `a = b` (review 2373 P02). The
+/// signed integral has lost the difference, so the sign is taken from the path instead: portions
+/// wound against one another are subpaths of opposite orientation, and a mark holding both is
+/// measured as the set (ADR 9096). Mixed orientation is ordinary — `re` with a negative height,
+/// a CAD or GIS producer's polygon set, §9.3.6's accumulated text clip holding TrueType and CFF
+/// glyphs, whose outer contours are wound opposite ways — and so is a glyph's counter wound
+/// against its outline, which the walk settles cluster by cluster and leaves where it reads
+/// exactly ([`Accumulator::measure_row`]).
+///
+/// Each subpath's orientation is the sign of its enclosed area, `½∮(x dy − y dx)`, in closed form
+/// over the segments as stated — `p₀ × p₁` for a line, `(2 p₀×p₁ + 2 p₁×p₂ + p₀×p₂) / 3` for a
+/// quadratic and `(6 p₀×p₁ + 3 p₀×p₂ + p₀×p₃ + 3 p₁×p₂ + 3 p₁×p₃ + 6 p₂×p₃) / 10` for a
+/// cubic, each twice the area — so nothing is flattened. Taken about the subpath's first point,
+/// the closing segment §8.5.3.3.1 implies adds nothing. An affine map scales every area by its
+/// determinant, so the orientations are compared in the path's own space and only the threshold
+/// is scaled into device pixels: a subpath enclosing less than [`RESIDUE`] can cancel no level.
+///
+/// The residue left: one subpath folding back across itself, whose two lobes are wound against
+/// each other and share pixels away from the crossing where it folds. A single subpath's
+/// orientation does not show that, and finding it is finding the subpath's self-intersections.
+fn wound_both_ways(path: &Path, at: Transform) -> bool {
+    let cross = |a: (f64, f64), b: (f64, f64)| a.0 * b.1 - a.1 * b.0;
+    let scale = f64::from(at.sx * at.sy - at.kx * at.ky).abs();
+    // Twice the device area a subpath must enclose to state an orientation.
+    let least = 2.0 * f64::from(RESIDUE);
+    let (mut positive, mut negative) = (false, false);
+    let mut settle = |twice: &mut f64| {
+        let device = *twice * scale;
+        positive |= device >= least;
+        negative |= device <= -least;
+        *twice = 0.0;
+        positive && negative
+    };
+    let mut start = Point::zero();
+    let mut current = (0.0_f64, 0.0_f64);
+    let mut twice = 0.0_f64;
+    let about = |point: Point, start: Point| {
+        (
+            f64::from(point.x) - f64::from(start.x),
+            f64::from(point.y) - f64::from(start.y),
+        )
+    };
+    for segment in path.segments() {
+        match segment {
+            PathSegment::MoveTo(point) => {
+                if settle(&mut twice) {
+                    return true;
+                }
+                start = point;
+                current = (0.0, 0.0);
+            }
+            PathSegment::LineTo(point) => {
+                let to = about(point, start);
+                twice += cross(current, to);
+                current = to;
+            }
+            PathSegment::QuadTo(control, point) => {
+                let (control, to) = (about(control, start), about(point, start));
+                twice +=
+                    (2.0 * cross(current, control) + 2.0 * cross(control, to) + cross(current, to))
+                        / 3.0;
+                current = to;
+            }
+            PathSegment::CubicTo(first, second, point) => {
+                let (first, second, to) = (
+                    about(first, start),
+                    about(second, start),
+                    about(point, start),
+                );
+                twice += (6.0 * cross(current, first)
+                    + 3.0 * cross(current, second)
+                    + cross(current, to)
+                    + 3.0 * cross(first, second)
+                    + 3.0 * cross(first, to)
+                    + 6.0 * cross(second, to))
+                    / 10.0;
+                current = to;
+            }
+            PathSegment::Close => {
+                if settle(&mut twice) {
+                    return true;
+                }
+                current = (0.0, 0.0);
+            }
+        }
+    }
+    settle(&mut twice)
 }
 
 /// The device rows from `top` to `bottom` of `path` drawn under `at`, accumulated over `region`'s

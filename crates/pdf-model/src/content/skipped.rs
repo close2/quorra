@@ -234,7 +234,7 @@ impl Interpreter<'_> {
     }
 
     /// Whether `stream` is a form `XObject` (Table 93's `/Subtype /Form`).
-    fn is_form(&self, stream: &Stream) -> bool {
+    pub(super) fn is_form(&self, stream: &Stream) -> bool {
         self.document
             .get_key(&stream.dict, "Subtype")
             .as_name()

@@ -266,7 +266,7 @@ This is where PDF's *meaning* lives. In `crates/pdf-model/src/content/`:
 | colour operators | `crates/pdf-model/src/content/colour.rs` | §8.6 |
 | text | `crates/pdf-model/src/content/text.rs` with `text/`, `crates/pdf-model/src/content/font.rs` | clause 9 |
 | images and forms | `crates/pdf-model/src/content/image.rs`, `crates/pdf-model/src/content/xobject.rs` | §8.9, §8.10 |
-| a form optional content skipped, an annotation's appearance stream among them, read for what it names and never drawn | `crates/pdf-model/src/content/skipped.rs` (ADR 7286, ADR 7349) | Table 93, §12.5.5, §14.7.5.3 |
+| a form optional content skipped, an annotation's appearance stream among them, read for what it names and never drawn — or, where a host asks, as a redaction does, entered hidden so its codes are placed and nothing drawn | `crates/pdf-model/src/content/skipped.rs` (ADR 7286, ADR 7349), `xobject.rs::entered_hidden` (ADR 9423) | Table 93, §8.11.3, §12.5.5, §14.7.5.3 |
 | transparency and overprint | `crates/pdf-model/src/content/transparency.rs` (its group entry points, with a module per concern beside it in `transparency/`, ADR 2080), `crates/pdf-model/src/content/overprint.rs` | clause 11 |
 | patterns | `crates/pdf-model/src/content/pattern.rs` (the `scn` and the paints, with a module per concern beside it in `pattern/`, ADR 2081) | §8.7 |
 
@@ -440,7 +440,8 @@ documentation). Coverage in `render-cpu` is computed as **area**: the integral o
 number over §10.7.4's half-open pixel square, in `crates/render-cpu/src/area.rs` (ADR 1082), with
 nothing between the geometry and the level. Where a mark may overlap itself, that integral is not yet
 the area of the set the rule fills, so the mark's rows are settled from the set's own boundary
-(ADR 1341). What a mark overlaps beyond the region being drawn is found once for each mark and span
+(ADR 1341); a mark holding subpaths wound both ways is settled so as well, since two portions wound
+against each other in one pixel cancel in the integral where the set holds both (ADR 9096). What a mark overlaps beyond the region being drawn is found once for each mark and span
 of columns, however many regions it is cut into (ADR 6309), and a page composited in four components,
 whose fourth is a second list over the same geometry, walks each such mark once and reads it back
 the second time (ADR 6421). A copy of a mark a strip has already settled — the cells a tiling
@@ -547,7 +548,7 @@ flowchart TD
 `raster/crates/raster-gpu/src/shaders/rect.wgsl`, `raster/crates/raster-gpu/src/startup.rs`,
 `raster/crates/raster-gpu/src/raster.rs`, `raster/crates/raster-gpu/src/compute/price.rs`,
 `crates/viewer-device/src/renderer/sharp.rs`,
-`crates/viewer-device/src/renderer/lanes.rs`, ADR 1201, ADR 1082, ADR 1341, ADR 6309, ADR 6421, ADR 7949, ADR 8221, ADR 6469, ADR 0139, ADR 1758,
+`crates/viewer-device/src/renderer/lanes.rs`, ADR 1201, ADR 1082, ADR 1341, ADR 9096, ADR 6309, ADR 6421, ADR 7949, ADR 8221, ADR 6469, ADR 0139, ADR 1758,
 ADR 0697, ADR 1831, ADR 8801, ADR 9142, ADR 9174, ADR 9206 and `doc/oracle-and-corpus.md`. Redraw it when a rasteriser is added or retired, when the oracle
 changes, when the window's lane changes the order of scene, viewport and device, or when
 ADR 1201 is superseded (it supersedes the *record* of ADR 0002 and is the current account of

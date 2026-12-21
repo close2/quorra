@@ -550,6 +550,22 @@ seeds = {
 for name, text in seeds.items():
     open(sys.argv[1] + "/" + name, "w").write(text)' "$root/$t"
         ;;
+    # §K.2's array form, the packets cut at NUL bytes in `xfa_resource`'s order (template, datasets,
+    # config, localeSet), shaped like `xfa-form`'s splice tests (`datasets.rs`): fields, an exclusion
+    # group, a global and a `dataRef` binding, a picture to parse a save under, and a config.
+    xfa_resource)
+        python3 -I -c 'import sys
+T = "<template xmlns=\"http://www.xfa.org/schema/xfa-template/3.3/\"><subform name=\"order\"><subform name=\"customer\"><field name=\"name\"><ui><textEdit/></ui></field><field name=\"city\"><ui><textEdit/></ui></field></subform><field name=\"total\"><ui><numericEdit/></ui><ui><picture>z,zz9.99</picture></ui><validate nullTest=\"error\"/></field><field name=\"when\"><ui><dateTimeEdit/></ui><format><picture>date{DD.MM.YYYY}</picture></format><value><date/></value></field><field name=\"region\"><ui><textEdit/></ui><bind match=\"global\"/></field><field name=\"code\"><ui><textEdit/></ui><bind match=\"dataRef\" ref=\"$data.codes.code[1]\"/></field><exclGroup name=\"size\"><field><ui><checkButton/></ui><items><text>S</text></items></field><field><ui><checkButton/></ui><items><text>L</text></items></field></exclGroup><field name=\"pick\"><ui><choiceList open=\"multiSelect\"/></ui><items><text>a</text><text>b</text></items></field></subform></template>"
+D = "<xfa:datasets xmlns:xfa=\"http://www.xfa.org/schema/xfa-data/1.0/\"><xfa:data>\n<order>\n <customer><name>Old &amp; gone</name></customer>\n</order>\n</xfa:data></xfa:datasets>"
+C = "<config xmlns=\"http://www.xfa.org/schema/xci/3.0/\"><present><validate>preSubmit prePrint preSave</validate></present><acrobat><common><locale>de_DE</locale></common></acrobat></config>"
+L = "<localeSet xmlns=\"http://www.xfa.org/schema/xfa-locale-set/2.7/\"><locale name=\"de_DE\"><numberSymbols><numberSymbol name=\"decimal\">,</numberSymbol><numberSymbol name=\"grouping\">.</numberSymbol></numberSymbols></locale></localeSet>"
+seeds = {"two": T + "\0" + D, "config": T + "\0" + D + "\0" + C, "all": T + "\0" + D + "\0" + C + "\0" + L, "empty": T + "\0<xfa:datasets xmlns:xfa=\"x\"/>"}
+for name, text in seeds.items():
+    open(sys.argv[1] + "/" + name, "w").write(text)' "$root/$t"
+        ;;
+    # The picture clauses `xfa-form`'s own tests state, each with its canonical value, alone and
+    # with a `localeSet` whose patterns the predefined clauses read.
+    xfa_picture) python3 -I "$here/seed_xfa_picture.py" "$tree/crates/xfa-form/src/picture.rs" "$root/$t" ;;
     # Annex O's fragments arrive with a request, never in a file, so the seeds are the fragments
     # this tree's own reader and its tests state.
     fragment)

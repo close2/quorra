@@ -259,3 +259,75 @@ fn the_same_path_as_a_clipping_region_admits_the_same_set() {
         }
     }
 }
+
+/// Two thin bands in one device row, side by side and never overlapping, stated as one path:
+/// the parallelograms `(0.5, 10.1)–(20.5, 10.1)–(21, 10.4)–(1, 10.4)` and
+/// `(0.5, 10.6)–(1, 10.9)–(21, 10.9)–(20.5, 10.6)` in device space, the second wound against the
+/// first where `opposed`, and the same way where not (review 2373 P02).
+///
+/// Each band is `0.3` of every pixel of columns 2 to 19 in row 10, and the two do not meet, so
+/// the set either rule declares inside is both bands whatever their orientation: §8.5.3.3.2's
+/// non-zero rule sees a winding of `+1` in one and `±1` in the other, never `0`, and
+/// §8.5.3.3.3's even-odd rule an odd count of crossings in each. Every such pixel is `0.6`
+/// covered. The winding *integral* over the pixel is `0.3 − 0.3 = 0` where the bands are opposed,
+/// which is what a coverage read from it states.
+fn opposed_bands(opposed: bool, rule: FillRule) -> DisplayList {
+    const HEIGHT: f32 = 24.0;
+    let page_y = |device: f32| HEIGHT - device;
+    let first = [(0.5, 10.1), (20.5, 10.1), (21.0, 10.4), (1.0, 10.4)];
+    let mut second = [(0.5, 10.6), (20.5, 10.6), (21.0, 10.9), (1.0, 10.9)];
+    if opposed {
+        second.reverse();
+    }
+    let mut path = Path::new();
+    for band in [first, second] {
+        for (index, (x, y)) in band.into_iter().enumerate() {
+            let point = Point::new(x, page_y(y));
+            path.push(if index == 0 {
+                PathCommand::MoveTo(point)
+            } else {
+                PathCommand::LineTo(point)
+            });
+        }
+        path.push(PathCommand::Close);
+    }
+    let mut list = DisplayList::new(Size {
+        width: 24.0,
+        height: HEIGHT,
+    });
+    list.push(Command::Fill {
+        path: Arc::new(path),
+        transform: Transform::IDENTITY,
+        fill_rule: rule,
+        paint: Paint::Solid(Color::BLACK),
+        clip: None,
+        mask: None,
+        blend: BlendMode::Normal,
+    });
+    list
+}
+
+/// Two bands wound against one another in pixels they share, with no pixel of their row
+/// covered more by one than by the other, are both painted: `0.6` of every pixel of columns 2 to
+/// 19 in row 10, under both rules — the bands wound the same way are the control (review 2373
+/// P02, ADR 9096).
+#[test]
+fn bands_wound_against_one_another_in_one_pixel_are_both_painted() {
+    for opposed in [false, true] {
+        for rule in [FillRule::NonZero, FillRule::EvenOdd] {
+            let list = opposed_bands(opposed, rule);
+            let target = TargetSpec::for_page(&list, 1.0, GENEROUS).expect("valid target");
+            let raster = CpuRasterizer::new()
+                .rasterize(&list, target)
+                .expect("the scene is supported");
+            for x in 2..=19 {
+                let got = coverage(&raster, x, 10);
+                assert!(
+                    (got - 0.6).abs() <= TOLERANCE,
+                    "opposed {opposed}, {rule:?}: pixel ({x}, 10) carries {got}, the set's area \
+                     is 0.6"
+                );
+            }
+        }
+    }
+}

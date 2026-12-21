@@ -133,6 +133,8 @@
 //! - a **Type 3 glyph** whose description the interpreter could not draw in full, where its marks
 //!   are measured rather than declared;
 //! - a **composite font** whose `CMap` does not resolve;
+//! - **text shown in a clipping mode** (§9.3.6, `Tr` 4 to 7) that meets the region, since its
+//!   removal changes the clipping path its `ET` sets (ADR 9424);
 //! - a **calculator function** (§7.10.5) of two inputs under a region whose `/Range` states no
 //!   constant, whose program is not one procedure, or whose guard would pass the reader's budget
 //!   (ADR 7358), a one-input one whose `/Domain` or `/Range` states no stitching over it or whose
@@ -178,6 +180,12 @@
 //! placed-code count this walk is calibrated against therefore includes the form's codes. §8.10.1's
 //! step b) puts the form's `/Matrix` in front of the transform at the `Do`, and Table 93's
 //! `/Resources` is what its names resolve in, the page's where it states none (ADR 0255).
+//!
+//! A form §8.11 hides — by its own `/OC`, or by the marked-content sequence it is invoked in — is
+//! entered too: a layer is a reader's setting, and the hidden form's codes are still in the file.
+//! The interpreter, which may skip such a form (§8.11.3.1), is asked to enter it hidden instead
+//! ([`pdf_model::view::ViewState::enter_hidden_forms`]), so its codes are counted as a hidden
+//! section's are (2324-D14, ADR 9423).
 //!
 //! # A shared object is copied, never replaced (ADR 1196)
 //!
@@ -1697,6 +1705,9 @@ pub(super) fn interpret_allowed(
     state.set_form_entry_allowance(form_entries);
     // The walk enters a soft mask's group at its `gs` and takes each code's box from the layer.
     state.count_mask_text(true);
+    // The walk enters every form, a hidden one too, so the interpreter enters it hidden and
+    // places its codes, as it places a hidden section's (2324-D14, ADR 9423).
+    state.enter_hidden_forms(true);
     pdf_model::content::interpret_with(document, page, &state)
 }
 

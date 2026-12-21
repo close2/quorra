@@ -191,7 +191,11 @@ the font and the paint for the whole string (ADR 8645).
    walk of the content to one entry here per code shown, so a hidden code left out would be one it
    could not remove (ADR 5557; `crates/pdf-model/tests/text_layer.rs` and
    `crates/pdf-transform/tests/redact.rs`'s `text_on_a_layer_that_is_off_is_removed_as_drawn_text_is`
-   pin the two halves). Each `Placed` also records its `presence`. A hidden code is
+   pin the two halves). A form `XObject` the layer hides is the exception: §8.11.3.1 lets the
+   interpreter skip it whole, and it does, except for a redaction, which asks it to enter such a
+   form hidden so its codes are placed like a hidden section's
+   (`ViewState::enter_hidden_forms`, ADR 9423;
+   `a_form_on_a_layer_that_is_off_is_cut_rather_than_refused`). Each `Placed` also records its `presence`. A hidden code is
    `Presence::HiddenByOptionalContent`, and a mode 3 code is `Shown`, because §9.3.6's invisible text
    is content the page shows. Stage 3 reads that field to keep a pointer off what the screen does not
    show (ADR 7125).
@@ -255,8 +259,7 @@ flowchart LR
 `crates/pdf-model/src/content/report.rs`, `crates/pdf-font/src/loading/codes.rs`,
 `crates/pdf-font/src/loading/opening.rs`, `crates/pdf-model/src/type3.rs`, `crates/pdf-transform/src/redact.rs`,
 `crates/pdf-transform/tests/redact.rs`, `crates/pdf-model/tests/text_layer.rs`, ADR 0118,
-ADR 1490, ADR 1502, ADR 1515, ADR 2304, ADR 2320, ADR 3356, ADR 5557, ADR 8709, ADR 8758 and
-ADR 9322. Redraw it when the readback stops being written by the drawing
+ADR 1490, ADR 1502, ADR 1515, ADR 2304, ADR 2320, ADR 3356, ADR 5557, ADR 8709, ADR 8758, ADR 9322 and ADR 9423. Redraw it when the readback stops being written by the drawing
 pass, when §9.10.2's methods change order, when the word gap stops being decided per font at the
 page's end, or when the text layer stops carrying one entry per code.
 

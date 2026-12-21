@@ -11266,3 +11266,121 @@ fn a_cleared_image_loses_its_point_data_and_keeps_its_measure() {
         report.departures
     );
 }
+
+/// The fixture of review 2324-D14: a form `XObject` holding `(SECRETX)` inside the region, hidden
+/// either by its own `/OC` naming a group the default configuration turns off, or by being invoked
+/// inside a marked-content sequence that group hides.
+fn hidden_form_fixture(form_oc: &str, invocation: &str) -> Vec<u8> {
+    let content = format!(
+        "BT /F1 12 Tf 20 150 Td (KEEP) Tj ET\n{invocation}\nBT /F1 12 Tf 20 100 Td (AFTER) Tj ET"
+    );
+    let form = "BT /F1 12 Tf 20 50 Td (SECRETX) Tj ET";
+    assemble(&[
+        "<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [6 0 R] /D << /OFF [6 0 R] >> \
+         >> >>"
+            .to_owned(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Font << /F1 5 0 R \
+         >> /Properties << /Hidden 6 0 R >> /XObject << /Fm 8 0 R >> >> /Contents 4 0 R \
+         /Annots [7 0 R] >>"
+            .to_owned(),
+        format!(
+            "<< /Length {} >>\nstream\n{content}\nendstream",
+            content.len() + 1
+        ),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
+        "<< /Type /OCG /Name (hidden) >>".to_owned(),
+        "<< /Type /Annot /Subtype /Redact /Rect [10 40 130 66] >>".to_owned(),
+        format!(
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 200 200]{form_oc} /Resources << /Font \
+             << /F1 5 0 R >> >> /Length {} >>\nstream\n{form}\nendstream",
+            form.len() + 1
+        ),
+    ])
+}
+
+/// What both hidden-form tests require: nothing refused, the codes gone from the form, the
+/// text on either side kept, and the seven glyphs counted as removed.
+fn assert_hidden_form_cut(bytes: &[u8]) {
+    assert!(contains(bytes, b"SECRETX"), "the fixture holds the secret");
+    let (report, out) = redact(bytes);
+    assert!(
+        report.refused.is_empty(),
+        "nothing was refused: {:?}",
+        report.refused
+    );
+    assert!(
+        !contains(&out, b"SECRETX"),
+        "the hidden form's text is gone from the file"
+    );
+    let text = page_text(&out);
+    assert!(
+        text.contains("KEEP") && text.contains("AFTER"),
+        "the text on either side of the hidden form survives: {text:?}"
+    );
+    let glyphs = report
+        .outputs
+        .first()
+        .and_then(|output| match &output.origin {
+            Origin::Redacted { glyphs, .. } => Some(*glyphs),
+            _ => None,
+        });
+    assert_eq!(
+        glyphs,
+        Some(7),
+        "a redacted origin states the seven glyphs of SECRETX removed"
+    );
+}
+
+/// §8.11.3.3: a form whose `/OC` is off is not drawn, and its codes are still in the file, so the
+/// removal takes them as it takes a hidden section's (review 2324-D14). The interpreter skips such
+/// a form; the redaction asks it to enter the form hidden instead, so that the count of codes the
+/// walk is held to includes the form's.
+#[test]
+fn a_form_on_a_layer_that_is_off_is_cut_rather_than_refused() {
+    assert_hidden_form_cut(&hidden_form_fixture(" /OC 6 0 R", "/Fm Do"));
+}
+
+/// The same form invoked inside a marked-content sequence its group hides (§8.11.3.2).
+#[test]
+fn a_form_invoked_inside_a_hidden_section_is_cut_rather_than_refused() {
+    assert_hidden_form_cut(&hidden_form_fixture("", "/OC /Hidden BDC /Fm Do EMC"));
+}
+
+/// §9.3.6: "If no glyphs are shown or if the only glyphs shown have no outlines [...], no
+/// clipping shall occur." `(SECRETX)` shown in mode 7 inside the region is the whole clipping
+/// path its `ET` sets, and the square painted after it is drawn only through the glyphs; removing
+/// the codes would leave no clip, and the square would be drawn whole. The page is refused by
+/// name rather than draw what the clip hid (review 2324-D17).
+#[test]
+fn text_in_a_clipping_mode_under_the_region_refuses_the_page() {
+    let bytes = build(
+        "BT /F1 12 Tf 20 150 Td (KEEP) Tj ET\n\
+         q BT 7 Tr /F1 12 Tf 20 50 Td (SECRETX) Tj ET 0 0 200 200 re f Q",
+        &["<< /Type /Annot /Subtype /Redact /Rect [10 40 130 66] >>"],
+    );
+    let (report, out) = redact(&bytes);
+    let refused = report.refused.first().expect("the page is refused");
+    assert!(
+        refused.detail.contains("clipping mode"),
+        "the refusal names the clipping mode: {}",
+        refused.detail
+    );
+    assert!(
+        contains(&out, b"7 Tr"),
+        "a refused page keeps its content as the file wrote it"
+    );
+}
+
+/// The control: the same text in mode 0, which adds nothing to the clip, is cut.
+#[test]
+fn text_in_a_filling_mode_under_the_region_is_cut() {
+    let bytes = build(
+        "BT /F1 12 Tf 20 150 Td (KEEP) Tj ET\n\
+         q BT 0 Tr /F1 12 Tf 20 50 Td (SECRETX) Tj ET Q",
+        &["<< /Type /Annot /Subtype /Redact /Rect [10 40 130 66] >>"],
+    );
+    let (report, out) = redact(&bytes);
+    assert!(report.refused.is_empty(), "{:?}", report.refused);
+    assert!(!contains(&out, b"SECRETX"), "the text is gone");
+}

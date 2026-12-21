@@ -8,7 +8,8 @@
 use crate::optional_content::{Audience, Purpose};
 
 use super::{
-    Magnified, MaskText, OutputDevice, StructureReading, TargetMedia, ViewState, WidgetAppearances,
+    HiddenForms, Magnified, MaskText, OutputDevice, StructureReading, TargetMedia, ViewState,
+    WidgetAppearances,
 };
 
 impl ViewState {
@@ -388,6 +389,34 @@ impl ViewState {
     #[must_use]
     pub fn mask_text_counted(&self) -> bool {
         self.mask_text == MaskText::Counted
+    }
+
+    /// Enters a form `XObject` that §8.11 hides — by its own `/OC` or by the marked-content
+    /// sequence it is invoked in — with nothing drawn, rather than skipping it, so that its codes
+    /// are in the page's text layer as a hidden section's are (ISO 32000-2 §8.11.3.3, ADR 9423).
+    ///
+    /// For a host that reads the content streams beside the interpreter and holds the two to one
+    /// count of codes: a redaction enters every form, because a layer is a reader's setting and a
+    /// hidden form's text is still in the file (§12.5.6.23). §8.11.3.1 permits the skip, and the
+    /// page draws the same either way. It is the host's setting, never a document's. `false` until
+    /// a host says otherwise. Returns whether the answer moved.
+    pub fn enter_hidden_forms(&mut self, entered: bool) -> bool {
+        let wanted = if entered {
+            HiddenForms::Entered
+        } else {
+            HiddenForms::Skipped
+        };
+        if self.hidden_forms == wanted {
+            return false;
+        }
+        self.hidden_forms = wanted;
+        true
+    }
+
+    /// Whether a hidden form is entered rather than skipped; see [`Self::enter_hidden_forms`].
+    #[must_use]
+    pub fn hidden_forms_entered(&self) -> bool {
+        self.hidden_forms == HiddenForms::Entered
     }
 
     /// Whether §14.9's structure-element statements are left unread; see
