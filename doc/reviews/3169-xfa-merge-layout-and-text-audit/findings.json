@@ -1,0 +1,356 @@
+[
+ {
+  "id": "3169-X01",
+  "kind": "resource-bound: pagination that makes no progress",
+  "severity": "high",
+  "principle": "CLAUDE.md principles 2 and 3 (a budget bounds time and memory, not only a count)",
+  "clauses": [
+   "XFA 3.3 p. 295 (Overriding ContentArea Boundaries)",
+   "XFA 3.3 pp. 298-300, 309, 366"
+  ],
+  "summary": "Two small templates make the pour lay down pages for ever, each a `Sheet` pushed with no charge against MAX_LAYOUT_NODES until `lay_pages`, which is never reached: a hang ending in memory exhaustion. (a) An overflow whose `target` names a content area too small for the object. `overriding` asks whether the object fits the content area `next_slot` would give and, where it does, answers `top` (nothing laid); but `bands` then goes to `overflow_to(slot, target)`, the target, not that slot. The target is again too small, `pour.top` has not moved, and the loop repeats with one more page each time round. Page 295 has the processor override the boundary so that it does not run away producing boilerplate pages. (b) A nested page set of boilerplate only. Page 298's unlimited boilerplate page is held to one instance per area and per 'pure' set, but a set holding a nested set is never 'pure' (`Entry::Set(_) => false`), so an outer set whose only member is such a set stays unlimited; each `renew` of it resets the inner count, `yielded` is set by the boilerplate page, and `next_content_page` loops before any content is poured. Nothing in a product calls the layout yet (`pdf_model::xfa::generated::page_one` is reached by examples and tests only), so this is owed before todo/78's next slice, wiring the switch.",
+  "code": "crates/xfa-form/src/layout/paginate.rs:2160-2187 (overriding tests next_slot), 1975-1981 (the pour goes to overflow_to), 645-660, 961-1005 (page_of renews); (b) 1397-1404 (pure), 697-742 (ordered), 664-672 (next_content_page), 687-690 (lay, uncharged)",
+  "source": "Read here at the lines given.",
+  "failing_test": "layout::tests `an_overflow_target_too_small_for_its_object_ends`: a `tb` root whose page set holds P1 (`<occur max=\"1\"/>`, content area `id=\"small\"` 20pt high) and P2 (content area 200pt high), with a subform stating `<overflow target=\"#small\"/>` that holds a 10pt field and then a 100pt check-box field (unsplittable); assert `lay_out` returns with at most a handful of pages. And `a_nested_set_of_boilerplate_ends`: `<pageSet><pageSet><pageSet><pageArea/></pageSet></pageSet><pageArea><contentArea w=\"100pt\" h=\"100pt\"/></pageArea></pageSet>` with one field; assert the field is laid out. Run both with a sheet budget so the red test fails rather than hangs.",
+  "change": "Have `overriding` ask the slot the overflow will take (the target resolved, or `next_slot`), and call a set pure where every area under it, nested sets included, has no content area. Charge each `Sheet` to MAX_LAYOUT_NODES as it is laid, so a third route ends in LayoutError::TooLarge.",
+  "fix_group": "G1-pagination-bounds (crates/xfa-form/src/layout/paginate.rs, layout/leaders.rs, layout/table.rs)",
+  "execution": "not run: round 3169 is read-only and builds nothing",
+  "remaining": ""
+ },
+ {
+  "id": "3169-X02",
+  "kind": "resource-bound: occurrence counts",
+  "severity": "medium",
+  "principle": "CLAUDE.md principles 2 and 3 (a budget bounds time and memory, not only a count)",
+  "clauses": [
+   "XFA 3.3 p. 786 (occur)",
+   "XFA 3.3 p. 301",
+   "XFA 3.3 p. 339"
+  ],
+  "summary": "`Occur::read` keeps any count up to u32::MAX, and two layout paths walk it before a budget is asked. (a) `Pager::pad` lays `min - count` sheets in a `for`, and its nested-set arm renews and pads while `count < min`: `<pageArea><occur min=\"4000000000\"/>` asks for 32 GB of sheets whatever the content, and page sets nested d deep with that `min` and no page area in the innermost ask for 4e9^d empty iterations. (b) A leader's or trailer's instance pushes one stack entry per `initial` before MAX_FORM_NODES is compared: a child with `<occur initial=\"4000000000\"/>` asks for about 100 GB; where the bound is met the instance is cut short. Nothing in a product calls the layout yet (`pdf_model::xfa::generated::page_one` is reached by examples and tests only), so this is owed before todo/78's next slice, wiring the switch.",
+  "code": "crates/xfa-form/src/template.rs:203-219; layout/paginate.rs:797-839 (pad, close), 1009- (finish_ordered); layout/leaders.rs:205-209",
+  "source": "Read here at the lines given.",
+  "failing_test": "layout::tests `a_page_area_s_minimum_is_charged`: `<pageArea><occur min=\"4000000000\"/>...` returns LayoutError::TooLarge at once; `a_leader_s_initial_count_is_bounded`: a leader subform whose child states `<occur initial=\"4000000000\"/>` returns promptly.",
+  "change": "Charge sheets as they are laid (X01) and stop `pad`/`close` on the error; count a nested set's empty instances once, since an instance that lays no page changes nothing. In leaders.rs push one entry carrying the count, or stop at MAX_FORM_NODES before pushing, and say the truncation.",
+  "fix_group": "G1-pagination-bounds (crates/xfa-form/src/layout/paginate.rs, layout/leaders.rs, layout/table.rs)",
+  "execution": "not run: round 3169 is read-only and builds nothing",
+  "remaining": ""
+ },
+ {
+  "id": "3169-X03",
+  "kind": "resource-bound: work past linear",
+  "severity": "medium",
+  "principle": "CLAUDE.md principles 2 and 3 (a budget bounds time and memory, not only a count)",
+  "clauses": [
+   "XFA 3.3 pp. 290-295, 311-314",
+   "XFA 3.3 pp. 327-330"
+  ],
+  "summary": "MAX_LAYOUT_NODES bounds the nodes, not the work done over them, in four places. `Galley::cut` creeps up an adhesion chain one member at a time, each step scanning every member twice (`members_cut`, `adhesion_cut`), and does not stop at the pour's `top`: K subforms with `keep next=\"contentArea\"`, one template line with an `occur`, cost about K^2 a cut, and `overriding` makes up to 64 cuts. `cut` visits every member of the root on each page, so N members over N pages cost N^2; `overriding` clones the whole pager and `entered.contains` is a scan. `table::children_of` walks every later layout node for each row it is asked about: rows times nodes. ADR 4381 removed the same shape from `lay_members`. Nothing in a product calls the layout yet (`pdf_model::xfa::generated::page_one` is reached by examples and tests only), so this is owed before todo/78's next slice, wiring the switch.",
+  "code": "crates/xfa-form/src/layout/paginate.rs:162-265 (cut, members_cut, adhesion_cut), 526-533 (entering), 2160-2212 (overriding); layout/table.rs:283-300, 344-350",
+  "source": "Read here at the lines given.",
+  "failing_test": "layout::tests, with the `looked_at` counter 2489-Z01's test uses extended to these scans: a `tb` root of 2^12 then 2^13 subforms each `<keep next=\"contentArea\"/>` in short content areas, and a table of 2^12 then 2^13 rows; assert the counted looks at most double and a little.",
+  "change": "Search members by position (they are in order in a downward flow) from `top` to the cut; find an adhesion chain's start in one backward walk; keep `entered` as a set; index a table's rows from the children lists built when nodes are closed.",
+  "fix_group": "G1-pagination-bounds (crates/xfa-form/src/layout/paginate.rs, layout/leaders.rs, layout/table.rs)",
+  "execution": "not run: round 3169 is read-only and builds nothing",
+  "remaining": ""
+ },
+ {
+  "id": "3169-X04",
+  "kind": "resource-bound: work past linear, reached by the product",
+  "severity": "medium",
+  "principle": "CLAUDE.md principles 2 and 3 (a budget bounds time and memory, not only a count)",
+  "clauses": [
+   "XFA 3.3 p. 199",
+   "XFA 3.3 pp. 203-210"
+  ],
+  "summary": "MAX_FORM_NODES bounds the merge's nodes, not its lookups over the data nodes it makes. `created_under` filters every node made so far, and `children`, `unconsumed` and `named` call it for each match, so N instances whose `dataRef` names absent data (page 199 makes each) cost N^2. `Appended::new` asks `list.contains(&child)` per append, N^2 for one group with N made children, and is rebuilt for each record even with no setProperty or bindItems. In the writer, `replay` runs `children.retain` over every node per moved element, and `edits` asks `contains` and `any` per child. A template of a few lines with `<occur min=\"200000\"/>` reaches it. Unlike the layout, the merge is on a product path (`xfa.rs` merged and the datasets writer); ADR 8840 removed only the packet's own scan.",
+  "code": "crates/xfa-form/src/merge.rs:737-757 (children, created_under), 819- (unconsumed), 947-972 (named); merge/properties.rs:155-168; datasets.rs:558-590 (edits), 660-662 (replay)",
+  "source": "Read here at the lines given.",
+  "failing_test": "merge::tests `made_data_nodes_are_found_without_a_scan`: a subform `<occur min=\"N\" max=\"-1\"/>` holding one named field, merged with data that lacks it, at N = 2^13 and 2^14; assert a counter of created nodes looked at at most doubles and a little. A second over `datasets` save with N moved elements.",
+  "change": "Keep made nodes by parent (a map from DataNode to its made children) as they are made; a HashSet beside the list in `Appended`, built only where a container states setProperty or bindItems; in `replay` keep each node's parent and remove from that one; compare children by a set of origins in `edits`.",
+  "fix_group": "G2-merge-binding (crates/xfa-form/src/merge.rs, merge/properties.rs, datasets.rs)",
+  "execution": "not run: round 3169 is read-only and builds nothing",
+  "remaining": "Round 3163 is changing merge.rs and datasets.rs; start from its result."
+ },
+ {
+  "id": "3169-X05",
+  "kind": "resource-bound: work past linear",
+  "severity": "medium",
+  "principle": "CLAUDE.md principles 2 and 3 (a budget bounds time and memory, not only a count)",
+  "clauses": [
+   "XFA 3.3 pp. 56, 58"
+  ],
+  "summary": "Breaking a record into lines is quadratic in its length. For every line `fit` first measures the whole of what is left, then `opportunities` classifies the whole of what is left by UAX #14, though the line ends a few characters in: L characters over n lines cost L*n. A packet may hold 32 MB, and one 100 KB value in a narrow `multiLine` field asks for about 10^10 steps. Nothing in a product calls the layout yet (`pdf_model::xfa::generated::page_one` is reached by examples and tests only), so this is owed before todo/78's next slice, wiring the switch.",
+  "code": "crates/xfa-form/src/layout/text.rs:338-383 (fit), 402-413 (opportunities)",
+  "source": "Read here at the lines given.",
+  "failing_test": "layout::text::tests `a_long_record_breaks_in_linear_work`: a record of 2^14 then 2^15 words in a room one word wide, the `advance` closure counting the bytes it is asked for; assert the count at most doubles and a little.",
+  "change": "Classify the record once and carry the offsets across its lines; measure forward from opportunity to opportunity, and test for the whole rest only when the last opportunity is reached.",
+  "fix_group": "G5-text (crates/xfa-form/src/layout/text.rs, layout/rich.rs, rich_text/markup.rs, rich_text/style.rs)",
+  "execution": "not run: round 3169 is read-only and builds nothing",
+  "remaining": ""
+ },
+ {
+  "id": "3169-X06",
+  "kind": "shape: a silent wrong drawing",
+  "severity": "high",
+  "principle": "CLAUDE.md principle 5 (the specification is the only source of truth); CLAUDE.md principle 1 (nothing dropped silently) and trap 5",
+  "clauses": [
+   "XFA 3.3 p. 196 (Example 4.60)"
+  ],
+  "summary": "An exclusion group bound in the short format draws every button off. Page 196 leaves the group's fields unbound and says they 'rely on the value of their parent exclusion group to determine whether they are on or off'. The merge does leave them unbound (their value is the template's default), but the layout decides `asserted` from the field's own value alone and never looks at the group's; nothing is declined, so `switch::shown` would call the page whole. The short format is the ordinary shape of radio-button data. The datasets writer does read the group's value, so a save is right and only the drawing is wrong. Nothing in a product calls the layout yet (`pdf_model::xfa::generated::page_one` is reached by examples and tests only), so this is owed before todo/78's next slice, wiring the switch.",
+  "code": "crates/xfa-form/src/layout.rs:1318-1340 (asserted); merge.rs:1751 and 1847-1856 (fields left unbound); crates/pdf-model/src/xfa/generated/drawing/check.rs (draws `asserted`)",
+  "source": "Read here at the lines given.",
+  "failing_test": "layout::tests `page_196s_short_format_asserts_the_button_the_group_s_value_names`: Example 4.60's template (fields male, female, NA with items M, F, NA) and `<main><sex>M</sex></main>`; assert male's check is asserted and the others are not.",
+  "change": "Where the field's Form DOM parent is an exclusion group holding a bound value, compare the on value with the group's value. Decide it once in the form node (a field's effective value), so that scripts and the drawing agree.",
+  "fix_group": "G3-layout-content (crates/xfa-form/src/layout.rs, picture/format.rs)",
+  "execution": "not run: round 3169 is read-only and builds nothing",
+  "remaining": ""
+ },
+ {
+  "id": "3169-X07",
+  "kind": "shape: a printed example not built, claimed built",
+  "severity": "medium",
+  "principle": "CLAUDE.md principle 5 (the specification is the only source of truth)",
+  "clauses": [
+   "XFA 3.3 pp. 196-197 (Example 4.61)"
+  ],
+  "summary": "The long exclusion format does not bind for the data the specification prints. Example 4.61 encloses the buttons' values in a data group named after the group (`<main><sex><male>M</male>...</sex></main>`). `binds_a_group` answers false for an exclusion group, so `sex` (a data group) is never matched and its fields, whose scopes do not include it, stay unbound; every button is off. The test `exclusion_group_long_format` cites pages 196-197 but gives data without `<sex>`, and ADR 3917 and todo/78 section 4a both say the format is built.",
+  "code": "crates/xfa-form/src/merge.rs:1170-1178 (binds_a_group), 1739-1830 (find), 2976-2987 (the test); doc/todo/78 section 4a (line 183)",
+  "source": "Read here at the lines given.",
+  "failing_test": "merge::tests `example_4_61_binds_the_long_format`: its template and data as printed; assert male is \"M\", female and NA are empty, each bound to its data value.",
+  "change": "For a named exclusion group take the first unconsumed data node of that name of either kind: a data value is the short format, a data group is the long one and becomes the fields' scope. Keep the present test under a name that says what it tests.",
+  "fix_group": "G2-merge-binding (crates/xfa-form/src/merge.rs, merge/properties.rs, datasets.rs)",
+  "execution": "not run: round 3169 is read-only and builds nothing",
+  "remaining": "Round 3163 is changing merge.rs; check its result first."
+ },
+ {
+  "id": "3169-X08",
+  "kind": "shape: a stated rule not carried out",
+  "severity": "medium",
+  "principle": "CLAUDE.md principle 5 (the specification is the only source of truth)",
+  "clauses": [
+   "XFA 3.3 p. 176 (the picture property)",
+   "XFA 3.3 p. 527 (The picture Element)"
+  ],
+  "summary": "The merge copies a data value's text into the Form DOM as it is written. Page 176: 'When data is copied into the Form DOM the bind picture is used to convert it into canonical format'; page 527 gives a config transform's picture where the template states none. Only the writer reads either picture (ADRs 2434 and 2451), so data `$1,234.50` under a bind picture enters the form unconverted, the format picture cannot write it, and it is shown raw; a calculation or validation script reads the localised text as the value. The two halves also disagree: a value this program saves through the bind picture is not read back as what was saved. No decline names it.",
+  "code": "crates/xfa-form/src/merge.rs:716-732 (content), 2132-2180 (make); datasets.rs:1091, 1258, 1307-1316 (the only readers of the bind picture and Config::bind_picture)",
+  "source": "Read here at the lines given.",
+  "failing_test": "merge::tests `page_176s_bind_picture_makes_the_value_canonical`: a numericEdit field with `<bind><picture>$9,999.99</picture></bind>`, locale en_US with its packet, data `$1,234.50`; assert the form value is `1234.50`; and data `gratis` stays `gratis` (page 527).",
+  "change": "Parse the text by the bind picture, else the config's, as the node is bound, keeping the text where it does not match; the locales and config must reach the merge. Read back what `datasets` writes in one round-trip test.",
+  "fix_group": "G2-merge-binding (crates/xfa-form/src/merge.rs, merge/properties.rs, datasets.rs)",
+  "execution": "not run: round 3169 is read-only and builds nothing",
+  "remaining": "Page 527 names `rawValue` and `value` the other way round from page 176; the fix's ADR should say which it follows. Round 3163 is changing merge.rs."
+ },
+ {
+  "id": "3169-X09",
+  "kind": "shape: a stated rule not carried out",
+  "severity": "medium",
+  "principle": "CLAUDE.md principle 5 (the specification is the only source of truth); CLAUDE.md principle 1 (nothing dropped silently) and trap 5",
+  "clauses": [
+   "XFA 3.3 p. 271",
+   "XFA 3.3 p. 199"
+  ],
+  "summary": "A field in page background with an explicit data reference is never bound. Page 271: such a field 'can be a container for data, but it has to be linked to the data by an explicit data reference'. `find` returns unbound for anything under a page set before it reads `Bind::DataRef`, and the attribute pass skips them likewise. A name or account number repeated in a page header, a common use, stays blank with no decline. `Template::binding` gives the same refusal to the writer, and the redaction's comment says page background takes no part in binding.",
+  "code": "crates/xfa-form/src/merge.rs:1751 (before the DataRef branch at 1754), 1890, 1952; template.rs (`binding`, the PageSet/PageArea arm)",
+  "source": "Read here at the lines given.",
+  "failing_test": "merge::tests `page_271s_background_field_binds_by_its_reference`: a pageArea holding `<field name=\"h\"><bind match=\"dataRef\" ref=\"$record.name\"/></field>` and data `<form><name>A</name></form>`; assert h is \"A\" and that an unreferenced sibling field stays unbound.",
+  "change": "Move the page-set test below the DataRef branch and let a `global` match through as page 301's example has it; give `binding` and the redaction the same reading, so a redacted value shown in a header is emptied too.",
+  "fix_group": "G2-merge-binding (crates/xfa-form/src/merge.rs, merge/properties.rs, datasets.rs)",
+  "execution": "not run: round 3169 is read-only and builds nothing",
+  "remaining": "The redaction half needs its own test: a removed field's value that a page-background field also names. Round 3163 is changing merge.rs."
+ },
+ {
+  "id": "3169-X10",
+  "kind": "shape: a silent wrong drawing",
+  "severity": "medium",
+  "principle": "CLAUDE.md principle 5 (the specification is the only source of truth)",
+  "clauses": [
+   "XFA 3.3 p. 349",
+   "XFA 3.3 p. 852 (relation, unordered)"
+  ],
+  "summary": "An `unordered` subform set is laid out in template order. The merge puts the members data matched first, in data order, as pages 349 and 852 require ('regardless of the order in which they are declared'), but `lay_members` groups a node's Form DOM children by template container and walks the template's members, so the merge's order is lost. No decline. Nothing in a product calls the layout yet (`pdf_model::xfa::generated::page_one` is reached by examples and tests only), so this is owed before todo/78's next slice, wiring the switch.",
+  "code": "crates/xfa-form/src/layout.rs:1021-1055 (lay_members); merge.rs:1567, 1602-1616",
+  "source": "Read here at the lines given.",
+  "failing_test": "layout::tests `an_unordered_set_is_laid_out_in_data_order`: page 349's set with relation unordered, data `<olives/>` before `<pepperoni/>`; assert olives' extent lies above pepperoni's.",
+  "change": "Lay a subform set's instances in Form DOM order; a set holds no draws, so template order adds nothing there. Leave a subform's own members, which interleave draws, as they are.",
+  "fix_group": "G3-layout-content (crates/xfa-form/src/layout.rs, picture/format.rs)",
+  "execution": "not run: round 3169 is read-only and builds nothing",
+  "remaining": ""
+ },
+ {
+  "id": "3169-X11",
+  "kind": "shape: a silent wrong drawing",
+  "severity": "medium",
+  "principle": "CLAUDE.md principle 5 (the specification is the only source of truth); CLAUDE.md principle 1 (nothing dropped silently) and trap 5",
+  "clauses": [
+   "XFA 3.3 p. 165 (Rule 4)",
+   "XFA 3.3 p. 157",
+   "XFA 3.3 p. 493"
+  ],
+  "summary": "A date, time or number whose field states no `format` picture is drawn in canonical form. Rule 4's table (page 165) has it formatted with the locale's default date or time picture, a date-time with both joined by a T, and a decimal or float with the locale's radix. `displayed` returns the text as it is when there is no picture, so a German form shows `2004-01-12` and `1234.5`. Page 157 also has a value the stated picture cannot format fall back, since XFA 2.6, on the default picture for its type; the code shows it raw and cites page 527, which speaks of a bind picture on input. Neither is declined, so the page would count as whole. Nothing in a product calls the layout yet (`pdf_model::xfa::generated::page_one` is reached by examples and tests only), so this is owed before todo/78's next slice, wiring the switch.",
+  "code": "crates/xfa-form/src/layout.rs:1603-1640 (displayed)",
+  "source": "Read here at the lines given.",
+  "failing_test": "layout::tests `page_165s_rule_4_formats_a_date_with_no_picture`: a dateTimeEdit field with `<value><date/></value>`, locale de_DE whose packet states `datePattern` med `DD.MM.YYYY`, value 2004-01-12; assert the run reads `12.01.2004`; and a `<value><decimal/></value>` of 1234.5 reads `1234,5`.",
+  "change": "Choose the default picture from the value's content element where the field states none or its picture writes nothing; decline by name where the locale's packet lacks the pattern (page 158). Check boxes, lists and text are unchanged.",
+  "fix_group": "G3-layout-content (crates/xfa-form/src/layout.rs, picture/format.rs)",
+  "execution": "not run: round 3169 is read-only and builds nothing",
+  "remaining": ""
+ },
+ {
+  "id": "3169-X12",
+  "kind": "shape: a silent omission",
+  "severity": "medium",
+  "principle": "CLAUDE.md principle 5 (the specification is the only source of truth); CLAUDE.md principle 1 (nothing dropped silently) and trap 5",
+  "clauses": [
+   "XFA 3.3 p. 314",
+   "XFA 3.3 pp. 625, 791, 851-852"
+  ],
+  "summary": "A subform set's `bookend` and `overflow` are ignored in silence. Page 851's grammar gives `subformSet` both, pages 625 and 791 list it among their parents, and page 314 says 'A subform or subform set may be associated with leaders and/or trailers'. `lay_container` declines only a set's breaks, the comment beside the bookend says page 625 gives one to a subform alone, and `overflow` reads subforms only. A header stated on a set of rows is missing from every page with nothing said. Nothing in a product calls the layout yet (`pdf_model::xfa::generated::page_one` is reached by examples and tests only), so this is owed before todo/78's next slice, wiring the switch.",
+  "code": "crates/xfa-form/src/layout.rs:1081-1091, 1144-1166; layout/paginate.rs:1681- (overflow)",
+  "source": "Read here at the lines given.",
+  "failing_test": "layout::tests `a_subform_set_s_bookend_is_laid_down`: a set with `<bookend leader=\"#h\"/>` over two instances; assert h's node lies above the first. Until built, assert a decline names it.",
+  "change": "Lay the set's bookend about its instances in the parent's flow, and let the overflow search climb through sets. If not built in one round, decline both beside the breaks and correct the comment.",
+  "fix_group": "G3-layout-content (crates/xfa-form/src/layout.rs, picture/format.rs)",
+  "execution": "not run: round 3169 is read-only and builds nothing",
+  "remaining": ""
+ },
+ {
+  "id": "3169-X13",
+  "kind": "shape: a silent omission",
+  "severity": "medium",
+  "principle": "CLAUDE.md principle 5 (the specification is the only source of truth); CLAUDE.md principle 1 (nothing dropped silently) and trap 5",
+  "clauses": [
+   "XFA 3.3 pp. 57-58",
+   "XFA 3.3 pp. 741-743 (font)"
+  ],
+  "summary": "The template font's `underline`, `underlinePeriod`, `lineThrough`, `lineThroughPeriod`, `overline` and `overlinePeriod` are never read. `Font`'s comment leaves them to todo/78 section 4b, which does not list them, and the todo says (ADR 8405) that every property page 741 lists is read. A field, caption or draw underlined by its `font` is drawn without its line, and nothing declines it; the same line in rich text is drawn (ADR 7845). Nothing in a product calls the layout yet (`pdf_model::xfa::generated::page_one` is reached by examples and tests only), so this is owed before todo/78's next slice, wiring the switch.",
+  "code": "crates/xfa-form/src/template/geometry.rs:281-282 (the comment), 346- (Font::read); layout.rs:343-347 (Decoration, set for rich text only)",
+  "source": "Read here at the lines given.",
+  "failing_test": "layout::tests `a_font_s_underline_is_on_its_runs`: `<draw><font underline=\"1\"/><value><text>a b</text></value></draw>`; assert the run's decoration has a single underline; with underlinePeriod=\"word\" it breaks at words.",
+  "change": "Read the six properties into Font, give plain runs and rich text's root character the decoration, and draw an overline by the same bar with its place written down as a choice.",
+  "fix_group": "G4-template-reading (crates/xfa-form/src/template.rs, template/geometry.rs, config.rs)",
+  "execution": "not run: round 3169 is read-only and builds nothing",
+  "remaining": ""
+ },
+ {
+  "id": "3169-X14",
+  "kind": "shape: a stated rule not carried out",
+  "severity": "medium",
+  "principle": "CLAUDE.md principle 5 (the specification is the only source of truth); CLAUDE.md principle 1 (nothing dropped silently) and trap 5",
+  "clauses": [
+   "XFA 3.3 p. 69 (Concealing Containers Depending on View)",
+   "XFA 3.3 pp. 170, 308, 852"
+  ],
+  "summary": "`relevant` is read nowhere. Where the configuration's `relevant` lists a view, page 69 removes from the Template DOM each container whose own `relevant` names a view not listed or excludes one that is, 'so that as far as the XFA processor is concerned it and its content do not exist'. The attribute appears in the crate only as a SOM property name, and `Config` neither reads nor names the element, so such a form binds data to print-only or screen-only containers, lays them out and may show both variants. With no `relevant` in the configuration every container is included (rule 1), and the present behaviour is right.",
+  "code": "crates/xfa-form/src/template.rs (`read_elements`; no `relevant`), config.rs (`Config::read`, `unfollowed`), template/som/properties.rs:48-232 (names only)",
+  "source": "Read here at the lines given.",
+  "failing_test": "template::tests `page_69s_excluded_container_is_not_in_the_template`: config `<present><common><template><relevant>print</relevant></template></common></present>` with subforms `relevant=\"print\"`, `relevant=\"-print\"` and none; assert the second is absent, the other two present. Take the element's place in the config grammar from page 888.",
+  "change": "Read the element and drop excluded containers and draws as the template is read, keeping element indices for the writer. Until then name a non-empty configuration `relevant` as not followed, so merge and switch say it.",
+  "fix_group": "G4-template-reading (crates/xfa-form/src/template.rs, template/geometry.rs, config.rs)",
+  "execution": "not run: round 3169 is read-only and builds nothing",
+  "remaining": ""
+ },
+ {
+  "id": "3169-X15",
+  "kind": "shape: a stated rule not carried out",
+  "severity": "medium",
+  "principle": "CLAUDE.md principle 5 (the specification is the only source of truth)",
+  "clauses": [
+   "XFA 3.3 p. 1214 (Other CSS Properties)"
+  ],
+  "summary": "Two rows of page 1214's table for lists are not followed by the XFA layout. `text-indent`: 'this property is ignored for list items', but `listed` moves the left edge and leaves `resolved.indent`, so an item's first line, and not its tag, is shifted by the markup's or the `para`'s first-line indent; pdf-model's field layout does follow the row. `margin-left` and `margin-right`: the page says nested properties are not cumulative and the innermost value applies, its example an `ol` of 5mm holding an item of 3mm, whose margin is 3mm. The markup reader adds every enclosing list's margins to the paragraph's own, giving 8mm. ADR 8278 read page 1218 and does not mention this table. Nothing in a product calls the layout yet (`pdf_model::xfa::generated::page_one` is reached by examples and tests only), so this is owed before todo/78's next slice, wiring the switch.",
+  "code": "crates/xfa-form/src/layout/rich.rs:320-400 (resolve), `listed` and `Measuring::paragraph`; rich_text/markup.rs (`start_paragraph`, `open_list`: `own.plus(outer)`); contrast crates/pdf-model/src/rich_text/layout.rs:1548",
+  "source": "Read here at the lines given.",
+  "failing_test": "layout::rich tests: `<ol><li style=\"text-indent:20pt\">a</li></ol>` places `a` at 36pt; `<ol style=\"margin-left:5mm\"><li style=\"margin-left:3mm\">a</li></ol>` places it at 36pt + 3mm; Example 27.34 is unchanged.",
+  "change": "Zero the indent for a paragraph with a list place, and carry a margin as stated or not stated so the innermost stated one wins. The markup reader is shared with fields and notes, so both layouts gain the second.",
+  "fix_group": "G5-text (crates/xfa-form/src/layout/text.rs, layout/rich.rs, rich_text/markup.rs, rich_text/style.rs)",
+  "execution": "not run: round 3169 is read-only and builds nothing",
+  "remaining": "The page's sentence is about nested elements in general; ADR 7798's choice that the body's and a paragraph's margins add should be re-read against it in the same round."
+ },
+ {
+  "id": "3169-X16",
+  "kind": "shape: a silent omission",
+  "severity": "medium",
+  "principle": "CLAUDE.md principle 5 (the specification is the only source of truth); CLAUDE.md principle 1 (nothing dropped silently) and trap 5",
+  "clauses": [
+   "XFA 3.3 pp. 1188, 1192-1194, 1197-1198"
+  ],
+  "summary": "Rich text's flow controls are dropped in silence. Page 1188 lists `orphans`, `widows` and `page-break-after`, `-before` and `-inside` among the properties a processor supports; pages 1192-1198 say what each does. `block_property` ignores them because a field's or a note's appearance is one box, which is true of the PDF readers and not of a flowed XFA page poured over content areas. A paragraph stating `page-break-before:always` stays on its page, and a cut takes orphans and widows from the `para` alone. `read` declines what is noted in `unapplied`, but these are not noted. Nothing in a product calls the layout yet (`pdf_model::xfa::generated::page_one` is reached by examples and tests only), so this is owed before todo/78's next slice, wiring the switch.",
+  "code": "crates/xfa-form/src/rich_text/style.rs (`block_property`, last arm); layout.rs:2897-2898 (orphans and widows from the para); layout/rich.rs (`read`, unapplied)",
+  "source": "Read here at the lines given.",
+  "failing_test": "layout::tests `a_rich_paragraph_s_orphans_govern_its_split`: a rich-text field of four lines, `orphans:2;widows:1`, in a content area with room for one line; assert all four are in the second. Until page breaks are built, `page-break-before:always` is declined by name.",
+  "change": "Carry orphans and widows on Block into each line's paragraph tag, over the para's. Carry the three page-break values and make them events, or note them so the XFA layout declines them while the one-box readers go on ignoring them.",
+  "fix_group": "G5-text (crates/xfa-form/src/layout/text.rs, layout/rich.rs, rich_text/markup.rs, rich_text/style.rs)",
+  "execution": "not run: round 3169 is read-only and builds nothing",
+  "remaining": ""
+ },
+ {
+  "id": "3169-X17",
+  "kind": "shape: a silent wrong layout",
+  "severity": "medium",
+  "principle": "CLAUDE.md principle 5 (the specification is the only source of truth)",
+  "clauses": [
+   "XFA 3.3 pp. 291-292"
+  ],
+  "summary": "A draw holding rich text can never split. Page 291 lets text split between lines and defines text as printable characters '(optionally)' with formatting information; page 292 has a draw kept in one content area by default, which `<keep intact=\"none\"/>` lifts. `rule` marks a draw `whole` unless its content is empty, plain or typed text, so a rich-text draw that says it may split does not. Long boilerplate, usually rich text, then runs past the bottom of the content area when it is taller than one, with nothing said. A rich-text field splits correctly. Nothing in a product calls the layout yet (`pdf_model::xfa::generated::page_one` is reached by examples and tests only), so this is owed before todo/78's next slice, wiring the switch.",
+  "code": "crates/xfa-form/src/layout/paginate.rs:1656-1672 (`rule`, the Source::Draw arm)",
+  "source": "Read here at the lines given.",
+  "failing_test": "layout::tests `a_rich_draw_that_may_split_splits`: a draw of `text/html` with ten `p`s and `<keep intact=\"none\"/>` in content areas five lines high; assert five lines on each of two pages.",
+  "change": "Admit `Fixed::Rich` beside `Fixed::Text`; its lines and paragraphs already reach the galley.",
+  "fix_group": "G1-pagination-bounds (crates/xfa-form/src/layout/paginate.rs, layout/leaders.rs, layout/table.rs)",
+  "execution": "not run: round 3169 is read-only and builds nothing",
+  "remaining": ""
+ },
+ {
+  "id": "3169-X18",
+  "kind": "shape: a picture's stated output not written",
+  "severity": "low",
+  "principle": "CLAUDE.md principle 5 (the specification is the only source of truth)",
+  "clauses": [
+   "XFA 3.3 pp. 1159 (Example 26.12), 1184-1185"
+  ],
+  "summary": "Null and zero pictures miss values they are for. A field with no value returns `Content::Nothing` before its picture is asked, so `null{'No data'}` shows nothing. A `zero{}` clause matches `0.00`, then hands the number with its fraction digits to `number`, which refuses more fraction digits than the clause has symbols: `zero{'none'}|num{$z,zz9.99}` writes `0.00` as `$0.00`, where page 1184 has the zero clause give the output for zero values. Nothing in a product calls the layout yet (`pdf_model::xfa::generated::page_one` is reached by examples and tests only), so this is owed before todo/78's next slice, wiring the switch.",
+  "code": "crates/xfa-form/src/layout.rs:1583-1589; crates/xfa-form/src/picture/format.rs:67-84 (Category::Zero), 252-254 (the refusal in `number`)",
+  "source": "Read here at the lines given.",
+  "failing_test": "picture::tests: `zero{'none'}|num{zz9.99}` writes `0.00` as `none`, and `zero{9}` writes `0.0` as `0`. layout::tests: an empty field with format `null{'n/a'}` shows `n/a`.",
+  "change": "Format zero through the clause with its fraction digits dropped, as the null arm does. Ask the picture for an absent value where one of its alternatives is a null clause.",
+  "fix_group": "G3-layout-content (crates/xfa-form/src/layout.rs, picture/format.rs)",
+  "execution": "not run: round 3169 is read-only and builds nothing",
+  "remaining": ""
+ },
+ {
+  "id": "3169-X19",
+  "kind": "shape: a printed example not followed",
+  "severity": "low",
+  "principle": "CLAUDE.md principle 5 (the specification is the only source of truth)",
+  "clauses": [
+   "XFA 3.3 pp. 305-306 (Example 8.27)"
+  ],
+  "summary": "A duplex form that ends on a front surface gets no page for the back. Example 8.27 ends: the processor has no more content but is on the front of the last sheet, 'so it renders another blank page for the back of the sheet'. Fillers are laid for breaks between like surfaces only, and neither the termination nor ADR 7613 mentions the last one. Nothing in a product calls the layout yet (`pdf_model::xfa::generated::page_one` is reached by examples and tests only), so this is owed before todo/78's next slice, wiring the switch.",
+  "code": "crates/xfa-form/src/layout/paginate.rs:2004-2020 (after the pour), 2220- (terminate)",
+  "source": "Read here at the lines given.",
+  "failing_test": "layout::tests `example_8_27_ends_on_a_back_surface`: its page set and content; assert the last page is an instance of B with no content.",
+  "change": "After termination, where the strategy is duplexPaginated and the sheet count is odd, lay one page qualified blank; say in the ADR that page 304's blank qualification is applied to it.",
+  "fix_group": "G1-pagination-bounds (crates/xfa-form/src/layout/paginate.rs, layout/leaders.rs, layout/table.rs)",
+  "execution": "not run: round 3169 is read-only and builds nothing",
+  "remaining": ""
+ },
+ {
+  "id": "3169-X20",
+  "kind": "shape: a false refusal",
+  "severity": "low",
+  "principle": "CLAUDE.md principle 5 (the specification is the only source of truth)",
+  "clauses": [
+   "XFA 3.3 p. 280",
+   "XFA 3.3 p. 327"
+  ],
+  "summary": "An exclusion group that states no `layout`, used as a cell of a table's row, is declined as 'a row outside a table'. Page 280 has the group inherit its container's strategy, so `lay_container_once` gives it the parent's `Row` flow and calls `flow_opened`, whose test is that the parent flows as a table; the parent is the row. The exemption for aligned rows cannot apply: `open` calls `row_opened` only where the group's own stated strategy is a row, and this group states none. The fields are placed as they should be, but the decline is not a warning, so the page would be held back for a reason that is not true. Nothing in a product calls the layout yet (`pdf_model::xfa::generated::page_one` is reached by examples and tests only), so this is owed before todo/78's next slice, wiring the switch.",
+  "code": "crates/xfa-form/src/layout.rs:1150-1154 (the inherited flow), 1176-1185 (flow_opened), 1772-1774 (row_opened); layout/table.rs:231-240",
+  "source": "Read here at the lines given.",
+  "failing_test": "layout::tests `an_exclusion_group_in_a_table_s_row_is_no_stray_row`: a `table` subform holding a `row` subform holding an `<exclGroup>` with two check-button fields and no `layout`; assert `declined` is empty and the second field stands right of the first.",
+  "change": "Ask `row_outside_a_table` only for a container that states the row layout itself, not for a group that inherited it.",
+  "fix_group": "G3-layout-content (crates/xfa-form/src/layout.rs, picture/format.rs)",
+  "execution": "not run: round 3169 is read-only and builds nothing",
+  "remaining": ""
+ }
+]
