@@ -970,8 +970,9 @@ impl TargetRoot {
 pub enum TargetStep {
     /// `/R /P`: "the target is the parent of the current document".
     Parent,
-    /// `/R /C` with `/N`: a child "located in the `EmbeddedFiles` name tree", by its key there.
-    NamedChild(String),
+    /// `/R /C` with `/N`: a child "located in the `EmbeddedFiles` name tree", by its key there,
+    /// kept as the file spells it: §7.9.6 compares a key as bytes (ADR 9204).
+    NamedChild(Vec<u8>),
     /// `/R /C` with `/P` and `/A`: a child "associated with a file attachment annotation".
     AttachedChild {
         /// Table 205's `/P`, which page the attachment annotation is on.
@@ -1123,7 +1124,7 @@ impl EmbeddedGoTo {
                 // display name elsewhere is not the child the action names (ADR 4033).
                 TargetStep::NamedChild(name) => {
                     let attachment = crate::attachment::named(&current, name)
-                        .ok_or_else(|| TargetError::NoSuchChild(name.clone()))?;
+                        .ok_or_else(|| TargetError::NoSuchChild(pdf_syntax::text_string(name)))?;
                     lineage.push(Arc::new(open_embedded(&current, &attachment)?));
                 }
                 TargetStep::AttachedChild { page, annotation } => {
@@ -1298,7 +1299,7 @@ fn remote_go_to(document: &Document, dict: &Dictionary) -> Option<Action> {
 /// Table 205's `/R /C`, in whichever of its two forms the step states.
 fn child_step(document: &Document, step: &Dictionary) -> Option<TargetStep> {
     if let Some(name) = document.get_key(step, "N").as_string() {
-        return Some(TargetStep::NamedChild(pdf_syntax::text_string(name)));
+        return Some(TargetStep::NamedChild(name.to_vec()));
     }
     let page = match document.get_key(step, "P") {
         Object::Integer(index) => AttachmentPage::Index(index_or_logged(document, index)?),
@@ -2996,14 +2997,14 @@ mod tests {
 
         assert_eq!(
             paths("<< /R /C /N (Embedded document) >>"),
-            [TargetStep::NamedChild("Embedded document".to_owned())]
+            [TargetStep::NamedChild(b"Embedded document".to_vec())]
         );
         assert_eq!(paths("<< /R /P >>"), [TargetStep::Parent]);
         assert_eq!(
             paths("<< /R /P /T << /R /C /N (Another embedded document) >> >>"),
             [
                 TargetStep::Parent,
-                TargetStep::NamedChild("Another embedded document".to_owned())
+                TargetStep::NamedChild(b"Another embedded document".to_vec())
             ],
             "a sibling is the parent and then a child"
         );

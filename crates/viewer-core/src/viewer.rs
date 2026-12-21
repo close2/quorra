@@ -698,7 +698,8 @@ impl Viewer {
                 self.memo_budget = bytes;
                 for open in self.documents.values_mut() {
                     open.fonts.set_memo_budget(bytes);
-                    open.kept.fit(bytes);
+                    let budget = open.kept_budget();
+                    open.kept.fit(budget);
                 }
             }
             // The scripts' sequence budget, applied to every open document and to every one
@@ -825,7 +826,7 @@ impl Viewer {
             Command::Redo => self.move_cursor(1, events),
             Command::Save => {
                 if let Some(id) = self.focused {
-                    self.save(id, events, None);
+                    self.save(id, events, None, editing::Store::AsMarked);
                 }
             }
             Command::SaveRevocation => self.save_revocation(events),
@@ -1085,6 +1086,93 @@ mod tests {
             })
             .for_each(drop);
         assert_eq!(budget(&viewer, 2), 0);
+    }
+
+    /// Two pages, the first drawing a 64 by 64 `DeviceRGB` image the memo keeps, the second blank.
+    fn an_image_then_a_blank_page() -> Vec<u8> {
+        use std::fmt::Write as _;
+        let side = 64_usize;
+        let mut samples = String::new();
+        for at in 0..side.saturating_mul(side).saturating_mul(3) {
+            let _ = write!(samples, "{:02x}", at % 251);
+        }
+        samples.push('>');
+        let content = "q 100 0 0 100 0 0 cm /Im Do Q";
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+            "<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>".to_owned(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] \
+             /Resources << /XObject << /Im 6 0 R >> >> /Contents 5 0 R >>"
+                .to_owned(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>".to_owned(),
+            format!(
+                "<< /Length {} >>\nstream\n{content}\nendstream",
+                content.len()
+            ),
+            format!(
+                "<< /Type /XObject /Subtype /Image /Width {side} /Height {side} \
+                 /BitsPerComponent 8 /ColorSpace /DeviceRGB /Filter /ASCIIHexDecode \
+                 /Length {} >>\nstream\n{samples}\nendstream",
+                samples.len()
+            ),
+        ];
+        let mut out = String::from("%PDF-2.0\n");
+        let mut offsets = Vec::new();
+        for (index, body) in objects.iter().enumerate() {
+            offsets.push(out.len());
+            let _ = write!(out, "{} 0 obj\n{body}\nendobj\n", index.saturating_add(1));
+        }
+        let xref = out.len();
+        let _ = write!(out, "xref\n0 7\n0000000000 65535 f \n");
+        for offset in offsets {
+            let _ = writeln!(out, "{offset:010} 00000 n ");
+        }
+        let _ = write!(
+            out,
+            "trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n"
+        );
+        out.into_bytes()
+    }
+
+    /// Review 2470's V11, ADR 9201: the page just left is charged into what the memo leaves of
+    /// the host's figure, never beside it, so the two together keep to that one figure. The
+    /// budget is chosen, from what page one cost, to hold the memo and less than the page as
+    /// well: under it the page left is not kept.
+    #[test]
+    fn the_page_left_and_the_memo_keep_to_one_budget() {
+        let mut viewer = Viewer::new(100, 100, 1.0);
+        presenting(
+            &mut viewer,
+            Command::Open {
+                id: DocumentId(1),
+                bytes: an_image_then_a_blank_page().into(),
+                password: None,
+                fragment: None,
+            },
+        );
+        let open = &viewer.documents[&DocumentId(1)];
+        let memo = open
+            .fonts
+            .memo_report()
+            .expect("page one's image made the memo")
+            .bytes;
+        let page = open
+            .on_screen
+            .iter()
+            .find_map(|on_screen| on_screen.interpreted.as_ref())
+            .expect("page one is read")
+            .bytes;
+        assert!(memo > 0 && page > 0, "memo {memo}, page {page}");
+        let budget = memo.max(page).saturating_add(memo.min(page) / 2);
+        viewer.handle(Command::MemoBudget(budget)).for_each(drop);
+        presenting(&mut viewer, Command::GoTo(crate::PageTarget::Next));
+        let open = &viewer.documents[&DocumentId(1)];
+        let held = open.fonts.memo_report().map_or(0, |report| report.bytes);
+        assert!(
+            held.saturating_add(open.kept.charge()) <= budget,
+            "memo {held} and kept {} over {budget}",
+            open.kept.charge()
+        );
     }
 
     /// The scripts' sequence budget reaches the document already open and the one opened after

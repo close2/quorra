@@ -524,6 +524,43 @@ fn a_press_on_a_read_only_link_is_asked_and_warned() {
     assert!(!turned(&answered), "a no follows nothing: {answered:?}");
 }
 
+/// Review 2470's V12, ADR 9199: a `yes` to a held press on a document no longer in front releases
+/// nothing, and says so rather than answering a person's `yes` with silence.
+#[test]
+fn a_yes_to_a_press_on_a_document_turned_away_from_says_it_released_nothing() {
+    let mut ask = opened(
+        read_only_link(),
+        Operation::ChangeReadOnly,
+        Some(RestrictionLevel::Ask),
+    );
+    let (events, _) = press_link(&mut ask);
+    assert_eq!(verdict(&events, Operation::ChangeReadOnly), Some("asking"));
+    let other = DocumentId(2);
+    ask.handle(Command::Open {
+        id: other,
+        bytes: read_only_link().into(),
+        password: None,
+        fragment: None,
+    })
+    .for_each(drop);
+    ask.handle(Command::Focus(other)).for_each(drop);
+    let answered: Vec<Event> = ask
+        .handle(Command::Answer {
+            document: DOCUMENT,
+            proceed: true,
+        })
+        .collect();
+    assert!(!turned(&answered), "{answered:?}");
+    assert!(
+        answered.iter().any(|event| matches!(
+            event,
+            Event::Reported { document: DOCUMENT, notes, .. }
+                if notes.iter().any(|note| note.contains("released nothing"))
+        )),
+        "{answered:?}"
+    );
+}
+
 /// A widget keeps ADR 4007's single question, on the fill: a press on a read-only field at `ask`
 /// asks nothing.
 #[test]

@@ -453,12 +453,12 @@ fn the_fixture_withholds_the_key_until_the_password_is_given() {
     let keyed = Document::open_with_password(bytes, Limits::DEFAULT, PASSWORD)
         .expect("opens with the password");
     assert_eq!(keyed.key_withheld(), None);
-    let file = pdf_model::attachment::named(&keyed, "secret.txt").expect("the file is named");
+    let file = pdf_model::attachment::named(&keyed, b"secret.txt").expect("the file is named");
     assert_eq!(
         keyed.decoded_stream_data(&file.stream).as_deref(),
         Some(PAYLOAD)
     );
-    let refused = pdf_model::attachment::named(&keyless, "secret.txt").expect("named keyless");
+    let refused = pdf_model::attachment::named(&keyless, b"secret.txt").expect("named keyless");
     assert!(matches!(
         keyless.get(ObjectId::new(6, 0)),
         Object::Stream(_)

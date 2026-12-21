@@ -321,7 +321,8 @@ pub enum ActKind {
     Preferences = 25,
     /// Fetch the focused document's signers' revocation status (ADR 4216).
     FetchRevocation = 26,
-    /// Save what was fetched into the document's security store (ADR 4216).
+    /// Save what was fetched into the document's security store (ADR 4216): a session caller's
+    /// `quorra_save_revocation` (ADR 9202).
     SaveRevocation = 27,
     /// Stop the conversion to ISO 19005 running in the window: its worker is ended and nothing is
     /// written (ADR 4442).

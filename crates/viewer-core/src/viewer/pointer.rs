@@ -493,7 +493,6 @@ impl Viewer {
         }
     }
 
-    /// §12.3.3: activates an object a host is showing outside the page.
     /// The reader's standing on a press that lands on a read-only annotation other than a widget,
     /// with the annotation; `None` for every other press.
     ///
@@ -536,6 +535,17 @@ impl Viewer {
             return;
         };
         if self.focused != Some(document) {
+            // Asked, answered `yes`, and released nothing: said, so the person is not left
+            // waiting for a press that will not come (review 2470's V12, ADR 9199).
+            events.push(Event::Reported {
+                document,
+                page: Some(page),
+                notes: vec![
+                    "the press the question was about was on a document no longer in front, so the \
+                     yes released nothing; press the annotation again where it is shown"
+                        .to_owned(),
+                ],
+            });
             return;
         }
         let viewport = self.viewport;
@@ -563,6 +573,7 @@ impl Viewer {
         self.apply(document, outcome, events);
     }
 
+    /// §12.3.3: activates an object a host is showing outside the page.
     pub(super) fn activate(&mut self, object: ObjectId, events: &mut Vec<Event>) {
         let Some(id) = self.focused else { return };
         let Some(open) = self.focused_mut() else {

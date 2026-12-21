@@ -2408,6 +2408,54 @@ fn an_imported_annotation_whose_name_the_page_holds_replaces_it() {
     );
 }
 
+/// Review 2471's M07, ADR 9205: Table 166's `/NM` check reads each page's names once per imported
+/// file, not once per imported annotation, so a page of many annotations met by an ordinary import
+/// costs their sum and not their product. 20 000 annotations on the page and 2 000 imported, each
+/// named afresh: read per annotation that is 40 million resolutions, each with a dictionary cloned,
+/// and the bound below is a generous multiple of what the sum costs.
+#[test]
+fn an_import_onto_a_crowded_page_reads_its_names_once() {
+    let on_page = 20_000_usize;
+    let imported = 2_000_usize;
+    let mut document = String::from("%PDF-1.7\n");
+    let kids: Vec<String> = (0..on_page)
+        .map(|at| format!("{} 0 R", at.saturating_add(4)))
+        .collect();
+    let _ = write!(
+        document,
+        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
+         2 0 obj\n<< /Type /Pages /Count 1 /Kids [3 0 R] >>\nendobj\n\
+         3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [{}] >>\nendobj\n",
+        kids.join(" ")
+    );
+    for at in 0..on_page {
+        let _ = write!(
+            document,
+            "{} 0 obj\n<< /Type /Annot /Subtype /Square /Rect [0 0 1 1] /NM (page{at}) >>\nendobj\n",
+            at.saturating_add(4)
+        );
+    }
+    let document = Document::open(rebuilt(&document)).expect("the fixture is a valid PDF");
+    let mut view = ViewState::of(&document);
+    let mut annots = String::new();
+    for at in 0..imported {
+        let _ = write!(
+            annots,
+            "<< /Type /Annot /Subtype /Square /Page 0 /NM (import{at}) /Rect [0 0 1 1] >> "
+        );
+    }
+    let data =
+        FormsData::read(&fdf(&format!("<< /Annots [ {annots}] >>"))).expect("an FDF catalog");
+    let started = std::time::Instant::now();
+    let outcome = view.import(&document, &data);
+    let took = started.elapsed();
+    assert_eq!(outcome.annotations, imported, "{:?}", outcome.refused);
+    assert!(
+        took < std::time::Duration::from_secs(5),
+        "an import of {imported} onto a page of {on_page} took {took:?}"
+    );
+}
+
 /// Table 249's `/A` and `/AA` replace the widget's corresponding entries, and §12.6.3's Table 197
 /// precedence between them is still read once.
 ///

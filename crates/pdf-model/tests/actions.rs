@@ -446,7 +446,7 @@ fn an_embedded_go_to_opens_the_document_inside_this_one() {
     let first = actions.first().expect("at least one");
     assert_eq!(
         first.path,
-        [TargetStep::NamedChild("destination-doc.pdf".to_owned())],
+        [TargetStep::NamedChild(b"destination-doc.pdf".to_vec())],
         "Table 205's child form, by its key in the EmbeddedFiles name tree"
     );
     assert_eq!(first.root, None, "the target shares this document's root");
@@ -876,7 +876,7 @@ fn a_root_that_arrives_resumes_the_path_where_it_stopped() {
         Some(TargetRoot::File("target.pdf".to_owned())),
         "§7.11.2's path form, as the document wrote it and never as a path here"
     );
-    assert_eq!(one.path, [TargetStep::NamedChild("child.pdf".to_owned())]);
+    assert_eq!(one.path, [TargetStep::NamedChild(b"child.pdf".to_vec())]);
     assert_eq!(
         one.target_in(&[std::sync::Arc::new(source_document)]).err(),
         Some(TargetError::AnotherRoot("target.pdf".to_owned())),
@@ -894,8 +894,8 @@ fn a_root_that_arrives_resumes_the_path_where_it_stopped() {
     assert_eq!(
         two.path,
         [
-            TargetStep::NamedChild("child.pdf".to_owned()),
-            TargetStep::NamedChild("grandchild.pdf".to_owned())
+            TargetStep::NamedChild(b"child.pdf".to_vec()),
+            TargetStep::NamedChild(b"grandchild.pdf".to_vec())
         ]
     );
     let deep = two

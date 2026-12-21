@@ -173,11 +173,11 @@ fn every_unsafe_token_in_this_crate_is_in_one_file_and_is_one_of_three_forms() {
     // names, and the one chosen. ADR 8950 adds two for the runs of language inside a structure
     // node's name and inside one of its lines, and ADR 8974 one for the bounds that cut a page's
     // structure. ADR 9053 adds a fifth helper and no entry point: a text parameter read as UTF-8 or
-    // refused.
-    assert_eq!(no_mangle, 473, "one `#[unsafe(no_mangle)]` per entry point");
+    // refused. ADR 9202 adds one for the store save `QUORRA_ACT_SAVE_REVOCATION` names.
+    assert_eq!(no_mangle, 474, "one `#[unsafe(no_mangle)]` per entry point");
     assert_eq!(
-        signatures, 456,
-        "451 `unsafe` entry points and five helpers"
+        signatures, 457,
+        "452 `unsafe` entry points and five helpers"
     );
 }
 

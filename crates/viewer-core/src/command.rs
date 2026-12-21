@@ -636,7 +636,8 @@ pub enum Command {
     /// Applies to every open document and to every one opened afterwards, until it is sent again.
     SequenceBudget(std::time::Duration),
     /// What each open document may keep, in bytes, of the rasters it decoded and the colour
-    /// profiles it parsed for the pages after (`pdf_model::FontCache::set_memo_budget`).
+    /// profiles it parsed for the pages after (`pdf_model::FontCache::set_memo_budget`), and in
+    /// what those leave, of the pages just left and read ahead: one figure for both (ADR 9201).
     ///
     /// **A host-supplied value, because memory is the host's to spend**: the owner's answer to
     /// `doc/questions/Q1283` keeps [`pdf_model::content::MEMO_BUDGET`], 64 MiB, as the default and

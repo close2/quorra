@@ -4,6 +4,8 @@
 //! Every placement goes into the one log of [`Added`] entries that `writing` saves, so that what is
 //! drawn, what is saved and what is undone are the same list.
 
+use std::collections::{HashMap, HashSet};
+
 use pdf_syntax::{Dictionary, Document, Name, Object, ObjectId};
 
 use super::annotations::rectangle_covers;
@@ -53,7 +55,7 @@ impl ViewState {
             return;
         }
         let pages = crate::Pages::new(document);
-        let mut named = Vec::new();
+        let mut named = Names::new();
         for file in files {
             self.place_file_annotations(document, &pages, &file.annotations, &mut named, outcome);
         }
@@ -83,7 +85,7 @@ impl ViewState {
         data: &crate::forms_data::FormsData,
     ) -> Vec<Replacement> {
         let pages = crate::Pages::new(document);
-        let mut named = Vec::new();
+        let mut named = Names::new();
         let mut unsaid = Imported::default();
         data.files()
             .iter()
@@ -107,7 +109,7 @@ impl ViewState {
         document: &Document,
         pages: &crate::Pages<'_>,
         annotations: &[crate::forms_data::FdfAnnotation],
-        named: &mut Vec<(ObjectId, String)>,
+        named: &mut Names,
         outcome: &mut Imported,
     ) {
         let mut target = self.targets(document, pages, annotations, named, outcome);
@@ -200,12 +202,15 @@ impl ViewState {
         document: &Document,
         pages: &crate::Pages<'_>,
         annotations: &[crate::forms_data::FdfAnnotation],
-        named: &mut Vec<(ObjectId, String)>,
+        named: &mut Names,
         outcome: &mut Imported,
     ) -> Vec<Option<Target>> {
         let mut target: Vec<Option<Target>> = Vec::with_capacity(annotations.len());
+        // Every target is decided against the page as it stands before this file changes it, so
+        // each page's names are read once here, not once per imported annotation (ADR 9205).
+        let mut holders = Holders::new();
         for annotation in annotations {
-            target.push(self.target(document, pages, annotation, named, outcome));
+            target.push(self.target(document, pages, annotation, (named, &mut holders), outcome));
         }
         refuse_orphaned_popups(annotations, &mut target, outcome);
         target
@@ -217,7 +222,7 @@ impl ViewState {
         document: &Document,
         pages: &crate::Pages<'_>,
         annotation: &crate::forms_data::FdfAnnotation,
-        named: &mut Vec<(ObjectId, String)>,
+        (named, holders): (&mut Names, &mut Holders),
         outcome: &mut Imported,
     ) -> Option<Target> {
         // A popup the file carried beside its parent states the parent's page where it states
@@ -250,10 +255,9 @@ impl ViewState {
                 replaces: None,
             });
         };
-        if named
-            .iter()
-            .any(|(on, earlier)| *on == page_id && *earlier == name)
-        {
+        let key = (page_id, name);
+        if named.contains(&key) {
+            let (_, name) = key;
             outcome.refused.push(format!(
                 "an imported annotation is named {name:?} (/NM), which an annotation earlier in \
                  this import already names on page {ordinal}, and Table 166 makes the name unique \
@@ -261,13 +265,16 @@ impl ViewState {
             ));
             return None;
         }
-        let holder = self
-            .shown_on(document, &page)
-            .into_iter()
-            .find(|(_, shown)| stated_name(shown).as_deref() == Some(name.as_str()));
+        let (_, name) = &key;
+        let holder = holders
+            .entry(page_id)
+            .or_insert_with(|| self.names_shown_on(document, &page))
+            .get(name)
+            .copied();
+        let name = name.clone();
         let replaces = match holder {
             None => None,
-            Some((Some(held), _)) => match self.removal(document, held) {
+            Some(Some(held)) => match self.removal(document, held) {
                 Ok((_, gone)) => Some(Replacement {
                     name: name.clone(),
                     page: ordinal,
@@ -284,7 +291,7 @@ impl ViewState {
             },
             // §7.3.10 lets `/Annots` state an annotation directly, and §7.5.6's update can delete
             // only an object: a direct one has no object to free (ADR 8165).
-            Some((None, _)) => {
+            Some(None) => {
                 outcome.refused.push(format!(
                     "an imported annotation is named {name:?} (/NM), which page {ordinal} already \
                      holds on an annotation its /Annots states directly, which an update cannot \
@@ -293,7 +300,7 @@ impl ViewState {
                 return None;
             }
         };
-        named.push((page_id, name));
+        named.insert(key);
         Some(Target {
             page: page_id,
             replaces,
@@ -875,6 +882,24 @@ impl ViewState {
             .collect()
     }
 
+    /// Each Table 166 `/NM` the page shows, with the annotation that states it first — its
+    /// object, or `None` for one `/Annots` states directly: [`Self::shown_on`] read once into an
+    /// index, for an import that asks it of every annotation it places (review 2471's M07,
+    /// ADR 9205).
+    fn names_shown_on(
+        &self,
+        document: &Document,
+        page: &crate::Page,
+    ) -> HashMap<String, Option<ObjectId>> {
+        let mut names = HashMap::new();
+        for (id, shown) in self.shown_on(document, page) {
+            if let Some(name) = stated_name(&shown) {
+                names.entry(name).or_insert(id);
+            }
+        }
+        names
+    }
+
     /// [`Self::seen_on`] with the entries `/Annots` writes inline kept, each without an object:
     /// what a reader that has no use for an identity — a link's region, a §12.5.6.10 markup's
     /// text — asks, so that an annotation the file states directly is read as it was before any
@@ -1003,6 +1028,12 @@ const EXCLUDED_FDF_SUBTYPES: [&str; 6] = [
     "Screen",
     "TrapNet",
 ];
+
+/// The names an import has placed, each on its page, across Table 246's embedded files.
+type Names = HashSet<(ObjectId, String)>;
+
+/// Each page's [`ViewState::names_shown_on`], read the first time a file's import asks it.
+type Holders = HashMap<ObjectId, HashMap<String, Option<ObjectId>>>;
 
 /// Table 166's `/NM` of an annotation dictionary, as text, where it states one directly.
 fn stated_name(dict: &Dictionary) -> Option<String> {

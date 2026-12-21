@@ -441,9 +441,10 @@ extern "C" {
 #define QUORRA_ACT_GUIDELINES         22u
 #define QUORRA_ACT_TRUSTED_LISTS      23u
 #define QUORRA_ACT_SIGNED_REVISION    24u
-#define QUORRA_ACT_PREFERENCES        25u
-#define QUORRA_ACT_FETCH_REVOCATION   26u
-#define QUORRA_ACT_SAVE_REVOCATION    27u
+#define QUORRA_ACT_PREFERENCES        25u /* the caller's preferences dialogue */
+#define QUORRA_ACT_FETCH_REVOCATION   26u /* each quorra_revocation_location, fetched and handed
+                                             back with quorra_revocation_material */
+#define QUORRA_ACT_SAVE_REVOCATION    27u /* quorra_save_revocation */
 #define QUORRA_ACT_STOP_ARCHIVE       28u
 #define QUORRA_ACT_ARRANGE            29u
 #define QUORRA_ACT_DELETE_HELD        30u
@@ -1096,6 +1097,10 @@ int32_t quorra_redo(quorra_viewer *viewer, quorra_events **events);
 
 /* §7.5.6's incremental update, and §7.11.4's embedded file. Both answer with bytes on an event. */
 int32_t quorra_save(quorra_viewer *viewer, quorra_events **events);
+/* A save that also writes what quorra_revocation_material handed in into the focused document's
+ * §12.8.4.3 security store, its bytes on a QUORRA_EVENT_SAVED; every save after one that was
+ * written writes the store too. QUORRA_ACT_SAVE_REVOCATION's function (ADRs 4215, 9202). */
+int32_t quorra_save_revocation(quorra_viewer *viewer, quorra_events **events);
 /* The caller's word that the bytes of the last QUORRA_EVENT_SAVED or QUORRA_EVENT_FRESH_COPY for
  * the document are on disk: quorra_dirty stays true after a save until this is called (ADR 8415). */
 int32_t quorra_written(quorra_viewer *viewer, uint64_t document, quorra_events **events);
@@ -1440,7 +1445,8 @@ int32_t quorra_policy_copy(quorra_viewer *viewer, const quorra_events *published
                            quorra_events **events);
 /* A CRL or an OCSP response the caller fetched from `url`, one of the locations
  * quorra_revocation_location named, handed to `document`'s validation: kept beside the document,
- * never written into it, and verified under its issuer's key as stored material is (ADR 4201).
+ * written into it only by quorra_save_revocation, and verified under its issuer's key as stored
+ * material is (ADR 4201).
  * `events` says what is new; a `url` no certificate names is said and not read. A NULL `bytes`
  * with a zero `len` is an empty answer. */
 int32_t quorra_revocation_material(quorra_viewer *viewer, uint64_t document, const char *url,
@@ -1458,9 +1464,10 @@ int32_t quorra_keys(quorra_viewer *viewer, bool shift, bool modifier, bool arrow
  * document and every one opened afterwards, until sent again. */
 int32_t quorra_scripts(quorra_viewer *viewer, uint32_t level, quorra_events **events);
 /* What each open document may keep, in bytes, of the images it decoded and the colour profiles it
- * parsed, so that the pages after do not read them again: 64 MiB until this is sent, 0 for none.
- * Applies to every open document and every one opened afterwards, until sent again; a lowered
- * budget gives up what no longer fits at once (ADR 4171). */
+ * parsed, so that the pages after do not read them again, and in what those leave, of the pages
+ * just left and read ahead: 64 MiB in all until this is sent, 0 for none. Applies to every open
+ * document and every one opened afterwards, until sent again; a lowered budget gives up what no
+ * longer fits at once (ADRs 4171, 9201). */
 int32_t quorra_document_memo(quorra_viewer *viewer, size_t bytes, quorra_events **events);
 /* The answer to a QUORRA_EVENT_ASKING_TO_RUN_SCRIPTS: true runs what was withheld, false keeps
  * every script withheld until the document closes. A document that is not asking does nothing. */

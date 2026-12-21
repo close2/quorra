@@ -406,7 +406,7 @@ pub(crate) fn initial_document(open: &Open) -> Option<Outcome> {
     };
     // Table 153's `/D` "identifies an entry in the `EmbeddedFiles` name tree", so the tree is asked
     // for that key: an associated file showing the same name is not the entry (ADR 4033).
-    let Some(file) = pdf_model::attachment::named(&open.document, &name) else {
+    let Some(file) = pdf_model::attachment::named_text(&open.document, &name) else {
         cannot("the /EmbeddedFiles entry has no embedded file stream");
         return Some(outcome);
     };

@@ -233,12 +233,28 @@ impl LoadedFont {
 
     /// The refusal of glyph `glyph`, whose charstring reaches `defect`, with `.notdef` to be drawn
     /// in its place; noted in [`LoadedFont::stood_in`] so that callers start asking.
+    ///
+    /// **The reason says what the page shows.** Where the program has no `.notdef` to draw, or
+    /// the glyph refused is `.notdef` itself — a code §9.6.5.2 sends to `.notdef` whose own
+    /// charstring reaches a defect — nothing stands in and the page shows a blank, so the sentence
+    /// says that rather than that `.notdef` was drawn (review 2471's M05, ADR 9203).
     fn stood_in_for(&self, defect: Defect, glyph: u16) -> OutlineRefused {
         self.stood_in.store(true, Ordering::Relaxed);
+        let stand_in = self.stand_in_glyph();
+        let drawn_as_notdef = stand_in.is_some_and(|notdef| notdef != glyph);
+        let reason = if drawn_as_notdef {
+            format!("{defect}; .notdef is drawn in its place")
+        } else if stand_in.is_some() {
+            format!("{defect}; the refused glyph is .notdef itself, so nothing is drawn")
+        } else {
+            format!(
+                "{defect}; the program has no .notdef to draw in its place, so nothing is drawn"
+            )
+        };
         OutlineRefused {
             glyph,
-            reason: format!("{defect}; .notdef is drawn in its place"),
-            drawn_as_notdef: self.stand_in_glyph().is_some_and(|notdef| notdef != glyph),
+            reason,
+            drawn_as_notdef,
         }
     }
 

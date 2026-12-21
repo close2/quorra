@@ -360,7 +360,9 @@ count, and stage 5's `render-raster` uploads one outline once however many fills
 with nothing to draw and for one whose program the evaluator stopped on, because nothing is drawn
 for either; `outline_refusal` reads the *same* entry and tells them apart (ADR 2586). The one
 refusal that draws is a glyph the charstring interpreter would draw wrong: `outline` answers the
-font's `.notdef` in its place (ADR 4027), and `notdef_stand_in` is how the page learns it did. Principle 1
+font's `.notdef` in its place (ADR 4027), and `notdef_stand_in` is how the page learns it did. Where
+the program holds no `.notdef`, or the glyph refused is `.notdef` itself, nothing stands in: the
+refusal says so in its reason, and the page counts no code as drawn as `.notdef` (ADR 9203). Principle 1
 is why the refusal is kept: a glyph stopped by stage 2's budget is not counted with the glyphs a
 program describes as empty, which would make the page say something untrue about the file.
 
@@ -443,7 +445,7 @@ flowchart TD
 `crates/pdf-model/src/content/text.rs`, `crates/pdf-model/src/content.rs`,
 `crates/pdf-model/src/content/font.rs`, `crates/pdf-model/src/content/run/text_ops.rs`,
 `crates/pdf-font/src/loading/findings.rs`, `crates/pdf-font/src/repair.rs` and ADRs 0808, 2550,
-2586, 2612, 2880, 3067, 3894, 4027, 4487, 6261 and 8709.
+2586, 2612, 2880, 3067, 3894, 4027, 4487, 6261, 8709 and 9203.
 Redraw it when the cache gains an eviction or a second home, when a refusal stops being cached,
 or when the report's order of questions changes.
 

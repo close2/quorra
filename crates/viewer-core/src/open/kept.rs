@@ -18,7 +18,9 @@
 //! what their interpretation charged its list and readback (`Interpretation::list_bytes`) against
 //! the budget the host set for the document's memo (`Command::MemoBudget`, ADR 4171): the one
 //! number a host already states for memory kept across pages, so a host that turns the memo off
-//! turns these off with it. The pages left are kept first and the pages read ahead only into what
+//! turns these off with it. They are charged into what the memo leaves of it
+//! (`Open::kept_budget`), never beside it, so the memo and these together keep to that one
+//! figure (ADR 9201). The pages left are kept first and the pages read ahead only into what
 //! they leave, so a speculation never displaces what a turn back would find (ADR 4228); a spread
 //! is charged as one, the second page of each inside the same figure (ADR 4245).
 
@@ -202,6 +204,12 @@ impl Kept {
         while charged(&self.behind) > budget && !self.behind.is_empty() {
             self.behind.remove(0);
         }
+    }
+
+    /// What every page kept is charged, together.
+    #[cfg(test)]
+    pub(crate) fn charge(&self) -> usize {
+        charged(&self.behind).saturating_add(charged(&self.ahead))
     }
 
     /// Lets go of every page kept: what the screen's own interpretations were dropped for drops

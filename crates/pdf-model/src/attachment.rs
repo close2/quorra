@@ -571,10 +571,37 @@ pub fn attachments(document: &Document) -> Vec<Attachment> {
 /// under the names their specifications show, and a file whose `/UF` happens to equal a key is
 /// not the entry the key names (ADR 4033).
 ///
+/// **`key` is the string as the file spells it**, compared as bytes: §7.9.6 orders a name tree's
+/// keys "in lexical order" of their bytes, so a key and the tree's `/Limits` decide which branch
+/// holds it, and the lookup descends to that one leaf rather than walking the tree. Nothing caps
+/// it: `MAX_ATTACHMENTS` bounds a list a person scrolls, and a lookup lists nothing (review
+/// 2471's M06, ADR 9204). Two keys whose bytes differ name two entries, however alike they read.
+///
 /// `None` where the tree has no such key, or where the entry it names carries no embedded file
 /// stream.
 #[must_use]
-pub fn named(document: &Document, key: &str) -> Option<Attachment> {
+pub fn named(document: &Document, key: &[u8]) -> Option<Attachment> {
+    // not a repair: a lookup answering "no such entry" where there is no catalog to hold a tree;
+    // the catalog's own absence is said where the document is opened.
+    let catalog = document.catalog().ok()?;
+    let names = document.get_key(&catalog, "Names");
+    let embedded = document.get_key(names.as_dict()?, "EmbeddedFiles");
+    let value = tree::lookup(embedded.as_dict()?, &tree::TreeKey::Name(key), &|object| {
+        document.resolve(object)
+    })?;
+    read(document, value.as_dict()?, pdf_syntax::text_string(key))
+}
+
+/// [`named`], for a caller that holds the key only as text: §12.3.5's collection reads its keys
+/// and Table 153's `/D` as text strings, and they cross to a host as text.
+///
+/// The first entry in the tree's own order whose key reads as `key` is the one answered, so two
+/// keys that read alike — one in `PDFDocEncoding`, one in UTF-16BE — resolve to the one sorted
+/// first: a choice, since text holds no more than that. Every pair the tree holds is read, up to
+/// `pdf_syntax::tree::MAX_TREE_PAIRS`, the bound on any walk of a tree, and not `MAX_ATTACHMENTS`,
+/// which bounds a list (ADR 9204).
+#[must_use]
+pub fn named_text(document: &Document, key: &str) -> Option<Attachment> {
     // not a repair: a lookup answering "no such entry" where there is no catalog to hold a tree;
     // the catalog's own absence is said where the document is opened.
     let catalog = document.catalog().ok()?;
@@ -582,7 +609,6 @@ pub fn named(document: &Document, key: &str) -> Option<Attachment> {
     let embedded = document.get_key(names.as_dict()?, "EmbeddedFiles");
     let (bytes, value) = tree::name_pairs(embedded.as_dict()?, &|object| document.resolve(object))
         .into_iter()
-        .take(MAX_ATTACHMENTS)
         .find(|(bytes, _)| pdf_syntax::text_string(bytes) == key)?;
     let resolved = document.resolve(&value);
     read(
@@ -802,6 +828,43 @@ mod tests {
             objects.len().saturating_add(1)
         );
         Document::open(out.into_bytes()).expect("a valid file")
+    }
+
+    /// Review 2471's M06, ADR 9204: a key is looked up in the tree, not in the listing, so the
+    /// 4097th entry of a valid tree is found although the listing stops at 4096.
+    #[test]
+    fn a_key_past_the_listing_s_cap_is_found() {
+        use std::fmt::Write as _;
+        let mut pairs = String::new();
+        for at in 0..=4096 {
+            let _ = write!(pairs, "(f{at:04}) 3 0 R ");
+        }
+        let names = format!("<< /Names [{pairs}] >>");
+        let doc = document(&[
+            "<< /Type /Catalog /Names << /EmbeddedFiles 2 0 R >> >>",
+            &names,
+            "<< /Type /Filespec /F (x.txt) /EF << /F 4 0 R >> >>",
+            "<< /Type /EmbeddedFile /Length 1 >>\nstream\nx\nendstream",
+        ]);
+        assert!(super::named(&doc, b"f4096").is_some());
+        assert!(super::named(&doc, b"f4097").is_none());
+    }
+
+    /// Review 2471's M06, ADR 9204: §7.9.6's keys are bytes, so `(a.pdf)` and the same name in
+    /// UTF-16BE are two entries, and each spelling names its own file.
+    #[test]
+    fn two_keys_that_read_alike_name_their_own_files() {
+        let doc = document(&[
+            "<< /Type /Catalog /Names << /EmbeddedFiles 2 0 R >> >>",
+            "<< /Names [(a.pdf) 3 0 R <FEFF0061002E007000640066> 4 0 R] >>",
+            "<< /Type /Filespec /F (a.pdf) /Desc (first) /EF << /F 5 0 R >> >>",
+            "<< /Type /Filespec /F (a.pdf) /Desc (second) /EF << /F 5 0 R >> >>",
+            "<< /Type /EmbeddedFile /Length 1 >>\nstream\nx\nendstream",
+        ]);
+        let utf16 = [0xFE, 0xFF, 0, b'a', 0, b'.', 0, b'p', 0, b'd', 0, b'f'];
+        let described = |key: &[u8]| super::named(&doc, key).and_then(|file| file.description);
+        assert_eq!(described(b"a.pdf").as_deref(), Some("first"));
+        assert_eq!(described(&utf16).as_deref(), Some("second"));
     }
 
     /// §7.7.4's `/EmbeddedFiles` tree, with §7.11.4's stream and Table 45's parameters.

@@ -94,19 +94,51 @@ fn local_file(uri: &str, rest: &str) -> Result<PathBuf, String> {
     };
     // A query or a fragment is no part of a file's name.
     let path = path.split(['?', '#']).next().unwrap_or_default();
-    let decoded = percent_decoded(path)
-        .ok_or_else(|| format!("{uri} was dropped, and its path is not percent-encoded text"))?;
-    let decoded = on_this_platform(decoded);
-    if let Some(server) = unc_server(Path::new(&decoded)) {
+    let octets = percent_decoded(path)
+        .ok_or_else(|| format!("{uri} was dropped, and its path holds a malformed % escape"))?;
+    if octets.contains(&0) {
+        return Err(format!(
+            "{uri} was dropped, and its path holds a NUL octet, which no file name holds"
+        ));
+    }
+    let decoded = path_of(uri, octets)?;
+    if let Some(server) = unc_server(&decoded) {
         return Err(on_another_machine(uri, &server));
     }
-    if !Path::new(&decoded).is_absolute() {
+    if !decoded.is_absolute() {
         return Err(format!(
             "{uri} was dropped, and it names no file by an absolute path, so there is nothing to \
              open"
         ));
     }
-    Ok(PathBuf::from(decoded))
+    Ok(decoded)
+}
+
+/// The path a `file:` URI's decoded octets name on Unix, where a file name is any octets but NUL
+/// and the solidus: a name a file manager wrote as Latin-1 or Shift-JIS escapes is the name the
+/// chooser and the command line open, so it is taken as it stands rather than held to UTF-8
+/// (review 2470's V15, ADR 9200).
+#[cfg(unix)]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "one signature for both platforms: the twin below refuses a name that is not UTF-8"
+)]
+fn path_of(_uri: &str, octets: Vec<u8>) -> Result<PathBuf, String> {
+    use std::os::unix::ffi::OsStringExt;
+    Ok(PathBuf::from(std::ffi::OsString::from_vec(octets)))
+}
+
+/// Elsewhere a name is Unicode — on Windows, UTF-16 — and a `file:` URI carries it as UTF-8
+/// escapes, so octets that are not UTF-8 name no file this system can hold.
+#[cfg(not(unix))]
+fn path_of(uri: &str, octets: Vec<u8>) -> Result<PathBuf, String> {
+    let text = String::from_utf8(octets).map_err(|_| {
+        format!(
+            "{uri} was dropped, and its name's octets are not UTF-8, so it names no file on this \
+             system"
+        )
+    })?;
+    Ok(PathBuf::from(on_this_platform(text)))
 }
 
 /// The sentence that refuses `dropped`, a file on the machine `server`.
@@ -147,7 +179,7 @@ fn on_this_platform(path: String) -> String {
 }
 
 /// Elsewhere the path is the URI's path as it stands.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, unix)))]
 const fn on_this_platform(path: String) -> String {
     path
 }
@@ -170,9 +202,9 @@ fn scheme_of(uri: &str) -> Option<&str> {
     (well_formed && scheme.len() > 1).then_some(scheme)
 }
 
-/// RFC 3986 section 2.1's percent-encoding undone, or `None` for a malformed escape or a result
-/// that is not UTF-8.
-fn percent_decoded(text: &str) -> Option<String> {
+/// RFC 3986 section 2.1's percent-encoding undone, as the octets it names, or `None` for a
+/// malformed escape.
+fn percent_decoded(text: &str) -> Option<Vec<u8>> {
     let mut decoded = Vec::with_capacity(text.len());
     let mut bytes = text.bytes();
     while let Some(byte) = bytes.next() {
@@ -185,7 +217,7 @@ fn percent_decoded(text: &str) -> Option<String> {
             decoded.push(byte);
         }
     }
-    String::from_utf8(decoded).ok()
+    Some(decoded)
 }
 
 #[cfg(test)]
@@ -205,6 +237,21 @@ mod tests {
         );
         assert_eq!(dropped("file:/tmp/z.pdf"), Ok(PathBuf::from("/tmp/z.pdf")));
         assert_eq!(dropped("/tmp/w.pdf"), Ok(PathBuf::from("/tmp/w.pdf")));
+    }
+
+    /// Review 2470's V15, ADR 9200: on Unix a name is octets, so a Latin-1 name a file manager
+    /// sent as `%E9` is the file it names, not a refusal; a NUL octet is no name at all.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_uri_whose_name_is_not_utf_8_is_its_path_on_unix() {
+        use std::os::unix::ffi::OsStrExt;
+        assert_eq!(
+            dropped("file:///tmp/caf%E9.pdf"),
+            Ok(PathBuf::from(std::ffi::OsStr::from_bytes(
+                b"/tmp/caf\xe9.pdf"
+            )))
+        );
+        assert!(dropped("file:///tmp/a%00b.pdf").is_err());
     }
 
     #[test]

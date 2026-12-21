@@ -220,7 +220,7 @@ impl Viewer {
         {
             return false;
         }
-        let budget = open.fonts.memo_budget();
+        let budget = open.kept_budget();
         let spread = Self::next_spread(open);
         open.kept.read_ahead(
             KeptPage::ahead(read.page, read.read, read.ink, read.magnification),
@@ -298,7 +298,7 @@ impl Viewer {
     /// order as a row of the arrangement holds, standing as the spread just left (ADR 4245).
     pub(super) fn keep_what_left(open: &mut Open, left: Vec<OnScreen>) {
         let (ink, magnification) = (open.ink, open.view.magnification());
-        let budget = open.fonts.memo_budget();
+        let budget = open.kept_budget();
         let kept: Vec<KeptPage> = left
             .into_iter()
             .filter_map(|on_screen| {

@@ -1295,7 +1295,8 @@ pub unsafe extern "C" fn quorra_policy_copy(
 /// [`quorra_revocation_location`](super::quorra_revocation_location) named, handed to
 /// `document`'s validation — `viewer_core::Command::RevocationMaterial` (ADR 4201).
 ///
-/// Kept beside the document and never written into it; read into the material every verdict is
+/// Kept beside the document, written into it only by
+/// [`quorra_save_revocation`](super::quorra_save_revocation) (ADR 9202); read into the material every verdict is
 /// asked under, where a CRL is verified under its issuer's key and a response under its
 /// responder's as stored material is. `events` says what the report has that it did not before;
 /// a `url` no certificate names is said there and not read. A null `bytes` with a zero `len` is
@@ -1421,8 +1422,9 @@ pub unsafe extern "C" fn quorra_scripts(
 }
 
 /// What each open document may keep, in bytes, of the images it decoded and the colour profiles it
-/// parsed: 64 MiB until this is sent, `0` for none. Applies to every open document and every one
-/// opened afterwards (`doc/questions/A1283`, ADR 4171).
+/// parsed, and in what those leave, of the pages just left and read ahead: 64 MiB in all until
+/// this is sent, `0` for none. Applies to every open document and every one opened afterwards
+/// (`doc/questions/A1283`, ADRs 4171, 9201).
 ///
 /// # Safety
 ///

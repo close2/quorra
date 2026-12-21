@@ -1028,6 +1028,15 @@ pub(crate) struct Withheld {
     pub(crate) carried_by: Option<ObjectId>,
 }
 
+/// Whether a save is the one `crate::Command::SaveRevocation` asked for (ADRs 4215, 9198).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Store {
+    /// A save that writes §12.8.4.3's store only where an earlier written save marked it.
+    AsMarked,
+    /// The save that marks the document for the store, once its file is written.
+    Fetched,
+}
+
 /// An operation held for `Command::Answer`, which is the *ask* level's whole state.
 ///
 /// Resolved before it is held, both ways round, for [`Done`]'s reason: what goes ahead on a `yes`
@@ -1092,6 +1101,9 @@ pub(crate) enum Held {
     Save {
         /// The whole copy's protection, or `None` for §7.5.6's update.
         fresh_copy: Option<HeldCopy>,
+        /// Whether the save asked was `crate::Command::SaveRevocation`'s, whose mark a `yes`
+        /// sets once the file is written and a `no` never sets (ADR 9198).
+        store: Store,
     },
     /// A print an XFA form's `prePrint` script declined — `crate::Command::Print`, asked as
     /// `pdf_model::restriction::Operation::Print` after §7.6.4.2's bits 3 and 12 let it through
@@ -1174,9 +1186,12 @@ impl Held {
             | Self::PrintScaling { .. } => "printing",
             Self::Archive(_) => "an archival copy",
             Self::Media { .. } => "handing media over",
-            Self::Save { fresh_copy: None } => "saving",
+            Self::Save {
+                fresh_copy: None, ..
+            } => "saving",
             Self::Save {
                 fresh_copy: Some(_),
+                ..
             } => "saving a whole copy",
             Self::OpeningCancelled { .. } => "a field's opening",
             Self::Extract { .. } => "saving an embedded file",
@@ -1363,6 +1378,15 @@ pub(crate) struct Pending {
 }
 
 impl Open {
+    /// What the pages kept off the screen may be charged: the host's memo budget less what the
+    /// memo of rasters and profiles already holds, so that the two together keep to the one
+    /// figure a host states (review 2470's V11, ADR 9201). The memo comes first because what it
+    /// holds serves every page after, and a kept page serves one turn.
+    pub(crate) fn kept_budget(&self) -> usize {
+        let held = self.fonts.memo_report().map_or(0, |report| report.bytes);
+        self.fonts.memo_budget().saturating_sub(held)
+    }
+
     /// Opens a document and reads the three things every page turn would otherwise re-read.
     ///
     /// `limits` are [`pdf_syntax::Limits::DEFAULT`] for a document a host named, and the source's

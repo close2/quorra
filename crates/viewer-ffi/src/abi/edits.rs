@@ -369,6 +369,28 @@ pub unsafe extern "C" fn quorra_save(viewer: *mut Session, events: *mut *mut Eve
     Status::Ok.code()
 }
 
+/// §12.8.4.3's store extended by what [`quorra_revocation_material`](super::quorra_revocation_material)
+/// handed in for the focused document's signatures, by a save whose bytes arrive on a
+/// `QUORRA_EVENT_SAVED` as [`quorra_save`]'s do; every save after one that was written writes the
+/// store as well (ADR 4215). What a caller does for `QUORRA_ACT_SAVE_REVOCATION` (review 2470's
+/// V07, ADR 9202). With nothing handed in, or the document read-only, nothing is written and
+/// `events` says why.
+///
+/// # Safety
+///
+/// See the module documentation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_save_revocation(
+    viewer: *mut Session,
+    events: *mut *mut Events,
+) -> c_int {
+    let (Some(viewer), Some(events)) = (viewer.as_mut(), events.as_mut()) else {
+        return Status::NullArgument.code();
+    };
+    *events = Box::into_raw(Box::new(viewer.save_revocation()));
+    Status::Ok.code()
+}
+
 /// The caller's word that the bytes of the last `QUORRA_EVENT_SAVED` or `QUORRA_EVENT_FRESH_COPY`
 /// for `document` are on disk, which is what takes the document's unsaved mark off: `quorra_dirty`
 /// stays true after a save until this is called, because only the caller knows whether its write

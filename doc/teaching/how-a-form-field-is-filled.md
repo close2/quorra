@@ -287,7 +287,8 @@ and where is it kept?
    two verdicts is the one carried out (`editing.rs::stricter`, ADR 4007): proceed, refuse with a
    sentence, warn, or ask (ADR 0212). An ask holds the edit for `Command::Answer` through
    `editing.rs::ask`, one question a document at a time: a second while one waits is refused out
-   loud, so the reader's answer always releases what it was asked about (ADR 8416). Neither is a
+   loud, so the reader's answer always releases what it was asked about (ADR 8416), and a `yes` that
+finds nothing left to release says so rather than doing nothing (ADR 9199). Neither is a
    refusal hard-coded at the field. An import's values
    are asked `Operation::FillInForm` the same way, once for the whole file and before any of it is
    applied, the file held for a `Command::Answer` under *ask*
@@ -367,7 +368,7 @@ sequenceDiagram
 `crates/viewer-core/src/open/edits.rs`, `crates/pdf-model/src/view/annotations.rs`,
 `crates/pdf-model/src/view/scripts.rs`, `crates/pdf-model/src/view/scripts/commit.rs`,
 `crates/pdf-model/src/view/scripts/calculation.rs`, ADR 0065, ADR 0197, ADR 0212, ADR 1579,
-ADR 1592, ADR 1787, ADR 2756, ADR 2816, ADR 2980, ADR 3992, ADR 4007, ADR 7590 and ADR 7654. Redraw it when `Edit::SetField` gains or loses a field, when the restriction
+ADR 1592, ADR 1787, ADR 2756, ADR 2816, ADR 2980, ADR 3992, ADR 4007, ADR 7590, ADR 7654 and ADR 9199. Redraw it when `Edit::SetField` gains or loses a field, when the restriction
 question moves, when the log stops being replayed by an undo, or when the commit stops being an entry
 of its own.
 

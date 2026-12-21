@@ -49,13 +49,23 @@ fn file(name: &str, stream: usize, payload: &str) -> [String; 2] {
 /// One page of 200 by 100, a `/Link` over its left half carrying `/AF [a.txt b.txt]` and a `/URI`
 /// action, a page `/AF` and a catalog `/AF` each naming a different `poster.jpg`.
 fn a_page_of_files() -> Vec<u8> {
+    pages_of_files(false)
+}
+
+/// [`a_page_of_files`], followed by a blank second page where `blank_after` is set.
+fn pages_of_files(blank_after: bool) -> Vec<u8> {
     let [a_spec, a_stream] = file("a.txt", 7, "first payload");
     let [b_spec, b_stream] = file("b.txt", 9, "second payload");
     let [catalog_spec, catalog_stream] = file("poster.jpg", 11, "the catalog's poster");
     let [page_spec, page_stream] = file("poster.jpg", 13, "the page's poster");
-    let objects: Vec<String> = vec![
+    let kids = if blank_after {
+        "/Kids [3 0 R 14 0 R] /Count 2"
+    } else {
+        "/Kids [3 0 R] /Count 1"
+    };
+    let mut objects: Vec<String> = vec![
         "<< /Type /Catalog /Pages 2 0 R /AF [10 0 R] >>".to_owned(),
-        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+        format!("<< /Type /Pages {kids} >>"),
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 4 0 R \
           /Annots [5 0 R] /AF [12 0 R] >>"
             .to_owned(),
@@ -72,6 +82,9 @@ fn a_page_of_files() -> Vec<u8> {
         page_spec,
         page_stream,
     ];
+    if blank_after {
+        objects.push("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] >>".to_owned());
+    }
     let mut out = String::from("%PDF-2.0\n");
     let mut offsets = Vec::new();
     for (index, body) in objects.iter().enumerate() {
@@ -220,12 +233,17 @@ fn two_files_of_one_name_are_both_reachable() {
 /// The same document written under §7.6.4.2's standard security handler with Table 22's bit 5
 /// clear and the empty user password, so it opens without a prompt and withholds extraction.
 fn withholding_extraction() -> Vec<u8> {
+    withholding_extraction_of(false)
+}
+
+/// [`withholding_extraction`] over [`pages_of_files`]`(blank_after)`.
+fn withholding_extraction_of(blank_after: bool) -> Vec<u8> {
     use pdf_syntax::serialize::{Access, Assembly, Form, Options, Protection};
 
-    let clear = a_page_of_files();
+    let clear = pages_of_files(blank_after);
     let document = pdf_syntax::Document::open(clear).expect("the fixture opens");
     let mut assembly = Assembly::new(vec![&document]);
-    for number in 1..=13 {
+    for number in 1..=if blank_after { 14 } else { 13 } {
         assembly
             .copy(0, pdf_syntax::ObjectId::new(number, 0))
             .expect("the fixture's object copies");
@@ -318,6 +336,56 @@ fn a_persons_save_asks_the_level_for_extracting() {
             Extraction::Asked,
             b"second payload".to_vec()
         )]
+    );
+}
+
+/// Review 2470's V12, ADR 9199: a held extraction whose file is no longer listed when the `yes`
+/// comes — the page carrying it turned away from — hands nothing over and says so, rather than
+/// answering a person's `yes` with silence.
+#[test]
+fn a_yes_to_an_extraction_no_longer_listed_says_it_saved_nothing() {
+    let mut viewer = Viewer::new(400, 300, 1.0);
+    viewer
+        .handle(Command::Restrict(RestrictionScope::Window(
+            RestrictionPolicy::default().with(Operation::Extract, RestrictionLevel::Ask),
+        )))
+        .for_each(drop);
+    viewer
+        .handle(Command::Open {
+            id: DOCUMENT,
+            bytes: withholding_extraction_of(true).into(),
+            password: None,
+            fragment: None,
+        })
+        .for_each(drop);
+    let asking: Vec<Event> = viewer
+        .handle(Command::Extract {
+            name: "b.txt".to_owned(),
+        })
+        .collect();
+    assert!(
+        asking
+            .iter()
+            .any(|event| matches!(event, Event::Asking { .. })),
+        "{asking:?}"
+    );
+    viewer
+        .handle(Command::GoTo(viewer_core::PageTarget::Next))
+        .for_each(drop);
+    let answered: Vec<Event> = viewer
+        .handle(Command::Answer {
+            document: DOCUMENT,
+            proceed: true,
+        })
+        .collect();
+    assert!(extracted(&answered).is_empty(), "{answered:?}");
+    assert!(
+        answered.iter().any(|event| matches!(
+            event,
+            Event::Reported { notes, .. }
+                if notes.iter().any(|note| note.contains("no longer listed"))
+        )),
+        "{answered:?}"
     );
 }
 

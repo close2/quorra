@@ -231,6 +231,15 @@ impl Session {
         self.handle(Command::Save)
     }
 
+    /// Write what [`Self::revocation_material`] handed in for the focused document's signatures
+    /// into §12.8.4.3's store, by the save [`viewer_core::Command::SaveRevocation`] starts, whose
+    /// file comes back on [`viewer_core::Event::Saved`] as every save's does: the session's way
+    /// to carry out `QUORRA_ACT_SAVE_REVOCATION` (review 2470's V07, ADR 9202).
+    #[must_use]
+    pub fn save_revocation(&mut self) -> Events {
+        self.handle(Command::SaveRevocation)
+    }
+
     /// Write everything the log holds as a whole copy encrypted afresh, the save a
     /// [`viewer_core::Event::FreshCopyOffered`] offers, under `protection` (ADRs 4219 and 4331).
     ///

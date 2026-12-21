@@ -16,14 +16,17 @@ use crate::Query;
 use crate::event::{Event, Extraction};
 use crate::open::HeldCopy;
 use crate::open::Open;
+pub(super) use crate::open::Store;
 
 impl Viewer {
     /// [`Command::SaveRevocation`]: what a host fetched for the focused document's signatures
     /// marked for §12.8.4.3's store, and the save that writes it (ADR 4215).
     ///
     /// **Refused before anything is marked** where the document is read-only or nothing has been
-    /// fetched, so a reader who pressed the key is told why no file came, and a later save is not
-    /// changed by a press that wrote nothing.
+    /// fetched, so a reader who pressed the key is told why no file came. The mark itself is set
+    /// by [`Self::write`] once the file is written, never here: a save refused at the reader's
+    /// level, held and answered `no`, or failing, leaves it as it was, so a later save is not
+    /// changed by a press that wrote nothing (review 2470's V06, ADR 9198).
     pub(super) fn save_revocation(&mut self, events: &mut Vec<Event>) {
         use pdf_model::restriction::Operation;
         let Some(id) = self.focused else { return };
@@ -47,8 +50,7 @@ impl Viewer {
             });
             return;
         }
-        open.revocation_stored = true;
-        self.save(id, events, None);
+        self.save(id, events, None, Store::Fetched);
     }
 
     /// Writes §7.5.6's incremental update, or says why it could not be written.
@@ -63,12 +65,14 @@ impl Viewer {
     ///
     /// `fresh_copy` writes the log as a whole copy encrypted afresh rather than as §7.5.6's update
     /// ([`Command::SaveFreshCopy`], ADRs 4219 and 4331); the level asked is the same, since both
-    /// are a save.
+    /// are a save. `store` says whether this save is the one [`Command::SaveRevocation`] asked
+    /// for, which travels with it into the question and to [`Self::write`].
     pub(super) fn save(
         &mut self,
         id: DocumentId,
         events: &mut Vec<Event>,
         fresh_copy: Option<HeldCopy>,
+        store: Store,
     ) {
         use crate::notes::{Standing as Worded, restricted};
         use pdf_model::restriction::{Operation, Restriction, Verdict};
@@ -96,9 +100,9 @@ impl Viewer {
             Vec::new()
         };
         match policy.level(operation).level().verdict(asserted) {
-            Verdict::Proceed => Self::write(id, open, events, fresh_copy.as_ref()),
+            Verdict::Proceed => Self::write(id, open, events, fresh_copy.as_ref(), store),
             Verdict::Warn(restrictions) => {
-                Self::write(id, open, events, fresh_copy.as_ref());
+                Self::write(id, open, events, fresh_copy.as_ref(), store);
                 events.push(Event::Warned {
                     document: id,
                     operation,
@@ -117,7 +121,7 @@ impl Viewer {
                 if !ask(
                     id,
                     open,
-                    crate::open::Held::Save { fresh_copy },
+                    crate::open::Held::Save { fresh_copy, store },
                     operation,
                     restricted(operation, &restrictions, Worded::Asked),
                     events,
@@ -148,7 +152,12 @@ impl Viewer {
             });
             return;
         }
-        self.save(document, events, Some(HeldCopy::new(protection)));
+        self.save(
+            document,
+            events,
+            Some(HeldCopy::new(protection)),
+            Store::AsMarked,
+        );
     }
 
     /// [`crate::Command::Written`]: the host's word that the bytes it was last handed for
@@ -169,16 +178,24 @@ impl Viewer {
     /// The update written, with Table 200's `/DS` and XFA's `postSave` after it, and what it
     /// carried said — the save's whole second half, which a `yes` to [`Self::save`]'s question
     /// begins as well.
+    ///
+    /// [`Store::Fetched`] marks the document for §12.8.4.3's store here, once the save's bytes
+    /// exist, and from then on every save writes it (ADR 4215); a save that fails marks nothing
+    /// (ADR 9198).
     pub(super) fn write(
         id: DocumentId,
         open: &mut Open,
         events: &mut Vec<Event>,
         fresh_copy: Option<&HeldCopy>,
+        store: Store,
     ) {
         let whole = fresh_copy.is_some();
         let saved = written_with_scripts(open, fresh_copy.map(HeldCopy::protection));
         match saved {
             Ok(mut written) => {
+                if store == Store::Fetched {
+                    open.revocation_stored = true;
+                }
                 store_after_the_save(id, open, &mut written, events);
                 // Table 231 bit 14's NOTE, said out loud. `pdf_model::view::ViewState::save`
                 // declines to store a password field's value and this is the only channel that
@@ -566,8 +583,8 @@ impl Viewer {
             }
             // The save the person was asked about, whose `preSave` already ran: what the `yes`
             // releases is the writing and what follows it (ADR 2763).
-            Held::Save { fresh_copy } => {
-                Self::write(document, open, events, fresh_copy.as_ref());
+            Held::Save { fresh_copy, store } => {
+                Self::write(document, open, events, fresh_copy.as_ref(), store);
             }
             // Nothing to commit: a copy changes no document. What the `yes` releases is the text
             // itself, taken at the moment the question was asked.
@@ -1290,16 +1307,28 @@ fn extract_granted(document: DocumentId, open: &mut Open, name: &str, events: &m
     let found = super::answers::attachments_in_view(open)
         .into_iter()
         .find(|file| file.name == name);
-    if let Some(file) = found {
-        deliver(
+    let Some(file) = found else {
+        // The list moved while the question stood — a page turned past a page's `/AF`, a
+        // collection's folder changed — and a `yes` that hands nothing over says so (review
+        // 2470's V12, ADR 9199).
+        events.push(Event::Reported {
             document,
-            open,
-            &file,
-            (Extraction::Asked, None),
-            None,
-            events,
-        );
-    }
+            page: None,
+            notes: vec![format!(
+                "{name:?} is no longer listed where the question about it was asked, so the yes \
+                 saved no file; ask to save it again from where it is listed now"
+            )],
+        });
+        return;
+    };
+    deliver(
+        document,
+        open,
+        &file,
+        (Extraction::Asked, None),
+        None,
+        events,
+    );
 }
 
 /// The stricter of two verdicts on one edit, with the operation it is about: a refusal over a
@@ -2117,5 +2146,74 @@ mod tests {
     #[test]
     fn a_copy_of_an_unsigned_document_says_nothing() {
         assert_eq!(unsigned_notes(&Unsigning::default()), Vec::<String>::new());
+    }
+
+    /// The signed fixture `tests/fetched_revocation.rs` fetches for, open in a viewer with its
+    /// CRL handed in, and a save held as [`Command::SaveRevocation`]'s would be under `ask`.
+    fn holding_a_store_save() -> (super::Viewer, super::DocumentId) {
+        use crate::notes::{FetchedRevocation, RevocationKind};
+        const SIGNED: &[u8] = include_bytes!("../../tests/fixtures/fetched_revocation/signed.pdf");
+        const CRL: &[u8] = include_bytes!("../../tests/fixtures/fetched_revocation/crl.der");
+        let id = super::DocumentId(1);
+        let mut viewer = super::Viewer::new(800, 1000, 1.0);
+        viewer
+            .handle(crate::Command::Open {
+                id,
+                bytes: SIGNED.to_vec().into(),
+                password: None,
+                fragment: None,
+            })
+            .for_each(drop);
+        let open = viewer.documents.get_mut(&id).expect("the fixture opens");
+        open.revocation_fetched.push(FetchedRevocation {
+            url: "http://crl.example.test/root.crl".to_owned(),
+            kind: RevocationKind::CertificateRevocationList,
+            octets: CRL.to_vec(),
+        });
+        // The question an XFA form's declined `preSave` raises under `ask`; set here rather than
+        // reached, since the only signed fixture carries no form whose script declines a save.
+        open.asking = Some(crate::open::Held::Save {
+            fresh_copy: None,
+            store: super::Store::Fetched,
+        });
+        (viewer, id)
+    }
+
+    /// How many CRLs §12.8.4.3's store holds in the file the events handed over.
+    fn stored_lists(events: &[crate::Event]) -> usize {
+        let bytes = events
+            .iter()
+            .find_map(|event| match event {
+                crate::Event::Saved { bytes, .. } => Some(bytes.clone()),
+                _ => None,
+            })
+            .expect("a save was written");
+        let document = pdf_syntax::Document::open(bytes).expect("the saved file reads");
+        pdf_signature::signature::security_store(&document)
+            .revocation_lists
+            .len()
+    }
+
+    /// Review 2470's V06, ADR 9198: a store save the reader answered `no` wrote nothing, so the
+    /// next plain save writes no §12.8.4.3 store; one answered `yes` marks the document, and the
+    /// plain save after it writes the store too (ADR 4215).
+    #[test]
+    fn a_store_save_answered_no_leaves_the_next_save_without_the_store() {
+        let (mut viewer, id) = holding_a_store_save();
+        let mut events = Vec::new();
+        viewer.answer(id, false, &mut events);
+        assert!(!viewer.documents[&id].revocation_stored);
+        events.clear();
+        viewer.save(id, &mut events, None, super::Store::AsMarked);
+        assert_eq!(stored_lists(&events), 0, "{events:?}");
+
+        let (mut viewer, id) = holding_a_store_save();
+        let mut events = Vec::new();
+        viewer.answer(id, true, &mut events);
+        assert_eq!(stored_lists(&events), 1, "{events:?}");
+        assert!(viewer.documents[&id].revocation_stored);
+        events.clear();
+        viewer.save(id, &mut events, None, super::Store::AsMarked);
+        assert_eq!(stored_lists(&events), 1, "{events:?}");
     }
 }

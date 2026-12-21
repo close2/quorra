@@ -173,6 +173,24 @@ fn a_name_the_document_spells_keeps_its_file_when_a_replaced_spelling_arrives() 
     assert_eq!(names(&vfs, "/attachments"), ["a_b", "a_b~2"]);
 }
 
+/// Review 2472's T06, ADR 4135: every name the document spells is claimed before a suffix is
+/// given, so a second `a` takes no suffix the document spells itself, and removing that second
+/// `a` moves no name to another file.
+#[test]
+fn a_suffix_takes_no_name_the_document_spells() {
+    let backing = Arc::new(MemoryBacking::new(
+        "d.pdf",
+        filed(&[("a", "one"), ("a", "two"), ("a~2", "three")]),
+    ));
+    let vfs = mounted_over(&backing, Box::new(InProcessWorkers), Config::default());
+    assert_eq!(read(&vfs, "/attachments/a~2"), b"three");
+    assert_eq!(read(&vfs, "/attachments/a~3"), b"two");
+    assert_eq!(names(&vfs, "/attachments"), ["a", "a~2", "a~3"]);
+
+    backing.replace(filed(&[("a", "one"), ("a~2", "three")]));
+    assert_eq!(read(&vfs, "/attachments/a~2"), b"three");
+}
+
 /// Workers that cannot start their `fail`-th worker (counted from one), and count every start.
 #[derive(Debug)]
 struct Starts {

@@ -185,22 +185,38 @@ pub(crate) fn attachments(current: &Current) -> Result<Arc<Vec<Embedded>>, VfsEr
     // A set, and a next suffix per name: the uniqueness is a lookup rather than a scan, so a
     // document that names four thousand annotations' files `x` costs four thousand lookups
     // and not the cube of it (review 2395's F11).
+    //
+    // **Every plain name is claimed before any suffix is given** (review 2472's T06, ADR 4135's
+    // promise kept): a suffix given while the claims were still being walked could take a later
+    // file's own spelling — `a`, `a` and `a~2` would list the second `a` as `a~2` and the
+    // document's `a~2` as `a~2~2`, and a foreign update removing the second `a` would move the
+    // name `a~2` back to the other file. So the first pass claims each plain name for the first
+    // file in the order above, and the second gives the rest their suffixes around every name
+    // already claimed.
     let mut taken: HashSet<String> = HashSet::with_capacity(entries.len());
-    let mut next_suffix: HashMap<String, u32> = HashMap::new();
     let mut embedded = Vec::with_capacity(entries.len());
-    for (index, safe, _) in claiming {
-        let index = *index;
-        let mut file_name = safe.clone();
-        if taken.contains(&file_name) {
-            let suffix = next_suffix.entry(safe.clone()).or_insert(1);
-            loop {
-                *suffix = suffix.saturating_add(1);
-                file_name = format!("{safe}{COLLISION_MARK}{suffix}");
-                if !taken.contains(&file_name) {
-                    break;
-                }
-            }
+    let mut unclaimed = Vec::new();
+    for entry in claiming {
+        let (index, safe, _) = entry;
+        if taken.insert(safe.clone()) {
+            embedded.push(Embedded {
+                file_name: safe.clone(),
+                ordinal: index.saturating_add(1),
+            });
+        } else {
+            unclaimed.push(entry);
         }
+    }
+    let mut next_suffix: HashMap<&str, u32> = HashMap::new();
+    for (index, safe, _) in unclaimed {
+        let suffix = next_suffix.entry(safe.as_str()).or_insert(1);
+        let file_name = loop {
+            *suffix = suffix.saturating_add(1);
+            let candidate = format!("{safe}{COLLISION_MARK}{suffix}");
+            if !taken.contains(&candidate) {
+                break candidate;
+            }
+        };
         taken.insert(file_name.clone());
         embedded.push(Embedded {
             file_name,

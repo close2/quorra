@@ -105,7 +105,12 @@ fn type1_font(a: &[u8], extra: &[(&str, Vec<u8>)], subrs: &[Vec<u8>]) -> (Loaded
     let notdef = boxed_notdef();
     let mut glyphs: Vec<(&str, &[u8])> = vec![(".notdef", &notdef), ("A", a)];
     glyphs.extend(extra.iter().map(|(name, body)| (*name, body.as_slice())));
-    let data = program_with(&glyphs, subrs);
+    type1_font_of(&glyphs, subrs)
+}
+
+/// A Type 1 program of exactly `glyphs`, loaded as [`type1_font`] loads its own; and its bytes.
+fn type1_font_of(glyphs: &[(&str, &[u8])], subrs: &[Vec<u8>]) -> (LoadedFont, Vec<u8>) {
+    let data = program_with(glyphs, subrs);
     let widths = ["500"; 256].join(" ");
     let font_object = format!(
         "1 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Fixture \
@@ -405,6 +410,32 @@ fn a_type1_endchar_in_a_subroutine_with_bytes_after_draws_notdef_and_says_so() {
     let (a, subrs) = ended_in_subroutine();
     let (font, _) = type1_font(&a, &[], &subrs);
     assert_stood_in(&font, CODE_A, Defect::EndcharInsideCall);
+}
+
+/// Review 2471's M05, ADR 9203: where the glyph refused is `.notdef` itself — here a code naming
+/// a glyph the program lacks, which §9.6.5.2 sends to `.notdef`, whose own charstring reaches
+/// 2345-T04 — nothing stands in, the code draws nothing and is not a stand-in, and its refusal
+/// says nothing is drawn rather than that `.notdef` was.
+#[test]
+fn a_refused_notdef_says_nothing_is_drawn_in_its_place() {
+    let (ended, subrs) = ended_in_subroutine();
+    let a = op(&[0, 600], HSBW);
+    let a = [a, vec![ENDCHAR]].concat();
+    let (font, _) = type1_font_of(&[(".notdef", &ended), ("A", &a)], &subrs);
+    let code_b = Code::single_byte(66);
+    assert!(font.outline(code_b).is_none(), "nothing is drawn");
+    let refused = font
+        .outline_refusal(code_b)
+        .expect(".notdef is refused before the interpreter runs");
+    assert!(!refused.drawn_as_notdef, "{refused:?}");
+    assert_eq!(
+        refused.reason,
+        format!(
+            "{}; the refused glyph is .notdef itself, so nothing is drawn",
+            Defect::EndcharInsideCall
+        )
+    );
+    assert_eq!(font.notdef_stand_in(code_b), None);
 }
 
 // ---------------------------------------------------------------------------------------------
