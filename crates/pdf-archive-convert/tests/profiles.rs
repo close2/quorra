@@ -156,6 +156,59 @@ fn keep_everything_offers_an_attachment_only_where_the_target_holds_one() {
 }
 
 #[test]
+fn keep_everything_stops_on_the_rollover_and_down_appearances_at_every_target() {
+    // The owner's A2608: `stop` at 4f and 4e as at the other four targets, and nothing built for
+    // an attachment. A `stop` row is neither a preservation nor an unbuilt intent.
+    let site = "annotations/appearance-dictionary-holds-only-normal";
+    let text = profile("keep-everything");
+    for target in [
+        Target::Two(Level::B),
+        Target::Two(Level::U),
+        Target::Two(Level::A),
+        Target::Four(Flavour::Plain),
+        Target::Four(Flavour::F),
+        Target::Four(Flavour::E),
+    ] {
+        let config = Configuration::read(&text, target).expect("it loads");
+        assert!(
+            !config.unbuilt(target).iter().any(|row| row.site == site),
+            "{site} at {target} names no remedy left unbuilt"
+        );
+        assert!(
+            !config
+                .preservations(target)
+                .iter()
+                .any(|preservation| preservation.site == site),
+            "{site} at {target} preserves nothing"
+        );
+    }
+}
+
+#[test]
+fn the_profiles_xfdf_answer_at_four_f_is_carried_out() {
+    // ISO 19005-4 section 6.4.1's route, as three shipped profiles ask for it at 4f (ADR 9407):
+    // the row is built, and it keeps a file rather than a page.
+    let site = "forms/no-action-on-widget-or-field";
+    let target = Target::Four(Flavour::F);
+    for name in ["keep-everything", "no-data-loss", "state-every-loss"] {
+        let config = Configuration::read(&profile(name), target).expect("it loads");
+        assert!(
+            !config.unbuilt(target).iter().any(|row| row.site == site),
+            "{name}: the XFDF preserve is built"
+        );
+        let preservation = config
+            .preservations(target)
+            .into_iter()
+            .find(|preservation| preservation.site == site)
+            .unwrap_or_else(|| panic!("{name}: the row is a preservation"));
+        assert!(
+            preservation.by_attachment && !preservation.by_page,
+            "{name}: kept as a file"
+        );
+    }
+}
+
+#[test]
 fn a_discarded_signature_row_authorises_the_signature_loss_at_every_target() {
     // `doc/adr/2542`: the conversion asks about a signature at every target, and ISO 19005-4 has
     // no requirement a part 4 profile could answer it at; the loss (the output carries no

@@ -13746,6 +13746,134 @@ fn a_widget_loses_its_action_entry_and_keeps_everything_else() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one end-to-end preservation fixture and its file, relationship and association controls"
+)]
+fn a_widgets_action_goes_and_the_forms_values_are_kept_as_xfdf_at_four_f() {
+    // ISO 19005-4 section 6.4.1: a processor that removes the actions and keeps a form's values
+    // keeps them as an XFDF embedded file whose relationship is FormData. The held XFDF text has
+    // a `value` element and no element for a widget's or a field's action, so the file holds the
+    // values the fields state, nested as their `/Kids` nest, and the action is still removed
+    // (`doc/adr/9407`). The expected text is that document's section 2: `xfdf` with
+    // `xml:space="preserve"`, `fields`, one `field` per `/T`, and `value` for `/V`, escaped by its
+    // *String encoding conventions* and with the newline its `value` element makes a line feed.
+    let source = Conforming {
+        page: "/Annots [8 0 R 9 0 R]".to_owned(),
+        catalog: "/AcroForm << /Fields [7 0 R] >>".to_owned(),
+        objects: vec![
+            "<< /Type /Action /S /Named /N /NextPage >>".to_owned(),
+            "<< /T (person) /Kids [8 0 R 9 0 R] >>".to_owned(),
+            "<< /Type /Annot /Subtype /Widget /Parent 7 0 R /FT /Tx /T (name) \
+             /V (A & B <c>\\r\\nline) /Rect [0 0 10 10] /F 4 /A 6 0 R /AP << /N 10 0 R >> >>"
+                .to_owned(),
+            "<< /Type /Annot /Subtype /Widget /Parent 7 0 R /FT /Btn /T (agreed) /V /Yes \
+             /AS /Yes /Rect [0 20 10 30] /F 4 /AP << /N << /Yes 10 0 R /Off 10 0 R >> >> >>"
+                .to_owned(),
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 10 10] /Resources << >> /Length 0 >>\n\
+             stream\n\nendstream"
+                .to_owned(),
+        ],
+        // Table 45 requires the associated file's stream to carry the document's own date.
+        info: Some("/ModDate (D:20260101000000Z)".to_owned()),
+        ..Conforming::default()
+    }
+    .build();
+    let target = Target::Four(Flavour::F);
+    let config =
+        "[site.\"forms/no-action-on-widget-or-field\"]\nremedy = \"preserve\"\nas = \"xfdf\"\n";
+    let plan = plan_from(config, target);
+    let (report, output) = convert_with_plan(&source, &plan);
+    assert_eq!(
+        decision(&report, "forms/no-action-on-widget-or-field"),
+        Decision::Configured {
+            kind: pdf_archive_convert::RemedyKind::Preserve,
+            rewrite: Rewrite::WidgetActionEntryRemoved,
+            warns: pdf_archive_convert::PRESERVED_AS_XFDF,
+        },
+        "the operator's answer is what the conversion does about the requirement"
+    );
+    let output = output.expect("the preservation converts");
+    let held = holds(&output, target);
+    assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
+    assert!(
+        !String::from_utf8_lossy(&output).contains("/NextPage"),
+        "the action is out of the widget"
+    );
+
+    let document =
+        Document::open_with_limits(output.clone(), Limits::DEFAULT).expect("the output parses");
+    let catalog = document.catalog().expect("a catalog");
+    let names = document.get_key(&catalog, "Names");
+    let names = names.as_dict().expect("the name dictionary");
+    let tree = document.get_key(names, "EmbeddedFiles");
+    let tree = tree.as_dict().expect("the EmbeddedFiles tree");
+    let entries = document.get_key(tree, "Names");
+    let entries = entries.as_array().expect("one Names node");
+    assert_eq!(
+        entries
+            .first()
+            .and_then(pdf_syntax::object::Object::as_string),
+        Some(b"form-data.xfdf".as_slice())
+    );
+    let specification = document.resolve(entries.get(1).expect("the value"));
+    let specification = specification.as_dict().expect("a file specification");
+    assert_eq!(
+        document
+            .get_key(specification, "AFRelationship")
+            .as_name()
+            .map(|name| name.as_bytes().to_vec()),
+        Some(b"FormData".to_vec()),
+        "ISO 19005-4 section 6.4.1's relationship"
+    );
+    let files = document.get_key(specification, "EF");
+    let files = files.as_dict().expect("Table 43's EF");
+    let embedded = document.get_key(files, "F");
+    let embedded = embedded
+        .as_stream()
+        .expect("§7.11.4's embedded file stream");
+    let bytes = document
+        .decoded_stream_data(embedded)
+        .expect("the attachment decodes");
+    assert_eq!(
+        String::from_utf8_lossy(&bytes),
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <xfdf xmlns=\"http://ns.adobe.com/xfdf/\" xml:space=\"preserve\">\n\
+         <fields>\n\
+         <field name=\"person\">\n\
+         <field name=\"name\"><value>A &amp; B &lt;c&gt;&#xA;line</value></field>\n\
+         <field name=\"agreed\"><value>Yes</value></field>\n\
+         </field>\n\
+         </fields>\n\
+         </xfdf>\n",
+        "the fields as their /Kids nest them, each with the value it states"
+    );
+    let associated = document.get_key(&catalog, "AF");
+    let associated = associated.as_array().expect("catalog /AF");
+    assert_eq!(
+        associated
+            .first()
+            .map(|association| document.resolve(association)),
+        Some(pdf_syntax::object::Object::Dictionary(
+            specification.clone()
+        )),
+        "catalog /AF names the same file specification as EmbeddedFiles"
+    );
+    let attached = &conversion(&report).attached;
+    assert_eq!(attached.len(), 1, "one file attached: {attached:?}");
+    let row = attached.first().expect("the attachment");
+    assert_eq!(row.site, "forms/no-action-on-widget-or-field");
+    assert_eq!(row.relationship, "FormData");
+    assert!(
+        row.description.contains("3 fields and the 2 values"),
+        "the report names what moved: {}",
+        row.description
+    );
+    let removed = &conversion(&report).removed_actions;
+    assert_eq!(removed.len(), 1, "and what did not: {removed:?}");
+}
+
+#[test]
 fn an_ecmascript_action_part_four_permits_is_left_where_part_two_removes_it() {
     // ISO 19005-2 section 6.5.1 forbids a JavaScript action; ISO 19005-4 section 6.6.2 permits
     // one and moves the restriction onto when a processor may run it. The same document is

@@ -37,7 +37,7 @@ yet` — and `tools/state.sh remedies` filters those two sentences per target an
 It runs in `quick`; `section_archive` calls it, so one section prints both halves.
 
 **`keep-everything` at the four targets holding no file** states `stop` where its only way of keeping
-something is an attachment — six rows, each qualified to 4f and 4e for the attachment — because ISO
+something is an attachment — each such row qualified to 4f and 4e for the attachment — because ISO
 19005-2 section 6.8 and ISO 19005-4 section 6.9 admit an embedded file only where it is itself
 PDF/A (ADR 1285). What it still answers there with a remedy this version does not carry out is what
 `--remedy-sites --to 2b --config doc/profiles/keep-everything.toml` prints, and not a number here.
@@ -45,11 +45,10 @@ PDF/A (ADR 1285). What it still answers there with a remedy this version does no
 **Which unbuilt answer to build next is ranked by the documents reaching its site**:
 `cargo run --release -p pdf-archive-convert --example archive_unbuilt -- doc/pdf.js/test/pdfs doc/corpora
 --who <site>` (and again over `doc/veraPDF-corpus`) names every document failing the site at each target, for
-each site the `--remedy-sites` notes above name. The most reached, `keep-everything`'s 4f and 4e `preserve` at
-`annotations/appearance-dictionary-holds-only-normal`, waits on `doc/questions/Q2608`: its catalogue entry
-calls the attachment almost certainly not worth doing, and the profile asks for it. The 4f and 4e `preserve`s
-of the transfer-function and widget-action rows reach more documents than any other, and each needs the same
-choice of a file format for objects Q2608 weighs.
+each site the `--remedy-sites` notes above name. `annotations/appearance-dictionary-holds-only-normal` is no
+longer among them: by the owner's A2608 `keep-everything` answers it with `stop` at all six targets and nothing is
+built for an attachment. The widget-action row's 4f `preserve` is built as ISO 19005-4 section 6.4.1's XFDF file of
+the form's values (ADR 9407), so the transfer-function rows' 4f and 4e `preserve`s are what the ranking names next.
 
 **The profile half needs no corpus, which is a property of the question rather than a shortcut.**
 The note comes from `Configuration::unbuilt`, which reads the answers a profile gives and asks which

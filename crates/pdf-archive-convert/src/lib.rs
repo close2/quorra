@@ -218,6 +218,7 @@ mod type3_widths;
 mod undecodable;
 mod unjudged;
 mod unreferenced;
+mod xfdf;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
@@ -297,6 +298,7 @@ pub use preserve::{
 use remedies::Remedies;
 pub use remedies::{DERIVED_NOT_ORIGINAL, FETCHED_BY_THE_OPERATORS_TOOL, SUPPLIED_BY_THE_OPERATOR};
 use report::describe_decision;
+pub use xfdf::PRESERVED_AS_XFDF;
 
 /// zlib's effort for a stream this verb re-encodes.
 ///
@@ -1720,7 +1722,11 @@ fn configured(
                     Some(rewrite) => Decision::Configured {
                         kind: RemedyKind::Preserve,
                         rewrite,
-                        warns: PRESERVED_AS_AN_ATTACHMENT,
+                        warns: if id == config::PRESERVABLE_AS_XFDF {
+                            PRESERVED_AS_XFDF
+                        } else {
+                            PRESERVED_AS_AN_ATTACHMENT
+                        },
                     },
                     None => Decision::Refused(Because::NotBuiltYet(NO_REWRITE_TO_PRESERVE_BESIDE)),
                 }

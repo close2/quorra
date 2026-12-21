@@ -18,6 +18,10 @@
 //! None is re-encoded, re-indented or re-parsed on the way in — `CLAUDE.md`'s provenance fence is
 //! what makes this remedy `preserve` rather than authoring.
 //!
+//! A fourth file is not bytes the producer wrote as one: the XFDF file ISO 19005-4 section 6.4.1
+//! has a processor keep a form's values in, which [`super::xfdf`] writes out of the producer's own
+//! field names and values (`doc/adr/9407`). It states its own media type and relationship.
+//!
 //! **The media type is the standard's own, and it is a `shall` rather than a choice.** §14.13.2
 //! states both halves of it for an embedded file used as an associated file:
 //!
@@ -98,6 +102,12 @@ pub(super) const ORIGINAL_NAME: &str = "original.pdf";
 /// relationship."
 pub(super) const RELATIONSHIP: &str = "Source";
 
+/// The relationship the XFDF file of a form's values states.
+///
+/// Not a reading of Table 43 but the clause's own word: ISO 19005-4 section 6.4.1 has the file
+/// that keeps a form's values or logic state a relationship of `FormData`, which Table 43 lists.
+pub(super) const FORM_DATA: &str = "FormData";
+
 /// The sentence a person is owed when content is kept as a file rather than lost.
 ///
 /// **Deliberately not an apology**, for [`super::preserve::PRESERVED_AS_A_PAGE`]'s reason:
@@ -172,6 +182,9 @@ pub(super) struct Keeping<'a> {
     /// The media type §14.13.2 has the stream state: [`MEDIA_TYPE`] for bytes this program did
     /// not read, [`SIGNED_ORIGINAL_MEDIA_TYPE`] for the source it did.
     pub(super) media_type: &'static str,
+    /// Table 43's `/AFRelationship`: [`RELATIONSHIP`] for the producer's original of something
+    /// replaced, [`FORM_DATA`] for the form's values ISO 19005-4 section 6.4.1 keeps.
+    pub(super) relationship: &'static str,
 }
 
 /// One file the document already holds, filed in the name tree because what named it is removed.
@@ -364,11 +377,11 @@ pub(super) fn attach(
         };
         // Table 43's `/AFRelationship`, which ISO 19005-4 section 6.9 requires of every embedded
         // file's specification. `filing.rs` does not write it, and rightly: nothing it is told
-        // about a caller's file says what the relationship is. Here the clause's own definition
-        // does — see [`RELATIONSHIP`].
+        // about a caller's file says what the relationship is. Here each keeping states its own
+        // — [`RELATIONSHIP`] or [`FORM_DATA`].
         dict.insert(
             Name::new(&b"AFRelationship"[..]),
-            Object::Name(Name::new(RELATIONSHIP.as_bytes())),
+            Object::Name(Name::new(keep.relationship.as_bytes())),
         );
         written.push((specification, Object::Dictionary(dict)));
         entries.push((key, Object::Reference(specification)));
@@ -379,7 +392,7 @@ pub(super) fn attach(
             description: keep.description.clone(),
             size: keep.bytes.len(),
             media_type: keep.media_type,
-            relationship: RELATIONSHIP,
+            relationship: keep.relationship,
         });
     }
     // A file the document already holds keeps its own name where no key is filed under it yet;

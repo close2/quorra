@@ -2614,8 +2614,8 @@ ISO 19005-2 6.3.3, ISO 19005-4 6.3.3 · all six · **the `discard` built** (ADR 
 - **Mitigation** — `discard` the `/R` and `/D` entries. What goes is what §12.5.5 has a reader draw
   while the pointer is over the annotation or the mouse button is down — interaction states, which
   no printed page ever carried and no archive reader will trigger. It is the cheapest authorised
-  loss in the catalogue. `preserve` is available at 4f or 4e by attaching the streams, and is almost
-  certainly not worth doing.
+  loss in the catalogue. Attaching the streams at 4f or 4e is not built, and by the owner's A2608
+  is not to be: `keep-everything` answers the row with `stop` at all six targets, 4f and 4e included.
 - **By target** — none.
 - **From a configuration** — `remedy = "discard"`. One sentence, and the operator will not hesitate:
   *the document loses its hover and pressed appearances*.
@@ -2682,7 +2682,14 @@ toggle's single stream stating no state, stay `not-built-yet`
 ## 7. Forms and signatures
 
 #### `forms/no-action-on-widget-or-field`
-ISO 19005-2 6.4.1, ISO 19005-4 6.4.1 · all six · **built** (`discard`, `Loss::InteractiveBehaviour`, ADR 1175) — the `/A` half only; the two `preserve`s below are not
+ISO 19005-2 6.4.1, ISO 19005-4 6.4.1 · all six · **built** (`discard`, `Loss::InteractiveBehaviour`, ADR 1175); **the XFDF `preserve` built, the form's values only** (ADR 9407); the `Link` `preserve` is not
+
+- **What was built.** `remedy = "preserve"`, `as = "xfdf"`: the `/A` entries go as the `discard` takes
+  them, and the form's field names and values are written to `form-data.xfdf`, embedded with
+  `/AFRelationship` `FormData`. The held XFDF text (A97) has an element for a field's value and
+  none for an action on a widget or a field, so the actions are not in the file and the report's
+  sentence (`PRESERVED_AS_XFDF`) says they stopped working. Built at the targets that hold a file of
+  any type; a document with no `/AcroForm` `/Fields` or no `/ModDate` meets the row's `on-failure`.
 
 - **Mitigation** — `discard` the `/A` entry, which is the limits document's section 3.3 Ask. Two
   `preserve`s sit beside it and neither is in the limits document:
@@ -2696,9 +2703,9 @@ ISO 19005-2 6.4.1, ISO 19005-4 6.4.1 · all six · **built** (`discard`, `Loss::
     creates an annotation the producer did not write, so it sits on `Q58`'s line and is recorded
     here as a candidate needing the owner's ruling rather than as an answer.
 - **By target** — in kind. At PDF/A-2 the behaviour is lost with nowhere to put it (the limits
-  document's section 3.3 finding that the XFDF route is unavailable there); at 4 and 4e the XFDF
-  route is named by the standard and still unavailable, because the file cannot be embedded; at
-  **4f** it works.
+  document's section 3.3 finding that the XFDF route is unavailable there); at 4 the XFDF route is
+  named by the standard and still unavailable, because the file cannot be embedded; at **4f** it
+  works, and the converter admits it wherever it admits a file of any type.
 - **From a configuration** — `remedy = "preserve"`, `as = "xfdf"` (4f only, and an error naming both
   elsewhere), else `remedy = "discard"`. The operator needs: *the form stops computing; what it
   computed is written down as data* — or, at the other targets, *the form stops computing*.

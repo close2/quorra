@@ -398,7 +398,7 @@ six different things rather than six degrees of one:
 | `Stated` | a rewrite that writes down an interpretation the standard defines, with the sentence a person is owed | the sRGB output intent; Liberation Sans for `Helvetica`; the free text's appearance stream |
 | `Authorised` | a rewrite that loses a named `Loss`, authorised before the run | `/Interpolate false`, the loss `image-smoothing` |
 | `Unauthorised` | the same, with a loss nobody authorised — the conversion stops | the same row, with no profile |
-| `Configured` | the operator's `derive`, `supply` or `preserve` carried out | — |
+| `Configured` | the operator's `derive`, `supply` or `preserve` carried out; its sentence says what it kept, and what went where a `preserve` keeps only part, as the XFDF one does (ADR 9407) | — |
 | `Refused` | no file; the `Because` says which kind of *no* | — |
 
 `Because` keeps the kinds of *no* apart, because a person told each has somewhere different to go:
@@ -493,7 +493,7 @@ flowchart TD
 2596, ADR 2670, ADR 5725, ADR 6269, ADR 6597, ADR 6629, ADR 6653, ADR 6686, ADR 6774, ADR 6798
 ADR 6973, ADR 7294, ADR 7382, ADR 7445, ADR 7509, ADR 7621, ADR 7725, ADR 7789, ADR 7853, ADR
 8333, ADR 8437, ADR 8453, ADR 8485, ADR 8621, ADR 8653, ADR 8733, ADR 8768, ADR 8773, ADR 8789, ADR
-8805, ADR 8847, ADR 8863, ADR 8871, ADR 8879, ADR 9134, ADR 9135, ADR 9166, ADR 9167 and ADR 9278.
+8805, ADR 8847, ADR 8863, ADR 8871, ADR 8879, ADR 9134, ADR 9135, ADR 9166, ADR 9167, ADR 9278 and ADR 9407.
 Redraw it when a refusal joins or leaves the routes outside the decision list, when the
 decision table stops being one answer per requirement, when a sixth kind of *no* joins `Because`,
 when the configured answer stops coming before the table's, when a fifth place answers a
@@ -551,6 +551,12 @@ The remedies come in five shapes, and they differ by what happens to the documen
    clear NoView, is the flag shape `hidden-on-hover` both shipped profiles keep: the bit is cleared,
    and the hiding is the loss its `xmpMM:History` entry names (`in_place.rs::hidden_on_hover`,
    ADR 8677).
+   A widget's or a field's `/A` leaves by `actions.rs` too, and where a profile answers its row at
+   PDF/A-4f with `as = "xfdf"` the form's field names and values go beside it into `form-data.xfdf`,
+   filed by the attachment machinery with ISO 19005-4 section 6.4.1's relationship `FormData`. The
+   file holds the values only: the held XFDF text has no element for an action on a widget or a
+   field, so the actions are still the loss, and the decision's sentence says so
+   (`crates/pdf-archive-convert/src/xfdf.rs`, ADR 9407).
    A recorded action of the catalog's `xmpMM:History` stating no action or no time leaves the
    packet too, under the loss `metadata-property`, before the conversion appends its own entries,
    and the entry it appends names what went (`crates/pdf-archive-convert/src/prepare/history_entries.rs`,
@@ -687,9 +693,9 @@ flowchart TD
 `crates/pdf-archive-convert/src/prepare/annotations_and_attachments.rs`,
 `crates/pdf-archive-convert/src/sites.rs`, `crates/pdf-archive-convert/src/font_maps.rs`,
 `crates/pdf-model/src/appearance.rs`, `crates/pdf-archive-convert/src/inline_filters.rs`,
-`crates/pdf-archive-convert/src/prepare/history_entries.rs`, ADR 0927, ADR 1014, ADR
+`crates/pdf-archive-convert/src/prepare/history_entries.rs`, `crates/pdf-archive-convert/src/xfdf.rs`, ADR 0927, ADR 1014, ADR
 1123, ADR 1285, ADR 2130, ADR 2306, ADR 2394, ADR 2516, ADR 2518, ADR 2562, ADR 2600, ADR 2747, ADR 3358, ADR 4065, ADR 6629,
-ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197, ADR 7229, ADR 7382, ADR 8453, ADR 8501, ADR 8621, ADR 8677, ADR 8701, ADR 8733, ADR 8773, ADR 8878, ADR 9102, ADR 9134, ADR 9166, ADR 9167 and ADR 9278, `crates/pdf-archive-convert/src/attach.rs`, ADR 1270. Redraw it when a page stating a loss may carry text that
+ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197, ADR 7229, ADR 7382, ADR 8453, ADR 8501, ADR 8621, ADR 8677, ADR 8701, ADR 8733, ADR 8773, ADR 8878, ADR 9102, ADR 9134, ADR 9166, ADR 9167, ADR 9278 and ADR 9407, `crates/pdf-archive-convert/src/attach.rs`, ADR 1270. Redraw it when a page stating a loss may carry text that
 is neither a fact computed from the file nor the fixed vocabulary, when a remedy is carried out
 without an `xmpMM:History` entry, or when `rewrite.rs` starts deciding.
 
@@ -779,6 +785,9 @@ caller through `crates/pdf-archive-convert/src/lib.rs::Converted`'s `conversion`
   types a producer wrote is in the file and not in the sentence (`unmapped_types`, ADR 9367), and
   under each the standard types a role map could name for it, narrowed only where ISO 32000-1
   section 14.8.4.2 narrows them: an element holding content directly is no grouping element (ADR 9391).
+  A file kept as an attachment is named with its relationship and its description, and where what
+  it keeps is only part of what went, the decision's sentence names the rest as lost: the XFDF file
+  of a form's values beside the actions it could not hold (`PRESERVED_AS_XFDF`, ADR 9407).
 - **For a program**, `Conversion::to_json` under `--report=json`: the same report as RFC 0002
   section 4.5's JSON, one key per field — `decided` with each row's `decision` word and `rewrite`
   (a refused row's `because` word and `reason` instead, and its `cause` where a reader's own error
@@ -847,7 +856,7 @@ flowchart TD
 `crates/pdf-model/src/xmp.rs`,
 `crates/quorra-transform/src/bin/quorra-transform.rs`, `crates/pdf-transform/src/executor.rs`,
 `crates/quorra-transform/src/bin/quorra-transform-worker.rs`, `crates/pdf-transform/src/lib.rs`
-(`Exit`, `Report::exit`, `Report::failure_to_json`, `Unopened`, `shortfall_json`), `crates/pdf-archive-convert/src/profiles.rs`, ADR 0927, ADR 2140, ADR 6269, ADR 6653, ADR 7789, ADR 7853, ADR 9134, ADR 9167, ADR 9367 and ADR 9391. Redraw it
+(`Exit`, `Report::exit`, `Report::failure_to_json`, `Unopened`, `shortfall_json`), `crates/pdf-archive-convert/src/profiles.rs`, ADR 0927, ADR 2140, ADR 6269, ADR 6653, ADR 7789, ADR 7853, ADR 9134, ADR 9167, ADR 9367, ADR 9391 and ADR 9407. Redraw it
 when an exit status joins or leaves, when a
 field joins the report without joining both its forms, when the statement page
 (`Conversion.statement`) stops being named in the report, or when the tool loop leaves the caller.

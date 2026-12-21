@@ -108,21 +108,12 @@ remedy = "preserve"        # built: un-hide rather than remove; this profile kee
 # The cost is the surprising one and an operator of this profile has to accept it: review comments
 # and conditional stamps the producer hid become visible and printable.
 
-# The rollover and down appearances can be kept only as attached files, and ISO 19005-2 section 6.8
-# and ISO 19005-4 section 6.9 admit an embedded file only where it is itself PDF/A; PDF/A-4f and
-# PDF/A-4e lift that. So everywhere else this profile's rule — never discard — leaves `stop`.
+# The rollover and down appearances could be kept only as attached files, at PDF/A-4f and PDF/A-4e
+# alone, and nothing is built for that: by the owner's A2608 this profile's rule — never discard —
+# leaves `stop` at all six targets, refusing a document with an interaction appearance rather than
+# losing or reshaping it.
 [site."annotations/appearance-dictionary-holds-only-normal"]
 remedy = "stop"
-
-[site."annotations/appearance-dictionary-holds-only-normal".target."4f"]
-remedy = "preserve"
-keep = ["attach"]
-on-failure = "stop"
-
-[site."annotations/appearance-dictionary-holds-only-normal".target."4e"]
-remedy = "preserve"
-keep = ["attach"]
-on-failure = "stop"
 
 # ---------------------------------------------------------------------------------------------
 # Behaviour. The standard's own archival route for form logic is an embedded XFDF file, which only

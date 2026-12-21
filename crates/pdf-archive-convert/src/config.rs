@@ -1157,6 +1157,16 @@ const PRESERVABLE_INFORMATION: [&str; 2] = [
 /// for an operator who does not want it kept. `doc/adr/1270`.
 const PRESERVABLE_XFA: [&str; 1] = ["forms/no-xfa-key"];
 
+/// The one requirement a built `preserve` answers by attaching an XFDF file of the form's values.
+///
+/// ISO 19005-4 section 6.4.1 names the route: a processor that removes the actions and still keeps
+/// a form's values or logic keeps them as an XFDF embedded file whose relationship is `FormData`.
+/// The XFDF text this tree holds has an element for a field's value and none for a widget's or a
+/// field's action, so what the file keeps is the values and the action still goes, named
+/// ([`super::xfdf`], `doc/adr/9407`). The key is `as = "xfdf"` because the profiles' rows already
+/// state it, and a `preserve` naming no format has asked for no mechanism at all.
+pub(super) const PRESERVABLE_AS_XFDF: &str = "forms/no-action-on-widget-or-field";
+
 /// The requirements a built `preserve` answers by keeping the content where it already is.
 ///
 /// Neither of `doc/rfc/0007` section 4.6.1's two mechanisms, and so neither a `placement` nor an
@@ -1491,6 +1501,11 @@ const ATTACHING_NEEDS_A_FLAVOUR: &str = "this target requires every embedded fil
      and doc/pdf-a-conversion-limits.md section 9 is why this converter will not switch to one \
      for you: choose `original = \"page\"` to keep the content in the document's body instead";
 
+/// Whether `row` answers [`PRESERVABLE_AS_XFDF`] with the XFDF file `as` names.
+fn preserves_as_xfdf(row: &Row) -> bool {
+    row.remedy == Kind::Preserve && row.site == PRESERVABLE_AS_XFDF && row.as_xfdf
+}
+
 /// Whether one row is a `preserve` at a packet site this version carries out.
 ///
 /// Two keys have to agree before it is: `fresh-packet` must be true, because a site left with no
@@ -1818,6 +1833,9 @@ struct Row {
     /// `keep-media` — whether a removed Screen or Movie annotation's clip stays as an embedded
     /// file.
     keep_media: Option<Placement>,
+    /// `as = "xfdf"` — whether a removed widget or field action leaves the form's values behind
+    /// as an XFDF file ([`PRESERVABLE_AS_XFDF`]).
+    as_xfdf: bool,
     /// `winner` — which of a colourant's disagreeing definitions the archive keeps.
     winner: Option<Winner>,
     /// `write-mode` — which of an embedded `CMap`'s two write-mode statements stands.
@@ -2261,6 +2279,8 @@ impl Configuration {
                 Kind::Preserve if PRESERVABLE_XFA.contains(&row.site.as_str()) => {
                     row.keep_xfa == Some(Placement::Attach)
                 }
+                // ISO 19005-4 section 6.4.1's XFDF route, which `as` names ([`PRESERVABLE_AS_XFDF`]).
+                Kind::Preserve if row.site == PRESERVABLE_AS_XFDF => row.as_xfdf,
                 Kind::Preserve => match row.placement {
                     Some(Placement::Append) => PRESERVABLE_BY_PAGE.contains(&row.site.as_str()),
                     Some(Placement::Attach) => self.derivation(row).is_some(),
@@ -2420,6 +2440,7 @@ impl Configuration {
                     || (row.remedy == Kind::Preserve
                         && PRESERVABLE_XFA.contains(&row.site.as_str())
                         && row.keep_xfa == Some(Placement::Attach))
+                    || preserves_as_xfdf(row)
                     || (row.remedy == Kind::Discard
                         && row.states_the_loss
                         && (DERIVABLE.contains(&row.site.as_str())
@@ -2443,13 +2464,15 @@ impl Configuration {
                                 && row.site != EMBEDDABLE_CMAP
                                 && !PRESERVABLE_INFORMATION.contains(&row.site.as_str())
                                 && !PRESERVABLE_XFA.contains(&row.site.as_str())
+                                && row.site != PRESERVABLE_AS_XFDF
                                 && !CLAIMS_RECORDED.contains(&row.site.as_str())
                                 && row.site != PERMISSIONS_RECORDED
                         }
                     },
                 by_attachment: row.original.is_some_and(Original::attaches_it)
                     || (PRESERVABLE_XFA.contains(&row.site.as_str())
-                        && row.keep_xfa == Some(Placement::Attach)),
+                        && row.keep_xfa == Some(Placement::Attach))
+                    || preserves_as_xfdf(row),
                 discard_undeterminable: row.undeterminable == Kind::Discard,
                 no_page_carries: if ((keeps_per_object(row) || keeps_marks_per_annotation(row))
                     && row.on_failure == Kind::Discard)
@@ -2626,7 +2649,8 @@ fn check_rows(
             && row.original.is_some_and(Original::attaches_it))
             || (row.remedy == Kind::Preserve
                 && PRESERVABLE_XFA.contains(&row.site.as_str())
-                && row.keep_xfa == Some(Placement::Attach));
+                && row.keep_xfa == Some(Placement::Attach))
+            || preserves_as_xfdf(row);
         if attaches && requirement_binds(&row.site, target) && !holds_a_file_unchanged(target) {
             return Err(ConfigError::NotBuiltThatWay {
                 line: row.line,
@@ -2913,6 +2937,7 @@ fn row(tbl: &toml::Table, site: String, remedy: Kind) -> Result<Row, ConfigError
     let disagreeing = kind_or_stop(tbl, "disagreeing");
     let keep_xfa = keeps_the_xfa(tbl, &site)?;
     let keep_media = keeps_the_media(tbl, &site)?;
+    let as_xfdf = as_xfdf_key(tbl, &site)?;
     let write_mode = write_mode_key(tbl, &site)?;
     let name_template = name_template_key(tbl, &site)?;
     let profile_text = (
@@ -2963,6 +2988,7 @@ fn row(tbl: &toml::Table, site: String, remedy: Kind) -> Result<Row, ConfigError
         disagreeing,
         keep_xfa,
         keep_media,
+        as_xfdf,
         winner,
         shipped_cmaps,
         write_mode,
@@ -3334,6 +3360,21 @@ fn keeps_the_xfa(tbl: &toml::Table, site: &str) -> Result<Option<Placement>, Con
             site: site.to_owned(),
             key: "keep-xfa".to_owned(),
             wanted: "the string \"attach\"",
+            found: "another word",
+        }),
+    }
+}
+
+/// `as`, whose one word is `xfdf` ([`PRESERVABLE_AS_XFDF`]).
+fn as_xfdf_key(tbl: &toml::Table, site: &str) -> Result<bool, ConfigError> {
+    match tbl.get("as").and_then(Value::as_text) {
+        None => Ok(false),
+        Some("xfdf") => Ok(true),
+        Some(_) => Err(ConfigError::WrongValue {
+            line: tbl.line,
+            site: site.to_owned(),
+            key: "as".to_owned(),
+            wanted: "the string \"xfdf\"",
             found: "another word",
         }),
     }

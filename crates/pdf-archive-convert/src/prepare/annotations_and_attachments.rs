@@ -1124,6 +1124,13 @@ pub(super) fn the_attached_files(
     } else {
         None
     };
+    // ISO 19005-4 section 6.4.1's XFDF file, written where the operator asked for the form's values
+    // kept as the widgets' and fields' actions go (`doc/adr/9407`).
+    let form_values = if asked(super::super::config::PRESERVABLE_AS_XFDF) {
+        Some(super::super::xfdf::of_the_form(document, catalog)?)
+    } else {
+        None
+    };
     let mut filings =
         kept_attachments(document, failed, forbidden, embedded.map(|files| &files.at));
     filings.extend(kept_media(document, plan, failed, forbidden));
@@ -1131,7 +1138,12 @@ pub(super) fn the_attached_files(
         Some((site, bytes)) => Some((site, bytes?)),
         None => None,
     };
-    if packets.is_empty() && resource.is_none() && filings.is_empty() && signed_source.is_none() {
+    if packets.is_empty()
+        && resource.is_none()
+        && form_values.is_none()
+        && filings.is_empty()
+        && signed_source.is_none()
+    {
         return Err(Because::NotBuiltYet(NOT_ASKED_FOR));
     }
     let mut keeps: Vec<super::super::attach::Keeping<'_>> = Vec::new();
@@ -1148,6 +1160,7 @@ pub(super) fn the_attached_files(
                     ),
                     bytes,
                     media_type: super::super::attach::MEDIA_TYPE,
+                    relationship: super::super::attach::RELATIONSHIP,
                 }),
         );
     }
@@ -1160,12 +1173,44 @@ pub(super) fn the_attached_files(
                 .to_owned(),
             bytes,
             media_type: super::super::attach::MEDIA_TYPE,
+            relationship: super::super::attach::RELATIONSHIP,
         });
     }
+    keeps.extend(form_values.as_ref().map(form_data_keeping));
     if let Some((site, bytes)) = signed_source {
         keeps.push(source_keeping(site, bytes));
     }
     super::super::attach::attach(document, catalog, &keeps, &filings, spare)
+}
+
+/// ISO 19005-4 section 6.4.1's XFDF file of the form's values, kept under its site with the
+/// relationship the clause names (`doc/adr/9407`).
+fn form_data_keeping(values: &super::super::xfdf::FormData) -> super::super::attach::Keeping<'_> {
+    super::super::attach::Keeping {
+        site: super::super::config::PRESERVABLE_AS_XFDF,
+        name: super::super::xfdf::FILE_NAME.to_owned(),
+        description: form_data_description(values),
+        bytes: &values.bytes,
+        media_type: super::super::xfdf::MEDIA_TYPE,
+        relationship: super::super::attach::FORM_DATA,
+    }
+}
+
+/// What the XFDF file holds and what it could not, in the words the report and Table 43's `/Desc`
+/// both use.
+fn form_data_description(values: &super::super::xfdf::FormData) -> String {
+    let mut description = format!(
+        "the interactive form's {} fields and the {} values they state, as XFDF, written when the \
+         actions on its widgets and fields were removed; XFDF has no element for those actions, \
+         so they are not in it",
+        values.fields, values.values
+    );
+    if values.unnamed > 0 {
+        description.push_str(", nor the values of ");
+        description.push_str(&values.unnamed.to_string());
+        description.push_str(" field dictionaries stating no partial name");
+    }
+    description
 }
 
 /// The source, whole, kept under `site`: for a signed one the only way an archive keeps the
@@ -1193,6 +1238,7 @@ fn source_keeping<'a>(site: &'static str, bytes: &'a [u8]) -> super::super::atta
         .to_owned(),
         bytes,
         media_type: super::super::attach::SIGNED_ORIGINAL_MEDIA_TYPE,
+        relationship: super::super::attach::RELATIONSHIP,
     }
 }
 
