@@ -278,12 +278,8 @@ fn other_packets(
     resource: &Resource,
 ) -> Result<(Packet, Option<(Packet, usize)>), Unclearable> {
     let datasets = &resource.datasets;
-    let catalog = document.catalog().map_err(Unclearable::Catalog)?;
-    let form = document.get_key(&catalog, "AcroForm");
-    let entry = form
-        .as_dict()
-        .map_or(Object::Null, |form| document.get_key(form, "XFA"));
-    let Object::Array(packets) = entry else {
+    document.catalog().map_err(Unclearable::Catalog)?;
+    let Some(super::Entry::Packets(packets)) = super::entry(document) else {
         // The stream form: one document, which `Resource::read` parsed as the datasets packet.
         repeated(
             datasets
@@ -302,20 +298,7 @@ fn other_packets(
         let form = datasets.tree().child(0, "form").map(|root| (whole(), root));
         return Ok((whole(), form));
     };
-    let named = |wanted: &str| {
-        packets
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .find_map(|pair| match pair {
-                [Object::String(name), Object::Reference(id)]
-                    if pdf_syntax::text_string(name) == wanted =>
-                {
-                    Some(*id)
-                }
-                _ => None,
-            })
-    };
+    let named = |wanted: &str| super::named_packet(&packets, wanted);
     let read = |id: ObjectId, name: &'static str| {
         packet(document, id, name)
             .map(|(text, tree)| Packet {

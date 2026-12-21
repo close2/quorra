@@ -62,6 +62,19 @@ pub(super) use split::Moved;
 /// enclosed by the structure element and its children" as `/ActualText` is (ADR 3926).
 const ELEMENT_DESCRIBING: [&[u8]; 4] = [b"ActualText", b"Alt", b"E", b"Phoneme"];
 
+/// The standard attributes that describe an element's content in words, each with the owners
+/// (`/O`) whose attribute objects may not define it: §14.8.5.7's Table 384 `/Summary`, "\[a]
+/// summary of the table's purpose and structure", which that clause allows in attribute objects
+/// whose owner is `Table` or any other owner but `Layout`, `List`, `PrintField` and `Artifact`,
+/// and §14.8.5.6's Table 383 `/Desc`,
+/// the field's alternate name, allowed under `PrintField` or any owner but `Layout`, `List`,
+/// `Table` and `Artifact`. An element that loses its [`ELEMENT_DESCRIBING`] entries loses these
+/// with them (2324-D13).
+const ATTRIBUTE_DESCRIBING: [(&str, [&[u8]; 4]); 2] = [
+    ("Summary", [b"Layout", b"List", b"PrintField", b"Artifact"]),
+    ("Desc", [b"Layout", b"List", b"Table", b"Artifact"]),
+];
+
 /// The entries of a field that hold or restore its value (Table 226, Table 228), and a choice
 /// field's `/I`, Table 230's "array of integers … representing the zero-based indices in the Opt
 /// array of the currently selected option items", which with the `/Opt` kept states the value
@@ -252,6 +265,176 @@ fn without(dict: &Dictionary, keys: &[&[u8]]) -> Option<(Dictionary, Vec<String>
         }
     }
     (!dropped.is_empty()).then_some((out, dropped))
+}
+
+/// Writes `element` without `keys` and, where those are [`ELEMENT_DESCRIBING`]'s, without its
+/// attribute objects' describing entries; answers what was dropped and whether the element's type
+/// requires the description it lost, or `None` where nothing was dropped.
+fn undescribe(
+    document: &Document,
+    tree: &Dictionary,
+    element: &mut Dictionary,
+    keys: &[&[u8]],
+) -> Option<(Vec<String>, bool)> {
+    let (mut written, mut dropped) =
+        without(element, keys).unwrap_or_else(|| (element.clone(), Vec::new()));
+    if keys.contains(&&b"Alt"[..]) {
+        dropped.extend(without_describing_attributes(document, &mut written));
+    }
+    if dropped.is_empty() {
+        return None;
+    }
+    let described = dropped
+        .iter()
+        .any(|key| matches!(key.trim_start_matches('/'), "Alt" | "ActualText"));
+    let required = described && requires_description(document, tree, element);
+    *element = written;
+    Some((dropped, required))
+}
+
+/// Takes [`ATTRIBUTE_DESCRIBING`]'s entries out of the attribute objects `element`'s `/A` holds,
+/// answering each one taken as `/A /Summary` or `/A /Desc`.
+///
+/// Table 355's `/A` is one attribute object or an array of them, each optionally followed by a
+/// revision number, and each may be indirect. An object holding a describing entry is written
+/// back into `/A` directly, without it: the indirect object may be shared with an element the
+/// removal did not reach, which keeps its own reference to it. Attribute objects reached through
+/// `/C`'s class map are shared by every element of the class and are not changed here.
+fn without_describing_attributes(document: &Document, element: &mut Dictionary) -> Vec<String> {
+    let mut dropped = Vec::new();
+    let mut stripped = |entry: &Object| -> Option<Object> {
+        let resolved = match entry {
+            Object::Reference(id) => document.get(*id),
+            other => other.clone(),
+        };
+        let attributes = resolved.as_dict()?;
+        let owner = attributes.get("O").and_then(Object::as_name)?;
+        let mut written = attributes.clone();
+        for (key, excluded) in ATTRIBUTE_DESCRIBING {
+            if !excluded.contains(&owner.as_bytes()) && written.remove(key).is_some() {
+                dropped.push(format!("/A /{key}"));
+            }
+        }
+        (written.len() < attributes.len()).then_some(Object::Dictionary(written))
+    };
+    let replaced = match element.get("A") {
+        Some(Object::Array(entries)) => {
+            let mut changed = false;
+            let entries: Vec<Object> = entries
+                .iter()
+                .map(|entry| {
+                    stripped(entry).map_or_else(
+                        || entry.clone(),
+                        |written| {
+                            changed = true;
+                            written
+                        },
+                    )
+                })
+                .collect();
+            changed.then(|| Object::Array(entries.into()))
+        }
+        Some(single) => stripped(single),
+        None => None,
+    };
+    if let Some(replaced) = replaced {
+        element.insert(Name::new(&b"A"[..]), replaced);
+    }
+    dropped
+}
+
+/// The entry under which an annotation of each subtype holds a payload of its own, beside its
+/// appearance: §12.5.6.15's `FileAttachment` `/FS`, the file it attaches; §12.5.6.16's `Sound`
+/// `/Sound`; §12.5.6.17's `Movie` `/Movie`; §12.5.6.18's `Screen` `/A`, the rendition action
+/// that plays its media; and §13.7.2's `RichMedia` `/RichMediaContent`, its assets.
+const PAYLOADS: [(&[u8], &str); 5] = [
+    (b"FileAttachment", "FS"),
+    (b"Sound", "Sound"),
+    (b"Movie", "Movie"),
+    (b"Screen", "A"),
+    (b"RichMedia", "RichMediaContent"),
+];
+
+/// The most objects one payload's walk reads: a file specification, its `/EF` and `/RF`, a
+/// rendition's media clip and their streams are a handful, so the bound only stops a file
+/// built to make the walk long.
+const MAX_PAYLOAD_OBJECTS: usize = 64;
+
+/// Each removed annotation whose payload ([`PAYLOADS`]) the output still writes, named with
+/// the objects it still writes (2324-D12).
+///
+/// The annotation is written as `null`, so its payload is written only where something else
+/// reaches it — an `/EmbeddedFiles` name tree, an `/AF` array, another annotation — and that
+/// copy is ADR 3725's *elsewhere*: carried as the producer wrote it, and named so that removing
+/// it is the reader's decision rather than an accident. `written` answers whether the output
+/// carries an object unchanged.
+pub(super) fn carried_payloads(
+    document: &Document,
+    gone: &HashSet<ObjectId>,
+    written: &dyn Fn(ObjectId) -> bool,
+) -> Vec<String> {
+    let mut gone: Vec<ObjectId> = gone.iter().copied().collect();
+    gone.sort_by_key(|id| (id.number, id.generation));
+    let mut out = Vec::new();
+    for annotation in gone {
+        let Some(dict) = document.get(annotation).as_dict().cloned() else {
+            continue;
+        };
+        let subtype = document.get_key(&dict, "Subtype");
+        let Some(subtype) = subtype.as_name() else {
+            continue;
+        };
+        let Some((named, key)) = PAYLOADS
+            .iter()
+            .find(|(named, _)| subtype.as_bytes() == *named)
+        else {
+            continue;
+        };
+        let Some(payload) = dict.get(key) else {
+            continue;
+        };
+        let carried: Vec<String> = reached(document, payload)
+            .into_iter()
+            .filter(|id| written(*id))
+            .map(|id| format!("{} {} R", id.number, id.generation))
+            .collect();
+        if !carried.is_empty() {
+            out.push(format!(
+                "the /{} annotation {} {} R, which the removal took, has its /{key} still \
+                 written in {}",
+                String::from_utf8_lossy(named),
+                annotation.number,
+                annotation.generation,
+                carried.join(", ")
+            ));
+        }
+    }
+    out
+}
+
+/// The indirect objects `from` reaches, itself included where it is a reference, breadth first
+/// and at most [`MAX_PAYLOAD_OBJECTS`] of them.
+fn reached(document: &Document, from: &Object) -> Vec<ObjectId> {
+    let mut found: Vec<ObjectId> = Vec::new();
+    let mut queue: VecDeque<Object> = VecDeque::from([from.clone()]);
+    while let Some(object) = queue.pop_front() {
+        match object {
+            Object::Reference(id) => {
+                if found.len() >= MAX_PAYLOAD_OBJECTS || found.contains(&id) {
+                    continue;
+                }
+                found.push(id);
+                queue.push_back(document.get(id));
+            }
+            Object::Array(items) => queue.extend(items.iter().cloned()),
+            Object::Dictionary(dict) => queue.extend(dict.iter().map(|(_, value)| value.clone())),
+            Object::Stream(stream) => {
+                queue.extend(stream.dict.iter().map(|(_, value)| value.clone()));
+            }
+            _ => {}
+        }
+    }
+    found
 }
 
 /// The fields whose value a removed widget showed: each field, from the widget up its `/Parent`
@@ -1418,13 +1601,7 @@ fn restate(
                 ));
             }
             let dropped = at_path(&mut dict, &item.place.path, &mut |element| {
-                let (written, dropped) = without(element, &item.keys)?;
-                let described = dropped
-                    .iter()
-                    .any(|key| matches!(key.trim_start_matches('/'), "Alt" | "ActualText"));
-                let required = described && requires_description(document, tree, element);
-                *element = written;
-                Some((dropped, required))
+                undescribe(document, tree, element, &item.keys)
             });
             let Some((dropped, required)) = dropped else {
                 continue;

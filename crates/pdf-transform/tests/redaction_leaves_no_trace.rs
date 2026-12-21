@@ -13,7 +13,8 @@
 //!
 //! - **in the region**, removed: the page's content, the `/ActualText` of a marked-content
 //!   sequence the removal took, the `/ActualText`, `/Alt`, `/E` and `/T` of the structure element
-//!   that sequence belongs to and of its ancestors, the page's own `/Metadata` packet, every
+//!   that sequence belongs to and of its ancestors, with the `/Summary` and `/Desc` of their
+//!   attribute objects (§14.8.5.7), the page's own `/Metadata` packet, every
 //!   annotation whose rectangle meets the region with its `/Contents`, `/RC` and appearance, a
 //!   field whose widget is there with its `/V`, the same field's value in the XFA resource — its
 //!   `datasets` data value, its `form` packet value and its template default (§K.2, ADR 3789) —
@@ -185,10 +186,12 @@ fn fixture_objects(template_field: &str) -> Vec<String> {
             .to_owned(),
         // 23
         "<< /Nums [0 [6 0 R 10 0 R]] >>".to_owned(),
-        // 24: the document element, whose subtree holds both.
+        // 24: the document element, whose subtree holds both; its attribute objects describe
+        // the subtree in words (§14.8.5.6, §14.8.5.7).
         format!(
             "<< /Type /StructElem /S /Document /P 9 0 R /K [6 0 R 10 0 R] /ActualText \
-             (doc-actual KEEP {SECRET}) >>"
+             (doc-actual KEEP {SECRET}) /A [<< /O /Table /Summary (doc-summary {SECRET}) >> 0 \
+             << /O /PrintField /Desc (doc-desc {SECRET}) >>] >>"
         ),
         // 25
         stream("/Type /EmbeddedFile", &format!("embedded {SECRET}")),
@@ -884,4 +887,34 @@ fn an_object_reference_to_a_removed_annotation_leaves_its_element() {
         vec![Some(0)],
         "the element holds its marked content alone"
     );
+}
+
+/// A file attachment annotation in the region is written as `null`, and the file it attaches is
+/// written only where something else reaches it: here the document's `/EmbeddedFiles` names the
+/// same file specification, so the file is carried, and the report names it as the removed
+/// annotation's `/FS` (ADR 3725's *elsewhere*; 2324-D12) without quoting what it holds.
+#[test]
+fn a_removed_attachment_s_file_reached_elsewhere_is_named() {
+    let mut objects = fixture_objects("name");
+    objects[2] = objects[2].replace("22 0 R]", "22 0 R 33 0 R]");
+    assert!(objects[2].contains("33 0 R"));
+    // 33: a file attachment inside the region, attaching the file `/EmbeddedFiles` names.
+    objects.push(
+        "<< /Type /Annot /Subtype /FileAttachment /Rect [30 95 40 105] /FS 17 0 R >>".to_owned(),
+    );
+    let (report, _) = redact(assemble(&objects, "/Info 27 0 R"));
+    let named: Vec<&str> = report
+        .warnings
+        .iter()
+        .map(|warning| warning.detail.as_str())
+        .filter(|detail| detail.contains("/FileAttachment annotation 33 0 R"))
+        .collect();
+    assert!(
+        named
+            .iter()
+            .any(|detail| detail.contains("/FS") && detail.contains("17 0 R")),
+        "the attachment's file is named: {:#?}",
+        report.warnings
+    );
+    assert!(named.iter().all(|detail| !detail.contains(SECRET)));
 }

@@ -11,6 +11,7 @@
 
 mod tokens;
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::ops::Range;
@@ -524,7 +525,7 @@ pub fn parse(bytes: &[u8]) -> Result<Tree, XmlError> {
                     .and_then(|&index| elements.get_mut(index))
                     .ok_or_else(unbalanced)?;
                 let mut expanded = String::with_capacity(value.len());
-                kept_reference |= expand(value, references, &mut expanded);
+                kept_reference |= expand(&attribute_spaces(value), references, &mut expanded);
                 if let Some(declared) = declared(prefix, local) {
                     element.declarations.push((declared, expanded.clone()));
                 }
@@ -692,9 +693,9 @@ fn content(element: Option<&mut Element>, token: &Token<'_>) -> bool {
     };
     match token {
         Token::Text { text, references } => {
-            return expand(text, *references, &mut element.text);
+            return expand(&line_ends(text), *references, &mut element.text);
         }
-        Token::Cdata(text) => element.text.push_str(text),
+        Token::Cdata(text) => element.text.push_str(&line_ends(text)),
         Token::Instruction { target, content } if element.instructions.len() < MAX_INSTRUCTIONS => {
             element.instructions.push((
                 (*target).to_owned(),
@@ -704,6 +705,36 @@ fn content(element: Option<&mut Element>, token: &Token<'_>) -> bool {
         _ => {}
     }
     false
+}
+
+/// `written` as XML 1.0 section 2.11 hands it to the application: "translating both the
+/// two-character sequence #xD #xA and any #xD that is not followed by #xA to a single #xA
+/// character". A carriage return written as the reference `&#xD;` is not a line end and stays,
+/// because the references are expanded after this. Text with no carriage return, all but every
+/// packet, is not copied.
+fn line_ends(written: &str) -> Cow<'_, str> {
+    if written.contains('\r') {
+        Cow::Owned(written.replace("\r\n", "\n").replace('\r', "\n"))
+    } else {
+        Cow::Borrowed(written)
+    }
+}
+
+/// An attribute's value as XML 1.0 section 3.3.3 normalises it, before its references are
+/// expanded: its line ends as section 2.11 reads them, then "\[f]or a white space character
+/// (#x20, #xD, #xA, #x9), append a space character (#x20) to the normalized value". A packet
+/// declares no attribute types, so every value is CDATA and nothing further is trimmed or
+/// collapsed; a tab or a line feed written as a reference stays, as for line ends.
+fn attribute_spaces(written: &str) -> Cow<'_, str> {
+    if written.contains(['\t', '\n', '\r']) {
+        Cow::Owned(
+            written
+                .replace("\r\n", " ")
+                .replace(['\t', '\n', '\r'], " "),
+        )
+    } else {
+        Cow::Borrowed(written)
+    }
 }
 
 /// Appends `written` to `out` with XML's references expanded, answering whether one no entity
@@ -1033,6 +1064,29 @@ mod tests {
             assert!(matches!(parse(mismatched), Err(XmlError::Malformed(_))));
         }
         assert!(parse(b"<x:a></x:a>").is_ok());
+    }
+
+    /// XML 1.0 section 2.11: a CRLF and a lone CR in character data, CDATA included, reach the
+    /// reader as one line feed; a carriage return written as `&#xD;` is a character and stays.
+    #[test]
+    fn line_ends_are_normalised_on_read() {
+        let tree = parse(b"<a>x\r\ny\rz<b><![CDATA[p\r\nq]]></b><c>r&#xD;\r\ns</c></a>")
+            .expect("well formed");
+        let text = |at: usize| tree.get(at).expect("an element").text.clone();
+        assert_eq!(text(0), "x\ny\nz");
+        assert_eq!(text(1), "p\nq");
+        assert_eq!(text(2), "r\r\ns");
+    }
+
+    /// XML 1.0 section 3.3.3: a tab, a line feed, a carriage return and a CRLF in an attribute's
+    /// value each read as one space, and nothing is trimmed (every value of a packet is CDATA);
+    /// written as references they stay the characters they name.
+    #[test]
+    fn attribute_whitespace_is_normalised() {
+        let tree = parse(b"<a v=\" x\ty\nz\r\nw \" r=\"&#x9;&#xA;\"/>").expect("well formed");
+        let a = tree.get(0).expect("a");
+        assert_eq!(a.attribute("v"), Some(" x y z w "));
+        assert_eq!(a.attribute("r"), Some("\t\n"));
     }
 
     /// An element holds its attributes, in their order, in a list of their number, and its text,

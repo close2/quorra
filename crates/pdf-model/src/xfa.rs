@@ -50,8 +50,9 @@ pub struct Stated {
     /// §K.2 allows: "either a stream containing the entire XFA resource or an array specifying
     /// individual packets that together make up the XFA resource".
     ///
-    /// An entry of any other type is not an XFA resource under that sentence and is not counted;
-    /// nothing in this program reads the entry, so there is nothing for it to have failed at.
+    /// An entry of any other type is not an XFA resource under that sentence and is not counted,
+    /// as every reader of the entry in this module declines it: they read it through one
+    /// function, so this answer and theirs cannot differ.
     pub resource: bool,
     /// Table 29's `/NeedsRendering` is `true` in the catalog: "It specifies whether the document
     /// shall be regenerated when the document is first opened."
@@ -75,13 +76,7 @@ pub fn stated(document: &Document) -> Option<Stated> {
         document.get_key(&catalog, "NeedsRendering"),
         Object::Boolean(true)
     );
-    let form = document.get_key(&catalog, "AcroForm");
-    let resource = form.as_dict().is_some_and(|form| {
-        matches!(
-            document.get_key(form, "XFA"),
-            Object::Stream(_) | Object::Array(_)
-        )
-    });
+    let resource = entry(document).is_some();
     (resource || needs_rendering).then_some(Stated {
         resource,
         needs_rendering,
@@ -197,34 +192,15 @@ impl Resource {
     ///
     /// [`PacketError`], whose variants are the reasons.
     pub fn read(document: &Document) -> Option<Result<Self, PacketError>> {
-        // not a repair: an unreadable catalog declines (None), the answer for a document with no
-        //   `/AcroForm`; nothing is read in its place, and the catalog's own failure is recorded
-        //   where the page tree reads it (CATALOG_UNREADABLE).
-        let catalog = document.catalog().ok()?;
-        let form = document.get_key(&catalog, "AcroForm");
-        let form = form.as_dict()?;
-        Some(match form.get("XFA")?.clone() {
-            Object::Reference(id) => match document.get(id) {
-                Object::Stream(_) => Self::from_stream(document, id),
-                Object::Array(packets) => Self::from_packets(document, &packets),
-                _ => return None,
-            },
-            Object::Array(packets) => Self::from_packets(document, &packets),
-            _ => return None,
+        Some(match entry(document)? {
+            Entry::Stream(id) => Self::from_stream(document, id),
+            Entry::Packets(packets) => Self::from_packets(document, &packets),
         })
     }
 
     fn from_stream(document: &Document, id: ObjectId) -> Result<Self, PacketError> {
         let (text, tree) = packet(document, id, "XDP")?;
-        // The `template` packet is a child of the `xdp:xdp` root. A `config` packet before it
-        // holds a `template` element of its own, the configuration's (XFA 3.3 page 1335), which
-        // is not the form's (ADR 2482).
-        let template = tree
-            .child(0, "template")
-            // Only a stream whose root has no `template` child falls back to any depth: it is
-            // not the shape §K.2 gives, and a configuration's `template` can be picked there.
-            .or_else(|| tree.first("template"))
-            .ok_or(PacketError::Missing("template"))?;
+        let template = stream_template(&tree).ok_or(PacketError::Missing("template"))?;
         let datasets = tree
             .first("datasets")
             .ok_or(PacketError::Missing("datasets"))?;
@@ -244,20 +220,7 @@ impl Resource {
     /// §K.2's array: "an array specifying individual packets", each a name and a stream, which
     /// its EXAMPLE 1 writes as a text string followed by a reference.
     fn from_packets(document: &Document, packets: &[Object]) -> Result<Self, PacketError> {
-        let named = |wanted: &str| {
-            packets
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .find_map(|pair| match pair {
-                    [Object::String(name), Object::Reference(id)]
-                        if pdf_syntax::text_string(name) == wanted =>
-                    {
-                        Some(*id)
-                    }
-                    _ => None,
-                })
-        };
+        let named = |wanted: &str| named_packet(packets, wanted);
         let template_id = named("template").ok_or(PacketError::Missing("template"))?;
         let datasets_id = named("datasets").ok_or(PacketError::Missing("datasets"))?;
         // The template's tree is dropped once its containers are read, before the `datasets`
@@ -425,18 +388,9 @@ pub fn merged_with_template(
 /// as those defaults too, which is the answer a reader that cannot locate the element has.
 #[must_use]
 pub fn config(document: &Document) -> Option<Config> {
-    // not a repair: an unreadable catalog declines (None), as `Resource::read` does.
-    let catalog = document.catalog().ok()?;
-    let form = document.get_key(&catalog, "AcroForm");
-    let form = form.as_dict()?;
-    let stated = match form.get("XFA")?.clone() {
-        Object::Reference(id) => match document.get(id) {
-            Object::Stream(_) => Some((id, "XDP")),
-            Object::Array(packets) => config_packet(&packets).map(|id| (id, "config")),
-            _ => return None,
-        },
-        Object::Array(packets) => config_packet(&packets).map(|id| (id, "config")),
-        _ => return None,
+    let stated = match entry(document)? {
+        Entry::Stream(id) => Some((id, "XDP")),
+        Entry::Packets(packets) => named_packet(&packets, "config").map(|id| (id, "config")),
     };
     let Some((id, name)) = stated else {
         return Some(Config::default());
@@ -451,15 +405,58 @@ pub fn config(document: &Document) -> Option<Config> {
     Some(Config::default())
 }
 
-/// The stream §K.2's array names `config`, where it names one.
-fn config_packet(packets: &[Object]) -> Option<ObjectId> {
+/// The form's `template` element in the stream form's one tree, read the same way by
+/// [`Resource::read`] and [`merged`].
+///
+/// The `template` packet is a child of the `xdp:xdp` root. A `config` packet before it holds a
+/// `template` element of its own, the configuration's (XFA 3.3 page 1335), which is not the
+/// form's (ADR 2482). Only a stream whose root has no `template` child falls back to any depth:
+/// it is not the shape §K.2 gives, and a configuration's `template` can be picked there.
+fn stream_template(tree: &xml::Tree) -> Option<usize> {
+    tree.child(0, "template").or_else(|| tree.first("template"))
+}
+
+/// §K.2's two forms of the interactive form dictionary's `/XFA` entry: "either a stream
+/// containing the entire XFA resource or an array specifying individual packets that together
+/// make up the XFA resource".
+enum Entry {
+    /// The stream holding the whole resource.
+    Stream(ObjectId),
+    /// The array of packets, as written.
+    Packets(std::sync::Arc<[Object]>),
+}
+
+/// The document's `/XFA` entry in one of §K.2's two forms, the one place this module reads it;
+/// `None` where the catalog names no interactive form dictionary, the dictionary states no
+/// entry, or the entry is of neither form.
+fn entry(document: &Document) -> Option<Entry> {
+    // not a repair: an unreadable catalog declines (None), the answer for a document with no
+    //   `/AcroForm`; nothing is read in its place, and the catalog's own failure is recorded
+    //   where the page tree reads it (CATALOG_UNREADABLE).
+    let catalog = document.catalog().ok()?;
+    let form = document.get_key(&catalog, "AcroForm");
+    let form = form.as_dict()?;
+    match form.get("XFA")?.clone() {
+        Object::Reference(id) => match document.get(id) {
+            Object::Stream(_) => Some(Entry::Stream(id)),
+            Object::Array(packets) => Some(Entry::Packets(packets)),
+            _ => None,
+        },
+        Object::Array(packets) => Some(Entry::Packets(packets)),
+        _ => None,
+    }
+}
+
+/// The stream §K.2's array names `wanted`, where it names one: its EXAMPLE 1 writes each packet
+/// as a text string followed by a reference.
+fn named_packet(packets: &[Object], wanted: &str) -> Option<ObjectId> {
     packets
         .as_chunks::<2>()
         .0
         .iter()
         .find_map(|pair| match pair {
             [Object::String(name), Object::Reference(id)]
-                if pdf_syntax::text_string(name) == "config" =>
+                if pdf_syntax::text_string(name) == wanted =>
             {
                 Some(*id)
             }
@@ -472,18 +469,9 @@ type MergedForm = (Template, FormDom, Option<LocaleSet>);
 
 /// The merge of [`merged`], with the locales where `locales` asks for them.
 fn merged_reading(document: &Document, locales: bool) -> Option<Result<MergedForm, MergeError>> {
-    // not a repair: an unreadable catalog declines (None), as `Resource::read` does.
-    let catalog = document.catalog().ok()?;
-    let form = document.get_key(&catalog, "AcroForm");
-    let form = form.as_dict()?;
-    Some(match form.get("XFA")?.clone() {
-        Object::Reference(id) => match document.get(id) {
-            Object::Stream(_) => merged_stream(document, id, locales),
-            Object::Array(packets) => merged_packets(document, &packets, locales),
-            _ => return None,
-        },
-        Object::Array(packets) => merged_packets(document, &packets, locales),
-        _ => return None,
+    Some(match entry(document)? {
+        Entry::Stream(id) => merged_stream(document, id, locales),
+        Entry::Packets(packets) => merged_packets(document, &packets, locales),
     })
 }
 
@@ -499,10 +487,7 @@ fn merged_stream(
         let config = tree.first("config").is_some().then_some(&tree);
         noted(document, id, LocaleSet::read(locale_set, config))
     });
-    let template = tree
-        .child(0, "template")
-        .or_else(|| tree.first("template"))
-        .ok_or(PacketError::Missing("template"))?;
+    let template = stream_template(&tree).ok_or(PacketError::Missing("template"))?;
     // XFA 3.3 page 172's `mergeMode` and the config's extended mapping rules (ADR 7181).
     let config = Config::read(&tree);
     let options = MergeOptions {
@@ -524,20 +509,7 @@ fn merged_packets(
     packets: &[Object],
     locales: bool,
 ) -> Result<MergedForm, MergeError> {
-    let named = |wanted: &str| {
-        packets
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .find_map(|pair| match pair {
-                [Object::String(name), Object::Reference(id)]
-                    if pdf_syntax::text_string(name) == wanted =>
-                {
-                    Some(*id)
-                }
-                _ => None,
-            })
-    };
+    let named = |wanted: &str| named_packet(packets, wanted);
     let template_id = named("template").ok_or(PacketError::Missing("template"))?;
     // The template's tree is dropped once its containers are read, before the `datasets` packet
     // is parsed, so that the two trees are never held together (ADR 4107).
@@ -606,20 +578,9 @@ fn noted(document: &Document, id: ObjectId, locales: LocaleSet) -> LocaleSet {
 /// sentence does not describe, so that its form is still submitted whole. `None` where the form
 /// dictionary states no resource. The whole is held to [`MAX_PACKET_BYTES`].
 fn resource_text(document: &Document) -> Option<Result<(String, xml::Tree), PacketError>> {
-    // not a repair: an unreadable catalog declines (None), the answer for a document with no
-    //   `/AcroForm`; nothing is read in its place, and the catalog's own failure is recorded
-    //   where the page tree reads it (CATALOG_UNREADABLE).
-    let catalog = document.catalog().ok()?;
-    let form = document.get_key(&catalog, "AcroForm");
-    let form = form.as_dict()?;
-    let packets = match form.get("XFA")?.clone() {
-        Object::Reference(id) => match document.get(id) {
-            Object::Stream(_) => return Some(packet(document, id, "XDP")),
-            Object::Array(packets) => packets,
-            _ => return None,
-        },
-        Object::Array(packets) => packets,
-        _ => return None,
+    let packets = match entry(document)? {
+        Entry::Stream(id) => return Some(packet(document, id, "XDP")),
+        Entry::Packets(packets) => packets,
     };
     let rooted = matches!(packets.first(), Some(Object::String(name)) if pdf_syntax::text_string(name) == "xdp:xdp");
     let mut whole = Vec::new();
@@ -844,6 +805,28 @@ mod tests {
         });
         assert_eq!(stated(&as_stream), hybrid);
         assert_eq!(stated(&as_packets), hybrid);
+    }
+
+    /// The stream form's two readers, [`super::Resource::read`] and [`super::merged`], read the
+    /// form's `template` and not the one a `config` packet before it holds (XFA 3.3 page 1335).
+    #[test]
+    fn the_stream_form_s_readers_pick_the_same_template() {
+        use super::{Resource, merged};
+        let text = format!(
+            "{XDP_OPEN}<config xmlns=\"http://www.xfa.org/schema/xci/3.1/\"><template>\
+             <base>x</base></template></config>{TEMPLATE}{DATASETS}</xdp:xdp>"
+        );
+        let as_stream = document(&[
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [] /XFA 3 0 R >> >>",
+            PAGES,
+            &stream(&text),
+        ]);
+        let resource = Resource::read(&as_stream)
+            .expect("a resource")
+            .expect("it reads");
+        assert!(resource.template.resolve("form1.A").is_some());
+        let form = merged(&as_stream).expect("a resource").expect("it merges");
+        assert_eq!(form.bound(), 4);
     }
 
     fn stream(text: &str) -> String {

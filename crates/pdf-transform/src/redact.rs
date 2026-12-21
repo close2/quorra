@@ -694,7 +694,12 @@ pub(crate) fn run(
         });
     }
     removals.extend(written.restated.into_iter().map(|detail| (None, detail)));
-    report_traces(report, plan.source, removals, written.survivors);
+    report_traces(
+        report,
+        plan.source,
+        removals,
+        (written.survivors, written.payloads),
+    );
     if pictures_a_page_in_xmp(document, root) {
         // 2324-D06: the search elsewhere reads words, and a thumbnail is a picture, so a page
         // drawn in the document's own XMP is named rather than passed as clean (ADR 3725).
@@ -743,7 +748,7 @@ fn report_traces(
     report: &mut Report,
     source: usize,
     removals: Vec<(Option<usize>, String)>,
-    survivors: Vec<String>,
+    (survivors, payloads): (Vec<String>, Vec<String>),
 ) {
     for (page, detail) in removals {
         report.departures.push(Departure {
@@ -760,6 +765,15 @@ fn report_traces(
                 "§12.5.6.23: text the removal took also stands in {place}, outside the region; \
                  it was written as the producer wrote it, and redacting it there is the reader's \
                  own choice"
+            ),
+        });
+    }
+    for payload in payloads {
+        report.warnings.push(Warning {
+            source,
+            page: None,
+            detail: format!(
+                "§12.5.6.23: {payload}, reached from elsewhere in the document; it was written                  as the producer wrote it, and redacting it there is the reader's own choice"
             ),
         });
     }
@@ -3987,6 +4001,8 @@ struct Written {
     restated: Vec<String>,
     /// Each place outside the region that still holds text the removal took (`traces`).
     survivors: Vec<String>,
+    /// Each removed annotation's payload the output still carries (`traces::carried_payloads`).
+    payloads: Vec<String>,
     /// What became of the document's PDF/UA claim.
     settlement: pdfua::Settlement,
 }
@@ -4317,6 +4333,9 @@ fn write_document(
 
     let mut survivors = look_outside(&assembly, document, root, (applied, &values), &replaced);
     survivors.extend(kept_appearances);
+    let payloads = traces::carried_payloads(document, &gone, &|id| {
+        assembly.copied(0, id).is_some() && !replaced.contains(&id)
+    });
 
     let version = document
         .version()
@@ -4383,6 +4402,7 @@ fn write_document(
             .chain(xfa_details)
             .collect(),
         survivors,
+        payloads,
     })
 }
 

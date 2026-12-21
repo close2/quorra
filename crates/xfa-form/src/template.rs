@@ -1423,24 +1423,21 @@ fn read_properties(
             }
             "validate" => {
                 container.pictures.validate = picture(tree, child);
-                container.pictures.format_test = match property.attribute("formatTest") {
-                    Some("disabled") => FormatTest::Disabled,
-                    Some("error") => FormatTest::Error,
-                    // Page 880's default, which a value it does not list falls back to as well.
-                    _ => FormatTest::Warning,
+                container.pictures.format_test = match level(property, "formatTest", noted) {
+                    Some(Level::Disabled) => FormatTest::Disabled,
+                    Some(Level::Error) => FormatTest::Error,
+                    Some(Level::Warning) | None => FormatTest::Warning,
                 };
-                container.pictures.script_test = match property.attribute("scriptTest") {
-                    Some("warning") => ScriptTest::Warning,
-                    Some("disabled") => ScriptTest::Disabled,
-                    // Page 881's default, which a value it does not list falls back to as well.
-                    _ => ScriptTest::Error,
+                container.pictures.script_test = match level(property, "scriptTest", noted) {
+                    Some(Level::Warning) => ScriptTest::Warning,
+                    Some(Level::Disabled) => ScriptTest::Disabled,
+                    Some(Level::Error) | None => ScriptTest::Error,
                 };
                 container.validation = script_of(tree, child);
-                container.pictures.null_test = match property.attribute("nullTest") {
-                    Some("warning") => NullTest::Warning,
-                    Some("error") => NullTest::Error,
-                    // Page 881's default, which a value it does not list falls back to as well.
-                    _ => NullTest::Disabled,
+                container.pictures.null_test = match level(property, "nullTest", noted) {
+                    Some(Level::Warning) => NullTest::Warning,
+                    Some(Level::Error) => NullTest::Error,
+                    Some(Level::Disabled) | None => NullTest::Disabled,
                 };
                 container.pictures.messages = tree
                     .child(child, "message")
@@ -1593,6 +1590,34 @@ fn picture(tree: &Tree, property: usize) -> Option<String> {
     let at = tree.child(property, "picture")?;
     let text = tree.get(at)?.text.trim();
     (!text.is_empty()).then(|| text.to_owned())
+}
+
+/// One of the three response levels a `validate` element's `nullTest`, `formatTest` and
+/// `scriptTest` take (XFA 3.3 pages 384–385, 880–881).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Level {
+    Disabled,
+    Warning,
+    Error,
+}
+
+/// The level `validate`'s attribute `name` states, or `None` where it states none, so that the
+/// caller puts its own default (page 880 for `formatTest`, page 881 for the other two) in its
+/// place. Page 385 spells `scriptTest`'s middle level `warn`, where the reference grammar on page
+/// 881 and every other test spell it `warning`: the two pages disagree, a template written by
+/// either one means the same level, so both spellings read as [`Level::Warning`] for every test.
+/// A value neither page lists is noted as [`Noted::AttributeUnusable`] and read as absent.
+fn level(validate: &Element, name: &str, noted: &mut Vec<Noted>) -> Option<Level> {
+    let stated = validate.attribute(name)?;
+    match stated.trim() {
+        "disabled" => Some(Level::Disabled),
+        "warning" | "warn" => Some(Level::Warning),
+        "error" => Some(Level::Error),
+        _ => {
+            note(noted, Noted::AttributeUnusable);
+            None
+        }
+    }
 }
 
 /// Adds `class` to `noted` once.
@@ -1873,6 +1898,43 @@ mod tests {
              </template>",
         );
         assert_eq!(noted.len(), 1);
+    }
+
+    /// Page 385 spells `scriptTest`'s middle level `warn`, page 881 spells it `warning`: a
+    /// template written by either page reads as the warning level.
+    #[test]
+    fn script_test_warn_is_page_385s_warning() {
+        for spelling in ["warn", "warning"] {
+            let t = template(&format!(
+                "<template><field name=\"f\"><validate scriptTest=\"{spelling}\"/></field>\
+                 </template>"
+            ));
+            let field = t.get(0).expect("the field is read");
+            assert_eq!(field.pictures.script_test, super::ScriptTest::Warning);
+        }
+    }
+
+    /// A test level neither page 385 nor page 881 lists is read as the default and noted, as an
+    /// unusable `occur` is; a listed level notes nothing.
+    #[test]
+    fn an_unlisted_test_level_is_noted() {
+        let read = |text: &str| {
+            let tree = parse(text.as_bytes()).expect("well formed");
+            Template::read_noting(&tree, 0)
+        };
+        let (t, noted) = read(
+            "<template><field name=\"f\"><validate scriptTest=\"bogus\" nullTest=\"error\"/>\
+             </field></template>",
+        );
+        assert!(noted.contains(&super::Noted::AttributeUnusable));
+        let field = t.get(0).expect("the field is read");
+        assert_eq!(field.pictures.script_test, super::ScriptTest::Error);
+        assert_eq!(field.pictures.null_test, super::NullTest::Error);
+        let (_, noted) = read(
+            "<template><field name=\"f\"><validate scriptTest=\"disabled\" \
+             formatTest=\"error\" nullTest=\"warning\"/></field></template>",
+        );
+        assert_eq!(noted, []);
     }
 
     /// Page 703 underlines `click` in the event element's syntax, so an event that states no
