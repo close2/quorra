@@ -33,12 +33,11 @@
 
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
-use std::sync::Arc;
 
 use gtk4::glib;
 use gtk4::prelude::*;
 use pdf_model::viewer_preferences::ViewerPreferences;
-use viewer_confined::{Confined, ConfinedError, Reply};
+use viewer_confined::{Confined, ConfinedError, CrossedPage, Reply};
 use viewer_core::{Command, Event, Printing, Query};
 use viewer_host::printing::{Held, Loss, PrintingPage};
 
@@ -87,21 +86,6 @@ pub(crate) struct Opening {
     sizes: Vec<Option<pdf_render::Size>>,
 }
 
-/// A page's marks for the printer, as they crossed: what `PrintingPage::crossed` draws.
-#[derive(Debug)]
-pub(crate) struct CrossedPage {
-    /// Which page, zero-based.
-    page: usize,
-    /// Its marks.
-    list: Arc<pdf_render::DisplayList>,
-    /// What they are drawn onto, or `None` where the worker refused the page a target.
-    target: Option<pdf_render::TargetSpec>,
-    /// What the page already reports.
-    reports: Vec<String>,
-    /// The press its output intent names, which the press's route converts it into.
-    press: Option<pdf_model::output_intent::PrintPress>,
-}
-
 /// The courier's half: what a batch's print job is answered with, asked after its commands.
 ///
 /// A batch whose events grant a job is answered with its [`Opening`]; a batch carrying `ask` with
@@ -142,53 +126,20 @@ pub(super) fn ask(
     }
     match ask {
         None => Ok(None),
-        Some(PrintAsk::Count(pages)) => {
-            let mut losses = Vec::new();
-            for &page in pages {
-                // The answer, its display list with it, is dropped at the end of this arm: what
-                // the job keeps of a page before it is drawn is its losses (ADR 4797's cost).
-                if let Reply::PrintPage {
-                    fields,
-                    annotations_lost,
-                    ..
-                } = confined.query(Query::PrintPage(page))?
-                {
-                    losses.extend(
-                        viewer_core::PrintPage::losses_of(page, &fields, &annotations_lost)
-                            .into_iter()
-                            .map(|sentence| Loss { page, sentence }),
-                    );
-                }
-            }
-            Ok(Some(Printed::Counted(losses)))
-        }
-        Some(&PrintAsk::Page(page)) => Ok(Some(Printed::Page(crossed(confined, page)?))),
-        Some(&PrintAsk::Press(page)) => Ok(Some(Printed::Pressed(crossed(confined, page)?))),
+        Some(PrintAsk::Count(pages)) => Ok(Some(Printed::Counted(
+            confined
+                .print_losses(pages)?
+                .into_iter()
+                .map(|(page, sentence)| Loss { page, sentence })
+                .collect(),
+        ))),
+        Some(&PrintAsk::Page(page)) => Ok(Some(Printed::Page(
+            confined.print_page(page)?.map(Box::new),
+        ))),
+        Some(&PrintAsk::Press(page)) => Ok(Some(Printed::Pressed(
+            confined.print_page(page)?.map(Box::new),
+        ))),
     }
-}
-
-/// Page `page`'s `Query::PrintPage` answer as it crossed, or `None` where it was no print page.
-fn crossed(
-    confined: &mut Confined,
-    page: usize,
-) -> Result<Option<Box<CrossedPage>>, ConfinedError> {
-    Ok(match confined.query(Query::PrintPage(page))? {
-        Reply::PrintPage {
-            page,
-            list,
-            target,
-            reports,
-            press,
-            ..
-        } => Some(Box::new(CrossedPage {
-            page,
-            list,
-            target,
-            reports,
-            press: press.map(|crossed| crossed.0),
-        })),
-        _ => None,
-    })
 }
 
 /// Whether a grant runs GTK's print dialogue.

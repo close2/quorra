@@ -227,6 +227,7 @@ impl Host {
                 self.password
                     .draw(chrome, extent.width, extent.height, scale),
             )
+            .chain(self.print_list(chrome, extent.width, extent.height, scale))
             .chain(
                 self.question
                     .draw(chrome, extent.width, extent.height, scale),

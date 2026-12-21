@@ -134,6 +134,10 @@ impl Host {
         if self.permissions_key(key) {
             return;
         }
+        // The print card's keys ask the worker nothing directly, so they are taken at once.
+        if !self.password.shown && !self.question.shown && self.print_card_key(key) {
+            return;
+        }
         if self.must_hold() && !self.acts_at_once(key) {
             self.hold(Held::Key {
                 key: key.clone(),
@@ -184,6 +188,11 @@ impl Host {
                     at: None,
                 }),
                 "q" => self.leaving = true,
+                // The print key: Control + P, or Shift + P, as `viewer_host`'s table binds it
+                // (ADR 1180).
+                "p" | "P" if self.modifiers.control_key() || text.as_str() == "P" => {
+                    self.print_pressed();
+                }
                 // The archive key: the worker's policy asks, and the grant starts the conversion
                 // in `quorra-transform-worker` (ADR 4444); with Control, the other windows'
                 // chooser again, which this window answers in words (ADR 7198).

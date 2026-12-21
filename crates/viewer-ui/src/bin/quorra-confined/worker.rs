@@ -129,6 +129,8 @@ impl Host {
             said
         };
         eprintln!("{said}");
+        // A print operation was the worker's, and it went with it.
+        self.print_lost(&said);
         self.stopped = Some(said);
         self.confined = None;
         // Nothing is left to do what the reader did meanwhile, and nothing is being waited for.
@@ -148,6 +150,8 @@ impl Host {
     /// drops it: a `Confined` reaps its worker where a `Canceller` only kills, and a window with
     /// a `<defunct>` process beside it is what the first abort in this program's life left behind.
     pub(crate) fn died(&mut self, problem: &ConfinedError) {
+        // Whether another worker starts or not, the print operation was this one's (ADR 9110).
+        self.print_lost(&problem.to_string());
         match self.resuming.after(problem) {
             Resume::Stop => self.stop(problem.to_string()),
             Resume::Reopen(reopen) => {

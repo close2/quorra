@@ -315,7 +315,7 @@ how-a-page-lands-on-the-screen.md	Stage 6	raster/crates/raster-gpu/src/compose.r
 how-a-page-lands-on-the-screen.md	Stage 6	raster/crates/raster-gpu/src/shaders/composite.wgsl	21de09965cb43183
 how-a-page-lands-on-the-screen.md	Stage 6	raster/crates/raster-gpu/src/shaders/reduce.wgsl	6b2f8026b8a5a389
 how-a-page-lands-on-the-screen.md	Stage 7	crates/render-raster/src/present.rs	66f47473905065a6
-how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-confined/src/lib.rs	e322c0cd5df10a62
+how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-confined/src/lib.rs	802e7cfedb5f5b90
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-confined/src/protocol	1d21401bec63f833
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-confined/src/protocol.rs	7e22669694b039eb
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-core/src/command.rs	550299f42bcf2fa0
@@ -446,7 +446,7 @@ how-text-is-selected-and-copied.md	Stage 3	crates/viewer-gtk/src/host/input.rs	3
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-gtk/src/host/window.rs	7f39bd9d3555c9cd
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-qt/cpp/window.cpp	2879724c41c02f78
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-qt/src/host/input.rs	9d612706683dbcea
-how-text-is-selected-and-copied.md	Stage 3	crates/viewer-ui/src/bin/quorra-confined/input.rs	f23556925950737d
+how-text-is-selected-and-copied.md	Stage 3	crates/viewer-ui/src/bin/quorra-confined/input.rs	225b6c98a2e6f0f9
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-ui/src/bin/quorra/overlays.rs	d834af0a25d6bbae
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-ui/src/bin/quorra/sidebar.rs	707c6cd25f7cd9c2
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-ui/src/bin/quorra/window.rs	1ab9af5828f0c567
@@ -474,7 +474,7 @@ how-text-is-selected-and-copied.md	Stage 5	crates/viewer-host/src/keys.rs	b48859
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-host/src/native_window.rs	c2835ff279069749
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-qt/cpp/window.cpp	2879724c41c02f78
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-qt/src/host.rs	e52cfd600293c974
-how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ui/src/bin/quorra-confined/events.rs	98fb83eefda66a0b
+how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ui/src/bin/quorra-confined/events.rs	1b1490cfc2bb42b9
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ui/src/bin/quorra/typing/clipboard.rs	d7ca23dc79b075dd
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ui/src/clipboard.rs	dfed6eb6be4fa586
 how-text-is-selected-and-copied.md	The whole walk	crates/pdf-font/src/loading/codes.rs	5d95a1814350dea4

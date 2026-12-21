@@ -57,6 +57,9 @@ pub(crate) enum Woken {
     /// only for the return. The serial is what tells a wake for the errand out now from a late one
     /// for an errand the loop already took in on a tick.
     Answered(u64),
+    /// The print panel's thread has its answer — the queues, or the chosen one's route
+    /// (`printing`).
+    Printing,
 }
 
 /// What an errand brought back from the worker.
@@ -80,6 +83,18 @@ pub(crate) enum Answer {
     },
     /// A keystroke left the field's value as it was, so nothing was sent.
     Unchanged,
+    /// A print job's hold: every loss on its pages (`printing`).
+    Counted(Result<Vec<viewer_confined::PageLoss>, ConfinedError>),
+    /// A print job's page: the answer to its sheet, where the page had a size to send one by, and
+    /// the page's marks and press.
+    Printed {
+        /// Which page, zero-based.
+        index: usize,
+        /// `Command::Print(Printing::Paper)`'s answer and the frame it left.
+        paper: Option<Commanded>,
+        /// `Query::PrintPage`'s answer as it crossed.
+        page: Result<Option<viewer_confined::CrossedPage>, ConfinedError>,
+    },
 }
 
 /// A command's answer: its events, whether it carried a file a document named (`asking`'s offer),
@@ -170,6 +185,8 @@ pub(crate) enum Held {
     /// The question a Tab asks after its move — which field the keyboard is in now — owed
     /// because the move went out with the worker.
     Focus,
+    /// A print job's question, owed behind the errand out when the job asked it.
+    Print(crate::printing::PrintAsk),
 }
 
 /// What the title says about a command the worker has outlasted `WARN` on.
@@ -228,7 +245,7 @@ impl Host {
                     Topic::Events,
                     format_args!("-> held behind the worker: a point"),
                 ),
-                Held::Focus => {}
+                Held::Focus | Held::Print(_) => {}
             }
         }
         // A resize states the window's size rather than a step, so only the newest one is owed.
@@ -314,12 +331,16 @@ impl Host {
     /// The loop was woken by an errand's thread: the errand out now is taken in where the wake is
     /// its own, and a late wake for one already taken in on a tick is nothing.
     pub(crate) fn woken(&mut self, woken: Woken) {
-        let Woken::Answered(serial) = woken;
-        if serial != self.errand {
-            return;
-        }
-        if let Some(exchanging) = self.exchanging.take() {
-            self.answered(exchanging);
+        match woken {
+            Woken::Answered(serial) if serial == self.errand => {
+                if let Some(exchanging) = self.exchanging.take() {
+                    self.answered(exchanging);
+                }
+            }
+            Woken::Answered(_) => {}
+            Woken::Printing => {
+                self.look_at_the_printing();
+            }
         }
     }
 
@@ -389,6 +410,33 @@ impl Host {
             Answer::Focus { focus, fields } => self.focused(focus, fields),
             Answer::Measured { points, reply } => Self::measured(points, reply),
             Answer::Unchanged => {}
+            Answer::Counted(Ok(losses)) => self.print_counted(losses),
+            Answer::Counted(Err(problem)) => self.died(&problem),
+            Answer::Printed { index, paper, page } => self.ahead_of_the_held(|host| {
+                if let Some(Commanded {
+                    answered, shown, ..
+                }) = paper
+                {
+                    match answered {
+                        Ok(events) => {
+                            for event in events {
+                                host.event(event);
+                            }
+                            if let Some(shown) = shown {
+                                host.take_frame(shown);
+                            }
+                        }
+                        Err(problem) => {
+                            host.died(&problem);
+                            return;
+                        }
+                    }
+                }
+                match page {
+                    Ok(crossed) => host.print_crossed(index, crossed),
+                    Err(problem) => host.died(&problem),
+                }
+            }),
         }
     }
 
@@ -432,6 +480,7 @@ impl Host {
                     self.cursor = live;
                 }
                 Held::Focus => self.ask_the_focus(),
+                Held::Print(ask) => self.ask_print(ask),
             }
             // A held act that sent nothing leaves no annotation behind for the next one.
             self.held_for = None;
@@ -511,7 +560,7 @@ impl Host {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::path::PathBuf;
     use std::sync::mpsc::channel;
     use std::time::Instant;
@@ -629,15 +678,20 @@ mod tests {
     /// Two pages, each its own size, written with a cross-reference table whose offsets are
     /// counted rather than typed (§7.5.4), so that the worker reads it without repair.
     fn two_pages() -> Vec<u8> {
-        let objects = [
+        document(&[
             "<< /Type /Catalog /Pages 2 0 R >>",
             "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] >>",
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] >>",
-        ];
+        ])
+    }
+
+    /// A classic file of `objects`, numbered from 1 with object 1 its catalogue, under §7.5.4's
+    /// cross-reference table.
+    pub(crate) fn document(objects: &[&str]) -> Vec<u8> {
         let mut file = b"%PDF-2.0\n".to_vec();
         let mut offsets = Vec::new();
-        for (number, object) in (1..).zip(objects) {
+        for (number, object) in (1..).zip(objects.iter()) {
             offsets.push(file.len());
             file.extend_from_slice(format!("{number} 0 obj\n{object}\nendobj\n").as_bytes());
         }
@@ -658,6 +712,12 @@ mod tests {
     /// A host holding a real confined worker with [`two_pages`] open in it, each errand taken
     /// in as its wake would.
     fn opened() -> Host {
+        opened_on(two_pages())
+    }
+
+    /// A host holding a real confined worker with `bytes` open in it, each errand taken in as its
+    /// wake would.
+    pub(crate) fn opened_on(bytes: Vec<u8>) -> Host {
         let mut host = a_host();
         host.confined = Some(crate::start_worker(&host.canceller, false).expect(
             "`pdf-view-worker` is built beside the tests: cargo build -p viewer-confined --bins",
@@ -670,7 +730,7 @@ mod tests {
         land(&mut host);
         host.send(Command::Open {
             id: crate::DOCUMENT,
-            bytes: two_pages().into(),
+            bytes: bytes.into(),
             password: None,
             fragment: None,
         });
@@ -680,7 +740,7 @@ mod tests {
     }
 
     /// The wake of the errand out now, as its thread sends it.
-    fn land(host: &mut Host) {
+    pub(crate) fn land(host: &mut Host) {
         let errand = host.errand;
         host.woken(Woken::Answered(errand));
     }

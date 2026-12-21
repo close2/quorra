@@ -108,6 +108,8 @@ mod input;
 mod permissions;
 #[path = "quorra-confined/pricing.rs"]
 mod pricing;
+#[path = "quorra-confined/printing.rs"]
+mod printing;
 #[path = "quorra-confined/screen.rs"]
 mod screen;
 #[path = "quorra-confined/sending.rs"]
@@ -338,6 +340,11 @@ struct Host {
     measuring: viewer_host::Measuring,
     /// Where the pointer is, in the window's device pixels.
     cursor: (f32, f32),
+    /// The print operation the worker granted, its panel and its job (ADR 9110).
+    print: printing::Print,
+    /// The level a print job that would leave out a mark is held at, as `--print-losses=` set it:
+    /// the other windows' (ADR 4797).
+    print_losses: viewer_host::printing::PrintLosses,
 }
 
 /// A worker started, confined, and holding the document with page one interpreted: what the
@@ -447,6 +454,8 @@ impl Host {
             modifiers: winit::keyboard::ModifiersState::empty(),
             measuring: viewer_host::Measuring::default(),
             cursor: (0.0, 0.0),
+            print: printing::Print::default(),
+            print_losses: viewer_host::printing::PrintLosses::default(),
         }
     }
 }
@@ -530,6 +539,10 @@ impl ApplicationHandler<Woken> for Host {
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = (position.x as f32, position.y as f32);
             }
+            // The print card takes the pointer while it is up: a job asks every page under print
+            // intent, so nothing may turn the page or move the focus (ADR 4351's reason).
+            WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. }
+                if self.print.panel.is_some() => {}
             WindowEvent::MouseInput { state, .. } if self.permissions.shown => {
                 if state == ElementState::Pressed && !self.password.shown && !self.question.shown {
                     self.permissions_pointer();
@@ -714,6 +727,7 @@ impl ApplicationHandler<Woken> for Host {
 impl Host {
     /// How long the loop may sleep before something is owed a look, or `None` where nothing is:
     /// a drawing, a face being searched for or a device frame at `viewer_host::drawing::POLL`, a
+    /// print job's page at `viewer_host::printing::POLL` (its drawing threads wake nobody), a
     /// command still out at its own tick, and a request on the wire at `viewer_host::submit::LOOK`
     /// (`sending`).
     fn next_look(&self) -> Option<Duration> {
@@ -728,11 +742,17 @@ impl Host {
         } else {
             self.exchange_tick()
         };
-        let look = self.submitter.interval().or(self.converter.interval());
-        match (next, look) {
-            (Some(soon), Some(look)) => Some(soon.min(look)),
-            (soon, look) => soon.or(look),
-        }
+        [
+            next,
+            self.submitter.interval().or(self.converter.interval()),
+            self.print
+                .job
+                .is_some()
+                .then_some(viewer_host::printing::POLL),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 }
 
@@ -752,6 +772,7 @@ impl Host {
             submissions,
             launched_documents,
             media_files,
+            print_losses,
         } = arguments;
         let mut host = Self::new(path, topics, processor, faces, began);
         host.reader = reader;
@@ -761,6 +782,7 @@ impl Host {
         host.submissions = submissions;
         host.launched_documents = launched_documents;
         host.media_files = media_files;
+        host.print_losses = print_losses;
         host
     }
 }

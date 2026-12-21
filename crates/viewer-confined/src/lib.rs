@@ -108,12 +108,14 @@
 
 mod answering;
 mod notice;
+mod printing;
 mod protocol;
 mod relay;
 mod resume;
 mod window_runners;
 mod worker;
 
+pub use printing::{CrossedPage, PageLoss};
 pub use protocol::display_list::{Crossing, RasterReason, Uncodable};
 pub use protocol::{ProtocolError, Uncarried};
 pub use resume::{RESTARTS, Reopen, Resume, Resuming};

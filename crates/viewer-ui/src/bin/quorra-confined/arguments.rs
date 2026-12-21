@@ -37,6 +37,9 @@ pub(crate) struct Arguments {
     /// Clause 13's media file handed to this machine's player, per [`viewer_host::MEDIA_FILES`]
     /// (ADR 3201).
     pub(crate) media_files: viewer_host::MediaFiles,
+    /// The level a print job that would leave out a mark is held at, per
+    /// `viewer_host::printing::PRINT_LOSSES` (ADRs 4797, 9110).
+    pub(crate) print_losses: viewer_host::printing::PrintLosses,
     /// `CLAUDE.md`'s four levels for a document's restrictions, per [`viewer_host::RESTRICTIONS`]
     /// and [`viewer_host::IGNORE_RESTRICTIONS`]: `Off` for every operation where neither is typed
     /// (ADR 3042).
@@ -46,6 +49,7 @@ pub(crate) struct Arguments {
 /// What the usage line names, after the program's name.
 const USAGE: &str = "[--trace[=topics]] [--cpu] [--links=L] [--remote-documents=R] \
                      [--submissions=S] [--launched-documents=D] [--media-files=M] \
+                     [--print-losses=P] \
                      [--restrictions=LEVELS] \
                      [--ignore-restrictions]";
 
@@ -76,15 +80,17 @@ pub(crate) fn file_name(path: &std::path::Path) -> String {
 
 /// The settings words this window carries out: a link, a file the document names, a form sent to
 /// a server, a launched document handed to this machine's own handler and a media file handed to
-/// its player, each put to the reader on a card (ADRs 2040, 2076, 2171, 3201) — and the levels of a document's restrictions, which the
+/// its player, each put to the reader on a card (ADRs 2040, 2076, 2171, 3201), a print job that
+/// would leave out a mark (ADR 9110) — and the levels of a document's restrictions, which the
 /// worker is told before its document because this window fills, commits and saves forms (ADR
 /// 3042).
-pub(crate) const CARRIED: [&str; 7] = [
+pub(crate) const CARRIED: [&str; 8] = [
     viewer_host::LINKS,
     viewer_host::REMOTE_DOCUMENTS,
     viewer_host::SUBMISSIONS,
     viewer_host::LAUNCHED_DOCUMENTS,
     viewer_host::MEDIA_FILES,
+    viewer_host::printing::PRINT_LOSSES,
     viewer_host::RESTRICTIONS,
     viewer_host::IGNORE_RESTRICTIONS,
 ];
@@ -185,6 +191,7 @@ pub(crate) fn read(words: impl Iterator<Item = String>) -> Result<Arguments, Str
         submissions: settings.submissions,
         launched_documents: settings.launched_documents,
         media_files: settings.media_files,
+        print_losses: settings.print_losses,
         restrictions: settings.restrictions,
     })
 }

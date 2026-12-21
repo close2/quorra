@@ -92,17 +92,22 @@ impl Host {
                 self.heading = format!("{} — {pages} page(s)", self.name());
                 self.retitle();
             }
-            // This window sends no `Command::Print`, so the grant never arrives — and it is
-            // answered all the same, in the direction that says so, for the reason the two
-            // levels below are: an operation added to this window later may not behave like
-            // another one in silence. What the arm would mean if it did arrive is RFC 0004 §6's
-            // preview: the worker interprets for paper and this window shows what it sends
-            // (ADR 1180).
-            Event::Printing { pages, .. } => {
-                say!(
-                    "note: the confined viewer granted a print operation over {pages} page(s), \
-                     which this window never asked for"
+            // The grant. The window shows it — §12.5.3's bit 3, §8.11.4.5's `Print` event and
+            // §12.5.6.22's sheet are already in force on every page the worker draws, which is
+            // RFC 0004 §6's preview — and opens its print panel over it (ADRs 8998, 9110).
+            Event::Printing {
+                pages, fidelity, ..
+            } => {
+                let grant = viewer_host::print_submission::PrintGrant::of(&event);
+                // §7.6.4.2's Table 22 bit 12, said for the reason every window says it (ADR 1203).
+                if let Some(note) = viewer_host::printing::destination_refused(fidelity) {
+                    println!("note: {note}");
+                }
+                println!(
+                    "note: showing what would print, over {pages} page(s); press the key again to \
+                     stop"
                 );
+                self.print_granted(grant, pages);
             }
             // And for a drop-down list's: this window draws no list, a non-editable combo box
             // being a choice of rows it does not offer and an editable one a text box, so it
