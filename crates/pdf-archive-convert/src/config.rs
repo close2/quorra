@@ -1836,6 +1836,12 @@ struct Row {
     /// `as = "xfdf"` — whether a removed widget or field action leaves the form's values behind
     /// as an XFDF file ([`PRESERVABLE_AS_XFDF`]).
     as_xfdf: bool,
+    /// `keep = "attach"` at a transfer-function row — whether the functions its removal takes
+    /// stay in the archive as a file ([`preserves_the_transfer_functions`]).
+    keep_transfer: bool,
+    /// `evidence` at a transfer-function row — the limits document's section 4.8 comparison asked
+    /// for, which nothing draws yet ([`preserves_the_transfer_functions`]).
+    transfer_evidence: bool,
     /// `winner` — which of a colourant's disagreeing definitions the archive keeps.
     winner: Option<Winner>,
     /// `write-mode` — which of an embedded `CMap`'s two write-mode statements stands.
@@ -2281,6 +2287,11 @@ impl Configuration {
                 }
                 // ISO 19005-4 section 6.4.1's XFDF route, which `as` names ([`PRESERVABLE_AS_XFDF`]).
                 Kind::Preserve if row.site == PRESERVABLE_AS_XFDF => row.as_xfdf,
+                // The functions kept as a file, where the row asks for no comparison nothing
+                // draws ([`preserves_the_transfer_functions`]).
+                Kind::Preserve if super::transfer::ROWS.contains(&row.site.as_str()) => {
+                    preserves_the_transfer_functions(row)
+                }
                 Kind::Preserve => match row.placement {
                     Some(Placement::Append) => PRESERVABLE_BY_PAGE.contains(&row.site.as_str()),
                     Some(Placement::Attach) => self.derivation(row).is_some(),
@@ -2441,6 +2452,7 @@ impl Configuration {
                         && PRESERVABLE_XFA.contains(&row.site.as_str())
                         && row.keep_xfa == Some(Placement::Attach))
                     || preserves_as_xfdf(row)
+                    || preserves_the_transfer_functions(row)
                     || (row.remedy == Kind::Discard
                         && row.states_the_loss
                         && (DERIVABLE.contains(&row.site.as_str())
@@ -2465,6 +2477,7 @@ impl Configuration {
                                 && !PRESERVABLE_INFORMATION.contains(&row.site.as_str())
                                 && !PRESERVABLE_XFA.contains(&row.site.as_str())
                                 && row.site != PRESERVABLE_AS_XFDF
+                                && !super::transfer::ROWS.contains(&row.site.as_str())
                                 && !CLAIMS_RECORDED.contains(&row.site.as_str())
                                 && row.site != PERMISSIONS_RECORDED
                         }
@@ -2472,7 +2485,8 @@ impl Configuration {
                 by_attachment: row.original.is_some_and(Original::attaches_it)
                     || (PRESERVABLE_XFA.contains(&row.site.as_str())
                         && row.keep_xfa == Some(Placement::Attach))
-                    || preserves_as_xfdf(row),
+                    || preserves_as_xfdf(row)
+                    || preserves_the_transfer_functions(row),
                 discard_undeterminable: row.undeterminable == Kind::Discard,
                 no_page_carries: if ((keeps_per_object(row) || keeps_marks_per_annotation(row))
                     && row.on_failure == Kind::Discard)
@@ -2644,14 +2658,10 @@ fn check_rows(
         // the producer's own bytes rather than a derived PDF.** A target that requires every
         // embedded file to conform has nowhere to put an XMP packet or an XFA resource, so the
         // answer is refused with the targets that do take it named.
-        let attaches = (row.remedy == Kind::Preserve
-            && PRESERVABLE_PACKETS.contains(&row.site.as_str())
-            && row.original.is_some_and(Original::attaches_it))
-            || (row.remedy == Kind::Preserve
-                && PRESERVABLE_XFA.contains(&row.site.as_str())
-                && row.keep_xfa == Some(Placement::Attach))
-            || preserves_as_xfdf(row);
-        if attaches && requirement_binds(&row.site, target) && !holds_a_file_unchanged(target) {
+        if attaches_the_producers_own(row)
+            && requirement_binds(&row.site, target)
+            && !holds_a_file_unchanged(target)
+        {
             return Err(ConfigError::NotBuiltThatWay {
                 line: row.line,
                 site: row.site.clone(),
@@ -2938,6 +2948,7 @@ fn row(tbl: &toml::Table, site: String, remedy: Kind) -> Result<Row, ConfigError
     let keep_xfa = keeps_the_xfa(tbl, &site)?;
     let keep_media = keeps_the_media(tbl, &site)?;
     let as_xfdf = as_xfdf_key(tbl, &site)?;
+    let (keep_transfer, transfer_evidence) = transfer_keys(tbl, &site)?;
     let write_mode = write_mode_key(tbl, &site)?;
     let name_template = name_template_key(tbl, &site)?;
     let profile_text = (
@@ -2989,6 +3000,8 @@ fn row(tbl: &toml::Table, site: String, remedy: Kind) -> Result<Row, ConfigError
         keep_xfa,
         keep_media,
         as_xfdf,
+        keep_transfer,
+        transfer_evidence,
         winner,
         shipped_cmaps,
         write_mode,
@@ -3378,6 +3391,71 @@ fn as_xfdf_key(tbl: &toml::Table, site: &str) -> Result<bool, ConfigError> {
             found: "another word",
         }),
     }
+}
+
+/// `keep` and `evidence` at the three transfer-function rows (`doc/adr/9431`).
+///
+/// `doc/pdf-a-mitigations.md` section 4.3 gives the rows `keep = "history" | "attach"` and
+/// `evidence = "always" | "when-it-changes"`. `history` is what every removal of a function does
+/// already (ADR 1964), so only `attach` asks for something more. Both keys are read at these rows
+/// alone: another row's `keep` is that row's own, which no version carries out yet.
+fn transfer_keys(tbl: &toml::Table, site: &str) -> Result<(bool, bool), ConfigError> {
+    if !super::transfer::ROWS.contains(&site) {
+        return Ok((false, false));
+    }
+    let keep = match tbl.get("keep").and_then(Value::as_text) {
+        None | Some("history") => false,
+        Some("attach") => true,
+        Some(_) => {
+            return Err(ConfigError::WrongValue {
+                line: tbl.line,
+                site: site.to_owned(),
+                key: "keep".to_owned(),
+                wanted: "the string \"attach\" or \"history\"",
+                found: "another word",
+            });
+        }
+    };
+    let evidence = match tbl.get("evidence").and_then(Value::as_text) {
+        None => false,
+        Some("always" | "when-it-changes") => true,
+        Some(_) => {
+            return Err(ConfigError::WrongValue {
+                line: tbl.line,
+                site: site.to_owned(),
+                key: "evidence".to_owned(),
+                wanted: "the string \"always\" or \"when-it-changes\"",
+                found: "another word",
+            });
+        }
+    };
+    Ok((keep, evidence))
+}
+
+/// Whether `row` is a `preserve` that keeps something of the producer's as an embedded file
+/// unchanged, which only a target holding such a file admits (`doc/rfc/0007` section 4.6).
+fn attaches_the_producers_own(row: &Row) -> bool {
+    (row.remedy == Kind::Preserve
+        && PRESERVABLE_PACKETS.contains(&row.site.as_str())
+        && row.original.is_some_and(Original::attaches_it))
+        || (row.remedy == Kind::Preserve
+            && PRESERVABLE_XFA.contains(&row.site.as_str())
+            && row.keep_xfa == Some(Placement::Attach))
+        || preserves_as_xfdf(row)
+        || preserves_the_transfer_functions(row)
+}
+
+/// Whether `row` answers a transfer-function row by keeping the functions as a file, and asks for
+/// nothing this version does not draw (`doc/adr/9431`).
+///
+/// `evidence` asks for the limits document's section 4.8 comparison, the page drawn with the
+/// function and without it, before the function goes. Nothing draws that comparison, so a row
+/// asking for it is not carried out, and the removal stays the loss the table names.
+fn preserves_the_transfer_functions(row: &Row) -> bool {
+    row.remedy == Kind::Preserve
+        && super::transfer::ROWS.contains(&row.site.as_str())
+        && row.keep_transfer
+        && !row.transfer_evidence
 }
 
 /// `keep-media`, whose one word is `attach`.

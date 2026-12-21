@@ -22,6 +22,10 @@
 //! has a processor keep a form's values in, which [`super::xfdf`] writes out of the producer's own
 //! field names and values (`doc/adr/9407`). It states its own media type and relationship.
 //!
+//! A fifth is the transfer functions a graphics state's removal took, written by
+//! [`super::transfer`] as the producer's own objects in clause 7's syntax (`doc/adr/9431`): a
+//! format this converter chose, holding nothing but what the producer stated.
+//!
 //! **The media type is the standard's own, and it is a `shall` rather than a choice.** §14.13.2
 //! states both halves of it for an embedded file used as an associated file:
 //!

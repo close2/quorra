@@ -2634,6 +2634,31 @@ impl Prepared {
                     .map_err(|_| Because::NotBuiltYet(SOURCE_NOT_HELD)),
             )
         });
+        // Before the attachments, which keep the transfer functions a `preserve` asks for as a
+        // file (`doc/adr/9431`).
+        let NamedLosses {
+            transfers,
+            transfer_history,
+            smoothing_history,
+            halftone_name_history,
+            unselected_history,
+            hover_history,
+            overprint_mode_history,
+            default_overprint_history,
+            as_drawn_history,
+            type3_history,
+            undecodable,
+            undecodable_history,
+            ascii_data,
+            ascii_data_history,
+        } = NamedLosses::of(
+            &reads,
+            hidden_annotations.as_ref().ok(),
+            supplied_cmyk.as_ref().ok(),
+            inline_smoothing.as_ref().ok(),
+            as_drawn.as_ref().ok(),
+            type3_widths.as_ref().ok().filter(|_| type3_granted),
+        );
         let attached = the_attached_files(
             plan,
             document,
@@ -2644,6 +2669,7 @@ impl Prepared {
             forbidden_annotations.as_ref().ok(),
             embedded_files.as_ref().ok(),
             signed_source,
+            transfers.as_ref(),
             &mut spare,
         );
         // The statement's own entry beside what the pages preserved: it carries no content of
@@ -2715,29 +2741,6 @@ impl Prepared {
             .as_ref()
             .ok()
             .and_then(Information::restated_history);
-        let NamedLosses {
-            transfers,
-            transfer_history,
-            smoothing_history,
-            halftone_name_history,
-            unselected_history,
-            hover_history,
-            overprint_mode_history,
-            default_overprint_history,
-            as_drawn_history,
-            type3_history,
-            undecodable,
-            undecodable_history,
-            ascii_data,
-            ascii_data_history,
-        } = NamedLosses::of(
-            &reads,
-            hidden_annotations.as_ref().ok(),
-            supplied_cmyk.as_ref().ok(),
-            inline_smoothing.as_ref().ok(),
-            as_drawn.as_ref().ok(),
-            type3_widths.as_ref().ok().filter(|_| type3_granted),
-        );
         // The rewrites named from the validator's own places, each a condition of its rewrite as
         // smoothing's entry is of its own; `/DefaultRGB` is taken only where it was built, so its
         // entry is asked of the construction rather than of the table alone (ADR 9278).

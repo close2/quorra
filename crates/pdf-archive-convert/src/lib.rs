@@ -280,7 +280,7 @@ pub use report::{
 pub use rewrite::Rewrite;
 pub use signatures::{Reached, SignatureAt, SourceSignature};
 pub use transcode::TranscodedImage;
-pub use transfer::RemovedTransferFunction;
+pub use transfer::{PRESERVED_TRANSFER_FUNCTION, RemovedTransferFunction};
 pub use type3_widths::RestatedType3Width;
 pub use undecodable::{Role as UndecodableRole, UndecodableStream};
 
@@ -1665,6 +1665,47 @@ fn derived_or_supplied(
     }
 }
 
+/// Whether `id` is a transfer-function row the operator answered by keeping the functions as a
+/// file (`doc/adr/9431`).
+fn keeps_the_transfer_functions(plan: &ArchivePlan, id: &str) -> bool {
+    transfer::ROWS.contains(&id)
+        && plan
+            .preservations
+            .iter()
+            .any(|preservation| preservation.site == id && preservation.by_attachment)
+}
+
+/// The decision a transfer-function row's `preserve` by attachment takes (`doc/adr/9431`).
+///
+/// The three rows share one removal and one cost ([`decision`]'s `stated_where_free`), so the
+/// question is about the document rather than the row: where every function removed is the
+/// identity there is nothing to keep and the table's statement stands (`None`); where any is not,
+/// the answer is the file only if every row whose removal took a function has its file, and
+/// otherwise it is the table's loss again, which the operator may or may not have authorised. A
+/// file that could not be filed refuses with the filing's own reason, as every attachment does.
+fn transfer_functions_kept(prepared: &Prepared) -> Option<Decision> {
+    let transfers = match &prepared.owed.transfers {
+        Ok(transfers) => transfers,
+        Err(because) => return Some(Decision::Refused(because.clone())),
+    };
+    if transfers.costs_nothing() {
+        return None;
+    }
+    let attached = match &prepared.attached {
+        Ok(attached) => attached,
+        Err(because) => return Some(Decision::Refused(because.clone())),
+    };
+    transfer::ROWS
+        .iter()
+        .filter(|row| transfers.file_for(row).is_some())
+        .all(|row| attached.rows.iter().any(|file| file.site == *row))
+        .then_some(Decision::Configured {
+            kind: RemedyKind::Preserve,
+            rewrite: Rewrite::TransferFunctionRemoved,
+            warns: PRESERVED_TRANSFER_FUNCTION,
+        })
+}
+
 /// The decision a configured remedy takes about one requirement, where one reached it.
 ///
 /// Three answers, in the order they are reached:
@@ -1701,6 +1742,9 @@ fn configured(
     // (`doc/adr/1270`).
     if let Some(answer) = configured_prepared(plan, id, prepared) {
         return Some(answer);
+    }
+    if keeps_the_transfer_functions(plan, id) {
+        return transfer_functions_kept(prepared);
     }
     // **The attachment is asked first, and for the page's own reason.** `doc/rfc/0007` section
     // 4.6.1 makes the two mechanisms a choice rather than a fallback, so a row asking for the

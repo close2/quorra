@@ -196,7 +196,10 @@ converter asks, so its answer can be written down in advance**, in a file. That 
    its `record` asks, ADR 9167), the `resolutions` (the `preserve` rows that fetch what a stream keeps outside
    the file), the tools they declare, the `press` the profile names by path, and `unbuilt` — the
    sites the profile answers with a remedy this version does not carry out, which
-   the command line names on its error stream so an operator sees the intent was read.
+   the command line names on its error stream so an operator sees the intent was read. A row is
+   among them too where it asks for something its remedy does not do yet: a transfer-function
+   row's `preserve` keeps the function as a file, and its `evidence` key asks for a comparison
+   nothing draws (ADR 9431).
    `crates/quorra-transform/src/bin/quorra-transform.rs::archive_plan` folds them, and each
    `--authorise` flag, into one `crates/pdf-archive-convert/src/lib.rs::ArchivePlan`.
 
@@ -245,8 +248,8 @@ flowchart TD
 `crates/quorra-transform/src/bin/quorra-transform.rs`, `crates/viewer-host/src/archiving.rs`,
 `crates/pdf-archive-convert/src/config/steps.rs`, `crates/pdf-archive-convert/src/base.rs`,
 `crates/pdf-archive-convert/src/lib.rs`, `crates/pdf-archive-convert/src/decision/fonts.rs`,
-`doc/profiles/as-if-printed.toml`, `doc/profiles/`, ADR 1942, ADR 1954, ADR 9016, ADR 9062, ADR 9134, ADR 9166
-and ADR 9167. Redraw it when a row carries out more than two steps per
+`doc/profiles/as-if-printed.toml`, `doc/profiles/`, ADR 1942, ADR 1954, ADR 9016, ADR 9062, ADR 9134, ADR 9166,
+ADR 9167 and ADR 9431. Redraw it when a row carries out more than two steps per
 object, when a profile can state a `default` other than `stop`, when a remedy word joins `Kind`,
 when a base may name a base, or when the library starts reading the file itself.
 
@@ -398,7 +401,7 @@ six different things rather than six degrees of one:
 | `Stated` | a rewrite that writes down an interpretation the standard defines, with the sentence a person is owed | the sRGB output intent; Liberation Sans for `Helvetica`; the free text's appearance stream |
 | `Authorised` | a rewrite that loses a named `Loss`, authorised before the run | `/Interpolate false`, the loss `image-smoothing` |
 | `Unauthorised` | the same, with a loss nobody authorised — the conversion stops | the same row, with no profile |
-| `Configured` | the operator's `derive`, `supply` or `preserve` carried out; its sentence says what it kept, and what went where a `preserve` keeps only part, as the XFDF one does (ADR 9407) | — |
+| `Configured` | the operator's `derive`, `supply` or `preserve` carried out; its sentence says what it kept, and what went where a `preserve` keeps only part, as the XFDF one and the transfer functions' one do (ADRs 9407, 9431) | — |
 | `Refused` | no file; the `Because` says which kind of *no* | — |
 
 `Because` keeps the kinds of *no* apart, because a person told each has somewhere different to go:
@@ -493,7 +496,7 @@ flowchart TD
 2596, ADR 2670, ADR 5725, ADR 6269, ADR 6597, ADR 6629, ADR 6653, ADR 6686, ADR 6774, ADR 6798
 ADR 6973, ADR 7294, ADR 7382, ADR 7445, ADR 7509, ADR 7621, ADR 7725, ADR 7789, ADR 7853, ADR
 8333, ADR 8437, ADR 8453, ADR 8485, ADR 8621, ADR 8653, ADR 8733, ADR 8768, ADR 8773, ADR 8789, ADR
-8805, ADR 8847, ADR 8863, ADR 8871, ADR 8879, ADR 9134, ADR 9135, ADR 9166, ADR 9167, ADR 9278 and ADR 9407.
+8805, ADR 8847, ADR 8863, ADR 8871, ADR 8879, ADR 9134, ADR 9135, ADR 9166, ADR 9167, ADR 9278, ADR 9407 and ADR 9431.
 Redraw it when a refusal joins or leaves the routes outside the decision list, when the
 decision table stops being one answer per requirement, when a sixth kind of *no* joins `Because`,
 when the configured answer stops coming before the table's, when a fifth place answers a
@@ -557,6 +560,12 @@ The remedies come in five shapes, and they differ by what happens to the documen
    file holds the values only: the held XFDF text has no element for an action on a widget or a
    field, so the actions are still the loss, and the decision's sentence says so
    (`crates/pdf-archive-convert/src/xfdf.rs`, ADR 9407).
+   A transfer function leaves by `transfer.rs` the same way where a profile answers its row at
+   PDF/A-4f or PDF/A-4e with `preserve` and `keep = "attach"`: the function's own objects, in
+   clause 7's syntax, go beside it into `transfer-functions.txt` (or `second-transfer-functions.txt`
+   for a `TR2`), filed with the relationship `Source`. No held text defines a file format for a
+   function, so that format is a choice, and the function no longer applies, which the decision's
+   sentence says (ADR 9431).
    A recorded action of the catalog's `xmpMM:History` stating no action or no time leaves the
    packet too, under the loss `metadata-property`, before the conversion appends its own entries,
    and the entry it appends names what went (`crates/pdf-archive-convert/src/prepare/history_entries.rs`,
@@ -695,7 +704,7 @@ flowchart TD
 `crates/pdf-model/src/appearance.rs`, `crates/pdf-archive-convert/src/inline_filters.rs`,
 `crates/pdf-archive-convert/src/prepare/history_entries.rs`, `crates/pdf-archive-convert/src/xfdf.rs`, ADR 0927, ADR 1014, ADR
 1123, ADR 1285, ADR 2130, ADR 2306, ADR 2394, ADR 2516, ADR 2518, ADR 2562, ADR 2600, ADR 2747, ADR 3358, ADR 4065, ADR 6629,
-ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197, ADR 7229, ADR 7382, ADR 8453, ADR 8501, ADR 8621, ADR 8677, ADR 8701, ADR 8733, ADR 8773, ADR 8878, ADR 9102, ADR 9134, ADR 9166, ADR 9167, ADR 9278 and ADR 9407, `crates/pdf-archive-convert/src/attach.rs`, ADR 1270. Redraw it when a page stating a loss may carry text that
+ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197, ADR 7229, ADR 7382, ADR 8453, ADR 8501, ADR 8621, ADR 8677, ADR 8701, ADR 8733, ADR 8773, ADR 8878, ADR 9102, ADR 9134, ADR 9166, ADR 9167, ADR 9278, ADR 9407 and ADR 9431, `crates/pdf-archive-convert/src/attach.rs`, ADR 1270. Redraw it when a page stating a loss may carry text that
 is neither a fact computed from the file nor the fixed vocabulary, when a remedy is carried out
 without an `xmpMM:History` entry, or when `rewrite.rs` starts deciding.
 
@@ -787,7 +796,9 @@ caller through `crates/pdf-archive-convert/src/lib.rs::Converted`'s `conversion`
   section 14.8.4.2 narrows them: an element holding content directly is no grouping element (ADR 9391).
   A file kept as an attachment is named with its relationship and its description, and where what
   it keeps is only part of what went, the decision's sentence names the rest as lost: the XFDF file
-  of a form's values beside the actions it could not hold (`PRESERVED_AS_XFDF`, ADR 9407).
+  of a form's values beside the actions it could not hold (`PRESERVED_AS_XFDF`, ADR 9407), and the
+  transfer functions' file beside the function the archive no longer applies
+  (`PRESERVED_TRANSFER_FUNCTION`, ADR 9431).
 - **For a program**, `Conversion::to_json` under `--report=json`: the same report as RFC 0002
   section 4.5's JSON, one key per field — `decided` with each row's `decision` word and `rewrite`
   (a refused row's `because` word and `reason` instead, and its `cause` where a reader's own error
@@ -856,7 +867,7 @@ flowchart TD
 `crates/pdf-model/src/xmp.rs`,
 `crates/quorra-transform/src/bin/quorra-transform.rs`, `crates/pdf-transform/src/executor.rs`,
 `crates/quorra-transform/src/bin/quorra-transform-worker.rs`, `crates/pdf-transform/src/lib.rs`
-(`Exit`, `Report::exit`, `Report::failure_to_json`, `Unopened`, `shortfall_json`), `crates/pdf-archive-convert/src/profiles.rs`, ADR 0927, ADR 2140, ADR 6269, ADR 6653, ADR 7789, ADR 7853, ADR 9134, ADR 9167, ADR 9367, ADR 9391 and ADR 9407. Redraw it
+(`Exit`, `Report::exit`, `Report::failure_to_json`, `Unopened`, `shortfall_json`), `crates/pdf-archive-convert/src/profiles.rs`, ADR 0927, ADR 2140, ADR 6269, ADR 6653, ADR 7789, ADR 7853, ADR 9134, ADR 9167, ADR 9367, ADR 9391, ADR 9407 and ADR 9431. Redraw it
 when an exit status joins or leaves, when a
 field joins the report without joining both its forms, when the statement page
 (`Conversion.statement`) stops being named in the report, or when the tool loop leaves the caller.

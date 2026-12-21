@@ -1221,7 +1221,11 @@ is removed, `Identity` as a statement wherever it stands and a function as the l
 `transfer-function`, kept in `xmpMM:History`; a component lacking a required function is refused.
 Under `as-if-printed`, a page reaching a `/TR`, a `/TR2` or a halftone's function other than `Identity`
 is photographed as this reader draws it with the function applied (ADRs 2889, 2893).
-Part 4 no longer states the rule (PDF Association issue #314)
+At 4f and 4e, **`preserve` with `keep = "attach"` built** (ADR 9431): the function goes as the loss's rewrite
+does and each row's functions are kept as a text file of their objects in clause 7's syntax, a format chosen
+because no held text defines one; a row that also names `evidence` waits on the comparison nothing draws
+(`doc/questions/Q2654`). The halftone row binds no part 4 target:
+part 4 no longer states the rule (PDF Association issue #314)
 
 - **Mitigation** — `discard`, with the limits document's section 4.8 evidence attached: render the
   page both ways, show whether anything changed, and remove the function only with that shown. Add a

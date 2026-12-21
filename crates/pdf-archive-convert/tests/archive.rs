@@ -15958,6 +15958,178 @@ fn an_authorised_transfer_function_goes_and_what_it_said_stays_in_the_history() 
     assert_eq!(removed[0].state, ObjectId::new(7, 0));
 }
 
+/// [`a_real_transfer_function`]'s page with the document's own `/ModDate`, which ISO 32000-2
+/// §7.11.4.1's Table 45 has an embedded file stream carry.
+fn a_real_transfer_function_with_a_date() -> Vec<u8> {
+    Conforming {
+        resources: "/ExtGState << /G0 6 0 R /G1 7 0 R >>".to_owned(),
+        objects: vec![
+            "<< /Type /ExtGState /TR /Identity >>".to_owned(),
+            "<< /Type /ExtGState /TR 8 0 R >>".to_owned(),
+            "<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >>".to_owned(),
+        ],
+        contents: Some((
+            String::new(),
+            b"/G1 gs 0 0 1 rg 10 10 50 50 re f /G0 gs".to_vec(),
+        )),
+        info: Some("/ModDate (D:20260101000000Z)".to_owned()),
+        ..Conforming::default()
+    }
+    .build()
+}
+
+/// The transfer-function row answered `preserve` with `keep = "attach"` at PDF/A-4f, with `extra`
+/// lines after the two.
+fn the_transfer_function_kept_as_a_file(extra: &str) -> String {
+    format!(
+        "[site.\"graphics/no-transfer-function-in-a-graphics-state\"]\nremedy = \"preserve\"\n\
+         keep = \"attach\"\n{extra}"
+    )
+}
+
+#[test]
+fn a_transfer_function_goes_and_is_kept_as_a_file_at_four_f() {
+    // Annex B lets a PDF/A-4e file hold the same file, and the same row answers there.
+    for flavour in [Flavour::F, Flavour::E] {
+        a_transfer_function_is_kept_as_a_file_at(Target::Four(flavour));
+    }
+}
+
+fn a_transfer_function_is_kept_as_a_file_at(target: Target) {
+    // ISO 19005-4 section 6.2.5 forbids the key, and Annex A lets a PDF/A-4f file hold an embedded
+    // file of any kind. No held text states a file format for a function, so the file is the
+    // function in ISO 32000-2 clause 7's syntax, the statement `xmpMM:History` already keeps
+    // (ADR 1964), one line per graphics state; §14.13.2's value for a type no held text names,
+    // and Table 43's `Source` (ADR 9431). The function no longer applies, which the warning says.
+    let plan = plan_from(&the_transfer_function_kept_as_a_file(""), target);
+    let (report, output) = convert_with_plan(&a_real_transfer_function_with_a_date(), &plan);
+    let row = "graphics/no-transfer-function-in-a-graphics-state";
+    assert_eq!(
+        decision(&report, row),
+        Decision::Configured {
+            kind: pdf_archive_convert::RemedyKind::Preserve,
+            rewrite: Rewrite::TransferFunctionRemoved,
+            warns: pdf_archive_convert::PRESERVED_TRANSFER_FUNCTION,
+        },
+        "at {target}, the operator's answer is what the conversion does about the requirement"
+    );
+    let output = output.expect("the preservation converts");
+    let held = holds(&output, target);
+    assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
+
+    let document =
+        Document::open_with_limits(output.clone(), Limits::DEFAULT).expect("the output parses");
+    let catalog = document.catalog().expect("a catalog");
+    let names = document.get_key(&catalog, "Names");
+    let names = names.as_dict().expect("the name dictionary");
+    let tree = document.get_key(names, "EmbeddedFiles");
+    let tree = tree.as_dict().expect("the EmbeddedFiles tree");
+    let entries = document.get_key(tree, "Names");
+    let entries = entries.as_array().expect("one Names node");
+    assert_eq!(
+        entries
+            .first()
+            .and_then(pdf_syntax::object::Object::as_string),
+        Some(b"transfer-functions.txt".as_slice())
+    );
+    let specification = document.resolve(entries.get(1).expect("the value"));
+    let specification = specification.as_dict().expect("a file specification");
+    assert_eq!(
+        document
+            .get_key(specification, "AFRelationship")
+            .as_name()
+            .map(|name| name.as_bytes().to_vec()),
+        Some(b"Source".to_vec()),
+        "Table 43: the producer's original of what the archive no longer states"
+    );
+    let files = document.get_key(specification, "EF");
+    let files = files.as_dict().expect("Table 43's EF");
+    let embedded = document.get_key(files, "F");
+    let embedded = embedded
+        .as_stream()
+        .expect("§7.11.4's embedded file stream");
+    assert_eq!(
+        document
+            .get_key(&embedded.dict, "Subtype")
+            .as_name()
+            .map(|name| name.as_bytes().to_vec()),
+        Some(b"application/octet-stream".to_vec()),
+        "§14.13.2's value where no held text names the type"
+    );
+    let bytes = document
+        .decoded_stream_data(embedded)
+        .expect("the attachment decodes");
+    assert_eq!(
+        String::from_utf8_lossy(&bytes),
+        "graphics state 7 0 R: /TR 8 0 R, where 8 0 obj << /C0 [1] /C1 [0] /Domain [0 1] \
+         /FunctionType 2 /N 1 >>\n",
+        "the function the state applied, as the producer stated it; the identity costs nothing \
+         and is not in it"
+    );
+    let attached = &conversion(&report).attached;
+    assert_eq!(attached.len(), 1, "one file attached: {attached:?}");
+    assert_eq!(attached[0].site, row);
+    assert_eq!(attached[0].relationship, "Source");
+    let removed = &conversion(&report).removed_transfer_functions;
+    assert_eq!(
+        removed.len(),
+        1,
+        "the report names the function: {removed:?}"
+    );
+}
+
+#[test]
+fn a_transfer_function_kept_as_a_file_waits_on_the_evidence_a_row_asks_for() {
+    // `evidence` asks for the limits document's section 4.8 comparison, the page drawn with the
+    // function and without it, and nothing draws that comparison: the row is named unbuilt and the
+    // removal stays the loss nobody authorised (ADR 9431, Q2654).
+    let target = Target::Four(Flavour::F);
+    let text = the_transfer_function_kept_as_a_file("evidence = \"always\"\n");
+    let config = pdf_archive_convert::Configuration::read(&text, target).expect("it loads");
+    assert!(
+        config
+            .unbuilt(target)
+            .iter()
+            .any(|unbuilt| unbuilt.site == "graphics/no-transfer-function-in-a-graphics-state"),
+        "the comparison is not built: {:?}",
+        config.unbuilt(target)
+    );
+    let plan = plan_from(&text, target);
+    let (report, output) = convert_with_plan(&a_real_transfer_function_with_a_date(), &plan);
+    assert!(matches!(
+        decision(&report, "graphics/no-transfer-function-in-a-graphics-state"),
+        Decision::Unauthorised {
+            rewrite: Rewrite::TransferFunctionRemoved,
+            ..
+        }
+    ));
+    assert!(output.is_none());
+}
+
+#[test]
+fn an_identity_transfer_function_is_still_a_statement_where_the_function_would_be_kept() {
+    // Nothing to keep: every `/TR` is the identity, so the removal is the table's statement
+    // whatever the row asks of a function (ADR 1952 section 3, ADR 9431).
+    let target = Target::Four(Flavour::F);
+    let plan = plan_from(&the_transfer_function_kept_as_a_file(""), target);
+    let source = Conforming {
+        resources: "/ExtGState << /G0 6 0 R >>".to_owned(),
+        objects: vec!["<< /Type /ExtGState /TR /Identity >>".to_owned()],
+        contents: Some((String::new(), b"/G0 gs 0 0 1 rg 10 10 50 50 re f".to_vec())),
+        info: Some("/ModDate (D:20260101000000Z)".to_owned()),
+        ..Conforming::default()
+    }
+    .build();
+    let (report, _) = convert_with_plan(&source, &plan);
+    assert!(matches!(
+        decision(&report, "graphics/no-transfer-function-in-a-graphics-state"),
+        Decision::Stated {
+            rewrite: Rewrite::IdentityTransferFunctionRemoved,
+            ..
+        }
+    ));
+}
+
 /// A page whose one graphics state states `/TR2` as `tr2`.
 fn a_second_transfer_function(tr2: &str) -> Vec<u8> {
     Conforming {

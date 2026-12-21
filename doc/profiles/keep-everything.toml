@@ -211,7 +211,9 @@ keep-rejected = "attach"
 # A transfer function decides what a screen shows (ISO 32000-2 10.5), so removing one can change the
 # page, and this profile never discards. The function itself is data that PDF/A-4f and PDF/A-4e can
 # hold as an attached file; ISO 19005-2 section 6.8 and ISO 19005-4 section 6.9 hold no such file,
-# so everywhere else the three transfer-function rows stop.
+# so everywhere else the three transfer-function rows stop. The file is built (doc/adr/9431); the
+# evidence key asks for the page drawn with and without the function first, which nothing draws yet,
+# so these rows still refuse until doc/questions/Q2654 is answered.
 [site."graphics/no-transfer-function-in-a-graphics-state"]
 remedy = "stop"
 

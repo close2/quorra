@@ -35,6 +35,15 @@
 //! Baking the function into the colours instead would rewrite every colour operand, image sample
 //! and shading drawn under the state — content, behind ADR 0816's fence — so it is not offered.
 //!
+//! # Kept as a file, at the two targets that hold one
+//!
+//! At PDF/A-4f and PDF/A-4e an operator's `preserve` with `keep = "attach"` keeps the same
+//! statement as a file embedded in the archive as well, one per requirement whose removal took a
+//! function ([`TransferFunctions::file_for`]). No held text defines a file format for a function,
+//! so the format is a choice: the function's own objects in clause 7's syntax, as text, rather
+//! than a PDF composed around them (`doc/adr/9431`). The function still goes, and the decision's
+//! sentence says so ([`PRESERVED_TRANSFER_FUNCTION`]).
+//!
 //! # `/TR2`, which the same subclause admits only as `Default`
 //!
 //! §8.4.5's Table 57 makes `TR2` "\[s]ame as TR except that the value may also be the name
@@ -111,6 +120,28 @@ const FUNCTION_PAST_THE_BOUND: &str = "the transfer functions this file states a
      of decoded data across 64 objects), so they are not removed rather than removed without \
      their record (doc/adr/1964)";
 
+/// The sentence a person is owed where a transfer function went and was kept as a file.
+///
+/// Unlike [`super::attach::PRESERVED_AS_AN_ATTACHMENT`], **this one states a loss**: the function
+/// is kept as data, and the archive no longer applies it, so the colours it adjusted are drawn as
+/// the content states them (`doc/adr/9431`).
+pub const PRESERVED_TRANSFER_FUNCTION: &str = "the transfer function this document's graphics \
+     states applied is removed, so the colours it adjusted are drawn as the content states them; \
+     the function itself, in ISO 32000-2 clause 7's syntax with its data decoded, is kept as a file \
+     embedded in the archive and in its xmpMM:History";
+
+/// The §7.9.6 key and §7.11.2 file name each requirement's kept functions are filed under.
+///
+/// Names this converter chooses, one per requirement so that one document failing two of them
+/// files two files: a convention, never a claim about the bytes, which the media type states.
+pub(super) fn file_name(requirement: &str) -> &'static str {
+    match requirement {
+        SECOND => "second-transfer-functions.txt",
+        HALFTONE => "halftone-transfer-functions.txt",
+        _ => "transfer-functions.txt",
+    }
+}
+
 /// The decoded stream data the record holds, across every function it states.
 ///
 /// A bound rather than a reading (principle 3): the record is text in the metadata packet, two
@@ -121,10 +152,16 @@ const MOST_BYTES: usize = 16_384;
 /// The objects the record states, across every graphics state.
 const MOST_OBJECTS: usize = 64;
 
+/// The three requirements this module answers, each of which a `preserve` can answer by keeping
+/// the functions it removes as a file ([`TransferFunctions::file_for`], `doc/adr/9431`).
+pub(super) const ROWS: [&str; 3] = [SITE, SECOND, HALFTONE];
+
 /// One graphics state or halftone whose transfer function this conversion removed, with what it
 /// said.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemovedTransferFunction {
+    /// The requirement whose removal took it, by the identifier the validator reports it under.
+    pub requirement: &'static str,
     /// The graphics state parameter dictionary, or the halftone, in the source's numbering.
     pub state: ObjectId,
     /// Its `/TR` or `/TransferFunction` as stated, then every object that reaches, in ISO 32000-2
@@ -167,6 +204,36 @@ impl TransferFunctions {
     }
 
     /// The `xmpMM:History` parameters keeping every function the removal takes, where it takes one.
+    /// The file a `preserve` by attachment keeps for `requirement`: one line for each graphics
+    /// state or halftone whose function its removal took, as [`Self::history`] states it, or
+    /// `None` where it took none.
+    ///
+    /// **The format is a choice, and `doc/adr/9431` makes it.** No text this tree holds defines a
+    /// file format for a function: ISO 32000-2 §7.10 states the four function types only as PDF
+    /// objects, and §10.5 only says where one stands. So the file holds those objects in clause
+    /// 7's own syntax, the statement ADR 1964 already writes into `xmpMM:History`, rather than a
+    /// PDF this converter would have to compose around them. Every byte is ASCII, because
+    /// `pdf_syntax::write` escapes every name and writes every string in hexadecimal.
+    pub(super) fn file_for(&self, requirement: &str) -> Option<Vec<u8>> {
+        let mut out = String::new();
+        for removed in self.removed() {
+            if removed.requirement != requirement {
+                continue;
+            }
+            let holder = if removed.requirement == HALFTONE {
+                "halftone"
+            } else {
+                "graphics state"
+            };
+            let _ = writeln!(
+                out,
+                "{holder} {} {} R: {}",
+                removed.state.number, removed.state.generation, removed.statement
+            );
+        }
+        (!out.is_empty()).then(|| out.into_bytes())
+    }
+
     pub(super) fn history(&self) -> Option<String> {
         if self.costs_nothing() {
             return None;
@@ -242,6 +309,7 @@ pub(super) fn removal(
             let value = state.get(key).ok_or(refused.clone())?;
             if !matches!(value, Object::Name(name) if name.as_bytes() == b"Identity") {
                 out.stated.push(RemovedTransferFunction {
+                    requirement: if key == "TR" { SITE } else { SECOND },
                     state: id,
                     statement: statement(document, key, value, &mut budget)?,
                 });
@@ -296,6 +364,7 @@ fn halftone_removal(
         };
         if !matches!(value, Object::Name(name) if name.as_bytes() == b"Identity") {
             out.halftones_stated.push(RemovedTransferFunction {
+                requirement: HALFTONE,
                 state: at,
                 statement: statement(document, "TransferFunction", value, budget)?,
             });
@@ -417,6 +486,7 @@ mod tests {
             halftones: BTreeSet::new(),
             halftones_stated: Vec::new(),
             stated: vec![RemovedTransferFunction {
+                requirement: SITE,
                 state: ObjectId::new(10, 0),
                 statement: "/TR 11 0 R, where 11 0 obj << /FunctionType 2 >>".to_owned(),
             }],

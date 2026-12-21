@@ -1060,8 +1060,9 @@ pub(super) fn appends_derived_pages(
 #[expect(
     clippy::too_many_arguments,
     reason = "each is one source of what the tree holds — the packets, the XFA resource, the \
-              files a removed annotation named, the signed source — and the catalog and the spare numbers they are \
-              filed with; a struct bundling them would be this function's arguments renamed"
+              files a removed annotation named, the signed source, the transfer functions removed — \
+              and the catalog and the spare numbers they are filed with; a struct bundling them \
+              would be this function's arguments renamed"
 )]
 pub(super) fn the_attached_files(
     plan: &ArchivePlan,
@@ -1073,6 +1074,7 @@ pub(super) fn the_attached_files(
     forbidden: Option<&ForbiddenAnnotations>,
     embedded: Option<&sites::EmbeddedFiles>,
     signed_source: Option<(&'static str, Result<&[u8], Because>)>,
+    transfers: Result<&super::super::transfer::TransferFunctions, &Because>,
     spare: &mut Spare,
 ) -> Result<super::super::attach::Attached, Because> {
     let asked = |site: &'static str| {
@@ -1131,6 +1133,9 @@ pub(super) fn the_attached_files(
     } else {
         None
     };
+    // The functions each asked transfer row's removal takes, as `doc/adr/9431`'s file; a document
+    // whose functions cannot be removed gets neither the removal nor the file.
+    let functions = transfer_files(&asked, transfers)?;
     let mut filings =
         kept_attachments(document, failed, forbidden, embedded.map(|files| &files.at));
     filings.extend(kept_media(document, plan, failed, forbidden));
@@ -1141,6 +1146,7 @@ pub(super) fn the_attached_files(
     if packets.is_empty()
         && resource.is_none()
         && form_values.is_none()
+        && functions.is_empty()
         && filings.is_empty()
         && signed_source.is_none()
     {
@@ -1177,10 +1183,46 @@ pub(super) fn the_attached_files(
         });
     }
     keeps.extend(form_values.as_ref().map(form_data_keeping));
+    for (site, bytes) in &functions {
+        keeps.push(transfer_keeping(site, bytes));
+    }
     if let Some((site, bytes)) = signed_source {
         keeps.push(source_keeping(site, bytes));
     }
     super::super::attach::attach(document, catalog, &keeps, &filings, spare)
+}
+
+/// The file each asked transfer-function row keeps, by
+/// [`super::super::transfer::TransferFunctions::file_for`].
+fn transfer_files(
+    asked: &impl Fn(&'static str) -> bool,
+    transfers: Result<&super::super::transfer::TransferFunctions, &Because>,
+) -> Result<Vec<(&'static str, Vec<u8>)>, Because> {
+    let mut out = Vec::new();
+    for site in super::super::transfer::ROWS {
+        if asked(site) {
+            let transfers = transfers.map_err(Clone::clone)?;
+            if let Some(bytes) = transfers.file_for(site) {
+                out.push((site, bytes));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The transfer functions one row's removal took, kept under it as the producer's original of
+/// what the archive no longer states (`doc/adr/9431`).
+fn transfer_keeping<'a>(site: &'static str, bytes: &'a [u8]) -> super::super::attach::Keeping<'a> {
+    super::super::attach::Keeping {
+        site,
+        name: super::super::transfer::file_name(site).to_owned(),
+        description: "the transfer functions this requirement's removal took, each as the \
+                      producer stated it, in ISO 32000-2 clause 7's syntax with its data decoded"
+            .to_owned(),
+        bytes,
+        media_type: super::super::attach::MEDIA_TYPE,
+        relationship: super::super::attach::RELATIONSHIP,
+    }
 }
 
 /// ISO 19005-4 section 6.4.1's XFDF file of the form's values, kept under its site with the
