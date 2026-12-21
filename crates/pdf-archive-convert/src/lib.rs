@@ -953,6 +953,7 @@ fn rebuild_a_declined_structure(
 /// else, so the report names them (ADR 9367).
 fn waiting_on_the_role_map(
     plan: &ArchivePlan,
+    document: &Document,
     judgement: &pdf_archive::Judgement,
 ) -> Vec<UnmappedType> {
     let (table, preset) = plan
@@ -963,7 +964,7 @@ fn waiting_on_the_role_map(
             _ => None,
         })
         .unwrap_or((&[], None));
-    roles::waiting_on(judgement, table, preset)
+    roles::waiting_on(document, judgement, table, preset)
 }
 
 /// The conversion as it stands before any requirement is decided: what the input met, what it
@@ -1139,7 +1140,7 @@ fn decide_every_failure(
                 .extend(statement_handed_on(plan, judgement.id, &prepared));
         }
         if judgement.id == roles::SITE && !decision.proceeds() {
-            conversion.unmapped_types = waiting_on_the_role_map(plan, judgement);
+            conversion.unmapped_types = waiting_on_the_role_map(plan, document, judgement);
         }
         conversion.decided.push(Decided {
             requirement: judgement.id,

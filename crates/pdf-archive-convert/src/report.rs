@@ -978,6 +978,19 @@ pub struct UnmappedType {
     /// Whether it is a type only PDF 2.0 defines, which a part 2 file maps like any other
     /// because the clause names ISO 32000-1's list (ADR 5857).
     pub only_pdf_two: bool,
+    /// The ISO 32000-1 section 14.8.4 standard types a `role-map` could name for it, in the order of
+    /// that clause's tables: all of them, less the grouping types where [`Self::holds_content`].
+    /// An offer the standard narrows, never a choice among them (ADR 9391).
+    pub could_map_to: Vec<&'static str>,
+    /// Whether an element ending at it holds a content item directly, which ISO 32000-1
+    /// section 14.8.4.2 forbids a grouping element: why the grouping types are not offered.
+    pub holds_content: bool,
+    /// The standard type whose name has the same letters in other case, where one does: §7.3.5
+    /// makes the two different names, so the file's is not that type until a `role-map` says so.
+    pub same_letters: Option<&'static str>,
+    /// The entry the `pdf-2.0-types` preset gives it, where it gives one; offered by name, since
+    /// the preset answers only where the operator names it (`doc/questions/A2218`).
+    pub preset_maps_to: Option<&'static str>,
 }
 
 impl UnmappedType {
@@ -993,6 +1006,29 @@ impl UnmappedType {
         format!("{}, at {} element{plural}{since}", self.name, self.elements)
     }
 
+    /// The line under [`Self::sentence`] that says what a `role-map` could name for it.
+    #[must_use]
+    pub fn offer(&self) -> String {
+        use std::fmt::Write as _;
+
+        let mut offer = format!("could map to {}", self.could_map_to.join(" "));
+        if self.holds_content {
+            offer.push_str(
+                "; no grouping type, since its elements hold content directly (ISO 32000-1 \
+                 14.8.4.2)",
+            );
+        }
+        if let Some(standard) = self.same_letters {
+            // Writing into a `String` cannot fail.
+            let _ = write!(offer, "; {standard} has the same letters in other case");
+        }
+        if let Some(standard) = self.preset_maps_to {
+            // Writing into a `String` cannot fail.
+            let _ = write!(offer, "; the pdf-2.0-types preset maps it to {standard}");
+        }
+        offer
+    }
+
     /// The entry in the report's machine-readable form.
     #[must_use]
     pub fn to_json(&self) -> Value {
@@ -1000,6 +1036,24 @@ impl UnmappedType {
             ("type".to_owned(), Value::text(self.name.clone())),
             ("elements".to_owned(), Value::count(self.elements)),
             ("only_pdf_2_0".to_owned(), Value::Bool(self.only_pdf_two)),
+            (
+                "could_map_to".to_owned(),
+                Value::Array(
+                    self.could_map_to
+                        .iter()
+                        .map(|name| Value::text(*name))
+                        .collect(),
+                ),
+            ),
+            ("holds_content".to_owned(), Value::Bool(self.holds_content)),
+            (
+                "same_letters_as".to_owned(),
+                self.same_letters.map_or(Value::Null, Value::text),
+            ),
+            (
+                "preset_maps_to".to_owned(),
+                self.preset_maps_to.map_or(Value::Null, Value::text),
+            ),
         ])
     }
 }
@@ -2655,6 +2709,7 @@ impl Conversion {
             );
             for unmapped in &self.unmapped_types {
                 let _ = writeln!(out, "      {}", unmapped.sentence());
+                let _ = writeln!(out, "        {}", unmapped.offer());
             }
         }
         if !self.substituted.is_empty() {

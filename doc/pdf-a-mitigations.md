@@ -3247,7 +3247,11 @@ ISO 19005-2 6.7.3.4 · PDF/A-2a · today **`supply` built** (ADR 1990 sections 6
 - **The refusal names what it waits on** (ADR 9367): where the row stays refused, the report lists each
   type an element's chain ends at, with the elements ending there, leaving out what the operator's table or
   preset already answers and marking a type only PDF 2.0 defines — the list step 3 of the limits document's
-  section 5.1 asks for, read off the validator's own findings.
+  section 5.1 asks for, read off the validator's own findings. Beside each, the standard types a `role-map`
+  could name (ADR 9391): ISO 32000-1 section 14.8.4's list, less Table 333's grouping types where an element of it
+  holds content directly (its section 14.8.4.2), with a standard type of the same letters in other case and the
+  preset's entry named as facts beside it, never chosen. An element stating no `/S` is passed over by the
+  supply as by the validator: it has no type for an entry to name (Table 355's `/S` is its own requirement).
 - **Departure** — **B**, and not needed once `supply` exists. An unmapped type leaves a reader
   unable to interpret those elements, which is a real loss at Level A but not an unrenderable file.
 

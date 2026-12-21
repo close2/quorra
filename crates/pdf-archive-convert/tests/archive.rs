@@ -17956,6 +17956,130 @@ fn the_role_map_refusal_names_each_type_the_operators_table_has_to_answer() {
     );
 }
 
+/// `doc/pdf-a-conversion-limits.md` section 5.1 step 3's Ask lists, beside each unmapped type,
+/// "the standard types it could map to" (ADR 9391). The offer is ISO 32000-1 section 14.8.4's whole list,
+/// narrowed only where the standard narrows it: an element holding a content item directly is no
+/// grouping element, by section 14.8.4.2's "Grouping elements shall be used solely to group other
+/// structure elements; they are not directly associated with content items". Beside it, a standard
+/// type that has the same letters in other case (`Lbody` is not `LBody`, §7.3.5) and the preset's
+/// entry for a type only PDF 2.0 defines, both as facts beside the list and never as the choice.
+#[test]
+fn the_role_map_refusal_offers_the_standard_types_each_type_could_map_to() {
+    let row = "logical-structure/role-map-terminates-at-a-standard-type";
+    let source = Conforming {
+        catalog: "/MarkInfo << /Marked true >> /StructTreeRoot 6 0 R".to_owned(),
+        objects: vec![
+            "<< /Type /StructTreeRoot /K [7 0 R] >>".to_owned(),
+            "<< /Type /StructElem /S /Chapter /P 6 0 R /K [8 0 R 9 0 R] >>".to_owned(),
+            "<< /Type /StructElem /S /Lbody /P 7 0 R /Pg 3 0 R /K [0] >>".to_owned(),
+            "<< /Type /StructElem /S /Title /P 7 0 R /K [] >>".to_owned(),
+        ],
+        ..Conforming::part_two()
+    }
+    .build();
+
+    let (report, output) = convert(&source, Target::Two(Level::A), Authorisations::default());
+    assert!(output.is_none());
+    assert!(matches!(
+        decision(&report, row),
+        Decision::Refused(Because::NotBuiltYet(_))
+    ));
+    let offered = |name: &str| {
+        conversion(&report)
+            .unmapped_types
+            .iter()
+            .find(|unmapped| unmapped.name == name)
+            .cloned()
+            .unwrap_or_else(|| panic!("{name} is not listed: {}", conversion(&report).render()))
+    };
+    let grouping = [
+        "Document",
+        "Part",
+        "Art",
+        "Sect",
+        "Div",
+        "BlockQuote",
+        "Caption",
+        "TOC",
+        "TOCI",
+        "Index",
+        "NonStruct",
+        "Private",
+    ];
+
+    let chapter = offered("Chapter");
+    assert_eq!(chapter.could_map_to.len(), 49, "{:?}", chapter.could_map_to);
+    assert!(!chapter.holds_content);
+    assert_eq!((chapter.same_letters, chapter.preset_maps_to), (None, None));
+
+    let body = offered("Lbody");
+    assert!(body.holds_content);
+    assert_eq!(body.could_map_to.len(), 37, "{:?}", body.could_map_to);
+    assert!(
+        grouping
+            .iter()
+            .all(|standard| !body.could_map_to.contains(standard)),
+        "{:?}",
+        body.could_map_to
+    );
+    assert!(body.could_map_to.contains(&"LBody"));
+    assert_eq!(body.same_letters, Some("LBody"));
+
+    let title = offered("Title");
+    assert!(title.only_pdf_two);
+    assert_eq!(title.preset_maps_to, Some("H1"));
+    assert!(
+        !title.could_map_to.contains(&"Title"),
+        "a part 2 file maps to ISO 32000-1's list"
+    );
+
+    let rendered = conversion(&report).render();
+    assert!(
+        rendered.contains(
+            "no grouping type, since its elements hold content directly (ISO 32000-1 14.8.4.2); \
+             LBody has the same letters in other case"
+        ),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("; the pdf-2.0-types preset maps it to H1"),
+        "{rendered}"
+    );
+    let json = report.to_json().render();
+    assert!(
+        json.contains("\"could_map_to\"") && json.contains("\"same_letters_as\""),
+        "{json}"
+    );
+}
+
+/// An element stating no `/S` has no structure type, so ISO 19005-2 section 6.7.3.4 has nothing
+/// of it to map: the validator passes it over, and Table 355's required `/S` is a requirement of
+/// its own. The supply passes it over too, rather than refusing every entry the operator's table
+/// answers for the rest of the tree (ADR 9391).
+#[test]
+fn an_element_stating_no_type_does_not_stop_the_role_map_the_operator_supplied() {
+    let row = "logical-structure/role-map-terminates-at-a-standard-type";
+    let target = Target::Two(Level::A);
+    let source = Conforming {
+        catalog: "/MarkInfo << /Marked true >> /StructTreeRoot 6 0 R".to_owned(),
+        objects: vec![
+            "<< /Type /StructTreeRoot /K [7 0 R] >>".to_owned(),
+            "<< /Type /StructElem /S /Chapter /P 6 0 R /K [8 0 R] >>".to_owned(),
+            "<< /Type /StructElem /P 7 0 R /K [] >>".to_owned(),
+        ],
+        ..Conforming::part_two()
+    }
+    .build();
+    let table =
+        format!("[site.\"{row}\"]\nremedy = \"supply\"\nrole-map = {{ Chapter = \"Sect\" }}\n");
+    let (report, _) = convert_with_plan(&source, &plan_from(&table, target));
+    assert!(
+        decision(&report, row).proceeds(),
+        "{}",
+        conversion(&report).render()
+    );
+}
+
 /// A tagged part 2 document whose elements are a chain of `types`, each the parent of the next.
 fn a_chain_of_types(types: &[&str], extra: &str) -> Vec<u8> {
     let mut objects = vec![format!("<< /Type /StructTreeRoot /K [7 0 R] {extra} >>")];

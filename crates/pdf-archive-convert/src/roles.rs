@@ -13,7 +13,8 @@
 //! entry the producer wrote stays. Refused by name: an element stating a namespace (§14.8.6.2's
 //! `/RoleMapNS` is that namespace's map, not the root's), a chain whose last type already has an
 //! entry that does not resolve (a cycle, or an array target), a type the operator's table does not
-//! name, and a root or map this conversion cannot write as an object.
+//! name, and a root or map this conversion cannot write as an object. An element stating no `/S`
+//! is passed over, as the validator passes it over: it has no type for an entry to name.
 //!
 //! At a part 2 target a type only PDF 2.0 defines is one of those types, because the part names
 //! ISO 32000-1's list (ADR 5857).
@@ -22,7 +23,7 @@
 //! the table does not name takes the preset's entry where it has one; the table decides first,
 //! and with neither the refusal stands (`doc/questions/A2218`, ADR 6199).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use pdf_model::structure::{Child, StandardNamespace, Tree};
 use pdf_syntax::Document;
@@ -83,10 +84,15 @@ pub(super) fn entries(
         if standard {
             continue;
         }
+        // An element stating no `/S` states no structure type, so section 6.7.3.4 has no type of
+        // it to map and no entry could answer it; Table 355's required `/S` is its own
+        // requirement. Passed over here exactly as the validator passes it over (ADR 9391).
+        let Some(last) = tree.role(document, &element) else {
+            continue;
+        };
         if element.get("NS").is_some() {
             return None;
         }
-        let last = tree.role(document, &element)?;
         let already = map.as_dict().is_some_and(|map| map.get(&last).is_some());
         if already {
             return None;
@@ -122,8 +128,68 @@ pub(super) fn extended(map: &Dictionary, entries: &BTreeMap<String, String>) -> 
     out
 }
 
+/// ISO 32000-1 section 14.8.4's standard structure types, in the order of its Tables 333 to 340, each
+/// with whether Table 333 makes it a grouping element.
+///
+/// The list a part 2 or part 3 file maps to, since ISO 19005-2 section 6.7.3.4 names this
+/// edition's clause (ADR 5857). Written out here rather than read off `pdf_model`'s vocabulary,
+/// which places the types both namespaces define by ISO 32000-2's subclauses: `Caption` and `Div`
+/// are grouping elements in ISO 32000-1's Table 333 and not in ISO 32000-2's.
+const ISO_32000_1_TYPES: [(&str, bool); 49] = [
+    ("Document", true),
+    ("Part", true),
+    ("Art", true),
+    ("Sect", true),
+    ("Div", true),
+    ("BlockQuote", true),
+    ("Caption", true),
+    ("TOC", true),
+    ("TOCI", true),
+    ("Index", true),
+    ("NonStruct", true),
+    ("Private", true),
+    ("P", false),
+    ("H", false),
+    ("H1", false),
+    ("H2", false),
+    ("H3", false),
+    ("H4", false),
+    ("H5", false),
+    ("H6", false),
+    ("L", false),
+    ("LI", false),
+    ("Lbl", false),
+    ("LBody", false),
+    ("Table", false),
+    ("TR", false),
+    ("TH", false),
+    ("TD", false),
+    ("THead", false),
+    ("TBody", false),
+    ("TFoot", false),
+    ("Span", false),
+    ("Quote", false),
+    ("Note", false),
+    ("Reference", false),
+    ("BibEntry", false),
+    ("Code", false),
+    ("Link", false),
+    ("Annot", false),
+    ("Ruby", false),
+    ("RB", false),
+    ("RT", false),
+    ("RP", false),
+    ("Warichu", false),
+    ("WT", false),
+    ("WP", false),
+    ("Figure", false),
+    ("Formula", false),
+    ("Form", false),
+];
+
 /// Each type the validator found mapped to no standard type that neither the operator's table nor
-/// the preset they named answers, with the elements ending at it, in the order of their names.
+/// the preset they named answers, with the elements ending at it and what a `role-map` could name
+/// for it, in the order of their names.
 ///
 /// **Read off the judge's own findings**: each place the requirement failed at is named by the
 /// type its element's chain ends at (`pdf_archive`'s reading of section 6.7.3.4), so the list is
@@ -131,7 +197,17 @@ pub(super) fn extended(map: &Dictionary, entries: &BTreeMap<String, String>) -> 
 /// standard in either namespace reached a finding only because the part names ISO 32000-1's list,
 /// so it is a type only PDF 2.0 defines (ADR 5857). The report names them so that an operator can
 /// write the `role-map` the refusal's sentence asks for (ADR 9367).
+///
+/// **What is offered beside each is what the standard narrows, never a choice** (ADR 9391,
+/// `doc/pdf-a-conversion-limits.md` section 5.1 step 3). Every type of [`ISO_32000_1_TYPES`] could
+/// be named, except that where an element ending at the type holds a content item directly, the
+/// grouping types are left out, by ISO 32000-1 section 14.8.4.2: "Grouping elements shall be used solely
+/// to group other structure elements; they are not directly associated with content items." Beside
+/// that list, two facts the file and the operator's own words hold: a standard type whose name has
+/// the same letters in other case (§7.3.5 makes them two names, so it is not the same type), and
+/// the entry the `pdf-2.0-types` preset would give, where the operator has not named it.
 pub(super) fn waiting_on(
+    document: &Document,
     judgement: &pdf_archive::Judgement,
     table: &[(String, String)],
     preset: Option<RoleMapPreset>,
@@ -155,12 +231,81 @@ pub(super) fn waiting_on(
             *elements = elements.saturating_add(1);
         }
     }
+    let holding_content = if counted.is_empty() {
+        BTreeSet::new()
+    } else {
+        types_holding_content(document)
+    };
     counted
         .into_iter()
-        .map(|(name, elements)| super::UnmappedType {
-            name: name.to_owned(),
-            elements,
-            only_pdf_two: pdf_archive::standard_structure_type(name),
+        .map(|(name, elements)| {
+            let holds_content = holding_content.contains(name);
+            super::UnmappedType {
+                name: name.to_owned(),
+                elements,
+                only_pdf_two: pdf_archive::standard_structure_type(name),
+                could_map_to: ISO_32000_1_TYPES
+                    .iter()
+                    .filter(|(_, grouping)| !(holds_content && *grouping))
+                    .map(|(standard, _)| *standard)
+                    .collect(),
+                holds_content,
+                same_letters: ISO_32000_1_TYPES
+                    .iter()
+                    .map(|(standard, _)| *standard)
+                    .find(|standard| *standard != name && standard.eq_ignore_ascii_case(name)),
+                preset_maps_to: RoleMapPreset::PdfTwoTypes.standard_type(name),
+            }
         })
         .collect()
+}
+
+/// The types elements end at, after role mapping, where an element directly holds a content item:
+/// §14.7.5.2's marked-content sequence or §14.7.5.3's object reference.
+///
+/// A walk cut short by its bound reads the elements it reached; what it did not reach is not
+/// claimed to hold content, so the offer is the wider one there, never a narrower one than the
+/// standard makes.
+fn types_holding_content(document: &Document) -> BTreeSet<String> {
+    let Some(tree) = Tree::of(document) else {
+        return BTreeSet::new();
+    };
+    let mut holding = BTreeSet::new();
+    for (_, child) in tree.walk(document).items {
+        let Child::Element(element) = child else {
+            continue;
+        };
+        let holds = tree
+            .children(document, Some(&element))
+            .iter()
+            .any(|kid| !matches!(kid, Child::Element(_)));
+        if holds && let Some(role) = tree.role(document, &element) {
+            holding.insert(role);
+        }
+    }
+    holding
+}
+
+#[cfg(test)]
+mod tests {
+    use pdf_model::structure::{StandardNamespace, StandardType};
+
+    use super::ISO_32000_1_TYPES;
+
+    /// Each name of the offered list is a type of the PDF 1.7 namespace, which §14.8.6.1 makes ISO
+    /// 32000-1's clause 14.8, and Table 333 holds twelve of them.
+    #[test]
+    fn the_offered_list_is_iso_32000_1s_own() {
+        for (name, _) in ISO_32000_1_TYPES {
+            assert!(
+                StandardType::read_in(name, StandardNamespace::Pdf1_7).is_some(),
+                "{name}"
+            );
+        }
+        let grouping = ISO_32000_1_TYPES
+            .iter()
+            .filter(|(_, grouping)| *grouping)
+            .count();
+        assert_eq!(grouping, 12);
+    }
 }

@@ -776,7 +776,9 @@ caller through `crates/pdf-archive-convert/src/lib.rs::Converted`'s `conversion`
   places the validator found tolerated elsewhere says so under its decision, with the validator's
   evidence, as evidence about the ecosystem beside a decision it did not move (ADR 7789). A refused
   role map lists each structure type it waits on, with the elements ending there, because which
-  types a producer wrote is in the file and not in the sentence (`unmapped_types`, ADR 9367).
+  types a producer wrote is in the file and not in the sentence (`unmapped_types`, ADR 9367), and
+  under each the standard types a role map could name for it, narrowed only where ISO 32000-1
+  section 14.8.4.2 narrows them: an element holding content directly is no grouping element (ADR 9391).
 - **For a program**, `Conversion::to_json` under `--report=json`: the same report as RFC 0002
   section 4.5's JSON, one key per field — `decided` with each row's `decision` word and `rewrite`
   (a refused row's `because` word and `reason` instead, and its `cause` where a reader's own error
@@ -845,7 +847,7 @@ flowchart TD
 `crates/pdf-model/src/xmp.rs`,
 `crates/quorra-transform/src/bin/quorra-transform.rs`, `crates/pdf-transform/src/executor.rs`,
 `crates/quorra-transform/src/bin/quorra-transform-worker.rs`, `crates/pdf-transform/src/lib.rs`
-(`Exit`, `Report::exit`, `Report::failure_to_json`, `Unopened`, `shortfall_json`), `crates/pdf-archive-convert/src/profiles.rs`, ADR 0927, ADR 2140, ADR 6269, ADR 6653, ADR 7789, ADR 7853, ADR 9134, ADR 9167 and ADR 9367. Redraw it
+(`Exit`, `Report::exit`, `Report::failure_to_json`, `Unopened`, `shortfall_json`), `crates/pdf-archive-convert/src/profiles.rs`, ADR 0927, ADR 2140, ADR 6269, ADR 6653, ADR 7789, ADR 7853, ADR 9134, ADR 9167, ADR 9367 and ADR 9391. Redraw it
 when an exit status joins or leaves, when a
 field joins the report without joining both its forms, when the statement page
 (`Conversion.statement`) stops being named in the report, or when the tool loop leaves the caller.
