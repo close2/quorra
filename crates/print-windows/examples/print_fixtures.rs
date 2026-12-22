@@ -31,9 +31,7 @@ fn main() {
     std::fs::create_dir_all(directory).expect("the directory is made");
     std::fs::write(directory.join("filled-form.pdf"), fixtures::filled_form())
         .expect("the form is written");
-    // A Letter page and a turned one, two to a sheet in CI's placement run (ADR 4869).
-    std::fs::write(directory.join("two-sizes.pdf"), fixtures::two_sizes(""))
-        .expect("the two page sizes are written");
+    paper_pages(directory);
     // A fixed print watermark, placed in its page's cell (ADR 4902).
     std::fs::write(
         directory.join("fixed-print-watermark.pdf"),
@@ -126,6 +124,25 @@ fn main() {
         fixtures::TILING_LINE,
         fixtures::STROKED_LINE
     );
+}
+
+/// The pages printed for where they land, the paper a job asks for and the way it lies.
+fn paper_pages(directory: &std::path::Path) {
+    // A Letter page and a turned one, two to a sheet in CI's placement run (ADR 4869).
+    std::fs::write(directory.join("two-sizes.pdf"), fixtures::two_sizes(""))
+        .expect("the two page sizes are written");
+    // A Letter page and an A5 one, each on paper of its own size, and a turned Letter page for a
+    // queue whose paper lies on its long side (ADRs 9669 and 9670).
+    std::fs::write(
+        directory.join("two-papers.pdf"),
+        fixtures::framed_pages(&[(612, 792), (420, 595)]),
+    )
+    .expect("the two papers are written");
+    std::fs::write(
+        directory.join("turned-page.pdf"),
+        fixtures::framed_pages(&[(792, 612)]),
+    )
+    .expect("the turned page is written");
 }
 
 /// ADR 5093's probe rings: steps of 16 and 16.33 of the package's units.

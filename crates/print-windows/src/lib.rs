@@ -48,7 +48,7 @@ pub mod wait;
 #[expect(dead_code, reason = "the job's tests use one of the shared fixtures")]
 mod fixtures;
 
-pub use print_job::ticket::{Duplex, Paper};
+pub use print_job::ticket::{Duplex, Orientation, Paper};
 
 /// Why Windows' print system did not do what was asked.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -154,9 +154,20 @@ pub struct GdiSheet<'a> {
     pub sheet: print_job::gdi::SheetRead<'a>,
 }
 
-/// A sheet's own paper, as a `DEVMODE` states it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SheetPaper {
+/// A sheet's own paper, as a `DEVMODE` states it: its portrait size, and `dmOrientation`, which
+/// turns it. The two go together because the job's own `DEVMODE` states an orientation, which a
+/// size alone would be turned by (ADR 9670).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SheetPaper {
+    /// Its size, in portrait.
+    pub size: SheetSize,
+    /// How it lies.
+    pub orientation: Orientation,
+}
+
+/// A sheet's paper size, as a `DEVMODE` states it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SheetSize {
     /// `dmPaperSize`, one of the `DMPAPER_` numbers.
     Number(i16),
     /// `dmPaperWidth` and `dmPaperLength`, in tenths of a millimetre.
@@ -177,6 +188,47 @@ pub struct DeviceGrid {
     pub dpi: (i32, i32),
     /// The printable area's corner from the paper's, in device units.
     pub offset: (i32, i32),
+}
+
+/// The paper a printer's device context stands on, as `GetDeviceCaps` states it: its resolution, and
+/// `PHYSICALWIDTH` and `PHYSICALHEIGHT`, "the width of the physical page, in device units" and its
+/// height (<https://learn.microsoft.com/en-us/windows/win32/api/wingdi/nf-wingdi-getdevicecaps>),
+/// as the paper lies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DevicePaper {
+    /// Device units an inch, across and down.
+    pub dpi: (i32, i32),
+    /// The paper's width and height, in device units.
+    pub physical: (i32, i32),
+}
+
+/// How far, in points, a sheet may pass the paper's edge and still be that paper: half a point, by
+/// which `print_job::ticket::SheetMedia::of_sheet` names a paper too, since a page written as 595 by
+/// 842 is A4 and a driver rounds its paper to its own dots.
+const SAME_PAPER: f64 = 0.5;
+
+impl DevicePaper {
+    /// Its width and height in points; `None` where the device states no resolution or no paper.
+    #[must_use]
+    pub fn points(self) -> Option<(f64, f64)> {
+        let side = |units: i32, dpi: i32| {
+            (units > 0 && dpi > 0).then(|| f64::from(units) * 72.0 / f64::from(dpi))
+        };
+        Some((
+            side(self.physical.0, self.dpi.0)?,
+            side(self.physical.1, self.dpi.1)?,
+        ))
+    }
+
+    /// Whether a sheet `width` by `height` points, laid from the paper's top left corner as
+    /// [`strip_destination`] lays it, lies on this paper whole. GDI draws nothing past the device's
+    /// edge and answers no error for it, so what does not lie on the paper is cut (ADR 9671).
+    #[must_use]
+    pub fn holds(self, (width, height): (f32, f32)) -> bool {
+        self.points().is_some_and(|paper| {
+            f64::from(width) <= paper.0 + SAME_PAPER && f64::from(height) <= paper.1 + SAME_PAPER
+        })
+    }
 }
 
 /// Where a strip of the sheet goes on the paper in `grid`'s units, as `StretchDIBits`' `xDest`,
@@ -420,6 +472,31 @@ pub fn takes_png(printer: &str, sample: &[u8]) -> Result<bool, Error> {
     }
 }
 
+/// The paper `printer`'s driver answers each of `papers` with, in their order, under the settings
+/// `ticket` states: a device context made as [`spool_gdi`] makes the job's, reset to each paper
+/// asked for as each sheet resets it — `None` leaves the job's own — and asked its physical page.
+/// Nothing is sent. A driver answers a paper it does not hold with one it does, so what a sheet
+/// lands on is read here rather than taken from what was asked (ADR 9671).
+///
+/// # Errors
+///
+/// [`Error::NotWindows`] off Windows; [`Error::Call`] naming the first call that failed.
+pub fn device_papers(
+    printer: &str,
+    ticket: JobTicket<'_>,
+    papers: &[Option<SheetPaper>],
+) -> Result<Vec<DevicePaper>, Error> {
+    #[cfg(windows)]
+    {
+        abi::gdi::papers(printer, ticket, papers)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (printer, ticket, papers);
+        Err(Error::NotWindows)
+    }
+}
+
 /// Whether this process may open a device context on `printer`: `CreateDCW`, looked up in
 /// `gdi32.dll` at run time rather than imported, so that a confined worker asking it needs no
 /// `gdi32.dll` to start — the confinement probe's question (ADR 5157), which under win32k's refusal
@@ -529,6 +606,27 @@ mod tests {
         assert_eq!(second, [0, 154, 240, 153]);
     }
 
+    /// Letter at 600 dpi is 5100 by 6600 units, `GetDeviceCaps`' own example. A Letter sheet lies on
+    /// it, A3 (841.9 by 1190.6 points) does not, a turned Letter sheet passes its right edge, and
+    /// neither does a sheet lie on a paper the device does not state. A4 at 600 dpi is 4960 by 7015
+    /// units rounded down, and a page written as 595.32 by 842 is that paper.
+    #[test]
+    fn a_sheet_past_the_devices_paper_is_not_held_by_it() {
+        let paper = |physical| DevicePaper {
+            dpi: (600, 600),
+            physical,
+        };
+        let letter = paper((5100, 6600));
+        assert_eq!(letter.points(), Some((612.0, 792.0)));
+        assert!(letter.holds((612.0, 792.0)));
+        assert!(letter.holds((420.0, 595.0)));
+        assert!(!letter.holds((841.9, 1190.6)));
+        assert!(!letter.holds((792.0, 612.0)));
+        assert!(paper((6600, 5100)).holds((792.0, 612.0)));
+        assert!(paper((4960, 7015)).holds((595.32, 842.0)));
+        assert!(!paper((0, 0)).holds((612.0, 792.0)));
+    }
+
     #[test]
     fn a_named_printer_must_be_a_queue_and_none_named_is_the_default() {
         let known = vec!["Microsoft Print to PDF".to_owned(), "Office".to_owned()];
@@ -583,6 +681,10 @@ mod tests {
         };
         assert_eq!(spool_gdi(&gdi), Err(Error::NotWindows));
         assert_eq!(takes_png("x", &[]), Err(Error::NotWindows));
+        assert_eq!(
+            device_papers("x", JobTicket::Markup(""), &[None]),
+            Err(Error::NotWindows)
+        );
         assert_eq!(ask("t", "q", "d"), Err(Error::NotWindows));
     }
 }

@@ -8,6 +8,7 @@
 //! text field's printed characters found again among the package's own glyph runs (ADR 4481). A
 //! loss goes through `print_job::job::decide` once for the whole job (ADR 4512).
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 
 use pdf_model::restriction::Operation;
@@ -29,7 +30,7 @@ use crate::dialog::{Answer as DialogAnswer, chosen_ranges, offered_ranges};
 use crate::settings::{Chosen, Source, answered, choose as chosen_from};
 use crate::system::{BandJob, PrintSystem};
 use crate::wait::Ended;
-use crate::{Duplex, JobTicket, Spooled};
+use crate::{Duplex, JobTicket, Orientation, Spooled};
 
 /// The resolution fallback regions are drawn at where neither the setting nor the printer states
 /// one: RFC 0017 section 2.3's column.
@@ -136,8 +137,11 @@ struct GdiReady {
     /// Whether its strips are PNG.
     png: bool,
     /// Each sheet's size in points and the paper it asks for.
-    sheets: Vec<((f32, f32), Option<crate::SheetPaper>)>,
+    sheets: Vec<PaperAsked>,
 }
+
+/// One GDI sheet's size in points, and the paper it asks for where it asks for its own.
+type PaperAsked = ((f32, f32), Option<crate::SheetPaper>);
 
 /// What the job's settings are, from wherever each came.
 pub(super) struct Plan {
@@ -159,6 +163,9 @@ pub(super) struct Plan {
     tray: Chosen<Tray>,
     /// The paper the queue states, which the sheets are where nothing names one.
     queue_paper: Option<PaperSize>,
+    /// How the job's paper lies: the dialog's `DEVMODE`'s answer, else the queue's. A named paper
+    /// is a portrait size, whoever named it, and no option turns it (ADR 9669).
+    orientation: Option<Orientation>,
     /// The dialog's `DEVMODE`, for a chosen job.
     devmode: Option<Vec<u8>>,
     /// The resolution fallback regions are drawn at, and where it came from.
@@ -211,6 +218,23 @@ fn dialog_tray(
     Ok(offered_tray(settings, true, asked, record, bins)?.value)
 }
 
+/// The settings that contradict one another, each refused as a usage error before a page is read.
+fn not_contradictory(settings: &Settings) -> Result<(), Stop> {
+    if settings.paper.is_some() && (settings.paper_by_page || asks_auto(settings)) {
+        return Err(stop(
+            Status::Usage,
+            "each page's paper from the page and one named paper contradict each other",
+        ));
+    }
+    if settings.raster && settings.no_fallback {
+        return Err(stop(Status::Usage, super::RASTER_REFUSES_NOTHING));
+    }
+    if settings.route == Route::Gdi && !settings.raster {
+        return Err(stop(Status::Usage, super::GDI_IS_A_RASTER));
+    }
+    Ok(())
+}
+
 /// Everything before the package leaves this tree: the queue and what it states where the dialog
 /// has not chosen, the pages, the package written and checked, and the job's one decision on its
 /// losses — with the question it puts, where it puts one.
@@ -226,18 +250,7 @@ pub(super) fn prepare(
         preferences,
         page_count,
     } = document;
-    if settings.paper.is_some() && (settings.paper_by_page || asks_auto(settings)) {
-        return Err(stop(
-            Status::Usage,
-            "each page's paper from the page and one named paper contradict each other",
-        ));
-    }
-    if settings.raster && settings.no_fallback {
-        return Err(stop(Status::Usage, super::RASTER_REFUSES_NOTHING));
-    }
-    if settings.route == Route::Gdi && !settings.raster {
-        return Err(stop(Status::Usage, super::GDI_IS_A_RASTER));
-    }
+    not_contradictory(settings)?;
     let plan = match plan {
         Some(plan) => plan,
         None => silent(settings, &preferences, system, record)?,
@@ -282,7 +295,8 @@ pub(super) fn prepare(
             )),
         })
         .collect::<Result<Vec<_>, Stop>>()?;
-    let arranged = arrangement(settings, &plan, &preferences, scaling_held, &sizes, record)?;
+    let (arranged, orientation) =
+        arrangement(settings, &plan, &preferences, scaling_held, &sizes, record)?;
     let pages = drawn(&mut viewer, &selected, &arranged.media, plan.dpi.0)?;
     for page in &pages {
         for report in &page.reports {
@@ -300,6 +314,7 @@ pub(super) fn prepare(
             Some(PaperSize::Named(paper)) if !by_page => Some(paper),
             _ => None,
         },
+        orientation,
         collate: plan.collate.value,
         tray: plan.tray.value.clone(),
     };
@@ -326,7 +341,9 @@ pub(super) fn prepare(
 /// The sheets the pages go onto (ADR 4869): the scale from `--scale`, else Table 147's
 /// `/PrintScaling`, held where the document enforces it and the reader's level obeys; the paper
 /// each page's own where the plan takes it from the page, else the paper named — by `--paper`, the
-/// dialog, or the queue — else none known; and `--n-up`'s pages a sheet.
+/// dialog, or the queue, lying as the plan's orientation has it — else none known; and `--n-up`'s
+/// pages a sheet. With them, how the job's one paper lies, which its ticket states: the placement
+/// is made on a sheet lying that way, so the device must be told the same (ADR 9669).
 fn arrangement(
     settings: &Settings,
     plan: &Plan,
@@ -334,7 +351,7 @@ fn arrangement(
     scaling_held: bool,
     sizes: &[(f32, f32)],
     record: &mut Record,
-) -> Result<arrange::Arranged, Stop> {
+) -> Result<(arrange::Arranged, Option<Orientation>), Stop> {
     let (scaling, held) = arrange::scaling(
         settings.scaling,
         preferences.print_scaling,
@@ -355,18 +372,38 @@ fn arrangement(
     });
     record.say(format!("pages a sheet: {}", settings.per_sheet.count()));
     let named = plan.paper.value.or(plan.queue_paper);
+    let mut lies = None;
     let paper = if plan.by_page.value == Some(true) {
         SheetPaper::ByPage
     } else if let Some(PaperSize::Named(paper)) = named {
-        SheetPaper::One(paper.points())
+        let orientation = plan.orientation.unwrap_or_default();
+        let (width, height) = orientation.laid(paper.points());
+        record.say(format!(
+            "sheets: {paper:?} in {}, {width} by {height} points ({})",
+            orientation.word(),
+            match (plan.orientation, &plan.devmode) {
+                (None, _) => "no DEVMODE states an orientation",
+                (Some(_), Some(_)) => "the dialog's orientation",
+                (Some(_), None) => "the queue's orientation",
+            }
+        ));
+        lies = Some(orientation);
+        SheetPaper::One((width, height))
     } else {
-        record.say(
+        record.say(format!(
             "sheets: no paper this job knows the size of, so each page is a sheet of its own \
-             size, at its own size, and the printer places it",
-        );
+             size, at its own size, {}",
+            match settings.route {
+                Route::Xps => "and the printer places it",
+                Route::Gdi => {
+                    "from the paper's top left corner, and what passes the paper's edge is cut"
+                }
+            }
+        ));
         SheetPaper::Unknown
     };
     arrange::sheets(sizes, paper, scale, settings.per_sheet)
+        .map(|arranged| (arranged, lies))
         .map_err(|arrange::Unplaceable(why)| stop(Status::Usage, why))
 }
 
@@ -718,11 +755,13 @@ fn tray_words(tray: &Tray) -> String {
 fn queue_line(what: &str, devmode: Devmode, xps_driver: Option<bool>) -> String {
     let stated = devmode.settings();
     format!(
-        "{what}: copies {:?}, collate {:?}, duplex {:?}, paper {:?}, resolution {:?}; XPS driver {}",
+        "{what}: copies {:?}, collate {:?}, duplex {:?}, paper {:?}, orientation {:?}, resolution \
+         {:?}; XPS driver {}",
         stated.copies,
         stated.collate,
         stated.duplex,
         stated.paper,
+        stated.orientation,
         devmode.resolution(),
         match xps_driver {
             Some(true) => "yes",
@@ -973,6 +1012,7 @@ fn silent_plan(
         by_page,
         tray,
         queue_paper: queue.and_then(|queue| queue.devmode.settings().paper),
+        orientation: queue.and_then(|queue| queue.devmode.settings().orientation),
         devmode: None,
         dpi: resolution(
             settings.dpi,
@@ -980,6 +1020,18 @@ fn silent_plan(
         ),
         printer: destination.map(|destination| destination.printer.clone()),
         v3_dpi: queue.and_then(v3_dpi),
+    }
+}
+
+/// The tray the dialog opens on, said.
+fn say_offered_tray(tray: Option<&Tray>, record: &mut Record) {
+    if let Some(tray) = tray {
+        record.say(format!(
+            "the dialog is offered the tray {} ({}), in the DEVMODE its driver converts from a \
+             ticket stating it",
+            tray_words(tray),
+            Source::Option.word()
+        ));
     }
 }
 
@@ -1022,14 +1074,7 @@ fn ask_the_dialog(
             ));
         }
     }
-    if let Some(tray) = tray {
-        record.say(format!(
-            "the dialog is offered the tray {} ({}), in the DEVMODE its driver converts from a \
-             ticket stating it",
-            tray_words(tray),
-            Source::Option.word()
-        ));
-    }
+    say_offered_tray(tray, record);
     let pages = u32::try_from(page_count).unwrap_or(u32::MAX);
     let request = crate::dialog::Request {
         printer: destination.printer.clone(),
@@ -1094,6 +1139,7 @@ fn ask_the_dialog(
             from: Source::Dialog,
         },
         queue_paper: stated.paper,
+        orientation: stated.orientation,
         dpi: resolution(
             settings.dpi,
             Some((choice.fields, choice.resolutions.as_slice())),
@@ -1272,8 +1318,20 @@ fn by_route(
             Ok((package, lost, None))
         }
         Route::Gdi => {
-            let (stream, ready) = gdi_bands(pages, sheets, plan, settings, system, record)?;
-            Ok((stream, Vec::new(), Some(ready)))
+            let papers: Vec<PaperAsked> = sheets
+                .iter()
+                .map(|sheet| (sheet.size, sheet.media.map(sheet_paper)))
+                .collect();
+            let cut = cut_sheets(pages, sheets, &papers, ticket, plan, system)?;
+            let (stream, png) = gdi_bands(pages, sheets, plan, settings, system, record)?;
+            Ok((
+                stream,
+                cut,
+                Some(GdiReady {
+                    png,
+                    sheets: papers,
+                }),
+            ))
         }
     }
 }
@@ -1430,9 +1488,88 @@ fn encoding_for(
     }
 }
 
+/// Each sheet of a GDI job that does not lie on the paper its queue's driver answers it with, as a
+/// loss (ADR 9671): GDI cuts at the device's edge and says nothing, so the paper is read before the
+/// job's one decision, by the same calls the job makes, and the reader's level decides a cut as it
+/// decides any other lost mark. A package the caller takes has no device to ask.
+fn cut_sheets(
+    pages: &[Box<PrintPage>],
+    sheets: &[print_job::xps::SheetToWrite],
+    papers: &[PaperAsked],
+    ticket: &print_job::ticket::Ticket,
+    plan: &Plan,
+    system: &mut dyn PrintSystem,
+) -> Result<Vec<Loss>, Stop> {
+    let Some(printer) = &plan.printer else {
+        return Ok(Vec::new());
+    };
+    // Each paper once: a driver is asked as often as the job has papers, not sheets.
+    let asked: Vec<Option<crate::SheetPaper>> = papers
+        .iter()
+        .map(|&(_, paper)| paper)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let markup = ticket.markup();
+    let ticket = plan
+        .devmode
+        .as_deref()
+        .map_or(JobTicket::Markup(&markup), JobTicket::Devmode);
+    let answered = system
+        .device_papers(printer, ticket, &asked)
+        .map_err(|error| {
+            stop(
+                Status::Unsent,
+                format!("not spooled: the paper the printer prints on was not read: {error}"),
+            )
+        })?;
+    if answered.len() != asked.len() {
+        return Err(stop(
+            Status::Unsent,
+            format!(
+                "not spooled: the printer answered {} papers of the {} asked",
+                answered.len(),
+                asked.len()
+            ),
+        ));
+    }
+    let on: BTreeMap<_, _> = asked.into_iter().zip(answered).collect();
+    Ok(sheets
+        .iter()
+        .zip(papers)
+        .enumerate()
+        .filter_map(|(number, (sheet, (size, paper)))| {
+            let device = on.get(paper).filter(|device| !device.holds(*size))?;
+            let page = sheet
+                .cells
+                .first()
+                .and_then(|cell| pages.get(cell.page))
+                .map_or(0, |page| page.page);
+            Some(Loss {
+                page,
+                sentence: format!(
+                    "sheet {}, from page {}: it is {} by {} points and {}, so what lies past the \
+                     paper's edge is cut",
+                    number.saturating_add(1),
+                    page.saturating_add(1),
+                    size.0,
+                    size.1,
+                    device.points().map_or_else(
+                        || "the printer states no paper for it".to_owned(),
+                        |(width, height)| {
+                            format!("the printer's paper for it {width:.1} by {height:.1}")
+                        }
+                    )
+                ),
+            })
+        })
+        .collect())
+}
+
 /// `--raster --route gdi` (RFC 0017 section 3.8, ADRs 5053 and 5054): every sheet the oracle's
 /// raster in strips, PNG where the queue's driver takes it, counted against `--max-spool` before
 /// anything is sent; a stream past it is the stop, with the figure counted and what would fit.
+/// Answers the stream, and whether its strips are PNG.
 fn gdi_bands(
     pages: &[Box<PrintPage>],
     sheets: &[print_job::xps::SheetToWrite],
@@ -1440,7 +1577,7 @@ fn gdi_bands(
     settings: &Settings,
     system: &mut dyn PrintSystem,
     record: &mut Record,
-) -> Result<(Vec<u8>, GdiReady), Stop> {
+) -> Result<(Vec<u8>, bool), Stop> {
     let (encoding, how) = encoding_for(plan.printer.as_deref(), system);
     record.say(format!("route: gdi, {how}"));
     let lists: Vec<&pdf_render::DisplayList> = pages.iter().map(|page| &*page.list).collect();
@@ -1488,30 +1625,26 @@ fn gdi_bands(
         budget.get()
     ));
     record.package_bytes = Some(written.stream.len());
-    let ready = GdiReady {
-        png: encoding == print_job::gdi::Encoding::Png,
-        sheets: sheets
-            .iter()
-            .map(|sheet| (sheet.size, sheet.media.map(sheet_paper)))
-            .collect(),
-    };
-    Ok((written.stream, ready))
+    Ok((written.stream, encoding == print_job::gdi::Encoding::Png))
 }
 
 /// A sheet's own paper as its `DEVMODE` states it: a named paper's `DMPAPER_` number, else its
-/// size in tenths of a millimetre (ADR 4870).
-fn sheet_paper(media: print_job::ticket::MediaSize) -> crate::SheetPaper {
-    match media {
-        print_job::ticket::MediaSize::Named(paper) => {
-            crate::SheetPaper::Number(crate::devmode::paper_number(paper))
-        }
-        print_job::ticket::MediaSize::Custom { width, height } => {
-            let tenths = |microns: u32| i16::try_from(microns / 100).unwrap_or(i16::MAX);
-            crate::SheetPaper::Tenths {
-                width: tenths(width),
-                length: tenths(height),
+/// size in tenths of a millimetre (ADR 4870), and how it lies.
+fn sheet_paper(media: print_job::ticket::SheetMedia) -> crate::SheetPaper {
+    crate::SheetPaper {
+        size: match media.size {
+            print_job::ticket::MediaSize::Named(paper) => {
+                crate::SheetSize::Number(crate::devmode::paper_number(paper))
             }
-        }
+            print_job::ticket::MediaSize::Custom { width, height } => {
+                let tenths = |microns: u32| i16::try_from(microns / 100).unwrap_or(i16::MAX);
+                crate::SheetSize::Tenths {
+                    width: tenths(width),
+                    length: tenths(height),
+                }
+            }
+        },
+        orientation: media.orientation,
     }
 }
 
@@ -1757,16 +1890,25 @@ fn worded<T: std::fmt::Debug>(chosen: &Chosen<T>) -> Option<String> {
 
 /// The zero-based pages `ranges` (one-based, inclusive) select of `count`, in order and once
 /// each; every page where no range is stated.
+///
+/// The ranges are taken in the order of their first pages, each adding only the pages past the last
+/// one added, so what is held is never more than the document's pages: a file states as many ranges
+/// as it likes (Table 147's `/PrintPageRange` has no most), and each may be every page.
 fn selected_pages(ranges: Option<&[(usize, usize)]>, count: usize) -> Vec<usize> {
     let Some(ranges) = ranges else {
         return (0..count).collect();
     };
-    let mut pages: Vec<usize> = ranges
+    let mut ranges: Vec<(usize, usize)> = ranges
         .iter()
-        .flat_map(|&(first, last)| first.saturating_sub(1)..last.min(count))
+        .map(|&(first, last)| (first.saturating_sub(1), last.min(count)))
         .collect();
-    pages.sort_unstable();
-    pages.dedup();
+    ranges.sort_unstable();
+    let mut pages = Vec::new();
+    let mut next = 0;
+    for (first, end) in ranges {
+        pages.extend(first.max(next)..end);
+        next = next.max(end);
+    }
     pages
 }
 
@@ -2323,5 +2465,16 @@ mod tests {
         );
         assert_eq!(selected_pages(Some(&[(2, 9)]), 3), vec![1, 2]);
         assert_eq!(selected_pages(Some(&[(5, 6)]), 3), Vec::<usize>::new());
+    }
+
+    /// §12.2, Table 147's `/PrintPageRange`: "The array shall contain an even number of integers to
+    /// be interpreted in pairs", and the entry states no most: 100 000 ranges of every page of 10 000 are those
+    /// 10 000 pages, held once each and never as the thousand million the ranges write out.
+    #[test]
+    fn many_ranges_over_the_same_pages_are_those_pages_once() {
+        let ranges = vec![(1, 10_000); 100_000];
+        let pages = selected_pages(Some(&ranges), 10_000);
+        assert_eq!(pages, (0..10_000).collect::<Vec<usize>>());
+        assert!(pages.capacity() <= 20_000, "{}", pages.capacity());
     }
 }

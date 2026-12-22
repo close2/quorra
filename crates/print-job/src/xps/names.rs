@@ -32,6 +32,14 @@ pub(crate) const DOCUMENT_RELATIONSHIPS: &str = "Documents/1/_rels/FixedDocument
 /// particular fixed document or page.
 pub(crate) const EMPTY_TICKET: &str = "/Documents/1/Metadata/Empty_PT.xml";
 
+/// Whether the ticket in the part `name` states a setting: every ticket this writer makes does but
+/// the one empty one its parts share. A caller that copies the package's pages one by one asks it
+/// for each page's ticket, since the empty one is the same as none there (ADR 9670).
+#[must_use]
+pub fn ticket_states_a_setting(name: &str) -> bool {
+    name != EMPTY_TICKET
+}
+
 /// Section 10.3's page unit is 1/96 inch, and a point is 1/72 inch.
 pub(crate) const UNITS_PER_POINT: f64 = 96.0 / 72.0;
 

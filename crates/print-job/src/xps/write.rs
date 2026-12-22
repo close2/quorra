@@ -270,7 +270,7 @@ pub struct SheetToWrite {
     pub cells: Vec<PlacedPage>,
     /// The paper its own `PrintTicket` asks for, where the job takes each page's paper from the
     /// page (`--paper=auto`, ADR 4870); `None` leaves the job's.
-    pub media: Option<crate::ticket::MediaSize>,
+    pub media: Option<crate::ticket::SheetMedia>,
 }
 
 /// One page on a sheet: which page, where, and at what scale — [`crate::sheet::cell`]'s answer.
@@ -701,7 +701,7 @@ fn fonts_parts(
 fn page_ticket(
     number: usize,
     profile: Option<&str>,
-    media: Option<crate::ticket::MediaSize>,
+    media: Option<crate::ticket::SheetMedia>,
 ) -> ((&'static str, String), Option<(Entry, bool)>) {
     if profile.is_none() && media.is_none() {
         return ((names::PRINT_TICKET, names::EMPTY_TICKET.to_owned()), None);

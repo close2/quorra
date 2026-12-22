@@ -13,7 +13,10 @@
 
 use print_job::capabilities::InputBin;
 
-use crate::{Error, GdiJob, GdiSheet, Job, JobTicket, QueueDefaults, SheetPaper, Spooled, dialog};
+use crate::{
+    DevicePaper, Error, GdiJob, GdiSheet, Job, JobTicket, QueueDefaults, SheetPaper, Spooled,
+    dialog,
+};
 
 /// A GDI job as its band stream: the stream `print_job::gdi::write` wrote, read only by the process
 /// that draws it (ADR 5054), so a confined worker hands over bytes and the broker reads them.
@@ -73,6 +76,19 @@ pub trait PrintSystem: Send {
     /// As [`crate::takes_png`].
     fn takes_png(&mut self, printer: &str, sample: &[u8]) -> Result<bool, Error>;
 
+    /// The paper `printer` answers each of `papers` with under `ticket`, as
+    /// [`crate::device_papers`] reads it.
+    ///
+    /// # Errors
+    ///
+    /// As [`crate::device_papers`].
+    fn device_papers(
+        &mut self,
+        printer: &str,
+        ticket: JobTicket<'_>,
+        papers: &[Option<SheetPaper>],
+    ) -> Result<Vec<DevicePaper>, Error>;
+
     /// The print dialog, as [`crate::choose`] opens it.
     ///
     /// # Errors
@@ -125,6 +141,15 @@ impl PrintSystem for ThisProcess {
 
     fn takes_png(&mut self, printer: &str, sample: &[u8]) -> Result<bool, Error> {
         crate::takes_png(printer, sample)
+    }
+
+    fn device_papers(
+        &mut self,
+        printer: &str,
+        ticket: JobTicket<'_>,
+        papers: &[Option<SheetPaper>],
+    ) -> Result<Vec<DevicePaper>, Error> {
+        crate::device_papers(printer, ticket, papers)
     }
 
     fn choose(&mut self, request: &dialog::Request) -> Result<dialog::Answer, Error> {

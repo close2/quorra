@@ -981,18 +981,24 @@ jobs:
           if ($said -notmatch 'refused: fallback:') { Fail "--no-fallback did not name the region: $said" }
           # Placement and paper (ADRs 4869 and 4870). `--paper=auto` puts the Letter form on paper
           # of its own size, asked for in its page's own PrintTicket under JobInputBin AutoSelect,
-          # so the printed page is the original's and `printed_check` reads it whole. `--n-up 2`
+          # so the printed page is the original's and `printed_check` reads it whole; `two-papers` is
+          # a Letter page and an A5 one, which come out as those two sizes only where each page's
+          # ticket reaches the queue, and `turned-page` Letter in landscape (ADR 9670). `--n-up 2`
           # puts the two-sizes document's Letter page and its turned page into the two cells of one
           # Letter sheet, with JobCollateAllDocuments: the spooler must take the job and the driver
           # write the sheet, and `printed_sheet` reads the sheet back cell by cell against each page
           # drawn by the oracle at the cell and scale the arrangement states (ADR 4950).
-          foreach ($run in @(@{ name = 'paper-auto'; options = @('--paper=auto', '--collate') }, @{ name = 'two-up'; options = @('--paper', 'Letter', '--n-up', '2', '--scale', 'fit', '--collate') })) {
+          foreach ($run in @(
+              @{ name = 'paper-auto'; document = 'filled-form.pdf'; options = @('--paper=auto', '--collate') },
+              @{ name = 'two-papers'; document = 'two-papers.pdf'; options = @('--paper=auto', '--collate') },
+              @{ name = 'turned-auto'; document = 'turned-page.pdf'; options = @('--paper=auto', '--collate') },
+              @{ name = 'two-up'; document = 'two-sizes.pdf'; options = @('--paper', 'Letter', '--n-up', '2', '--scale', 'fit', '--collate') })) {
             $out = Join-Path $work "$($run.name).printed.pdf"
             $printer = "Quorra print check $($run.name)"
             Add-PrinterPort -Name $out
             Add-Printer -Name $printer -DriverName $driver.Name -PortName $out
             $options = $run.options
-            $document = if ($run.name -eq 'two-up') { 'two-sizes.pdf' } else { 'filled-form.pdf' }
+            $document = $run.document
             & "$bin/quorra-print.exe" @options --dry-run (Join-Path $work "$($run.name).xps") (Join-Path $work $document) | Out-Null
             & "$bin/quorra-print.exe" --printer $printer @options (Join-Path $work $document)
             if ($LASTEXITCODE -ne 0) { Fail "quorra-print exited $LASTEXITCODE for $($run.name)"; continue }
@@ -1002,9 +1008,9 @@ jobs:
             }
             if (-not (Test-Path $out)) { Fail "no PDF was printed for $($run.name) in $waited s"; continue }
             do { $size = (Get-Item $out).Length; Start-Sleep -Seconds 2 } while ($size -ne (Get-Item $out).Length)
-            if ($run.name -eq 'paper-auto') {
-              & "$bin/examples/printed_check.exe" (Join-Path $work 'filled-form.pdf') $out
-              if ($LASTEXITCODE -ne 0) { Fail "--paper=auto did not print the form as it is" }
+            if ($run.name -ne 'two-up') {
+              & "$bin/examples/printed_check.exe" (Join-Path $work $document) $out
+              if ($LASTEXITCODE -ne 0) { Fail "--paper=auto did not print $document as it is" }
             }
             if ($run.name -eq 'two-up') {
               & "$bin/examples/printed_sheet.exe" (Join-Path $work 'two-sizes.pdf') $out Letter 2 fit
@@ -1043,6 +1049,51 @@ jobs:
             & "$bin/examples/printed_check.exe" --strips $dpi (Join-Path $work "$name.pdf") $out
             if ($LASTEXITCODE -ne 0) { Fail "check 3's Windows half failed for $name through GDI" }
           }
+          # A queue whose own paper lies on its long side (ADR 9669): the turned Letter page is that
+          # paper's size, so by either route it prints at its own size, whole. The queue's default is
+          # set in its own ticket, and the job's report says what its DEVMODE states of it, so that a
+          # runner that did not take the setting is not read as a job that did not.
+          foreach ($route in @('xps', 'gdi')) {
+            $out = Join-Path $work "landscape.$route.printed.pdf"
+            $printer = "Quorra print check landscape $route"
+            Add-PrinterPort -Name $out
+            Add-Printer -Name $printer -DriverName $driver.Name -PortName $out
+            $ticket = (Get-PrintConfiguration -PrinterName $printer).PrintTicketXML
+            Set-PrintConfiguration -PrinterName $printer -PrintTicketXml ($ticket -replace 'psk:Portrait', 'psk:Landscape')
+            $options = @(); if ($route -eq 'gdi') { $options = @('--raster', '--route', 'gdi') }
+            $said = (& "$bin/quorra-print.exe" --printer $printer --paper Letter @options (Join-Path $work 'turned-page.pdf')) -join "`n"
+            $status = $LASTEXITCODE
+            Write-Output $said
+            if ($said -notmatch 'orientation Some\(Landscape\)') { Fail "the queue for the landscape run through $route is not set to landscape"; continue }
+            if ($status -ne 0) { Fail "a landscape queue through $route exited $status"; continue }
+            if ($said -notmatch 'resolution: (\d+) dpi') { Fail "the landscape job through $route states no resolution"; continue }
+            $strips = @(); if ($route -eq 'gdi') { $strips = @('--strips', $Matches[1]) }
+            $waited = 0
+            while (-not ((Test-Path $out) -and (Get-Item $out).Length -gt 0) -and $waited -lt 120) { Start-Sleep -Seconds 2; $waited += 2 }
+            if (-not (Test-Path $out)) { Fail "no PDF was printed on the landscape queue through $route in $waited s"; continue }
+            do { $size = (Get-Item $out).Length; Start-Sleep -Seconds 2 } while ($size -ne (Get-Item $out).Length)
+            & "$bin/examples/printed_check.exe" @strips (Join-Path $work 'turned-page.pdf') $out
+            if ($LASTEXITCODE -ne 0) { Fail "the turned page did not print whole on a landscape queue through $route" }
+          }
+          # A sheet past the device's paper (ADR 9671): the queue stands on Statement, 396 by 612
+          # points, whose number `quorra-print` has no size for, so the Letter form is a sheet of its
+          # own size and GDI would cut it. The job is refused with status 5 naming the cut and nothing
+          # is printed; at `losses:warn` it prints, says so, and exits 1.
+          $out = Join-Path $work 'cut.printed.pdf'
+          $printer = 'Quorra print check cut'
+          Add-PrinterPort -Name $out
+          Add-Printer -Name $printer -DriverName $driver.Name -PortName $out
+          Set-PrintConfiguration -PrinterName $printer -PaperSize Statement
+          $said = (& "$bin/quorra-print.exe" --printer $printer --raster --route gdi (Join-Path $work 'filled-form.pdf')) -join "`n"
+          $status = $LASTEXITCODE
+          Write-Output $said
+          if ($status -ne 5) { Fail "a sheet past the device's paper exited $status, not 5" }
+          if ($said -notmatch 'is cut') { Fail "the refusal did not say the sheet is cut: $said" }
+          if (Test-Path $out) { Fail 'a refused job printed a file' }
+          $said = (& "$bin/quorra-print.exe" --printer $printer --raster --route gdi --restrictions=losses:warn (Join-Path $work 'filled-form.pdf')) -join "`n"
+          $status = $LASTEXITCODE
+          if ($status -ne 1) { Fail "a sheet past the device's paper at losses:warn exited $status, not 1" }
+          if ($said -notmatch 'printed with a loss: sheet 1') { Fail "the job did not say the sheet it cut: $said" }
           # A later phase's option says so rather than doing something else (ADR 4527). `--choose`
           # is built now and would open the system's dialog on this runner, so `--route=ipp` stands in.
           & "$bin/quorra-print.exe" --route=ipp (Join-Path $work 'filled-form.pdf')

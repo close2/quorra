@@ -6,7 +6,10 @@
 //! tickets and returns a valid, viable print ticket"), and a job's base is its queue's defaults, so
 //! a setting neither the reader nor the document states is left out of the ticket rather than
 //! copied from the `DEVMODE`. [`crate::queue_defaults`] reads that `DEVMODE` for the job's report,
-//! so the report says what the queue holds for each setting it decides. That the spooler merges a
+//! so the report says what the queue holds for each setting it decides. One of the queue's settings
+//! is written back into the ticket: how its paper lies, because the job's pages are placed on a
+//! sheet lying that way before anything is sent, and the device must print the sheet they were
+//! placed on (ADR 9669). That the spooler merges a
 //! Print Document Package job's ticket this way is a reading of Microsoft's documentation, and the
 //! owner's Windows machine is where a real queue confirms it (RFC 0017 section 4.5).
 

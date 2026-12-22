@@ -18,9 +18,20 @@
 mod fixtures;
 
 use std::io::Read as _;
+use std::sync::{Arc, Mutex, PoisonError};
 
-use print_windows::Paper;
-use print_windows::job::{Output, PagesPerSheet, Prepared, PrintJob, Scaling, Tray, TrayAsked};
+use print_windows::devmode::{
+    DM_ORIENTATION, DM_PAPERSIZE, DMORIENT_LANDSCAPE, DMORIENT_PORTRAIT, DMPAPER_A3,
+    DMPAPER_LETTER, Devmode,
+};
+use print_windows::job::{
+    Level, Output, PagesPerSheet, Prepared, PrintJob, Route, Scaling, Status, Tray, TrayAsked,
+};
+use print_windows::system::{BandJob, PrintSystem};
+use print_windows::{
+    DevicePaper, Error, Job, JobTicket, Orientation, PackageTarget, Paper, QueueDefaults,
+    SheetPaper, SheetSize, Spooled, Transport, dialog,
+};
 
 /// A4 in points.
 const A4: (f64, f64) = (595.275_590_6, 841.889_763_8);
@@ -185,8 +196,8 @@ fn two_pages_on_a4_are_one_sheet_each_scaled_into_its_cell_under_the_tickets_key
 
 /// §12.2, Table 147's `/PickTrayByPDFSize` true, and a silent job that names no paper and no tray:
 /// each page is a sheet of its own size asking for that paper in its own ticket — Letter by name,
-/// the turned page as 279 400 by 215 900 microns (11 by 8.5 inches at 25 400 to the inch) — under
-/// the job's `JobInputBin` `AutoSelect`. A named paper is a selection over the document's default.
+/// the turned page as Letter in landscape, 11 by 8.5 inches being that paper turned — under the
+/// job's `JobInputBin` `AutoSelect`. A named paper is a selection over the document's default.
 #[test]
 fn a_documents_pick_tray_by_size_gives_each_page_its_own_paper_unless_the_reader_names_one() {
     let (items, _) = package(fixtures::two_sizes("/PickTrayByPDFSize true"), |_| {});
@@ -201,15 +212,18 @@ fn a_documents_pick_tray_by_size_gives_each_page_its_own_paper_unless_the_reader
         near(&numbers(second, "Height"), &[612.0 * UNITS]),
         "{second}"
     );
-    assert!(item(&items, "Documents/1/Metadata/Page1_PT.xml").contains("psk:NorthAmericaLetter"));
-    let turned = item(&items, "Documents/1/Metadata/Page2_PT.xml");
+    for (page, orientation) in [(1, "psk:Portrait"), (2, "psk:Landscape")] {
+        let ticket = item(&items, &format!("Documents/1/Metadata/Page{page}_PT.xml"));
+        assert!(
+            ticket.contains("psk:NorthAmericaLetter") && ticket.contains(orientation),
+            "{ticket}"
+        );
+    }
+    let job = item(&items, "Metadata/Job_PT.xml");
     assert!(
-        turned.contains("psk:CustomMediaSize")
-            && turned.contains(">279400</psf:Value>")
-            && turned.contains(">215900</psf:Value>"),
-        "{turned}"
+        job.contains("psk:AutoSelect") && !job.contains("psk:PageOrientation"),
+        "each sheet states how its own paper lies: {job}"
     );
-    assert!(item(&items, "Metadata/Job_PT.xml").contains("psk:AutoSelect"));
 
     let (named, _) = package(fixtures::two_sizes("/PickTrayByPDFSize true"), |job| {
         job.set_paper(Some(Paper::Letter));
@@ -397,7 +411,7 @@ fn raster_sends_every_page_as_the_oracles_raster_in_its_cell() {
     both.set_raster(true);
     both.set_no_fallback(true);
     let stopped = both.prepare().expect_err("the two contradict each other");
-    assert_eq!(stopped.status, print_windows::job::Status::Usage);
+    assert_eq!(stopped.status, Status::Usage);
     assert_eq!(stopped.why, print_windows::job::RASTER_REFUSES_NOTHING);
 }
 
@@ -439,4 +453,268 @@ fn a_page_past_the_whole_page_raster_budget_prints() {
             .any(|line| line.contains("will not print") || line.starts_with("page 2: page 2 is")),
         "{report:?}"
     );
+}
+
+/// What a job sent to [`Queue`].
+#[derive(Default)]
+struct Sent {
+    /// The package spooled.
+    package: Vec<u8>,
+    /// The markup or the `DEVMODE` it, or the bands, went under.
+    ticket: String,
+    /// The bands' sheets, each its size and the paper it asks for.
+    sheets: Vec<((f32, f32), Option<SheetPaper>)>,
+    /// The papers the driver was asked for.
+    asked: Vec<Option<SheetPaper>>,
+}
+
+/// One queue, whose `DEVMODE` is `devmode` and whose device stands on `paper` whatever paper it is
+/// asked for; its dialog answers with the same `DEVMODE`.
+struct Queue {
+    devmode: Devmode,
+    paper: DevicePaper,
+    sent: Arc<Mutex<Sent>>,
+}
+
+impl Queue {
+    /// A queue on the paper `number` lying as `orientation` has it, its device's page `points`.
+    fn on(number: i16, orientation: i16, points: (i32, i32)) -> (Box<Self>, Arc<Mutex<Sent>>) {
+        let sent = Arc::new(Mutex::new(Sent::default()));
+        let queue = Self {
+            devmode: Devmode {
+                fields: DM_PAPERSIZE | DM_ORIENTATION,
+                paper: number,
+                orientation,
+                ..Devmode::default()
+            },
+            paper: DevicePaper {
+                dpi: (72, 72),
+                physical: points,
+            },
+            sent: Arc::clone(&sent),
+        };
+        (Box::new(queue), sent)
+    }
+
+    fn sent(&self) -> std::sync::MutexGuard<'_, Sent> {
+        self.sent.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// A ticket's text: its markup, or that it is a `DEVMODE`.
+fn ticket_text(ticket: JobTicket<'_>) -> String {
+    match ticket {
+        JobTicket::Markup(markup) => markup.to_owned(),
+        JobTicket::Devmode(_) => "a DEVMODE".to_owned(),
+    }
+}
+
+impl PrintSystem for Queue {
+    fn printers(&mut self) -> Result<Vec<String>, Error> {
+        Ok(vec!["Q".to_owned()])
+    }
+    fn default_printer(&mut self) -> Result<Option<String>, Error> {
+        Ok(Some("Q".to_owned()))
+    }
+    fn queue_defaults(&mut self, _printer: &str) -> Result<QueueDefaults, Error> {
+        Ok(QueueDefaults {
+            devmode: self.devmode,
+            resolutions: vec![(150, 150)],
+            xps_driver: Some(true),
+        })
+    }
+    fn input_bins(
+        &mut self,
+        _printer: &str,
+    ) -> Result<Vec<print_job::capabilities::InputBin>, Error> {
+        Err(Error::NotWindows)
+    }
+    fn takes_png(&mut self, _printer: &str, _sample: &[u8]) -> Result<bool, Error> {
+        Ok(true)
+    }
+    fn device_papers(
+        &mut self,
+        _printer: &str,
+        _ticket: JobTicket<'_>,
+        papers: &[Option<SheetPaper>],
+    ) -> Result<Vec<DevicePaper>, Error> {
+        self.sent().asked = papers.to_vec();
+        Ok(vec![self.paper; papers.len()])
+    }
+    fn choose(&mut self, _request: &dialog::Request) -> Result<dialog::Answer, Error> {
+        Ok(dialog::Answer::Print(dialog::Choice {
+            printer: "Q".to_owned(),
+            devmode: vec![0; 220],
+            fields: self.devmode,
+            ranges: None,
+            resolutions: vec![(150, 150)],
+        }))
+    }
+    fn ask(&mut self, _title: &str, _question: &str, _detail: &str) -> Result<bool, Error> {
+        Err(Error::NotWindows)
+    }
+    fn spool(&mut self, job: &Job<'_>) -> Result<Spooled, Error> {
+        let mut sent = self.sent();
+        sent.package = job.package.to_vec();
+        sent.ticket = ticket_text(job.ticket);
+        Ok(Spooled {
+            pages: 1,
+            target: Transport::Package(PackageTarget::OpenXps),
+            job: None,
+            waited: None,
+        })
+    }
+    fn spool_bands(&mut self, job: &BandJob<'_>) -> Result<Spooled, Error> {
+        let mut sent = self.sent();
+        sent.sheets = job.sheets.to_vec();
+        sent.ticket = ticket_text(job.ticket);
+        Ok(Spooled {
+            pages: 1,
+            target: Transport::GdiBands { png: job.png },
+            job: None,
+            waited: None,
+        })
+    }
+}
+
+/// `two_sizes` as a job for `system`, after `set`.
+fn job_on(system: Box<Queue>, set: impl FnOnce(&mut PrintJob)) -> PrintJob {
+    let mut job = PrintJob::open("fixture.pdf", fixtures::two_sizes(""), None);
+    job.set_system(system);
+    set(&mut job);
+    job
+}
+
+/// `--raster --route gdi`.
+fn through_gdi(job: &mut PrintJob) {
+    job.set_raster(true);
+    job.set_route(Route::Gdi);
+}
+
+/// A Letter queue set to landscape prints on paper 11 by 8.5 inches, 792 by 612 points, so that is
+/// the sheet a silent job lays its pages on, and its ticket states the orientation the pages were
+/// laid out for: through the package, through GDI, and where the reader names the paper and leaves
+/// how it lies to the queue.
+#[test]
+fn a_landscape_queues_sheets_lie_on_their_long_side() {
+    for named in [None, Some(Paper::Letter)] {
+        let (queue, sent) = Queue::on(DMPAPER_LETTER, DMORIENT_LANDSCAPE, (792, 612));
+        let mut job = job_on(queue, |job| job.set_paper(named));
+        assert_eq!(job.run(), Status::Printed, "{:?}", job.report());
+        let sent = sent.lock().unwrap_or_else(PoisonError::into_inner);
+        let items = items(&sent.package);
+        let sheet = item(&items, "Documents/1/Pages/1.fpage");
+        assert!(near(&numbers(sheet, "Width"), &[792.0 * UNITS]), "{sheet}");
+        assert!(near(&numbers(sheet, "Height"), &[612.0 * UNITS]), "{sheet}");
+        assert!(sent.ticket.contains("psk:Landscape"), "{}", sent.ticket);
+        assert!(
+            job.report()
+                .iter()
+                .any(|line| line.starts_with("sheets: Letter in landscape, 792 by 612 points")),
+            "{:?}",
+            job.report()
+        );
+    }
+
+    let (queue, sent) = Queue::on(DMPAPER_LETTER, DMORIENT_LANDSCAPE, (792, 612));
+    let mut job = job_on(queue, through_gdi);
+    assert_eq!(job.run(), Status::Printed, "{:?}", job.report());
+    let sent = sent.lock().unwrap_or_else(PoisonError::into_inner);
+    assert_eq!(sent.sheets, vec![((792.0, 612.0), None); 2]);
+    assert!(sent.ticket.contains("psk:Landscape"), "{}", sent.ticket);
+}
+
+/// The same of a person's choice in the dialog, whose `DEVMODE` is the job's ticket: Landscape
+/// chosen there turns the sheets the pages are laid on.
+#[test]
+fn landscape_chosen_in_the_dialog_turns_the_sheets() {
+    let (queue, sent) = Queue::on(DMPAPER_LETTER, DMORIENT_LANDSCAPE, (792, 612));
+    let mut job = job_on(queue, |_| {});
+    assert_eq!(job.choose_printer(), Ok(()));
+    assert_eq!(job.prepare(), Ok(Prepared::Ready), "{:?}", job.report());
+    assert!(job.deliver().is_ok(), "{:?}", job.report());
+    let sent = sent.lock().unwrap_or_else(PoisonError::into_inner);
+    assert_eq!(sent.ticket, "a DEVMODE");
+    let items = items(&sent.package);
+    let sheet = item(&items, "Documents/1/Pages/1.fpage");
+    assert!(near(&numbers(sheet, "Width"), &[792.0 * UNITS]), "{sheet}");
+}
+
+/// Each page's own paper through GDI on a landscape queue: every sheet states how it lies, so the
+/// standing Letter page is not turned by the queue's own orientation, and the driver is asked for
+/// each of the two papers once.
+#[test]
+fn a_sheet_of_its_pages_size_states_how_it_lies_whatever_the_queue_does() {
+    let letter = |orientation| {
+        Some(SheetPaper {
+            size: SheetSize::Number(DMPAPER_LETTER),
+            orientation,
+        })
+    };
+    // The device is as wide as either sheet and as tall, so that neither is cut.
+    let (queue, sent) = Queue::on(DMPAPER_LETTER, DMORIENT_LANDSCAPE, (792, 792));
+    let mut job = job_on(queue, |job| {
+        through_gdi(job);
+        job.set_paper_by_page(true);
+    });
+    assert_eq!(job.run(), Status::Printed, "{:?}", job.report());
+    let sent = sent.lock().unwrap_or_else(PoisonError::into_inner);
+    let papers = [
+        letter(Orientation::Portrait),
+        letter(Orientation::Landscape),
+    ];
+    assert_eq!(
+        sent.sheets,
+        [((612.0, 792.0), papers[0]), ((792.0, 612.0), papers[1])]
+    );
+    assert_eq!(sent.asked, papers);
+}
+
+/// GDI cuts at the device's edge without a word, so a sheet that does not lie on the paper the
+/// driver answers with is a loss of the job, said and decided before anything is sent: a silent job
+/// refuses it with status 5, and at `losses:warn` it prints, saying so, with status 1. Both ways
+/// there: a queue whose `DMPAPER_` number this tree has no size for, where each page is a sheet of
+/// its own size — 13 is B5, 182 by 257 mm, 516 by 729 points — and a driver that answers A3 with
+/// Letter. The package is the driver's to place, and is not asked about.
+#[test]
+fn a_sheet_past_the_devices_paper_is_a_loss_said_before_anything_is_sent() {
+    for (number, points) in [(13, (516, 729)), (DMPAPER_A3, (612, 792))] {
+        let (queue, sent) = Queue::on(number, DMORIENT_PORTRAIT, points);
+        let mut job = job_on(queue, through_gdi);
+        assert_eq!(job.run(), Status::Refused, "{:?}", job.report());
+        assert_eq!(job.losses().len(), 2, "{:?}", job.losses());
+        assert!(
+            job.losses()[0].sentence.contains("is cut")
+                && job.losses()[0].sentence.contains(&points.0.to_string()),
+            "{:?}",
+            job.losses()
+        );
+        let held = sent.lock().unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(held.sheets, Vec::new(), "nothing was sent");
+        drop(held);
+
+        let (queue, sent) = Queue::on(number, DMORIENT_PORTRAIT, points);
+        let mut job = job_on(queue, |job| {
+            through_gdi(job);
+            job.set_restrictions(Some(Level::Warn));
+        });
+        assert_eq!(job.run(), Status::Warned, "{:?}", job.report());
+        assert!(
+            job.report()
+                .iter()
+                .any(|line| line.starts_with("printed with a loss: sheet 1")),
+            "{:?}",
+            job.report()
+        );
+        assert_eq!(
+            sent.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .sheets
+                .len(),
+            2
+        );
+    }
+    let (queue, _) = Queue::on(13, DMORIENT_PORTRAIT, (516, 729));
+    let mut job = job_on(queue, |_| {});
+    assert_eq!(job.run(), Status::Printed, "{:?}", job.report());
 }

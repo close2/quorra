@@ -8,7 +8,7 @@
 //!   nothing out;
 //! - each safe function this module and its children give the crate — [`printers`],
 //!   [`default_printer`], [`queue_defaults`], [`spool`], [`dialog::choose`], [`ask::ask`],
-//!   [`gdi::spool`] and [`gdi::takes_png`] — makes one `unsafe` block, and the status sink's one method makes one, each under a `SAFETY` comment
+//!   [`gdi::spool`], [`gdi::papers`] and [`gdi::takes_png`] — makes one `unsafe` block, and the status sink's one method makes one, each under a `SAFETY` comment
 //!   stating what the `unsafe fn` it calls upholds; every other `unsafe fn` is called only from an
 //!   `unsafe fn`, and those blocks are the crate's only way in.
 //!
@@ -58,7 +58,7 @@ use windows::Win32::Storage::Xps::Printing::{
 };
 use windows::Win32::Storage::Xps::{
     DC_ENUMRESOLUTIONS, DeviceCapabilitiesW, IXpsDocumentPackageTarget, IXpsOMObjectFactory1,
-    XpsOMObjectFactory,
+    IXpsOMPrintTicketResource, XpsOMObjectFactory,
 };
 use windows::Win32::System::Com::StructuredStorage::CreateStreamOnHGlobal;
 use windows::Win32::System::Com::{
@@ -239,6 +239,7 @@ unsafe fn mirror(devmode: &DEVMODEW) -> Devmode {
     let printer = devmode.Anonymous1.Anonymous1;
     Devmode {
         fields: devmode.dmFields.0,
+        orientation: printer.dmOrientation,
         paper: printer.dmPaperSize,
         copies: printer.dmCopies,
         print_quality: printer.dmPrintQuality,
@@ -251,6 +252,7 @@ unsafe fn mirror(devmode: &DEVMODEW) -> Devmode {
 /// [`Devmode`]'s members written back into a `DEVMODEW`, every other member left as it was.
 unsafe fn write_mirror(devmode: &mut DEVMODEW, from: Devmode) {
     devmode.dmFields.0 = from.fields;
+    devmode.Anonymous1.Anonymous1.dmOrientation = from.orientation;
     devmode.Anonymous1.Anonymous1.dmPaperSize = from.paper;
     devmode.Anonymous1.Anonymous1.dmCopies = from.copies;
     devmode.Anonymous1.Anonymous1.dmPrintQuality = from.print_quality;
@@ -265,6 +267,20 @@ unsafe fn devmode_bytes(buffer: &[u64]) -> &[u8] {
     let whole = usize::from(devmode.dmSize).saturating_add(usize::from(devmode.dmDriverExtra));
     let held = buffer.len().saturating_mul(8);
     std::slice::from_raw_parts(buffer.as_ptr().cast::<u8>(), whole.min(held))
+}
+
+/// A `DEVMODE` handed to this module as bytes, for `call`: one whole one ([`crate::devmode::whole`])
+/// in a buffer aligned for the record, since the calls that take it are told no length.
+unsafe fn received_devmode(bytes: &[u8], call: &'static str) -> Result<Vec<u64>, Error> {
+    crate::devmode::whole(bytes).map_err(|error| refused(call, error.to_string()))?;
+    let length = u32::try_from(bytes.len()).map_err(|_| refused(call, "a DEVMODE past 4 GiB"))?;
+    let mut buffer = aligned(length);
+    std::ptr::copy_nonoverlapping(
+        bytes.as_ptr(),
+        buffer.as_mut_ptr().cast::<u8>(),
+        bytes.len(),
+    );
+    Ok(buffer)
 }
 
 /// The queue's driver and port names (`GetPrinterW`, level 2).
@@ -460,7 +476,10 @@ unsafe fn spool_package(job: &Job<'_>) -> Result<Spooled, Error> {
     if let Some(connection) = watch {
         status::disconnect(&connection);
     }
-    let (pages, kind) = written?;
+    let (pages, kind) = match written {
+        Ok(written) => written,
+        Err(error) => return Err(cancelled(&target, error)),
+    };
     Ok(Spooled {
         pages,
         target: crate::Transport::Package(kind),
@@ -469,7 +488,57 @@ unsafe fn spool_package(job: &Job<'_>) -> Result<Spooled, Error> {
     })
 }
 
-/// Every fixed page of `package` added to a package writer on `target`, then the writer closed.
+/// The job on `target` cancelled after `error` stopped it part way, so that the pages already added
+/// do not stand in the queue as a job; where that fails too, the sentence says the job may still be
+/// there.
+unsafe fn cancelled(target: &IPrintDocumentPackageTarget, error: Error) -> Error {
+    match (
+        target
+            .Cancel()
+            .map_err(failed("IPrintDocumentPackageTarget::Cancel")),
+        error,
+    ) {
+        (
+            Err(kept),
+            Error::Call {
+                call,
+                code,
+                message,
+            },
+        ) => Error::Call {
+            call,
+            code,
+            message: format!("{message}; the job may still be in the queue, as {kept}"),
+        },
+        (_, error) => error,
+    }
+}
+
+/// The ticket a part of the package relates, where it states a setting
+/// ([`print_job::xps::ticket_states_a_setting`]); `None` where the part relates none, which the
+/// object model answers with "a NULL pointer" and success, or the empty one, which changes
+/// nothing: a package writer that interleaves its parts makes a blank one for a page given none.
+unsafe fn stated_ticket(
+    related: windows::core::Result<IXpsOMPrintTicketResource>,
+    call: &'static str,
+) -> Result<Option<IXpsOMPrintTicketResource>, Error> {
+    let ticket = match related {
+        Ok(ticket) => ticket,
+        // `windows` answers a null interface as an error whose code is a success.
+        Err(error) if error.code().is_ok() => return Ok(None),
+        Err(error) => return Err(failed(call)(error)),
+    };
+    let name = ticket
+        .GetPartName()
+        .and_then(|part| part.GetPath())
+        .map_err(failed("IXpsOMPrintTicketResource::GetPartName"))?;
+    Ok(print_job::xps::ticket_states_a_setting(&name.to_string()).then_some(ticket))
+}
+
+/// Every fixed page of `package` added to a package writer on `target`, each with the ticket it
+/// states — its own paper, the profile it was converted for — then the writer closed. The writer
+/// copies pages, not the package, so a ticket not passed here is one the queue never sees (ADR
+/// 9670).
 unsafe fn write_pages(
     package: &windows::Win32::Storage::Xps::IXpsOMPackage1,
     target: &IPrintDocumentPackageTarget,
@@ -509,7 +578,11 @@ unsafe fn write_pages(
                 &document
                     .GetPartName()
                     .map_err(failed("IXpsOMDocument::GetPartName"))?,
-                None,
+                stated_ticket(
+                    document.GetPrintTicketResource(),
+                    "IXpsOMDocument::GetPrintTicketResource",
+                )?
+                .as_ref(),
                 None,
                 None,
                 None,
@@ -522,16 +595,21 @@ unsafe fn write_pages(
             .GetCount()
             .map_err(failed("IXpsOMPageReferenceCollection::GetCount"))?
         {
-            let page = references
+            let reference = references
                 .GetAt(index)
-                .map_err(failed("IXpsOMPageReferenceCollection::GetAt"))?
+                .map_err(failed("IXpsOMPageReferenceCollection::GetAt"))?;
+            let ticket = stated_ticket(
+                reference.GetPrintTicketResource(),
+                "IXpsOMPageReference::GetPrintTicketResource",
+            )?;
+            let page = reference
                 .GetPage()
                 .map_err(failed("IXpsOMPageReference::GetPage"))?;
             let size = page
                 .GetPageDimensions()
                 .map_err(failed("IXpsOMPage::GetPageDimensions"))?;
             writer
-                .AddPage(&page, &raw const size, None, None, None, None)
+                .AddPage(&page, &raw const size, None, None, ticket.as_ref(), None)
                 .map_err(failed("IXpsOMPackageWriter::AddPage"))?;
             pages = pages.saturating_add(1);
         }
@@ -549,21 +627,9 @@ unsafe fn ticket_stream(job: &Job<'_>) -> Result<IStream, Error> {
     match job.ticket {
         JobTicket::Markup(markup) => stream_of(markup.as_bytes()),
         JobTicket::Devmode(bytes) => {
-            if bytes.len() < size_of::<DEVMODEW>() {
-                return Err(refused(
-                    "PTConvertDevModeToPrintTicket",
-                    "the dialog's DEVMODE is shorter than a DEVMODEW",
-                ));
-            }
-            let length = u32::try_from(bytes.len())
-                .map_err(|_| refused("PTConvertDevModeToPrintTicket", "a DEVMODE past 4 GiB"))?;
-            // A copy in a buffer aligned for the record the provider reads.
-            let mut buffer = aligned(length);
-            std::ptr::copy_nonoverlapping(
-                bytes.as_ptr(),
-                buffer.as_mut_ptr().cast::<u8>(),
-                bytes.len(),
-            );
+            let buffer = received_devmode(bytes, "PTConvertDevModeToPrintTicket")?;
+            // Read whole just above, where a length past 32 bits is refused.
+            let length = u32::try_from(bytes.len()).unwrap_or(u32::MAX);
             let stream = CreateStreamOnHGlobal(HGLOBAL::default(), true)
                 .map_err(failed("CreateStreamOnHGlobal"))?;
             let provider =

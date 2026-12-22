@@ -499,7 +499,7 @@ A fallback is not a loss of content, because the oracle drew it, so it does not 
 | `--copies N`, `--collate` | `DEVMODE`'s `dmCopies`/`dmCollate` (Table 147 `NumCopies` when absent) |
 | `--duplex none/long/short` | `dmDuplex` (Table 147 `Duplex`) |
 | `--pages 1-3,7` | (Table 147 `PrintPageRange`) |
-| `--paper A4/Letter/…/auto` | `dmPaperSize`; `auto` is `viewer_host::printing::paper_for_page` |
+| `--paper A4/Letter/…/auto` | `dmPaperSize`, lying as the queue's `dmOrientation` has it (ADR 9669); `auto` is `viewer_host::printing::paper_for_page` |
 | `--tray NAME/auto` | `dmDefaultSource`; `auto` is Table 147 `PickTrayByPDFSize` |
 | `--scale fit/actual/shrink`, `--n-up 1/2/4` | `viewer_host::printing::Scaling`, `PagesPerSheet` (Table 147 `PrintScaling`) |
 | `--dpi N` | the resolution of fallback regions and of `--raster`; otherwise the printer's, clamped 150–600 |

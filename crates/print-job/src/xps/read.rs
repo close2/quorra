@@ -343,10 +343,15 @@ fn page_ticket(
         return Ok(None);
     }
     let unexpected = || ReadError::Unexpected(format!("the page ticket {name}"));
-    // A sheet's paper (ADR 4870): `PageMediaSize`, and a custom size's two parameters, which name
-    // no part and are the writer's to have stated, not the reader's to check.
+    // A sheet's paper (ADR 4870): `PageMediaSize`, a custom size's two parameters and
+    // `PageOrientation`, which name no part and are the writer's to have stated, not the reader's
+    // to check.
     let paper = |element: &&Element| {
-        (element.name == "psf:Feature" && element.attribute("name") == Some("psk:PageMediaSize"))
+        (element.name == "psf:Feature"
+            && matches!(
+                element.attribute("name"),
+                Some("psk:PageMediaSize" | "psk:PageOrientation")
+            ))
             || (element.name == "psf:ParameterInit"
                 && matches!(
                     element.attribute("name"),

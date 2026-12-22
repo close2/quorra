@@ -52,6 +52,39 @@ pub(crate) fn two_sizes(preferences: &str) -> Vec<u8> {
     ])
 }
 
+/// One page for each of `sizes`, in whole points: a frame half an inch inside the page's edges
+/// (§8.5.3) and a filled square in each of its corners, so that a page printed at another size or
+/// cut at an edge has its marks elsewhere, or not at all.
+#[must_use]
+pub(crate) fn framed_pages(sizes: &[(u32, u32)]) -> Vec<u8> {
+    let kids: Vec<String> = (0..sizes.len())
+        .map(|index| format!("{} 0 R", index.saturating_mul(2).saturating_add(3)))
+        .collect();
+    let kids = kids.join(" ");
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        format!("<< /Type /Pages /Kids [{kids}] /Count {} >>", sizes.len()),
+    ];
+    for &(width, height) in sizes {
+        let contents = objects.len().saturating_add(2);
+        let (right, top) = (width.saturating_sub(108), height.saturating_sub(108));
+        objects.push(format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width} {height}] /Resources << >> \
+             /Contents {contents} 0 R >>"
+        ));
+        objects.push(stream(
+            "",
+            &format!(
+                "4 w 36 36 {} {} re S 0 0 1 rg 36 36 72 72 re {right} 36 72 72 re \
+                 36 {top} 72 72 re {right} {top} 72 72 re f",
+                width.saturating_sub(72),
+                height.saturating_sub(72)
+            ),
+        ));
+    }
+    document(&objects)
+}
+
 /// The standard 14 font every page here names (§9.6.2.2).
 const HELVETICA: &str = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica \
                          /Encoding /WinAnsiEncoding >>";

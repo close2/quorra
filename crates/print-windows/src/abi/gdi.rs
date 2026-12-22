@@ -13,9 +13,9 @@ use std::sync::Mutex;
 
 use windows::Win32::Graphics::Gdi::{
     BITMAPINFO, BITMAPINFOHEADER, CHECKPNGFORMAT, CreateDCW, DEVMODEW, DIB_RGB_COLORS,
-    DM_PAPERLENGTH, DM_PAPERSIZE, DM_PAPERWIDTH, DeleteDC, GetDeviceCaps, HDC, LOGPIXELSX,
-    LOGPIXELSY, PHYSICALOFFSETX, PHYSICALOFFSETY, QUERYESCSUPPORT, ResetDCW, SRCCOPY,
-    StretchDIBits,
+    DM_ORIENTATION, DM_PAPERLENGTH, DM_PAPERSIZE, DM_PAPERWIDTH, DeleteDC, GetDeviceCaps, HDC,
+    LOGPIXELSX, LOGPIXELSY, PHYSICALHEIGHT, PHYSICALOFFSETX, PHYSICALOFFSETY, PHYSICALWIDTH,
+    QUERYESCSUPPORT, ResetDCW, SRCCOPY, StretchDIBits,
 };
 use windows::Win32::Graphics::Printing::{ClosePrinter, OpenPrinterW, PRINTER_HANDLE};
 use windows::Win32::Storage::Xps::{
@@ -23,10 +23,11 @@ use windows::Win32::Storage::Xps::{
 };
 use windows::core::{HSTRING, PCWSTR};
 
-use super::{aligned, failed, last_error, refused, status, validate_devmode};
+use super::{failed, last_error, received_devmode, refused, status, validate_devmode};
+use crate::devmode::{DMORIENT_LANDSCAPE, DMORIENT_PORTRAIT};
 use crate::{
-    DeviceGrid, Error, GdiJob, GdiSheet, JobTicket, SheetPaper, Spooled, Transport,
-    strip_destination,
+    DeviceGrid, DevicePaper, Error, GdiJob, GdiSheet, JobTicket, Orientation, SheetPaper,
+    SheetSize, Spooled, Transport, strip_destination,
 };
 
 /// [`check_png`]'s safe face.
@@ -34,6 +35,18 @@ pub(crate) fn takes_png(printer: &str, sample: &[u8]) -> Result<bool, Error> {
     // SAFETY: `check_png` deletes the device context it made on every path after it is made, and
     // hands `ExtEscape` the sample's own slice and a four-byte answer buffer, each by its length.
     unsafe { check_png(printer, sample) }
+}
+
+/// [`read_papers`]' safe face.
+pub(crate) fn papers(
+    printer: &str,
+    ticket: JobTicket<'_>,
+    papers: &[Option<SheetPaper>],
+) -> Result<Vec<DevicePaper>, Error> {
+    // SAFETY: `read_papers` closes the printer handle and deletes the device context it made on
+    // every path, and resets the context only under the job's own `DEVMODE`, which `job_devmode`
+    // answers in a buffer aligned for one and holding every byte its two sizes state.
+    unsafe { read_papers(printer, ticket, papers) }
 }
 
 /// [`spool_bands`]' safe face.
@@ -86,15 +99,59 @@ unsafe fn png_taken(context: HDC, png: &[u8]) -> bool {
     ExtEscape(context, escape, Some(png), Some(&mut answer)) > 0 && u32::from_le_bytes(answer) == 1
 }
 
+/// Each paper put to a device context under the job's `DEVMODE`, as [`print_sheet`] puts it, and
+/// the physical page the driver answers with. No document is started on the context.
+unsafe fn read_papers(
+    printer: &str,
+    ticket: JobTicket<'_>,
+    papers: &[Option<SheetPaper>],
+) -> Result<Vec<DevicePaper>, Error> {
+    let name = HSTRING::from(printer);
+    let devmode = opened_devmode(&name, ticket)?;
+    let mut read = Vec::with_capacity(papers.len());
+    for paper in papers {
+        // A context of its own for each, so that a paper asked for is read as the job's first
+        // sheet and `None` as the job's own paper, whatever was asked before it.
+        let context = device_context(&name, Some(&devmode))?;
+        let reset = match paper {
+            Some(paper) => {
+                let mut asking = devmode.clone();
+                reset_paper(context, &mut asking, *paper)
+            }
+            None => Ok(()),
+        };
+        let answered = DevicePaper {
+            dpi: (
+                GetDeviceCaps(Some(context), LOGPIXELSX),
+                GetDeviceCaps(Some(context), LOGPIXELSY),
+            ),
+            physical: (
+                GetDeviceCaps(Some(context), PHYSICALWIDTH),
+                GetDeviceCaps(Some(context), PHYSICALHEIGHT),
+            ),
+        };
+        let _ = DeleteDC(context);
+        reset?;
+        read.push(answered);
+    }
+    Ok(read)
+}
+
+/// The job's `DEVMODE` ([`job_devmode`]) with the queue opened for the driver's part in it, and
+/// closed after.
+unsafe fn opened_devmode(name: &HSTRING, ticket: JobTicket<'_>) -> Result<Vec<u64>, Error> {
+    let mut handle = PRINTER_HANDLE::default();
+    OpenPrinterW(name, &raw mut handle, None).map_err(failed("OpenPrinterW"))?;
+    let devmode = job_devmode(handle, name, ticket);
+    let _ = ClosePrinter(handle);
+    devmode
+}
+
 /// The job: its `DEVMODE`, a device context under it, every sheet, and, under `--wait`, the job
 /// followed by its number.
 unsafe fn spool_bands(job: &GdiJob<'_>) -> Result<Spooled, Error> {
     let name = HSTRING::from(job.printer);
-    let mut handle = PRINTER_HANDLE::default();
-    OpenPrinterW(&name, &raw mut handle, None).map_err(failed("OpenPrinterW"))?;
-    let devmode = job_devmode(handle, &name, job.ticket);
-    let _ = ClosePrinter(handle);
-    let mut devmode = devmode?;
+    let mut devmode = opened_devmode(&name, job.ticket)?;
     let context = device_context(&name, Some(&devmode))?;
     let printed = print_document(context, &mut devmode, job);
     let _ = DeleteDC(context);
@@ -128,28 +185,12 @@ unsafe fn job_devmode(
             validate_devmode(handle, name, &mut buffer)?;
             Ok(buffer)
         }
-        JobTicket::Devmode(bytes) => {
-            if bytes.len() < size_of::<DEVMODEW>() {
-                return Err(refused(
-                    "CreateDCW",
-                    "the dialog's DEVMODE is shorter than a DEVMODEW",
-                ));
-            }
-            let length = u32::try_from(bytes.len())
-                .map_err(|_| refused("CreateDCW", "a DEVMODE past 4 GiB"))?;
-            let mut buffer = aligned(length);
-            std::ptr::copy_nonoverlapping(
-                bytes.as_ptr(),
-                buffer.as_mut_ptr().cast::<u8>(),
-                bytes.len(),
-            );
-            Ok(buffer)
-        }
+        JobTicket::Devmode(bytes) => received_devmode(bytes, "CreateDCW"),
     }
 }
 
 /// Every PNG strip put to the driver, then `StartDoc`, the sheets and `EndDoc` — or `AbortDoc`
-/// where a sheet failed, so no half job is left in the queue. Answers the pages and the job's
+/// where a sheet or the document's end failed, so no half job is left in the queue. Answers the pages and the job's
 /// number.
 unsafe fn print_document(
     context: HDC,
@@ -192,9 +233,42 @@ unsafe fn print_document(
         pages = pages.saturating_add(1);
     }
     if EndDoc(context) <= 0 {
-        return Err(last_error("EndDoc"));
+        // Read before `AbortDoc` can set another.
+        let error = last_error("EndDoc");
+        let _ = AbortDoc(context);
+        return Err(error);
     }
     Ok((pages, number.cast_unsigned()))
+}
+
+/// `paper` written into `devmode` and the device context reset under it, which "can also be used to
+/// change the paper orientation or paper bins while printing a document"
+/// (<https://learn.microsoft.com/en-us/windows/win32/api/wingdi/nf-wingdi-resetdcw>).
+unsafe fn reset_paper(context: HDC, devmode: &mut [u64], paper: SheetPaper) -> Result<(), Error> {
+    let fields = &mut *devmode.as_mut_ptr().cast::<DEVMODEW>();
+    fields.Anonymous1.Anonymous1.dmOrientation = match paper.orientation {
+        Orientation::Portrait => DMORIENT_PORTRAIT,
+        Orientation::Landscape => DMORIENT_LANDSCAPE,
+    };
+    fields.dmFields |= DM_ORIENTATION;
+    match paper.size {
+        SheetSize::Number(number) => {
+            fields.Anonymous1.Anonymous1.dmPaperSize = number;
+            fields.dmFields |= DM_PAPERSIZE;
+            fields.dmFields &= !(DM_PAPERWIDTH | DM_PAPERLENGTH);
+        }
+        SheetSize::Tenths { width, length } => {
+            fields.Anonymous1.Anonymous1.dmPaperSize = 0;
+            fields.Anonymous1.Anonymous1.dmPaperWidth = width;
+            fields.Anonymous1.Anonymous1.dmPaperLength = length;
+            fields.dmFields |= DM_PAPERWIDTH | DM_PAPERLENGTH;
+            fields.dmFields &= !DM_PAPERSIZE;
+        }
+    }
+    if ResetDCW(context, devmode.as_ptr().cast::<DEVMODEW>()).is_invalid() {
+        return Err(last_error("ResetDCW"));
+    }
+    Ok(())
 }
 
 /// One sheet: the paper it asks for, then a page of its strips.
@@ -205,24 +279,7 @@ unsafe fn print_sheet(
     dpi: f32,
 ) -> Result<(), Error> {
     if let Some(paper) = sheet.paper {
-        let fields = &mut *devmode.as_mut_ptr().cast::<DEVMODEW>();
-        match paper {
-            SheetPaper::Number(number) => {
-                fields.Anonymous1.Anonymous1.dmPaperSize = number;
-                fields.dmFields |= DM_PAPERSIZE;
-                fields.dmFields &= !(DM_PAPERWIDTH | DM_PAPERLENGTH);
-            }
-            SheetPaper::Tenths { width, length } => {
-                fields.Anonymous1.Anonymous1.dmPaperSize = 0;
-                fields.Anonymous1.Anonymous1.dmPaperWidth = width;
-                fields.Anonymous1.Anonymous1.dmPaperLength = length;
-                fields.dmFields |= DM_PAPERWIDTH | DM_PAPERLENGTH;
-                fields.dmFields &= !DM_PAPERSIZE;
-            }
-        }
-        if ResetDCW(context, devmode.as_ptr().cast::<DEVMODEW>()).is_invalid() {
-            return Err(last_error("ResetDCW"));
-        }
+        reset_paper(context, devmode, paper)?;
     }
     if StartPage(context) <= 0 {
         return Err(last_error("StartPage"));
@@ -282,7 +339,7 @@ unsafe fn draw_strip(
     };
     let bytes =
         size_of::<BITMAPINFO>().max(size_of::<BITMAPINFOHEADER>().saturating_add(palette.len()));
-    let mut information = aligned(u32::try_from(bytes).unwrap_or(u32::MAX));
+    let mut information = super::aligned(u32::try_from(bytes).unwrap_or(u32::MAX));
     information
         .as_mut_ptr()
         .cast::<BITMAPINFOHEADER>()

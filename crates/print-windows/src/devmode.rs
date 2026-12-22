@@ -12,8 +12,10 @@
 //! from (`PTConvertDevModeToPrintTicket`, ADR 4541), so a choice the reader made on a driver's own
 //! page — a tray, a colour mode — reaches the queue even though nothing here names it.
 
-use crate::{Duplex, Paper};
+use crate::{Duplex, Orientation, Paper};
 
+/// `dmFields`' bit for `dmOrientation` (`DM_ORIENTATION`).
+pub const DM_ORIENTATION: u32 = 0x0000_0001;
 /// `dmFields`' bit for `dmPaperSize` (`DM_PAPERSIZE`).
 pub const DM_PAPERSIZE: u32 = 0x0000_0002;
 /// `dmFields`' bit for `dmCopies` (`DM_COPIES`).
@@ -26,6 +28,11 @@ pub const DM_DUPLEX: u32 = 0x0000_1000;
 pub const DM_YRESOLUTION: u32 = 0x0000_2000;
 /// `dmFields`' bit for `dmCollate` (`DM_COLLATE`).
 pub const DM_COLLATE: u32 = 0x0000_8000;
+
+/// `dmOrientation`: the paper stands (`DMORIENT_PORTRAIT`).
+pub const DMORIENT_PORTRAIT: i16 = 1;
+/// `dmOrientation`: the paper lies on its long side (`DMORIENT_LANDSCAPE`).
+pub const DMORIENT_LANDSCAPE: i16 = 2;
 
 /// `dmDuplex`: one side (`DMDUP_SIMPLEX`).
 pub const DMDUP_SIMPLEX: i16 = 1;
@@ -56,6 +63,8 @@ pub const DPI_RANGE: std::ops::RangeInclusive<f32> = 150.0..=600.0;
 pub struct Devmode {
     /// `dmFields`: which of the members below the driver states.
     pub fields: u32,
+    /// `dmOrientation`, a `DMORIENT_*` number.
+    pub orientation: i16,
     /// `dmPaperSize`, a `DMPAPER_*` number.
     pub paper: i16,
     /// `dmCopies`.
@@ -100,6 +109,9 @@ pub struct Settings {
     pub duplex: Option<Duplex>,
     /// `dmPaperSize`.
     pub paper: Option<PaperSize>,
+    /// `dmOrientation`, where it is one of the two values `wingdi.h` defines: how the paper above,
+    /// which a `DMPAPER_*` number names in portrait, lies.
+    pub orientation: Option<Orientation>,
 }
 
 /// What a job offers the dialog to start from: RFC 0017 section 4.3's options, else Table 147.
@@ -140,12 +152,22 @@ impl Devmode {
                 })
                 .flatten(),
             paper: self.states(DM_PAPERSIZE).then(|| paper_size(self.paper)),
+            orientation: self
+                .states(DM_ORIENTATION)
+                .then_some(match self.orientation {
+                    DMORIENT_PORTRAIT => Some(Orientation::Portrait),
+                    DMORIENT_LANDSCAPE => Some(Orientation::Landscape),
+                    _ => None,
+                })
+                .flatten(),
         }
     }
 
     /// The dialog's starting point: `seed`'s settings written over the queue's own, each with its
     /// `dmFields` bit. A count too large for `dmCopies` is offered as `dmCopies`' largest; the
-    /// driver then validates every member (`DocumentProperties` with `DM_IN_BUFFER`).
+    /// driver then validates every member (`DocumentProperties` with `DM_IN_BUFFER`). The
+    /// orientation is the queue's own, left as it stands: no option and no entry of Table 147
+    /// states one, so the dialog opens on the queue's and answers with the person's.
     pub fn seed(&mut self, seed: &Seed) {
         if let Some(copies) = seed.copies {
             self.copies = i16::try_from(copies).unwrap_or(i16::MAX);
@@ -188,6 +210,65 @@ impl Devmode {
             x
         };
         Some((x, y))
+    }
+}
+
+/// `wingdi.h`'s `DEVMODEW` without a driver's part, in bytes.
+const FIXED_BYTES: usize = 220;
+/// Where `dmSize` is in it: after `dmDeviceName`'s 32 characters and two version numbers.
+const SIZE_AT: usize = 68;
+/// Where `dmDriverExtra` is, beside it.
+const DRIVER_EXTRA_AT: usize = 70;
+
+/// Why a buffer is not a whole `DEVMODE`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum NotWhole {
+    /// It ends inside the fixed structure.
+    #[error("the DEVMODE is {0} bytes, shorter than a DEVMODEW's 220")]
+    Short(usize),
+    /// `dmSize` and `dmDriverExtra` together are not the bytes there are.
+    #[error("the DEVMODE states {stated} bytes, and {held} were given")]
+    Stated {
+        /// `dmSize` and `dmDriverExtra`, summed.
+        stated: usize,
+        /// The buffer's length.
+        held: usize,
+    },
+}
+
+/// Whether `bytes` are one whole `DEVMODEW`: the fixed structure, and `dmSize` and `dmDriverExtra`
+/// summing to exactly the length given.
+///
+/// `CreateDCW` and `ResetDCW` take a `DEVMODE` by its address alone, and `wingdi.h`'s page promises
+/// a driver "a DEVMODEW buffer that is no smaller than (dmSize + dmDriverExtra) bytes"
+/// (<https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-devmodew>). So the two
+/// stated sizes are what a driver reads by, and a buffer another process sent keeps that promise
+/// only where this holds (ADR 9672).
+///
+/// # Errors
+///
+/// [`NotWhole`], saying which of the two fails.
+pub fn whole(bytes: &[u8]) -> Result<(), NotWhole> {
+    let word = |at: usize| {
+        bytes
+            .get(at..)
+            .and_then(<[u8]>::first_chunk::<2>)
+            .map(|pair| usize::from(u16::from_le_bytes(*pair)))
+    };
+    let (Some(size), Some(extra)) = (word(SIZE_AT), word(DRIVER_EXTRA_AT)) else {
+        return Err(NotWhole::Short(bytes.len()));
+    };
+    if bytes.len() < FIXED_BYTES {
+        return Err(NotWhole::Short(bytes.len()));
+    }
+    let stated = size.saturating_add(extra);
+    if stated == bytes.len() {
+        Ok(())
+    } else {
+        Err(NotWhole::Stated {
+            stated,
+            held: bytes.len(),
+        })
     }
 }
 
@@ -248,7 +329,8 @@ mod tests {
     #[test]
     fn a_dialogs_devmode_states_only_what_its_fields_name() {
         let answered = Devmode {
-            fields: DM_COPIES | DM_COLLATE | DM_DUPLEX | DM_PAPERSIZE,
+            fields: DM_COPIES | DM_COLLATE | DM_DUPLEX | DM_PAPERSIZE | DM_ORIENTATION,
+            orientation: DMORIENT_LANDSCAPE,
             paper: DMPAPER_A4,
             copies: 3,
             collate: 1,
@@ -262,6 +344,7 @@ mod tests {
                 collate: Some(true),
                 duplex: Some(Duplex::FlipShortEdge),
                 paper: Some(PaperSize::Named(Paper::A4)),
+                orientation: Some(Orientation::Landscape),
             }
         );
         let silent = Devmode {
@@ -270,7 +353,8 @@ mod tests {
         };
         assert_eq!(silent.settings(), Settings::default());
         let other = Devmode {
-            fields: DM_PAPERSIZE | DM_DUPLEX | DM_COPIES,
+            fields: DM_PAPERSIZE | DM_DUPLEX | DM_COPIES | DM_ORIENTATION,
+            orientation: 3,
             paper: 13,
             duplex: 7,
             copies: 0,
@@ -288,7 +372,8 @@ mod tests {
     #[test]
     fn a_seed_is_what_the_dialog_reads_back() {
         let mut queue = Devmode {
-            fields: DM_PAPERSIZE,
+            fields: DM_PAPERSIZE | DM_ORIENTATION,
+            orientation: DMORIENT_LANDSCAPE,
             paper: DMPAPER_LETTER,
             ..Devmode::default()
         };
@@ -305,6 +390,7 @@ mod tests {
                 collate: Some(false),
                 duplex: Some(Duplex::FlipLongEdge),
                 paper: Some(PaperSize::Named(Paper::A3)),
+                orientation: Some(Orientation::Landscape),
             }
         );
         let mut untouched = Devmode::default();
@@ -316,6 +402,31 @@ mod tests {
             ..Seed::default()
         });
         assert_eq!(many.copies, i16::MAX);
+    }
+
+    /// A buffer is a `DEVMODE` where its two stated sizes are its length: 220 bytes of
+    /// `wingdi.h`'s structure, then the driver's part.
+    #[test]
+    fn a_devmode_is_whole_where_its_stated_sizes_are_its_length() {
+        let stating = |length: usize, size: u16, extra: u16| {
+            let mut bytes = vec![0_u8; length];
+            bytes[SIZE_AT..DRIVER_EXTRA_AT].copy_from_slice(&size.to_le_bytes());
+            bytes[DRIVER_EXTRA_AT..72].copy_from_slice(&extra.to_le_bytes());
+            bytes
+        };
+        assert_eq!(whole(&stating(220, 220, 0)), Ok(()));
+        assert_eq!(whole(&stating(1244, 220, 1024)), Ok(()));
+        for (length, extra) in [(220, 65_535), (1244, 1023), (1244, 1025)] {
+            assert_eq!(
+                whole(&stating(length, 220, extra)),
+                Err(NotWhole::Stated {
+                    stated: 220 + usize::from(extra),
+                    held: length,
+                })
+            );
+        }
+        assert_eq!(whole(&stating(156, 156, 0)), Err(NotWhole::Short(156)));
+        assert_eq!(whole(&[]), Err(NotWhole::Short(0)));
     }
 
     #[test]
@@ -369,6 +480,21 @@ mod tests {
     #[test]
     fn the_numbers_are_wingdis() {
         use windows::Win32::Graphics::Gdi as gdi;
+        assert_eq!(DM_ORIENTATION, gdi::DM_ORIENTATION.0);
+        assert_eq!(
+            DMORIENT_PORTRAIT,
+            i16::try_from(gdi::DMORIENT_PORTRAIT).unwrap_or(0)
+        );
+        assert_eq!(
+            DMORIENT_LANDSCAPE,
+            i16::try_from(gdi::DMORIENT_LANDSCAPE).unwrap_or(0)
+        );
+        assert_eq!(FIXED_BYTES, size_of::<gdi::DEVMODEW>());
+        assert_eq!(SIZE_AT, std::mem::offset_of!(gdi::DEVMODEW, dmSize));
+        assert_eq!(
+            DRIVER_EXTRA_AT,
+            std::mem::offset_of!(gdi::DEVMODEW, dmDriverExtra)
+        );
         assert_eq!(DM_PAPERSIZE, gdi::DM_PAPERSIZE.0);
         assert_eq!(DM_COPIES, gdi::DM_COPIES.0);
         assert_eq!(DM_PRINTQUALITY, gdi::DM_PRINTQUALITY.0);

@@ -971,3 +971,32 @@ fn the_probe_rings_dry_run_to_their_tiles_with_no_region() {
         assert_eq!(pages.len(), 1, "{name}");
     }
 }
+
+/// The two pages CI prints with `--paper=auto`, a Letter one and an A5 one: two sheets of
+/// the pages' own sizes, each with a ticket of its own.
+#[test]
+fn two_papers_dry_run_to_two_sheets_each_with_its_own_ticket() {
+    let directory = scratch("papers");
+    let pages = fixtures::framed_pages(&[(612, 792), (420, 595)]);
+    let document = file(&directory, "papers.pdf", &pages);
+    let out = directory.join("papers.xps");
+    let out = out.to_string_lossy();
+    let (status, report, errors) = run(&["--paper=auto", "--dry-run", &out, &document]);
+    assert_eq!(status, 0, "{report}{errors}");
+    let package = std::fs::read(out.as_ref()).expect("the package was written");
+    let lists = print_job::xps::read(&package, &print_job::xps::Limits::default())
+        .expect("the package reads back");
+    let sizes: Vec<_> = lists
+        .iter()
+        .map(|list| (list.page_size.width, list.page_size.height))
+        .collect();
+    assert_eq!(sizes, [(612.0, 792.0), (420.0, 595.0)]);
+    let holds = |needle: &str| {
+        package
+            .windows(needle.len())
+            .any(|window| window == needle.as_bytes())
+    };
+    for part in ["Metadata/Page1_PT.xml", "Metadata/Page2_PT.xml"] {
+        assert!(holds(part), "{part}");
+    }
+}

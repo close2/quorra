@@ -40,7 +40,7 @@ use print_job::capabilities::InputBin;
 use serde_json::{Value, json};
 
 use crate::system::{BandJob, PrintSystem};
-use crate::{Error, Job, JobTicket, QueueDefaults, Spooled, dialog};
+use crate::{DevicePaper, Error, Job, JobTicket, QueueDefaults, SheetPaper, Spooled, dialog};
 use wire::{Frame, WireError};
 
 /// The worker's program, beside `quorra-print` (ADR 5157): the job's half that reads the document,
@@ -737,6 +737,16 @@ fn answer(frame: &Frame, system: &mut dyn PrintSystem) -> Result<(Value, Vec<u8>
         "takes_png" => system
             .takes_png(wire::text(header, "printer")?, &frame.payload)
             .map(Value::from),
+        "device_papers" => {
+            let devmode = devmode_of(header)?;
+            system
+                .device_papers(
+                    wire::text(header, "printer")?,
+                    ticket_of(header, devmode.as_deref())?,
+                    &wire::papers_from(&header["papers"])?,
+                )
+                .map(|papers| wire::device_papers_to(&papers))
+        }
         "choose" => system
             .choose(&wire::request_from(&header["request"])?)
             .map(|answer| wire::answer_to(&answer)),
@@ -808,15 +818,21 @@ fn points(value: &Value) -> Option<f32> {
         .filter(|points| points.is_finite() && *points > 0.0)
 }
 
-/// A call's `DEVMODE`, where its ticket is one: its bytes, carried as numbers.
+/// A call's `DEVMODE`, where its ticket is one: its bytes, carried as numbers, and one whole
+/// `DEVMODE` ([`crate::devmode::whole`]) — the driver that reads it is in this process and is told
+/// no length, so what the worker states of it is not believed past what the worker sent (ADR 9672).
 fn devmode_of(header: &Value) -> Result<Option<Vec<u8>>, WireError> {
     match &header["ticket"]["devmode"] {
         Value::Null => Ok(None),
-        Value::Array(bytes) => bytes
-            .iter()
-            .map(|byte| wire::number(byte, "a DEVMODE byte"))
-            .collect::<Result<_, _>>()
-            .map(Some),
+        Value::Array(bytes) => {
+            let bytes = bytes
+                .iter()
+                .map(|byte| wire::number(byte, "a DEVMODE byte"))
+                .collect::<Result<Vec<u8>, _>>()?;
+            crate::devmode::whole(&bytes)
+                .map_err(|error| wire::shape(&format!("one whole DEVMODE ({error})")))?;
+            Ok(Some(bytes))
+        }
         _ => Err(wire::shape("the DEVMODE")),
     }
 }
@@ -1003,6 +1019,25 @@ impl PrintSystem for Brokered {
                     .as_bool()
                     .ok_or_else(|| wire::shape("the PNG answer"))
             },
+        )
+    }
+
+    fn device_papers(
+        &mut self,
+        printer: &str,
+        ticket: JobTicket<'_>,
+        papers: &[Option<SheetPaper>],
+    ) -> Result<Vec<DevicePaper>, Error> {
+        let papers: Vec<Value> = papers.iter().map(|&paper| wire::paper_to(paper)).collect();
+        self.decoded(
+            &json!({
+                "call": "device_papers",
+                "printer": printer,
+                "ticket": ticket_to(ticket),
+                "papers": papers,
+            }),
+            &[],
+            wire::device_papers_from,
         )
     }
 

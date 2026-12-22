@@ -17,7 +17,7 @@ use pdf_render::{
     Command, DisplayList, FillRule, Image, ImageSource, Path, PathCommand, Point, Rect,
     SampleAlpha, Size, TargetSpec, Transform,
 };
-use print_job::ticket::{MediaSize, Ticket};
+use print_job::ticket::{SheetMedia, Ticket};
 use print_job::xps::{self, Limits, PageToWrite, PlacedPage, SheetToWrite, Written};
 
 /// A 200 × 100 point page clipped to `clip`, holding one filled square.
@@ -421,17 +421,24 @@ fn every_page_is_on_exactly_one_sheet() {
 }
 
 /// A sheet that takes its paper from its page asks for it in its own `PrintTicket` (ADR 4870): the
-/// Print Schema's `PageMediaSize`, in microns — 11 by 8.5 inches is 279 400 by 215 900 at 25 400 to
-/// the inch — and a named size where the sheet is one, portrait.
+/// Print Schema's `PageMediaSize`, the paper's portrait size, with `PageOrientation` turning it
+/// (ADR 9670): a page 11 by 8.5 inches is Letter in landscape, and 10 by 5 a custom paper 127 000 by
+/// 254 000 microns, at 25 400 to the inch, in landscape.
 #[test]
 fn a_sheet_by_its_pages_size_asks_for_that_paper_in_its_own_ticket() {
     let wide = DisplayList::new(Size::new(792.0, 612.0));
     let letter = DisplayList::new(Size::new(612.0, 792.0));
-    let mut sheets = vec![SheetToWrite::own(0, &wide), SheetToWrite::own(1, &letter)];
-    sheets[0].media = Some(MediaSize::of_sheet(792.0, 612.0));
-    sheets[1].media = Some(MediaSize::of_sheet(612.0, 792.0));
+    let strip = DisplayList::new(Size::new(720.0, 360.0));
+    let mut sheets = vec![
+        SheetToWrite::own(0, &wide),
+        SheetToWrite::own(1, &letter),
+        SheetToWrite::own(2, &strip),
+    ];
+    for sheet in &mut sheets {
+        sheet.media = Some(SheetMedia::of_sheet(sheet.size.0, sheet.size.1));
+    }
     let written = xps::write_sheets(
-        &to_write(&[&wide, &letter]),
+        &to_write(&[&wide, &letter, &strip]),
         &sheets,
         &Ticket::default(),
         &xps::Options::default(),
@@ -439,14 +446,24 @@ fn a_sheet_by_its_pages_size_asks_for_that_paper_in_its_own_ticket() {
     .expect("the job writes");
     let items = items(&written);
     let (_, wide_ticket) = item(&items, "Documents/1/Metadata/Page1_PT.xml");
-    assert!(wide_ticket.contains("psk:CustomMediaSize"), "{wide_ticket}");
     assert!(
-        wide_ticket.contains(">279400</psf:Value>") && wide_ticket.contains(">215900</psf:Value>"),
+        wide_ticket.contains("psk:NorthAmericaLetter") && wide_ticket.contains("psk:Landscape"),
         "{wide_ticket}"
     );
     let (_, letter_ticket) = item(&items, "Documents/1/Metadata/Page2_PT.xml");
     assert!(
-        letter_ticket.contains("psk:NorthAmericaLetter"),
+        letter_ticket.contains("psk:NorthAmericaLetter") && letter_ticket.contains("psk:Portrait"),
         "{letter_ticket}"
     );
+    let (_, strip_ticket) = item(&items, "Documents/1/Metadata/Page3_PT.xml");
+    let width = strip_ticket.find(">127000</psf:Value>");
+    assert!(
+        strip_ticket.contains("psk:CustomMediaSize")
+            && width.is_some()
+            && width < strip_ticket.find(">254000</psf:Value>")
+            && strip_ticket.contains("psk:Landscape"),
+        "{strip_ticket}"
+    );
+    // The package's own reader takes the turned paper beside everything else it reads.
+    assert!(xps::read(&written.package, &Limits::default()).is_ok());
 }

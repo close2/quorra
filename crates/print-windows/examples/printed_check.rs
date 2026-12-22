@@ -34,7 +34,7 @@
 //! line kept as text but printed in no colour is a failure (ADR 4840).
 //!
 //! Prints each figure, and exits 1 naming each failure: a page count other than the copies of the
-//! original's, a page size more than a point from the original's, a text field value the original
+//! original's, any page's size more than a point from the original's, a text field value the original
 //! printed and the printed page's text lacks, a `TEXT` it lacks, an image on the printed page where the package held none, structural
 //! similarity below [`SIMILAR`], or a marked fill (an `ICCBased` colour, or a `DeviceCMYK`
 //! one under its output intent's profile) whose centre printed more than [`COLOUR_BOUND`] levels
@@ -64,10 +64,11 @@ use viewer_core::{
 const COLOUR_BOUND: u8 = 8;
 
 /// What one document gives the check: its first page under the print intent at 72 dpi, its page
-/// count, and its first page's text.
+/// count, every page's size in points, and its first page's text.
 struct Read {
     page: Box<PrintPage>,
     pages: usize,
+    sizes: Vec<(f32, f32)>,
     text: String,
 }
 
@@ -106,10 +107,40 @@ fn read(path: &str) -> Read {
         })
         .expect("the print job starts");
     settle(&mut viewer, events);
+    let sizes = (0..pages)
+        .map(|index| match viewer.query(Query::PrintSize(index)) {
+            Answer::PrintSize(size) => (size.width, size.height),
+            _ => panic!("{path}: page {} has no size", index.saturating_add(1)),
+        })
+        .collect();
     let Answer::PrintPage(page) = viewer.query(Query::PrintPage(0)) else {
         panic!("{path}: the first page does not print");
     };
-    Read { page, pages, text }
+    Read {
+        page,
+        pages,
+        sizes,
+        text,
+    }
+}
+
+/// Each printed page whose size is more than a point from the original's page it prints, the
+/// original's pages coming round again for each copy: a page asks for its own paper in a ticket of
+/// its own, so the first page's size says nothing of the second's (ADR 9670).
+fn sizes_apart(original: &Read, printed: &Read) -> Vec<String> {
+    printed
+        .sizes
+        .iter()
+        .zip(original.sizes.iter().cycle())
+        .enumerate()
+        .filter(|(_, (got, want))| (got.0 - want.0).abs() > 1.0 || (got.1 - want.1).abs() > 1.0)
+        .map(|(index, (got, want))| {
+            format!(
+                "page {} is {got:?} points, not {want:?}",
+                index.saturating_add(1)
+            )
+        })
+        .collect()
 }
 
 fn main() {
@@ -139,6 +170,8 @@ fn main() {
     if printed.pages != expected {
         failures.push(format!("{} pages printed of {expected}", printed.pages));
     }
+    println!("sizes in points: {:?}", printed.sizes);
+    failures.extend(sizes_apart(&original, &printed));
     let size = |read: &Read| {
         read.page
             .target

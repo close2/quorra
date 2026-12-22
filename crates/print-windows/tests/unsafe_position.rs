@@ -132,27 +132,31 @@ fn every_unsafe_token_is_in_the_abi_and_is_one_of_four_forms() {
         pointer_types, 1,
         "`ask.rs` types the one function it looks up"
     );
-    // `mod.rs` 20: `EnumPrinters`, `GetDefaultPrinter`, the queue's reads (the queue, its
+    // `mod.rs` 23: `EnumPrinters`, `GetDefaultPrinter`, the queue's reads (the queue, its
     // `DEVMODE`, its names, its resolutions, its driver), the `DEVMODE` mirror's three, the driver's
     // validation, the apartment, the job, its pages, its ticket, the target's types, the memory
-    // stream, the string helper, and the capabilities' apartment and read (ADR 4949). `dialog.rs` 10: the window station, the apartment, the seeded dialog, the seeded
+    // stream, the string helper, and the capabilities' apartment and read (ADR 4949),
+    // a `DEVMODE` received whole (ADR 9672), a part's stated ticket (ADR 9670) and the cancelled
+    // job. `dialog.rs` 10: the window station, the apartment, the seeded dialog, the seeded
     // `DEVMODE`, the one converted from a tray's ticket (ADR 4974), the two global-block helpers,
     // the owner window, the dialog and its answer.
     // `ask.rs` 3: the lookup, `TaskDialog` and, for a process with no manifest, `MessageBoxW`. `status.rs` 5: the
-    // record, connecting, disconnecting, following and `GetJob`. `gdi.rs` 8 (ADR 5054): the device
-    // context, the PNG check and its escapes, the job, its `DEVMODE`, the document, a sheet and a
-    // strip. `confine.rs` none: the confined worker's layers are `windows-sandbox`'s (ADR 5285), and
+    // record, connecting, disconnecting, following and `GetJob`. `gdi.rs` 11 (ADR 5054): the device
+    // context, the PNG check and its escapes, the papers a device answers with (ADR 9671), the
+    // job's `DEVMODE` with the queue opened for it and without, the job, the document, a sheet's
+    // paper, a sheet and a strip. `confine.rs` none: the confined worker's layers are `windows-sandbox`'s (ADR 5285), and
     // that module is their face in this crate's error type.
     assert_eq!(
-        signatures, 46,
+        signatures, 52,
         "one unsafe fn per Windows call group and helper"
     );
     // `printers`, `default_printer`, `queue_defaults`, `print_capabilities`, `spool`,
-    // `dialog::choose`, `ask::ask`, `gdi::spool` and `gdi::takes_png`: the crate's nine ways in;
+    // `dialog::choose`, `ask::ask`, `gdi::spool`, `gdi::papers` and `gdi::takes_png`: the crate's
+    // ten ways in;
     // and the status sink's `PackageStatusUpdated`, which Windows calls.
     assert_eq!(
-        blocks, 10,
-        "one block in each of the nine safe functions and the sink's method"
+        blocks, 11,
+        "one block in each of the ten safe functions and the sink's method"
     );
 }
 
@@ -197,6 +201,40 @@ fn the_job_and_the_executable_that_read_the_document_forbid_the_permission() {
             "{file} forbids unsafe"
         );
     }
+}
+
+/// The body of `name` in `text`: from its `fn` to the first line that closes it at the margin.
+fn body<'a>(text: &'a str, name: &str) -> &'a str {
+    let from = text
+        .find(&format!("unsafe fn {name}("))
+        .expect("the function");
+    let rest = &text[from..];
+    &rest[..rest.find("\n}\n").expect("its closing brace")]
+}
+
+/// Three calls only a Windows queue runs, read where they are made. `AddPage` copies a page and
+/// not its ticket, so the page's own paper reaches the queue only as its fifth argument (ADR
+/// 9670). A package writer or a document that fails part way leaves a job in the queue until it is
+/// cancelled or aborted (ADR 9673).
+#[test]
+fn a_page_goes_with_its_ticket_and_a_failed_job_is_taken_back() {
+    let package = source("abi/mod.rs");
+    let pages = body(&package, "write_pages");
+    assert!(
+        pages.contains(".AddPage(&page, &raw const size, None, None, ticket.as_ref(), None)"),
+        "{pages}"
+    );
+    assert!(pages.contains("reference.GetPrintTicketResource()"));
+    assert!(pages.contains("document.GetPrintTicketResource()"));
+    assert!(body(&package, "spool_package").contains("Err(error) => return Err(cancelled("));
+    assert!(body(&package, "cancelled").contains(".Cancel()"));
+    let bands = source("abi/gdi.rs");
+    let document = body(&bands, "print_document");
+    assert_eq!(
+        document.matches("AbortDoc(context)").count(),
+        2,
+        "{document}"
+    );
 }
 
 /// The library's other modules never name a document's reader, so no PDF byte can reach a

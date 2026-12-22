@@ -8,7 +8,7 @@
 
 use pdf_model::viewer_preferences::PrintScaling;
 use print_job::sheet::{PagesPerSheet, Scaling, cell, paper_for_page, placement};
-use print_job::ticket::MediaSize;
+use print_job::ticket::SheetMedia;
 use print_job::xps::{PlacedPage, SheetToWrite};
 
 use crate::settings::{Chosen, Source};
@@ -161,7 +161,7 @@ pub(super) fn sheets(
                     // own size, which is §12.5.6.22's "usual case".
                     let placed = paper_for_page(width, height).as_placed();
                     let mut sheet = own(index, placed);
-                    sheet.media = Some(MediaSize::of_sheet(placed.0, placed.1));
+                    sheet.media = Some(SheetMedia::of_sheet(placed.0, placed.1));
                     (sheet, PageMedia::own(Some([0.0, 0.0, placed.0, placed.1])))
                 })
                 .unzip();
@@ -216,6 +216,8 @@ pub(super) fn sheets(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use print_job::ticket::{MediaSize, Orientation, Paper};
 
     // §12.2, Table 147: "If the print dialogue is suppressed and its parameters are provided from
     // some other source, this entry nevertheless shall be honoured."
@@ -276,7 +278,8 @@ mod tests {
         }
     }
 
-    // `/PickTrayByPDFSize`: a landscape page asks for its own paper, turned.
+    // `/PickTrayByPDFSize`: a landscape page asks for its own paper, turned: 11 by 8.5 inches is
+    // Letter lying on its long side.
     #[test]
     fn a_page_by_its_own_size_asks_for_its_own_paper() {
         let Arranged { sheets, media } = sheets(
@@ -289,9 +292,9 @@ mod tests {
         assert_eq!(sheets[0].size, (792.0, 612.0));
         assert_eq!(
             sheets[0].media,
-            Some(MediaSize::Custom {
-                width: 279_400,
-                height: 215_900
+            Some(SheetMedia {
+                size: MediaSize::Named(Paper::Letter),
+                orientation: Orientation::Landscape,
             })
         );
         assert_eq!(media, [PageMedia::own(Some([0.0, 0.0, 792.0, 612.0]))]);

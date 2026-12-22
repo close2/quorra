@@ -12,7 +12,7 @@ use crate::dialog::{Answer, Choice, Request};
 use crate::system::{BandJob, PrintSystem};
 use print_job::capabilities::InputBin;
 
-use crate::{Error, Job, QueueDefaults, Spooled};
+use crate::{DevicePaper, Error, Job, JobTicket, QueueDefaults, SheetPaper, Spooled};
 
 /// A print system whose dialog answers what `answer` makes and keeps the requests it was opened with; every
 /// other call is the answer of a system with no printers.
@@ -35,6 +35,14 @@ impl PrintSystem for Dialog {
         Err(Error::NotWindows)
     }
     fn takes_png(&mut self, _printer: &str, _sample: &[u8]) -> Result<bool, Error> {
+        Err(Error::NotWindows)
+    }
+    fn device_papers(
+        &mut self,
+        _printer: &str,
+        _ticket: JobTicket<'_>,
+        _papers: &[Option<SheetPaper>],
+    ) -> Result<Vec<DevicePaper>, Error> {
         Err(Error::NotWindows)
     }
     fn choose(&mut self, request: &Request) -> Result<Answer, Error> {
@@ -161,4 +169,38 @@ fn a_request_outside_the_document_is_refused_before_a_dialog_opens() {
     );
     // The request as the worker wrote it, for the record of what was refused.
     assert_eq!(wire::request_to(&outside)["ranges"], json!([[4, 9]]));
+}
+
+/// The call a compromised worker makes: a `DEVMODEW`'s fixed structure alone, 220 bytes by
+/// `wingdi.h`, stating `extra` bytes of a driver's own after it (`dmDriverExtra`, at byte 70).
+fn devmode_call(call: &str, extra: u16) -> wire::Frame {
+    let mut devmode = vec![0_u8; 220];
+    devmode[68..70].copy_from_slice(&220_u16.to_le_bytes());
+    devmode[70..72].copy_from_slice(&extra.to_le_bytes());
+    wire::Frame {
+        header: json!({
+            "call": call, "printer": "P", "name": "N", "ticket": { "devmode": devmode },
+            "sheets": [], "papers": [], "png": false, "wait_ms": null,
+        }),
+        payload: Vec::new(),
+    }
+}
+
+/// `CreateDCW` and `ResetDCW` are given no length, so a `DEVMODE` that states more bytes than the
+/// worker sent is refused where it is received, before any print system sees it; one that states
+/// what was sent is taken.
+#[test]
+fn a_devmode_that_states_more_than_the_worker_sent_is_refused_on_receipt() {
+    let mut system = Dialog {
+        answer: Box::new(|| Ok(Answer::Cancelled)),
+        opened: Arc::new(Mutex::new(Vec::new())),
+    };
+    for call in ["spool", "spool_bands", "device_papers"] {
+        assert!(
+            answer(&devmode_call(call, 0), &mut system).is_ok(),
+            "{call}"
+        );
+        let refused = answer(&devmode_call(call, u16::MAX), &mut system);
+        assert!(refused.is_err(), "{call}: {refused:?}");
+    }
 }

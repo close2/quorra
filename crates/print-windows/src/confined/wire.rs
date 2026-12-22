@@ -22,7 +22,10 @@ use print_job::ticket::{Duplex, Paper};
 use crate::devmode::{Devmode, Seed};
 use crate::dialog::{Answer, Choice, MAX_RANGES, Request};
 use crate::wait::Ended;
-use crate::{Error, PackageTarget, QueueDefaults, SheetPaper, Spooled, Transport};
+use crate::{
+    DevicePaper, Error, Orientation, PackageTarget, QueueDefaults, SheetPaper, SheetSize, Spooled,
+    Transport,
+};
 
 /// The largest header either side reads: a report's lines and a queue's bins are well inside it.
 const HEADER_LIMIT: u32 = 16 << 20;
@@ -213,7 +216,7 @@ pub(crate) fn queue_from(value: &Value) -> Result<QueueDefaults, WireError> {
     })
 }
 
-/// A `DEVMODE`'s members this crate reads, as seven numbers.
+/// A `DEVMODE`'s members this crate reads, as eight numbers.
 fn devmode_to(devmode: Devmode) -> Value {
     json!([
         devmode.fields,
@@ -222,7 +225,8 @@ fn devmode_to(devmode: Devmode) -> Value {
         devmode.print_quality,
         devmode.y_resolution,
         devmode.duplex,
-        devmode.collate
+        devmode.collate,
+        devmode.orientation
     ])
 }
 
@@ -230,8 +234,8 @@ fn devmode_to(devmode: Devmode) -> Value {
 fn devmode_from(value: &Value) -> Result<Devmode, WireError> {
     let fields = value
         .as_array()
-        .filter(|fields| fields.len() == 7)
-        .ok_or_else(|| shape("the DEVMODE's seven members"))?;
+        .filter(|fields| fields.len() == 8)
+        .ok_or_else(|| shape("the DEVMODE's eight members"))?;
     let member = |at: usize| number::<i16>(&fields[at], "a DEVMODE member");
     Ok(Devmode {
         fields: number(&fields[0], "dmFields")?,
@@ -241,6 +245,7 @@ fn devmode_from(value: &Value) -> Result<Devmode, WireError> {
         y_resolution: member(4)?,
         duplex: member(5)?,
         collate: member(6)?,
+        orientation: member(7)?,
     })
 }
 
@@ -447,10 +452,15 @@ pub(crate) fn bins_from(value: &Value) -> Result<Vec<InputBin>, WireError> {
 
 /// A sheet's paper, for a band job.
 pub(crate) fn paper_to(paper: Option<SheetPaper>) -> Value {
-    match paper {
-        None => Value::Null,
-        Some(SheetPaper::Number(number)) => json!({ "number": number }),
-        Some(SheetPaper::Tenths { width, length }) => json!({ "tenths": [width, length] }),
+    let Some(SheetPaper { size, orientation }) = paper else {
+        return Value::Null;
+    };
+    let landscape = orientation == Orientation::Landscape;
+    match size {
+        SheetSize::Number(number) => json!({ "number": number, "landscape": landscape }),
+        SheetSize::Tenths { width, length } => {
+            json!({ "tenths": [width, length], "landscape": landscape })
+        }
     }
 }
 
@@ -459,23 +469,62 @@ pub(crate) fn paper_from(value: &Value) -> Result<Option<SheetPaper>, WireError>
     if value.is_null() {
         return Ok(None);
     }
-    if let Some(number) = value.get("number") {
-        return Ok(Some(SheetPaper::Number(super::wire::number(
-            number,
-            "a paper's number",
-        )?)));
-    }
-    match value
-        .get("tenths")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-    {
-        Some([width, length]) => Ok(Some(SheetPaper::Tenths {
-            width: number(width, "a paper's width")?,
-            length: number(length, "a paper's length")?,
-        })),
-        _ => Err(shape("a sheet's paper")),
-    }
+    let orientation = match value.get("landscape").and_then(Value::as_bool) {
+        Some(true) => Orientation::Landscape,
+        Some(false) => Orientation::Portrait,
+        None => return Err(shape("how a sheet's paper lies")),
+    };
+    let size = if let Some(stated) = value.get("number") {
+        SheetSize::Number(number(stated, "a paper's number")?)
+    } else {
+        match value
+            .get("tenths")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+        {
+            Some([width, length]) => SheetSize::Tenths {
+                width: number(width, "a paper's width")?,
+                length: number(length, "a paper's length")?,
+            },
+            _ => return Err(shape("a sheet's paper")),
+        }
+    };
+    Ok(Some(SheetPaper { size, orientation }))
+}
+
+/// Each sheet's paper, for a call that asks what the device answers them with.
+pub(crate) fn papers_from(value: &Value) -> Result<Vec<Option<SheetPaper>>, WireError> {
+    value
+        .as_array()
+        .ok_or_else(|| shape("the papers"))?
+        .iter()
+        .map(paper_from)
+        .collect()
+}
+
+/// The papers a device answered with, each its resolution and its physical page.
+pub(crate) fn device_papers_to(papers: &[DevicePaper]) -> Value {
+    papers
+        .iter()
+        .map(|paper| json!([paper.dpi.0, paper.dpi.1, paper.physical.0, paper.physical.1]))
+        .collect()
+}
+
+/// [`device_papers_to`]'s reading.
+pub(crate) fn device_papers_from(value: &Value) -> Result<Vec<DevicePaper>, WireError> {
+    let units = |value| number(value, "a device's paper");
+    value
+        .as_array()
+        .ok_or_else(|| shape("the device's papers"))?
+        .iter()
+        .map(|paper| match paper.as_array().map(Vec::as_slice) {
+            Some([x, y, width, height]) => Ok(DevicePaper {
+                dpi: (units(x)?, units(y)?),
+                physical: (units(width)?, units(height)?),
+            }),
+            _ => Err(shape("a device's paper")),
+        })
+        .collect()
 }
 
 /// What a spool answered.
@@ -623,10 +672,38 @@ mod tests {
         });
         assert!(request_from(&unknown_paper).is_err());
         let wide_byte = json!({
-            "printer": "P", "devmode": [256], "fields": [0, 0, 0, 0, 0, 0, 0], "ranges": null,
+            "printer": "P", "devmode": [256], "fields": [0, 0, 0, 0, 0, 0, 0, 0], "ranges": null,
             "resolutions": [],
         });
         assert!(answer_from(&wide_byte).is_err());
+    }
+
+    #[test]
+    fn a_sheets_paper_and_a_devices_read_back_as_written() {
+        for paper in [
+            None,
+            Some(SheetPaper {
+                size: SheetSize::Number(9),
+                orientation: Orientation::Landscape,
+            }),
+            Some(SheetPaper {
+                size: SheetSize::Tenths {
+                    width: 2100,
+                    length: 2970,
+                },
+                orientation: Orientation::Portrait,
+            }),
+        ] {
+            assert_eq!(paper_from(&paper_to(paper)).unwrap(), paper);
+        }
+        let devices = vec![DevicePaper {
+            dpi: (600, 300),
+            physical: (5100, 3300),
+        }];
+        assert_eq!(
+            device_papers_from(&device_papers_to(&devices)).unwrap(),
+            devices
+        );
     }
 
     #[test]
@@ -634,6 +711,7 @@ mod tests {
         let queue = QueueDefaults {
             devmode: Devmode {
                 fields: 0x0001_0203,
+                orientation: 2,
                 paper: 9,
                 copies: 2,
                 print_quality: -4,
@@ -653,16 +731,6 @@ mod tests {
             display_name: Some("Tray 2".to_owned()),
         }];
         assert_eq!(bins_from(&bins_to(&bins)).unwrap(), bins);
-        for paper in [
-            None,
-            Some(SheetPaper::Number(9)),
-            Some(SheetPaper::Tenths {
-                width: 2100,
-                length: 2970,
-            }),
-        ] {
-            assert_eq!(paper_from(&paper_to(paper)).unwrap(), paper);
-        }
         let request = Request {
             printer: "Office".to_owned(),
             seed: Seed {

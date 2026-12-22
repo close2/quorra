@@ -10,8 +10,11 @@
 //! `JobCollateAllDocuments` and `--tray` `JobInputBin` (ADR 4870). Table 147's other print entries
 //! are not a printer's setting: `/PrintScaling` decides the placement the job makes
 //! ([`crate::sheet`]), `/PickTrayByPDFSize` the paper each sheet asks for in its own page ticket
-//! ([`MediaSize`]) under `JobInputBin`'s `AutoSelect`, and `/PrintPageRange` which pages the job
+//! ([`SheetMedia`]) under `JobInputBin`'s `AutoSelect`, and `/PrintPageRange` which pages the job
 //! holds (ADR 4339 point 2, where they are a silent job's defaults).
+//!
+//! A paper is named by its portrait size and turned by a second keyword, `PageOrientation`
+//! ([`Orientation`], ADR 9669), so whatever states a paper here states how it lies as well.
 
 use std::fmt::Write as _;
 
@@ -29,6 +32,65 @@ pub enum Duplex {
     FlipLongEdge,
 }
 
+/// How a sheet of paper lies, `psk:PageOrientation`: the Print Schema "\[d]escribes the orientation
+/// of the physical media sheet" by it
+/// (<https://learn.microsoft.com/en-us/windows/win32/printdocs/pageorientation>).
+///
+/// The schema's two reversed orientations are the same sheet fed the other way round, which no
+/// `DEVMODE` states and no placement here depends on, so they are not named.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub enum Orientation {
+    /// The paper stands on its short side.
+    #[default]
+    Portrait,
+    /// The paper lies on its long side.
+    Landscape,
+}
+
+impl Orientation {
+    /// How a sheet `width` by `height` lies: landscape where it is wider than it is tall.
+    #[must_use]
+    pub fn of_sheet(width: f32, height: f32) -> Self {
+        if width > height {
+            Self::Landscape
+        } else {
+            Self::Portrait
+        }
+    }
+
+    /// A paper's portrait size as a sheet lying this way, width and height.
+    #[must_use]
+    pub fn laid<T>(self, (width, height): (T, T)) -> (T, T) {
+        match self {
+            Self::Portrait => (width, height),
+            Self::Landscape => (height, width),
+        }
+    }
+
+    /// Its word in a report.
+    #[must_use]
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Portrait => "portrait",
+            Self::Landscape => "landscape",
+        }
+    }
+
+    /// The feature stating it.
+    fn feature(self) -> &'static str {
+        match self {
+            Self::Portrait => {
+                "<psf:Feature name=\"psk:PageOrientation\"><psf:Option name=\"psk:Portrait\"/>\
+                 </psf:Feature>"
+            }
+            Self::Landscape => {
+                "<psf:Feature name=\"psk:PageOrientation\"><psf:Option name=\"psk:Landscape\"/>\
+                 </psf:Feature>"
+            }
+        }
+    }
+}
+
 /// The settings a job carries to the printer.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Ticket {
@@ -39,6 +101,10 @@ pub struct Ticket {
     /// The paper the reader named; `None` leaves the printer's default. No entry of Table 147
     /// states a paper, so only a reader's option sets it.
     pub paper: Option<Paper>,
+    /// How the job's one paper lies, where its sheets were laid out on one (ADR 9669); `None`
+    /// leaves the printer's default. The pages are already placed on a sheet lying this way, so a
+    /// queue whose default is the other must be told.
+    pub orientation: Option<Orientation>,
     /// Whether the copies are collated, `psk:JobCollateAllDocuments`; `None` leaves the printer's
     /// default. No entry of Table 147 states a collation, so only a reader's option sets it.
     pub collate: Option<bool>,
@@ -92,13 +158,26 @@ impl Tray {
     }
 }
 
-/// The paper one sheet asks for in its own page ticket, `psk:PageMediaSize` (ADR 4870): where a
-/// job takes each page's paper from the page (§12.2 Table 147's `/PickTrayByPDFSize`).
+/// The paper one sheet asks for in its own page ticket (ADR 4870), where a job takes each page's
+/// paper from the page (§12.2 Table 147's `/PickTrayByPDFSize`): its size, and how it lies.
+///
+/// A turned page asks for the paper a tray holds, turned, rather than for a paper wider than it is
+/// tall: Letter in landscape is the sheet a printer has, and one 11 by 8.5 inches in portrait is a
+/// custom size it may refuse (ADR 9670).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SheetMedia {
+    /// `psk:PageMediaSize`, portrait.
+    pub size: MediaSize,
+    /// `psk:PageOrientation`.
+    pub orientation: Orientation,
+}
+
+/// A sheet's paper size, `psk:PageMediaSize`, in portrait.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MediaSize {
-    /// One of the six named sizes, portrait, which the sheet is.
+    /// One of the six named sizes.
     Named(Paper),
-    /// `psk:CustomMediaSize`, width and height in microns as the sheet lays them out.
+    /// `psk:CustomMediaSize`, width and height in microns, the width the shorter.
     Custom {
         /// `psk:PageMediaSizeMediaSizeWidth`, microns.
         width: u32,
@@ -107,22 +186,26 @@ pub enum MediaSize {
     },
 }
 
-impl MediaSize {
-    /// The media of a sheet `width` by `height` points: the named size it is within half a point
-    /// of, portrait, else that size in microns.
+impl SheetMedia {
+    /// The media of a sheet `width` by `height` points: how the sheet lies, and the named size its
+    /// portrait is within half a point of, else that size in microns.
     #[must_use]
     pub fn of_sheet(width: f32, height: f32) -> Self {
+        let (short, long) = (width.min(height), width.max(height));
         let named = Paper::ALL.into_iter().find(|paper| {
             let (w, h) = paper.points();
-            (w - width).abs() <= 0.5 && (h - height).abs() <= 0.5
+            (w - short).abs() <= 0.5 && (h - long).abs() <= 0.5
         });
-        named.map_or_else(
-            || Self::Custom {
-                width: microns(width),
-                height: microns(height),
-            },
-            Self::Named,
-        )
+        Self {
+            size: named.map_or_else(
+                || MediaSize::Custom {
+                    width: microns(short),
+                    height: microns(long),
+                },
+                MediaSize::Named,
+            ),
+            orientation: Orientation::of_sheet(width, height),
+        }
     }
 }
 
@@ -255,7 +338,7 @@ pub(crate) fn empty() -> String {
 /// "determines that the profile ... can be used as a device color space profile" — section
 /// 15.1.7's own condition, that the profile "is suitable for the output device conditions", left
 /// where the clause leaves it (ADR 4705).
-pub(crate) fn page(profile: Option<&str>, media: Option<MediaSize>) -> String {
+pub(crate) fn page(profile: Option<&str>, media: Option<SheetMedia>) -> String {
     let mut out = opening();
     // Writing to a `String` cannot fail.
     if let Some(profile) = profile {
@@ -267,7 +350,7 @@ pub(crate) fn page(profile: Option<&str>, media: Option<MediaSize>) -> String {
              <psf:Value xsi:type=\"xsd:string\">{profile}</psf:Value></psf:ParameterInit>"
         );
     }
-    match media {
+    match media.map(|media| media.size) {
         Some(MediaSize::Named(paper)) => {
             let _ = write!(
                 out,
@@ -293,6 +376,9 @@ pub(crate) fn page(profile: Option<&str>, media: Option<MediaSize>) -> String {
             );
         }
         None => {}
+    }
+    if let Some(media) = media {
+        out.push_str(media.orientation.feature());
     }
     out.push_str("</psf:PrintTicket>");
     out
@@ -334,6 +420,9 @@ impl Ticket {
                 "<psf:Feature name=\"psk:PageMediaSize\"><psf:Option name=\"{}\"/></psf:Feature>",
                 paper.keyword()
             );
+        }
+        if let Some(orientation) = self.orientation {
+            out.push_str(orientation.feature());
         }
         if let Some(collate) = self.collate {
             let option = if collate {
@@ -379,11 +468,18 @@ mod tests {
             copies: Some(3),
             duplex: Some(Duplex::FlipLongEdge),
             paper: Some(Paper::A4),
+            orientation: Some(Orientation::Landscape),
             collate: None,
             tray: None,
         }
         .markup();
         assert!(ticket.contains("psk:ISOA4"), "{ticket}");
+        assert!(
+            ticket.contains(
+                "<psf:Feature name=\"psk:PageOrientation\"><psf:Option name=\"psk:Landscape\"/>"
+            ),
+            "{ticket}"
+        );
         assert!(ticket.contains(">3</psf:Value>"), "{ticket}");
         assert!(ticket.contains("psk:TwoSidedLongEdge"), "{ticket}");
         let silent = Ticket::default().markup();
@@ -406,6 +502,34 @@ mod tests {
             "{collated}"
         );
         assert!(!silent.contains("psf:Feature"), "{silent}");
+    }
+
+    /// 17 by 11 inches is Tabloid lying on its long side, and 1000 by 500 points a custom paper of
+    /// 500 / 72 by 1000 / 72 inches — 176 389 by 352 778 microns at 25 400 to the inch — lying so;
+    /// a square stands.
+    #[test]
+    fn a_turned_sheet_is_its_portrait_paper_in_landscape() {
+        assert_eq!(
+            SheetMedia::of_sheet(1224.0, 792.0),
+            SheetMedia {
+                size: MediaSize::Named(Paper::Tabloid),
+                orientation: Orientation::Landscape,
+            }
+        );
+        assert_eq!(
+            SheetMedia::of_sheet(1000.0, 500.0),
+            SheetMedia {
+                size: MediaSize::Custom {
+                    width: 176_389,
+                    height: 352_778,
+                },
+                orientation: Orientation::Landscape,
+            }
+        );
+        assert_eq!(
+            SheetMedia::of_sheet(500.0, 500.0).orientation,
+            Orientation::Portrait
+        );
     }
 
     /// A queue's own bin is stated under the feature its `PrintCapabilities` offers it under, its

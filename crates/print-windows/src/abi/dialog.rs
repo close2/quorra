@@ -334,6 +334,7 @@ unsafe fn read_answer(dialog: &PRINTDLGEXW, ranges: &[PRINTPAGERANGE]) -> Result
     let record = aligned.as_ptr().cast::<DEVMODEW>();
     let fields = mirror(&*record);
     let whole = devmode_bytes(&aligned).to_vec();
+    crate::devmode::whole(&whole).map_err(|error| refused("PrintDlgExW", error.to_string()))?;
     let picked = dialog.Flags.contains(PD_PAGENUMS).then(|| {
         let count = usize::try_from(dialog.nPageRanges)
             .unwrap_or(0)
