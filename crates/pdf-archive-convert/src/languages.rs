@@ -141,7 +141,7 @@ pub(super) struct Restated {
     pub(super) catalog: Option<ObjectId>,
     /// Per dictionary object, the entries whose `/Lang` is restated: `None` for the object's own,
     /// `Some(name)` for the direct property list it files under that name.
-    pub(super) dictionaries: BTreeMap<ObjectId, Vec<Option<Name>>>,
+    pub(super) dictionaries: BTreeMap<ObjectId, BTreeSet<Option<Name>>>,
     /// The content streams whose inline property lists are respelled, whole.
     pub(super) streams: BTreeMap<ObjectId, Object>,
     /// The content streams [`hexadecimal`] had already repaired, whose repair these carry too.
@@ -333,7 +333,7 @@ fn restate_the_elements(
         if !stated.is_null() && !is_identifier(&stated) {
             match at {
                 Some(id) => {
-                    out.dictionaries.entry(id).or_default().push(None);
+                    out.dictionaries.entry(id).or_default().insert(None);
                     out.rows.push(RestatedLanguage {
                         place: format!(
                             "the structure element in object {} {}",
@@ -366,7 +366,7 @@ fn restate_the_property_lists(
 ) -> Result<(), Because> {
     let pages = Pages::new(document);
     let mut obstacle = None;
-    let mut named_seen: BTreeSet<ObjectId> = BTreeSet::new();
+    let mut named_seen = NamedSeen::default();
     for (id, resources) in hexadecimal::streams(document, &pages, survey) {
         if let Err(because) = restate_named(document, &resources, values, &mut named_seen, out) {
             obstacle = Some(because);
@@ -416,15 +416,25 @@ fn restate_the_property_lists(
     obstacle.map_or(Ok(()), Err)
 }
 
+/// The property lists already read, so that what many content streams share is read once.
+#[derive(Default)]
+struct NamedSeen {
+    /// The `/Properties` dictionaries that are objects.
+    holders: BTreeSet<ObjectId>,
+    /// The property lists that are objects.
+    lists: BTreeSet<ObjectId>,
+}
+
 /// The property lists one resource dictionary's `/Properties` names.
 fn restate_named(
     document: &Document,
     resources: &Dictionary,
     values: Values<'_>,
-    seen: &mut BTreeSet<ObjectId>,
+    seen: &mut NamedSeen,
     out: &mut Restated,
 ) -> Result<(), Because> {
     let (holder, lists) = match resources.get("Properties") {
+        Some(Object::Reference(id)) if !seen.holders.insert(*id) => return Ok(()),
         Some(Object::Reference(id)) => match document.get(*id) {
             Object::Dictionary(lists) => (Some(*id), lists),
             _ => return Ok(()),
@@ -434,6 +444,8 @@ fn restate_named(
     };
     let mut obstacle = None;
     for (name, entry) in lists.iter() {
+        #[cfg(test)]
+        super::counted::one(super::counted::Work::PropertyExamined);
         let (list, at) = match entry {
             Object::Reference(id) => match document.get(*id) {
                 Object::Dictionary(list) => (list, Some((*id, None))),
@@ -452,14 +464,12 @@ fn restate_named(
         };
         // One property list may be named by many resource dictionaries; it is one entry.
         let key = edit.is_none().then_some(id);
-        if key.is_some_and(|id| !seen.insert(id)) {
+        if key.is_some_and(|id| !seen.lists.insert(id)) {
             continue;
         }
-        let edits = out.dictionaries.entry(id).or_default();
-        if edits.contains(&edit) {
+        if !out.dictionaries.entry(id).or_default().insert(edit) {
             continue;
         }
-        edits.push(edit);
         out.rows.push(RestatedLanguage {
             place: format!(
                 "the property list {} named through /Properties, in object {} {}",
@@ -663,6 +673,8 @@ pub(super) fn apply(restated: &Restated, id: ObjectId, out: &mut Dictionary) -> 
 
 #[cfg(test)]
 mod tests {
+    use std::fmt::Write as _;
+
     use super::*;
 
     fn operands_of(data: &[u8]) -> Vec<Span> {
@@ -803,5 +815,56 @@ mod tests {
     fn a_literal_escapes_its_delimiters() {
         assert_eq!(literal(b"a(b)\\"), b"(a\\(b\\)\\\\)".to_vec());
         assert_eq!(literal(b""), b"()".to_vec());
+    }
+
+    /// How many `/Properties` entries are examined for `pages` pages that share one dictionary of
+    /// `lists` property lists.
+    fn examined(pages: usize, lists: usize) -> usize {
+        let mut objects = vec![
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            Vec::new(),
+            b"<< /Properties 4 0 R >>".to_vec(),
+            Vec::new(),
+        ];
+        let mut named = String::new();
+        for list in 0..lists {
+            write!(named, "/L{list} << /Lang (es_MX) >> ").expect("a string takes text");
+        }
+        let mut kids = String::new();
+        for id in (5_usize..).step_by(2).take(pages) {
+            write!(kids, "{id} 0 R ").expect("a string takes text");
+            objects.push(
+                format!(
+                    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] /Resources 3 0 R \
+                     /Contents {} 0 R >>",
+                    id.saturating_add(1)
+                )
+                .into_bytes(),
+            );
+            objects.push(crate::counted::stream_of("", b"/Span /L0 BDC EMC"));
+        }
+        objects[1] = format!("<< /Type /Pages /Kids [{kids}] /Count {pages} >>").into_bytes();
+        objects[3] = format!("<< {named} >>").into_bytes();
+        let document = crate::counted::file_of(&objects);
+        let values = Values {
+            catalog: "",
+            marked: "",
+        };
+        let (restated, examined) =
+            super::super::counted::during(super::super::counted::Work::PropertyExamined, || {
+                restate(&document, None, None, values)
+            });
+        assert_eq!(restated.rows.len(), lists, "every list is restated");
+        examined
+    }
+
+    /// The pages of one book share one resource dictionary, each with a content stream of its own
+    /// and the property lists written directly in one `/Properties`: doubling the pages and the lists
+    /// together doubles the entries examined.
+    #[test]
+    fn a_shared_properties_dictionary_is_examined_once() {
+        let (small, large) = (examined(20, 20), examined(40, 40));
+        assert!(small >= 20);
+        assert!(large <= small.saturating_mul(2), "{small} became {large}");
     }
 }

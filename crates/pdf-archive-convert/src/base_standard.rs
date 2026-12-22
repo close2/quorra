@@ -241,6 +241,7 @@ pub(super) fn settled(
         .streams
         .retain(|stream| !taken_off.contains(&ObjectId::new(stream.object, stream.generation)));
     let mut operators_written_out = false;
+    let photographs = super::fenced::Photographs::of(document, photographed);
     for (class, holder) in &answered.content {
         let rewritten = holder.is_some_and(|id| {
             let streams = content_streams_of(document, id);
@@ -249,7 +250,7 @@ pub(super) fn settled(
             let written_by = |at: &BTreeMap<ObjectId, Object>| {
                 streams.iter().any(|stream| at.contains_key(stream))
             };
-            if super::fenced::taken_with_the_photographs(document, id, photographed) {
+            if photographs.take(id) {
                 return true;
             }
             // An operator written out where the page draws the same (`doc/adr/3558`), at a

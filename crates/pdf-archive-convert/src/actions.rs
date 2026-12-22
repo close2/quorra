@@ -610,8 +610,13 @@ struct Walk<'a> {
     force: InForce,
     /// What has been decided so far.
     out: Removals,
-    /// The `/Next` each action object is to state, so that two chains cannot demand two.
-    tails: BTreeMap<ObjectId, Option<Object>>,
+    /// The actions each action object is followed by wherever it is performed, as the positions
+    /// seen so far have it, so that two chains cannot demand two sequences of one object.
+    tails: BTreeMap<ObjectId, Vec<Object>>,
+    /// What the current position has each action object it performs followed by.
+    demanded: BTreeMap<ObjectId, Demand>,
+    /// The action objects whose `/Next` is edited.
+    restated: BTreeSet<ObjectId>,
     /// What each action object entered at the current position became, so that an object two
     /// `/Next` entries name is rebuilt once there (`doc/adr/5622`).
     rebuilt: BTreeMap<ObjectId, Survived>,
@@ -628,6 +633,8 @@ impl<'a> Walk<'a> {
             force,
             out: Removals::default(),
             tails: BTreeMap::new(),
+            demanded: BTreeMap::new(),
+            restated: BTreeSet::new(),
             rebuilt: BTreeMap::new(),
             charged: 0,
         }
@@ -877,7 +884,15 @@ impl<'a> Walk<'a> {
         // A removal is reported per holder and entry, so what an object became is remembered for
         // this position only.
         self.rebuilt.clear();
+        self.demanded.clear();
         let survived = self.survivors(entry, 0, &mut path, site, named)?;
+        let replacement = self.replacement(survived)?;
+        self.settle_tails()?;
+        Ok(replacement)
+    }
+
+    /// What stands in the place of a position's entry, of which `survived` is left.
+    fn replacement(&mut self, survived: Survived) -> Result<Replacement, Because> {
         if !survived.changed {
             return Ok(Replacement::Unchanged);
         }
@@ -989,12 +1004,23 @@ impl<'a> Walk<'a> {
         let named = self.name_at(&dict, "N");
         if action_admitted(kind.as_deref(), named.as_deref(), self.target) {
             if !changed {
+                // Kept as it stands, which is a demand too: another position that performs the
+                // same object may not give it another tail.
+                if let Some(id) = value.as_reference() {
+                    self.demanded.insert(
+                        id,
+                        Demand {
+                            tail: flatten(self.document, dict.get("Next")),
+                            restated: false,
+                        },
+                    );
+                }
                 return Ok(Survived {
                     height,
                     ..Survived::kept(value.clone())
                 });
             }
-            let value = self.with_tail(value, &dict, shape(tail))?;
+            let value = self.with_tail(value, &dict, tail);
             return Ok(Survived {
                 kept: vec![value],
                 changed: true,
@@ -1016,55 +1042,101 @@ impl<'a> Walk<'a> {
     }
 
     /// One kept action, restated with the `/Next` its subtree's removals left.
-    fn with_tail(
-        &mut self,
-        value: &Object,
-        dict: &Dictionary,
-        tail: Option<Object>,
-    ) -> Result<Object, Because> {
+    fn with_tail(&mut self, value: &Object, dict: &Dictionary, tail: Vec<Object>) -> Object {
         if let Some(id) = value.as_reference() {
-            self.demand_tail(id, tail)?;
-            return Ok(value.clone());
+            let restated = true;
+            self.demanded.insert(id, Demand { tail, restated });
+            return value.clone();
         }
         let mut out = dict.clone();
-        state_next(&mut out, tail);
-        Ok(Object::Dictionary(out))
+        state_next(&mut out, shape(tail));
+        Object::Dictionary(out)
     }
 
     /// Puts `rest` behind `first`, which is where §12.6.2 performs them.
+    ///
+    /// An object `rest` performs again has two tails at this one position, the longer of them
+    /// ending in itself, so it is refused as one two positions share is.
     fn append_tail(&mut self, first: Object, rest: Vec<Object>) -> Result<Object, Because> {
         let resolved = self.document.resolve(&first);
         let Some(dict) = resolved.as_dict() else {
             return Ok(first);
         };
-        let mut tail: Vec<Object> = Vec::new();
-        if let Some(id) = first.as_reference() {
-            if let Some(held) = self.tails.get(&id) {
-                tail.extend(flatten(self.document, held.as_ref()));
-            } else if let Some(next) = dict.get("Next") {
-                tail.extend(flatten(self.document, Some(next)));
-            }
+        let Some(id) = first.as_reference() else {
+            let mut out = dict.clone();
+            let mut tail = flatten(self.document, dict.get("Next"));
             tail.extend(rest);
-            self.demand_tail(id, shape(tail))?;
-            return Ok(first);
-        }
-        let mut out = dict.clone();
-        tail.extend(flatten(self.document, dict.get("Next")));
-        tail.extend(rest);
-        state_next(&mut out, shape(tail));
-        Ok(Object::Dictionary(out))
-    }
-
-    /// Records the `/Next` one action object is to state, and refuses a second demand.
-    fn demand_tail(&mut self, id: ObjectId, tail: Option<Object>) -> Result<(), Because> {
-        if let Some(held) = self.tails.get(&id) {
-            if *held == tail {
-                return Ok(());
-            }
+            state_next(&mut out, shape(tail));
+            return Ok(Object::Dictionary(out));
+        };
+        if self.performed_in(&rest, id)? {
             return Err(Because::NotBuiltYet(SHARED_ACTION_TWO_TAILS));
         }
-        self.tails.insert(id, tail.clone());
-        self.edit(id, "Next", tail, Rewrite::ForbiddenActionRemoved);
+        let mut tail = self.tail_of(id, dict);
+        tail.extend(rest);
+        let restated = true;
+        self.demanded.insert(id, Demand { tail, restated });
+        Ok(first)
+    }
+
+    /// The actions the current position has behind the action object `id`, whose dictionary in the
+    /// file is `dict`.
+    fn tail_of(&self, id: ObjectId, dict: &Dictionary) -> Vec<Object> {
+        self.demanded.get(&id).map_or_else(
+            || flatten(self.document, dict.get("Next")),
+            |demand| demand.tail.clone(),
+        )
+    }
+
+    /// Whether performing `actions` at the current position performs the action object `sought`.
+    fn performed_in(&mut self, actions: &[Object], sought: ObjectId) -> Result<bool, Because> {
+        let mut pending = actions.to_vec();
+        let mut seen = BTreeSet::new();
+        while let Some(action) = pending.pop() {
+            self.charge(1)?;
+            let id = action.as_reference();
+            if id == Some(sought) {
+                return Ok(true);
+            }
+            if id.is_some_and(|id| !seen.insert(id)) {
+                continue;
+            }
+            let resolved = self.document.resolve(&action);
+            let Some(dict) = resolved.as_dict() else {
+                continue;
+            };
+            pending.extend(match id {
+                Some(id) => self.tail_of(id, dict),
+                None => flatten(self.document, dict.get("Next")),
+            });
+        }
+        Ok(false)
+    }
+
+    /// Holds what the current position has each action object followed by to what every position
+    /// before it had, and writes the `/Next` of each a removal changed.
+    ///
+    /// Asked once the position is whole, because the first survivor of a removal gains its tail
+    /// after everything below the removal was visited. An action object is one dictionary wherever
+    /// it is performed, so a `/Next` written for one holder is performed by all of them: a
+    /// position that performs the object with another tail, changed or as the file states it,
+    /// stops the conversion whichever of the two came first.
+    fn settle_tails(&mut self) -> Result<(), Because> {
+        for (id, demand) in std::mem::take(&mut self.demanded) {
+            let Demand { tail, restated } = demand;
+            if restated && self.restated.insert(id) {
+                self.edit(
+                    id,
+                    "Next",
+                    shape(tail.clone()),
+                    Rewrite::ForbiddenActionRemoved,
+                );
+            }
+            if self.tails.get(&id).is_some_and(|held| *held != tail) {
+                return Err(Because::NotBuiltYet(SHARED_ACTION_TWO_TAILS));
+            }
+            self.tails.insert(id, tail);
+        }
         Ok(())
     }
 
@@ -1101,6 +1173,14 @@ enum Replacement {
     Gone,
     /// What stands in its place.
     Value(Object),
+}
+
+/// The actions one position has an action object followed by.
+struct Demand {
+    /// The actions, in the order §12.6.2 performs them.
+    tail: Vec<Object>,
+    /// Whether a removal made them another list than the file's own `/Next`.
+    restated: bool,
 }
 
 /// What survived at one node of an action tree.
@@ -1307,5 +1387,79 @@ mod tests {
         assert!(reach.overlong, "a cut tree is read as a cut reach");
         let cuts: Vec<&str> = document.cuts().iter().map(|cut| cut.bound.name).collect();
         assert!(cuts.contains(&"syntax/tree-key-bytes"), "{cuts:?}");
+    }
+
+    /// The removals of PDF/A-2b's `Launch` row over a page of two buttons, whose `/A` entries are
+    /// `first` and `second`; object 7 is a `Launch` followed by objects 5 and 6, two URI actions.
+    fn two_buttons(first: &str, second: &str) -> Result<super::Removals, Because> {
+        let button =
+            |action: &str| format!("<< /Type /Annot /Subtype /Link /Rect [0 0 9 9] /A {action} >>");
+        let document = opened(&[
+            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] /Annots [8 0 R 9 0 R] >>".to_owned(),
+            "null".to_owned(),
+            "<< /S /URI /URI (https://example.org/x) >>".to_owned(),
+            "<< /S /URI /URI (https://example.org/y) >>".to_owned(),
+            "<< /S /Launch /F (a.exe) /Next [5 0 R 6 0 R] >>".to_owned(),
+            button(first),
+            button(second),
+        ]);
+        let target = Target::Two(Level::B);
+        let failed: BTreeSet<&'static str> =
+            BTreeSet::from(["actions/no-launch-multimedia-or-form-actions"]);
+        let mut walk = Walk::new(&document, target, InForce::of(&failed));
+        for site in &action_sites(&document, target) {
+            walk.site(site)?;
+        }
+        Ok(walk.out)
+    }
+
+    /// Object 5 is performed behind the `Launch` with object 6 after it, and alone by the other
+    /// button: with the `Launch` gone it would need two `/Next` entries, whichever button the
+    /// walk reads first.
+    #[test]
+    fn an_action_another_button_performs_alone_gains_no_tail() {
+        for (first, second) in [("7 0 R", "5 0 R"), ("5 0 R", "7 0 R")] {
+            assert_eq!(
+                two_buttons(first, second).map(|out| out.removed.len()),
+                Err(Because::NotBuiltYet(super::SHARED_ACTION_TWO_TAILS)),
+                "{first} and {second}"
+            );
+        }
+    }
+
+    /// Two buttons that share the one `Launch` leave object 5 followed by object 6 at both, which
+    /// is one answer: it is written once.
+    #[test]
+    fn two_buttons_on_one_removed_action_share_what_followed_it() {
+        let out = two_buttons("7 0 R", "7 0 R").expect("one tail answers both");
+        assert_eq!(out.removed.len(), 2, "one removal a button");
+        let edits = out
+            .edits
+            .get(&pdf_syntax::object::ObjectId::new(5, 0))
+            .expect("the first survivor is given the second");
+        assert_eq!(edits.len(), 1, "{edits:?}");
+        let super::Edit::Entry { key, value, .. } = &edits[0] else {
+            panic!("an entry: {edits:?}");
+        };
+        assert_eq!(*key, "Next");
+        assert_eq!(
+            *value,
+            Some(pdf_syntax::object::Object::Reference(
+                pdf_syntax::object::ObjectId::new(6, 0)
+            ))
+        );
+    }
+
+    /// A removed action naming one survivor twice would leave that survivor followed by itself,
+    /// which §12.6.2's NOTE 1 gives no order of performing.
+    #[test]
+    fn a_survivor_named_twice_is_not_written_behind_itself() {
+        let twice = "<< /S /Launch /F (a.exe) /Next [5 0 R 5 0 R] >>";
+        assert_eq!(
+            two_buttons(twice, "6 0 R").map(|out| out.removed.len()),
+            Err(Because::NotBuiltYet(super::SHARED_ACTION_TWO_TAILS))
+        );
     }
 }

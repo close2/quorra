@@ -2743,11 +2743,12 @@ ISO 19005-2 6.4.1, ISO 19005-4 6.4.1 · all six · **built** (ADR 1257)
   concrete and checkable: *fields with no appearance stream will be blank in the archive*.
 - **Departure** — **B**. `/NeedAppearances` true is a request to a reader, which an archival reader
   may ignore; the file is not thereby unarchivable. Not narrowable.
-- **Built** (ADR 1257), in both shapes, with `construct = true` the default because Table 224 makes
-  removing the flag a *claim* that streams have been provided for every visible widget. The
-  population is that obligation's own — `pdf_archive::visible_widgets`: visible by §12.5.3's Table
-  167, and with no `/N` by §12.5.5's Table 170, so a widget its producer already gave a stream keeps
-  the producer's bytes. A button field's widget is never constructed for (§12.7.5.2.3 makes its `/N`
+- **Built** (ADRs 1257, 9773), in both shapes, with `construct = true` the default because Table 224
+  makes removing the flag a *claim* that streams have been provided for every visible widget. The
+  population is what the flag has a reader construct: a widget visible by §12.5.3's Table 167 with
+  no `/N` by §12.5.5's Table 170 (`pdf_archive::visible_widgets`), and one of a text or choice field
+  that states an `/N`, whose value is laid out in it again (`pdf_model::appearance::for_widget_in`).
+  Any other widget its producer gave a stream keeps the producer's bytes. A button field's widget is never constructed for (§12.7.5.2.3 makes its `/N`
   a subdictionary of states its value selects among), and a widget whose appearance cannot be
   completed leaves the site refused with its **field** named in the report's `unconstructed`, rather
   than clearing a flag the file would then be lying with. `construct = false` is the other answer

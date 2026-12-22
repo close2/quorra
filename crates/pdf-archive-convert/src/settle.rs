@@ -113,6 +113,7 @@ pub(super) fn fold(conversion: &mut Conversion, second: Conversion) {
         fallback: _,
         conformed: _,
         not_checked: _,
+        cuts: _,
         achieved: _,
         protection: _,
         past_iso_32000_1: _,

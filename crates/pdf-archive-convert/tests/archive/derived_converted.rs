@@ -488,3 +488,78 @@ fn appended_a_derived_page_carries_its_content_and_its_annotations_appearances()
         );
     }
 }
+
+/// The last page of `bytes` as pixels, four bytes each.
+fn last_page_painted(bytes: &[u8]) -> Vec<u8> {
+    use pdf_render::Rasterizer as _;
+    let document = Document::open(bytes.to_vec()).expect("it opens");
+    let tree = pdf_model::Pages::new(&document);
+    let last = tree.len().saturating_sub(1);
+    let page = tree.get(last).expect("the appended page");
+    let drawn = pdf_model::interpret(&document, &page);
+    let target =
+        pdf_render::TargetSpec::for_page(&drawn.display_list, 1.0, 16 << 20).expect("a target");
+    render_cpu::CpuRasterizer::new()
+        .rasterize(&drawn.display_list, target)
+        .expect("a raster")
+        .data
+}
+
+#[test]
+fn a_derived_annotations_blend_mode_paints_its_appearance_on_the_appended_page() {
+    // Table 166: `/BM` is "[t]he blend mode that shall be used when painting the annotation onto
+    // the page". A yellow highlight that multiplies leaves the black under it black and the paper
+    // yellow; one that states no mode covers both.
+    let derived = |target: Target, mode: &str| {
+        let fixture = match target {
+            Target::Two(_) => Conforming::part_two(),
+            Target::Four(_) => Conforming::default(),
+        };
+        let highlight = stream(
+            "/Type /XObject /Subtype /Form /BBox [0 0 100 100] /Length 27",
+            b"1 1 0 rg 0 0 100 100 re f  ",
+        );
+        Conforming {
+            target,
+            page: "/Annots [6 0 R] /Group << /S /Transparency /CS /DeviceRGB >>".to_owned(),
+            contents: Some((String::new(), b"0 0 0 rg 10 10 50 50 re f".to_vec())),
+            objects: vec![
+                format!(
+                    "<< /Type /Annot /Subtype /Square /Rect [0 0 100 100] /F 4 {mode} \
+                     /AP << /N 7 0 R >> >>"
+                ),
+                String::from_utf8(highlight).expect("ascii"),
+            ],
+            ..fixture
+        }
+        .build()
+    };
+    let target = Target::Four(Flavour::Plain);
+    for (mode, stays_black) in [("/BM /Multiply", true), ("", false)] {
+        let scratch = ScratchDir::new(&format!("quorra-remedy-derived-blend-{stays_black}"));
+        let script = a_stand_in_converter(&scratch, &derived(target, mode));
+        let mut plan = plan_from(&an_appending_configuration(PART_FOUR_SITE, &script), target);
+        let source = a_part_four_document_with_an_attachment(Some("text#2Fcsv"));
+        let (report, output) = both_passes(&source, &mut plan, &Budget::default());
+        let output = output.unwrap_or_else(|| panic!("converts: {:?}", report.report.refused));
+        for_verapdf(&format!("derived-blend-{stays_black}-4.pdf"), &output);
+        let held = holds(&output, target);
+        assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
+        let pixels = last_page_painted(&output);
+        let black = pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|pixel| pixel[..3].iter().all(|part| *part < 40))
+            .count();
+        assert_eq!(black > 2_000, stays_black, "{mode}: {black} black pixels");
+        assert!(
+            pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel[0] > 200 && pixel[1] > 200 && pixel[2] < 100),
+            "{mode}: the highlight is painted"
+        );
+    }
+}

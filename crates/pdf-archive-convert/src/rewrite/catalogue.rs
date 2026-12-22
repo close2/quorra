@@ -429,11 +429,11 @@ impl Rewriter<'_> {
         if self.wants(Rewrite::WidgetAppearance)
             && let Some(stream) = self.field_appearances.and_then(|built| built.at.get(&id))
         {
-            // The population is the widgets whose appearance dictionary states no `/N`, so an
-            // `/AP` the producer wrote is added to rather than replaced: §12.5.5's Table 170 makes
-            // `/R` and `/D` the rollover and down appearances, and a widget that states one of
-            // those and no normal one keeps it. (ISO 19005's own section 6.3.3 row is what then
-            // reduces the dictionary to `/N`, at the population it reported.)
+            // Only `/N` is written, whether the producer stated none or one whose value the flag
+            // set aside: §12.5.5's Table 170 makes `/R` and `/D` the rollover and down
+            // appearances, and a widget that states one keeps it here. (ISO 19005's own section
+            // 6.3.3 row is what then reduces the dictionary to `/N`, at the population it
+            // reported.)
             let mut appearance = self
                 .document
                 .get_key(out, "AP")

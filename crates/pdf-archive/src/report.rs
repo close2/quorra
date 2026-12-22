@@ -332,15 +332,7 @@ impl Report {
         }
         let _ = writeln!(out, "\n{}:", crate::repairs::NOT_FULLY_READ);
         for cut in &self.cuts {
-            let _ = writeln!(
-                out,
-                "  {} at {}, {} of {}: {}",
-                cut.bound.name,
-                cut_site(cut),
-                cut.spent,
-                cut.limit,
-                cut.bound.not_read
-            );
+            let _ = writeln!(out, "  {}", cut_says(cut));
         }
     }
 
@@ -366,8 +358,24 @@ impl Report {
     }
 }
 
+/// One cut as a person reads it: the bound, where the reading stopped, and what was not read.
+///
+/// Public because a conversion's report says the same of the file it read and the one it wrote.
+#[must_use]
+pub fn cut_says(cut: &pdf_syntax::Cut) -> String {
+    format!(
+        "{} at {}, {} of {}: {}",
+        cut.bound.name,
+        cut_site(cut),
+        cut.spent,
+        cut.limit,
+        cut.bound.not_read
+    )
+}
+
 /// Where a cut stopped the reading, as a person reads it; the JSON report writes the same words.
-pub(crate) fn cut_site(cut: &pdf_syntax::Cut) -> String {
+#[must_use]
+pub fn cut_site(cut: &pdf_syntax::Cut) -> String {
     match cut.at {
         pdf_syntax::Site::Object(id)
         | pdf_syntax::Site::Within(id, _)

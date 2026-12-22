@@ -152,6 +152,16 @@ pub(super) fn restate(
     survey: Option<&Survey>,
     spare: &mut Spare,
 ) -> Result<Restated, Because> {
+    restate_at_most(document, survey, spare, MOST_PROCEDURES)
+}
+
+/// [`restate`], writing at most `most` procedures.
+fn restate_at_most(
+    document: &Document,
+    survey: Option<&Survey>,
+    spare: &mut Spare,
+    most: usize,
+) -> Result<Restated, Because> {
     let claims = claims(document, survey);
     let mut out = Restated::default();
     let mut edits: BTreeMap<ObjectId, FontEdit> = BTreeMap::new();
@@ -165,19 +175,21 @@ pub(super) fn restate(
         if claims.iter().all(|claim| agree(claim, operand.value)) {
             continue;
         }
-        if out.at.len().saturating_add(out.written.len()) >= MOST_PROCEDURES {
+        let groups = groups(claims, operand.value);
+        // Asked of every procedure written for this one before any of them is.
+        let writes = groups
+            .iter()
+            .filter(|(width, _)| width.total_cmp(&operand.value).is_ne())
+            .count();
+        if out
+            .at
+            .len()
+            .saturating_add(out.written.len())
+            .saturating_add(writes)
+            > most
+        {
             return Err(Because::NotBuiltYet(TOO_MANY));
         }
-        // The widths the codes need, the one the procedure already states first where any code
-        // needs it: that group keeps the procedure as the producer wrote it.
-        let mut groups: Vec<(f64, Vec<&Claim>)> = Vec::new();
-        for claim in claims {
-            match groups.iter_mut().find(|(width, _)| agree(claim, *width)) {
-                Some((_, members)) => members.push(claim),
-                None => groups.push((claim.width, vec![claim])),
-            }
-        }
-        groups.sort_by_key(|(_, members)| !members.iter().all(|claim| agree(claim, operand.value)));
         let mut placed: Vec<(ObjectId, Vec<&Claim>)> = Vec::new();
         for (index, (width, members)) in groups.into_iter().enumerate() {
             let at = if index == 0 {
@@ -249,6 +261,39 @@ pub(super) fn restate(
         out.char_procs.insert(font, edit.finish(document, font));
     }
     Ok(out)
+}
+
+/// The widths the claims on one procedure need, each with the claims it holds for.
+///
+/// First the claims the width `stated` in the procedure already agrees with, where there are any:
+/// that group keeps the procedure as the producer wrote it. The others are grouped in the order of
+/// their widths, so that the claims one width holds for stand together and a claim is compared
+/// with the width before it alone, however many widths there are; the groups are then given in the
+/// order their first claims came in, so that a font's first code keeps its glyph's name.
+fn groups(claims: &[Claim], stated: f64) -> Vec<(f64, Vec<&Claim>)> {
+    let (kept, mut others): (Vec<_>, Vec<_>) = claims
+        .iter()
+        .enumerate()
+        .partition(|(_, claim)| agree(claim, stated));
+    others.sort_by(|(_, left), (_, right)| left.width.total_cmp(&right.width));
+    let mut found: Vec<(f64, Vec<(usize, &Claim)>)> = Vec::new();
+    for (position, claim) in others {
+        match found.last_mut().filter(|(width, _)| agree(claim, *width)) {
+            Some((_, members)) => members.push((position, claim)),
+            None => found.push((claim.width, vec![(position, claim)])),
+        }
+    }
+    for (_, members) in &mut found {
+        members.sort_by_key(|(position, _)| *position);
+    }
+    found.sort_by_key(|(_, members)| members.first().map(|(position, _)| *position));
+    if !kept.is_empty() {
+        found.insert(0, (stated, kept));
+    }
+    found
+        .into_iter()
+        .map(|(width, members)| (width, members.into_iter().map(|(_, claim)| claim).collect()))
+        .collect()
 }
 
 /// What one font is given: its `/CharProcs`, and its `/Encoding` where a code is renamed.
@@ -387,6 +432,8 @@ fn disagrees(claim: &Claim, drawn: Option<f64>) -> bool {
 
 /// Whether `width` holds for `claim` to within the clause's tolerance.
 fn agree(claim: &Claim, width: f64) -> bool {
+    #[cfg(test)]
+    super::counted::one(super::counted::Work::ClaimCompared);
     !disagrees(claim, Some(width))
 }
 
@@ -577,6 +624,7 @@ pub(super) fn apart_from(
 
 #[cfg(test)]
 mod tests {
+
     use super::*;
 
     #[test]
@@ -598,5 +646,74 @@ mod tests {
         assert_eq!(spelled(0.0), "0");
         assert_eq!(spelled(1536.0), "1536");
         assert_eq!(spelled(0.0001), "0.0001");
+    }
+
+    /// A page showing one glyph in each of `fonts` Type 3 fonts that share one `/CharProcs`, each
+    /// stating a width of its own for it.
+    fn sharing_procedures(fonts: u32) -> Document {
+        let mut names = String::new();
+        let mut shown = String::from("BT ");
+        let mut objects = vec![
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            Vec::new(),
+            Vec::new(),
+            b"<< /A 6 0 R >>".to_vec(),
+            crate::counted::stream_of("", b"100 0 d0 0 0 9 9 re f"),
+        ];
+        for (id, width) in (7_u32..).zip((200..).step_by(10)).take(fonts as usize) {
+            write!(names, "/F{id} {id} 0 R ").expect("a string takes text");
+            write!(shown, "/F{id} 12 Tf (A) Tj ").expect("a string takes text");
+            objects.push(
+                format!(
+                    "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 9 9] /FontMatrix \
+                     [0.001 0 0 0.001 0 0] /CharProcs 5 0 R /Resources << >> /FirstChar 65 \
+                     /LastChar 65 /Widths [{width}] /Encoding << /Differences [65 /A] >> >>"
+                )
+                .into_bytes(),
+            );
+        }
+        shown.push_str("ET");
+        objects[2] = format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 99 99] /Contents 4 0 R /Resources \
+             << /Font << {names} >> >> >>"
+        )
+        .into_bytes();
+        objects[3] = crate::counted::stream_of("", shown.as_bytes());
+        crate::counted::file_of(&objects)
+    }
+
+    /// Each width a procedure is asked for is a copy of it, so the bound counts every copy, and
+    /// nothing is written once the whole would pass it.
+    #[test]
+    fn copies_of_one_procedure_are_held_to_the_bound() {
+        let document = sharing_procedures(80);
+        let survey = Survey::of(&document);
+        let restated = |most| {
+            let mut spare = Spare { next: 1_000 };
+            restate_at_most(&document, Some(&survey), &mut spare, most)
+        };
+        assert_eq!(
+            restated(79).err(),
+            Some(Because::NotBuiltYet(TOO_MANY)),
+            "eighty widths are eighty procedures written"
+        );
+        let whole = restated(80).expect("eighty are within the bound");
+        assert_eq!(whole.at.len() + whole.written.len(), 80);
+    }
+
+    /// A claim is compared with the procedure's own width and with the group before it, and not
+    /// with every group there is.
+    #[test]
+    fn the_widths_asked_of_a_procedure_are_grouped_in_one_pass() {
+        let document = sharing_procedures(80);
+        let survey = Survey::of(&document);
+        let mut spare = Spare { next: 1_000 };
+        let (restated, compared) =
+            super::super::counted::during(super::super::counted::Work::ClaimCompared, || {
+                restate(&document, Some(&survey), &mut spare)
+            });
+        assert!(restated.is_ok());
+        assert!(compared <= 4 * 80, "{compared} comparisons for 80 claims");
     }
 }

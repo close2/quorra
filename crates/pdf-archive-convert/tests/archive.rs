@@ -1458,6 +1458,45 @@ fn namespaces_a_pdf_one_point_seven_reader_reads_alike_are_kept_and_the_file_is_
     assert!(past.iter().all(|line| line.contains("kept")), "{past:?}");
 }
 
+/// §14.8.6.1 has a PDF 1.7 reader look a type up in `/RoleMap` whatever namespace its element
+/// states. `Foo` of one namespace is mapped to `P` and `Foo` of another to nothing, so an entry
+/// written for the first would have the second read as a paragraph: neither is written one, and
+/// both are said to be read as no standard type.
+#[test]
+fn a_type_another_namespace_leaves_unmapped_is_given_no_role_map_entry() {
+    let source = |second: &str| {
+        Conforming {
+            header: Some("%PDF-2.0"),
+            catalog: "/StructTreeRoot 6 0 R /MarkInfo << /Marked true >>".to_owned(),
+            page: "/StructParents 0".to_owned(),
+            objects: vec![
+                "<< /Type /StructTreeRoot /K [7 0 R 8 0 R] /Namespaces [9 0 R 10 0 R 11 0 R] \
+                 /ParentTree << /Nums [0 [7 0 R]] >> >>"
+                    .to_owned(),
+                "<< /Type /StructElem /S /Foo /P 6 0 R /NS 9 0 R /Pg 3 0 R >>".to_owned(),
+                format!("<< /Type /StructElem /S /{second} /P 6 0 R /NS 10 0 R /Pg 3 0 R >>"),
+                "<< /Type /Namespace /NS (http://example.org/a) /RoleMapNS \
+                 << /Foo [/P 11 0 R] >> >>"
+                    .to_owned(),
+                "<< /Type /Namespace /NS (http://example.org/b) >>".to_owned(),
+                "<< /Type /Namespace /NS (http://iso.org/pdf/ssn) >>".to_owned(),
+            ],
+            ..Conforming::part_two()
+        }
+        .build()
+    };
+    let target = Target::Two(Level::B);
+    let kept = Authorisations {
+        unmapped_structure_type: true,
+        ..Authorisations::default()
+    };
+    let (report, output) = convert(&source("Bar"), target, kept);
+    let foo = ("Foo".to_owned(), "P".to_owned());
+    assert_eq!(role_map_of(&written(&report, output)), [foo]);
+    let (report, output) = convert(&source("Foo"), target, kept);
+    assert_eq!(role_map_of(&written(&report, output)), []);
+}
+
 /// `namespaced`'s tree with the PDF 1.7 namespace as object 9, which a `/RoleMapNS` targets.
 fn namespaced_with_pdf_1_7(kind: &str, role_map: &str, role_map_ns: &str) -> Conforming {
     let tree = namespaced(kind, role_map, role_map_ns);
@@ -10458,11 +10497,10 @@ fn a_check_box_the_window_draws_nothing_for_is_written_drawing_nothing_where_the
 }
 
 #[test]
-fn a_widget_the_producer_gave_an_appearance_keeps_the_producer_s_bytes() {
-    // §12.7.2 makes the consistency of a stated appearance with its field's value the producer's
-    // obligation, and the file kept it; §12.5.5's Table 170 makes `/N` what a reader draws. So a
-    // widget that has one is provided for, the flag may go, and rebuilding the stream would
-    // replace a producer's marks with this program's for no requirement at all.
+fn a_stored_appearance_without_a_value_region_keeps_its_marks_beside_the_value() {
+    // Under the flag a reader lays the value out inside the stream's `/Tx` marked content
+    // (§12.7.4.3), and a stream with no such region is given one after the producer's marks: the
+    // archive shows what the window shows, and every mark the producer drew stays (ADR 9773).
     let appearance = "<< /Type /XObject /Subtype /Form /BBox [0 0 180 30] /Length 5 >>\n\
                       stream\n0.5 g\nendstream"
         .to_owned();
@@ -10484,20 +10522,19 @@ fn a_widget_the_producer_gave_an_appearance_keeps_the_producer_s_bytes() {
     let normal = document.get_key(&widget, "AP");
     let normal = document.get_key(normal.as_dict().expect("an /AP"), "N");
     let normal = normal.as_stream().expect("the producer's stream");
-    assert_eq!(
-        document
-            .decoded_stream_data(normal)
-            .expect("its bytes")
-            .as_ref(),
-        b"0.5 g",
-        "the producer's marks cross unchanged"
-    );
+    let shown = document
+        .decoded_stream_data(normal)
+        .expect("its bytes")
+        .to_vec();
+    assert!(shown.starts_with(b"0.5 g"), "the producer's marks stay");
     assert!(
-        conversion(&report)
-            .appearances
-            .iter()
-            .all(|written| written.subtype != "Widget"),
-        "and nothing was constructed for it, so nothing is reported as constructed"
+        shown.windows(6).any(|window| window == b"(kept)"),
+        "the value is shown"
+    );
+    assert_eq!(
+        conversion(&report).appearances.len(),
+        1,
+        "and the report names the appearance written"
     );
 }
 
@@ -21173,6 +21210,8 @@ mod history_entries_cut;
 mod integer_reals;
 #[path = "archive/qualified_values.rs"]
 mod qualified_values;
+#[path = "archive/shared_copies.rs"]
+mod shared_copies;
 #[path = "archive/stand_in_face.rs"]
 mod stand_in_face;
 #[path = "archive/stray_character_data.rs"]
@@ -21278,6 +21317,8 @@ mod press_statements;
 mod removed_annotation_actions;
 #[path = "archive/repaired_operators.rs"]
 mod repaired_operators;
+#[path = "archive/stored_field_appearances.rs"]
+mod stored_field_appearances;
 #[path = "archive/truetype_cmap.rs"]
 mod truetype_cmap;
 

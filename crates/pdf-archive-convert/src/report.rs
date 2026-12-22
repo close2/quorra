@@ -1257,6 +1257,10 @@ pub struct Achieved {
     /// XMP packet — so a reader sees by name what the licence did not cover (review 2320's L11,
     /// `doc/adr/5677`). Not a failure, and it does not move `conforms`.
     pub unjudged_writings: Vec<UnjudgedWriting>,
+    /// Where the reading of the output stopped at one of the reader's own bounds, so that the
+    /// verdict is over a reading that was not whole ([`pdf_archive::Report::cuts`]). Not a
+    /// failure, and it does not move `conforms`.
+    pub cuts: Vec<pdf_syntax::Cut>,
 }
 
 /// One unchecked row's objects that this conversion wrote.
@@ -1308,6 +1312,10 @@ pub struct Conversion {
     pub decided: Vec<Decided>,
     /// Every requirement the validator did not check.
     pub not_checked: Vec<NotChecked>,
+    /// Where the reading of the source stopped at one of the reader's own bounds: what lies past
+    /// one was judged by no requirement, so no decision here is about it
+    /// ([`pdf_archive::Report::cuts`]).
+    pub cuts: Vec<pdf_syntax::Cut>,
     /// What the output was found to be, where one was written.
     ///
     /// `None` means no file was written: some decision refused, and [`Conversion::decided`]
@@ -1656,6 +1664,7 @@ impl Conversion {
             conformed: Vec::new(),
             decided: Vec::new(),
             not_checked: Vec::new(),
+            cuts: Vec::new(),
             achieved: None,
             profile: None,
             recorded: None,
@@ -1805,6 +1814,7 @@ impl Conversion {
                 "not_checked".to_owned(),
                 Value::Array(self.not_checked.iter().map(NotChecked::to_json).collect()),
             ),
+            ("cuts".to_owned(), cuts_json(&self.cuts)),
             (
                 "achieved".to_owned(),
                 self.achieved
@@ -2336,6 +2346,7 @@ impl Conversion {
                 };
                 let _ = writeln!(out, "      still failed: {id}{sharper}");
             }
+            render_cuts(&mut out, "      the output was ", &achieved.cuts);
             for written in &achieved.unjudged_writings {
                 let _ = writeln!(
                     out,
@@ -2371,8 +2382,40 @@ impl Conversion {
         for row in &self.not_checked {
             let _ = writeln!(out, "      {} ({})", row.requirement, row.citation);
         }
+        render_cuts(&mut out, "  the source was ", &self.cuts);
         out
     }
+}
+
+/// Where a reading stopped at the reader's own bounds, in the validator's words after `whose`;
+/// nothing for a file read whole.
+fn render_cuts(out: &mut String, whose: &str, cuts: &[pdf_syntax::Cut]) {
+    use std::fmt::Write as _;
+
+    if cuts.is_empty() {
+        return;
+    }
+    let _ = writeln!(out, "{whose}{}:", pdf_archive::repairs::NOT_FULLY_READ);
+    for cut in cuts {
+        let _ = writeln!(out, "      {}", pdf_archive::report::cut_says(cut));
+    }
+}
+
+/// The same cuts as the validator's own JSON report writes them.
+fn cuts_json(cuts: &[pdf_syntax::Cut]) -> Value {
+    let cut = |cut: &pdf_syntax::Cut| {
+        Value::Object(vec![
+            ("bound".to_owned(), Value::text(cut.bound.name)),
+            (
+                "at".to_owned(),
+                Value::text(pdf_archive::report::cut_site(cut)),
+            ),
+            ("spent".to_owned(), Value::bytes(cut.spent)),
+            ("limit".to_owned(), Value::bytes(cut.limit)),
+            ("not_read".to_owned(), Value::text(cut.bound.not_read)),
+        ])
+    };
+    Value::Array(cuts.iter().map(cut).collect())
 }
 
 /// What the source's encryption asserted, as `doc/rfc/0002` section 4.5's JSON.
@@ -3934,6 +3977,7 @@ impl Achieved {
                         .collect(),
                 ),
             ),
+            ("cuts".to_owned(), cuts_json(&self.cuts)),
         ])
     }
 }

@@ -40,9 +40,12 @@ const APPEARANCE_REINTERPRETS: &str = "an appearance stream this program constru
 const FIELD_APPEARANCE_REINTERPRETS: &str = "this file asked every reader to build its form \
      fields' appearances for itself. Instead, each visible widget the file provides no normal \
      appearance for is given one this program constructed by ISO 32000-2 \u{a7}12.7.4.3's \
-     algorithm, from the widget's own MK characteristics and its field's value, and the flag \
-     asking is removed. A widget whose AP already states an N keeps its producer's bytes \
-     untouched. What the clause hands the processor \u{2014} where a baseline sits, how far \
+     algorithm, from the widget's own MK characteristics and its field's value, and each visible \
+     widget of a text or choice field that states one has the field's value laid out in it again \
+     by the same algorithm, so what the stored stream showed of the value is replaced by the \
+     value the field holds and the rest of its marks stay. The flag asking is then removed. Any \
+     other widget's stored appearance keeps its producer's bytes untouched. What the clause \
+     hands the processor \u{2014} where a baseline sits, how far \
      apart two lines are, what size auto-sizing picks \u{2014} is this renderer's choice, so a \
      field that every reader used to lay out slightly differently now looks the same everywhere \
      and looks the way this program draws it. The report names every appearance written, with \

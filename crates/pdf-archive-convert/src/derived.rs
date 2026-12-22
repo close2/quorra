@@ -46,7 +46,7 @@ use super::COMPRESSION_LEVEL;
 use super::config::Placement;
 use super::decision::Because;
 use super::prepare::Spare;
-use super::preserve::Marks;
+use super::preserve::{Marks, Painted, blend_state, group_around, is_a_group, normalise_rect};
 use super::{ArchivePlan, Conversion, Report, run_pass};
 use pdf_transform::tool::ToolOutputs;
 use pdf_transform::{Budget, MemorySinks, Sinks};
@@ -309,6 +309,7 @@ pub(super) fn import_pages(
         numbers: BTreeMap::new(),
         queue: Vec::new(),
         written: Vec::new(),
+        hidden_directly: false,
     };
     let mut pages = Vec::new();
     for page in tree.every() {
@@ -321,7 +322,7 @@ pub(super) fn import_pages(
             media_box: page.media_box,
             crop_box: page.crop_box,
             rotate: i64::from(page.rotate),
-            painted: super::preserve::Painted::default(),
+            painted: Painted::default(),
         });
     }
     importer.drain()?;
@@ -387,6 +388,9 @@ struct Importer<'a> {
     queue: Vec<ObjectId>,
     /// The copies.
     written: Vec<(ObjectId, Object)>,
+    /// Whether a dictionary copied holds, written directly, a membership dictionary that hides
+    /// what names it.
+    hidden_directly: bool,
 }
 
 impl Importer<'_> {
@@ -435,6 +439,7 @@ impl Importer<'_> {
     fn dictionary(&mut self, dict: &Dictionary) -> Result<Dictionary, Because> {
         let mut out = Dictionary::new();
         for (key, value) in dict.iter() {
+            self.hidden_directly |= self.names_a_hidden_membership(key, value);
             out.insert(key.clone(), self.value(value)?);
         }
         Ok(out)
@@ -471,16 +476,41 @@ impl Importer<'_> {
         })
     }
 
+    /// Whether an entry is one of the two that name optional content (§8.11.3.2's property list
+    /// under a resource dictionary's `/Properties`, §8.11.3.3's `/OC`) and holds, written directly
+    /// in it, a membership dictionary whose state is hidden. One that is an object of its own is
+    /// among the objects numbered.
+    fn names_a_hidden_membership(&self, key: &Name, value: &Object) -> bool {
+        let Some(optional) = &self.optional else {
+            return false;
+        };
+        let hides = |named: &Object| {
+            named.as_reference().is_none()
+                && named.as_dict().is_some()
+                && optional.visibility(self.derived, named) == Visibility::Hidden
+        };
+        match key.as_bytes() {
+            b"OC" => hides(value),
+            b"Properties" => self
+                .derived
+                .resolve(value)
+                .as_dict()
+                .is_some_and(|lists| lists.iter().any(|(_, named)| hides(named))),
+            _ => false,
+        }
+    }
+
     /// Whether a group the derived file turns off, or a membership dictionary that hides what
-    /// names it, is among the objects copied.
+    /// names it, is among what was copied.
     fn reaches_a_hidden_group(&self) -> bool {
-        self.optional.as_ref().is_some_and(|optional| {
-            self.numbers.keys().any(|at| {
-                let named = Object::Reference(*at);
-                optional.state(*at) == Some(false)
-                    || optional.visibility(self.derived, &named) == Visibility::Hidden
+        self.hidden_directly
+            || self.optional.as_ref().is_some_and(|optional| {
+                self.numbers.keys().any(|at| {
+                    let named = Object::Reference(*at);
+                    optional.state(*at) == Some(false)
+                        || optional.visibility(self.derived, &named) == Visibility::Hidden
+                })
             })
-        })
     }
 
     /// The derived page's content and resources as one form `XObject`, in the source's numbering.
@@ -502,6 +532,7 @@ impl Importer<'_> {
     /// The form a page of marks invokes: the derived page, then its annotations' appearances.
     fn wrapper(&mut self, page: &pdf_model::Page, content: ObjectId) -> Result<ObjectId, Because> {
         let mut xobjects = Dictionary::new();
+        let mut states = Dictionary::new();
         xobjects.insert(Name::new(DERIVED_PAGE), Object::Reference(content));
         let mut operators = String::from("/DerivedPage Do\n");
         let annotations = pdf_model::page_annots(self.derived, &page.dict);
@@ -513,7 +544,7 @@ impl Importer<'_> {
             if self.hides(annotation) {
                 continue;
             }
-            let Some((at, matrix)) = shown_appearance(self.derived, annotation) else {
+            let Some((at, mut matrix)) = shown_appearance(self.derived, annotation) else {
                 continue;
             };
             // §8.11.3.3: a form its own `/OC` hides is skipped whole.
@@ -526,11 +557,23 @@ impl Importer<'_> {
                 continue;
             }
             let name = format!("DerivedAnnotation{index}");
-            xobjects.insert(
-                Name::new(name.as_bytes()),
-                Object::Reference(self.number(at)?),
-            );
+            let mut form = self.number(at)?;
             operators.push_str("q\n");
+            // Table 166's `/BM` paints the appearance onto the page as one group (§12.5.5).
+            if let Some(mode) = Painted::by(self.derived, annotation).blend {
+                if !is_a_group(self.derived, at) {
+                    let rect = super::prepare::stated_rect(self.derived, annotation)
+                        .ok_or(Because::NotBuiltYet(DERIVED_PAGE_UNREAD))?;
+                    let group = group_around(form, matrix, normalise_rect(rect))?;
+                    form = self.fresh()?;
+                    self.written.push((form, group));
+                    matrix = IDENTITY;
+                }
+                let state = format!("DerivedBlend{index}");
+                states.insert(Name::new(state.as_bytes()), blend_state(&mode));
+                let _ = writeln!(operators, "/{state} gs");
+            }
+            xobjects.insert(Name::new(name.as_bytes()), Object::Reference(form));
             for value in matrix {
                 operators.push_str(&super::operand(value)?);
                 operators.push(' ');
@@ -539,6 +582,9 @@ impl Importer<'_> {
         }
         let mut resources = Dictionary::new();
         resources.insert(Name::new(&b"XObject"[..]), Object::Dictionary(xobjects));
+        if !states.is_empty() {
+            resources.insert(Name::new(&b"ExtGState"[..]), Object::Dictionary(states));
+        }
         let mut dict = form_dictionary(page.media_box);
         dict.insert(Name::new(&b"Resources"[..]), Object::Dictionary(resources));
         self.form(dict, operators.as_bytes())
@@ -654,6 +700,58 @@ mod tests {
         assert_eq!(
             target_for(Target::Two(Level::A), Placement::Append),
             Target::Two(Level::A)
+        );
+    }
+
+    /// ISO 32000-2 §8.11.2.2 lets a membership dictionary stand wherever optional content is
+    /// named, and nothing asks it to be an object of its own. One whose `/P` is `AllOff` hides
+    /// what names it while its group is on, and content that is not drawn is not appended.
+    #[test]
+    fn a_membership_dictionary_written_in_place_hides_as_one_that_is_an_object_does() {
+        let hiding = "<< /Type /OCMD /OCGs 5 0 R /P /AllOff >>";
+        let showing = "<< /Type /OCMD /OCGs 5 0 R /P /AllOn >>";
+        let imported = |resources: String| {
+            let derived = [
+                "<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [5 0 R] /D << /Order \
+                 [5 0 R] >> >> >>"
+                    .to_owned(),
+                "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+                format!(
+                    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] /Contents 4 0 R /Resources \
+                     {resources} >>"
+                ),
+                "<< /Length 0 >>\nstream\n\nendstream".to_owned(),
+                "<< /Type /OCG /Name (Layer) >>".to_owned(),
+                format!("<< /L {hiding} >>"),
+                format!(
+                    "<< /Type /XObject /Subtype /Form /BBox [0 0 9 9] /OC {hiding} /Length 0 >>\n\
+                     stream\n\nendstream"
+                ),
+            ];
+            let mut bytes = b"%PDF-1.7\n".to_vec();
+            for (number, object) in (1_u32..).zip(&derived) {
+                bytes.extend_from_slice(format!("{number} 0 obj\n{object}\nendobj\n").as_bytes());
+            }
+            bytes.extend_from_slice(b"trailer\n<< /Root 1 0 R >>\n%%EOF\n");
+            let source = crate::counted::file_of(&[
+                b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+                b"<< /Type /Pages /Kids [] /Count 0 >>".to_vec(),
+            ]);
+            let mut spare = Spare { next: 100 };
+            import_pages(&source, &bytes, Limits::DEFAULT, 4, &mut spare)
+                .map(|pages| pages.pages.len())
+        };
+        let hidden = Err(Because::NotBuiltYet(DERIVED_CONTENT_HIDDEN));
+        for resources in [
+            format!("<< /Properties << /L {hiding} >> >>"),
+            "<< /Properties 6 0 R >>".to_owned(),
+            "<< /XObject << /Fm 7 0 R >> >>".to_owned(),
+        ] {
+            assert_eq!(imported(resources.clone()), hidden, "{resources}");
+        }
+        assert_eq!(
+            imported(format!("<< /Properties << /L {showing} >> >>")),
+            Ok(1)
         );
     }
 }

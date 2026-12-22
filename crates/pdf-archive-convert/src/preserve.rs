@@ -1069,7 +1069,7 @@ fn relocation_names(on_page: &[OnPage]) -> Vec<(&'static str, Name, Object)> {
 }
 
 /// Table 57's graphics state parameter dictionary setting one blend mode and nothing else.
-fn blend_state(mode: &Name) -> Object {
+pub(super) fn blend_state(mode: &Name) -> Object {
     let mut dict = Dictionary::new();
     dict.insert(
         Name::new(&b"Type"[..]),
@@ -1123,12 +1123,18 @@ fn free_name(
 /// > non-isolated, non-knockout transparency group.
 ///
 /// A form `Do` invokes is a group only where it says so (§11.6.6), and without one the mode would
-/// apply to each of its objects in turn. So the group is written around the producer's stream,
-/// which is invoked and not copied. The `/BBox` is the annotation's rectangle widened by
-/// [`GROUP_MARGIN`]: the appearance's own box is the clip, and this one cuts nothing it does not.
+/// apply to each of its objects in turn. So the group is written around the producer's stream
+/// ([`group_around`]).
 fn as_one_group(document: &Document, on_page: &OnPage) -> Result<Option<Object>, Because> {
-    let form = document.get(on_page.appearance);
-    let grouped = form.as_stream().is_some_and(|form| {
+    if is_a_group(document, on_page.appearance) {
+        return Ok(None);
+    }
+    group_around(on_page.appearance, on_page.placement, on_page.rect).map(Some)
+}
+
+/// Whether the form `XObject` `form` states a `/Group` that makes it a transparency group.
+pub(super) fn is_a_group(document: &Document, form: ObjectId) -> bool {
+    document.get(form).as_stream().is_some_and(|form| {
         document
             .get_key(&form.dict, "Group")
             .as_dict()
@@ -1138,11 +1144,20 @@ fn as_one_group(document: &Document, on_page: &OnPage) -> Result<Option<Object>,
                     .as_name()
                     .is_some_and(|kind| kind.as_bytes() == b"Transparency")
             })
-    });
-    if grouped {
-        return Ok(None);
-    }
-    let marks = placed(on_page.placement, PRESERVED_MARKS)?;
+    })
+}
+
+/// A form `XObject` drawing the form `appearance`, placed by `placement`, as one transparency
+/// group; the form is invoked and not copied.
+///
+/// The `/BBox` is the annotation's normalised `rect` widened by [`GROUP_MARGIN`]: the appearance's
+/// own box is the clip, and this one cuts nothing it does not.
+pub(super) fn group_around(
+    appearance: ObjectId,
+    placement: [f32; 6],
+    rect: [f32; 4],
+) -> Result<Object, Because> {
+    let marks = placed(placement, PRESERVED_MARKS)?;
     let Some(Object::Stream(stream)) = compressed(&marks) else {
         return Err(Because::NotBuiltYet(NO_SPARE_OBJECT));
     };
@@ -1150,7 +1165,7 @@ fn as_one_group(document: &Document, on_page: &OnPage) -> Result<Option<Object>,
     let name = |value: &[u8]| Object::Name(Name::new(value));
     dict.insert(Name::new(&b"Type"[..]), name(b"XObject"));
     dict.insert(Name::new(&b"Subtype"[..]), name(b"Form"));
-    let [left, bottom, right, top] = on_page.rect;
+    let [left, bottom, right, top] = rect;
     dict.insert(
         Name::new(&b"BBox"[..]),
         Object::Array(
@@ -1169,21 +1184,18 @@ fn as_one_group(document: &Document, on_page: &OnPage) -> Result<Option<Object>,
     group.insert(Name::new(&b"S"[..]), name(b"Transparency"));
     dict.insert(Name::new(&b"Group"[..]), Object::Dictionary(group));
     let mut xobjects = Dictionary::new();
-    xobjects.insert(
-        Name::new(PRESERVED_MARKS),
-        Object::Reference(on_page.appearance),
-    );
+    xobjects.insert(Name::new(PRESERVED_MARKS), Object::Reference(appearance));
     let mut resources = Dictionary::new();
     resources.insert(Name::new(&b"XObject"[..]), Object::Dictionary(xobjects));
     dict.insert(Name::new(&b"Resources"[..]), Object::Dictionary(resources));
-    Ok(Some(Object::Stream(std::sync::Arc::new(Stream {
+    Ok(Object::Stream(std::sync::Arc::new(Stream {
         dict,
         data: stream.data.clone(),
         decryption_failed: false,
-    }))))
+    })))
 }
 
-/// How far [`as_one_group`]'s box stands outside the annotation's rectangle, in default user space
+/// How far [`group_around`]'s box stands outside the annotation's rectangle, in default user space
 /// units: enough that no rounding of either box brings the outer clip onto the inner one.
 const GROUP_MARGIN: f32 = 1.0;
 

@@ -281,8 +281,9 @@ pub enum Loss {
     /// document", and both parts forbid the file to ask. Two answers follow and the operator
     /// chooses between them: the appearances are constructed first, which loses nothing and is
     /// the `Decision::Stated` this row takes by default, or the flag goes on its own — and then
-    /// **a field whose appearance its producer never wrote is blank in the archive**, because
-    /// nothing is left to tell a reader to draw it.
+    /// **a field whose appearance its producer never wrote is blank in the archive**, and one
+    /// whose stored appearance shows another value than the field holds goes on showing it,
+    /// because nothing is left to tell a reader to draw it.
     ///
     /// That is the loss, and it is the second answer only. A printed copy of the same form showed
     /// the same empty boxes, which is what makes it an operator's choice rather than a defect;
@@ -966,10 +967,11 @@ impl Loss {
             Self::FieldAppearances => {
                 "the interactive form dictionary's NeedAppearances is removed and no appearance \
                  is constructed in its place, so a field whose appearance its producer never \
-                 wrote is blank in the archive \u{2014} nothing in the file then tells a reader \
+                 wrote is blank in the archive, and one whose stored appearance shows an old \
+                 value goes on showing it \u{2014} nothing in the file then tells a reader \
                  to draw it. Answer forms/need-appearances-absent-or-false with construct = true, \
                  which is the default, and every visible widget the file provides none for is \
-                 given one first and nothing is lost"
+                 given one, every stored one shows its field's value, and nothing is lost"
             }
             Self::XfaForm => {
                 "the interactive form dictionary's XFA is removed, and with it the calculations, \
@@ -2060,7 +2062,7 @@ pub enum Conditional {
     /// `doc/adr/1257`: §12.7.3's Table 224 makes clearing `/NeedAppearances` a claim that
     /// appearance streams have been provided, so `construct = true` builds them and loses
     /// nothing, and `construct = false` clears the flag alone and leaves a field its producer
-    /// gave no stream blank.
+    /// gave no stream blank, and a stale stream showing what it showed.
     PerConfiguration(Losses),
 }
 

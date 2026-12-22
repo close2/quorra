@@ -24,7 +24,8 @@
 //! the source states it, apart from the two entries a page owes its tree. Table 31's `/Parent`
 //! names the new root, and the four entries §7.7.3.4 makes inheritable (`/Resources`,
 //! `/MediaBox`, `/CropBox`, `/Rotate`) are copied onto a page that states none, from the nearest
-//! ancestor the page's old `/Parent` chain reaches, because the new root states none of them. The
+//! of the nodes the reader came down through to the page ([`Descent`]) or, for a page no `/Kids`
+//! holds, that its old `/Parent` chain reaches, because the new root states none of them. The
 //! catalog is the producer's dictionary where the trailer's `/Root` resolves to one, with `/Type`
 //! and `/Pages` stated; otherwise it holds those two entries and nothing else. **No mark, no page
 //! and no content stream is composed**: the construction states the objects the reader drew from.
@@ -329,7 +330,8 @@ fn build(
 ) -> Result<Rebuilt, Refusal> {
     let tree = Pages::new(document);
     let scanned = tree.found_by_scanning();
-    let (pages, read_in_part) = pages_to_carry(&tree)?;
+    let descent = Descent::of(document, &tree);
+    let (pages, read_in_part) = pages_to_carry(&tree, &descent)?;
     let children = pdf_transform::page_tree::children_not_held(document);
     let (not_held, stated) = refuse_a_count_the_reader_fell_short_of(
         document,
@@ -358,7 +360,8 @@ fn build(
     }
     let mut handed = Handed::new();
     for (source, slot) in &placed {
-        let page = build_page(&mut assembly, document, source, root_at, &mut handed)?;
+        let from = (source, &descent);
+        let page = build_page(&mut assembly, document, from, root_at, &mut handed)?;
         assembly.place(*slot, page).map_err(assembly_error)?;
     }
     let mut catalog = Dictionary::new();
@@ -473,7 +476,10 @@ enum Carried {
 /// index with no page at all; either is the reader's reach past what the file holds and no page of
 /// the producer's, so it is not carried, and the stated count is then answered by
 /// [`refuse_a_count_the_reader_fell_short_of`] against the pages carried.
-fn pages_to_carry(tree: &Pages<'_>) -> Result<(Vec<Carried>, Vec<PartlyRead>), Refusal> {
+fn pages_to_carry(
+    tree: &Pages<'_>,
+    descent: &Descent,
+) -> Result<(Vec<Carried>, Vec<PartlyRead>), Refusal> {
     let mut pages = Vec::new();
     let mut carried_objects = BTreeSet::new();
     let mut read_in_part = Vec::new();
@@ -495,14 +501,16 @@ fn pages_to_carry(tree: &Pages<'_>) -> Result<(Vec<Carried>, Vec<PartlyRead>), R
             continue;
         }
         // A page written directly in its parent's /Kids is given an object of its own, as Table 30
-        // asks of every child. One that names its parent has its inheritable entries read from the
-        // nodes above it; one that does not has the values the reader's descent resolved for it
-        // stated on the page itself (§7.7.3.4), since the reader reaches it through the `/Kids`
-        // that holds it whether or not it names the node back.
+        // asks of every child. One that names the node holding it has its inheritable entries read
+        // from there; one that names none, or another node, has the values the reader's descent
+        // resolved for it stated on the page itself (§7.7.3.4), since the reader reaches it
+        // through the `/Kids` that holds it whatever it names.
         let names_parent = page.dict.get("Parent").and_then(Object::as_reference);
         pages.push(match page.id {
             Some(id) => Carried::Object(id),
-            None if names_parent.is_some() => Carried::Direct(page.dict),
+            None if names_parent.is_some_and(|node| descent.holds_a_direct_page(node)) => {
+                Carried::Direct(page.dict)
+            }
             None => Carried::Direct(with_resolved_entries(page)),
         });
     }
@@ -649,6 +657,105 @@ fn check_what_declined_the_source(rebuilt: &Document, pages: usize) -> Result<()
     Ok(())
 }
 
+/// The node each object of the source's page tree is held by, as the reader comes down through
+/// `/Kids`.
+///
+/// ISO 32000-2 Table 30 has every node but the root name its parent, and the reader does not need
+/// it to: it takes the entries §7.7.3.4 makes inheritable from the nodes it came down through. A
+/// page naming no `/Parent`, or another node, is drawn with those, so the rebuild reads them there
+/// and falls back to `/Parent` only above a node no `/Kids` holds.
+#[derive(Default)]
+struct Descent {
+    /// Each child object's node, the first the reader comes down through where two hold it.
+    held_by: BTreeMap<ObjectId, ObjectId>,
+    /// The nodes with a child written directly in their `/Kids`.
+    holding_direct: BTreeSet<ObjectId>,
+}
+
+/// How many nodes above a page are asked for an entry it inherits, as `pdf_transform::split` asks.
+const MAX_ANCESTORS: usize = 64;
+
+/// How many `/Kids` items the walk for a [`Descent`] reads: past the pages of any tree this
+/// converter has been given, and a bound on arrays that many nodes name.
+const MAX_KIDS_READ: usize = 1 << 22;
+
+impl Descent {
+    /// The page tree of `document`, each node entered once; empty for a file whose pages `tree`
+    /// found by scanning, which the reader reached through no `/Kids` and so by their `/Parent`.
+    fn of(document: &Document, tree: &Pages<'_>) -> Self {
+        let mut out = Self::default();
+        if tree.found_by_scanning().is_some() {
+            return out;
+        }
+        let catalog = document.catalog().unwrap_or_default();
+        let mut pending: Vec<ObjectId> = catalog
+            .get("Pages")
+            .and_then(Object::as_reference)
+            .into_iter()
+            .collect();
+        let mut entered = BTreeSet::new();
+        let mut read = 0_usize;
+        while let Some(node) = pending.pop() {
+            if !entered.insert(node) {
+                continue;
+            }
+            let Object::Dictionary(dict) = document.get(node) else {
+                continue;
+            };
+            let kids = document.get_key(&dict, "Kids");
+            let Some(kids) = kids.as_array() else {
+                continue;
+            };
+            read = read.saturating_add(kids.len());
+            if read > MAX_KIDS_READ {
+                break;
+            }
+            // Last first, so that the first child's subtree is the next one entered.
+            for kid in kids.iter().rev() {
+                match kid.as_reference() {
+                    Some(id) => pending.push(id),
+                    None => {
+                        out.holding_direct.insert(node);
+                    }
+                }
+            }
+            for id in kids.iter().filter_map(Object::as_reference) {
+                if !entered.contains(&id) {
+                    out.held_by.entry(id).or_insert(node);
+                }
+            }
+        }
+        out
+    }
+
+    /// Whether a child is written directly in `node`'s `/Kids`.
+    fn holds_a_direct_page(&self, node: ObjectId) -> bool {
+        self.holding_direct.contains(&node)
+    }
+
+    /// The node `id` is held by, where a `/Kids` holds it.
+    fn above(&self, id: ObjectId) -> Option<ObjectId> {
+        self.held_by.get(&id).copied()
+    }
+
+    /// What `node` hands down for `key`: its own value, or the nearest above it that states one,
+    /// as it is written there.
+    fn inherited(&self, document: &Document, node: ObjectId, key: &str) -> Option<Object> {
+        let mut at = node;
+        for _ in 0..MAX_ANCESTORS {
+            let object = document.get(at);
+            let dict = object.as_dict()?;
+            if let Some(value) = dict.get(key) {
+                return Some(value.clone());
+            }
+            at = self
+                .above(at)
+                .or_else(|| dict.get("Parent").and_then(Object::as_reference))?;
+        }
+        None
+    }
+}
+
 /// What an old parent node hands down, by the node a page names and the entry: the value as the
 /// rebuild states it, which is always a reference (or `None` where no ancestor states the entry).
 ///
@@ -681,7 +788,7 @@ fn page_tree_root(kids: Vec<Object>) -> Dictionary {
 fn build_page(
     assembly: &mut Assembly<'_>,
     document: &Document,
-    source: &Carried,
+    (source, descent): (&Carried, &Descent),
     root: ObjectId,
     handed: &mut Handed<'static>,
 ) -> Result<Object, Refusal> {
@@ -707,7 +814,11 @@ fn build_page(
             out.insert(key.clone(), carried);
         }
     }
-    let old_parent = dict.get("Parent").and_then(Object::as_reference);
+    let named = dict.get("Parent").and_then(Object::as_reference);
+    let old_parent = match source {
+        Carried::Object(id) => descent.above(*id).or(named),
+        Carried::Direct(_) => named,
+    };
     for key in INHERITABLE {
         if out.get(key).is_some() {
             continue;
@@ -717,11 +828,7 @@ fn build_page(
         let stated = if let Some(done) = handed.get(&slot) {
             done.clone()
         } else {
-            let found = match source {
-                Carried::Object(id) => pdf_transform::split::inherited(document, *id, key),
-                Carried::Direct(_) => pdf_transform::split::inherited_from(document, parent, key),
-            };
-            let stated = match found {
+            let stated = match descent.inherited(document, parent, key) {
                 Some(Object::Reference(id)) => {
                     Some(carry(assembly, document, &Object::Reference(id), 0)?)
                 }

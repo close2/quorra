@@ -201,3 +201,66 @@ fn each_stream_restated_is_named_in_the_files_own_history() {
         }
     }
 }
+
+/// A producer's packet that claims no part, so every target's identification has to be written
+/// into it.
+const PRODUCERS_PACKET: &str = "<?xpacket begin='\u{feff}' id='W5M0MpCehiHzreSzNTczkc9d'?>\
+     <x:xmpmeta xmlns:x='adobe:ns:meta/'>\
+     <rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'>\
+     <rdf:Description rdf:about='' xmlns:xmp='http://ns.adobe.com/xap/1.0/'>\
+     <xmp:CreatorTool>A tool</xmp:CreatorTool></rdf:Description></rdf:RDF></x:xmpmeta>\
+     <?xpacket end='w'?>";
+
+/// The document's packet is edited and its data is cut: the one stream written carries both, so
+/// the output states its identification and the history entry the report says was recorded.
+#[test]
+fn a_cut_metadata_stream_is_written_with_its_packets_edits() {
+    let mut data = String::new();
+    for byte in PRODUCERS_PACKET.bytes() {
+        write!(data, "{byte:02X}").expect("a string takes text");
+    }
+    for target in TARGETS {
+        let base = match target {
+            Target::Two(_) => Conforming::part_two(),
+            Target::Four(_) => Conforming::default(),
+        };
+        let source = Conforming {
+            catalog: format!("{} /Metadata 6 0 R", base.catalog),
+            metadata: Packet::Unnamed,
+            objects: vec![format!(
+                "<< /Type /Metadata /Subtype /XML /Filter /ASCIIHexDecode /Length {} >>\n\
+                 stream\n{data}\nendstream",
+                data.len()
+            )],
+            ..base
+        }
+        .build();
+        assert!(fails_the_row(&source, target), "the fixture is cut");
+        let (report, output) = convert(&source, target, authorised_by("as-shown", target));
+        let output = written(&report, output);
+        for_verapdf(
+            &format!(
+                "cut-metadata-{}.pdf",
+                match target {
+                    Target::Two(_) => "2b",
+                    Target::Four(_) => "4",
+                }
+            ),
+            &output,
+        );
+        let held = holds(&output, target);
+        assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
+        let document = Document::open_with_limits(output, Limits::DEFAULT).expect("it opens");
+        let catalog = document.catalog().expect("a catalog");
+        let packet = document
+            .get_key(&catalog, "Metadata")
+            .as_stream()
+            .and_then(|stream| document.decoded_stream_data(stream))
+            .expect("the packet decodes");
+        let packet = String::from_utf8_lossy(&packet).into_owned();
+        assert!(packet.contains("A tool"), "the producer's property stays");
+        assert!(packet.contains("pdfaid:part"), "{packet}");
+        assert!(packet.contains("xmpMM:History"), "{packet}");
+        assert_eq!(conversion(&report).ascii_data_restated.len(), 1);
+    }
+}

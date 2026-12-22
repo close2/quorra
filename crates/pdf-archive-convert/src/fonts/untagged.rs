@@ -52,6 +52,11 @@ use super::super::decision::Because;
 /// few thousand pages, and a bound on what a hostile tree costs.
 const MAX_ELEMENTS: usize = 1 << 20;
 
+/// How many items of `/K` arrays that are objects of their own one conversion reads. Such an array
+/// is read once for each element naming it, so its length is charged each time: four million is
+/// four for each element [`MAX_ELEMENTS`] admits.
+const MAX_SHARED_ITEMS: usize = 1 << 22;
+
 /// How deep direct elements nest inside one object before the walk stops.
 const MAX_DEPTH: usize = 64;
 
@@ -81,6 +86,7 @@ pub(super) fn untag(document: &Document, pages: &BTreeSet<ObjectId>) -> Result<U
         seen: BTreeSet::new(),
         leaves: BTreeMap::new(),
         read: 0,
+        items: 0,
     };
     match catalog.get("StructTreeRoot") {
         Some(Object::Reference(root)) => {
@@ -138,6 +144,8 @@ struct Walk<'a> {
     seen: BTreeSet<ObjectId>,
     leaves: BTreeMap<ObjectId, usize>,
     read: usize,
+    /// The items read of `/K` arrays that are objects of their own.
+    items: usize,
 }
 
 impl Walk<'_> {
@@ -156,7 +164,23 @@ impl Walk<'_> {
         let Some(kids) = element.get("K") else {
             return Ok(None);
         };
-        let items = match kids {
+        // A `/K` written as an array object of its own is read through, and what stays is written
+        // into the element in its place: the array may be another element's `/K` too, whose items
+        // are read against that element's own `/Pg`.
+        let resolved = match kids {
+            Object::Reference(at) => match self.document.get(*at) {
+                Object::Array(items) => {
+                    self.items = self.items.saturating_add(items.len());
+                    if self.items > MAX_SHARED_ITEMS {
+                        return Err(Because::NotBuiltYet(TOO_MANY_ELEMENTS));
+                    }
+                    Object::Array(items)
+                }
+                _ => kids.clone(),
+            },
+            _ => kids.clone(),
+        };
+        let items = match &resolved {
             Object::Array(items) => &items[..],
             single => std::slice::from_ref(single),
         };
@@ -188,8 +212,11 @@ impl Walk<'_> {
         match kid {
             Object::Integer(_) => Ok(self.leaf(page)),
             Object::Reference(id) => {
-                let Object::Dictionary(dict) = self.document.get(*id) else {
-                    return Ok(Kid::Keep);
+                let dict = match self.document.get(*id) {
+                    Object::Dictionary(dict) => dict,
+                    // §7.3.10 lets any object be an indirect one, a marked-content identifier too.
+                    Object::Integer(_) => return Ok(self.leaf(page)),
+                    _ => return Ok(Kid::Keep),
                 };
                 Ok(match item(&dict) {
                     Item::Element => {
@@ -354,3 +381,40 @@ const TOO_DEEP: &str = "this document's structure tree nests elements written in
 /// The root is a direct dictionary whose own leaves would change.
 const DIRECT_ROOT: &str = "this document's structure tree root is written inside the catalog and \
      holds leaves that name a photographed page directly, which this conversion does not rewrite";
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use pdf_syntax::object::{Object, ObjectId};
+
+    use super::untag;
+    use crate::counted::file_of;
+
+    /// ISO 32000-2 §7.3.10 lets any object be labelled as an indirect one, so a root's `/K` may
+    /// name an array, and an identifier in it may be an object too. The leaves behind them name the
+    /// photographed page as much as ones written in place do, and go with it.
+    #[test]
+    fn a_kids_array_that_is_an_object_is_read_through() {
+        for leaf in ["0", "8 0 R"] {
+            let document = file_of(&[
+                b"<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 4 0 R >>".to_vec(),
+                b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] >>".to_vec(),
+                b"<< /Type /StructTreeRoot /K 5 0 R >>".to_vec(),
+                b"[6 0 R]".to_vec(),
+                b"<< /S /P /P 4 0 R /Pg 3 0 R /K 7 0 R >>".to_vec(),
+                format!("[{leaf}]").into_bytes(),
+                b"0".to_vec(),
+            ]);
+            let page = ObjectId::new(3, 0);
+            let untagged = untag(&document, &BTreeSet::from([page])).expect("a small tree");
+            assert_eq!(untagged.leaves, BTreeMap::from([(page, 1)]), "{leaf}");
+            let [(element, Object::Dictionary(written))] = &untagged.written[..] else {
+                panic!("the one element is written: {:?}", untagged.written);
+            };
+            assert_eq!(*element, ObjectId::new(6, 0));
+            assert!(written.get("K").is_none(), "its leaf is gone");
+        }
+    }
+}

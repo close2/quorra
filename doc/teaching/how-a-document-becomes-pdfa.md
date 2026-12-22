@@ -294,7 +294,7 @@ rebuilt document to decide over (ADR 9135).
    over `pdf_model::pdfua::Unshown::PartNotMet`, which carries the findings and their tolerances
    (`pdfua::Shortfall`, ADR 7853) and cuts a tolerated one as any other. **Nothing in the converter re-reads ISO 19005**; a requirement the validator
    cannot see is one the converter cannot answer. The invoice fails eight of the requirements
-   PDF/A-2b binds and meets 153.
+   PDF/A-2b binds and meets 154.
 2. **A source that already conforms is copied, not rewritten** — where its verdict is `Conforms`,
    its structure was read as written (no `recovered-structure`), `copied_whole` finds nothing in
    its trailer the archive may not carry, and it claims no PDF/UA conformance it does not meet
@@ -530,8 +530,9 @@ written in (ADR 9594). Nothing in `rewrite.rs`
 decides anything; the objects it inserts were built in stage 2. Where several rewrites change one
 object, each starts from what the last one wrote and never from the source again: a page tree root
 is repaired before appended pages join its `/Kids`, relocated marks go around whatever `/Contents`
-the page holds by then, a photograph included (ADR 9592), and the parent tree gains its entries
-before it loses a removed annotation's (ADR 9593). What it writes into the trailer is
+the page holds by then, a photograph included (ADR 9592), the parent tree gains its entries
+before it loses a removed annotation's (ADR 9593), and a font program written CID-keyed or a
+metadata stream written again as decoded carries the other edits made to it (ADR 9775). What it writes into the trailer is
 the serializer's: §14.4's `/ID`, keeping the source's permanent identifier where the source states
 one that ISO 32000-2 Table 15 would call one, sixteen bytes or more, and otherwise both halves the
 digest of the bytes written (`kept_permanent_identifier`, ADR 7229). The serializer is also the
@@ -556,7 +557,10 @@ The remedies come in five shapes, and they differ by what happens to the documen
    beside an `/Encoding` naming the glyph the window drew each shown code from (ADR 6773). A
    producer's appearance can move the same way: a check box's single normal appearance stream
    becomes the one entry of the subdictionary ISO 19005 asks of a button, under the state the
-   widget's own `/AS` names, which §12.5.5 draws as it drew the stream (ADR 6797). Even a
+   widget's own `/AS` names, which §12.5.5 draws as it drew the stream (ADR 6797). And where a form
+   sets `/NeedAppearances true`, which asks every reader to build its fields' appearances again, a
+   text or choice field's stored stream is written with the field's value laid out in it, by the
+   function the window draws it with, before the flag goes (ADR 9773). Even a
    producer's content stream moves where no mark can: an inline image's LZW data is written as one
    `FlateDecode` inside its own `BI` … `EI`, every decoded byte the same and nothing outside the
    image touched (`crates/pdf-archive-convert/src/inline_filters.rs`, ADR 8453). The
@@ -566,6 +570,8 @@ The remedies come in five shapes, and they differ by what happens to the documen
    boundaries, actions and annotations a target forbids leave by the same route, each in its own
    module (`crates/pdf-archive-convert/src/transfer.rs`,
    `crates/pdf-archive-convert/src/boundaries.rs`, `crates/pdf-archive-convert/src/actions.rs`).
+   The actions a removed one was followed by take its place, and an action object that two holders
+   would then need followed by different ones stops the conversion (ADR 9777).
    A removal takes only what its reason is about: an annotation whose flags fail only by an
    `Invisible` ISO 32000-2 Table 167 gives no meaning on its subtype is neither hidden nor kept off
    paper, so it stays with that bit clear (`crates/pdf-archive-convert/src/in_place.rs::already_permitted`,
@@ -741,7 +747,7 @@ flowchart TD
 `crates/pdf-model/src/appearance.rs`, `crates/pdf-archive-convert/src/inline_filters.rs`,
 `crates/pdf-archive-convert/src/prepare/history_entries.rs`, `crates/pdf-archive-convert/src/xfdf.rs`, ADR 0927, ADR 1014, ADR
 1123, ADR 1285, ADR 2130, ADR 2306, ADR 2394, ADR 2516, ADR 2518, ADR 2562, ADR 2600, ADR 2747, ADR 3358, ADR 4065, ADR 6629,
-ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197, ADR 7229, ADR 7382, ADR 8453, ADR 8501, ADR 8621, ADR 8677, ADR 8701, ADR 8733, ADR 8773, ADR 8878, ADR 9102, ADR 9134, ADR 9166, ADR 9167, ADR 9278, ADR 9407, ADR 9431, ADR 9447, ADR 9601, ADR 9471, ADR 2820, ADR 9487, ADR 9551, ADR 9552, ADR 9592, ADR 9593, ADR 9594 and ADR 9597, `crates/pdf-archive-convert/src/attach.rs`,
+ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197, ADR 7229, ADR 7382, ADR 8453, ADR 8501, ADR 8621, ADR 8677, ADR 8701, ADR 8733, ADR 8773, ADR 8878, ADR 9102, ADR 9134, ADR 9166, ADR 9167, ADR 9278, ADR 9407, ADR 9431, ADR 9447, ADR 9601, ADR 9471, ADR 2820, ADR 9487, ADR 9551, ADR 9552, ADR 9592, ADR 9593, ADR 9594, ADR 9597, ADR 9773, ADR 9775 and ADR 9777, `crates/pdf-archive-convert/src/attach.rs`,
 `crates/pdf-archive-convert/src/halftones.rs`, ADR 1270. Redraw it when a page stating a loss may carry text that
 is neither a fact computed from the file nor the fixed vocabulary, when a remedy is carried out
 without an `xmpMM:History` entry, or when `rewrite.rs` starts deciding.
@@ -817,7 +823,7 @@ appearance constructed, every face substituted, and the output's own verdict —
 caller through `crates/pdf-archive-convert/src/lib.rs::Converted`'s `conversion` field, beside the seam's `Report`, whether or not a file was written.
 
 - **For a person**, `Conversion::render` on the error stream. The invoice's opens
-  *PDF/A-2b: 153 of the requirements this file was held to were already met*, gives each decided
+  *PDF/A-2b: 154 of the requirements this file was held to were already met*, gives each decided
   requirement two lines — `graphics/image-interpolation-is-off (ISO 19005-2 section 6.2.8.1) — 1
   place(s)` and *changed with your authorisation: an image's /Interpolate is set false …* — and one
   naming the objects it was written in, prints every list of what was removed, kept or restated
@@ -825,9 +831,11 @@ caller through `crates/pdf-archive-convert/src/lib.rs::Converted`'s `conversion`
   compile without, ADR 9594), says
   *settled by a second conversion over this one's own output, because that output held what no
   pass over the source judged: fonts/font-programs-embedded*, names both
-  substituted fonts, and ends *the output was held to PDF/A-2b again and conforms, over 161
+  substituted fonts, and ends *the output was held to PDF/A-2b again and conforms, over 162
   requirements* and the ten requirements **not checked**, a list that is never omitted so a
-  reader can see it is empty rather than absent. A refused requirement's line is *refused:* and
+  reader can see it is empty rather than absent. Where the reading of the source or of the output
+  stopped at one of the reader's bounds, the report says so with the place, in the validator's own
+  words, and the verdict does not move (`render_cuts`, ADR 9776). A refused requirement's line is *refused:* and
   its sentence, and where the font, syntax, XMP or PNG reader's error stopped the step, a line
   under it says *stopped on* and which program failed, and how (ADR 6653). A decided row whose
   places the validator found tolerated elsewhere says so under its decision, with the validator's
@@ -850,7 +858,7 @@ caller through `crates/pdf-archive-convert/src/lib.rs::Converted`'s `conversion`
   (a refused row's `because` word and `reason` instead, and its `cause` where a reader's own error
   stopped the step, ADR 6653; a `tolerated` object where the validator found a tolerance, ADR
   7789), `achieved`, `substituted_fonts`, `constructed_appearances`, `recorded_in_xmp_history`, `settled`,
-  `unmapped_structure_types`.
+  `unmapped_structure_types`, and `cuts`, of the source beside them and of the output inside `achieved`.
   Beside it, the seam's `Report` says what became of a PDF/UA claim: `accessibility`, each entry's
   `loss` the sentence the error stream prints after *accessibility:*, and where the claim was cut
   because the source did not meet its part, `unmet` with each finding and `tolerated` with what
@@ -913,7 +921,7 @@ flowchart TD
 `crates/pdf-model/src/xmp.rs`,
 `crates/quorra-transform/src/bin/quorra-transform.rs`, `crates/pdf-transform/src/executor.rs`,
 `crates/quorra-transform/src/bin/quorra-transform-worker.rs`, `crates/pdf-transform/src/lib.rs`
-(`Exit`, `Report::exit`, `Report::failure_to_json`, `Unopened`, `shortfall_json`), `crates/pdf-archive-convert/src/profiles.rs`, ADR 0927, ADR 2140, ADR 6269, ADR 6653, ADR 7789, ADR 7853, ADR 9134, ADR 9167, ADR 9367, ADR 9391, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9594 and ADR 9595,
+(`Exit`, `Report::exit`, `Report::failure_to_json`, `Unopened`, `shortfall_json`), `crates/pdf-archive-convert/src/profiles.rs`, ADR 0927, ADR 2140, ADR 6269, ADR 6653, ADR 7789, ADR 7853, ADR 9134, ADR 9167, ADR 9367, ADR 9391, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9594, ADR 9595 and ADR 9776,
 `crates/pdf-archive-convert/src/report/records.rs`. Redraw it
 when an exit status joins or leaves, when a
 field joins the report without joining both its forms, when the statement page
@@ -981,8 +989,8 @@ cargo run -p quorra-transform --bin quorra-transform -- archive doc/teaching/fix
 ```
 
 The first exits 0, writes `invoice-2b.pdf` and prints stage 5's report on the error stream, from
-*PDF/A-2b: 153 of the requirements this file was held to were already met* to *the output was held
-to PDF/A-2b again and conforms, over 161 requirements* and the ten not checked; veraPDF's
+*PDF/A-2b: 154 of the requirements this file was held to were already met* to *the output was held
+to PDF/A-2b again and conforms, over 162 requirements* and the ten not checked; veraPDF's
 `--flavour 2b` finds the output compliant. The second exits 4, writes nothing, and prints the
 `refused: graphics/image-interpolation-is-off` line [The running example](#the-running-example)
 quotes. The third is the first with `--report=json`: the same report as stage 5's JSON on the

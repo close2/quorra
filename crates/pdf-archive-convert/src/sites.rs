@@ -903,6 +903,12 @@ const COPIES_OVER_BUDGET: &str = "pages of this file that name resources state n
      which a page cannot name and so is given as a copy; the copies together would pass the \
      32 MiB this conversion writes of them";
 
+/// Why the pages inheriting a direct dictionary were not given a default colour space.
+const DEFAULTS_OVER_BUDGET: &str = "a default colour space has to be written into each page's own \
+     resources dictionary, and pages of this file state none of their own and inherit one written \
+     directly inside a node of the page tree, which a page cannot name and so is given as a copy; \
+     the copies together would pass the 32 MiB this conversion writes of them";
+
 /// Every page that is to be given the resources dictionary it already inherits.
 ///
 /// ISO 19005-2 section 6.2.2, ISO 19005-4 section 6.2.2, as `TechNote 0010`'s A003 reads the
@@ -981,6 +987,33 @@ pub(super) fn page_resources(
         found.at.insert(id, value);
     }
     Ok(found)
+}
+
+/// Whether the pages stating no `/Resources` can each be given a copy of what they inherit, which
+/// is what writing a default colour space on each of them takes (`rewrite::DefaultSites`).
+///
+/// The population holds [`page_resources`]' own, so where one conversion writes both the copies
+/// are the same copies and this budget is the whole of them.
+///
+/// # Errors
+///
+/// [`DEFAULTS_OVER_BUDGET`] where the copies would pass [`MAX_COPIED_BYTES`].
+pub(super) fn inherited_copies_fit(document: &Document) -> Result<(), Because> {
+    let mut inheritance = MemoisedInheritance::new(document);
+    let mut copied = 0_usize;
+    for page in Pages::new(document).every().into_iter().flatten() {
+        if page.id.is_none() || page.dict.get("Resources").is_some() {
+            continue;
+        }
+        let value = inheritance.above(&page.dict);
+        if let Object::Dictionary(_) = &value {
+            copied = copied.saturating_add(copy_weight(&value, MAX_COPIED_BYTES));
+            if copied > MAX_COPIED_BYTES {
+                return Err(Because::NotBuiltYet(DEFAULTS_OVER_BUDGET));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The page objects the reader logged a box it could not read at: `model/media-box-substituted`,

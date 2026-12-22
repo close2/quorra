@@ -18,6 +18,7 @@
 //! so a page missed here makes the file refused rather than wrong.
 
 use crate::every_page::EveryPage;
+use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use pdf_archive::Report;
@@ -28,6 +29,10 @@ use pdf_model::Pages;
 use pdf_syntax::Document;
 use pdf_syntax::object::{Dictionary, Object, ObjectId};
 use pdf_syntax::repair::Site;
+
+mod reaching;
+
+pub(super) use reaching::{From, Photographs, Reaching};
 
 /// The operator row, whose pages the survey names exactly.
 pub(super) const OPERATORS: &str = "graphics/only-operators-the-base-standard-defines";
@@ -155,6 +160,7 @@ pub(super) fn pages(
     let mut found = Fenced::default();
     let pages_of = EveryPage::of(document);
     let mut annotations_reach: Option<BTreeSet<ObjectId>> = None;
+    let reaching = LazyCell::new(|| Reaching::of(document, From::Resources));
     for judgement in input.failures() {
         let Some(row) = ROWS.iter().copied().find(|row| *row == judgement.id) else {
             continue;
@@ -196,7 +202,7 @@ pub(super) fn pages(
             if let Some(applies) = transfer_function_of(row) {
                 let reached =
                     annotations_reach.get_or_insert_with(|| reached_from_annotations(document));
-                match transfer_pages(document, judgement, reached, applies) {
+                match transfer_pages(document, judgement, (reached, &reaching), applies) {
                     Some(pages) => pages,
                     None => continue,
                 }
@@ -221,7 +227,7 @@ pub(super) fn pages(
                 }
                 let reached =
                     annotations_reach.get_or_insert_with(|| reached_from_annotations(document));
-                match type3_pages(document, judgement, reached) {
+                match type3_pages(judgement, reached, &reaching) {
                     Some(pages) => pages,
                     None => continue,
                 }
@@ -238,7 +244,7 @@ pub(super) fn pages(
             found.pages.entry(page).or_default().insert(row);
         }
     }
-    if let Some(pages) = content_repair_pages(document, input, drawn) {
+    if let Some(pages) = content_repair_pages(document, input, drawn, &reaching) {
         for page in pages {
             found.pages.entry(page).or_default().insert(BASE_STANDARD);
         }
@@ -283,21 +289,20 @@ fn value_pages(
     )
     .ok()?;
     let unanswered = walked.unanswered();
+    if unanswered.is_empty() {
+        return Some(BTreeSet::new());
+    }
     if unanswered
         .iter()
         .any(|stream| annotations_reach.contains(stream))
     {
         return None;
     }
-    let mut pages = BTreeSet::new();
-    for stream in unanswered {
-        let drawing = pages_drawing(document, &BTreeSet::from([*stream]));
-        if drawing.is_empty() {
-            return None;
-        }
-        pages.extend(drawing);
-    }
-    Some(pages)
+    let drawn = Reaching::of(document, From::Drawn);
+    unanswered
+        .iter()
+        .all(|stream| drawn.reached(*stream))
+        .then(|| drawn.pages(unanswered.iter().copied()))
 }
 
 /// The holders of every repair this reader made inside a content stream that breaches ISO 19005-2
@@ -362,6 +367,7 @@ fn content_repair_pages(
     document: &Document,
     input: &Report,
     drawn: Option<&super::as_drawn::Drawn>,
+    reaching: &LazyCell<Reaching, impl FnOnce() -> Reaching>,
 ) -> Option<BTreeSet<usize>> {
     let holders = content_repair_holders(document, input, drawn)?;
     if holders.is_empty() {
@@ -373,49 +379,17 @@ fn content_repair_pages(
         .enumerate()
         .filter_map(|(index, page)| Some((page.as_ref()?.id?, index)))
         .collect();
-    let mut annotations_reach = None;
-    let mut pages = BTreeSet::new();
-    for holder in holders {
-        if let Some(&index) = index_of.get(&holder) {
-            pages.insert(index);
-            continue;
-        }
-        let reached = annotations_reach.get_or_insert_with(|| reached_from_annotations(document));
-        if reached.contains(&holder) {
-            return None;
-        }
-        let reaching = pages_reaching(document, holder);
-        if reaching.is_empty() {
-            return None;
-        }
-        pages.extend(reaching);
+    let (own, below): (BTreeSet<ObjectId>, BTreeSet<ObjectId>) = holders
+        .into_iter()
+        .partition(|holder| index_of.contains_key(holder));
+    let mut pages: BTreeSet<usize> = own
+        .iter()
+        .filter_map(|holder| index_of.get(holder).copied())
+        .collect();
+    if !below.is_empty() {
+        pages.extend(reaching.pages_taking(&below, &reached_from_annotations(document))?);
     }
     Some(pages)
-}
-
-/// Whether the stream a content repair was made in leaves the output with the pages photographed:
-/// a photographed page's own, or a form, pattern or glyph procedure that only photographed pages'
-/// resources reach and no annotation's appearance does (`doc/adr/3557`).
-pub(super) fn taken_with_the_photographs(
-    document: &Document,
-    holder: ObjectId,
-    photographed: &BTreeSet<ObjectId>,
-) -> bool {
-    if photographed.contains(&holder) {
-        return true;
-    }
-    if photographed.is_empty() || reached_from_annotations(document).contains(&holder) {
-        return false;
-    }
-    let reaching = pages_reaching(document, holder);
-    let every = Pages::new(document).every();
-    !reaching.is_empty()
-        && reaching.iter().all(|&index| {
-            every
-                .get(index)
-                .and_then(|page| page.as_ref()?.id)
-                .is_some_and(|id| photographed.contains(&id))
-        })
 }
 
 /// The row whose places name a font, a `CIDFont` or a font descriptor where the name a font is
@@ -485,20 +459,12 @@ fn bound_name_pages(
     {
         return None;
     }
-    let mut unreached = holders.clone();
-    for (index, page) in Pages::new(document).every().into_iter().enumerate() {
-        let Some(page) = page else {
-            continue;
-        };
-        let mut queue = Vec::new();
-        resource_entries(document, &page.resources, &mut queue);
-        let reached = with_font_parts(document, reached_from(document, queue));
-        if holders.iter().any(|holder| reached.contains(holder)) {
-            pages.insert(index);
-            unreached.retain(|holder| !reached.contains(holder));
-        }
+    let reaching = Reaching::of(document, From::ResourcesAndFontParts);
+    if !holders.iter().all(|holder| reaching.reached(*holder)) {
+        return None;
     }
-    unreached.is_empty().then_some(pages)
+    pages.extend(reaching.pages(holders));
+    Some(pages)
 }
 
 /// The font dictionaries, and the descriptors that are objects of their own, of every simple font
@@ -540,21 +506,26 @@ fn is_a_font_part(document: &Document, object: ObjectId) -> bool {
     })
 }
 
+/// The parts [`with_font_parts`] adds for the one object `font`, none where it is no font.
+fn font_parts(document: &Document, font: ObjectId) -> Vec<Object> {
+    let object = document.get(font);
+    let Some(dict) = object.as_dict() else {
+        return Vec::new();
+    };
+    let mut parts: Vec<Object> = document
+        .get_key(dict, "DescendantFonts")
+        .as_array()
+        .map_or_default(<[Object]>::to_vec);
+    parts.extend(dict.get("FontDescriptor").cloned());
+    parts
+}
+
 /// `reached` with each font's parts: a Type 0 font's descendant `CIDFont` (§9.7.6.1's
 /// `/DescendantFonts`) and every font's descriptor, which the resource walk does not follow.
 fn with_font_parts(document: &Document, mut reached: BTreeSet<ObjectId>) -> BTreeSet<ObjectId> {
     let mut fonts: Vec<ObjectId> = reached.iter().copied().collect();
     while let Some(font) = fonts.pop() {
-        let Some(dict) = document.get(font).as_dict().cloned() else {
-            continue;
-        };
-        let descendants = document.get_key(&dict, "DescendantFonts");
-        let mut parts: Vec<Object> = document
-            .resolve(&descendants)
-            .as_array()
-            .map_or_default(<[Object]>::to_vec);
-        parts.extend(dict.get("FontDescriptor").cloned());
-        for part in parts {
+        for part in font_parts(document, font) {
             if let Some(id) = part.as_reference()
                 && reached.insert(id)
             {
@@ -580,9 +551,9 @@ const TYPE3_WIDTHS: &str = "fonts/type3-glyph-procedures-state-their-width";
 /// keeps the refusal, as an operator there does, because a photograph leaves `/Annots` (ADR
 /// 2803, ADR 2847).
 fn type3_pages(
-    document: &Document,
     judgement: &pdf_archive::Judgement,
     annotations_reach: &BTreeSet<ObjectId>,
+    reaching: &Reaching,
 ) -> Option<BTreeSet<usize>> {
     let Outcome::Failed { places, total } = &judgement.outcome else {
         return None;
@@ -596,13 +567,8 @@ fn type3_pages(
         .filter(|finding| finding.place.object.is_none())
         .map(|finding| finding.place.page)
         .collect::<Option<_>>()?;
-    for &font in named.objects() {
-        let reaching = pages_reaching(document, font);
-        if annotations_reach.contains(&font) || reaching.is_empty() {
-            return None;
-        }
-        pages.extend(reaching);
-    }
+    let objects: BTreeSet<ObjectId> = named.objects().iter().copied().collect();
+    pages.extend(reaching.pages_taking(&objects, annotations_reach)?);
     Some(pages)
 }
 
@@ -692,7 +658,7 @@ fn halftone_applies(document: &Document, finding: &pdf_archive::Finding) -> Opti
 fn transfer_pages(
     document: &Document,
     judgement: &pdf_archive::Judgement,
-    annotations_reach: &BTreeSet<ObjectId>,
+    (annotations_reach, reaching): (&BTreeSet<ObjectId>, &Reaching),
     reads: Applies,
 ) -> Option<BTreeSet<usize>> {
     let Outcome::Failed { places, total } = &judgement.outcome else {
@@ -714,67 +680,10 @@ fn transfer_pages(
     if functions.is_empty() {
         return None;
     }
-    let mut pages = BTreeSet::new();
-    for holder in &functions {
-        let reaching = pages_reaching(document, *holder);
-        if annotations_reach.contains(holder) || reaching.is_empty() {
-            return None;
-        }
-        pages.extend(reaching);
-    }
-    for holder in &identity {
-        if annotations_reach.contains(holder)
-            || !pages_reaching(document, *holder).is_subset(&pages)
-        {
-            return None;
-        }
-    }
-    Some(pages)
-}
-
-/// The pages (zero-based) whose resources reach `object`, through every form `XObject`, pattern,
-/// font and soft mask group below them: the pages a photograph has to take for the object to
-/// leave the output with their resources.
-fn pages_reaching(document: &Document, object: ObjectId) -> BTreeSet<usize> {
-    Pages::new(document)
-        .every()
-        .into_iter()
-        .enumerate()
-        .filter_map(|(index, page)| {
-            let page = page?;
-            let mut queue = Vec::new();
-            resource_entries(document, &page.resources, &mut queue);
-            reached_from(document, queue)
-                .contains(&object)
-                .then_some(index)
-        })
-        .collect()
-}
-
-/// The pages (zero-based) on which this reader draws any of `streams`: as the page's own
-/// `/Contents`, or through its resources or an annotation's appearance and every form, pattern,
-/// glyph procedure and soft mask group below them (`super::as_drawn`'s proof, `doc/adr/3558`).
-pub(super) fn pages_drawing(document: &Document, streams: &BTreeSet<ObjectId>) -> BTreeSet<usize> {
-    Pages::new(document)
-        .every()
-        .into_iter()
-        .enumerate()
-        .filter_map(|(index, page)| {
-            let page = page?;
-            if super::hexadecimal::contents_of(document, &page.dict)
-                .iter()
-                .any(|id| streams.contains(id))
-            {
-                return Some(index);
-            }
-            let mut queue = super::rewrite::appearance_streams(document, &page.dict);
-            resource_entries(document, &page.resources, &mut queue);
-            reached_from(document, queue)
-                .iter()
-                .any(|id| streams.contains(id))
-                .then_some(index)
-        })
-        .collect()
+    let pages = reaching.pages_taking(&functions, annotations_reach)?;
+    let left = identity.is_disjoint(annotations_reach)
+        && reaching.pages(identity.iter().copied()).is_subset(&pages);
+    left.then_some(pages)
 }
 
 /// How many objects [`reached_from_annotations`] visits before it stops; past it the walk keeps
@@ -807,27 +716,36 @@ fn reached_from(document: &Document, mut queue: Vec<Object>) -> BTreeSet<ObjectI
         if !reached.insert(id) {
             continue;
         }
-        let object = document.get(id);
-        let dict = match &object {
-            Object::Stream(stream) => &stream.dict,
-            Object::Dictionary(dict) => dict,
-            _ => continue,
-        };
-        // A type 5 halftone's components (ISO 32000-2 §10.6.5.6's Table 132), where this object
-        // is one: the halftone row names the type 5 halftone, and its components are below it.
-        if document.get_key(dict, "HalftoneType").as_integer() == Some(5) {
-            queue.extend(dict.iter().map(|(_, component)| component.clone()));
-        }
-        // A Type 3 font's glyph procedures, where this object is one.
-        if let Some(procedures) = document.get_key(dict, "CharProcs").as_dict() {
-            queue.extend(procedures.iter().map(|(_, procedure)| procedure.clone()));
-        }
-        let resources = document.get_key(dict, "Resources");
-        if let Some(resources) = resources.as_dict() {
-            resource_entries(document, resources, &mut queue);
-        }
+        queue.extend(followed(document, id));
     }
     reached
+}
+
+/// What the walk follows from the object `id`: a halftone's components, a font's glyph procedures
+/// and what its own `/Resources` names.
+fn followed(document: &Document, id: ObjectId) -> Vec<Object> {
+    #[cfg(test)]
+    super::counted::one(super::counted::Work::ObjectReached);
+    let mut below = Vec::new();
+    let object = document.get(id);
+    let dict = match &object {
+        Object::Stream(stream) => &stream.dict,
+        Object::Dictionary(dict) => dict,
+        _ => return below,
+    };
+    // A type 5 halftone's components (ISO 32000-2 §10.6.5.6's Table 132), where this object is
+    // one: the halftone row names the type 5 halftone, and its components are below it.
+    if document.get_key(dict, "HalftoneType").as_integer() == Some(5) {
+        below.extend(dict.iter().map(|(_, component)| component.clone()));
+    }
+    // A Type 3 font's glyph procedures, where this object is one.
+    if let Some(procedures) = document.get_key(dict, "CharProcs").as_dict() {
+        below.extend(procedures.iter().map(|(_, procedure)| procedure.clone()));
+    }
+    if let Some(resources) = document.get_key(dict, "Resources").as_dict() {
+        resource_entries(document, resources, &mut below);
+    }
+    below
 }
 
 /// The entries of one resource dictionary the walk follows: its forms, patterns and fonts, and the

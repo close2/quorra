@@ -43,7 +43,8 @@ pub(super) struct Restated {
     pub(super) operands: BTreeMap<ObjectId, usize>,
 }
 
-/// Every program [`ROW`] failed at, restated, or why one cannot be.
+/// Every program [`ROW`] failed at, restated, or why one cannot be: in the program the metrics
+/// route writes at the object where it writes one, so that its advances are not lost with it.
 ///
 /// # Errors
 ///
@@ -52,6 +53,7 @@ pub(super) struct Restated {
 pub(super) fn restated(
     document: &Document,
     input: &pdf_archive::Report,
+    metrics: Option<&super::fonts::Metrics>,
 ) -> Result<Restated, Because> {
     let refused = Because::NotBuiltYet(NOT_RESTATED);
     let (named, elsewhere) = super::sites::objects_named(input, &[ROW])?;
@@ -60,7 +62,8 @@ pub(super) fn restated(
     }
     let mut restated = Restated::default();
     for id in named {
-        let Object::Stream(stream) = document.get(id) else {
+        let advances = metrics.and_then(|metrics| metrics.at.get(&id)).cloned();
+        let Object::Stream(stream) = advances.unwrap_or_else(|| document.get(id)) else {
             return Err(refused);
         };
         let original = document

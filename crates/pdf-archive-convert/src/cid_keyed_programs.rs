@@ -44,6 +44,11 @@ pub(super) struct Rekeyed {
 
 /// Every `CIDFont` [`ROW`] failed at, its program written again, or why one cannot be.
 ///
+/// `restated` answers the program another preparation writes at an object, where one does. The
+/// CID-keyed program is made from that one, because it is the only program the object is given:
+/// the restatement's repair crosses into it, and the map leaves the `CIDFont` with the program
+/// that states it (`doc/adr/9775`).
+///
 /// # Errors
 ///
 /// [`NOT_REKEYED`] where any failing `CIDFont` is outside what the module comment lists; a
@@ -51,6 +56,7 @@ pub(super) struct Rekeyed {
 pub(super) fn rekeyed(
     document: &Document,
     input: &pdf_archive::Report,
+    restated: &dyn Fn(ObjectId) -> Option<Object>,
 ) -> Result<Rekeyed, Because> {
     let refused = Because::NotBuiltYet(NOT_REKEYED);
     let (named, elsewhere) = super::sites::objects_named(input, &[ROW])?;
@@ -62,7 +68,12 @@ pub(super) fn rekeyed(
         let Object::Dictionary(cidfont) = document.get(id) else {
             return Err(refused);
         };
-        let (at, stream) = program_of(document, &cidfont).ok_or(refused.clone())?;
+        let (at, filed) = program_of(document, &cidfont).ok_or(refused.clone())?;
+        let stream = match restated(at) {
+            Some(Object::Stream(stream)) => stream,
+            Some(_) => return Err(refused),
+            None => filed,
+        };
         if rekeyed.programs.contains_key(&at) {
             return Err(refused);
         }

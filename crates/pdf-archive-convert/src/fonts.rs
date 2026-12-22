@@ -86,6 +86,8 @@ mod notices;
 mod pack;
 mod photographed;
 mod rekeyed;
+mod shared_programs;
+mod sharers;
 mod truetype_cmap;
 mod twin_codes;
 mod untagged;
@@ -765,6 +767,9 @@ pub(super) struct Substitutes {
     /// The program stream each shipped face was written to, so that one document's fonts naming
     /// the same face share one copy of it.
     pub(super) programs: BTreeMap<&'static str, ObjectId>,
+    /// The program stream each program written into a file's own descriptor was written to, so
+    /// that two descriptors given the same bytes name one stream (`doc/adr/9774`).
+    embedded: shared_programs::Embedded,
     /// What the CJK pack's route wrote into each descriptor, so that a font met again widens the
     /// one subset rather than writing a second (`doc/adr/2302`).
     packed: BTreeMap<ObjectId, pack::Packed>,
@@ -946,6 +951,9 @@ pub(super) struct Metrics {
     /// The font dictionaries whose `/Encoding` names a twin code for its character, each with
     /// the encoding written (`twin_codes`, `doc/adr/3153`).
     pub(super) encodings: BTreeMap<ObjectId, Object>,
+    /// The program object written for each restatement made so far, so that two fonts asking the
+    /// same one of the same program share it (`doc/adr/9774`).
+    restated: BTreeMap<shared_programs::Restatement, ObjectId>,
 }
 
 /// Which of ISO 19005-4 section 6.2.10.5's two disagreements a conversion was asked to answer.
@@ -1041,7 +1049,11 @@ pub(super) fn restate_metrics(
 ) -> Result<Metrics, Because> {
     let mut metrics = Metrics::default();
     let fonts = shown_fonts::each_font_once(survey);
-    for used in fonts.iter().map(Cow::as_ref).filter(|used| used.rendered) {
+    let mut drawing = sharers::Sharers::new(document, &fonts);
+    for (position, used) in fonts.iter().map(Cow::as_ref).enumerate() {
+        if !used.rendered {
+            continue;
+        }
         let Some((font, embedded)) = own_program(document, used) else {
             continue;
         };
@@ -1055,15 +1067,8 @@ pub(super) fn restate_metrics(
         } else {
             (BTreeMap::new(), None)
         };
-        // The same question going down the page, asked only of a font a `CMap` sets vertically:
-        // §9.7.5.1's `/WMode` is what [`pdf_font::LoadedFont::is_vertical`] answers, and it is
-        // the condition ISO 19005-4 section 6.2.10.5's third paragraph states.
-        let heights: BTreeMap<u16, f32> = if wants.vertical && font.is_vertical() {
-            shown_heights(&font, used)?
-                .into_iter()
-                .filter(|(_, (stated, program))| program.is_some_and(|own| disagrees(*stated, own)))
-                .map(|(glyph, (stated, _))| (glyph, stated))
-                .collect()
+        let heights = if wants.vertical {
+            heights_to_restate(&font, used)?
         } else {
             BTreeMap::new()
         };
@@ -1075,76 +1080,67 @@ pub(super) fn restate_metrics(
             .as_stream()
             .and_then(|stream| document.decoded_stream_data(stream))
             .ok_or(Because::NotBuiltYet(PROGRAM_NOT_DECODED))?;
+        let filed = std::sync::Arc::clone(&bytes);
         let bytes = as_read::to_restate(document, used, embedded.format, bytes)?;
         let widths = match embedded.format {
             Filed::Type1 => with_seac_partners(&bytes, widths, &font, used),
             Filed::Read(_) => widths,
         };
-        let Object::Stream(stream) = document.get(embedded.at) else {
-            return Err(Because::NotBuiltYet(PROGRAM_NOT_DECODED));
-        };
-        let (restated, lengths) = match embedded.format {
-            Filed::Read(format) => {
-                let mut restated = twins
-                    .as_ref()
-                    .map_or_else(|| bytes.to_vec(), |twins| twins.program.clone());
-                if !widths.is_empty() {
-                    restated = pdf_font::restate::with_widths(&restated, format, &widths)
-                        .map_err(|_| not_restatable(format))?;
-                }
-                if !heights.is_empty() {
-                    restated =
-                        pdf_font::restate::with_vertical_advances(&restated, format, &heights)
-                            .map_err(|_| Because::NotBuiltYet(VERTICAL_NOT_RESTATABLE))?;
-                }
-                restated = renamed_modified(&restated, format)?;
-                proves(&restated, format, &widths, &heights)?;
-                (restated, None)
-            }
-            Filed::Type1 => {
-                let restated = type1_restated(document, &stream.dict, &bytes, &widths, &heights)?;
-                (restated.program, Some(restated.lengths))
-            }
-        };
-        let mut stream = program_stream(Some(&stream.dict), &restated, embedded.length1)
-            .and_then(|written| cff_notdef_glyph::with_lengths(written, lengths))
-            .ok_or(Because::NotBuiltYet(PROGRAM_NOT_ENCODED))?;
-        notices::attach(document, &bytes, &mut stream, spare, &mut metrics.written)?;
-        // **A program another font shares is restated in a copy where restating it in place would
-        // change what the other font draws**: §9.6.3's widths of the other dictionary agreed with
-        // the program as it was, and ISO 19005-2 section 6.2.11.5 would fail them against the new
-        // advances. The copy is this font's own descriptor and program, the file's own objects
-        // with the advances restated, so nothing a page shows is new (`doc/adr/2640`).
-        let shares = metrics.at.contains_key(&embedded.at)
-            || another_font_differs(
-                document, &fonts, used, &embedded, &widths, &heights, &metrics,
-            );
-        let at = if shares {
-            copy_on_write(document, used, &embedded, stream, spare, &mut metrics)?
-        } else {
-            metrics.at.insert(embedded.at, stream);
-            embedded.at
-        };
-        if !widths.is_empty() || twins.is_some() {
-            metrics.horizontal.insert(at);
-        }
-        if !heights.is_empty() {
-            metrics.vertical.insert(at);
-        }
-        let twin_codes = match twins {
-            Some(twins) => {
-                metrics.encodings.insert(twins.font, twins.encoding);
-                twins.codes
-            }
-            None => Vec::new(),
-        };
-        metrics.done.push(RestatedFont {
-            resource: used.name.clone(),
-            requested: base_font(document, &used.dict),
-            glyphs: widths.len(),
-            heights: heights.len(),
-            twin_codes,
+        // A font asking for what an earlier one was given draws from the program written for that
+        // one: the same bytes restated alike are the same program (`doc/adr/9774`).
+        let asked = twins.is_none().then(|| {
+            shared_programs::Restatement::new(
+                &embedded,
+                std::sync::Arc::ptr_eq(&filed, &bytes),
+                &widths,
+                &heights,
+            )
         });
+        let held = asked
+            .as_ref()
+            .and_then(|asked| metrics.restated.get(asked))
+            .copied();
+        let at = if let Some(at) = held {
+            if at != embedded.at {
+                let holder = name_the_copy(document, used, &embedded, at, spare, &mut metrics)?;
+                drawing.redirect(holder);
+            }
+            at
+        } else {
+            let mut stream = restated_stream(
+                document,
+                &embedded,
+                &bytes,
+                twins.as_ref(),
+                (&widths, &heights),
+            )?;
+            notices::attach(document, &bytes, &mut stream, spare, &mut metrics.written)?;
+            // **A program another font shares is restated in a copy where restating it in place
+            // would change what the other font draws**: §9.6.3's widths of the other dictionary
+            // agreed with the program as it was, and ISO 19005-2 section 6.2.11.5 would fail them
+            // against the new advances. The copy is this font's own descriptor and program, the
+            // file's own objects with the advances restated, so nothing a page shows is new
+            // (`doc/adr/2640`).
+            if metrics.at.contains_key(&embedded.at)
+                || drawing.another_differs(embedded.at, position, &widths, &heights)
+            {
+                let program = spare
+                    .take(document)
+                    .ok_or(Because::NotBuiltYet(SHARED_PROGRAM_NOT_COPIED))?;
+                let holder =
+                    name_the_copy(document, used, &embedded, program, spare, &mut metrics)?;
+                drawing.redirect(holder);
+                metrics.written.insert(program, stream);
+                program
+            } else {
+                metrics.at.insert(embedded.at, stream);
+                embedded.at
+            }
+        };
+        if let Some(asked) = asked {
+            metrics.restated.insert(asked, at);
+        }
+        note_restated(document, used, (at, &widths, &heights), twins, &mut metrics);
     }
     if metrics.at.is_empty() && metrics.descriptors.is_empty() {
         return Err(Because::NotBuiltYet(NO_PROGRAM_TO_RESTATE));
@@ -1152,63 +1148,100 @@ pub(super) fn restate_metrics(
     Ok(metrics)
 }
 
-/// Whether a font other than `used` draws from the same program and states, for a glyph it shows,
-/// an advance the restated `widths` or `heights` contradict.
-///
-/// A font that cannot be read is counted as one that differs: whether restating the program in
-/// place would break it is then unknown, and the copy costs two objects where the guess could
-/// cost the other font its agreement.
-fn another_font_differs(
+/// Records that `used` draws from the program restated at `at`, and in which directions.
+fn note_restated(
     document: &Document,
-    fonts: &[Cow<'_, SelectedFont>],
     used: &SelectedFont,
-    embedded: &Embedded,
-    widths: &BTreeMap<u16, f32>,
-    heights: &BTreeMap<u16, f32>,
-    metrics: &Metrics,
-) -> bool {
-    fonts.iter().map(Cow::as_ref).any(|other| {
-        let same = match (other.id, used.id) {
-            (Some(left), Some(right)) => left == right,
-            (None, None) => other.dict == used.dict,
-            _ => false,
-        };
-        let redirected = holder_of(document, other)
-            .is_some_and(|holder| metrics.descriptors.contains_key(&holder));
-        let draws_from_it = descriptor_dict(document, other)
-            .and_then(|descriptor| embedded_program(document, &descriptor))
-            .is_some_and(|program| program.at == embedded.at);
-        if same || redirected || !draws_from_it {
-            return false;
+    (at, widths, heights): (ObjectId, &BTreeMap<u16, f32>, &BTreeMap<u16, f32>),
+    twins: Option<EmbeddedTwins>,
+    metrics: &mut Metrics,
+) {
+    if !widths.is_empty() || twins.is_some() {
+        metrics.horizontal.insert(at);
+    }
+    if !heights.is_empty() {
+        metrics.vertical.insert(at);
+    }
+    let twin_codes = match twins {
+        Some(twins) => {
+            metrics.encodings.insert(twins.font, twins.encoding);
+            twins.codes
         }
-        let Some((font, _)) = own_program(document, other) else {
-            return true;
-        };
-        let contradicts = |stated: Result<BTreeMap<u16, (f32, Option<f32>)>, Because>,
-                           restated: &BTreeMap<u16, f32>| {
-            stated.map_or(true, |stated| {
-                stated.iter().any(|(glyph, (stated, _))| {
-                    restated
-                        .get(glyph)
-                        .is_some_and(|restated| disagrees(*stated, *restated))
-                })
-            })
-        };
-        (!widths.is_empty() && contradicts(shown_widths(&font, other, &[]), widths))
-            || (!heights.is_empty()
-                && font.is_vertical()
-                && contradicts(shown_heights(&font, other), heights))
-    })
+        None => Vec::new(),
+    };
+    metrics.done.push(RestatedFont {
+        resource: used.name.clone(),
+        requested: base_font(document, &used.dict),
+        glyphs: widths.len(),
+        heights: heights.len(),
+        twin_codes,
+    });
 }
 
-/// Writes `stream` into a fresh object, with a copy of `used`'s descriptor naming it, and points
-/// the dictionary that names the descriptor at the copy; the program's own object is left to the
-/// fonts that still share it. Returns the fresh program's object.
-fn copy_on_write(
+/// The vertical displacement to restate each glyph of an embedded program to: [`widths_to_restate`]'s
+/// question going down the page, asked only of a font a `CMap` sets vertically.
+///
+/// §9.7.5.1's `/WMode` is what [`pdf_font::LoadedFont::is_vertical`] answers, and it is the
+/// condition ISO 19005-4 section 6.2.10.5's third paragraph states.
+fn heights_to_restate(
+    font: &LoadedFont,
+    used: &SelectedFont,
+) -> Result<BTreeMap<u16, f32>, Because> {
+    if !font.is_vertical() {
+        return Ok(BTreeMap::new());
+    }
+    Ok(shown_heights(font, used)?
+        .into_iter()
+        .filter(|(_, (stated, program))| program.is_some_and(|own| disagrees(*stated, own)))
+        .map(|(glyph, (stated, _))| (glyph, stated))
+        .collect())
+}
+
+/// The stream of `embedded`'s program with `widths` and `heights` stated in it, over the copy
+/// holding the twin codes' glyphs where there are any, read back and proved.
+fn restated_stream(
+    document: &Document,
+    embedded: &Embedded,
+    bytes: &[u8],
+    twins: Option<&EmbeddedTwins>,
+    (widths, heights): (&BTreeMap<u16, f32>, &BTreeMap<u16, f32>),
+) -> Result<Object, Because> {
+    let Object::Stream(stream) = document.get(embedded.at) else {
+        return Err(Because::NotBuiltYet(PROGRAM_NOT_DECODED));
+    };
+    let (restated, lengths) = match embedded.format {
+        Filed::Read(format) => {
+            let mut restated = twins.map_or_else(|| bytes.to_vec(), |twins| twins.program.clone());
+            if !widths.is_empty() {
+                restated = pdf_font::restate::with_widths(&restated, format, widths)
+                    .map_err(|_| not_restatable(format))?;
+            }
+            if !heights.is_empty() {
+                restated = pdf_font::restate::with_vertical_advances(&restated, format, heights)
+                    .map_err(|_| Because::NotBuiltYet(VERTICAL_NOT_RESTATABLE))?;
+            }
+            restated = renamed_modified(&restated, format)?;
+            proves(&restated, format, widths, heights)?;
+            (restated, None)
+        }
+        Filed::Type1 => {
+            let restated = type1_restated(document, &stream.dict, bytes, widths, heights)?;
+            (restated.program, Some(restated.lengths))
+        }
+    };
+    program_stream(Some(&stream.dict), &restated, embedded.length1)
+        .and_then(|written| cff_notdef_glyph::with_lengths(written, lengths))
+        .ok_or(Because::NotBuiltYet(PROGRAM_NOT_ENCODED))
+}
+
+/// Writes a copy of `used`'s descriptor naming `program`, a restated copy of the program it named,
+/// and points the dictionary that names the descriptor at it; the program's own object is left to
+/// the fonts that still share it. Returns the dictionary.
+fn name_the_copy(
     document: &Document,
     used: &SelectedFont,
     embedded: &Embedded,
-    stream: Object,
+    program: ObjectId,
     spare: &mut Spare,
     metrics: &mut Metrics,
 ) -> Result<ObjectId, Because> {
@@ -1224,13 +1257,11 @@ fn copy_on_write(
         .into_iter()
         .find(|key| copy.get(key).and_then(Object::as_reference) == Some(embedded.at))
         .ok_or(not_copied.clone())?;
-    let program = spare.take(document).ok_or(not_copied.clone())?;
     let copied = spare.take(document).ok_or(not_copied)?;
     copy.insert(Name::new(key.as_bytes()), Object::Reference(program));
-    metrics.written.insert(program, stream);
     metrics.written.insert(copied, Object::Dictionary(copy));
     metrics.descriptors.insert(holder, (copied, program));
-    Ok(program)
+    Ok(holder)
 }
 
 /// The indirect dictionary that names a rendered font's descriptor: the font's own for a simple
@@ -2219,33 +2250,40 @@ fn embed_pass(
         } else {
             program
         };
-        let at = spare
-            .take(document)
-            .ok_or(Because::NotBuiltYet(NO_SPARE_OBJECT))?;
-        let mut stream = program_stream(
-            subtype_dictionary(row).as_ref(),
-            &program,
-            row.key == "FontFile2",
-        )
-        .ok_or(Because::NotBuiltYet(PROGRAM_NOT_ENCODED))?;
-        if let Face::Pack(..) = face {
-            notices::attach_notice(
-                document,
-                lgc_pack::LICENCE,
-                &mut stream,
-                spare,
-                &mut substitutes.written,
-            )?;
+        let digest = shared_programs::digest(&program);
+        let at = if let Some(at) = substitutes.embedded.find(row, &digest) {
+            at
         } else {
-            notices::attach(
-                document,
-                face.program(),
-                &mut stream,
-                spare,
-                &mut substitutes.written,
-            )?;
-        }
-        substitutes.written.insert(at, stream);
+            let at = spare
+                .take(document)
+                .ok_or(Because::NotBuiltYet(NO_SPARE_OBJECT))?;
+            let mut stream = program_stream(
+                subtype_dictionary(row).as_ref(),
+                &program,
+                row.key == "FontFile2",
+            )
+            .ok_or(Because::NotBuiltYet(PROGRAM_NOT_ENCODED))?;
+            if let Face::Pack(..) = face {
+                notices::attach_notice(
+                    document,
+                    lgc_pack::LICENCE,
+                    &mut stream,
+                    spare,
+                    &mut substitutes.written,
+                )?;
+            } else {
+                notices::attach(
+                    document,
+                    face.program(),
+                    &mut stream,
+                    spare,
+                    &mut substitutes.written,
+                )?;
+            }
+            substitutes.written.insert(at, stream);
+            substitutes.embedded.insert(row, digest, at);
+            at
+        };
         // A subset is named by §9.9.2 in both places the clause names (`doc/adr/2939`), and a
         // font whose own name is no UTF-8 by the program embedded for it (`doc/adr/3210`).
         let program_name = subset_name.or_else(|| {
@@ -2962,6 +3000,8 @@ fn single_byte(code: Code) -> Option<u8> {
 /// whose bytes it must not rewrite.
 fn own_program(document: &Document, used: &SelectedFont) -> Option<(LoadedFont, Embedded)> {
     let embedded = embedded_program(document, &descriptor_dict(document, used)?)?;
+    #[cfg(test)]
+    super::counted::one(super::counted::Work::ProgramLoaded);
     let font = LoadedFont::load(document, &used.dict, &used.name).ok()?;
     (!font.is_substituted()).then_some((font, embedded))
 }

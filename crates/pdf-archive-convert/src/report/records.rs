@@ -146,6 +146,7 @@ impl Conversion {
             conformed: _,
             decided: _,
             not_checked: _,
+            cuts: _,
             achieved: _,
             profile: _,
             recorded: _,

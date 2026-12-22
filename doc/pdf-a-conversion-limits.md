@@ -839,10 +839,11 @@ require `NeedAppearances` to be absent or false (-2 §6.4.1, -4 §6.4.1).
   question is asked once, before the run — `construct = true | false` at
   `forms/need-appearances-absent-or-false`, with `true` the default because §12.7.3's Table 224
   makes removing the flag the *claim* that streams have been provided for every visible widget.
-  The population is that obligation's: visible by §12.5.3's Table 167 and with no `/N` by
-  §12.5.5's Table 170, so a widget its producer already gave a stream keeps the producer's bytes,
-  and a widget whose appearance cannot be built leaves the flag standing with its field named in
-  the report. `doc/adr/1257`.
+  The population is what the flag has a reader construct: a visible widget (§12.5.3's Table 167)
+  with no `/N` by §12.5.5's Table 170, and one of a text or choice field, whose stored stream has
+  the field's value laid out in it again as the window lays it out. Any other widget its producer
+  gave a stream keeps the producer's bytes, and a widget whose appearance cannot be built leaves
+  the flag standing with its field named in the report. `doc/adr/1257`, `doc/adr/9773`.
 - **A rollover or down appearance that is the normal one again goes without asking** (ADR 6103).
   The `/N`-only rule removes `/R` and `/D`, which loses the producer's artwork for those states
   and is asked for. §12.5.5's Table 170 defaults both to `/N`, so where each is the same object as

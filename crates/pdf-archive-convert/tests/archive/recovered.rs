@@ -1862,3 +1862,47 @@ fn a_rebuilt_structure_reaching_a_stream_whose_decryption_failed_is_refused_by_n
         );
     }
 }
+
+/// A tree with one node lacking `/Kids`, so that the source is rebuilt, and one page object under
+/// a node whose font and box it inherits, the page's own `/Parent` as `parent` states it.
+fn a_page_whose_parent_entry_is(parent: &str) -> Vec<u8> {
+    let page = format!("<< /Type /Page {parent} /Contents 6 0 R >>");
+    file(
+        &[
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 1 >>",
+            "<< /Type /Pages /Parent 2 0 R /Kids [4 0 R] /Count 1 /MediaBox [0 0 123 456] \
+             /Rotate 90 /Resources << /Properties << /Held 7 0 R >> >> >>",
+            &page,
+            "<< /Type /Pages /Parent 2 0 R /Count 0 /MediaBox [0 0 9 9] >>",
+            "<< /Length 0 >>\nstream\n\nendstream",
+            "<< /Kept true >>",
+        ],
+        "/Root 1 0 R",
+    )
+}
+
+#[test]
+fn a_page_inherits_from_the_node_that_holds_it_whatever_its_parent_entry_names() {
+    // §7.7.3.4: an attribute omitted from a page "shall be inherited from an ancestor node". The
+    // reader comes down through `/Kids`, so a page naming no `/Parent`, or the node beside its
+    // own, was drawn with its holder's entries, and those are what the rebuilt page states.
+    for parent in ["", "/Parent 5 0 R", "/Parent 3 0 R"] {
+        let source = a_page_whose_parent_entry_is(parent);
+        for target in TARGETS {
+            let (_, document, _) = recovered(&source, target);
+            let page = pdf_model::Pages::new(&document).get(0).expect("the page");
+            assert_eq!(
+                page.media_box,
+                [0.0, 0.0, 123.0, 456.0],
+                "{parent} {target}"
+            );
+            assert_eq!(page.rotate, 90, "{parent} {target}");
+            assert!(
+                page.resources.get("Properties").is_some(),
+                "{parent} {target}: {:?}",
+                page.resources
+            );
+        }
+    }
+}

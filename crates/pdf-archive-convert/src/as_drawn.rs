@@ -665,7 +665,8 @@ fn drawn_the_same(
     at: &BTreeMap<ObjectId, Object>,
     written_out: &BTreeSet<ObjectId>,
 ) -> Option<BTreeSet<(ObjectId, &'static str)>> {
-    let pages = super::fenced::pages_drawing(document, written_out);
+    let pages = super::fenced::Reaching::of(document, super::fenced::From::Drawn)
+        .pages(written_out.iter().copied());
     if pages.is_empty() || pages.len() > MOST_PAGES_PROVED {
         return None;
     }

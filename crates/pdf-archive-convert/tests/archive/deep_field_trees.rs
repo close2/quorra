@@ -139,3 +139,42 @@ fn an_array_of_fields_its_own_direct_fields_name_ends_the_conversion() {
         }
     }
 }
+
+/// ADR 4393: a reading that stops at a bound of the reader's own is not whole, and a verdict over
+/// it says so. The conversion's report says it of the file read and of the file written, in the
+/// words `check` uses, whether the source was converted or copied as it stood.
+#[test]
+fn a_reading_that_stopped_at_a_bound_is_named_in_the_conversions_report() {
+    for target in TARGETS {
+        // Fields stating no type and no value: nothing here is a signature, so nothing refuses.
+        let source = a_chain_of_fields(300, "/FT /Tx", "", "null", target);
+        let cut = holds(&source, target)
+            .cuts
+            .iter()
+            .map(pdf_archive::report::cut_says)
+            .next()
+            .unwrap_or_else(|| panic!("{target}: the check names the bound"));
+        let (report, output) = convert(&source, target, Authorisations::default());
+        let output = written(&report, output);
+        let conversion = conversion(&report);
+        assert!(!conversion.cuts.is_empty(), "{target}: of the source");
+        assert_eq!(
+            conversion.achieved.as_ref().expect("a verdict").cuts,
+            holds(&output, target).cuts,
+            "{target}: of the output"
+        );
+        let text = conversion.render();
+        for whose in [
+            "the source was not fully read",
+            "the output was not fully read",
+        ] {
+            assert!(text.contains(whose), "{target}: {text}");
+        }
+        assert!(text.contains(&cut), "{target}: {cut} in {text}");
+        let json = conversion.to_json().render();
+        assert!(
+            json.matches("\"archive/field-parent-chain\"").count() >= 2,
+            "{target}: {json}"
+        );
+    }
+}

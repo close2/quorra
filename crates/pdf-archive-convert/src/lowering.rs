@@ -887,7 +887,8 @@ fn is_namespace_key(construct: &Construct) -> bool {
 /// - the stated reading ends at a PDF 1.7 type and the PDF 1.7 reading at none: `/RoleMap` can
 ///   carry the producer's own mapping, and does where writing it changes no other element's
 ///   reading — no element stating no namespace has the same `/S`, no role map entry already names
-///   it as a key or a target, and every namespaced element of that `/S` maps to the same type;
+///   it as a key or a target, and every namespaced element of that `/S` maps to the same type,
+///   none of them to no PDF 1.7 type;
 /// - the PDF 1.7 reading ends at no standard type and no such entry can be written: unmapped;
 /// - the PDF 1.7 reading ends at another standard type: read otherwise, and refused, since a PDF
 ///   1.7 reader would then read the element as a type its producer did not state.
@@ -917,8 +918,9 @@ impl Readings {
         // Each `/S` a namespaced element would have `/RoleMap` carry, with every type its
         // namespaces map it to and how many elements state it.
         let mut wanted: BTreeMap<String, (BTreeSet<String>, usize)> = BTreeMap::new();
-        // Each `/S` an element stating no namespace states, whose reading an entry would change.
-        let mut unnamespaced = BTreeSet::new();
+        // Each `/S` an entry would change the reading of: one an element stating no namespace
+        // states, and one an element of a namespace that maps it to no PDF 1.7 type does.
+        let mut read_elsewhere = BTreeSet::new();
         for (_, child) in &walk.items {
             let Child::Element(element) = child else {
                 continue;
@@ -928,7 +930,7 @@ impl Readings {
                 .as_name()
                 .map_or_default(|name| String::from_utf8_lossy(&name.0).into_owned());
             if element.get("NS").is_none() {
-                unnamespaced.insert(stated_name);
+                read_elsewhere.insert(stated_name);
                 continue;
             }
             let stated = tree.mapped_role(document, element);
@@ -954,8 +956,14 @@ impl Readings {
                     entry.0.insert(stated.name.clone());
                     entry.1 = entry.1.saturating_add(1);
                 }
-                (None, None) => tally(&mut readings.unmapped, shown(&stated_name)),
-                (_, Some(_)) => tally(&mut readings.otherwise, shown(&stated.name)),
+                (None, None) => {
+                    tally(&mut readings.unmapped, shown(&stated_name));
+                    read_elsewhere.insert(stated_name);
+                }
+                (_, Some(_)) => {
+                    tally(&mut readings.otherwise, shown(&stated.name));
+                    read_elsewhere.insert(stated_name);
+                }
             }
         }
         if wanted.is_empty() {
@@ -966,7 +974,7 @@ impl Readings {
         let mut entries = BTreeMap::new();
         for (from, (targets, places)) in wanted {
             let writable = held.is_some_and(|held| !held.names(&from))
-                && !unnamespaced.contains(&from)
+                && !read_elsewhere.contains(&from)
                 && targets.len() == 1;
             match targets.into_iter().next() {
                 Some(to) if writable => {

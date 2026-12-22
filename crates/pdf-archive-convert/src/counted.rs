@@ -5,6 +5,7 @@
 //! the machine. Compiled into the tests alone.
 
 use std::cell::Cell;
+use std::fmt::Write as _;
 
 /// A step whose number of runs a test bounds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,11 +25,21 @@ pub(crate) enum Work {
     DescendantRead,
     /// A font of the survey read in the search for one object's.
     SurveyRead,
+    /// A font loaded from its own embedded program.
+    ProgramLoaded,
+    /// A metadata packet read for the structure fields its value types leave out.
+    PacketRead,
+    /// One width claimed of a Type 3 procedure compared with a group's.
+    ClaimCompared,
+    /// An entry of a `/Properties` dictionary examined.
+    PropertyExamined,
+    /// An object visited by the walk for the pages an object is reached from.
+    ObjectReached,
 }
 
 thread_local! {
     /// How often each step has run on this thread.
-    static COUNTS: [Cell<usize>; 7] = const { [const { Cell::new(0) }; 7] };
+    static COUNTS: [Cell<usize>; 12] = const { [const { Cell::new(0) }; 12] };
 }
 
 /// Records that `work` ran once.
@@ -46,4 +57,33 @@ pub(crate) fn during<T>(work: Work, run: impl FnOnce() -> T) -> (T, usize) {
     let before = read();
     let answer = run();
     (answer, read().saturating_sub(before))
+}
+
+/// A file holding `objects`, numbered from 1, the first its catalogue.
+pub(crate) fn file_of(objects: &[Vec<u8>]) -> pdf_syntax::Document {
+    let mut bytes = b"%PDF-1.7\n".to_vec();
+    let mut table = String::from("0000000000 65535 f \n");
+    for (number, object) in (1_usize..).zip(objects) {
+        writeln!(table, "{:010} 00000 n ", bytes.len()).expect("a string takes text");
+        bytes.extend_from_slice(format!("{number} 0 obj\n").as_bytes());
+        bytes.extend_from_slice(object);
+        bytes.extend_from_slice(b"\nendobj\n");
+    }
+    let (at, size) = (bytes.len(), objects.len().saturating_add(1));
+    bytes.extend_from_slice(
+        format!(
+            "xref\n0 {size}\n{table}trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{at}\n\
+             %%EOF\n"
+        )
+        .as_bytes(),
+    );
+    pdf_syntax::Document::open(bytes).expect("the fixture opens")
+}
+
+/// A stream object of `data`, `entries` in its dictionary beside its `/Length`.
+pub(crate) fn stream_of(entries: &str, data: &[u8]) -> Vec<u8> {
+    let mut out = format!("<< {entries} /Length {} >>\nstream\n", data.len()).into_bytes();
+    out.extend_from_slice(data);
+    out.extend_from_slice(b"\nendstream");
+    out
 }

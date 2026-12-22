@@ -285,14 +285,19 @@ pub(crate) struct FieldAppearances {
     pub(crate) unconstructed: Vec<String>,
 }
 
-/// Constructs the appearance of every visible widget the file provides none for.
+/// Constructs the appearance of every visible widget the flag has a reader construct one for.
 ///
-/// **The population is the writer obligation's own, and nothing wider.** Table 224 asks for
-/// streams for the *visible* widgets, so §12.5.3's Table 167 decides which those are — a widget
-/// whose `Hidden` or `NoView` bit is set is one no reader draws, and giving it marks would be this
-/// converter deciding it should be seen. And a widget whose `/AP` already states an `/N` has been
-/// provided for: the producer's bytes stay, because §12.7.2 makes the consistency of a stated
-/// stream with its field's value the producer's obligation and the file kept it.
+/// **Two populations, and both are the flag's own.** Table 224 asks a writer for streams for the
+/// *visible* widgets, so §12.5.3's Table 167 decides which those are — a widget whose `Hidden` or
+/// `NoView` bit is set is one no reader draws, and giving it marks would be this converter
+/// deciding it should be seen. Of those, one whose `/AP` states no `/N` has none provided. And one
+/// that states an `/N` for a text or choice field is laid out again from the field's value: the
+/// flag is the writer's statement that its streams may not match the values, §12.7.4.3 gives the
+/// layout for exactly those two types, and the window sets the stored value aside under it. Which
+/// widgets those are, and what of the stored stream stays, is
+/// [`pdf_model::appearance::for_widget_in`]'s answer, the one a merge writes too, so the archive
+/// shows what the window showed (`doc/adr/9773`). Every other stored appearance is what a reader
+/// draws under the flag, and keeps its producer's bytes.
 ///
 /// `already` is the population the section 6.3.3 rewrite writes for, passed in so that a widget
 /// with no appearance dictionary at all is written once rather than by two rewrites racing for
@@ -311,6 +316,7 @@ pub(super) fn prepare_field_appearances(
     (spare, subset_names): (&mut Spare, &mut SubsetNames),
 ) -> Result<FieldAppearances, Because> {
     let mut found = FieldAppearances::default();
+    lay_out_stored_values(document, target, &mut found, spare, subset_names)?;
     for widget in pdf_archive::visible_widgets(document, target) {
         let annotation = widget
             .at
@@ -349,6 +355,99 @@ pub(super) fn prepare_field_appearances(
     found.unconstructed.sort_unstable();
     found.unconstructed.dedup();
     Ok(found)
+}
+
+/// The visible widgets that state a normal appearance, each whose value the flag has a reader lay
+/// out again written with that layout ([`prepare_field_appearances`]' second population).
+fn lay_out_stored_values(
+    document: &Document,
+    target: Target,
+    found: &mut FieldAppearances,
+    spare: &mut Spare,
+    subset_names: &mut SubsetNames,
+) -> Result<(), Because> {
+    let examination = pdf_archive::Examination::new(document, target);
+    for annotation in examination.annotations() {
+        let Some((widget, stored)) = stored_as_drawn(document, &annotation.dict) else {
+            continue;
+        };
+        let built = pdf_model::appearance::for_widget_in(document, &widget, subset_names);
+        if built
+            .as_ref()
+            .is_some_and(|built| built.owed.is_none() && built.stream == stored)
+        {
+            continue;
+        }
+        let at = annotation
+            .id
+            .ok_or(Because::NotBuiltYet(APPEARANCE_ON_A_DIRECT_ANNOTATION))?;
+        let Some(built) = built.filter(|built| built.owed.is_none()) else {
+            found.unconstructed.push(field_named(document, at));
+            continue;
+        };
+        // A widget two pages list is one object, and is given one appearance.
+        if found.at.contains_key(&at) {
+            continue;
+        }
+        let stream = spare
+            .take(document)
+            .ok_or(Because::NotBuiltYet(NO_SPARE_OBJECT))?;
+        found.at.insert(at, stream);
+        let laid = super::value_saves::kept(document, &stored, built.stream);
+        let form = streams_numbered(document, spare, &mut found.written, laid)?;
+        found.written.push((stream, form));
+        found.constructed.push(WrittenAppearance {
+            page: annotation.page,
+            subtype: "Widget".to_owned(),
+            stood_in: None,
+            blank_states: Vec::new(),
+        });
+    }
+    Ok(())
+}
+
+/// A visible widget and the stored normal appearance a reader draws it with, the widget's own
+/// `/AP` stating that one stream; `None` for an annotation that is no visible widget, or that
+/// draws no stored stream.
+///
+/// §12.5.5's Table 170 lets `/N` be a subdictionary of states, of which Table 166's `/AS` selects
+/// one by its name's bytes (§7.3.5), and the window lays a value out in the stream so selected.
+/// A `/Rect` of no extent shows nothing whatever the stream draws (§12.5.5's scale onto it), so a
+/// widget stating one has nothing to be laid out.
+fn stored_as_drawn(document: &Document, dict: &Dictionary) -> Option<(Dictionary, Object)> {
+    // Table 167's bits 2 and 6, `Hidden` and `NoView`.
+    const NOT_DRAWN: i64 = 0b10_0010;
+    let subtype = document.get_key(dict, "Subtype");
+    // not a repair: Table 166's own default of 0 for an absent `/F`.
+    let flags = document.get_key(dict, "F").as_integer().unwrap_or(0);
+    if subtype.as_name()?.as_bytes() != b"Widget" || flags & NOT_DRAWN != 0 {
+        return None;
+    }
+    let corners = document.get_key(dict, "Rect");
+    if let Some([left, bottom, right, top]) = corners.as_array() {
+        let same = |one: &Object, other: &Object| {
+            let (one, other) = (document.resolve(one), document.resolve(other));
+            one.as_number().is_some() && one.as_number() == other.as_number()
+        };
+        if same(left, right) || same(bottom, top) {
+            return None;
+        }
+    }
+    let stated = document
+        .get_key(dict, "AP")
+        .as_dict()
+        .and_then(|appearance| appearance.get("N").cloned())?;
+    let mut stored = document.resolve(&stated);
+    if let Object::Dictionary(states) = &stored {
+        let state = document.get_key(dict, "AS").as_name().cloned()?;
+        stored = document.resolve(states.get_by_name(&state)?);
+    }
+    stored.as_stream()?;
+    let mut appearance = Dictionary::new();
+    appearance.insert(Name::new(&b"N"[..]), stored.clone());
+    let mut widget = dict.clone();
+    widget.insert(Name::new(&b"AP"[..]), Object::Dictionary(appearance));
+    Some((widget, stored))
 }
 
 /// The appearance streams [`prepare_appearances`] and [`prepare_field_appearances`] will write,

@@ -868,14 +868,9 @@ fn only_ended(
         .then(|| ended.iter().map(|(_, by)| *by).collect())
 }
 
-/// Which earlier editor took out what one stream needed described, or `None` where it needed
-/// nothing before any editor either.
-///
-/// Asked of the packet as each editor before the describing ones left it, latest first: the
-/// first state in which `needs` holds is the one the next editor's cut ended. A stream that needed
-/// nothing in the producer's own packet is one the capped population reached without the row
-/// having failed there (ADR 2295), and has nothing to do.
-fn ended_by(edited: Edited<'_>, needs: impl Fn(Edited<'_>) -> bool) -> Option<EndedBy> {
+/// The packets as they stood before each cut that can end a stream's need of a description,
+/// latest first, each with the cut that came after.
+fn before_each_cut(edited: Edited<'_>) -> [(EndedBy, Edited<'_>); 3] {
     let before_the_description = Edited {
         described: None,
         fields: None,
@@ -890,15 +885,25 @@ fn ended_by(edited: Edited<'_>, needs: impl Fn(Edited<'_>) -> bool) -> Option<En
         cleaned: None,
         ..before_the_discard
     };
-    if needs(before_the_description) {
-        Some(EndedBy::Description)
-    } else if needs(before_the_discard) {
-        Some(EndedBy::Discard)
-    } else if needs(before_the_removal) {
-        Some(EndedBy::Removal)
-    } else {
-        None
-    }
+    [
+        (EndedBy::Description, before_the_description),
+        (EndedBy::Discard, before_the_discard),
+        (EndedBy::Removal, before_the_removal),
+    ]
+}
+
+/// Which earlier editor took out what one stream needed described, or `None` where it needed
+/// nothing before any editor either.
+///
+/// Asked of the packet as each editor before the describing ones left it, latest first: the
+/// first state in which `needs` holds is the one the next editor's cut ended. A stream that needed
+/// nothing in the producer's own packet is one the capped population reached without the row
+/// having failed there (ADR 2295), and has nothing to do.
+fn ended_by(edited: Edited<'_>, needs: impl Fn(Edited<'_>) -> bool) -> Option<EndedBy> {
+    before_each_cut(edited)
+        .into_iter()
+        .find(|(_, before)| needs(*before))
+        .map(|(by, _)| by)
 }
 
 /// Why a requirement is refused where it failed and neither describing editor found anything to
@@ -1571,20 +1576,36 @@ pub(super) fn prepare_field_descriptions(
         );
     }
     let undescribed_now = fields_by_packet(document, catalog, edited)?;
-    let still_failing = |at: ObjectId, before: Edited<'_>| {
-        fields_by_packet(document, catalog, before)
-            .is_ok_and(|packets| packets.iter().any(|(stated, ..)| *stated == at))
-    };
+    // Each state is read over the whole file once, the first time a stream needs it: past the
+    // bound on named places `failing` is every metadata stream, and a walk for each of them would
+    // cost the file's streams times its packets (`doc/adr/9774`).
+    let states = before_each_cut(edited).map(|(by, before)| {
+        let failing = std::cell::LazyCell::new(move || {
+            fields_by_packet(document, catalog, before).map_or_default(|packets| {
+                packets
+                    .into_iter()
+                    .map(|(at, ..)| at)
+                    .collect::<BTreeSet<ObjectId>>()
+            })
+        });
+        (by, failing)
+    });
+    let answered: BTreeSet<ObjectId> = out
+        .replaced
+        .iter()
+        .copied()
+        .chain(undescribed_now.iter().map(|(at, ..)| *at))
+        .collect();
     for &at in failing {
-        if out.replaced.contains(&at) || undescribed_now.iter().any(|(stated, ..)| *stated == at) {
+        if answered.contains(&at) {
             continue;
         }
-        if let Some(by) = ended_by(edited, |before| still_failing(at, before)) {
-            out.ended.push((at, by));
+        if let Some((by, _)) = states.iter().find(|(_, failing)| failing.contains(&at)) {
+            out.ended.push((at, *by));
         }
     }
     for (at, bytes, inherited, undescribed) in undescribed_now {
-        let inherited = inherited.as_deref();
+        let inherited = inherited.as_ref().map(|packet| packet.as_slice());
         let mut rows = Vec::with_capacity(undescribed.len());
         for field in &undescribed {
             if field.namespace != field.type_namespace {
@@ -1639,7 +1660,7 @@ pub(super) fn prepare_field_descriptions(
 type FieldsOfOnePacket = (
     ObjectId,
     Vec<u8>,
-    Option<Vec<u8>>,
+    Option<std::rc::Rc<Vec<u8>>>,
     Vec<pdf_archive::UndescribedField>,
 );
 
@@ -1655,7 +1676,9 @@ fn fields_by_packet(
     let catalog_packet = catalog_at.and_then(|at| match document.get(at) {
         Object::Stream(stream) => edited
             .packet(at)
-            .or_else(|| producers_packet(document, &stream)),
+            .or_else(|| producers_packet(document, &stream))
+            // Shared, because every other stream of the file inherits it.
+            .map(std::rc::Rc::new),
         _ => None,
     });
     let mut out = Vec::new();
@@ -1672,7 +1695,12 @@ fn fields_by_packet(
         let inherited = (catalog_at != Some(at))
             .then(|| catalog_packet.clone())
             .flatten();
-        let undescribed = pdf_archive::undescribed_fields(&bytes, inherited.as_deref());
+        #[cfg(test)]
+        crate::counted::one(crate::counted::Work::PacketRead);
+        let undescribed = pdf_archive::undescribed_fields(
+            &bytes,
+            inherited.as_ref().map(|packet| packet.as_slice()),
+        );
         if !undescribed.is_empty() {
             out.push((at, bytes, inherited, undescribed));
         }
@@ -4043,9 +4071,91 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use pdf_model::xmp::SchemaDescription;
+    use std::collections::BTreeMap;
+    use std::fmt::Write as _;
 
+    use pdf_model::xmp::SchemaDescription;
+    use pdf_syntax::object::ObjectId;
+    use pdf_syntax::{Document, Limits};
+
+    use crate::counted::{Work, during};
     use crate::decision::Cause;
+
+    /// A packet describing `ex:part` as an `ex:Part` whose one described field is `known`, and
+    /// stating the property with the field `field`.
+    fn packet_stating(field: &str) -> String {
+        format!(
+            r#"<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
+<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+<rdf:Description rdf:about="" xmlns:ex="http://example.org/ns/" xmlns:pdfaExtension="http://www.aiim.org/pdfa/ns/extension/" xmlns:pdfaSchema="http://www.aiim.org/pdfa/ns/schema#" xmlns:pdfaProperty="http://www.aiim.org/pdfa/ns/property#" xmlns:pdfaType="http://www.aiim.org/pdfa/ns/type#" xmlns:pdfaField="http://www.aiim.org/pdfa/ns/field#">
+<pdfaExtension:schemas><rdf:Bag><rdf:li rdf:parseType="Resource">
+<pdfaSchema:schema>Example</pdfaSchema:schema><pdfaSchema:namespaceURI>http://example.org/ns/</pdfaSchema:namespaceURI><pdfaSchema:prefix>ex</pdfaSchema:prefix>
+<pdfaSchema:property><rdf:Seq><rdf:li rdf:parseType="Resource"><pdfaProperty:name>part</pdfaProperty:name><pdfaProperty:valueType>Part</pdfaProperty:valueType><pdfaProperty:category>external</pdfaProperty:category><pdfaProperty:description>A part</pdfaProperty:description></rdf:li></rdf:Seq></pdfaSchema:property>
+<pdfaSchema:valueType><rdf:Seq><rdf:li rdf:parseType="Resource"><pdfaType:type>Part</pdfaType:type><pdfaType:namespaceURI>http://example.org/ns/</pdfaType:namespaceURI><pdfaType:prefix>ex</pdfaType:prefix><pdfaType:description>A part</pdfaType:description><pdfaType:field><rdf:Seq><rdf:li rdf:parseType="Resource"><pdfaField:name>known</pdfaField:name><pdfaField:valueType>Text</pdfaField:valueType><pdfaField:description>Known</pdfaField:description></rdf:li></rdf:Seq></pdfaType:field></rdf:li></rdf:Seq></pdfaSchema:valueType>
+</rdf:li></rdf:Bag></pdfaExtension:schemas>
+<ex:part rdf:parseType="Resource"><ex:{field}>value</ex:{field}></ex:part>
+</rdf:Description></rdf:RDF></x:xmpmeta>
+<?xpacket end="w"?>"#
+        )
+    }
+
+    /// Past the bound on named places the population is every metadata stream of the file, and
+    /// each clean one is asked which earlier cut ended its need. The three earlier states are
+    /// each read over the file once, whatever the number of streams asking.
+    #[test]
+    fn a_clean_packet_does_not_read_the_files_packets_again() {
+        let (undescribed, clean) = (40_u32, 200_u32);
+        let mut text = "%PDF-1.7\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
+                        2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n"
+            .to_owned();
+        let mut failing = Vec::new();
+        for index in 0..undescribed + clean {
+            let number = index + 3;
+            let packet = packet_stating(if index < undescribed {
+                "other"
+            } else {
+                "known"
+            });
+            // Writing into a `String` cannot fail.
+            let _ = write!(
+                text,
+                "{number} 0 obj\n<< /Type /Metadata /Subtype /XML /Length {} >>\nstream\n\
+                 {packet}\nendstream\nendobj\n",
+                packet.len()
+            );
+            failing.push(ObjectId::new(number, 0));
+        }
+        let _ = write!(
+            text,
+            "trailer\n<< /Root 1 0 R /Size {} >>\n%%EOF\n",
+            undescribed + clean + 3
+        );
+        let document =
+            Document::open_with_limits(text.into_bytes(), Limits::DEFAULT).expect("it opens");
+        assert_eq!(pdf_archive::metadata_streams(&document).len(), 240);
+        let catalog = document.catalog().expect("a catalog");
+        let (described, read) = during(Work::PacketRead, || {
+            super::prepare_field_descriptions(
+                &document,
+                Some(&catalog),
+                &failing,
+                super::Edited::default(),
+                &BTreeMap::new(),
+            )
+        });
+        let described = described.expect("the undescribed fields are described");
+        assert_eq!(described.packets.len(), 40);
+        assert_eq!(
+            described.ended.len(),
+            0,
+            "no cut ended a clean packet's need"
+        );
+        assert_eq!(
+            read,
+            4 * 240,
+            "one reading of the file for each state asked"
+        );
+    }
 
     /// Table 5's `/DL` is "[a] non-negative integer representing the number of bytes in the decoded
     /// (defiltered) stream", so the length of the packet the source held is not the new one's.

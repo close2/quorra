@@ -350,7 +350,8 @@ fn widened_operand(value: f32) -> Result<String, Because> {
 /// `doc/pdf-a-mitigations.md` sections 7 and `doc/adr/1257` are the arguments.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FormAnswers {
-    /// Whether every visible widget the file provides no normal appearance for is given one.
+    /// Whether every visible widget the file provides no normal appearance for is given one, and
+    /// every stored one of a text or choice field shows the value its field holds.
     ///
     /// `true` is what a caller who says nothing gets, and the catalogue calls the pair *owed, not
     /// optional*: the flag removal is then lossless. `false` is the operator's other answer and
@@ -779,6 +780,7 @@ fn run_pass(
             checked: input.checked(),
             // The source's own bytes are copied, so the conversion wrote nothing to judge.
             unjudged_writings: Vec::new(),
+            cuts: input.cuts.clone(),
         });
         let output = copy_the_source(plan, document, sinks)?;
         // The source's own bytes, so whatever it claimed it still claims, and still meets.
@@ -1001,6 +1003,7 @@ fn conversion_before_deciding(
             .map(|judgement| judgement.id)
             .collect(),
         not_checked: input.unchecked().map(NotChecked::of).collect(),
+        cuts: input.cuts.clone(),
         // What this file keeps outside itself, named whether or not anything was resolved: the
         // caller reads it to know what to resolve, exactly as it reads `Report::requested` to
         // know what to run (`doc/adr/1199`).
@@ -3009,6 +3012,15 @@ fn rewrites_wanted(
     }) {
         wanted.insert(Rewrite::RunWrittenAsDrawn);
     }
+    // Section 5.1's row carries one rewrite and may take several losses: a document whose operators
+    // or photographs answer it beside a stream decoded in part has that stream written again by
+    // its own rewrite, which the loss asks for (ADR 9776).
+    if conversion.decided.iter().any(|decided| {
+        matches!(decided.decision, Decision::Authorised { losses, .. }
+            if losses.contains(Loss::DamagedDataAsDecoded))
+    }) {
+        wanted.insert(Rewrite::DamagedDataAsDecoded);
+    }
     // The `DeviceCMYK` row whose default is written beside photographs of the pages a mark is
     // blended in four components on carries the photographs' losses, and asks for them beside its
     // own rewrite (`doc/adr/3358`).
@@ -3448,6 +3460,7 @@ fn hold_the_output_to_the_target(
         regressions,
         checked: held.checked(),
         unjudged_writings: unjudged::writings(source, input, &output, &held),
+        cuts: held.cuts,
     };
     Ok((output, achieved))
 }

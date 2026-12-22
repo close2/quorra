@@ -47,7 +47,13 @@ impl Rewriter<'_> {
             return true;
         }
         let normal = if let Some(stream) = states.at.get(&id) {
-            Object::Reference(*stream)
+            // The selected state's stream with the field's value laid out in it, where the form
+            // asked for that (`doc/adr/9773`): both edits are of the one `/N`.
+            let laid_out = self
+                .field_appearances
+                .filter(|_| self.wants(Rewrite::WidgetAppearance))
+                .and_then(|built| built.at.get(&id));
+            Object::Reference(*laid_out.unwrap_or(stream))
         } else if let Some((stream, state)) = states.wrapped.get(&id) {
             let state = Name::new(state.clone());
             let mut subdictionary = Dictionary::new();

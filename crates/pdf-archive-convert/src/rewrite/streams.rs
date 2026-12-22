@@ -71,6 +71,20 @@ impl Rewriter<'_> {
             count(applied, Rewrite::DerivedEmbeddedFile);
             return Rewritten::Changed(derived.clone());
         }
+        // A name-keyed CFF written CID-keyed: new bytes, a new `/Filter` and a new `/Subtype`
+        // together, so a whole stream (ADR 3446). Asked before every other writer of a program,
+        // because it is made from the one of them that writes at the object and the `CIDFont`
+        // loses its map whichever is written (`doc/adr/9775`).
+        if self.wants(Rewrite::CidKeyedProgramWritten)
+            && let Some(written) = self
+                .cid_keyed_programs
+                .and_then(|rekeyed| rekeyed.programs.get(&id))
+        {
+            count(applied, Rewrite::CidKeyedProgramWritten);
+            self.count_restated_program(id, applied);
+            self.count_carried(id, applied);
+            return Rewritten::Changed(written.clone());
+        }
         // A CFF program restated in Technical Note #5176's layout, its digitless reals restated
         // with it, so asked before the reals alone (ADR 7277).
         if self.wants(Rewrite::CompactFontLayoutFollowed)
@@ -113,6 +127,7 @@ impl Rewriter<'_> {
                 .and_then(|restated| restated.programs.get(&id))
         {
             count(applied, Rewrite::CompactFontRealsRestated);
+            self.count_carried(id, applied);
             return Rewritten::Changed(restated.clone());
         }
         // A damaged `/ToUnicode` `CMap`, or a damaged encoding `CMap`, written again as the
@@ -137,16 +152,6 @@ impl Rewriter<'_> {
         {
             count(applied, Rewrite::EncodingCmapRestated);
             return Rewritten::Changed(restated.clone());
-        }
-        // A name-keyed CFF written CID-keyed: new bytes, a new `/Filter` and a new `/Subtype`
-        // together, so a whole stream (ADR 3446).
-        if self.wants(Rewrite::CidKeyedProgramWritten)
-            && let Some(written) = self
-                .cid_keyed_programs
-                .and_then(|rekeyed| rekeyed.programs.get(&id))
-        {
-            count(applied, Rewrite::CidKeyedProgramWritten);
-            return Rewritten::Changed(written.clone());
         }
         // The operator said the dictionary's writing mode stands, so the program's own entry is
         // restated: new bytes and a new `/Filter` together, so a whole stream (`doc/adr/1286`).
@@ -209,6 +214,13 @@ impl Rewriter<'_> {
             count(applied, Rewrite::Type3WidthRestated);
             return Rewritten::Changed(self.with_its_dictionary_rewritten(id, restated, applied));
         }
+        // A metadata stream one of the packet writers edited. Asked before the two re-encodings of
+        // decoded data below: a packet is edited from the same decode, so the stream it is written
+        // into has left the damage behind, and either re-encoding alone would drop its edits.
+        if let Some(written) = self.rewritten_packet(id, stream, applied) {
+            self.count_decoded_data(id, applied);
+            return Rewritten::Changed(written);
+        }
         // And once more for a stream whose ASCII data stops before its end-of-data marker,
         // written as the bytes this reader decoded (`super::super::ascii_data`, `doc/adr/3462`).
         // A content repair above writes the stream from the same decoded bytes, so a stream one of
@@ -259,96 +271,6 @@ impl Rewriter<'_> {
             && let Some(restated) = self.integer_reals.and_then(|restated| restated.at.get(&id))
         {
             return Rewritten::Changed(self.with_its_dictionary_rewritten(id, restated, applied));
-        }
-        // **Five writers over one packet, and the last of them is what carries the others'
-        // work.** `super::super::prepare` folds the replacement into the bytes the header cut starts
-        // from, those into the property removal's, those into the container respelling's, those
-        // into the amendment cut's and the container's, and those into the bytes the
-        // identification schema is restated into — so whichever of the branches below writes
-        // this stream is writing every edit, and a rewrite that happened has to be counted
-        // wherever it is carried, not only where it is the sole reason the stream changed. The
-        // three `doc/adr/1245` and `doc/adr/1246` added are counted in
-        // [`count_what_has_no_place`] instead, from their own preparations, because the branch
-        // that writes the catalog's stream returns before any of them is reached.
-        let framing_cut = (self.wants(Rewrite::PacketHeaderAttributes)
-            || self.wants(Rewrite::StrayCharacterDataRemoved)
-            || self.wants(Rewrite::PacketRestatedInUtf8)
-            || self.wants(Rewrite::PacketHeaderBeginRespelled))
-            && self
-                .packet_headers
-                .is_some_and(|headers| headers.packet(id).is_some());
-        // The producer's own packet, with the identification schema's properties cut out of it
-        // and this target's put in — every other byte of it the producer's. The removal of
-        // section 6.6.2.3.1's properties has already been folded into these bytes, because the
-        // catalog's packet is one of the packets it edits.
-        if self.wants_metadata()
-            && let Some(metadata) = self.metadata
-            && metadata.written.is_none()
-            && metadata.at == id
-        {
-            self.count_framing(id, applied);
-            return Rewritten::Changed(metadata_stream(&stream.dict, &metadata.packet));
-        }
-        // Every *other* metadata stream one of the packet writers edited: an object's own packet
-        // is not the document's, and no part restricts any of these requirements to the catalog's.
-        // **Asked in reverse writing order**, because each writer's bytes carry every edit before
-        // it — so the last of them is the one branch that writes the whole of what was done.
-        // The field descriptions are the last, and therefore the first asked (`doc/adr/2050`).
-        if self.wants(Rewrite::ExtensionFieldDescribed)
-            && let Some(packet) = self
-                .fields_described
-                .and_then(|fields| fields.packets.get(&id))
-        {
-            self.count_framing(id, applied);
-            return Rewritten::Changed(metadata_stream(&stream.dict, packet));
-        }
-        // The container, which ran before the field descriptions and after the amendment cut.
-        if self.wants(Rewrite::ExtensionSchemaDescribed)
-            && let Some(packet) = self
-                .described
-                .and_then(|described| described.packets.get(&id))
-        {
-            self.count_framing(id, applied);
-            return Rewritten::Changed(metadata_stream(&stream.dict, packet));
-        }
-        if (self.wants(Rewrite::ExtensionSchemaSpellings)
-            || self.wants(Rewrite::ExtensionContainerDiscarded))
-            && let Some(packet) = self
-                .respelled
-                .and_then(|respelled| respelled.packets.get(&id))
-        {
-            self.count_framing(id, applied);
-            return Rewritten::Changed(metadata_stream(&stream.dict, packet));
-        }
-        if (self.wants(Rewrite::PropertyOutsideItsSchema)
-            || self.wants(Rewrite::OneItemArrayOrdered)
-            || self.wants(Rewrite::OneItemArrayUnordered)
-            || self.wants(Rewrite::DateZoneInOneFormat)
-            || self.wants(Rewrite::DateFromThePdfGrammar)
-            || self.wants(Rewrite::ValueInItsTypesSpelling)
-            || self.wants(Rewrite::OneItemArrayAsItsItem))
-            && let Some(packet) = self.cleaned.and_then(|cleaned| cleaned.packets.get(&id))
-        {
-            self.count_framing(id, applied);
-            return Rewritten::Changed(metadata_stream(&stream.dict, packet));
-        }
-        // A stream whose packet this tree cannot read carries the one this conversion composed.
-        // **No header cut is counted here**, unlike the branches above: the replacement skips
-        // such a stream in every one of the other writers, so nothing of the producer's header
-        // survived to be cut.
-        if self.wants(Rewrite::FreshMetadataPacket)
-            && let Some(packet) = self.fresh.and_then(|fresh| fresh.packet(id))
-        {
-            return Rewritten::Changed(metadata_stream(&stream.dict, packet));
-        }
-        // And a packet whose *only* edit is the header's, which is the common case: neither
-        // attribute has anything to do with the RDF, so a file whose metadata is otherwise
-        // conforming fails this requirement on its own.
-        if framing_cut
-            && let Some(packet) = self.packet_headers.and_then(|headers| headers.packet(id))
-        {
-            self.count_framing(id, applied);
-            return Rewritten::Changed(metadata_stream(&stream.dict, packet));
         }
         // The font program itself, restated: a whole new stream rather than a dictionary edit,
         // because its bytes, its `/Length` and its `/Length1` all change together.
@@ -481,6 +403,149 @@ impl Rewriter<'_> {
         if self.wants(Rewrite::PacketHeaderBeginRespelled) && headers.begins_respelled.contains(&id)
         {
             count(applied, Rewrite::PacketHeaderBeginRespelled);
+        }
+    }
+
+    /// Counts the restatement a CID-keyed program was made from: the first of them that writes at
+    /// the object, as `prepare` read it.
+    fn count_restated_program(&self, id: ObjectId, applied: &mut BTreeMap<Rewrite, usize>) {
+        let restated = [
+            (
+                Rewrite::CompactFontLayoutFollowed,
+                self.compact_layout.map(|followed| &followed.programs),
+            ),
+            (
+                Rewrite::SfntFontFormatFollowed,
+                self.sfnt_format.map(|followed| &followed.programs),
+            ),
+            (
+                Rewrite::CompactFontRealsRestated,
+                self.compact_reals.map(|restated| &restated.programs),
+            ),
+        ]
+        .into_iter()
+        .find(|(_, programs)| programs.is_some_and(|programs| programs.contains_key(&id)));
+        if let Some((rewrite, _)) = restated {
+            count(applied, rewrite);
+        }
+    }
+
+    /// The metadata stream at `id` with its packet as the packet writers left it, or `None` where
+    /// none of them edited it.
+    fn rewritten_packet(
+        &self,
+        id: ObjectId,
+        stream: &Stream,
+        applied: &mut BTreeMap<Rewrite, usize>,
+    ) -> Option<Object> {
+        // **Five writers over one packet, and the last of them is what carries the others'
+        // work.** `super::super::prepare` folds the replacement into the bytes the header cut starts
+        // from, those into the property removal's, those into the container respelling's, those
+        // into the amendment cut's and the container's, and those into the bytes the
+        // identification schema is restated into — so whichever of the branches below writes
+        // this stream is writing every edit, and a rewrite that happened has to be counted
+        // wherever it is carried, not only where it is the sole reason the stream changed. The
+        // three `doc/adr/1245` and `doc/adr/1246` added are counted in
+        // [`count_what_has_no_place`] instead, from their own preparations, because the branch
+        // that writes the catalog's stream returns before any of them is reached.
+        let framing_cut = (self.wants(Rewrite::PacketHeaderAttributes)
+            || self.wants(Rewrite::StrayCharacterDataRemoved)
+            || self.wants(Rewrite::PacketRestatedInUtf8)
+            || self.wants(Rewrite::PacketHeaderBeginRespelled))
+            && self
+                .packet_headers
+                .is_some_and(|headers| headers.packet(id).is_some());
+        // The producer's own packet, with the identification schema's properties cut out of it
+        // and this target's put in — every other byte of it the producer's. The removal of
+        // section 6.6.2.3.1's properties has already been folded into these bytes, because the
+        // catalog's packet is one of the packets it edits.
+        if self.wants_metadata()
+            && let Some(metadata) = self.metadata
+            && metadata.written.is_none()
+            && metadata.at == id
+        {
+            self.count_framing(id, applied);
+            return Some(metadata_stream(&stream.dict, &metadata.packet));
+        }
+        // Every *other* metadata stream one of the packet writers edited: an object's own packet
+        // is not the document's, and no part restricts any of these requirements to the catalog's.
+        // **Asked in reverse writing order**, because each writer's bytes carry every edit before
+        // it — so the last of them is the one branch that writes the whole of what was done.
+        // The field descriptions are the last, and therefore the first asked (`doc/adr/2050`).
+        if self.wants(Rewrite::ExtensionFieldDescribed)
+            && let Some(packet) = self
+                .fields_described
+                .and_then(|fields| fields.packets.get(&id))
+        {
+            self.count_framing(id, applied);
+            return Some(metadata_stream(&stream.dict, packet));
+        }
+        // The container, which ran before the field descriptions and after the amendment cut.
+        if self.wants(Rewrite::ExtensionSchemaDescribed)
+            && let Some(packet) = self
+                .described
+                .and_then(|described| described.packets.get(&id))
+        {
+            self.count_framing(id, applied);
+            return Some(metadata_stream(&stream.dict, packet));
+        }
+        if (self.wants(Rewrite::ExtensionSchemaSpellings)
+            || self.wants(Rewrite::ExtensionContainerDiscarded))
+            && let Some(packet) = self
+                .respelled
+                .and_then(|respelled| respelled.packets.get(&id))
+        {
+            self.count_framing(id, applied);
+            return Some(metadata_stream(&stream.dict, packet));
+        }
+        if (self.wants(Rewrite::PropertyOutsideItsSchema)
+            || self.wants(Rewrite::OneItemArrayOrdered)
+            || self.wants(Rewrite::OneItemArrayUnordered)
+            || self.wants(Rewrite::DateZoneInOneFormat)
+            || self.wants(Rewrite::DateFromThePdfGrammar)
+            || self.wants(Rewrite::ValueInItsTypesSpelling)
+            || self.wants(Rewrite::OneItemArrayAsItsItem))
+            && let Some(packet) = self.cleaned.and_then(|cleaned| cleaned.packets.get(&id))
+        {
+            self.count_framing(id, applied);
+            return Some(metadata_stream(&stream.dict, packet));
+        }
+        // A stream whose packet this tree cannot read carries the one this conversion composed.
+        // **No header cut is counted here**, unlike the branches above: the replacement skips
+        // such a stream in every one of the other writers, so nothing of the producer's header
+        // survived to be cut.
+        if self.wants(Rewrite::FreshMetadataPacket)
+            && let Some(packet) = self.fresh.and_then(|fresh| fresh.packet(id))
+        {
+            return Some(metadata_stream(&stream.dict, packet));
+        }
+        // And a packet whose *only* edit is the header's, which is the common case: neither
+        // attribute has anything to do with the RDF, so a file whose metadata is otherwise
+        // conforming fails this requirement on its own.
+        if framing_cut
+            && let Some(packet) = self.packet_headers.and_then(|headers| headers.packet(id))
+        {
+            self.count_framing(id, applied);
+            return Some(metadata_stream(&stream.dict, packet));
+        }
+        None
+    }
+
+    /// Counts the restatement of decoded data that another writer of the stream at `id` carried.
+    fn count_decoded_data(&self, id: ObjectId, applied: &mut BTreeMap<Rewrite, usize>) {
+        if self.wants(Rewrite::AsciiDataAsDecoded)
+            && self
+                .ascii_data
+                .is_some_and(|restated| restated.at.contains_key(&id))
+        {
+            count(applied, Rewrite::AsciiDataAsDecoded);
+        }
+        if self.wants(Rewrite::DamagedDataAsDecoded)
+            && self
+                .damaged_data
+                .is_some_and(|restated| restated.at.contains_key(&id))
+        {
+            count(applied, Rewrite::DamagedDataAsDecoded);
         }
     }
 

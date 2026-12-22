@@ -41,7 +41,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod annotations_and_attachments;
 mod appended_pages;
-pub(super) use appended_pages::filters_stated;
+pub(super) use appended_pages::{filters_stated, stated_rect};
 mod colour_and_graphics;
 mod files_and_structure;
 mod font_rewrites;
@@ -49,6 +49,7 @@ mod history_entries;
 mod metadata;
 mod named_rewrites;
 mod same_value;
+mod value_saves;
 
 pub use annotations_and_attachments::WrittenAppearance;
 pub(super) use annotations_and_attachments::{
@@ -225,9 +226,10 @@ const NO_PLACE_TO_RECORD_A_REMOVAL: &str = "removing a metadata property is reco
 /// Why a `/NeedAppearances` a conversion could not make true is left standing.
 const WIDGET_APPEARANCE_NOT_CONSTRUCTED: &str = "this document asks a processor to build the \
      appearances of its form fields, and this conversion could not build one for every visible \
-     widget the file provides none for — the report names each field it could not, under \
-     `unconstructed`. Clearing the flag would leave the file stating that appearances had been \
-     provided for widgets that have none, so the flag stays and the requirement with it";
+     widget the file provides none for, or could not lay a field's value out again in the one it \
+     provides — the report names each field it could not, under `unconstructed`. Clearing the \
+     flag would leave the file stating that appearances showing its values had been provided \
+     where they have not, so the flag stays and the requirement with it";
 
 /// Why a dynamic XFA form's `/XFA` is not removed unless the operator says so.
 const DYNAMIC_XFA_DECLINED: &str = "this document states NeedsRendering true, which ISO 32000-2 \
@@ -1204,31 +1206,45 @@ impl ColourDefaults {
         spare: &mut Spare,
     ) -> Self {
         let wanted = |rewrite: Rewrite| wanted_by(failed, rewrite);
-        let (supplied_cmyk, cmyk_modes_unauthorised) = match (
-            wanted(Rewrite::SuppliedDefaultCmyk),
-            destinations.intent.as_ref(),
-        ) {
-            (true, Ok(intent)) => match super::supplied_cmyk::prepare(
-                document,
-                intent,
-                plan.profile.as_deref(),
-                destinations.assumed_press,
-                surveyed.survey.as_ref(),
-                super::supplied_cmyk::Reach {
-                    zero_modes: plan.authorised.grants(Loss::OverprintMode),
-                    photographed: surveyed.photographs_blended,
-                },
-                spare,
-            ) {
-                Ok(supplied) => (Ok(supplied), None),
-                Err(not) => (Err(not.because), not.unauthorised),
-            },
-            (true, Err(because)) => (Err(because.clone()), None),
-            (false, _) => (Err(Because::NotBuiltYet(NOT_ASKED_FOR)), None),
+        // Each default is written into every page's own resources, a copy of what the page
+        // inherits where it states none, so what the copies come to refuses each of them.
+        let copies = if [
+            Rewrite::SuppliedDefaultCmyk,
+            Rewrite::DefaultCmyk,
+            Rewrite::DefaultGray,
+            Rewrite::DefaultRgb,
+        ]
+        .into_iter()
+        .any(wanted)
+        {
+            sites::inherited_copies_fit(document)
+        } else {
+            Ok(())
         };
+        let intent = copies.as_ref().and(destinations.intent.as_ref());
+        let (supplied_cmyk, cmyk_modes_unauthorised) =
+            match (wanted(Rewrite::SuppliedDefaultCmyk), intent) {
+                (true, Ok(intent)) => match super::supplied_cmyk::prepare(
+                    document,
+                    intent,
+                    plan.profile.as_deref(),
+                    destinations.assumed_press,
+                    surveyed.survey.as_ref(),
+                    super::supplied_cmyk::Reach {
+                        zero_modes: plan.authorised.grants(Loss::OverprintMode),
+                        photographed: surveyed.photographs_blended,
+                    },
+                    spare,
+                ) {
+                    Ok(supplied) => (Ok(supplied), None),
+                    Err(not) => (Err(not.because), not.unauthorised),
+                },
+                (true, Err(because)) => (Err(because.clone()), None),
+                (false, _) => (Err(Because::NotBuiltYet(NOT_ASKED_FOR)), None),
+            };
         let default_cmyk = match (
             wanted(Rewrite::DefaultCmyk) && !destinations.by_intent && supplied_cmyk.is_err(),
-            destinations.intent.as_ref(),
+            intent,
         ) {
             (true, Ok(intent)) => {
                 prepare_default_cmyk(document, intent, surveyed.survey.as_ref(), spare)
@@ -1241,14 +1257,14 @@ impl ColourDefaults {
         } else {
             Err(Because::NotBuiltYet(NOT_ASKED_FOR))
         };
-        let default_gray = match (wanted(Rewrite::DefaultGray), destinations.intent.as_ref()) {
+        let default_gray = match (wanted(Rewrite::DefaultGray), intent) {
             (true, Ok(intent)) => {
                 super::default_gray::prepare(document, intent, surveyed.survey.as_ref(), spare)
             }
             (true, Err(because)) => Err(because.clone()),
             (false, _) => Err(Because::NotBuiltYet(NOT_ASKED_FOR)),
         };
-        let default_rgb = match (wanted(Rewrite::DefaultRgb), destinations.intent.as_ref()) {
+        let default_rgb = match (wanted(Rewrite::DefaultRgb), intent) {
             (true, Ok(intent)) => super::default_rgb::prepare(
                 document,
                 intent,
@@ -4050,7 +4066,7 @@ impl Owed {
             }),
             font_maps,
             compact_reals: asked(wanted(Rewrite::CompactFontRealsRestated), || {
-                super::compact_reals::restated(document, input)
+                super::compact_reals::restated(document, input, metrics)
             }),
             // Prepared below, once the refiling it reads is.
             compact_layout: Err(Because::NotBuiltYet(NOT_ASKED_FOR)),
@@ -4059,9 +4075,8 @@ impl Owed {
             encoding_cmaps: asked(wanted(Rewrite::EncodingCmapRestated), || {
                 super::encoding_cmaps::restated(document, input)
             }),
-            cid_keyed_programs: asked(wanted(Rewrite::CidKeyedProgramWritten), || {
-                super::cid_keyed_programs::rekeyed(document, input)
-            }),
+            // Prepared below, once every other program written at a font's object is.
+            cid_keyed_programs: Err(Because::NotBuiltYet(NOT_ASKED_FOR)),
             font_files: asked(wanted(Rewrite::FontProgramRefiled), || {
                 super::font_files::refiled(document, truetype_input, spare)
             }),
@@ -4169,6 +4184,20 @@ impl Owed {
                 metrics,
                 owed.cmap_restated.as_ref().ok(),
             )
+        });
+        owed.cid_keyed_programs = asked(wanted(Rewrite::CidKeyedProgramWritten), || {
+            let layout = owed.compact_layout.as_ref().ok();
+            let directory = owed.sfnt_format.as_ref().ok();
+            let reals = owed.compact_reals.as_ref().ok();
+            super::cid_keyed_programs::rekeyed(document, input, &|id| {
+                // In the order the stream rewriter asks them, each made from the ones after it.
+                layout
+                    .and_then(|followed| followed.programs.get(&id))
+                    .or_else(|| directory.and_then(|followed| followed.programs.get(&id)))
+                    .or_else(|| reals.and_then(|restated| restated.programs.get(&id)))
+                    .or_else(|| metrics.and_then(|metrics| metrics.at.get(&id)))
+                    .cloned()
+            })
         });
         owed
     }

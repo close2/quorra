@@ -24,7 +24,7 @@ use super::{
 use pdf_archive::MisusedProperty;
 use pdf_archive::Target;
 use pdf_syntax::Document;
-use pdf_syntax::object::{Object, ObjectId};
+use pdf_syntax::object::{Dictionary, Object, ObjectId};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// How many removed properties the `xmpMM:History` entry names before it stops listing them.
@@ -1071,10 +1071,7 @@ fn statement_of(
 /// The filters a stream's dictionary states, in their written form and in order (ISO 32000-2
 /// Table 5's `Filter`, a name or an array of names); an entry that is neither is written as the
 /// statement page's fixed words for it rather than read as no filter.
-pub(crate) fn filters_stated(
-    document: &Document,
-    dict: &pdf_syntax::object::Dictionary,
-) -> Vec<String> {
+pub(crate) fn filters_stated(document: &Document, dict: &Dictionary) -> Vec<String> {
     let written = |object: &Object| {
         document.resolve(object).as_name().map_or_else(
             || "an entry that is not a name".to_owned(),
@@ -1821,7 +1818,7 @@ impl<'a> FlagAnswers<'a> {
 /// `Hidden` keeps it from both; `NoView` from the screen, whatever `ToggleNoView` shows under a
 /// pointer; a clear `Print` from paper, the annotation asked about being one with an appearance
 /// stream; and `Invisible` from both on a subtype no reader has a handler for.
-fn drawn_somewhere(document: &Document, annotation: &pdf_syntax::object::Dictionary) -> bool {
+fn drawn_somewhere(document: &Document, annotation: &Dictionary) -> bool {
     const INVISIBLE: i64 = 1;
     const PRINT: i64 = 1 << 2;
     let flags = document
@@ -1878,7 +1875,7 @@ impl<'a> ContentKept<'a> {
         document: &Document,
         page: &'a pdf_model::Page,
         id: ObjectId,
-    ) -> Result<(usize, &'a pdf_syntax::object::Dictionary), Because> {
+    ) -> Result<(usize, &'a Dictionary), Because> {
         if let Some(photograph) = self
             .substitutes
             .and_then(|substitutes| substitutes.photographs.get(&id))
@@ -2052,10 +2049,17 @@ fn remaining_unhidden_rects(
     out
 }
 
-/// One annotation's `/Rect` as four finite numbers, or `None` where it states none this can read.
+/// The `/Rect` of the annotation object `id`, or `None` where it states none this can read.
 fn annotation_rect(document: &Document, id: ObjectId) -> Option<[f32; 4]> {
-    let dict = document.get(id).as_dict().cloned()?;
-    let rect = document.get_key(&dict, "Rect");
+    stated_rect(document, document.get(id).as_dict()?)
+}
+
+/// One annotation's `/Rect` as four finite numbers, or `None` where it states none this can read.
+pub(in super::super) fn stated_rect(
+    document: &Document,
+    annotation: &Dictionary,
+) -> Option<[f32; 4]> {
+    let rect = document.get_key(annotation, "Rect");
     let values = rect.as_array()?;
     if values.len() != 4 {
         return None;
@@ -2189,7 +2193,7 @@ pub(super) fn drew_nothing(document: &Document, removed: &RemovedAnnotation) -> 
 
 /// Whether a movie annotation's Table 306 `/Poster` is `true`: "the poster image shall be
 /// retrieved from the movie file", which a window that shows video draws (`doc/adr/3609`).
-fn poster_from_the_movie(document: &Document, annotation: &pdf_syntax::object::Dictionary) -> bool {
+fn poster_from_the_movie(document: &Document, annotation: &Dictionary) -> bool {
     let movie = document.get_key(annotation, "Movie");
     movie
         .as_dict()

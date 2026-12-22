@@ -931,18 +931,20 @@ pub enum Rewrite {
     /// is given one first, and a widget whose appearance could not be built leaves this rewrite
     /// refused rather than clearing a flag the file would then be lying with (`doc/adr/1257`).
     ///
-    /// **A widget whose `/AP` already states an `/N` is left exactly as its producer wrote it.**
-    /// §12.7.2 makes the consistency of a stated appearance with its field's value the producer's
-    /// obligation, and the file kept it; rebuilding such a stream would replace a producer's marks
-    /// with this program's for no requirement at all (`doc/adr/0816`'s fence, and
-    /// `doc/adr/0947`'s rule that nothing is changed no failed requirement asked for).
+    /// **A text or choice field's stored `/N` has its value laid out again**, because the flag is
+    /// its writer's statement that the stream may not match the value, and the window sets the
+    /// stored value aside under it: clearing the flag over the stream as it stands would archive
+    /// another value than the one the page showed (`doc/adr/9773`). Every other stated `/N` is
+    /// what a reader draws under the flag and is left exactly as its producer wrote it.
     ///
     /// **The other answer is the operator's**: `construct = false` clears the flag and constructs
-    /// nothing, so a field whose appearance the producer never wrote is blank in the archive. That
+    /// nothing, so a field whose appearance the producer never wrote is blank in the archive, and
+    /// one whose stored appearance shows another value than the field holds goes on showing it. That
     /// is what [`super::Loss::FieldAppearances`] is authorised for; with `construct = true` there
     /// is nothing to authorise and the decision is a statement instead.
     NeedAppearancesCleared,
-    /// Every visible widget the file provides no normal appearance for gains one.
+    /// Every visible widget the file provides no normal appearance for gains one, and one whose
+    /// value the flag has a reader lay out again is given the stream that shows it.
     ///
     /// The construction is `pdf_model::appearance`'s, which is §12.7.4.3's — the clause that
     /// states it is the one Table 224's flag points at, and the marks come from the widget's own

@@ -328,3 +328,61 @@ fn a_content_stream_only_its_window_decodes_is_written_as_the_prefix_it_draws() 
         }
     }
 }
+
+/// Section 5.1's row answered by the run rewrite, for a `Q` with nothing saved, still takes the loss of an image whose data was cut: the image is written as the bytes decoded too.
+#[test]
+fn a_cut_image_beside_an_operator_written_out_is_written_as_decoded_too() {
+    let samples = vec![0x80_u8; 4096];
+    let whole = pdf_syntax::serialize::flate_encode(&samples, 0).expect("flate encodes");
+    let cut = &whole[..whole.len() / 2];
+    for target in TARGETS {
+        let base = match target {
+            Target::Two(_) => Conforming::part_two(),
+            Target::Four(_) => Conforming::default(),
+        };
+        let source = Conforming {
+            resources: "/XObject << /Im0 6 0 R >>".to_owned(),
+            contents: Some((String::new(), b"q 64 0 0 64 0 0 cm /Im0 Do Q Q".to_vec())),
+            binary_objects: vec![stream(
+                &format!(
+                    "/Type /XObject /Subtype /Image /Width 64 /Height 64 /BitsPerComponent 8 \
+                     /ColorSpace [/CalGray << /WhitePoint [0.9505 1.0 1.089] >>] \
+                     /Filter /FlateDecode /Length {}",
+                    cut.len()
+                ),
+                cut,
+            )],
+            ..base
+        }
+        .build();
+        let (report, output) = convert(&source, target, authorised_by("as-shown", target));
+        let Decision::Authorised { losses, rewrite } = decision(&report, SITE) else {
+            panic!("{target}: {:?}", decision(&report, SITE));
+        };
+        assert_eq!(rewrite, Rewrite::RunWrittenAsDrawn, "{target}");
+        for loss in [Loss::DamagedDataAsDecoded, Loss::ContentAsDrawn] {
+            assert!(losses.contains(loss), "{target}: {}", losses.words());
+        }
+        let output = written(&report, output);
+        for_verapdf(
+            &format!(
+                "cut-image-and-operator-{}.pdf",
+                match target {
+                    Target::Two(_) => "2b",
+                    Target::Four(_) => "4",
+                }
+            ),
+            &output,
+        );
+        assert_eq!(
+            conversion(&report).settled,
+            [] as [&str; 0],
+            "{target}: nothing is left for a second conversion to answer"
+        );
+        let restated = &conversion(&report).damaged_data_restated;
+        assert_eq!(restated.len(), 1, "{target}: {restated:?}");
+        assert_eq!(restated[0].encoded, cut.len(), "{target}");
+        let held = holds(&output, target);
+        assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
+    }
+}

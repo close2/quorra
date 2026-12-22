@@ -14,7 +14,7 @@ use pdf_syntax::{Document, Limits};
 
 use super::{
     Authorisations, Conforming, Decision, Level, Rewrite, Target, Verdict, conversion, convert,
-    decision, holds, stream,
+    decision, for_verapdf, holds, stream,
 };
 
 const SELECTED_BY_CID: &str = "fonts/cidfonttype0-glyphs-selected-by-cid";
@@ -113,11 +113,17 @@ fn int5(value: usize) -> Vec<u8> {
 /// A name-keyed program of three glyphs and an empty Private DICT (`nominalWidthX` 0): glyph 0,
 /// `.notdef`, a 700 by 700 box of width 100; glyph 1, `A` (SID 34), a 500 by 600 box of width
 /// 500; glyph 2, `B` (SID 35), a 300 by 400 box of width 400. The charset in format 0.
+fn program() -> Vec<u8> {
+    program_with(&[], false)
+}
+
+/// [`program`] with the Private DICT `private`, and glyph 2 as wide as glyph 1 where
+/// `fixed_pitch`, so that no width tells the two glyphs apart.
 #[expect(
     clippy::arithmetic_side_effects,
     reason = "a fixture builder: every offset is a few hundred bytes"
 )]
-fn program() -> Vec<u8> {
+fn program_with(private: &[u8], fixed_pitch: bool) -> Vec<u8> {
     // `100 100 100 rmoveto 700 hlineto 700 vlineto -700 hlineto endchar`.
     let notdef: &[u8] = &[239, 239, 239, 21, 249, 80, 6, 249, 80, 7, 253, 80, 6, 14];
     // `500 50 0 rmoveto 500 hlineto 600 vlineto -500 hlineto endchar`.
@@ -125,15 +131,18 @@ fn program() -> Vec<u8> {
         248, 136, 189, 139, 21, 248, 136, 6, 248, 236, 7, 252, 136, 6, 14,
     ];
     // `400 50 0 rmoveto 300 hlineto 400 vlineto -300 hlineto endchar`.
-    let b: &[u8] = &[
+    let mut b = vec![
         248, 36, 189, 139, 21, 247, 192, 6, 248, 36, 7, 251, 192, 6, 14,
     ];
+    if fixed_pitch {
+        b[1] = 136;
+    }
     let header = [1u8, 0, 4, 4];
     let names = index(&[b"F"]);
     let strings = vec![0u8, 0];
     let gsubrs = vec![0u8, 0];
     let charset = [0u8, 0, 34, 0, 35];
-    let charstrings = index(&[notdef, a, b]);
+    let charstrings = index(&[notdef, a, &b]);
     let top_len = 23;
     let charset_at = header.len() + names.len() + 3 + 8 + top_len + strings.len() + gsubrs.len();
     let charstrings_at = charset_at + charset.len();
@@ -143,7 +152,7 @@ fn program() -> Vec<u8> {
     top.push(15);
     top.extend_from_slice(&int5(charstrings_at));
     top.push(17);
-    top.extend_from_slice(&int5(0));
+    top.extend_from_slice(&int5(private.len()));
     top.extend_from_slice(&int5(private_at));
     top.push(18);
     assert_eq!(top.len(), top_len);
@@ -155,6 +164,7 @@ fn program() -> Vec<u8> {
     out.extend_from_slice(&gsubrs);
     out.extend_from_slice(&charset);
     out.extend_from_slice(&charstrings);
+    out.extend_from_slice(private);
     out
 }
 
@@ -162,7 +172,11 @@ fn program() -> Vec<u8> {
 /// `/CIDFontType0C`, whose `/CIDToGIDMap` stream sends CID 1 to glyph 2 and CID 2 to glyph 1 and
 /// whose `/W` states the widths of the glyphs the map chose.
 fn a_page_drawn_through_a_map() -> Vec<u8> {
-    let program = program();
+    a_page_of(&program(), "[400 500]")
+}
+
+/// [`a_page_drawn_through_a_map`] over `program`, CIDs 1 and 2 stating `widths`.
+fn a_page_of(program: &[u8], widths: &str) -> Vec<u8> {
     let map: &[u8] = &[0, 0, 0, 2, 0, 1];
     Conforming {
         resources: "/Font << /F1 6 0 R >> /ColorSpace << /CS0 [/CalGray << /WhitePoint \
@@ -176,10 +190,11 @@ fn a_page_drawn_through_a_map() -> Vec<u8> {
             "<< /Type /Font /Subtype /Type0 /BaseFont /F /Encoding /Identity-H \
              /DescendantFonts [7 0 R] >>"
                 .to_owned(),
-            "<< /Type /Font /Subtype /CIDFontType0 /BaseFont /F /CIDSystemInfo << /Registry \
-             (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor 8 0 R /DW 100 \
-             /W [1 [400 500]] /CIDToGIDMap 10 0 R >>"
-                .to_owned(),
+            format!(
+                "<< /Type /Font /Subtype /CIDFontType0 /BaseFont /F /CIDSystemInfo << /Registry \
+                 (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor 8 0 R /DW 100 \
+                 /W [1 {widths}] /CIDToGIDMap 10 0 R >>"
+            ),
             "<< /Type /FontDescriptor /FontName /F /Flags 4 /FontBBox [0 0 800 800] \
              /ItalicAngle 0 /Ascent 800 /Descent 0 /CapHeight 700 /StemV 80 /FontFile3 9 0 R >>"
                 .to_owned(),
@@ -187,7 +202,7 @@ fn a_page_drawn_through_a_map() -> Vec<u8> {
         binary_objects: vec![
             stream(
                 &format!("/Subtype /CIDFontType0C /Length {}", program.len()),
-                &program,
+                program,
             ),
             stream(&format!("/Length {}", map.len()), map),
         ],
@@ -307,6 +322,55 @@ fn a_name_keyed_program_drawn_through_a_map_is_written_cid_keyed_drawing_what_th
         assert!(
             text.contains("BT /F1 12 Tf 10 100 Td <00010002> Tj ET"),
             "the content stream is the producer's bytes"
+        );
+    }
+}
+
+#[test]
+fn a_program_another_restatement_writes_is_written_cid_keyed_too() {
+    // The Private DICT states `StdHW` as a real of no digit, which Technical Note #5176's Table 5
+    // gives no number for, so the program is restated for that row as well; and both glyphs are
+    // 500 wide, so no width shows which of them a CID draws. The map leaves the CIDFont with the
+    // CID-keyed program, so that has to be the program written, and it has to be the repaired
+    // one: the name-keyed program without the map would draw glyph 1 at CID 1.
+    let digitless_std_hw: &[u8] = &[30, 0xfc, 10];
+    let source = a_page_of(&program_with(digitless_std_hw, true), "[500 500]");
+    let failed: Vec<&str> = holds(&source, Target::Two(Level::B))
+        .failures()
+        .map(|failed| failed.id)
+        .collect();
+    assert!(failed.contains(&SELECTED_BY_CID), "{failed:?}");
+    assert!(
+        failed.iter().any(|id| id.starts_with("fonts/compact-font")),
+        "the digitless real fails a row of its own: {failed:?}"
+    );
+    let (_, before) = font_of(&source);
+    let (report, output) = convert(&source, Target::Two(Level::B), Authorisations::default());
+    let output = output.unwrap_or_else(|| panic!("{:?}", conversion(&report).achieved));
+    for_verapdf("cid-keyed-and-restated-2b.pdf", &output);
+    let held = holds(&output, Target::Two(Level::B));
+    assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
+    let (_, after) = font_of(&output);
+    let outline = |font: &LoadedFont, code| {
+        font.outline(code)
+            .map_or_default(|outline| outline.commands().to_vec())
+    };
+    for code in before.decode(&[0, 1, 0, 2]) {
+        assert_ne!(outline(&before, code), [] as [pdf_render::PathCommand; 0]);
+        assert_eq!(outline(&after, code), outline(&before, code), "{code:?}");
+    }
+    for rewrite in [
+        Rewrite::CidKeyedProgramWritten,
+        Rewrite::CompactFontRealsRestated,
+    ] {
+        assert!(
+            conversion(&report)
+                .decided
+                .iter()
+                .any(|decided| decided.changed == 1
+                    && matches!(decided.decision, Decision::Mechanical(done) if done == rewrite)),
+            "{rewrite:?} is counted: {:?}",
+            conversion(&report).decided
         );
     }
 }
