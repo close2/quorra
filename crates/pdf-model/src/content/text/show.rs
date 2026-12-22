@@ -1,7 +1,7 @@
 //! §9.4.3's showing operators: one string's codes placed, drawn and read back in a single pass.
 
 use super::glyph_painting::{GlyphPainting, Parts};
-use super::readback::{Readback, glyph_quad};
+use super::readback::{Readback, TextOf, glyph_quad};
 use super::{Coverage, TextObject};
 use pdf_font::{Code, LoadedFont};
 use pdf_render::{ClipId, Transform};
@@ -118,7 +118,7 @@ impl Interpreter<'_> {
         let scale = state.text.horizontal_scale;
 
         let space = Self::space(&font, size);
-        let mut show = ShowString::begin(&font, state, paints, painting, self.reversed_chars > 0);
+        let mut show = ShowString::begin(&font, state, paints, painting, self.text_of_a_show());
 
         // One separation decision per show string, taken before its first glyph, because
         // §9.4.4 leaves nothing inside one to infer from. The clause's combined displacement
@@ -302,11 +302,9 @@ impl Interpreter<'_> {
     fn read_code(&mut self, show: &mut ShowString<'_>, code: Code) -> (usize, Option<Readback>) {
         let font = show.font;
         let state = show.state;
-        let reversing = show.reversing;
-        let pieces = &mut show.pieces;
 
         let start = self.text.len();
-        let read = self.read_back(font, code, reversing.then_some(pieces));
+        let read = self.read_back(font, code, show.text_of, &mut show.pieces);
         if read == Some(Readback::Nothing)
             && let Some(gap) = font.naming_gap(code)
         {
@@ -358,7 +356,7 @@ impl Interpreter<'_> {
         start: usize,
     ) -> (Transform, Transform) {
         let state = show.state;
-        let (size, scale, extent, reversing) = (show.size, show.scale, show.extent, show.reversing);
+        let (size, scale, extent) = (show.size, show.scale, show.extent);
 
         // Glyph space to text space: scale by the font size, apply horizontal scaling and
         // rise, then the text matrix and the current transform. §9.4.4 calls this the text
@@ -372,16 +370,7 @@ impl Interpreter<'_> {
         let glyph_to_user = glyph_to_text.then(text.matrix);
         let transform = glyph_to_user.then(state.transform);
         let quad = glyph_quad(advance_em, extent, transform);
-        // A code a Type 3 glyph description shows is how the outer glyph is painted (Table 110:
-        // the description "constructs and paints the glyph for that character"), and the page's
-        // text layer holds the codes the page shows — the readback's gate, for the same reason
-        // (ADR 3356, ADR 9322).
-        if self.glyph_depth > 0 {
-            return (transform, glyph_to_user);
-        }
-        if reversing {
-            show.reversed_quads.push(quad);
-        } else {
+        if show.text_of == TextOf::Page {
             let span = start..self.text.len();
             let presence = Presence::of(self.is_hidden());
             self.text_layer.push(Placed {
@@ -389,6 +378,8 @@ impl Interpreter<'_> {
                 quad,
                 presence,
             });
+        } else {
+            show.keep_off_the_page(quad);
         }
         (transform, glyph_to_user)
     }
@@ -484,7 +475,9 @@ impl Interpreter<'_> {
             None => String::new(),
             // not a repair: the piece this reader pushed for the code a moment ago, not a value
             // the file states.
-            Some(_) if show.reversing => show.pieces.last().cloned().unwrap_or_default(),
+            Some(_) if show.text_of == TextOf::Reversed => {
+                show.pieces.last().cloned().unwrap_or_default()
+            }
             // not a repair: a slice of the text this reader accumulated, not a value the file
             // states.
             Some(_) => text.get(at.start..).unwrap_or_default().to_owned(),
@@ -886,10 +879,10 @@ impl Interpreter<'_> {
             first_bullet: FirstBullet::No,
         };
         let painting = GlyphPainting::read(3, self.is_hidden(), state, blank);
-        let mut show = ShowString::begin(font, state, state, painting, self.reversed_chars > 0);
+        let mut show = ShowString::begin(font, state, state, painting, self.text_of_a_show());
         for &code in &codes {
             let start = self.text.len();
-            self.read_back(font, code, show.reversing.then_some(&mut show.pieces));
+            self.read_back(font, code, show.text_of, &mut show.pieces);
             let advance_em = font.advance(code);
             // §9.7.4.3's `w1` and position vector, read from `/W2` and `/DW2` like every other
             // metric here.
@@ -923,9 +916,9 @@ struct ShowString<'a> {
     vertical: bool,
     /// Table 120's `/Ascent` and `/Descent`.
     extent: (f32, f32),
-    /// Whether the string is inside a `ReversedChars` sequence (§14.8.2.5.3).
-    reversing: bool,
-    /// The readback of each code, kept when `reversing`.
+    /// Whose text the string's codes are, decided once per string.
+    text_of: TextOf,
+    /// The readback of each code of a [`TextOf::Reversed`] string.
     pieces: Vec<String>,
     /// The quadrilaterals of a reversed string, in the order the glyphs were placed.
     reversed_quads: Vec<[f32; 8]>,
@@ -940,7 +933,7 @@ impl<'a> ShowString<'a> {
         state: &'a GraphicsState,
         paints: &'a GraphicsState,
         painting: GlyphPainting,
-        reversing: bool,
+        text_of: TextOf,
     ) -> Self {
         // §14.8.2.5.3: inside a `ReversedChars` sequence, "the sequence of the characters as
         // found in the show string operator shall be reversed before using them. If the
@@ -982,10 +975,26 @@ impl<'a> ShowString<'a> {
             scale: state.text.horizontal_scale,
             vertical: font.is_vertical(),
             extent,
-            reversing,
+            text_of,
             pieces,
             reversed_quads,
             coverage,
+        }
+    }
+
+    /// What becomes of a code's quadrilateral where the page's text layer does not take it now:
+    /// a reversed string's waits for the string's end, and a Type 3 glyph description's is
+    /// nobody's.
+    ///
+    /// A code a description shows is how the outer glyph is painted (Table 110: the description
+    /// "constructs and paints the glyph for that character"), and the page's text layer holds
+    /// the codes the page shows (ADR 3356, ADR 9322).
+    ///
+    /// Cold for [`TextOf`]'s measured reason: the page's own codes are asked about first.
+    #[cold]
+    fn keep_off_the_page(&mut self, quad: [f32; 8]) {
+        if self.text_of == TextOf::Reversed {
+            self.reversed_quads.push(quad);
         }
     }
 }

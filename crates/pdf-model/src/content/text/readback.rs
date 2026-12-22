@@ -64,6 +64,25 @@ impl Readback {
     }
 }
 
+/// Whose text a show string's codes are, which decides where each code's readback and
+/// quadrilateral go.
+///
+/// **Decided once per string, and a measurement is why** (ADR 9591): nothing inside one string
+/// changes it, and asking `glyph_depth` and the reversal of every code cost `show_text` fourteen
+/// instructions a glyph more, 9.5 thousand on the first frame of `xfa_filled_imm1344e`. The page's
+/// own text is asked about first and the rest is cold: seven instructions a glyph of those fourteen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TextOf {
+    /// The page's, in the order it is shown.
+    Page,
+    /// The page's, inside a `ReversedChars` sequence: §14.8.2.5.3 has the string's characters
+    /// reversed before they are used, so [`Interpreter::append_reversed`] places them at its end.
+    Reversed,
+    /// Nobody's: a Type 3 glyph description shows it, and what it paints is the outer glyph
+    /// (§9.6.4, ADR 3356, ADR 9322).
+    Description,
+}
+
 /// A glyph's box, mapped by §9.4.4's text rendering matrix.
 ///
 /// The corners in glyph space are (0, descent), (advance, descent), (advance, ascent) and
@@ -86,6 +105,17 @@ pub(super) fn glyph_quad(advance: f32, extent: (f32, f32), transform: Transform)
 }
 
 impl Interpreter<'_> {
+    /// Whose text the show string about to be drawn is.
+    pub(super) fn text_of_a_show(&self) -> TextOf {
+        if self.glyph_depth > 0 {
+            TextOf::Description
+        } else if self.reversed_chars > 0 {
+            TextOf::Reversed
+        } else {
+            TextOf::Page
+        }
+    }
+
     /// §14.8.2.5.3's reversal: one show string's readback, appended backwards.
     ///
     /// Nothing about the *drawing* changed — the glyphs were placed where their positions put
@@ -123,7 +153,7 @@ impl Interpreter<'_> {
     /// saying `fi` would come back as `if` from a reversal that worked on characters.
     ///
     /// Returns what the code contributed, or `None` where it contributed nothing *because it is
-    /// not the page's text* — a code inside a Type 3 glyph description, below. That is a
+    /// not the page's text* — a code inside a Type 3 glyph description, [`TextOf::Description`]. That is a
     /// different thing from [`Readback::Nothing`], which is a code the page showed and §9.10.2
     /// could not name, and the caller counts only the second.
     ///
@@ -137,7 +167,32 @@ impl Interpreter<'_> {
         &mut self,
         font: &Font,
         code: Code,
-        reversed: Option<&mut Vec<String>>,
+        text_of: TextOf,
+        pieces: &mut Vec<String>,
+    ) -> Option<Readback> {
+        if text_of != TextOf::Page {
+            return Self::read_back_off_the_page(font, code, text_of, pieces);
+        }
+        let start = self.text.len();
+        let named = font.text(code, &mut self.text);
+        // not a repair: a slice of the text this reader accumulated, not a value the file
+        // states.
+        Some(Readback::of(
+            named,
+            self.text.get(start..).unwrap_or_default(),
+        ))
+    }
+
+    /// The half of [`Self::read_back`] whose text the page's readback does not take now: a
+    /// reversed string's piece, kept for the string's end, and a glyph description's nothing.
+    ///
+    /// Cold for [`TextOf`]'s measured reason: the page's own codes are asked about first.
+    #[cold]
+    fn read_back_off_the_page(
+        font: &Font,
+        code: Code,
+        text_of: TextOf,
+        pieces: &mut Vec<String>,
     ) -> Option<Readback> {
         // **Not from inside a Type 3 glyph description.** §9.6.4 makes a glyph description a
         // way of *painting* one glyph — "a glyph in a Type 3 font shall be defined by a
@@ -147,25 +202,17 @@ impl Interpreter<'_> {
         // means.
         //
         // `pr4922.pdf` is the case, and it is why this is here: its Type 3 glyphs are drawn
-        // by showing a character of another font, so before this line the page read back
+        // by showing a character of another font, so without this the page reads back
         // "pp2200--4400::" — every character twice, once from the outer code and once from
         // the description that draws it.
-        if self.glyph_depth > 0 {
+        if text_of == TextOf::Description {
             return None;
         }
-        Some(if let Some(pieces) = reversed {
-            let mut piece = String::new();
-            let named = font.text(code, &mut piece);
-            let read = Readback::of(named, &piece);
-            pieces.push(piece);
-            read
-        } else {
-            let start = self.text.len();
-            let named = font.text(code, &mut self.text);
-            // not a repair: a slice of the text this reader accumulated, not a value the file
-            // states.
-            Readback::of(named, self.text.get(start..).unwrap_or_default())
-        })
+        let mut piece = String::new();
+        let named = font.text(code, &mut piece);
+        let read = Readback::of(named, &piece);
+        pieces.push(piece);
+        Some(read)
     }
 
     /// The space a gap is measured against before it means a word break rather than kerning.
