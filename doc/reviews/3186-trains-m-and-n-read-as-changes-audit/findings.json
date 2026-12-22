@@ -1,0 +1,72 @@
+[
+  {
+    "id": "3186-M01",
+    "kind": "a repair that made a bounded walk endless",
+    "severity": "high",
+    "principle": "CLAUDE.md principle 3 (explicit budgets against xref cycles and pathological content); ISO 32000-2 §7.3.10, §12.6.2 Table 196's /Next, §12.7.4.1",
+    "summary": "ADR 9558 (round 3178) took the 32-level bound off four walks and rests their end on `each object once`. The set of objects entered holds references only, and an entry written directly has none. An array object holding a direct dictionary whose own /Kids or /Next names that array is therefore entered for ever: the dictionary is met again at each turn and nothing remembers it. With one such entry the walk never ends; with two the waiting list also grows without a bound. Before the round each of the four stopped at 32 levels. The comments' ground, that what is written directly in another is as deep as the file nests it, does not hold once a direct dictionary names the array it stands in.",
+    "code": "crates/pdf-archive/src/table/interaction.rs:933 (for_each_field) and :1169 (follow_actions); crates/pdf-archive-convert/src/signatures.rs:389 (Walk::form; `visit` at :445 answers true for every direct entry) and :844 (find_without_verifying)",
+    "source": "Read whole at the lines given. No caller bounds them: every `visit` closure is run and the loop goes on. §7.3.10: \"Any object in a PDF file may be labelled as an indirect object\", so /Kids, /Fields and /Next may each be a reference to an array. For /Next the file is not even malformed in its entries: Table 196 gives \"either a single action dictionary or an array of action dictionaries\" and asks for no reference. For fields §12.7.4.1 has each \"shall be an indirect object\", so the direct one is malformed input, which principle 3 covers. The converter's own /Next walk in actions.rs keeps 32 levels and refuses by name, so it is not affected.",
+    "failing_test": "Two, each in a child under a processor-time bound. (a) Validator at PDF/A-2b: `/AcroForm << /Fields 5 0 R >>` with `5 0 obj [<< /T (a) /Kids 5 0 R >>] endobj`; and `/OpenAction 5 0 R`'s chain with `5 0 obj << /S /Named /N /NextPage /Next 6 0 R >> endobj 6 0 obj [<< /S /JavaScript /JS (1) /Next 6 0 R >>] endobj`. Assert each returns and that the JavaScript row fails. (b) The converter over the first file: assert it returns.",
+    "change": "Remember the containers too: enter each array reached by reference once (the /Kids, /Fields or /Next value's own ObjectId), beside each entry's. A direct dictionary can only be met again through an indirect array or an indirect dictionary, so that set ends every cycle with no depth bound. One shared walk would serve the four sites. Correct the four comments, and say it in a new ADR beside 9558.",
+    "fix_group": "G1-the-field-and-action-walks (crates/pdf-archive/src/table/interaction.rs, crates/pdf-archive-convert/src/signatures.rs, crates/pdf-archive-convert/tests/archive/deep_field_trees.rs)",
+    "execution": "validating or converting a file of a few hundred bytes, from the command line or from a window's archiving",
+    "status": "open"
+  },
+  {
+    "id": "3186-M02",
+    "kind": "state held by the window and not by the document",
+    "severity": "medium",
+    "principle": "ISO 32000-2 §12.7.5.3, Table 231 bit 14 (\"intended for entering a secure password\"); CLAUDE.md principle 1; ADR 9520 decision 1 (`while that field has the keyboard`)",
+    "summary": "A password typed into one document can be written into another. `Obscured` names its field by the qualified name alone, and neither it nor `typing` is put away when another tab is brought to the front. In a second open document with a field of the same name at the same place, which is what two copies of one form are, a password of as many characters as the first one's is taken for the characters this window holds. The next key then replaces the second document's password with the first's and that key, and a submission sends it where the second form says. A click into the field does not help: `leave_field` finds the press inside the field of the same name and returns before it lets the characters go.",
+    "code": "crates/viewer-ui/src/bin/quorra/typing/obscured.rs:29 (Obscured) and :48 (password_held); crates/viewer-ui/src/bin/quorra/app.rs:1198 (park), :1272 (show_document); crates/viewer-ui/src/bin/quorra/typing/aiming.rs:164 (leave_field)",
+    "source": "Read at the lines given. `park` and `unpark` move neither `typing` nor `obscured`; the press on the strip (window.rs:395) returns before `click_page`, so `leave_field` is not called; no other site clears either. That `typing` outlives the switch is older than the range (a key then goes to the other document's field at that point); what the range adds is the held password.",
+    "failing_test": "viewer-ui headless.rs: open two copies of the password form, the second with `/V (wxyz)`; type `abcd` into the first's field, call show_document for the second, click its field and press `z`; assert the second's submission is `pin=z` and not `pin=abcdz`.",
+    "change": "Leave the field in show_document (and wherever the focused document changes) before the switch, putting `typing` and `obscured` away, and hold the DocumentId in `Obscured` so that `password_held` compares it.",
+    "fix_group": "G2-the-password-and-the-tabs (crates/viewer-ui/src/bin/quorra/app.rs, typing/obscured.rs, typing/aiming.rs, window/headless.rs)",
+    "execution": "quorra with two tabs, no script and no hostile file needed",
+    "status": "open"
+  },
+  {
+    "id": "3186-M03",
+    "kind": "a faster search that no longer sees one of the places",
+    "severity": "medium",
+    "principle": "XFA 3.3 pages 56, 58 and 66; ADR 9548 (`the line ends at the last opportunity within them`)",
+    "summary": "A line no longer ends at a soft hyphen that fits when the next letter is wider than the hyphenation mark. `Places::characters` leaves out the offset after a soft hyphen, and `fit` then looks for a break only at or below the longest offset of that list that fits. Where the room lies between the width of `super-` and that of `superm`, the longest is the offset before the soft hyphen, and the opportunity just after it is above the search. The line ends at the word before, or, where the word begins the line, the word is broken between its letters with no mark: `super` and then `market`. Until the round every opportunity was measured itself. Text in a monospaced font does not show it, the mark being as wide as a letter, and neither do the tests, whose metrics give every character one width.",
+    "code": "crates/xfa-form/src/layout/text.rs:348 (after_hyphen) and `fit`'s `within`, the partition of `breaks` at `longest`",
+    "source": "Read whole with `shown`, `breaks_at`, `combines` and `Record::advance`. Page 66 has hyphenation \"indicated by a hyphenation mark affixed to the end (in the current flow direction) of the line where the leading part of the word is located\", and its goal is \"to place as many grapheme clusters as possible before the hyphenation\". ADR 9548's stated assumption, that a longer prefix is no narrower, is exactly what a soft hyphen breaks (`super-` against `superm` is allowed for by leaving the offset out, and the opportunity went with it).",
+    "failing_test": "text.rs tests: break_measured over \"super\\u{AD}market\" with an advance that gives `m` 10, the shown mark 3 and every other letter 5, room 30; assert the first line ends after the soft hyphen (byte 7). It ends at byte 5 now.",
+    "change": "After `longest` is found, ask the one opportunity that follows it where it stands directly after a soft hyphen: if it fits, the line ends there.",
+    "fix_group": "G3-the-soft-hyphen (crates/xfa-form/src/layout/text.rs)",
+    "execution": "laying out an XFA form whose text holds soft hyphens in a proportional font",
+    "status": "open"
+  },
+  {
+    "id": "3186-M04",
+    "kind": "a record that says what the code does not do",
+    "severity": "low",
+    "principle": "CLAUDE.md principle 1; ADR 9527 (`What its scripts set in the open sequence becomes the state at opening`)",
+    "summary": "Undoing everything leaves a clean document marked unsaved where the document's scripts set a field as it opened. `as_it_opens` puts the scripts' values into the work the file is said to hold, and an undo replays the log onto fields cleared to nothing, so the values are gone from the state and still in what it is compared with. The mark says unsaved with no work of a person's left, and a window that asks before closing will ask. The old mark, the log's position, said clean. That the undo drops the scripts' values is older than the range; that they count as the opening's state is ADR 9527's.",
+    "code": "crates/viewer-core/src/open/edits.rs:188 (replay) and :330 (as_it_opens); crates/pdf-model/src/view/fields.rs:822 (clear_all_fields)",
+    "source": "Read at the lines given. The scripts write `edited` (view/scripts/calculation.rs:462, view/scripts/edits.rs:224), which `Work` compares and `clear_all_fields` empties; `move_cursor` runs no opening script after the replay. The range's own test, unsaved_mark.rs `a_script_s_change_counts_from_the_end_of_the_opening`, has no undo in it.",
+    "failing_test": "unsaved_mark.rs: the same fixture; Presented, fill `name`, Undo; assert the mark is false and the field `other` still shows what the opening script set.",
+    "change": "Keep the opening's work beside the document and begin a replay from it instead of from nothing, which also keeps the scripts' values through an undo.",
+    "fix_group": "G4-the-replay-after-an-opening (crates/viewer-core/src/open/edits.rs, crates/pdf-model/src/view/work.rs, crates/viewer-core/tests/unsaved_mark.rs)",
+    "execution": "a form with an opening or calculation script, at a script level that runs it (`off` is the default)",
+    "status": "open"
+  },
+  {
+    "id": "3186-M05",
+    "kind": "a rule widened past the case it was made for",
+    "severity": "low",
+    "principle": "ADR 9482 (`a step of a line's leading still breaks`); CLAUDE.md principle 1",
+    "summary": "A small line close under a large one is joined to it in the text a person copies and searches. The step across is now held to half the larger of the two sizes, so a 12-unit line set 20 units under a 48-unit title is not a line break; and since its pen goes back over the title and the two runs overlap along the line, no space is written either: `Title` and `by` read `Titleby`. Until the round the step was held to half the incoming size and broke. The ADR says a step of a line's leading still breaks, which is not so here: the leading of the small line is less than half the large size.",
+    "code": "crates/pdf-model/src/content/text/readback.rs:395",
+    "source": "Read whole. The standard gives no quantity for untagged text, so the rule is a choice; the finding is that the choice's stated consequence is false and that a word is lost to a search. A superscript and a line below differ in what the pen does: the superscript goes on along the line, the new line goes back.",
+    "failing_test": "content::text::tests: `BT /F1 48 Tf 1 0 0 1 20 100 Tm (Title) Tj /F1 12 Tf 1 0 0 1 20 80 Tm (by) Tj ET`; assert the text is \"Title\\nby\".",
+    "change": "Hold a step that also goes back along the line, to or before the last run's start, to half the incoming size as before, and only a step that goes on along it to half the larger. Amend the consequence in a new ADR.",
+    "fix_group": "G5-the-line-break (crates/pdf-model/src/content/text/readback.rs and its tests)",
+    "execution": "copying or searching an untagged page with a large title over a small line",
+    "status": "open"
+  }
+]
