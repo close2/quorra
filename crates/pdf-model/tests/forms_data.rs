@@ -2752,3 +2752,73 @@ fn a_template_fields_export_value_selects_its_option() {
         Some("Two")
     );
 }
+
+/// A template page's field of two widgets, its `/Kids` stated as `kids`, and object 9 the array
+/// of the two for a reference to name.
+fn template_of_two_widgets(kids: &str) -> Document {
+    Document::open(rebuilt(&format!(
+        "%PDF-1.7\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] \
+         /DA (/Helv 12 Tf 0 g) /DR << /Font << /Helv 8 0 R >> >> >> \
+         /Names << /Templates << /Names [(stamp) 4 0 R] >> >> >>\nendobj\n\
+         2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
+         3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << >> >>\nendobj\n\
+         4 0 obj\n<< /Type /Template /MediaBox [0 0 200 100] /Resources << >> \
+         /Annots [6 0 R 7 0 R] >>\nendobj\n\
+         5 0 obj\n<< /FT /Tx /T (twice) /Kids {kids} >>\nendobj\n\
+         6 0 obj\n<< /Type /Annot /Subtype /Widget /Parent 5 0 R /Rect [20 10 90 30] /F 4 >>\nendobj\n\
+         7 0 obj\n<< /Type /Annot /Subtype /Widget /Parent 5 0 R /Rect [20 50 90 70] /F 4 >>\nendobj\n\
+         8 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n\
+         9 0 obj\n[6 0 R 7 0 R]\nendobj\n"
+    )))
+    .expect("the fixture is a valid PDF")
+}
+
+/// ISO 32000-2 §7.3.10 lets any value be an indirect reference, so a field whose `/Kids` is one is
+/// copied onto the appended page as one whose `/Kids` is direct is: the copy names the two copied
+/// widgets, each naming it in `/Parent` (§12.7.4.1), and the original goes on naming its own.
+#[test]
+fn a_template_fields_kids_are_copied_whether_direct_or_a_reference() {
+    use pdf_syntax::{Object, ObjectId};
+
+    for kids in ["[6 0 R 7 0 R]", "9 0 R"] {
+        let document = template_of_two_widgets(kids);
+        let data = FormsData::read(&fdf(
+            "<< /Pages [ << /Templates [ << /TRef << /Name (stamp) >> >> ] >> ] >>",
+        ))
+        .expect("an FDF catalog");
+        let mut view = ViewState::of(&document);
+        assert_eq!(view.import(&document, &data).pages, 1);
+        let saved = Document::open(view.save(&document).expect("saves").bytes).expect("opens");
+        let references = |object: &Object| -> Vec<ObjectId> {
+            object
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Object::as_reference)
+                .collect()
+        };
+        let kids_of = |field: ObjectId| {
+            let field = saved.get(field);
+            references(&saved.get_key(field.as_dict().expect("a field"), "Kids"))
+        };
+        let form = saved.get_key(&saved.catalog().expect("a catalog"), "AcroForm");
+        let fields = references(&saved.get_key(form.as_dict().expect("a form"), "Fields"));
+        let [original, copy] = fields.as_slice() else {
+            panic!("{kids}: the field and its copy: {fields:?}");
+        };
+        let page = pdf_model::Pages::new(&saved).get(1).expect("the new page");
+        let widgets = references(&saved.get_key(&page.dict, "Annots"));
+        assert_eq!(widgets.len(), 2, "{kids}");
+        assert_eq!(kids_of(*copy), widgets, "{kids}: the copy's own widgets");
+        for widget in &widgets {
+            let widget = saved.get(*widget);
+            let parent = widget.as_dict().and_then(|dict| dict.get("Parent"));
+            assert_eq!(parent.and_then(Object::as_reference), Some(*copy), "{kids}");
+        }
+        assert_eq!(
+            kids_of(*original),
+            [ObjectId::new(6, 0), ObjectId::new(7, 0)],
+            "{kids}: the original's"
+        );
+    }
+}

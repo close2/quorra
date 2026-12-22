@@ -18,28 +18,44 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use pdf_font::shipped_program::{NotEmbedded, ShippedProgram, for_an_unembedded_font};
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
 use pdf_syntax::{Document, Lexer, Token};
 
 use super::Update;
 
-/// The font objects one save wrote around the shipped face, so that a font shown by many fields
+/// The font objects one save writes around the shipped face, so that a font shown by many fields
 /// is written once and a face's program once per file.
+///
+/// **A program is a function of the codes its text shows** — which glyphs' advances are restated,
+/// and whether any is — so a font is written for the codes of every appearance that names it, after
+/// the last of them is built ([`Update::write_shipped_fonts`], ADR 9530).
 #[derive(Default)]
 pub(super) struct ShippedFaces {
-    /// The font object written for a producer's font, by the producer's object, or for a font
-    /// held directly in a resource dictionary by its dictionary as `Debug` prints it.
-    fonts: BTreeMap<Source, ObjectId>,
-    /// The program stream written for each face embedded unmodified, by the face's description;
-    /// a fitted copy is its one font's own and is written with it.
-    programs: BTreeMap<&'static str, ObjectId>,
+    /// The fonts standing beside each producer's font, by the producer's object, or for a font
+    /// held directly in a resource dictionary by its dictionary as `Debug` prints it. More than one
+    /// only where no one program can show the text of both: one program states one advance per
+    /// glyph, and two codes may reach one glyph at two widths.
+    fonts: BTreeMap<Source, Vec<ShippedFont>>,
+}
+
+/// One font this save writes beside a producer's.
+struct ShippedFont {
+    /// The font object's number, which the appearances name before it is written.
+    id: ObjectId,
+    /// The producer's dictionary, whose entries it keeps.
+    producers: Dictionary,
+    /// Every code an appearance shows in it.
+    codes: BTreeSet<u8>,
+    /// The program for exactly those codes.
+    program: ShippedProgram,
 }
 
 impl ShippedFaces {
-    /// Whether `id` is a font object this update wrote around the shipped face — embedded, though
+    /// Whether `id` is a font object this update writes around the shipped face — embedded, though
     /// its descriptor is an object of this update the document cannot resolve.
     pub(super) fn wrote(&self, id: ObjectId) -> bool {
-        self.fonts.values().any(|written| *written == id)
+        self.fonts.values().flatten().any(|font| font.id == id)
     }
 }
 
@@ -127,26 +143,17 @@ impl Update {
                 continue;
             }
             let resource = String::from_utf8_lossy(&name).into_owned();
-            let program = match pdf_font::shipped_program::for_an_unembedded_font(
-                document, &font, &resource, &codes,
-            ) {
-                Ok(program) => program,
-                Err(refused) => {
-                    forbidden |=
-                        refused == pdf_font::shipped_program::NotEmbedded::EmbeddingForbidden;
-                    continue;
-                }
-            };
             let source = match entry {
                 Some(Object::Reference(id)) => Source::Object(id),
                 _ => Source::Direct(format!("{:?}", Object::Dictionary(font.clone()))),
             };
-            let written_font = if let Some(id) = self.shipped.fonts.get(&source) {
-                *id
-            } else {
-                let id = self.write_shipped_font(&font, program);
-                self.shipped.fonts.insert(source, id);
-                id
+            let written_font = match self.shipped_font(document, source, &font, (&resource, &codes))
+            {
+                Ok(id) => id,
+                Err(refused) => {
+                    forbidden |= refused == NotEmbedded::EmbeddingForbidden;
+                    continue;
+                }
             };
             fonts.insert(key, Object::Reference(written_font));
             changed = true;
@@ -173,52 +180,95 @@ impl Update {
         }
     }
 
-    /// Writes the font dictionary, its descriptor and — once per face — its program, and answers
-    /// the font's object.
-    fn write_shipped_font(
+    /// The font object beside the producer's font `font` for an appearance showing `codes` in it:
+    /// one already begun for the font, its program made for these codes as well, or a new one where
+    /// none is begun or no program can show both texts.
+    fn shipped_font(
         &mut self,
-        producers: &Dictionary,
-        program: pdf_font::shipped_program::ShippedProgram,
-    ) -> ObjectId {
-        let shared = matches!(program.program, std::borrow::Cow::Borrowed(_));
-        let program_at = if let Some(id) = shared
-            .then(|| self.shipped.programs.get(program.face))
-            .flatten()
-        {
-            *id
-        } else {
-            let id = self.allocate();
-            let stream = program_stream(&program);
-            self.put(id, stream);
-            if shared {
-                self.shipped.programs.insert(program.face, id);
+        document: &Document,
+        source: Source,
+        font: &Dictionary,
+        (resource, codes): (&str, &BTreeSet<u8>),
+    ) -> Result<ObjectId, NotEmbedded> {
+        for begun in self.shipped.fonts.get_mut(&source).into_iter().flatten() {
+            if codes.is_subset(&begun.codes) {
+                return Ok(begun.id);
             }
-            id
-        };
-        let descriptor_at = self.allocate();
-        let mut descriptor = program.descriptor;
-        descriptor.insert(
-            Name::new(program.key.as_bytes()),
-            Object::Reference(program_at),
-        );
-        self.put(descriptor_at, Object::Dictionary(descriptor));
-        let mut font = producers.clone();
-        for (key, value) in program.entries.iter() {
-            font.insert(key.clone(), value.clone());
+            let both: BTreeSet<u8> = begun.codes.union(codes).copied().collect();
+            // A refusal here is of the two texts together; the text alone is asked below.
+            if let Ok(program) = for_an_unembedded_font(document, font, resource, &both) {
+                begun.codes = both;
+                begun.program = program;
+                return Ok(begun.id);
+            }
         }
-        font.insert(
-            Name::new(&b"FontDescriptor"[..]),
-            Object::Reference(descriptor_at),
-        );
-        let font_at = self.allocate();
-        self.put(font_at, Object::Dictionary(font));
-        font_at
+        let program = for_an_unembedded_font(document, font, resource, codes)?;
+        let id = self.allocate();
+        self.shipped
+            .fonts
+            .entry(source)
+            .or_default()
+            .push(ShippedFont {
+                id,
+                producers: font.clone(),
+                codes: codes.clone(),
+                program,
+            });
+        Ok(id)
+    }
+
+    /// Writes every font the save's appearances name beside a producer's: the dictionary, its
+    /// descriptor, and its program — once per face embedded unmodified, and once per font where it
+    /// is a copy fitted to that font's widths.
+    ///
+    /// After the last appearance is built, because the program is made for the codes of all of
+    /// them.
+    pub(super) fn write_shipped_fonts(&mut self) {
+        let mut programs: BTreeMap<&'static str, ObjectId> = BTreeMap::new();
+        let fonts: Vec<(ObjectId, Dictionary, ShippedProgram)> = self
+            .shipped
+            .fonts
+            .values()
+            .flatten()
+            .map(|font| (font.id, font.producers.clone(), font.program.clone()))
+            .collect();
+        for (id, mut font, program) in fonts {
+            let shared = matches!(program.program, std::borrow::Cow::Borrowed(_));
+            let held = shared
+                .then(|| programs.get(program.face))
+                .flatten()
+                .copied();
+            // not a repair: the first font of a face writes its program, and the rest name it.
+            let program_at = held.unwrap_or_else(|| {
+                let at = self.allocate();
+                self.put(at, program_stream(&program));
+                at
+            });
+            if shared {
+                programs.insert(program.face, program_at);
+            }
+            let descriptor_at = self.allocate();
+            let mut descriptor = program.descriptor;
+            descriptor.insert(
+                Name::new(program.key.as_bytes()),
+                Object::Reference(program_at),
+            );
+            self.put(descriptor_at, Object::Dictionary(descriptor));
+            for (key, value) in program.entries.iter() {
+                font.insert(key.clone(), value.clone());
+            }
+            font.insert(
+                Name::new(&b"FontDescriptor"[..]),
+                Object::Reference(descriptor_at),
+            );
+            self.put(id, Object::Dictionary(font));
+        }
     }
 }
 
 /// The face's program as §9.9's embedded font stream: `FlateDecode`d where the encoder answers,
 /// Table 125's `/Length1` on a `/FontFile2` and its `/Subtype` on a `/FontFile3`.
-fn program_stream(program: &pdf_font::shipped_program::ShippedProgram) -> Object {
+fn program_stream(program: &ShippedProgram) -> Object {
     let mut dict = Dictionary::new();
     if let Some(subtype) = program.stream_subtype {
         dict.insert(

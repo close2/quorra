@@ -164,7 +164,7 @@ impl ViewState {
             &[ObjectId],
         ) -> Result<(Vec<u8>, Option<Unsigning>), E>,
     ) -> Result<Written, E> {
-        let mut update = Update::beside(document, self.modified);
+        let mut update = Update::beside(self.next_number(document), self.modified);
         let mut withheld = Vec::new();
         let (mut freed, still_reached) = self.write_filings(document, &mut update);
         let mut unappeared = self.write_additions(document, &mut update);
@@ -402,7 +402,11 @@ impl ViewState {
     /// ISO 14289's claim, settled once for this save (ADR 4346), from what
     /// [`Self::write_additions`] could not show keeps it: an annotation it could not file into the
     /// structure tree, or one a person left without `/Contents` (ADR 4358).
+    ///
+    /// The fonts the claim's appearances share are written first (ADR 9530): every appearance is
+    /// built by now, and the settlement reads them.
     fn settle_claim(document: &Document, update: &mut Update) -> crate::pdfua::Settlement {
+        update.write_shipped_fonts();
         let because = std::mem::take(&mut update.unshown);
         crate::pdfua::settle_update(document, &because, &mut update.replacements)
     }
@@ -800,10 +804,6 @@ impl ViewState {
         let mut freed = Vec::new();
         let mut still_reached = Vec::new();
         for filed in &self.filed {
-            update.reserve(filed.stream);
-            update.reserve(filed.specification);
-        }
-        for filed in &self.filed {
             update.put(
                 filed.stream,
                 filing::embedded_file_stream(
@@ -1166,11 +1166,6 @@ impl ViewState {
     /// (ADR 2548), so a licence is not among the causes.
     fn write_additions(&self, document: &Document, update: &mut Update) -> Vec<ObjectId> {
         let mut unappeared = Vec::new();
-        for added in &self.added {
-            // The numbers were allocated when the annotation was added, so nothing else in this
-            // update may reach for them.
-            update.reserve(added.id);
-        }
         // §12.7.4.3's `shall` about the `/DA` [`ViewState::add_free_text`] writes, met by the
         // writing rather than left to the next reader to recover from.
         if self.added.iter().any(|added| {
@@ -1655,7 +1650,7 @@ fn shows_an_unembedded_font(document: &Document, update: &Update, stream: &Objec
 pub(super) struct Update {
     /// What the update writes, by object.
     replacements: BTreeMap<ObjectId, Object>,
-    /// The next object number nothing in the file uses.
+    /// The next object number nothing in the file, in the view state or in this update uses.
     next: u32,
     /// Every widget whose appearance had to be left to the next reader, in object order.
     ///
@@ -1679,19 +1674,20 @@ pub(super) struct Update {
     /// Whether the document claims a part of ISO 14289, asked at the first appearance this update
     /// writes for a field and kept for the rest (ADR 4989).
     claims_accessibility: Option<bool>,
-    /// The fonts this update wrote around the shipped face for a field's unembedded `/DA` font,
-    /// once each (ADR 5118).
+    /// The fonts this update writes around the shipped face for a field's unembedded `/DA` font,
+    /// once each (ADR 5118), when every appearance is built.
     shipped: shipped_faces::ShippedFaces,
 }
 
 impl Update {
-    /// An empty update beside a document, numbering its first new object where
-    /// [`pdf_syntax::XrefTable::next_object_number`] says nothing in the file has stated one
-    /// (ADR 2362).
-    fn beside(document: &Document, modified: Option<pdf_syntax::Date>) -> Self {
+    /// An empty update numbering its first new object `next`, which is
+    /// [`ViewState::next_number`]: an annotation or a file a person added was given its numbers
+    /// when they added it — an annotation's is its identity for as long as the document is open —
+    /// so the update's own begin past every one of them.
+    fn beside(next: u32, modified: Option<pdf_syntax::Date>) -> Self {
         Self {
             replacements: BTreeMap::new(),
-            next: document.xref().next_object_number(),
+            next,
             owed: Vec::new(),
             modified,
             subset_names: crate::variable_text::SubsetNames::default(),
@@ -1921,16 +1917,8 @@ impl Update {
         self.replacements.is_empty()
     }
 
-    /// Keeps [`Self::allocate`] away from a number already spoken for.
-    ///
-    /// An annotation a person added was given its number when they added it — it is that
-    /// annotation's identity for as long as the document is open — so the update's own
-    /// allocation has to start past it, or an appearance stream would land on top of it.
-    fn reserve(&mut self, id: ObjectId) {
-        self.next = self.next.max(id.number.saturating_add(1));
-    }
-
-    /// A number no object in the file or in this update has.
+    /// A number no object in the file, no addition of the person's and no object of this update
+    /// has.
     fn allocate(&mut self) -> ObjectId {
         let number = self.next;
         self.next = self.next.saturating_add(1);

@@ -123,6 +123,9 @@ name = "machine_face_written"
 [[test]]
 name = "machine_face_fitted"
 
+[[test]]
+name = "one_font_for_two_fields"
+
 # The subject suites: each a root whose `mod` lines name the files of one subject.
 
 [[test]]

@@ -1,8 +1,8 @@
-//! Script requests, reports and saved-state comparisons exposed to the host.
+//! Script requests and reports exposed to the host.
 
 use super::{
     ConsoleRequest, FocusRequest, Keys, MAX_REPORTS, MAX_STOP_REPORTS, ObjectId, Overrides,
-    Property, Saved, ViewChange, ViewState, WindowView,
+    Property, ViewChange, ViewState, WindowView,
 };
 
 impl ViewState {
@@ -168,66 +168,6 @@ impl ViewState {
                 _ => None,
             })
         })
-    }
-
-    /// Records that a save has written everything this view state holds: what `this.dirty` is
-    /// measured against from now on (ADR 1626).
-    ///
-    /// **What a host calls once [`ViewState::save`]'s update is in a file.** The host keeps its
-    /// own mark of unsaved work, which is the reader's and which no script moves; this is the one a
-    /// script reads.
-    pub fn mark_saved(&mut self) {
-        self.scripting.saved = Some(Box::new(self.written()));
-    }
-
-    /// The parts of this view state a save writes, copied.
-    fn written(&self) -> Saved {
-        Saved {
-            edited: self.edited.clone(),
-            imported: self.imported.clone(),
-            reset: self.reset.clone(),
-            added: self.added.clone(),
-            retyped: self.retyped.clone(),
-            filed: self.filed.clone(),
-            unfiled: self.unfiled.clone(),
-            drawn: self.scripting.drawn.clone(),
-            annotations_hidden: self.scripting.annotations.hidden.clone(),
-            popups_opened: self.written_windows(),
-        }
-    }
-
-    /// Whether this view state holds work a save would write that no save has written:
-    /// `this.dirty`.
-    ///
-    /// Measured against what [`Self::mark_saved`] last recorded, or against a view state as a
-    /// document opens — holding no edit — where no save has been marked.
-    pub(in crate::view) fn unsaved(&self) -> bool {
-        match self.scripting.saved.as_deref() {
-            Some(saved) => {
-                saved.edited != self.edited
-                    || saved.imported != self.imported
-                    || saved.reset != self.reset
-                    || saved.added != self.added
-                    || saved.retyped != self.retyped
-                    || saved.filed != self.filed
-                    || saved.unfiled != self.unfiled
-                    || saved.drawn != self.scripting.drawn
-                    || saved.annotations_hidden != self.scripting.annotations.hidden
-                    || saved.popups_opened != self.written_windows()
-            }
-            None => {
-                !(self.edited.is_empty()
-                    && self.imported.is_empty()
-                    && self.reset.is_empty()
-                    && self.added.is_empty()
-                    && self.retyped.is_empty()
-                    && self.filed.is_empty()
-                    && self.unfiled.is_empty()
-                    && self.scripting.drawn.is_empty()
-                    && self.scripting.annotations.hidden.is_empty()
-                    && self.written_windows().is_empty())
-            }
-        }
     }
 
     /// Records one sentence of [`Self::script_reports`], once.

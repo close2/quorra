@@ -167,12 +167,8 @@ impl Viewer {
         let Some(open) = self.documents.get_mut(&document) else {
             return;
         };
-        if open.written() {
-            events.push(Event::Dirty {
-                document,
-                dirty: open.dirty(),
-            });
-        }
+        open.written();
+        say_the_mark(document, open, events);
     }
 
     /// The update written, with Table 200's `/DS` and XFA's `postSave` after it, and what it
@@ -290,11 +286,10 @@ impl Viewer {
                         ],
                     });
                 }
+                // Before the bytes, because the host may answer them with `Command::Written`,
+                // whose word about the mark is the later one.
+                say_the_mark(id, open, events);
                 handed_to_the_host(id, written.bytes, written.unsigned_copy, whole, events);
-                // Handed over, not yet written: the host owns the filesystem and its write can
-                // still fail, so the mark comes off at `Command::Written`, the host's word that
-                // the bytes are on disk, and not here (review 2470's V01, ADR 8415).
-                open.handed();
             }
             // ADR 4172's refusal has a save that can be made, and the host is the one that can
             // ask the person for it and for a file to hold it (ADR 4219).
@@ -1087,14 +1082,8 @@ impl Viewer {
         let (Some(id), Some(open)) = (self.focused, self.focused_mut()) else {
             return;
         };
-        let before = open.dirty();
         if open.abandon_field(field) {
-            if open.dirty() != before {
-                events.push(Event::Dirty {
-                    document: id,
-                    dirty: open.dirty(),
-                });
-            }
+            say_the_mark(id, open, events);
             events.push(damage(self.viewport));
         }
         let Some(open) = self.focused_mut() else {
@@ -1617,16 +1606,10 @@ pub(super) fn commit_typed(
     field: &pdf_model::view::QualifiedName,
     events: &mut Vec<Event>,
 ) -> bool {
-    let before = open.dirty();
     let Some(committed) = open.commit_field(field) else {
         return false;
     };
-    if open.dirty() != before {
-        events.push(Event::Dirty {
-            document: id,
-            dirty: open.dirty(),
-        });
-    }
+    say_the_mark(id, open, events);
     if let pdf_model::view::Committed::Refused(sentence) = committed {
         events.push(Event::Reported {
             document: id,
@@ -1811,6 +1794,19 @@ fn refused_keystroke(open: &Open, done: &crate::open::Done) -> Option<String> {
     })
 }
 
+/// Tells the host the unsaved mark where it has moved since the host was last told it.
+///
+/// Said where an edit is made, so that the mark comes before the edit's consequences, and again
+/// at the end of every command ([`Viewer::say_unsaved_marks`]) for what changed at no such place.
+pub(super) fn say_the_mark(id: DocumentId, open: &mut Open, events: &mut Vec<Event>) {
+    if let Some(dirty) = open.mark_moved() {
+        events.push(Event::Dirty {
+            document: id,
+            dirty,
+        });
+    }
+}
+
 /// Adds one resolved edit to a document's log and says what changed.
 ///
 /// The two events an edit can cause, in the order a host wants them: the unsaved mark first,
@@ -1821,14 +1817,9 @@ pub(super) fn commit(
     done: crate::open::Done,
     events: &mut Vec<Event>,
 ) {
-    let committed = open.commit(done);
-    if committed.dirty_changed {
-        events.push(Event::Dirty {
-            document: id,
-            dirty: open.dirty(),
-        });
-    }
-    if committed.attachments {
+    let attachments = open.commit(done);
+    say_the_mark(id, open, events);
+    if attachments {
         events.push(Event::AttachmentsChanged { document: id });
     }
 }
@@ -1887,6 +1878,11 @@ fn written_with_scripts(
     };
     let saved = open.view.save_with(&open.document, saving);
     if saved.is_ok() {
+        // Handed over, not yet written: the host owns the filesystem and its write can still fail,
+        // so the mark comes off at `Command::Written`, the host's word that the bytes are on
+        // disk, and not here (review 2470's V01, ADR 8415). Kept before the scripts below, whose
+        // changes are not in the bytes.
+        open.handing();
         open.view.run_document_scripts(
             &open.document,
             pdf_model::view::DocumentTrigger::DidSave,

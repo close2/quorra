@@ -40,7 +40,6 @@ impl Viewer {
         if cursor == open.cursor {
             return;
         }
-        let before = open.dirty();
         let crossed = open.cursor.min(cursor)..open.cursor.max(cursor);
         let attachments = open
             .log
@@ -48,12 +47,7 @@ impl Viewer {
             .is_some_and(|entries| entries.iter().any(crate::open::Done::moves_attachments));
         open.cursor = cursor;
         open.replay();
-        if open.dirty() != before {
-            events.push(Event::Dirty {
-                document: id,
-                dirty: open.dirty(),
-            });
-        }
+        super::editing::say_the_mark(id, open, events);
         if attachments {
             events.push(Event::AttachmentsChanged { document: id });
         }

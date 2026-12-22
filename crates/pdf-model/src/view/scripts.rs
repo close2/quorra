@@ -335,9 +335,6 @@ pub(super) struct Scripting {
     /// the whole field replaces it: a save writes such a member's field entries — `/DA`, `/Q` — on
     /// no field, which the widget's siblings would inherit (ADR 1664).
     pub(super) one_widget: BTreeSet<(ObjectId, &'static str)>,
-    /// What a save last wrote, where a host has said a save happened: what `this.dirty` is
-    /// measured against ([`ViewState::mark_saved`]).
-    saved: Option<Box<Saved>>,
     /// The field a commit is being made in and how, while its formats run: the one format that
     /// carries `event.commitKey`.
     committing: Option<(crate::view::QualifiedName, CommitKey)>,
@@ -436,34 +433,6 @@ struct Pending {
 
 /// Most held runs a view state keeps a record of; the runner's own queue is shorter.
 const MAX_PENDING: usize = 256;
-
-/// The parts of a view state a save writes, as the last save wrote them (ADR 1626).
-///
-/// A copy rather than a counter for [`Told`]'s reason: a comparison cannot miss a site that
-/// changes one of them.
-#[derive(Debug, Clone, Default, PartialEq)]
-struct Saved {
-    /// [`ViewState`]'s `edited`.
-    edited: BTreeMap<ObjectId, Entry>,
-    /// [`ViewState`]'s `imported`.
-    imported: BTreeMap<ObjectId, Import>,
-    /// [`ViewState`]'s `reset`.
-    reset: BTreeSet<ObjectId>,
-    /// [`ViewState`]'s `added`.
-    added: Vec<super::Added>,
-    /// [`ViewState`]'s `retyped`.
-    retyped: BTreeMap<ObjectId, String>,
-    /// [`ViewState`]'s `filed`.
-    filed: Vec<super::Filed>,
-    /// [`ViewState`]'s `unfiled`.
-    unfiled: Vec<Vec<u8>>,
-    /// The properties scripts set that a save writes.
-    drawn: BTreeMap<ObjectId, Vec<Property>>,
-    /// The `hidden` scripts set on annotations, which a save writes.
-    annotations_hidden: BTreeMap<ObjectId, bool>,
-    /// The popups scripts opened or closed, as a save writes them.
-    popups_opened: BTreeMap<ObjectId, bool>,
-}
 
 /// The statements about field values and visibility the realm was last told of: what the delta of
 /// the next event is measured against.

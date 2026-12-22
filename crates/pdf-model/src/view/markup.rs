@@ -926,10 +926,9 @@ impl ViewState {
 
     /// Every annotation a person added, in order.
     ///
-    /// What a save writes — not whether there is anything to save. A host that keeps an undo
-    /// log knows what is unwritten from the log's cursor and its last save, which is where
-    /// `viewer_core::Open::dirty` answers it from; what this offers is the *contents* of the
-    /// additions, for a caller that wants to show them rather than count them.
+    /// What a save writes — not whether there is anything to save, which is
+    /// [`ViewState::unsaved`]'s to answer; what this offers is the *contents* of the additions,
+    /// for a caller that wants to show them rather than count them.
     #[must_use]
     pub fn additions(&self) -> &[Added] {
         &self.added

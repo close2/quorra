@@ -457,6 +457,7 @@ impl Viewer {
         self.send_form_submits(&mut events);
         self.put_script_questions(&mut events);
         self.ask_for_sounds(&mut events);
+        self.say_unsaved_marks(&mut events);
         self.settle(&mut events);
         for open in self.documents.values_mut() {
             open.allowance.renew();

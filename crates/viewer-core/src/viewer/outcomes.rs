@@ -251,15 +251,10 @@ impl Viewer {
         let Some(open) = self.documents.get_mut(&document) else {
             return;
         };
-        let before = open.dirty();
         interact::apply_import(open, held, &mut outcome);
-        // Its annotations are an entry of the log, which a save writes (ADR 8357).
-        if open.dirty() != before {
-            events.push(Event::Dirty {
-                document,
-                dirty: open.dirty(),
-            });
-        }
+        // Its field values are no entry of the log and its annotations are one, and a save writes
+        // both (ADRs 1661, 8357).
+        super::editing::say_the_mark(document, open, events);
         self.deliver(document, outcome, events);
     }
 
@@ -459,6 +454,11 @@ impl Viewer {
             // afterwards", which a document reached through an action is: it is shown in this
             // window, by this reader, under the answers they gave (ADR 1263).
             self.adopt(&mut replacement);
+            // The host's mark is about the document that goes, so what it was told goes along and
+            // the next word about it is said against that.
+            if let Some(replaced) = self.documents.get(&target) {
+                replacement.mark.told = replaced.mark.told;
+            }
             self.documents.insert(target, *replacement);
             // A document that opens beside the one showing is *focused*, which is
             // `Command::Open`'s own rule and not a second decision: a person who followed a link

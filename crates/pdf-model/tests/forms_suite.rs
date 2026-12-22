@@ -51,6 +51,7 @@ mod live_field_flags_spec_audit;
 mod max_len_live_property_spec_audit;
 mod max_len_model;
 mod need_appearances_all_visible_widgets_spec_audit;
+mod one_numbering_per_save;
 mod quadding_field_tree_precedence_spec_audit;
 mod radios_in_unison;
 mod reset_beside_a_valueless_import;

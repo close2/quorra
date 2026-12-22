@@ -31,13 +31,26 @@ impl Viewer {
         if !crate::scripting::runs(&self.scripting, &open.consent) {
             return;
         }
-        if open.presented {
-            let page = open.page_index;
-            open.view.run_open_scripts(&open.document, page);
-            open.view.activate_form_on_merge(&open.document);
-        }
-        open.view.recalculate_with_runner(&open.document);
+        open.as_it_opens(|open| {
+            if open.presented {
+                let page = open.page_index;
+                open.view.run_open_scripts(&open.document, page);
+                open.view.activate_form_on_merge(&open.document);
+            }
+            open.view.recalculate_with_runner(&open.document);
+        });
         open.stale();
+    }
+
+    /// The unsaved mark of every open document whose mark the command moved and no edit said.
+    ///
+    /// Asked after every command, as [`Self::say_what_scripts_said`] is and for its reason: an
+    /// action's reset, a script's write and a timer's change what a save writes at sites of their
+    /// own, and one that forgot to say would let a window close over unsaved work.
+    pub(super) fn say_unsaved_marks(&mut self, events: &mut Vec<Event>) {
+        for (id, open) in &mut self.documents {
+            super::editing::say_the_mark(*id, open, events);
+        }
     }
 
     /// Every sentence a document's scripts said since the last command, as one report per
@@ -534,8 +547,12 @@ pub(super) fn open_sequence(open: &mut Open) {
     // is complete when the form is shown; page 388's `ready` and `docReady` follow it in the same
     // call, which ends the sequence (ADR 2606). A reader that asks first reaches its question
     // through the withheld runner here, as it does at the first of a field's scripts.
-    let ran = open.view.run_open_scripts(&open.document, page) > 0;
-    let calculated = open.view.activate_form_on_merge(&open.document);
+    let (ran, calculated) = open.as_it_opens(|open| {
+        (
+            open.view.run_open_scripts(&open.document, page) > 0,
+            open.view.activate_form_on_merge(&open.document),
+        )
+    });
     if ran || calculated {
         open.stale();
     }

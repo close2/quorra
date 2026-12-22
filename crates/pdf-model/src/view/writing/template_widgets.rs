@@ -137,7 +137,7 @@ pub(super) fn carry_annotations(
         let Some(dict) = update.current(document, *original) else {
             continue;
         };
-        let mut dict = remapped(&dict, &copy_of);
+        let mut dict = remapped(&dict, &copy_of, &|id| update.current_object(document, id));
         if on_page.contains(original) {
             dict.insert(Name::new(&b"P"[..]), Object::Reference(placed.id));
             if dict.remove("StructParent").is_some() {
@@ -164,11 +164,11 @@ pub(super) fn carry_annotations(
         .into_iter()
         .map(|annotation| match annotation {
             Object::Dictionary(dict) => {
-                let mut dict = remapped(&dict, &copy_of);
+                let mut dict = remapped(&dict, &copy_of, &|id| update.current_object(document, id));
                 dict.insert(Name::new(&b"P"[..]), Object::Reference(placed.id));
                 Object::Dictionary(dict)
             }
-            other => remap(other, &copy_of),
+            other => remap(other, &copy_of, &|id| update.current_object(document, id)),
         })
         .collect();
     page.insert(Name::new(&b"Annots"[..]), Object::Array(annotations.into()));
@@ -394,27 +394,40 @@ fn is_widget(document: &Document, id: ObjectId) -> bool {
     })
 }
 
+/// What an object says now, as the save has it.
+type Current<'a> = &'a dyn Fn(ObjectId) -> Object;
+
 /// `dict` with every reference to a carried object made a reference to its copy, and a `/Kids`
 /// keeping only the kids that were carried.
-fn remapped(dict: &Dictionary, copy_of: &BTreeMap<ObjectId, ObjectId>) -> Dictionary {
+///
+/// The copy's `/Kids` is a direct array of its own, whichever way the original states it: §7.3.10
+/// lets the value be a reference to an array, and that array is the original's, whose kids it is
+/// to go on naming (ADR 9529).
+fn remapped(
+    dict: &Dictionary,
+    copy_of: &BTreeMap<ObjectId, ObjectId>,
+    current: Current<'_>,
+) -> Dictionary {
     let mut out = Dictionary::new();
     for (key, value) in dict.iter() {
         let value = if key.as_bytes() == b"Kids" {
-            match value {
+            let stated = match value {
+                Object::Reference(id) => current(*id),
+                direct => direct.clone(),
+            };
+            match stated {
                 Object::Array(kids) => Object::Array(
                     kids.iter()
-                        .filter(|kid| {
-                            kid.as_reference()
-                                .is_some_and(|kid| copy_of.contains_key(&kid))
-                        })
-                        .cloned()
-                        .map(|kid| remap(kid, copy_of))
+                        .filter_map(Object::as_reference)
+                        .filter_map(|kid| copy_of.get(&kid))
+                        .map(|copy| Object::Reference(*copy))
                         .collect(),
                 ),
-                other => other.clone(),
+                // No array of kids: whatever it is, it is kept as the producer wrote it.
+                _ => value.clone(),
             }
         } else {
-            remap(value.clone(), copy_of)
+            remap(value.clone(), copy_of, current)
         };
         out.insert(key.clone(), value);
     }
@@ -423,16 +436,16 @@ fn remapped(dict: &Dictionary, copy_of: &BTreeMap<ObjectId, ObjectId>) -> Dictio
 
 /// `value` with every reference to a carried object, at any depth of direct objects, made a
 /// reference to its copy. A reference is not followed: what it names stays the producer's object.
-fn remap(value: Object, copy_of: &BTreeMap<ObjectId, ObjectId>) -> Object {
+fn remap(value: Object, copy_of: &BTreeMap<ObjectId, ObjectId>, current: Current<'_>) -> Object {
     match value {
         // not a repair: an object not carried is named as it is, the producer's own.
         Object::Reference(id) => Object::Reference(copy_of.get(&id).copied().unwrap_or(id)),
-        Object::Dictionary(dict) => Object::Dictionary(remapped(&dict, copy_of)),
+        Object::Dictionary(dict) => Object::Dictionary(remapped(&dict, copy_of, current)),
         Object::Array(items) => Object::Array(
             items
                 .iter()
                 .cloned()
-                .map(|item| remap(item, copy_of))
+                .map(|item| remap(item, copy_of, current))
                 .collect(),
         ),
         other => other,

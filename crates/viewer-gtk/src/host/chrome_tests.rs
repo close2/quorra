@@ -732,3 +732,32 @@ fn hide_menubar_takes_the_command_menus_and_leaves_the_levels() {
         "a document that does not ask hides neither"
     );
 }
+
+/// **The unsaved mark is the document's it is about**: `Event::Dirty` for a document behind the one
+/// in front — a submission's answer, a timer's script — marks the parked document and leaves the
+/// title of the one in front alone (ADR 9527).
+#[gtk4::test]
+fn an_unsaved_mark_of_a_document_behind_is_kept_with_it() {
+    use viewer_host::native_window::NativeWindow as _;
+    let host = a_window();
+    let first = host.borrow().state.documents.focused();
+    let document = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../doc/PDF20_AN001-BPC.pdf")
+        .canonicalize()
+        .expect("the committed document exists");
+    host.borrow_mut()
+        .dropped(&gio::File::for_path(&document).uri());
+    turn_until(&host, "opened the dropped file", |host| {
+        host.state.documents.len() == 2 && host.state.documents.focused() != first
+    });
+    let marked = viewer_core::Event::Dirty {
+        document: first,
+        dirty: true,
+    };
+    host.borrow_mut()
+        .react(marked, &mut std::collections::VecDeque::new());
+    let mut host = host.borrow_mut();
+    assert!(!host.state.showing.dirty, "the one in front holds no edit");
+    let parked = host.state.documents.parked_mut(first).expect("parked");
+    assert!(parked.dirty, "the one behind does");
+}

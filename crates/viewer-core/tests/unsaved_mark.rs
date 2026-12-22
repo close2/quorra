@@ -1,0 +1,382 @@
+//! The unsaved mark: whether what a save would write now differs from what the last save wrote.
+//!
+//! ISO 32000-2 §7.5.6's update writes every change a person made, so the mark is a comparison of
+//! two such statements and not of two positions in the edit log: an undo followed by another edit
+//! is at the saved position with another edit in it. Every way the state moves is one case here —
+//! an edit, an undo, a redo, a typing committed or abandoned, an import with annotations and one
+//! with fields alone (§12.7.8), a §12.7.6.3 reset, a save the host could not write, and a save
+//! whose `Command::Written` arrives after the state has moved on.
+
+#![expect(
+    clippy::panic,
+    reason = "test code: a fixture that cannot exercise the rule must fail loudly rather than \
+              pass by doing nothing"
+)]
+
+use std::sync::Arc;
+
+use pdf_model::view::{ScriptEdit, ScriptEvent, ScriptResult, ScriptRunner};
+use viewer_core::{
+    Answer, Answered, Command, Committing, DocumentId, Edit, Entered, Event, PointerAction, Query,
+    ScriptRunners, Scripting, Viewer,
+};
+
+const DOCUMENT: DocumentId = DocumentId(1);
+
+/// One page with two text fields — `name`, which states a `/V` and another `/DV`, and `other` — and
+/// a push-button whose `/A` resets the form — with `catalog` and `page` among the entries of each.
+fn form(catalog: &str, page: &str) -> Vec<u8> {
+    use std::fmt::Write as _;
+
+    let bodies = [
+        &format!(
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 5 0 R 6 0 R] \
+             /DA (/Helv 12 Tf 0 g) /DR << /Font << /Helv 7 0 R >> >> >> {catalog} >>"
+        ),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        &format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Annots [4 0 R 5 0 R 6 0 R] \
+             {page} >>"
+        ),
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /V (stated) /DV (default) /F 4 \
+         /Rect [20 200 220 230] >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (other) /F 4 /Rect [20 150 220 180] >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Btn /Ff 65536 /T (reset) /F 4 \
+         /Rect [20 20 80 50] /A << /S /ResetForm >> >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ];
+    let mut out = String::from("%PDF-1.7\n");
+    let mut offsets = Vec::new();
+    for (body, number) in bodies.iter().zip(1_u32..) {
+        offsets.push(out.len());
+        let _ = write!(out, "{number} 0 obj\n{body}\nendobj\n");
+    }
+    let xref_at = out.len();
+    let size = offsets.len().saturating_add(1);
+    let _ = write!(out, "xref\n0 {size}\n0000000000 65535 f \n");
+    for offset in &offsets {
+        let _ = writeln!(out, "{offset:010} 00000 n ");
+    }
+    let _ = write!(
+        out,
+        "trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref_at}\n%%EOF\n"
+    );
+    out.into_bytes()
+}
+
+/// A viewer with [`form`] open, and the mark as the events a host is sent leave it.
+struct Watched {
+    viewer: Viewer,
+    mark: bool,
+}
+
+impl Watched {
+    fn open() -> Self {
+        Self::open_with(Scripting::Off, "", "")
+    }
+
+    fn open_with(scripting: Scripting, catalog: &str, page: &str) -> Self {
+        let mut watched = Self {
+            viewer: Viewer::new(400, 400, 1.0),
+            mark: false,
+        };
+        watched.send(Command::Scripts(scripting));
+        watched.send(Command::Open {
+            id: DOCUMENT,
+            bytes: form(catalog, page).into(),
+            password: None,
+            fragment: None,
+        });
+        watched.is(false, "a document just opened");
+        watched
+    }
+
+    /// Sends one command, keeps the mark as a host keeps it, and answers the events.
+    fn send(&mut self, command: Command) -> Vec<Event> {
+        let events: Vec<Event> = self.viewer.handle(command).collect();
+        for event in &events {
+            if let Event::Dirty { document, dirty } = event {
+                assert_eq!(*document, DOCUMENT);
+                assert_ne!(*dirty, self.mark, "the event is a change: {events:?}");
+                self.mark = *dirty;
+            }
+        }
+        events
+    }
+
+    /// Asserts the mark, as the query answers it and as the events left it: the two are one fact.
+    fn is(&self, unsaved: bool, when: &str) {
+        assert!(
+            matches!(self.viewer.query(Query::Dirty), Answer::Dirty(dirty) if dirty == unsaved),
+            "the query answers {unsaved} after {when}"
+        );
+        assert_eq!(self.mark, unsaved, "the events say {unsaved} after {when}");
+    }
+
+    fn fill(&mut self, field: &str, value: &str) {
+        self.send(Command::Edit(Edit::SetField {
+            field: field.into(),
+            value: Entered::Text(value.to_owned()),
+        }));
+    }
+
+    /// The value typed into `field` committed, as a loss of the keyboard focus commits it.
+    fn commit(&mut self, field: &str) {
+        self.send(Command::CommitField {
+            field: field.into(),
+            by: Committing::Enter,
+        });
+    }
+
+    /// A note of `text` put on the page: one entry of the log, whatever its text.
+    fn note(&mut self, text: &str) {
+        let at = self.at(150.0, 100.0);
+        self.send(Command::Edit(Edit::Note {
+            at,
+            text: text.to_owned(),
+        }));
+    }
+
+    /// Where a point of the page's default user space is in the viewport.
+    fn at(&self, x: f32, y: f32) -> (f32, f32) {
+        let Answer::Geometry(geometry) = self.viewer.query(Query::PageGeometry(0)) else {
+            panic!("the page has a geometry");
+        };
+        (
+            geometry.origin.0 + x * geometry.scale,
+            geometry.origin.1 + (300.0 - y) * geometry.scale,
+        )
+    }
+
+    /// A save whose bytes the host is handed.
+    fn save(&mut self) {
+        let events = self.send(Command::Save);
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, Event::Saved { .. })),
+            "{events:?}"
+        );
+    }
+
+    /// The host's word that those bytes are on disk.
+    fn written(&mut self) {
+        self.send(Command::Written { document: DOCUMENT });
+    }
+
+    fn import(&mut self, fdf: &str) {
+        self.send(Command::Respond {
+            document: DOCUMENT,
+            answers: Answered::Import,
+            source: "data.fdf".to_owned(),
+            format: pdf_model::action::DataFormat::Fdf,
+            bytes: format!(
+                "%FDF-1.2\n1 0 obj\n<< /FDF << {fdf} >> >>\nendobj\ntrailer\n<< /Root 1 0 R \
+                 >>\n%%EOF\n"
+            )
+            .into_bytes(),
+        });
+    }
+
+    /// A click on the push-button that resets the form.
+    fn press_reset(&mut self) {
+        let at = self.at(50.0, 35.0);
+        for action in [PointerAction::Pressed, PointerAction::Released] {
+            self.send(Command::Pointer { at, action });
+        }
+    }
+}
+
+const FIELDS: &str = "/Fields [<< /T (other) /V (imported) >>]";
+const NOTE: &str =
+    "/Annots [<< /Type /Annot /Subtype /Text /Page 0 /Rect [40 40 60 60] /Contents (a note) >>]";
+
+/// An undo and another edit leave the log as long as it was at the save, holding an edit the save
+/// did not write. A field's value is two entries, its typing and its commit, and a note is one.
+#[test]
+fn another_edit_after_an_undo_past_the_save_is_unsaved() {
+    let mut noted = Watched::open();
+    noted.note("first");
+    noted.save();
+    noted.written();
+    noted.is(false, "the note is on disk");
+    noted.send(Command::Undo);
+    noted.is(true, "an undo past the save");
+    noted.note("second");
+    noted.is(true, "another note in the undone one's place");
+    noted.send(Command::Undo);
+    noted.note("first");
+    noted.is(false, "the note the file holds, put back");
+
+    let mut open = Watched::open();
+    open.fill("name", "first");
+    open.save();
+    open.written();
+    open.is(false, "the save is on disk");
+    open.send(Command::Undo);
+    open.is(true, "an undo past the save");
+    open.fill("name", "second");
+    open.commit("name");
+    open.is(true, "another value in the undone one's place");
+    open.save();
+    open.written();
+    open.is(false, "that edit is on disk too");
+}
+
+/// The host's word can arrive after the state has moved on, and is then about the bytes it was
+/// handed and not about what is on the screen.
+#[test]
+fn a_write_confirmed_late_counts_the_bytes_it_wrote_and_no_later_edit() {
+    let mut open = Watched::open();
+    open.fill("name", "first");
+    open.save();
+    open.send(Command::Undo);
+    open.fill("name", "second");
+    open.commit("name");
+    open.written();
+    open.is(true, "the bytes on disk hold the first value");
+
+    let mut later = Watched::open();
+    later.fill("name", "first");
+    later.save();
+    later.fill("other", "more");
+    later.written();
+    later.is(true, "an edit since the bytes were handed over");
+    later.send(Command::Undo);
+    later.is(false, "back at what the bytes hold");
+
+    let mut undone = Watched::open();
+    undone.fill("name", "first");
+    undone.save();
+    undone.send(Command::Undo);
+    undone.is(false, "back at the file as it was opened");
+    undone.written();
+    undone.is(true, "the file now holds what was undone");
+    undone.send(Command::Redo);
+    undone.is(false, "a redo back to what the file holds");
+}
+
+/// A write that failed sends no word, so nothing is counted, and the next save's word is about the
+/// next save's bytes.
+#[test]
+fn a_save_the_host_could_not_write_leaves_the_mark() {
+    let mut open = Watched::open();
+    open.fill("name", "first");
+    open.save();
+    open.is(true, "the bytes were handed over and not written");
+    open.fill("name", "second");
+    open.save();
+    open.written();
+    open.is(false, "the second save is on disk");
+    open.written();
+    open.is(false, "a second word about one save says nothing new");
+}
+
+/// A field typed into, committed and abandoned: the mark is about the value a save would write,
+/// and a commit that changes no value changes nothing a save would write.
+#[test]
+fn a_typing_committed_or_abandoned_is_weighed_by_its_value() {
+    let mut open = Watched::open();
+    open.fill("name", "first");
+    open.save();
+    open.written();
+    open.fill("name", "first and more");
+    open.is(true, "typing");
+    open.send(Command::CancelField {
+        field: "name".into(),
+    });
+    open.is(
+        false,
+        "the typing is abandoned, and the value is the saved one",
+    );
+    open.fill("name", "second");
+    open.commit("name");
+    open.is(true, "the commit");
+}
+
+/// §12.7.8's values are written by a save (ADR 1661), so an import that fills fields and places no
+/// annotation is unsaved work, though it is no entry of the log.
+#[test]
+fn an_import_of_field_values_alone_is_unsaved_until_it_is_written() {
+    let mut open = Watched::open();
+    open.import(FIELDS);
+    open.is(true, "an import of one field value");
+    open.save();
+    open.written();
+    open.is(false, "the imported value is on disk");
+
+    let mut both = Watched::open();
+    both.import(&format!("{FIELDS} {NOTE}"));
+    both.is(true, "an import of a value and a note");
+    both.send(Command::Undo);
+    both.is(
+        true,
+        "an undo takes the note back and leaves the value (ADR 8357)",
+    );
+}
+
+/// §12.7.6.3's reset changes the values a save writes (ADR 1796), so it is unsaved work wherever
+/// it came from.
+#[test]
+fn a_form_reset_by_an_action_is_unsaved_until_it_is_written() {
+    let mut open = Watched::open();
+    open.press_reset();
+    open.is(true, "the reset");
+    open.save();
+    open.written();
+    open.is(false, "the defaults are on disk");
+}
+
+/// A runner whose every script sets the field `other` to the script's own text.
+#[derive(Debug)]
+struct Setting;
+
+impl ScriptRunner for Setting {
+    fn run(&self, event: &ScriptEvent<'_>) -> ScriptResult {
+        ScriptResult {
+            rc: true,
+            value: None,
+            change: None,
+            edits: vec![ScriptEdit::Value {
+                field: "other".to_owned(),
+                value: event.script.to_owned(),
+            }],
+            report: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Setters;
+
+impl ScriptRunners for Setters {
+    fn runner(&self) -> Arc<dyn ScriptRunner> {
+        Arc::new(Setting)
+    }
+}
+
+/// What a document's own scripts set as it opens is the document as it opened, and no one's work:
+/// the next opening does the same. What one sets later is a change a save writes.
+#[test]
+fn a_script_s_change_counts_from_the_end_of_the_opening() {
+    let mut open = Watched::open_with(
+        Scripting::Run(Arc::new(Setters)),
+        "/OpenAction << /S /JavaScript /JS (opened) >> /AA << /DS << /S /JavaScript /JS (saved) >> >>",
+        "/AA << /O << /S /JavaScript /JS (page) >> >>",
+    );
+    open.send(Command::Presented);
+    open.is(false, "the opening's own scripts");
+    open.fill("name", "typed");
+    open.is(true, "a person's value");
+
+    // Table 200's `/DS` runs "after saving a document" and is no part of what was written.
+    open.save();
+    open.written();
+    open.is(true, "a value set after the bytes were made");
+    open.save();
+    open.written();
+    open.is(
+        false,
+        "the second save wrote it, and its own script sets the same",
+    );
+}

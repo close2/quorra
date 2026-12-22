@@ -1,0 +1,186 @@
+//! What a save would write, as a value that can be kept and compared: the whole answer to whether
+//! a person's work is unsaved.
+//!
+//! ISO 32000-2 §7.5.6's update is a function of the document, which never changes, and of the
+//! entries of [`ViewState`] that [`Work`] copies. So two moments whose `Work` is equal write the
+//! same objects, and the work is unsaved exactly where it differs from the work the file holds. A
+//! copy rather than a counter or a position in an edit log: a comparison cannot miss a site that
+//! changes an entry, whatever changed it — a person, an import, an action or a script (ADR 9527).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use pdf_syntax::ObjectId;
+
+use super::script_model::Property;
+use super::{Added, AppendedPage, Entry, Filed, Placement, ServedTemplate, ViewState};
+use crate::forms_data::Import;
+
+/// The parts of a [`ViewState`] a save writes, copied at one moment ([`ViewState::work`]).
+///
+/// The default is a document as it opens, holding no change.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Work {
+    /// The values a person entered.
+    edited: BTreeMap<ObjectId, Entry>,
+    /// The values, flags and appearances §12.7.8's form data stated.
+    imported: BTreeMap<ObjectId, Import>,
+    /// The widgets §12.7.6.3's reset reached.
+    reset: BTreeSet<ObjectId>,
+    /// The pages an import appended.
+    appended: Vec<AppendedPage>,
+    /// The templates each appended page is made of, with the values stated for its copies.
+    served: Vec<Vec<ServedTemplate>>,
+    /// The annotations added.
+    added: Vec<Added>,
+    /// The file's own notes retyped.
+    retyped: BTreeMap<ObjectId, String>,
+    /// The file's own annotations deleted.
+    removed: BTreeMap<ObjectId, ObjectId>,
+    /// The file's own annotations moved or resized.
+    moved: BTreeMap<ObjectId, Placement>,
+    /// The files attached.
+    filed: Vec<Filed>,
+    /// The files taken out.
+    unfiled: Vec<Vec<u8>>,
+    /// The properties scripts set that a save writes.
+    drawn: BTreeMap<ObjectId, Vec<Property>>,
+    /// Which of them were set on one widget of its field alone.
+    one_widget: BTreeSet<(ObjectId, &'static str)>,
+    /// The `hidden` scripts set on annotations.
+    annotations_hidden: BTreeMap<ObjectId, bool>,
+    /// The popups scripts opened or closed.
+    popups_opened: BTreeMap<ObjectId, bool>,
+}
+
+impl ViewState {
+    /// What a save would write now, copied: what a host keeps beside the bytes of a save until it
+    /// knows they are on disk, and then hands to [`Self::mark_written`].
+    #[must_use]
+    pub fn work(&self) -> Work {
+        // Every entry of the state is named, so that one added to it is decided here: work a save
+        // writes, or one of the entries below, which no save writes or which are the host's own
+        // answers (Table 166's `/M`, Table 172's `/T`, the typing language) and no one's work.
+        let Self {
+            edited,
+            imported,
+            reset,
+            appended,
+            served,
+            added,
+            retyped,
+            removed,
+            moved,
+            filed,
+            unfiled,
+            scripting,
+            optional_content: _,
+            hidden_forms: _,
+            hidden: _,
+            shown: _,
+            awaiting: _,
+            supplied: _,
+            chosen: _,
+            pointer: _,
+            playing_in: _,
+            snapshots: _,
+            forms_in: _,
+            magnification: _,
+            widget_appearances: _,
+            audience: _,
+            purpose: _,
+            paper: _,
+            past_read_only: _,
+            locked_layer_level: _,
+            separation_simulation: _,
+            output_device: _,
+            guidelines: _,
+            null_font_substitute: _,
+            form_entry_allowance: _,
+            mask_text: _,
+            players: _,
+            screens: _,
+            structure: _,
+            modified: _,
+            author: _,
+            typing_language: _,
+            allocated: _,
+            uncommitted: _,
+            script_reports: _,
+            sequence_budget: _,
+            sequences_stopped: _,
+            runner: _,
+            in_file: _,
+        } = self;
+        Work {
+            edited: edited.clone(),
+            imported: imported.clone(),
+            reset: reset.clone(),
+            appended: appended.clone(),
+            served: served.clone(),
+            added: added.clone(),
+            retyped: retyped.clone(),
+            removed: removed.clone(),
+            moved: moved.clone(),
+            filed: filed.clone(),
+            unfiled: unfiled.clone(),
+            drawn: scripting.drawn.clone(),
+            one_widget: scripting.one_widget.clone(),
+            annotations_hidden: scripting.annotations.hidden.clone(),
+            popups_opened: self.written_windows(),
+        }
+    }
+
+    /// Records that `work`, kept from the moment its bytes were made, is what the file now holds.
+    ///
+    /// Not what this state holds: a person goes on editing while a host writes.
+    pub fn mark_written(&mut self, work: Work) {
+        *self.in_file = work;
+    }
+
+    /// Records that the file holds everything this view state does ([`Self::mark_written`] for
+    /// the work of this moment).
+    pub fn mark_saved(&mut self) {
+        self.mark_written(self.work());
+    }
+
+    /// Whether a save would write anything now that the file does not hold: a host's mark of
+    /// unsaved work, and a script's `this.dirty` (ADR 1626), which no script moves by writing it.
+    ///
+    /// Compared in place rather than against [`Self::work`]'s copy, because it is asked after
+    /// every command and before every script.
+    #[must_use]
+    pub fn unsaved(&self) -> bool {
+        let Work {
+            edited,
+            imported,
+            reset,
+            appended,
+            served,
+            added,
+            retyped,
+            removed,
+            moved,
+            filed,
+            unfiled,
+            drawn,
+            one_widget,
+            annotations_hidden,
+            popups_opened,
+        } = self.in_file.as_ref();
+        *edited != self.edited
+            || *imported != self.imported
+            || *reset != self.reset
+            || *appended != self.appended
+            || *served != self.served
+            || *added != self.added
+            || *retyped != self.retyped
+            || *removed != self.removed
+            || *moved != self.moved
+            || *filed != self.filed
+            || *unfiled != self.unfiled
+            || *drawn != self.scripting.drawn
+            || *one_widget != self.scripting.one_widget
+            || *annotations_hidden != self.scripting.annotations.hidden
+            || *popups_opened != self.written_windows()
+    }
+}

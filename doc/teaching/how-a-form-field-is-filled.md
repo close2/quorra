@@ -363,7 +363,9 @@ answers `Committed::Accepted`, `Committed::Refused` with a sentence the host sho
 is `Command::Focused`, which raises Table 197's `/Bl` on the widget it leaves, and the field is
 committed first (`crates/viewer-core/src/viewer/pointer.rs::raise`, ADR 1592); a press on another
 annotation raises that `/Bl` before the new annotation's `/D` (ADR 7936). The host hears
-`Event::Dirty` and, where a script refused, `Event::Reported`. **Escape is a third command**:
+`Event::Dirty`, which says whether a save would now write something the file does not hold — a
+comparison of the edits themselves and never of a position in the log
+(`crates/pdf-model/src/view/work.rs::Work`, ADR 9527) — and, where a script refused, `Event::Reported`. **Escape is a third command**:
 `Command::CancelField` reaches `editing.rs::cancel_field`, and `Open::abandon_field` logs
 `Done::AbandonField`, which puts back what the field showed before the typing began; no commit
 script runs (ADR 2756), and nothing is recalculated, since the typing calculated nothing (ADR 7654).
@@ -400,7 +402,7 @@ sequenceDiagram
 `crates/viewer-core/src/open/edits.rs`, `crates/pdf-model/src/view/annotations.rs`,
 `crates/pdf-model/src/view/scripts.rs`, `crates/pdf-model/src/view/scripts/commit.rs`,
 `crates/pdf-model/src/view/scripts/calculation.rs`, ADR 0065, ADR 0197, ADR 0212, ADR 1579,
-ADR 1592, ADR 1787, ADR 2756, ADR 2816, ADR 2980, ADR 3992, ADR 4007, ADR 7590, ADR 7654 and ADR 9199. Redraw it when `Edit::SetField` gains or loses a field, when the restriction
+ADR 1592, ADR 1787, ADR 2756, ADR 2816, ADR 2980, ADR 3992, ADR 4007, ADR 7590, ADR 7654, ADR 9199 and ADR 9527. Redraw it when `Edit::SetField` gains or loses a field, when the restriction
 question moves, when the log stops being replayed by an undo, or when the commit stops being an entry
 of its own.
 
@@ -680,7 +682,8 @@ to `crates/pdf-model/src/view/writing.rs::save`, then `/DS`.
    `crates/viewer-host/src/native_window.rs` (ADR 4031) — which syncs the file and its directory
    before it answers. Only then does the window send `Command::Written`, and only that takes the
    unsaved mark off: handing the bytes over is not writing them, and a write that fails leaves the
-   reader's work marked unsaved (ADR 8415).
+   reader's work marked unsaved (ADR 8415). What the mark is then measured against is the work those
+   bytes were made of, so an edit made while they were being written stays unsaved (ADR 9527).
 
 **And the loop closes when the file is opened again.** §7.5.6 binds the reader too: "it shall build
 its cross-reference information in such a way that the most recent copy of each object shall be the
@@ -721,7 +724,7 @@ flowchart TD
 `crates/viewer-host/src/saving.rs`, `crates/viewer-core/src/viewer/signed_revision.rs`,
 `crates/pdf-model/src/view/script_model.rs`, `crates/pdf-model/src/restriction.rs`,
 `crates/pdf-model/src/view/writing/template_widgets.rs`, ADR 0100, ADR 1159, ADR 2396, ADR 2763, ADR 3953,
-ADR 3954, ADR 3992, ADR 4021, ADR 4031, ADR 6110, ADR 6157, ADR 6205, ADR 8245, ADR 8325 and ADR 8415. Redraw it when a save stops being an incremental update, when the appearance stops being
+ADR 3954, ADR 3992, ADR 4021, ADR 4031, ADR 6110, ADR 6157, ADR 6205, ADR 8245, ADR 8325, ADR 8415 and ADR 9527. Redraw it when a save stops being an incremental update, when the appearance stops being
 written as a new object beside the value, when the document scripts around a save move, or when a host's writing of
 `Event::Saved` changes.
 

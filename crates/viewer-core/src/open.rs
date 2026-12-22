@@ -383,18 +383,8 @@ pub(crate) struct Open {
     /// may be redone. A new edit truncates the tail, which is what a single log with a cursor
     /// means and what every editor does.
     pub(crate) cursor: usize,
-    /// Where [`Self::cursor`] stood when this document was last saved.
-    ///
-    /// The two together are what "unsaved" means, and the cursor alone is not: §7.5.6's update
-    /// writes every edit before the cursor, so a document saved and not touched again owes the
-    /// file nothing however long its log is. Recording the position rather than a flag is what
-    /// makes an undo back to the saved state clean and a redo past it dirty again, which is the
-    /// same reason the log has a cursor at all.
-    pub(crate) saved_at: usize,
-    /// Where the cursor stood when the last save's bytes were handed to the host, until the host
-    /// says they are on disk (`Command::Written`): the mark comes off only then, because a write
-    /// the host could not make leaves the reader's work unsaved (review 2470's V01, ADR 8415).
-    pub(crate) handed_at: Option<usize>,
+    /// What the host has been told of the unsaved mark, and is still to say of the last save.
+    pub(crate) mark: UnsavedMark,
     /// What is selected: two [`Spot`]s, each a page and an offset into that page's readback.
     ///
     /// **The page is here because Table 29's continuous layouts show several pages**, and it is on
@@ -993,13 +983,16 @@ pub(crate) fn steps_at(log: &[Done], at: usize) -> bool {
     true
 }
 
-/// What [`Open::commit`] changed that a host has an event for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Committed {
-    /// Whether [`Open::dirty`] answers differently now.
-    pub(crate) dirty_changed: bool,
-    /// Whether the entry moves the list `Query::Attachments` answers.
-    pub(crate) attachments: bool,
+/// The two sides of the unsaved mark a host and this crate tell each other (ADR 9527); whether the
+/// document *is* unsaved is [`Open::dirty`]'s, asked of the view state.
+#[derive(Debug, Default)]
+pub(crate) struct UnsavedMark {
+    /// The work the last save's bytes hold, from their making until the host says they are on
+    /// disk (`Command::Written`): the mark comes off only then, because a write the host could
+    /// not make leaves the reader's work unsaved (review 2470's V01, ADR 8415).
+    pub(crate) handed: Option<Box<pdf_model::view::Work>>,
+    /// The mark as the host was last told it (`Event::Dirty`); a document opens without one.
+    pub(crate) told: bool,
 }
 
 /// A whole copy's protection, held from `crate::Command::SaveFreshCopy` until it is written.
@@ -1554,8 +1547,7 @@ impl Open {
             restrictions: crate::RestrictionOverride::NONE,
             log: Vec::new(),
             cursor: 0,
-            saved_at: 0,
-            handed_at: None,
+            mark: UnsavedMark::default(),
             selection: None,
             pending_selection: None,
             searching: None,

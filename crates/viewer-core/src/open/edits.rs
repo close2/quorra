@@ -6,7 +6,7 @@
 use pdf_render::Point;
 use pdf_syntax::ObjectId;
 
-use super::{Committed, Done, Open};
+use super::{Done, Open};
 
 impl Open {
     /// Turns what a host asked for into what was done, or `None` where nothing was.
@@ -306,57 +306,73 @@ impl Open {
         }
     }
 
-    /// Whether anything a person did is unsaved.
+    /// Whether a save would write anything the file does not hold.
     ///
-    /// **The cursor's distance from the last save, not its distance from zero**: asking
-    /// `cursor > 0` would leave a document saying it had unsaved work for as long as it stayed
-    /// open after being saved. The model
-    /// holds the other half of the answer in `ViewState::additions` and `ViewState::edits`,
-    /// which is what `doc/todo/01`'s fifth sweep found no caller for: the question a host asks
-    /// is *what is unwritten*, and a log's length is what was **done**.
+    /// Asked of the state and not of the log (ADR 9527): a new edit after an undo stands at the
+    /// saved position with another edit in it, and an import's field values and a reset reach the
+    /// file with no entry of the log at all.
     pub(crate) fn dirty(&self) -> bool {
-        self.cursor != self.saved_at
+        self.view.unsaved()
     }
 
-    /// Records that the bytes for everything up to the cursor were handed to the host to write.
-    /// The unsaved mark stays until the host says they are on disk ([`Self::written`]).
-    pub(crate) const fn handed(&mut self) {
-        self.handed_at = Some(self.cursor);
+    /// The unsaved mark where it is not what the host was last told, counted as told: what
+    /// `Event::Dirty` carries.
+    pub(crate) fn mark_moved(&mut self) -> Option<bool> {
+        let dirty = self.dirty();
+        (std::mem::replace(&mut self.mark.told, dirty) != dirty).then_some(dirty)
     }
 
-    /// The host's word that the bytes last handed are on disk, so the log up to where they were
-    /// taken owes the file nothing. Answers whether the unsaved mark changed; with nothing handed,
-    /// nothing changes.
-    pub(crate) fn written(&mut self) -> bool {
-        let was = self.dirty();
-        if let Some(at) = self.handed_at.take() {
-            self.saved_at = at;
+    /// Runs `opening` — the document's own scripts as it opens — and counts what they set as the
+    /// document's state at opening rather than as unsaved work, where nothing was unsaved before.
+    ///
+    /// No work of a person's is in it, and the document does the same to itself at its next
+    /// opening, so nothing is lost where it is not saved (ADR 9527).
+    pub(crate) fn as_it_opens<T>(&mut self, opening: impl FnOnce(&mut Self) -> T) -> T {
+        let clean = !self.dirty();
+        let done = opening(self);
+        if clean {
+            self.view.mark_saved();
         }
-        was != self.dirty()
+        done
+    }
+
+    /// Keeps the work of the bytes just made for the host to write. The unsaved mark stays until
+    /// the host says they are on disk ([`Self::written`]).
+    pub(crate) fn handing(&mut self) {
+        self.mark.handed = Some(Box::new(self.view.work()));
+    }
+
+    /// The host's word that the bytes last handed are on disk, so the file holds the work they
+    /// were made of, whatever has changed since; with nothing handed, nothing changes.
+    pub(crate) fn written(&mut self) {
+        if let Some(work) = self.mark.handed.take() {
+            self.view.mark_written(*work);
+        }
     }
 
     /// Adds one resolved edit to the log and applies it.
     ///
-    /// A new edit after an undo discards what was undone: the log is one sequence with a cursor,
-    /// which is what makes a replay of its prefix the whole of the state. Answers whether the
-    /// document's unsaved mark changed, and whether the attachment list moved — the two facts
-    /// the caller has events for.
-    pub(crate) fn commit(&mut self, done: Done) -> Committed {
-        let before = self.dirty();
+    /// Answers whether the attachment list moved, which the caller has an event for.
+    pub(crate) fn commit(&mut self, done: Done) -> bool {
         let attachments = done.moves_attachments();
-        self.log.truncate(self.cursor);
         // The state is the replay of the log up to the cursor already — an undo or a redo replayed
         // it and every commit since applied its own entry — so the new entry is applied to it
         // alone (ADR 1787).
         self.apply(&done);
-        self.log.push(done);
-        self.cursor = self.log.len();
+        self.log_applied(done);
         // The page's ink depends on the values, so the display list and every readback are stale.
         self.stale();
-        Committed {
-            dirty_changed: self.dirty() != before,
-            attachments,
-        }
+        attachments
+    }
+
+    /// Logs an edit the state already holds, as the last step an undo takes back.
+    ///
+    /// A new edit after an undo discards what was undone: the log is one sequence with a cursor,
+    /// which is what makes a replay of its prefix the whole of the state.
+    fn log_applied(&mut self, done: Done) {
+        self.log.truncate(self.cursor);
+        self.log.push(done);
+        self.cursor = self.log.len();
     }
 
     /// Commits what was typed into one field, and logs the commit where there was one.
@@ -373,11 +389,9 @@ impl Open {
         if committed == pdf_model::view::Committed::Nothing {
             return None;
         }
-        self.log.truncate(self.cursor);
-        self.log.push(Done::CommitField {
+        self.log_applied(Done::CommitField {
             field: field.to_owned(),
         });
-        self.cursor = self.log.len();
         // The formatted value, a value put back and a recalculated total are all ink.
         self.stale();
         Some(committed)
@@ -387,9 +401,7 @@ impl Open {
     /// [`Self::commit_field`]'s reason: the view holds them now, so the entry is logged without
     /// being applied a second time.
     pub(crate) fn log_import(&mut self, data: std::sync::Arc<pdf_model::forms_data::FormsData>) {
-        self.log.truncate(self.cursor);
-        self.log.push(Done::Import { data });
-        self.cursor = self.log.len();
+        self.log_applied(Done::Import { data });
     }
 
     /// Abandons what was typed into one field since its last commit, and logs it where there was
@@ -398,11 +410,9 @@ impl Open {
         if !self.view.abandon_typing(&self.document, field) {
             return false;
         }
-        self.log.truncate(self.cursor);
-        self.log.push(Done::AbandonField {
+        self.log_applied(Done::AbandonField {
             field: field.to_owned(),
         });
-        self.cursor = self.log.len();
         // The value put back is ink.
         self.stale();
         true

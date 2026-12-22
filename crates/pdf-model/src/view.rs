@@ -46,6 +46,7 @@ mod script_sites;
 mod script_timers;
 mod scripts;
 mod settings;
+mod work;
 mod writing;
 
 use crate::optional_content::{Audience, OptionalContent, Purpose};
@@ -78,6 +79,7 @@ pub use scripts::{
     MAX_SEQUENCE_TIME, Resumed, ScriptEvent, ScriptResult, ScriptRunner,
 };
 pub use settings::{LanguageTag, NotALanguageTag};
+pub use work::Work;
 
 /// When an interpretation reads §14.9's statements a structure element makes over its content:
 /// as it runs, or never, its readback left provisional ([`ViewState::set_structure_deferred`]).
@@ -512,6 +514,10 @@ pub struct ViewState {
     /// What scripts keep beside the edit log: the properties they set, what each runner-run format
     /// displayed, and what the runner's realm was last told of (ADRs 1602, 1603).
     scripting: scripts::Scripting,
+    /// The work the file holds: none for a document as it opens, and what a save wrote once a host
+    /// has said its bytes are on disk ([`Self::mark_written`]). What is unsaved is measured against
+    /// it.
+    in_file: Box<Work>,
 }
 
 /// One annotation a person added, and the page it belongs to.
@@ -1374,23 +1380,31 @@ impl ViewState {
             sequences_stopped: 0,
             runner: scripts::Runner::default(),
             scripting: scripts::Scripting::default(),
+            in_file: Box::default(),
         }
+    }
+
+    /// The first object number neither the file nor this state has given to anything.
+    ///
+    /// Counted from [`pdf_syntax::XrefTable::next_object_number`] (ADR 2362), with the numbers
+    /// already handed out on top, because those are spoken for even though nothing has been
+    /// written yet. **The one count of a save's new objects**: [`Self::allocate`] continues it for
+    /// a person's additions, and [`writing::Update::beside`] for everything a save makes itself, so
+    /// no writer has to be told which numbers another holds (ADR 9528).
+    fn next_number(&self, document: &Document) -> u32 {
+        document
+            .xref()
+            .next_object_number()
+            .saturating_add(self.allocated)
     }
 
     /// A number no object in the file and nothing already added or attached is using, and
     /// which nothing after this call will be given.
     ///
-    /// Counted from [`pdf_syntax::XrefTable::next_object_number`], the number
-    /// [`writing::Update::beside`] starts from too (ADR 2362). The count already handed out is
-    /// added on top, because those numbers are spoken for even though nothing has been written
-    /// yet — and it is a count that only grows while anything
-    /// allocated is held (see [`Self::allocated`]), so a number is never given twice in one
-    /// sitting.
+    /// The count only grows while anything allocated is held (see [`Self::allocated`]), so a
+    /// number is never given twice in one sitting.
     fn allocate(&mut self, document: &Document) -> ObjectId {
-        let number = document
-            .xref()
-            .next_object_number()
-            .saturating_add(self.allocated);
+        let number = self.next_number(document);
         self.allocated = self.allocated.saturating_add(1);
         ObjectId {
             number,

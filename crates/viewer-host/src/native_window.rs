@@ -1158,7 +1158,7 @@ pub trait NativeWindow {
                 self.offer_fresh_copy(&crate::saving::fresh_copy_question(&refusal, carried));
             }
             Event::FreshCopy { document, bytes } => self.write_fresh_copy(document, &bytes),
-            Event::Dirty { dirty, .. } => self.dirtied(dirty),
+            Event::Dirty { document, dirty } => self.dirtied(document, dirty),
             Event::Searched {
                 found,
                 remaining,
@@ -1400,9 +1400,14 @@ pub trait NativeWindow {
     }
 
     /// Whether the document has changes a save would write, in the title bar's mark.
-    fn dirtied(&mut self, dirty: bool) {
-        self.state_mut().showing.dirty = dirty;
-        self.retitle();
+    fn dirtied(&mut self, document: DocumentId, dirty: bool) {
+        let state = self.state_mut();
+        if state.documents.focused() == document {
+            state.showing.dirty = dirty;
+            self.retitle();
+        } else if let Some(showing) = state.documents.parked_mut(document) {
+            showing.dirty = dirty;
+        }
     }
 
     /// `CLAUDE.md`: a document's restrictions are the reader's to set, and it shall always be
