@@ -127,8 +127,9 @@ those bytes still hash to what the signature recorded?
    menus and is not a gate here.
 2. **The walk is bounded before it starts.** `collect` descends `/Fields` and `/Kids` with a set of
    the objects already seen, a depth limit, and `MAX_SIGNATURES`, so a field tree that loops or
-   nests without end costs a bounded amount. A field whose `/FT` is `/Sig` and whose `/V` is a
-   dictionary is handed to `crates/pdf-signature/src/signature.rs::read`, which makes Table 255's
+   nests without end costs a bounded amount, and `signature_walk_was_cut` says where a bound left
+   fields unwalked. A field whose `/FT` is `/Sig`, its own or the one it inherits from the field
+   above (Table 226), and whose `/V` is a dictionary is handed to `crates/pdf-signature/src/signature.rs::read`, which makes Table 255's
    `Signature` — and answers `None` for a dictionary with neither `/ByteRange` nor `/Contents`,
    which is a field prepared for a signature and never signed. `notes.rs`'s `every_signature` adds
    the two signatures §12.8.6's `/Perms` names (the `/DocMDP` and `/UR3` ones), which may be
