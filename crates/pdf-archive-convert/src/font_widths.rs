@@ -29,7 +29,14 @@
 //! font is drawn, which writes the four entries with the program it embeds; one drawn only in
 //! rendering mode 3, which no route embeds, is given the three and a descriptor of the face this
 //! reader substitutes for it, with no program ([`super::fonts::undrawn`], `doc/adr/2688`).
+//!
+//! **A descriptor stating no `/Flags`**, which Table 120 requires and the same row reports, is given
+//! them where its program and the font's encoding decide them ([`descriptor_flags`],
+//! `doc/adr/9644`), whether the program is the file's or the one the embedding route wrote.
 
+mod descriptor_flags;
+
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
 use pdf_archive::{Outcome, Report};
@@ -37,6 +44,7 @@ use pdf_font::LoadedFont;
 use pdf_syntax::{Dictionary, Document, Name, Object, ObjectId};
 
 use super::decision::Because;
+use super::fonts::Substitutes;
 use super::prepare::Spare;
 use super::rewrite::Rewrite;
 
@@ -56,9 +64,26 @@ pub(super) struct WidthArrays {
     /// none ([`LoadedFont::supplied_widths`], ADR 2898), which costs the loss
     /// `layout-from-this-viewer`.
     pub(super) this_viewers: BTreeSet<ObjectId>,
+    /// The `/Flags` of each descriptor object that stated none.
+    pub(super) flags: BTreeMap<ObjectId, i64>,
 }
 
 impl WidthArrays {
+    /// Writes the flags decided for each descriptor `added` holds, the copies the embedding route
+    /// wrote. One of them may state whether its font is symbolic, which the route that wrote it
+    /// proved and which stays; the bits the program states are joined to it.
+    pub(super) fn state_flags(&self, added: &mut BTreeMap<ObjectId, Object>) {
+        for (id, flags) in &self.flags {
+            if let Some(Object::Dictionary(descriptor)) = added.get_mut(id) {
+                let flags = match descriptor.get("Flags").and_then(Object::as_integer) {
+                    Some(stated) => stated | descriptor_flags::of_the_program(*flags),
+                    None => *flags,
+                };
+                descriptor.insert(Name::new(&b"Flags"[..]), Object::Integer(flags));
+            }
+        }
+    }
+
     /// Whether any font given its widths was given this viewer's layout.
     pub(super) fn lays_out_by_this_viewer(&self) -> bool {
         !self.this_viewers.is_empty()
@@ -95,6 +120,14 @@ const NO_SPARE_OBJECT: &str = "a simple font a content stream uses only in text 
     is given the FontDescriptor ISO 32000-2 Table 109 requires as an indirect reference, and no \
     object number this conversion tries is free for it";
 
+/// Why a descriptor that states no `/Flags` is not given them.
+const FLAGS_NOT_DECIDED: &str = "a simple font's FontDescriptor states no integer Flags, which \
+    ISO 32000-2 Table 120 requires, and they are written where the descriptor holds a font program \
+    whose own statements and the font's encoding decide them. Here the descriptor or the font is \
+    written directly inside another object, holds no program this reader draws from, serves two \
+    fonts that need different flags, or stating whether the font is symbolic would change the \
+    glyph one of its codes selects";
+
 /// The requirement whose fonts are given the three entries.
 const STATES_ITS_WIDTHS: &str = "fonts/simple-font-states-its-widths";
 
@@ -121,6 +154,7 @@ const WIDTHS_OVER_BUDGET: &str = "the simple fonts of this file whose Widths arr
 pub(super) fn restated(
     document: &Document,
     input: &Report,
+    substitutes: Option<&Substitutes>,
     spare: &mut Spare,
 ) -> Result<WidthArrays, Because> {
     let mut out = WidthArrays::default();
@@ -142,6 +176,9 @@ pub(super) fn restated(
         }
         if judgement.id == STATES_ITS_WIDTHS {
             for place in super::sites::places_failed(judgement)? {
+                if let Some(id) = place.object {
+                    flags_stated(document, id, substitutes, &mut out)?;
+                }
                 laid_out(document, place.object, &embedded, spare, &mut out)?;
             }
             continue;
@@ -206,6 +243,68 @@ pub(super) fn restated(
     Ok(out)
 }
 
+/// Gives the descriptor of the font `id` its `/Flags`, where the file's is an object stating none.
+///
+/// The descriptor and the program are the output's: the copy the embedding route wrote for this
+/// font alone and the face it names, where that route took the font, and the file's own otherwise.
+fn flags_stated(
+    document: &Document,
+    id: ObjectId,
+    substitutes: Option<&Substitutes>,
+    out: &mut WidthArrays,
+) -> Result<(), Because> {
+    let refused = Because::NotBuiltYet(FLAGS_NOT_DECIDED);
+    let object = document.get(id);
+    let Some(dict) = object.as_dict() else {
+        return Ok(());
+    };
+    let stated = document.get_key(dict, "FontDescriptor");
+    let Some(descriptor) = stated.as_dict() else {
+        return Ok(());
+    };
+    if document.get_key(descriptor, "Flags").as_integer().is_some() {
+        return Ok(());
+    }
+    let mut font = dict.clone();
+    if let Some(gains) = substitutes.and_then(|written| written.described.get(&id)) {
+        for (key, value) in gains.iter() {
+            font.insert(key.clone(), value.clone());
+        }
+    }
+    let at = font
+        .get("FontDescriptor")
+        .and_then(Object::as_reference)
+        .ok_or(refused.clone())?;
+    let written = |id: ObjectId| substitutes.and_then(|embedded| embedded.written.get(&id));
+    let descriptor = written(at).and_then(Object::as_dict).unwrap_or(descriptor);
+    let (key, program) = ["FontFile", "FontFile2", "FontFile3"]
+        .into_iter()
+        .find_map(|key| {
+            let program = descriptor
+                .get(key)
+                .and_then(Object::as_reference)
+                .and_then(written)
+                .cloned()
+                .unwrap_or_else(|| document.get_key(descriptor, key));
+            Some((key, program.as_stream()?.clone()))
+        })
+        .ok_or(refused.clone())?;
+    let name = document
+        .get_key(dict, "BaseFont")
+        .as_name()
+        .map_or_default(|name| String::from_utf8_lossy(name.as_bytes()).into_owned());
+    let flags = descriptor_flags::decided(document, (&font, &name), descriptor, (key, &program))
+        .ok_or(refused.clone())?;
+    match out.flags.entry(at) {
+        Entry::Vacant(slot) => {
+            slot.insert(flags);
+        }
+        Entry::Occupied(held) if *held.get() == flags => {}
+        Entry::Occupied(_) => return Err(refused),
+    }
+    Ok(())
+}
+
 /// Gives the font at `at` the `/FirstChar`, `/LastChar` and `/Widths` it lays its glyphs out by,
 /// where it states a descriptor; a font with none is left to the embedding route where that
 /// route takes it, in `embedded`, and is otherwise one drawn only in mode 3, which is given a
@@ -257,6 +356,13 @@ fn laid_out(
         out.stated.insert(id, entries);
         out.written
             .insert(at, Object::Dictionary(described.descriptor));
+        return Ok(());
+    }
+    // A font reported for its descriptor alone states the three, and keeps them.
+    if ["FirstChar", "LastChar", "Widths"]
+        .into_iter()
+        .all(|key| !document.get_key(dict, key).is_null())
+    {
         return Ok(());
     }
     let font =

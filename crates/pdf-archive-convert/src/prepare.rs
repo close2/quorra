@@ -3802,6 +3802,10 @@ impl Prepared {
         for (id, object) in self.owed.written() {
             out.insert(*id, object.clone());
         }
+        // Over the descriptors the embedding route wrote, and any copy a later route made of one.
+        if let Ok(widths) = &self.owed.font_widths {
+            widths.state_flags(&mut out);
+        }
         // Last, because each followed program is made from what the routes above write at its
         // number, the owed `cmap` restatement's programs included (ADR 7621).
         self.write_followed_programs_over(&mut out);
@@ -3999,7 +4003,7 @@ impl Owed {
         let mut owed = Self {
             font_widths: asked(
                 wanted(Rewrite::FontWidthArrayRestated) || wanted(Rewrite::FontWidthsStated),
-                || super::font_widths::restated(document, input, spare),
+                || super::font_widths::restated(document, input, substitutes, spare),
             ),
             rendering_intents: asked(wanted(Rewrite::RenderingIntent), || {
                 sites::rendering_intents(document, input)

@@ -4449,6 +4449,15 @@ impl Rewriter<'_> {
             count(applied, rewrite);
             changed = true;
         }
+        if self.wants(Rewrite::FontWidthsStated)
+            && let Some(flags) = self.font_widths.and_then(|widths| widths.flags.get(&id))
+            && out.get("Flags").and_then(Object::as_integer).is_none()
+        {
+            // Table 120's required entry, unless a route above already stated it.
+            out.insert(Name::new(&b"Flags"[..]), Object::Integer(*flags));
+            count(applied, Rewrite::FontWidthsStated);
+            changed = true;
+        }
         changed |= self.write_defaults(id, &mut out, applied);
         changed |= self.state_a_derived_relationship(id, &mut out);
         changed |= self.complete_file_specification(&mut out, applied);

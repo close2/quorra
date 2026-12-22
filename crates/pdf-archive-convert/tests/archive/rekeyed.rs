@@ -537,3 +537,188 @@ fn a_rekeyed_subset_passes_over_a_tag_the_file_already_states() {
         "§9.9.2's six uppercase letters"
     );
 }
+
+/// Two `Type0` fonts whose `CIDFont`s name one descriptor with no program. Each shows code 1, which
+/// the first font's `/ToUnicode` states as `first` and the second's as `second`, at the widths
+/// `widths` give CID 1; with `one_descendant` both name the first font's `CIDFont`.
+fn two_fonts_over_one_descriptor(
+    (first, second): (char, char),
+    widths: (u16, u16),
+    one_descendant: bool,
+) -> Vec<u8> {
+    let cmap = |character: char| {
+        let program = format!(
+            "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n\
+             /CMapName /Test def\n/CMapType 2 def\n\
+             1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n\
+             1 beginbfchar\n<0001> <{:04X}>\nendbfchar\n\
+             endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n",
+            u32::from(character)
+        );
+        stream(&format!("/Length {}", program.len()), program.as_bytes())
+    };
+    let font = |descendant: usize, to_unicode: usize| {
+        format!(
+            "<< /Type /Font /Subtype /Type0 /BaseFont /Arial /Encoding /Identity-H \
+             /DescendantFonts [{descendant} 0 R] /ToUnicode {to_unicode} 0 R >>"
+        )
+    };
+    let descendant = |width: u16| {
+        format!(
+            "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Arial /CIDSystemInfo << /Registry \
+             (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor 10 0 R /DW 1000 \
+             /W [1 [{width}]] >>"
+        )
+    };
+    Conforming {
+        resources: "/Font << /F1 6 0 R /F2 7 0 R >> /ColorSpace << /CS0 [/CalGray << /WhitePoint \
+                    [0.9505 1.0 1.089] >>] >>"
+            .to_owned(),
+        contents: Some((
+            String::new(),
+            b"/CS0 cs 0 sc BT /F1 12 Tf 10 100 Td <0001> Tj /F2 12 Tf <0001> Tj ET".to_vec(),
+        )),
+        objects: vec![
+            font(8, 11),
+            font(if one_descendant { 8 } else { 9 }, 12),
+            descendant(widths.0),
+            descendant(widths.1),
+            "<< /Type /FontDescriptor /FontName /Arial /Flags 32 /FontBBox [-665 -325 2000 1006] \
+             /ItalicAngle 0 /Ascent 905 /Descent -212 /CapHeight 716 /StemV 80 >>"
+                .to_owned(),
+        ],
+        binary_objects: vec![cmap(first), cmap(second)],
+        ..Conforming::part_two()
+    }
+    .build()
+}
+
+/// `source` converted to PDF/A-2b with the route's two losses authorised.
+fn converted(source: &[u8]) -> (pdf_archive_convert::Converted, Option<Vec<u8>>) {
+    let mut plan = a_supplied_font(Target::Two(Level::B), "NotThisFont", &[]);
+    let mut authorised = Authorisations::default();
+    authorised.authorise(Loss::MachineFace);
+    authorised.authorise(Loss::GlyphsFromToUnicode);
+    plan.authorised = authorised;
+    convert_with_plan(source, &plan)
+}
+
+/// What code 1 draws in the font the first page selects as `name`: the character whose glyph it
+/// reaches in the embedded program, of `candidates`, and the program's advance for it in
+/// thousandths of an em.
+fn drawn_by_code_one(held: &Document, name: &str, candidates: &str) -> (char, u16) {
+    let page = pdf_model::Pages::new(held).get(0).expect("the page");
+    let fonts = held.get_key(&page.resources, "Font");
+    let font = held.get_key(fonts.as_dict().expect("the fonts"), name);
+    let descendants = held.get_key(font.as_dict().expect("the font"), "DescendantFonts");
+    let descendant = held.resolve(&descendants.as_array().expect("Table 119's array")[0]);
+    let descendant = descendant.as_dict().expect("the CIDFont");
+    let decoded = |value: pdf_syntax::object::Object| {
+        held.decoded_stream_data(value.as_stream().expect("a stream"))
+            .expect("it decodes")
+    };
+    let map = decoded(held.get_key(descendant, "CIDToGIDMap"));
+    let glyph = u16::from_be_bytes([map[2], map[3]]);
+    let descriptor = held.get_key(descendant, "FontDescriptor");
+    let program = decoded(held.get_key(descriptor.as_dict().expect("a descriptor"), "FontFile2"));
+    let face = skrifa::FontRef::new(&program).expect("an sfnt");
+    let character = candidates
+        .chars()
+        .find(|character| {
+            face.charmap()
+                .map(*character)
+                .is_some_and(|reached| reached.to_u32() == u32::from(glyph))
+        })
+        .expect("one of the characters the /ToUnicode maps state");
+    let advance = pdf_font::restate::advance(&program, pdf_font::substitute::Format::Sfnt, glyph)
+        .expect("the program's advance");
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "an advance of a few hundred thousandths"
+    )]
+    let thousandths = (advance * 1000.0).round() as u16;
+    (character, thousandths)
+}
+
+// ISO 32000-2 §9.10.3: a font's `/ToUnicode` states the characters of that font's own codes, so
+// one CID is `a` in one font and `b` in the other, and each draws its own letter.
+#[test]
+fn two_fonts_over_one_descriptor_each_draw_their_own_character() {
+    let (_, output) = converted(&two_fonts_over_one_descriptor(
+        ('a', 'b'),
+        (556, 556),
+        false,
+    ));
+    let held = Document::open_with_limits(output.expect("it converts"), Limits::DEFAULT)
+        .expect("it opens");
+    assert_eq!(drawn_by_code_one(&held, "F1", "ab"), ('a', 556));
+    assert_eq!(drawn_by_code_one(&held, "F2", "ab"), ('b', 556));
+    fonts_and_their_descriptors(&held);
+}
+
+// ISO 32000-2 §9.2.4 places a glyph by the width its font's dictionary states, and a program holds
+// one advance a glyph: two `/W` widths of one CID are two programs.
+#[test]
+fn two_fonts_over_one_descriptor_each_keep_their_own_width() {
+    let (_, output) = converted(&two_fonts_over_one_descriptor(
+        ('a', 'a'),
+        (556, 700),
+        false,
+    ));
+    let held = Document::open_with_limits(output.expect("it converts"), Limits::DEFAULT)
+        .expect("it opens");
+    assert_eq!(drawn_by_code_one(&held, "F1", "a"), ('a', 556));
+    assert_eq!(drawn_by_code_one(&held, "F2", "a"), ('a', 700));
+    fonts_and_their_descriptors(&held);
+}
+
+// One `CIDFont` two `Type0` fonts name has one `/CIDToGIDMap` and one descriptor, so its CID 1
+// cannot be `a` for one of them and `b` for the other: the font is not written, by name.
+#[test]
+fn two_characters_for_one_cid_of_one_descendant_are_refused() {
+    let (report, output) = converted(&two_fonts_over_one_descriptor(('a', 'b'), (556, 556), true));
+    assert!(
+        output.is_none(),
+        "one of the two would draw the other's letter"
+    );
+    let Decision::Refused(because) = decision(&report, "fonts/font-programs-embedded") else {
+        panic!("a refusal: {report:#?}");
+    };
+    assert!(
+        because.sentence().contains("two characters"),
+        "{}",
+        because.sentence()
+    );
+    // The same two fonts agreeing are one program's.
+    let (_, output) = converted(&two_fonts_over_one_descriptor(('a', 'a'), (556, 556), true));
+    assert!(output.is_some());
+}
+
+// ISO 32000-2 §7.5.5's Table 15: `/Size` is one integer of the trailer, and what a conversion that
+// renames a descriptor reads is the objects the file holds, whatever that integer says.
+#[test]
+fn a_size_far_past_the_files_objects_costs_a_renaming_conversion_nothing() {
+    let source = an_identity_font_beside(
+        "3 beginbfchar\n<0024> <0041>\n<0025> <0042>\n<0030> <0041>\nendbfchar\n",
+        b"<002400250030>",
+        "48 [667]",
+        Sibling::Unshown,
+        "TimesNewRoman",
+    );
+    let text = b"/Size ";
+    let at = source
+        .windows(text.len())
+        .rposition(|window| window == text)
+        .expect("the trailer's /Size");
+    let (before, after) = source.split_at(at + text.len());
+    let digits = after
+        .iter()
+        .take_while(|byte| byte.is_ascii_digit())
+        .count();
+    let stated = [before, &b"100000000"[..], &after[digits..]].concat();
+    let (_, output) = converted(&stated);
+    let held = Document::open_with_limits(output.expect("it converts"), Limits::DEFAULT)
+        .expect("it opens");
+    assert_eq!(fonts_and_their_descriptors(&held).len(), 2);
+}

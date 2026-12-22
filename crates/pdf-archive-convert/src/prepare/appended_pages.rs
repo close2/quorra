@@ -10,6 +10,7 @@
 
 use super::super::ArchivePlan;
 use super::super::decision::{Because, Cause, Loss, Losses};
+use super::super::every_page::EveryPage;
 use super::super::fonts::Substitutes;
 use super::super::preserve::{self, Composed};
 use super::super::report::{Preserved, SetIn};
@@ -1919,7 +1920,7 @@ fn relocate_marks(
     content: ContentKept<'_>,
     spare: &mut Spare,
 ) -> Result<RelocationPlan, Because> {
-    let tree = pdf_model::Pages::new(document);
+    let every = EveryPage::of(document);
     let mut plan = RelocationPlan {
         relocations: BTreeMap::new(),
         written: Vec::new(),
@@ -1941,7 +1942,7 @@ fn relocate_marks(
         };
         // A page the model cannot resolve to an object of its own cannot be the one this edits, so
         // its marks take the appended page. This is `doc/adr/1099`'s mechanism, unchanged.
-        let Some(page) = tree.get(page_index) else {
+        let Some(page) = every.get(page_index) else {
             fall_back(&mut plan, PAGE_NOT_RESOLVED);
             continue;
         };
@@ -1949,7 +1950,7 @@ fn relocate_marks(
             fall_back(&mut plan, PAGE_NOT_RESOLVED);
             continue;
         };
-        let (depth, resources) = match content.kept_by(document, &page, page_id) {
+        let (depth, resources) = match content.kept_by(document, page, page_id) {
             Ok(kept) => kept,
             Err(Because::NotBuiltYet(reason)) => {
                 fall_back(&mut plan, reason);
@@ -1957,7 +1958,7 @@ fn relocate_marks(
             }
             Err(other) => return Err(other),
         };
-        let remaining = remaining_unhidden_rects(document, &page, &removals.at, flags);
+        let remaining = remaining_unhidden_rects(document, page, &removals.at, flags);
         let mut on_page: Vec<preserve::OnPage> = Vec::new();
         let mut relocated_rows: Vec<Preserved> = Vec::new();
         let mut taken: BTreeSet<Vec<u8>> = BTreeSet::new();

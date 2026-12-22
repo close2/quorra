@@ -59,7 +59,15 @@
 //! sequence or as a value ISO 19005-2 section 6.2.11.7.2 names unusable; CID 0; a character no
 //! shipped face and no pack program reaches, or reaches as an empty glyph that is no space; two
 //! CIDs one `glyf` glyph would have to show at two advances; a descendant or descriptor that is no
-//! object, or a descriptor another route wrote into.
+//! object, or a descriptor another route wrote into; one `CIDFont` whose Type 0 fonts state two
+//! characters for one CID.
+//!
+//! # Fonts that share a descriptor
+//!
+//! A `/ToUnicode` is an entry of one Type 0 font (§9.10.3, Table 119) and a `/W` of one `CIDFont`
+//! (§9.7.4.3), so two fonts over one descriptor may state two characters, or two widths, for one
+//! CID. Where they agree on every CID both show they share one program; where they do not, the
+//! later `CIDFont` is given a descriptor and a program of its own ([`home_of`], `doc/adr/9637`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -75,6 +83,7 @@ use skrifa::MetadataProvider as _;
 use super::super::COMPRESSION_LEVEL;
 use super::super::decision::{Because, Loss, Losses};
 use super::super::prepare::Spare;
+use super::super::shown_fonts::distinct_codes;
 use super::super::to_unicode::UNUSABLE;
 use super::lgc_pack::{self, LgcFace, LgcPack};
 use super::pack::{CjkPack, Collection, LICENCE};
@@ -202,15 +211,22 @@ pub(super) fn embed(
     let descendant_at = descendant_object(document, &used.dict)
         .ok_or(Because::NotBuiltYet(NO_DESCENDANT_OBJECT))?;
     let mut shown = shown(document, used)?;
-    let earlier = substitutes.rekeyed.remove(&descriptor);
-    if earlier.is_none()
-        && (substitutes.at.contains_key(&descriptor)
-            || substitutes.described.contains_key(&descriptor))
-    {
-        return Err(Because::NotBuiltYet(SHARED_DESCRIPTOR));
-    }
+    let Home {
+        descriptor: home,
+        earlier,
+    } = home_of(
+        document,
+        (descendant_at, descriptor),
+        &shown,
+        spare,
+        substitutes,
+    )?;
     if let Some(earlier) = &earlier {
-        shown.extend(earlier.shown.iter().map(|(cid, held)| (*cid, *held)));
+        // `home_of` compared the CIDs both hold, so what this adds is the CIDs only the earlier
+        // fonts show.
+        for (cid, held) in &earlier.shown {
+            shown.entry(*cid).or_insert(*held);
+        }
     }
     let characters: BTreeSet<char> = shown.values().map(|(character, _)| *character).collect();
     let descriptor_dict = document.get_key(descendant, "FontDescriptor");
@@ -253,13 +269,22 @@ pub(super) fn embed(
     named_in_the_file(document, &stream, &mut gains, substitutes);
     noticed(document, &face, &mut stream, spare, substitutes)?;
     substitutes.written.insert(at, stream);
-    substitutes
-        .at
-        .insert(descriptor, Embedding { key: row.key, at });
+    let embedding = Embedding { key: row.key, at };
     let held = earlier.as_ref().and_then(|earlier| earlier.map_at);
     let map_at = placed_map(document, map, held, &mut gains, spare, substitutes)?;
-    if let Some(named) = font_name_of(&gains) {
-        substitutes.described.insert(descriptor, named);
+    if home == descriptor {
+        substitutes.at.insert(home, embedding);
+        if let Some(named) = font_name_of(&gains) {
+            substitutes.described.insert(home, named);
+        }
+    } else {
+        let mut own = descriptor_dict.ok_or(Because::NotBuiltYet(NO_DESCRIPTOR_OBJECT))?;
+        embedding.write_into(&mut own);
+        for (key, value) in font_name_of(&gains).iter().flat_map(Dictionary::iter) {
+            own.insert(key.clone(), value.clone());
+        }
+        substitutes.written.insert(home, Object::Dictionary(own));
+        gains.insert(Name::new(&b"FontDescriptor"[..]), Object::Reference(home));
     }
     let mut descendants = earlier.map_or_default(|earlier| earlier.descendants);
     if !descendants.contains(&descendant_at) {
@@ -267,7 +292,7 @@ pub(super) fn embed(
     }
     restate_on_each(document, &descendants, &gains, descendant, substitutes)?;
     substitutes.rekeyed.insert(
-        descriptor,
+        home,
         Rekeyed {
             shown,
             at,
@@ -293,6 +318,71 @@ pub(super) fn embed(
         font: super::selected(used),
     });
     Ok(())
+}
+
+/// The descriptor one font's program goes into, and what this route already wrote there.
+struct Home {
+    /// The descriptor the producer's `CIDFont` names, or an object number of its own.
+    descriptor: ObjectId,
+    /// The program the descriptor holds from a font met earlier, which this font widens.
+    earlier: Option<Rekeyed>,
+}
+
+/// The descriptor the program of the `CIDFont` `descendant_at`, which names `stated`, goes into
+/// (`doc/adr/9637`): the one an earlier meeting gave it, the one it names where no program is
+/// there yet or the fonts there agree with it on every CID both show, and one of its own
+/// otherwise.
+///
+/// # Errors
+///
+/// [`Because::NotBuiltYet`] where another route wrote into the descriptor, where the disagreement
+/// is with a Type 0 font over this same `CIDFont` — which holds one descriptor — and where no
+/// object number is spare.
+fn home_of(
+    document: &Document,
+    (descendant_at, stated): (ObjectId, ObjectId),
+    shown: &BTreeMap<u16, (char, f32)>,
+    spare: &mut Spare,
+    substitutes: &mut Substitutes,
+) -> Result<Home, Because> {
+    let descriptor = substitutes.own_descriptor(descendant_at).unwrap_or(stated);
+    let Some(earlier) = substitutes.rekeyed.get(&descriptor) else {
+        if substitutes.at.contains_key(&descriptor)
+            || substitutes.described.contains_key(&descriptor)
+        {
+            return Err(Because::NotBuiltYet(SHARED_DESCRIPTOR));
+        }
+        return Ok(Home {
+            descriptor,
+            earlier: None,
+        });
+    };
+    if agree(shown, &earlier.shown) {
+        let earlier = substitutes.rekeyed.remove(&descriptor);
+        return Ok(Home {
+            descriptor,
+            earlier,
+        });
+    }
+    if earlier.descendants.contains(&descendant_at) {
+        return Err(Because::NotBuiltYet(TWO_CHARACTERS_FOR_ONE_CID));
+    }
+    let descriptor = spare
+        .take(document)
+        .ok_or(Because::NotBuiltYet(super::NO_SPARE_OBJECT))?;
+    Ok(Home {
+        descriptor,
+        earlier: None,
+    })
+}
+
+/// Whether every CID both fonts show stands for one character at one width in both.
+fn agree(shown: &BTreeMap<u16, (char, f32)>, earlier: &BTreeMap<u16, (char, f32)>) -> bool {
+    shown.iter().all(|(cid, (character, width))| {
+        earlier
+            .get(cid)
+            .is_none_or(|(held, at)| held == character && !disagrees(*at, *width))
+    })
 }
 
 /// The subset tag `gains`' `/BaseFont` is written under: §9.9.2's "different subsets of the same
@@ -443,20 +533,18 @@ fn shown(document: &Document, used: &SelectedFont) -> Result<BTreeMap<u16, (char
     let font = LoadedFont::metrics_only(document, &used.dict, &used.name)
         .ok_or(Because::NotBuiltYet(NOT_READ))?;
     let mut shown = BTreeMap::new();
-    for text in used.shown.keys() {
-        for code in font.decode(text) {
-            let cid = u16::try_from(code.value())
-                .ok()
-                .filter(|cid| *cid != pdf_font::NOTDEF_GLYPH)
-                .ok_or(Because::NotBuiltYet(CID_ZERO))?;
-            let character = map
-                .states(code.value())
-                .then(|| map.char_for(code.value()))
-                .flatten()
-                .filter(|character| !UNUSABLE.contains(character))
-                .ok_or(Because::NotBuiltYet(VALUE_NOT_USABLE))?;
-            shown.insert(cid, (character, font.advance(code)));
-        }
+    for code in distinct_codes(&font, used) {
+        let cid = u16::try_from(code.value())
+            .ok()
+            .filter(|cid| *cid != pdf_font::NOTDEF_GLYPH)
+            .ok_or(Because::NotBuiltYet(CID_ZERO))?;
+        let character = map
+            .states(code.value())
+            .then(|| map.char_for(code.value()))
+            .flatten()
+            .filter(|character| !UNUSABLE.contains(character))
+            .ok_or(Because::NotBuiltYet(VALUE_NOT_USABLE))?;
+        shown.insert(cid, (character, font.advance(code)));
     }
     Ok(shown)
 }
@@ -858,6 +946,13 @@ const NOT_SUBSET: &str = "the face chosen for this Adobe-Identity composite font
 /// Why a descriptor another route wrote into keeps the refusal.
 const SHARED_DESCRIPTOR: &str = "this Adobe-Identity composite font's FontDescriptor is shared \
      with a font another route gave a program, and one descriptor holds one program";
+
+/// Why one `CIDFont` two Type 0 fonts read two ways is refused.
+const TWO_CHARACTERS_FOR_ONE_CID: &str = "two Type 0 fonts of this document name one \
+     Adobe-Identity CIDFont, and their ToUnicode CMaps state two characters for one CID the pages \
+     show. A CIDFont holds one FontDescriptor, whose one program draws one glyph for a CID, so \
+     one of the two would be shown with the other's glyph; giving each Type 0 font a CIDFont of \
+     its own is not built yet";
 
 /// Why a descriptor whose face changed between pages keeps the refusal.
 const FACE_CHANGED: &str = "this Adobe-Identity composite font shows characters on a later page \

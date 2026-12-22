@@ -161,6 +161,7 @@ mod destination;
 mod drawn;
 mod duplicate_profiles;
 mod encoding_cmaps;
+mod every_page;
 mod extension_container;
 mod external;
 mod fallback;
@@ -201,6 +202,7 @@ mod roles;
 mod settle;
 mod sfnt_format;
 mod shown_alternates;
+mod shown_fonts;
 mod signatures;
 mod sites;
 mod smoothing;
@@ -3699,6 +3701,9 @@ fn hover_alone(id: &'static str, prepared: &Prepared) -> Option<Decision> {
             warns: in_place::BY_SHAPE,
         })
 }
+
+#[cfg(test)]
+mod counted;
 
 #[cfg(test)]
 mod tests {

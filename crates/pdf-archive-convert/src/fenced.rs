@@ -17,6 +17,7 @@
 //! known from the report. The output is held to the target afterwards (`super::hold_the_output_to_the_target`),
 //! so a page missed here makes the file refused rather than wrong.
 
+use crate::every_page::EveryPage;
 use std::collections::{BTreeMap, BTreeSet};
 
 use pdf_archive::Report;
@@ -152,6 +153,7 @@ pub(super) fn pages(
     unreferenced: Option<&super::unreferenced::Removal>,
 ) -> Fenced {
     let mut found = Fenced::default();
+    let pages_of = EveryPage::of(document);
     let mut annotations_reach: Option<BTreeSet<ObjectId>> = None;
     for judgement in input.failures() {
         let Some(row) = ROWS.iter().copied().find(|row| *row == judgement.id) else {
@@ -166,7 +168,8 @@ pub(super) fn pages(
             let unwritten = || {
                 survey.unlisted_operators().iter().filter(|unlisted| {
                     !drawn.is_some_and(|drawn| {
-                        drawn.answers(&unlisted.spelling) && !drawn.left(document, unlisted)
+                        drawn.answers(&unlisted.spelling)
+                            && !drawn.left(document, &pages_of, unlisted)
                     })
                 })
             };

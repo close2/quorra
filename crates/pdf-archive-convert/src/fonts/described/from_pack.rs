@@ -32,6 +32,7 @@ use pdf_syntax::object::{Name, Object};
 
 use super::super::super::decision::{Because, Loss, Losses};
 use super::super::super::prepare::Spare;
+use super::super::super::shown_fonts::distinct_codes;
 use super::super::lgc_pack::{self, LgcFace};
 use super::super::{
     Face, FaceWidths, NO_SPARE_OBJECT, PROGRAM_NOT_ENCODED, SubstitutedFont, Substitutes, Table124,
@@ -186,7 +187,7 @@ fn own_advances(
     widths: &mut BTreeMap<u16, f32>,
 ) -> BTreeMap<u32, f32> {
     let mut own = BTreeMap::new();
-    for code in used.shown.keys().flat_map(|text| source.decode(text)) {
+    for code in distinct_codes(source, used) {
         if !source.advanced_by_notdef(code) {
             continue;
         }

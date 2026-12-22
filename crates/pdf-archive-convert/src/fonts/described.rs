@@ -55,6 +55,7 @@ use pdf_syntax::{Document, Limits, Version};
 use super::super::base_standard::descriptor_extents::written_over;
 use super::super::decision::{Because, Loss, Losses};
 use super::super::prepare::Spare;
+use super::super::shown_fonts::distinct_codes;
 use super::{
     MetricRoute, SubstitutedFont, Substitutes, Table124, base_font, every_string_read, key_for,
     name_of, no_row, program_stream, subtype_dictionary,
@@ -380,14 +381,12 @@ pub(super) fn shown_names_stated(
         return None;
     }
     let mut named = BTreeMap::new();
-    for text in used.shown.keys() {
-        for code in source.decode(text) {
-            let byte = u8::try_from(code.value()).ok()?;
-            let name = source
-                .selected_glyph_name(code)
-                .filter(|name| *name != ".notdef")?;
-            named.insert(byte, name);
-        }
+    for code in distinct_codes(source, used) {
+        let byte = u8::try_from(code.value()).ok()?;
+        let name = source
+            .selected_glyph_name(code)
+            .filter(|name| *name != ".notdef")?;
+        named.insert(byte, name);
     }
     let mut differences = Vec::new();
     let mut run: Option<u8> = None;
@@ -434,12 +433,10 @@ pub(super) fn operator_face_proved(
     let converted = loaded_as_written(document, used, entries, &descriptor, row, program)?;
     same_metrics(source, &converted)?;
     let drawn = |glyph: Option<u16>| glyph.filter(|glyph| *glyph != pdf_font::NOTDEF_GLYPH);
-    for text in used.shown.keys() {
-        for code in source.decode(text) {
-            let chosen = u8::try_from(code.value()).ok().and_then(glyph);
-            if drawn(chosen) != drawn(converted.glyph_index(code)) {
-                return Err(Because::NotBuiltYet(DRAWN_DIFFERENTLY));
-            }
+    for code in distinct_codes(source, used) {
+        let chosen = u8::try_from(code.value()).ok().and_then(glyph);
+        if drawn(chosen) != drawn(converted.glyph_index(code)) {
+            return Err(Because::NotBuiltYet(DRAWN_DIFFERENTLY));
         }
     }
     Ok(())
@@ -516,12 +513,10 @@ pub(super) fn pack_face_proved(
     let descriptor = held_descriptor(document, used, gains, program)?;
     let converted = loaded_as_written(document, used, entries, &descriptor, row, program)?;
     same_advances(laid_out, &converted)?;
-    for text in used.shown.keys() {
-        for code in source.decode(text) {
-            let expected = u8::try_from(code.value()).ok().and_then(glyph);
-            if expected.is_none() || converted.glyph_index(code) != expected {
-                return Err(Because::NotBuiltYet(DRAWN_DIFFERENTLY));
-            }
+    for code in distinct_codes(source, used) {
+        let expected = u8::try_from(code.value()).ok().and_then(glyph);
+        if expected.is_none() || converted.glyph_index(code) != expected {
+            return Err(Because::NotBuiltYet(DRAWN_DIFFERENTLY));
         }
     }
     Ok(converted)
@@ -555,11 +550,7 @@ pub(super) fn pack_face_subset(
     (program, whole): (&[u8], &LoadedFont),
 ) -> Result<Option<pdf_font::embed::CompactSubset>, Because> {
     every_string_read(used)?;
-    let codes: Vec<Code> = used
-        .shown
-        .keys()
-        .flat_map(|text| source.decode(text))
-        .collect();
+    let codes: Vec<Code> = distinct_codes(source, used);
     let shown: BTreeSet<u16> = codes
         .iter()
         .filter_map(|code| whole.glyph_index(*code))
@@ -704,11 +695,7 @@ pub(super) fn drawn_as_nothing(
         .ok_or(Because::NotBuiltYet(NOT_DRAWN_AS_NOTHING))?;
     let descriptor = held_descriptor(document, reading, gains, program)?;
     let written = loaded_as_written(document, reading, entries, &descriptor, row, program)?;
-    let codes: Vec<Code> = source
-        .shown
-        .keys()
-        .flat_map(|text| window.decode(text))
-        .collect();
+    let codes: Vec<Code> = distinct_codes(&window, source);
     let reached: BTreeSet<u16> = codes
         .iter()
         .filter_map(|code| written.glyph_index(*code))
@@ -795,13 +782,11 @@ fn drawn_from(
         Some(_) => {}
         None => return Err(Because::NotBuiltYet(ANOTHER_FACE_IS_DRAWN)),
     }
-    for text in used.shown.keys() {
-        for code in source.decode(text) {
-            // A code the encoding sends to `.notdef` draws nothing in either face; whether it is
-            // given an empty glyph is [`super::empty`]'s question, asked where the program is.
-            if shipped_glyph(face, code).is_none() && !super::empty::reaches_notdef(source, code) {
-                return Err(Because::NotBuiltYet(ANOTHER_FACE_DRAWS_A_SHOWN_CODE));
-            }
+    for code in distinct_codes(source, used) {
+        // A code the encoding sends to `.notdef` draws nothing in either face; whether it is
+        // given an empty glyph is [`super::empty`]'s question, asked where the program is.
+        if shipped_glyph(face, code).is_none() && !super::empty::reaches_notdef(source, code) {
+            return Err(Because::NotBuiltYet(ANOTHER_FACE_DRAWS_A_SHOWN_CODE));
         }
     }
     Ok(Drawn::FromAMachineFace)
@@ -1432,26 +1417,24 @@ fn advances_are_the_faces(
     source: &LoadedFont,
     face: &ShippedFace,
 ) -> Result<(), Because> {
-    for text in used.shown.keys() {
-        for code in source.decode(text) {
-            // The glyph the embedded face will draw: the one the viewer draws, or where that is a
-            // machine's face, the shipped face's own for the code.
-            let glyph = match drawn {
-                Drawn::FromTheShippedFace => source.glyph_index(code),
-                Drawn::FromAMachineFace => shipped_glyph(face, code),
-            };
-            // A code the encoding sends to `.notdef` has an empty glyph of the font's own width
-            // by now, or has refused (`super::empty::written`); [`same_metrics`] holds it.
-            if super::empty::reaches_notdef(source, code) {
-                continue;
-            }
-            let glyph = glyph
-                .filter(|glyph| *glyph != pdf_font::NOTDEF_GLYPH)
-                .ok_or(Because::NotBuiltYet(super::NO_SHIPPED_FACE_COVERS_IT))?;
-            let own = pdf_font::restate::advance(face.program, face.format, glyph);
-            if own.is_none_or(|own| super::disagrees(source.advance(code), own)) {
-                return Err(Because::NotBuiltYet(WIDTHS_NOT_THE_FACES));
-            }
+    for code in distinct_codes(source, used) {
+        // The glyph the embedded face will draw: the one the viewer draws, or where that is a
+        // machine's face, the shipped face's own for the code.
+        let glyph = match drawn {
+            Drawn::FromTheShippedFace => source.glyph_index(code),
+            Drawn::FromAMachineFace => shipped_glyph(face, code),
+        };
+        // A code the encoding sends to `.notdef` has an empty glyph of the font's own width
+        // by now, or has refused (`super::empty::written`); [`same_metrics`] holds it.
+        if super::empty::reaches_notdef(source, code) {
+            continue;
+        }
+        let glyph = glyph
+            .filter(|glyph| *glyph != pdf_font::NOTDEF_GLYPH)
+            .ok_or(Because::NotBuiltYet(super::NO_SHIPPED_FACE_COVERS_IT))?;
+        let own = pdf_font::restate::advance(face.program, face.format, glyph);
+        if own.is_none_or(|own| super::disagrees(source.advance(code), own)) {
+            return Err(Because::NotBuiltYet(WIDTHS_NOT_THE_FACES));
         }
     }
     Ok(())
@@ -1558,12 +1541,10 @@ fn proved(
     // or the shipped one — is what embedding removes, and `losses_of` names it as the loss it is
     // rather than this proof refusing it (`doc/adr/2262`).
     same_metrics(held_to.source, &converted)?;
-    for text in used.shown.keys() {
-        for code in held_to.source.decode(text) {
-            let same = same_glyph(&held_to, &converted, code);
-            if !same {
-                return Err(Because::NotBuiltYet(DRAWN_DIFFERENTLY));
-            }
+    for code in distinct_codes(held_to.source, used) {
+        let same = same_glyph(&held_to, &converted, code);
+        if !same {
+            return Err(Because::NotBuiltYet(DRAWN_DIFFERENTLY));
         }
     }
     Ok(())

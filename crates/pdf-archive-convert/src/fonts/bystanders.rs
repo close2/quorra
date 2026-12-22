@@ -18,7 +18,9 @@
 //!
 //! The walk is over every object of the document rather than over the fonts the pages name,
 //! because Table 120 speaks of every dictionary that refers to the descriptor; it runs only when
-//! a route renamed a descriptor, so a document no such route touched pays nothing.
+//! a route renamed a descriptor, so a document no such route touched pays nothing. It asks for the
+//! objects the cross-reference holds and not for every number below the trailer's `/Size`, which
+//! is one integer of the file and states no object (`doc/adr/9638`).
 //!
 //! **A font written directly inside another dictionary** — a resource dictionary's `/Font`
 //! entry, a Type 0 font's `/DescendantFonts` array — has no object number to put a copy beside,
@@ -37,14 +39,14 @@
 //! subdictionary, and Table 119 asks only that the array specify the `CIDFont` dictionary
 //! (`doc/adr/2487`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use pdf_syntax::Document;
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
 
 use super::super::decision::Because;
 use super::super::prepare::Spare;
-use super::Substitutes;
+use super::{FontsByValue, Substitutes};
 
 /// Points every font dictionary that names a descriptor this conversion renamed, and that the
 /// conversion left its own `/BaseFont`, at a copy of the descriptor as the producer wrote it —
@@ -58,7 +60,7 @@ pub(super) fn keep_their_own_descriptors(
     spare: &mut Spare,
     substitutes: &mut Substitutes,
 ) -> Result<(), Because> {
-    let renamed: Vec<ObjectId> = substitutes
+    let renamed: BTreeSet<ObjectId> = substitutes
         .described
         .iter()
         .filter(|(_, gains)| gains.get("FontName").is_some())
@@ -68,8 +70,10 @@ pub(super) fn keep_their_own_descriptors(
         return Ok(());
     }
     let mut copies: BTreeMap<ObjectId, ObjectId> = BTreeMap::new();
-    let mut inline: Vec<(Dictionary, ObjectId)> = Vec::new();
-    for number in 1..document.xref().next_object_number() {
+    let mut inline: FontsByValue<ObjectId> = FontsByValue::new();
+    for number in document.xref().object_numbers() {
+        #[cfg(test)]
+        crate::counted::one(crate::counted::Work::ObjectAsked);
         let font_at = document.defined_id(number);
         let font = document.get(font_at);
         collect_inline(&font, &renamed, 0, &mut inline);
@@ -96,15 +100,15 @@ pub(super) fn keep_their_own_descriptors(
             .or_default()
             .insert(Name::new(&b"FontDescriptor"[..]), Object::Reference(copy));
     }
-    for (font, descriptor) in inline {
-        if the_conversion_writes(substitutes, &font) {
+    for (font, descriptor) in inline.iter() {
+        if the_conversion_writes(substitutes, font) {
             continue;
         }
-        let copy = if let Some(copy) = copies.get(&descriptor) {
+        let copy = if let Some(copy) = copies.get(descriptor) {
             *copy
         } else {
-            let at = copy_of(document, descriptor, spare, substitutes)?;
-            copies.insert(descriptor, at);
+            let at = copy_of(document, *descriptor, spare, substitutes)?;
+            copies.insert(*descriptor, at);
             at
         };
         let at = spare
@@ -113,7 +117,7 @@ pub(super) fn keep_their_own_descriptors(
         let mut written = font.clone();
         written.insert(Name::new(&b"FontDescriptor"[..]), Object::Reference(copy));
         substitutes.written.insert(at, Object::Dictionary(written));
-        substitutes.direct.push(font, at);
+        substitutes.direct.push(font.clone(), at);
     }
     Ok(())
 }
@@ -128,9 +132,9 @@ const INLINE_DEPTH: usize = 32;
 /// object of its own — each once, with the descriptor it names.
 fn collect_inline(
     object: &Object,
-    renamed: &[ObjectId],
+    renamed: &BTreeSet<ObjectId>,
     depth: usize,
-    found: &mut Vec<(Dictionary, ObjectId)>,
+    found: &mut FontsByValue<ObjectId>,
 ) {
     if depth > INLINE_DEPTH {
         return;
@@ -145,9 +149,9 @@ fn collect_inline(
         if let Object::Dictionary(dict) = value
             && let Some(descriptor) = dict.get("FontDescriptor").and_then(Object::as_reference)
             && renamed.contains(&descriptor)
-            && !found.iter().any(|(seen, _)| seen == dict)
+            && found.find(dict).is_none()
         {
-            found.push((dict.clone(), descriptor));
+            found.push(dict.clone(), descriptor);
         }
         collect_inline(value, renamed, depth.saturating_add(1), found);
     }
@@ -186,4 +190,109 @@ fn the_conversion_names(substitutes: &Substitutes, font: ObjectId) -> bool {
     substitutes.described.get(&font).is_some_and(|gains| {
         gains.get("BaseFont").is_some() || gains.get("FontDescriptor").is_some()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fmt::Write as _;
+
+    use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
+    use pdf_syntax::{Document, Limits};
+
+    use super::super::super::prepare::Spare;
+    use super::super::Substitutes;
+    use super::keep_their_own_descriptors;
+    use crate::counted::{Work, during};
+
+    /// The descriptor every fixture's fonts name.
+    const DESCRIPTOR: ObjectId = ObjectId::new(3, 0);
+
+    /// A file of a catalog, an empty page tree, a descriptor and `more` objects, whose trailer
+    /// states `/Size {size}`.
+    fn stating_size(size: u32, more: &[String]) -> Document {
+        let mut objects = vec![
+            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+            "<< /Type /Pages /Kids [] /Count 0 >>".to_owned(),
+            "<< /Type /FontDescriptor /FontName /Producers /Flags 32 >>".to_owned(),
+        ];
+        objects.extend(more.iter().cloned());
+        let mut out = "%PDF-1.7\n".to_owned();
+        let mut table = format!(
+            "xref\n0 {}\n0000000000 65535 f \n",
+            objects.len().saturating_add(1)
+        );
+        for (index, object) in objects.iter().enumerate() {
+            let _ = writeln!(table, "{:010} 00000 n ", out.len());
+            let _ = write!(out, "{} 0 obj\n{object}\nendobj\n", index.saturating_add(1));
+        }
+        let at = out.len();
+        let _ = write!(
+            out,
+            "{table}trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{at}\n%%EOF\n"
+        );
+        Document::open_with_limits(out.into_bytes(), Limits::DEFAULT).expect("it opens")
+    }
+
+    /// The preparation after a route renamed [`DESCRIPTOR`].
+    fn renamed() -> Substitutes {
+        let mut gains = Dictionary::new();
+        gains.insert(
+            Name::new(&b"FontName"[..]),
+            Object::Name(Name::new(&b"ABCDEF+Face"[..])),
+        );
+        let mut substitutes = Substitutes::default();
+        substitutes.described.insert(DESCRIPTOR, gains);
+        substitutes
+    }
+
+    /// ISO 32000-2 §7.5.5's Table 15 makes `/Size` one integer of the trailer, so a file of a few
+    /// hundred bytes may state any; what the walk asks for is the objects the sections state.
+    #[test]
+    fn the_walk_asks_for_the_objects_the_file_holds_and_not_for_its_size() {
+        let document = stating_size(
+            60_000,
+            &[
+                "<< /Type /Font /Subtype /CIDFontType0 /BaseFont /Producers \
+               /FontDescriptor 3 0 R >>"
+                    .to_owned(),
+            ],
+        );
+        let mut substitutes = renamed();
+        let mut spare = Spare { next: 60_000 };
+        let (kept, asked) = during(Work::ObjectAsked, || {
+            keep_their_own_descriptors(&document, &mut spare, &mut substitutes)
+        });
+        assert_eq!(kept, Ok(()));
+        assert!(
+            substitutes
+                .described
+                .get(&ObjectId::new(4, 0))
+                .is_some_and(|gains| gains.get("FontDescriptor").is_some()),
+            "Table 120: the font the conversion did not name is given the producer's descriptor"
+        );
+        assert_eq!(asked, 4, "one question an object");
+    }
+
+    /// Two thousand distinct fonts written directly in one resource dictionary, each naming the
+    /// renamed descriptor: each is told from the others without a comparison with every one.
+    #[test]
+    fn direct_fonts_are_told_apart_without_comparing_each_with_all() {
+        let fonts = (0..2_000).fold(String::new(), |mut fonts, number| {
+            let _ = write!(
+                fonts,
+                "/F{number} << /Type /Font /Subtype /CIDFontType0 /BaseFont /P{number} \
+                 /FontDescriptor 3 0 R >> "
+            );
+            fonts
+        });
+        let document = stating_size(5, &[format!("<< /Font << {fonts} >> >>")]);
+        let mut substitutes = renamed();
+        let mut spare = Spare { next: 5 };
+        let (kept, compared) = during(Work::FontCompared, || {
+            keep_their_own_descriptors(&document, &mut spare, &mut substitutes)
+        });
+        assert_eq!(kept, Ok(()));
+        assert_eq!(substitutes.direct.iter().count(), 2_000);
+        assert!(compared <= 4_000, "{compared} comparisons of 2000 fonts");
+    }
 }

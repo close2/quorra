@@ -42,6 +42,7 @@ use pdf_syntax::object::{Dictionary, Name, Object};
 
 use super::super::decision::Because;
 use super::super::prepare::Spare;
+use super::super::shown_fonts::distinct_codes;
 use super::{Substitutes, Table124, truetype_cmap};
 
 /// Table 121's Symbolic flag, bit position 3.
@@ -198,11 +199,9 @@ pub(super) fn proved(
     {
         return Err(Because::NotBuiltYet(NOT_PROVED));
     }
-    for text in used.shown.keys() {
-        for code in font.decode(text) {
-            if super::disagrees(font.advance(code), converted.advance(code)) {
-                return Err(Because::NotBuiltYet(NOT_PROVED));
-            }
+    for code in distinct_codes(font, used) {
+        if super::disagrees(font.advance(code), converted.advance(code)) {
+            return Err(Because::NotBuiltYet(NOT_PROVED));
         }
     }
     let draws_nothing = made.given.keys().all(|byte| {

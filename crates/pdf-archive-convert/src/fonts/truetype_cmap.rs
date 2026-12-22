@@ -35,15 +35,16 @@ use pdf_font::{Code, LoadedFont};
 use pdf_syntax::Document;
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
 
-use pdf_archive::survey::Survey;
+use pdf_archive::survey::{SelectedFont, Survey};
 
 use super::super::decision::Because;
 use super::super::prepare::Spare;
+use super::super::shown_fonts::ShownByObject;
 use super::super::sites::{
     dictionary_of, forfeits_the_to_unicode_exemption, loaded_as_stated, objects_named,
 };
 use super::Substitutes;
-use super::notdef_glyph::NewOutline;
+use super::notdef_glyph::{NewOutline, Outlines};
 use super::{cff_notdef_glyph, cid_cff_notdef_glyph, cid_notdef_glyph, notdef_glyph};
 
 /// The requirements a font's restated `cmap` answers.
@@ -462,6 +463,7 @@ pub(crate) fn restated(
     if elsewhere {
         return Err(REFUSED);
     }
+    let asked = Asked::of(document, &notdef, survey);
     let mut found = CmapRestated::default();
     let mut copied = 0_usize;
     for id in still_written(named, substitutes) {
@@ -472,14 +474,8 @@ pub(crate) fn restated(
         // could be one on glyph 0 that nothing gave a glyph (`doc/adr/2556`).
         if cid_notdef_glyph::is_cid_truetype(document, dict) {
             const NOT_GIVEN: Because = Because::NotBuiltYet(cid_notdef_glyph::CID_NOT_GIVEN);
-            let survey = survey.filter(|_| notdef.contains(&id)).ok_or(NOT_GIVEN)?;
-            let used: Vec<_> = survey.fonts().filter(|used| used.id == Some(id)).collect();
-            if used.is_empty() || used.iter().any(|used| !used.shown_complete) {
-                return Err(NOT_GIVEN);
-            }
-            let shown = used
-                .iter()
-                .flat_map(|used| used.shown.keys().map(Vec::as_slice));
+            let used = asked.showing_notdef(id).ok_or(NOT_GIVEN)?;
+            let shown = used.shown.keys().map(Vec::as_slice);
             let cid_0_shown = Because::NotBuiltYet(cid_notdef_glyph::CID_0_SHOWN);
             if cid_notdef_glyph::falls_back_to_cid_0(document, dict, shown.clone()) {
                 return Err(cid_0_shown);
@@ -516,14 +512,14 @@ pub(crate) fn restated(
         if cff_routed(
             document,
             (id, dict),
-            (&notdef, survey),
+            &asked,
             (spare, programs, &mut copied),
             &mut found,
         )? {
             continue;
         }
-        let shown = shown_codes(survey.filter(|_| notdef.contains(&id)), id);
-        let owes_a_map = owes_a_map(document, input, survey, (id, dict));
+        let shown = asked.showing_notdef(id).map(shown_codes);
+        let owes_a_map = owes_a_map(document, input, &asked, (id, dict));
         if restate_one(
             document,
             (id, notdef.contains(&id), shown.as_ref()),
@@ -546,6 +542,52 @@ pub(crate) fn restated(
     Ok(found)
 }
 
+/// What the restating asks of the `.notdef` rows and of the survey, each read once for all the
+/// fonts restated rather than once for each (`doc/adr/9642`).
+struct Asked<'a> {
+    /// The fonts the `.notdef` rows name.
+    notdef: &'a BTreeSet<ObjectId>,
+    /// Those of them over one `CIDFont`, by the `CIDFont`, in the order of their object numbers.
+    by_descendant: BTreeMap<ObjectId, Vec<ObjectId>>,
+    /// What the pages show, where a survey was made.
+    shown: Option<ShownByObject<'a>>,
+}
+
+impl<'a> Asked<'a> {
+    /// The rows' fonts and the survey, indexed.
+    fn of(document: &Document, notdef: &'a BTreeSet<ObjectId>, survey: Option<&'a Survey>) -> Self {
+        let mut by_descendant: BTreeMap<ObjectId, Vec<ObjectId>> = BTreeMap::new();
+        for id in notdef {
+            #[cfg(test)]
+            crate::counted::one(crate::counted::Work::DescendantRead);
+            let resolved = document.get(*id);
+            if let Some(descendant) = dictionary_of(&resolved)
+                .and_then(|dict| cid_cff_notdef_glyph::descendant_id(document, dict))
+            {
+                by_descendant.entry(descendant).or_default().push(*id);
+            }
+        }
+        Self {
+            notdef,
+            by_descendant,
+            shown: survey.map(ShownByObject::of),
+        }
+    }
+
+    /// What the pages do with the font `id`, where the survey kept every string it showed.
+    fn complete(&self, id: ObjectId) -> Option<&'a SelectedFont> {
+        self.shown.as_ref()?.complete(id)
+    }
+
+    /// [`Self::complete`] for a font the `.notdef` rows name, and `None` for any other.
+    fn showing_notdef(&self, id: ObjectId) -> Option<&'a SelectedFont> {
+        self.notdef
+            .contains(&id)
+            .then(|| self.complete(id))
+            .flatten()
+    }
+}
+
 /// The codes a restated font shows, where it will owe a `/ToUnicode` covering them: the font is
 /// made symbolic and states no `/Encoding`, so where that encoding was its exemption from the
 /// `/ToUnicode` rule, it owes the map of every code shown (ADR 5038). `None` where it owes none,
@@ -553,11 +595,11 @@ pub(crate) fn restated(
 fn owes_a_map(
     document: &Document,
     input: &pdf_archive::Report,
-    survey: Option<&Survey>,
+    asked: &Asked<'_>,
     (id, dict): (ObjectId, &Dictionary),
 ) -> Option<BTreeSet<u8>> {
     forfeits_the_to_unicode_exemption(document, input, dict)
-        .then(|| shown_codes(survey, id))
+        .then(|| asked.complete(id).map(shown_codes))
         .flatten()
 }
 
@@ -584,19 +626,18 @@ fn still_written(
 fn cff_routed(
     document: &Document,
     (id, dict): (ObjectId, &Dictionary),
-    (notdef, survey): (&BTreeSet<ObjectId>, Option<&Survey>),
+    asked: &Asked<'_>,
     held: (&mut Spare, &BTreeMap<ObjectId, Object>, &mut usize),
     found: &mut CmapRestated,
 ) -> Result<bool, Because> {
     if cid_cff_notdef_glyph::is_cid_cff(document, dict) {
-        cid_cff_given(document, (id, dict), (notdef, survey), held, found)?;
+        cid_cff_given(document, (id, dict), asked, held, found)?;
         return Ok(true);
     }
     if cff_notdef_glyph::is_simple_cff(document, dict)
         || cff_notdef_glyph::is_simple_type1(document, dict)
     {
-        let survey = survey.filter(|_| notdef.contains(&id));
-        cff_given(document, (id, dict), survey, held, found)?;
+        cff_given(document, (id, dict), asked, held, found)?;
         return Ok(true);
     }
     Ok(false)
@@ -609,25 +650,23 @@ fn cff_routed(
 fn cid_cff_given(
     document: &Document,
     (id, dict): (ObjectId, &Dictionary),
-    (notdef, survey): (&BTreeSet<ObjectId>, Option<&Survey>),
+    asked: &Asked<'_>,
     (spare, programs, copied): (&mut Spare, &BTreeMap<ObjectId, Object>, &mut usize),
     found: &mut CmapRestated,
 ) -> Result<(), Because> {
     let refused = Because::NotBuiltYet(cid_cff_notdef_glyph::CID_CFF_NOT_GIVEN);
-    let survey = survey
-        .filter(|_| notdef.contains(&id))
-        .ok_or(refused.clone())?;
+    if asked.shown.is_none() || !asked.notdef.contains(&id) {
+        return Err(refused);
+    }
     let descendant = cid_cff_notdef_glyph::descendant_id(document, dict).ok_or(refused.clone())?;
     if found.cid_cff.contains_key(&descendant) {
         found.notdef_given.insert(id);
         return Ok(());
     }
     let mut group: Vec<(ObjectId, Dictionary)> = Vec::new();
-    for other in notdef {
+    for other in asked.by_descendant.get(&descendant).into_iter().flatten() {
         let resolved = document.get(*other);
-        if let Some(other_dict) = dictionary_of(&resolved)
-            && cid_cff_notdef_glyph::descendant_id(document, other_dict) == Some(descendant)
-        {
+        if let Some(other_dict) = dictionary_of(&resolved) {
             group.push((*other, other_dict.clone()));
         }
     }
@@ -635,17 +674,8 @@ fn cid_cff_given(
     // The members whose code of CID 0 the encoding sends to a fresh CID (`doc/adr/2622`).
     let mut showing_zero: Vec<ObjectId> = Vec::new();
     for (member, member_dict) in &group {
-        let used: Vec<_> = survey
-            .fonts()
-            .filter(|used| used.id == Some(*member))
-            .collect();
-        if used.is_empty() || used.iter().any(|used| !used.shown_complete) {
-            return Err(refused);
-        }
-        let shown: Vec<&[u8]> = used
-            .iter()
-            .flat_map(|used| used.shown.keys().map(Vec::as_slice))
-            .collect();
+        let used = asked.complete(*member).ok_or(refused.clone())?;
+        let shown: Vec<&[u8]> = used.shown.keys().map(Vec::as_slice).collect();
         if cid_cff_notdef_glyph::shows_own_cid_0(document, member_dict, shown.iter().copied()) {
             showing_zero.push(*member);
         }
@@ -690,22 +720,13 @@ fn cid_cff_given(
 fn cff_given(
     document: &Document,
     (id, dict): (ObjectId, &Dictionary),
-    survey: Option<&Survey>,
+    asked: &Asked<'_>,
     (spare, programs, copied): (&mut Spare, &BTreeMap<ObjectId, Object>, &mut usize),
     found: &mut CmapRestated,
 ) -> Result<(), Because> {
     let refused = Because::NotBuiltYet(NOTDEF_NOT_GIVEN);
-    let used: Vec<_> = survey
-        .ok_or(refused.clone())?
-        .fonts()
-        .filter(|used| used.id == Some(id))
-        .collect();
-    if used.is_empty() || used.iter().any(|used| !used.shown_complete) {
-        return Err(refused);
-    }
-    let shown = used
-        .iter()
-        .flat_map(|used| used.shown.keys().map(Vec::as_slice));
+    let used = asked.showing_notdef(id).ok_or(refused.clone())?;
+    let shown = used.shown.keys().map(Vec::as_slice);
     let Some(given) = cff_notdef_glyph::given(
         document,
         dict,
@@ -750,18 +771,9 @@ fn codes_by_advance(font: &LoadedFont, codes: &[u8], units: f32) -> Option<BTree
     Some(by_advance)
 }
 
-/// The codes the survey saw a simple font show, where it kept every string the font showed;
-/// `None` where it kept only a prefix, or saw the font show nothing.
-fn shown_codes(survey: Option<&Survey>, id: ObjectId) -> Option<BTreeSet<u8>> {
-    let used: Vec<_> = survey?.fonts().filter(|used| used.id == Some(id)).collect();
-    if used.is_empty() || used.iter().any(|used| !used.shown_complete) {
-        return None;
-    }
-    Some(
-        used.iter()
-            .flat_map(|used| used.shown.keys().flatten().copied())
-            .collect(),
-    )
+/// The codes the survey saw a simple font show.
+fn shown_codes(used: &SelectedFont) -> BTreeSet<u8> {
+    used.shown.keys().flatten().copied().collect()
 }
 
 /// The shown codes of `before` that reach no glyph of the program and that this reader drew
@@ -940,15 +952,22 @@ pub(super) fn program_restated(
     }
     tables.push((*b"cmap", cmap_table(&map)?));
     let restated = pdf_font::embedding::with_tables(program, &tables)?;
-    let notdef_outline = notdef_glyph::outline(program, NOTDEF);
-    if given.values().any(|(glyph, drawn)| {
-        let expected = match drawn {
-            NewOutline::CopyOf(_) => notdef_outline,
-            NewOutline::Nothing => Some(&[][..]),
-        };
-        notdef_glyph::outline(&restated, *glyph) != expected
-    }) {
-        return None;
+    // The outlines are compared only where a glyph was given, since a program is asked for its
+    // `loca` nowhere else here.
+    let outlines =
+        (!given.is_empty()).then(|| Some((Outlines::of(program)?, Outlines::of(&restated)?)));
+    if let Some(outlines) = outlines {
+        let (was, is) = outlines?;
+        let notdef_outline = was.glyph(NOTDEF);
+        if given.values().any(|(glyph, drawn)| {
+            let expected = match drawn {
+                NewOutline::CopyOf(_) => notdef_outline,
+                NewOutline::Nothing => Some(&[][..]),
+            };
+            is.glyph(*glyph) != expected
+        }) {
+            return None;
+        }
     }
     let given = given
         .into_iter()
@@ -1070,13 +1089,24 @@ fn codes_drawn(
     let fitted = (drawn.stretch().to_bits() != 1.0_f32.to_bits())
         .then(|| pdf_font::stretch::sfnt_outlines(shipped.program, drawn.stretch()).ok())
         .flatten();
+    // A face without `glyf` outlines has none to compare, and every glyph asked of it refuses.
+    let shipped_outlines = Outlines::of(shipped.program);
+    let embedded_outlines = Outlines::of(&face);
+    let fitted_outlines = fitted.as_deref().and_then(Outlines::of);
     for byte in 0..=u8::MAX {
         if let Some(glyph) = shipped.glyph(byte).filter(|glyph| *glyph != NOTDEF) {
-            let outline = notdef_glyph::outline(shipped.program, glyph);
-            let embedded = notdef_glyph::outline(&face, glyph);
-            let as_fitted = fitted
-                .as_deref()
-                .is_some_and(|fitted| notdef_glyph::outline(fitted, glyph) == embedded);
+            let outline = shipped_outlines
+                .as_ref()
+                .and_then(|outlines| outlines.glyph(glyph));
+            let embedded = embedded_outlines
+                .as_ref()
+                .and_then(|outlines| outlines.glyph(glyph));
+            let as_fitted = fitted.as_ref().is_some_and(|_| {
+                fitted_outlines
+                    .as_ref()
+                    .and_then(|outlines| outlines.glyph(glyph))
+                    == embedded
+            });
             if outline.is_none() || (embedded != outline && !as_fitted) {
                 return None;
             }
@@ -1287,6 +1317,14 @@ pub(crate) fn format_4(entries: &BTreeMap<u16, u16>) -> Option<Vec<u8>> {
 mod tests {
     use super::{cmap_table, format_4};
     use std::collections::BTreeMap;
+    use std::fmt::Write as _;
+
+    use pdf_font::LoadedFont;
+    use pdf_syntax::{Document, Limits};
+
+    use super::super::super::prepare::Spare;
+    use super::super::tests::one_font;
+    use crate::counted::{Work, during};
 
     /// The glyph a format 4 subtable gives a character, read the way the Manual defines it.
     fn lookup(table: &[u8], character: u16) -> Option<u16> {
@@ -1354,5 +1392,140 @@ mod tests {
             cmap_table(&BTreeMap::new()).is_none(),
             "no code reached, no table"
         );
+    }
+
+    /// The proof that each given glyph is glyph 0's outline reads the program's `loca` once and
+    /// not once a glyph, however many widths the codes on `.notdef` have.
+    #[test]
+    fn the_proof_of_the_given_glyphs_decodes_the_loca_once() {
+        let widths = (300..500).fold(String::new(), |mut widths, width| {
+            let _ = write!(widths, "{width} ");
+            widths
+        });
+        let (document, dict) = one_font(&format!(
+            "<< /Type /Font /Subtype /TrueType /BaseFont /Arial /FirstChar 0 /LastChar 199 \
+             /Widths [{widths}] >>"
+        ));
+        let before = LoadedFont::metrics_only(&document, &dict, "F1").expect("its metrics read");
+        let (program, _) = pdf_font::standard::face(pdf_font::substitute::Request {
+            family: pdf_font::substitute::Family::SansSerif,
+            bold: false,
+            italic: false,
+            standard: true,
+        });
+        let codes: Vec<u8> = (0..200).collect();
+        let (restated, decoded) = during(Work::LocaDecoded, || {
+            super::program_restated(&before, program, &BTreeMap::new(), (&codes, &[]))
+        });
+        assert_eq!(restated.expect("it is restated and proved").1.len(), 200);
+        assert!(
+            decoded <= 3,
+            "{decoded} decodes for the write and its proof"
+        );
+    }
+
+    /// A file of `count` `Type0` fonts, each with a `CIDFontType0` of its own over one CID-keyed
+    /// program that holds CID 1, one page showing CID 9 in every one of them.
+    fn showing_a_cid_the_program_lacks(count: usize) -> Document {
+        let (face, format) = pdf_font::standard::face(pdf_font::substitute::Request {
+            family: pdf_font::substitute::Family::Monospace,
+            bold: false,
+            italic: false,
+            standard: true,
+        });
+        let program = pdf_font::embed::renumbered(face, format, &BTreeMap::from([(1, 40)]))
+            .expect("a CID-keyed subset")
+            .program;
+        let first = 7_usize;
+        let descendant = |font: usize| first.saturating_add(font.saturating_mul(2));
+        let mut names = String::new();
+        let mut content = String::from("BT ");
+        let mut fonts: Vec<Vec<u8>> = Vec::new();
+        for font in 0..count {
+            let at = descendant(font);
+            let _ = write!(names, "/F{font} {} 0 R ", at.saturating_add(1));
+            let _ = write!(content, "/F{font} 10 Tf <00010009> Tj ");
+            fonts.push(
+                b"<< /Type /Font /Subtype /CIDFontType0 /BaseFont /P /CIDSystemInfo << /Registry \
+                  (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor 5 0 R /DW 600 >>"
+                    .to_vec(),
+            );
+            fonts.push(
+                format!(
+                    "<< /Type /Font /Subtype /Type0 /BaseFont /P /Encoding /Identity-H \
+                     /DescendantFonts [{at} 0 R] >>"
+                )
+                .into_bytes(),
+            );
+        }
+        content.push_str("ET");
+        let stream = |dict: &str, data: &[u8]| {
+            let mut out = format!("<< {dict} /Length {} >>\nstream\n", data.len()).into_bytes();
+            out.extend_from_slice(data);
+            out.extend_from_slice(b"\nendstream");
+            out
+        };
+        let mut objects = vec![
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R \
+                 /Resources << /Font << {names} >> >> >>"
+            )
+            .into_bytes(),
+            stream("", content.as_bytes()),
+            b"<< /Type /FontDescriptor /FontName /P /Flags 4 /FontBBox [0 0 600 700] \
+              /ItalicAngle 0 /Ascent 700 /Descent -200 /CapHeight 700 /StemV 80 \
+              /FontFile3 6 0 R >>"
+                .to_vec(),
+            stream("/Subtype /CIDFontType0C", &program),
+        ];
+        objects.extend(fonts);
+        let mut out = b"%PDF-1.7\n".to_vec();
+        let mut table = format!(
+            "xref\n0 {}\n0000000000 65535 f \n",
+            objects.len().saturating_add(1)
+        );
+        for (index, object) in objects.iter().enumerate() {
+            let _ = writeln!(table, "{:010} 00000 n ", out.len());
+            out.extend_from_slice(format!("{} 0 obj\n", index.saturating_add(1)).as_bytes());
+            out.extend_from_slice(object);
+            out.extend_from_slice(b"\nendobj\n");
+        }
+        let at = out.len();
+        out.extend_from_slice(
+            format!(
+                "{table}trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{at}\n%%EOF\n",
+                objects.len().saturating_add(1)
+            )
+            .as_bytes(),
+        );
+        Document::open_with_limits(out, Limits::DEFAULT).expect("it opens")
+    }
+
+    /// Each font a `.notdef` finding names is read once to learn its descendant, and the survey's
+    /// fonts are not searched again for each.
+    #[test]
+    fn fonts_given_a_glyph_are_grouped_by_descendant_in_one_pass() {
+        let document = showing_a_cid_the_program_lacks(30);
+        let target = pdf_archive::Target::Two(pdf_archive::Level::B);
+        let input = pdf_archive::check(&document, target);
+        let survey = pdf_archive::survey::Survey::of(&document);
+        let restate = || {
+            super::restated(
+                &document,
+                &input,
+                &mut Spare { next: 1_000 },
+                &BTreeMap::new(),
+                (false, true),
+                Some(&survey),
+                None,
+            )
+        };
+        let ((restated, searched), read) =
+            during(Work::DescendantRead, || during(Work::SurveyRead, restate));
+        assert_eq!(restated.expect("each is given a glyph").cid_cff.len(), 30);
+        assert!(read <= 30, "{read} readings of 30 fonts");
+        assert!(searched <= 60, "{searched} fonts of the survey read for 30");
     }
 }

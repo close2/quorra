@@ -48,6 +48,7 @@ use pdf_syntax::object::{Dictionary, Object, ObjectId};
 
 use super::super::decision::Because;
 use super::super::prepare::Spare;
+use super::super::shown_fonts::distinct_codes;
 use super::{
     Embedding, FaceAuthority, MetricRoute, PROGRAM_NOT_ENCODED, SubstitutedFont, Substitutes,
     TWO_WIDTHS_FOR_ONE_GLYPH, base_font, descendant, disagrees, key_for, name_of, no_row,
@@ -292,25 +293,23 @@ fn shown_widths(
         .ok_or(Because::NotBuiltYet(super::SUPPLIED_FACE_NOT_READ))?;
     let mut widths: BTreeMap<u16, f32> = BTreeMap::new();
     let mut route = MetricRoute::FaceMetrics;
-    for text in used.shown.keys() {
-        for code in font.decode(text) {
-            let glyph = identity_glyph(code, glyphs)
-                .ok_or(Because::NotBuiltYet(SUPPLIED_PROGRAM_MISSES_A_CID))?;
-            let stated = font.advance(code);
-            match widths.entry(glyph) {
-                Entry::Vacant(slot) => {
-                    slot.insert(stated);
-                }
-                Entry::Occupied(held) if disagrees(*held.get(), stated) => {
-                    return Err(Because::TheFence(TWO_WIDTHS_FOR_ONE_GLYPH));
-                }
-                Entry::Occupied(_) => {}
+    for code in distinct_codes(font, used) {
+        let glyph = identity_glyph(code, glyphs)
+            .ok_or(Because::NotBuiltYet(SUPPLIED_PROGRAM_MISSES_A_CID))?;
+        let stated = font.advance(code);
+        match widths.entry(glyph) {
+            Entry::Vacant(slot) => {
+                slot.insert(stated);
             }
-            if pdf_font::restate::advance(program, format, glyph)
-                .is_none_or(|own| disagrees(stated, own))
-            {
-                route = MetricRoute::RestatedProgram;
+            Entry::Occupied(held) if disagrees(*held.get(), stated) => {
+                return Err(Because::TheFence(TWO_WIDTHS_FOR_ONE_GLYPH));
             }
+            Entry::Occupied(_) => {}
+        }
+        if pdf_font::restate::advance(program, format, glyph)
+            .is_none_or(|own| disagrees(stated, own))
+        {
+            route = MetricRoute::RestatedProgram;
         }
     }
     Ok((widths, route))

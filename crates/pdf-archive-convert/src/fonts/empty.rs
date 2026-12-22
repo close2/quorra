@@ -37,6 +37,7 @@ use pdf_syntax::Document;
 use pdf_syntax::object::{Dictionary, Name, Object};
 
 use super::super::decision::Because;
+use super::super::shown_fonts::distinct_codes;
 use super::Table124;
 
 /// The shown codes the document's encoding sends to `.notdef`, which this reader draws nothing
@@ -50,15 +51,13 @@ pub(super) fn codes(
     face_glyph: impl Fn(Code) -> Option<u16>,
 ) -> BTreeMap<u8, f32> {
     let mut codes = BTreeMap::new();
-    for text in used.shown.keys() {
-        for code in source.decode(text) {
-            let Ok(byte) = u8::try_from(code.value()) else {
-                continue;
-            };
-            let reached = face_glyph(code).is_some_and(|glyph| glyph != pdf_font::NOTDEF_GLYPH);
-            if reaches_notdef(source, code) && !reached {
-                codes.insert(byte, source.advance(code) * 1000.0);
-            }
+    for code in distinct_codes(source, used) {
+        let Ok(byte) = u8::try_from(code.value()) else {
+            continue;
+        };
+        let reached = face_glyph(code).is_some_and(|glyph| glyph != pdf_font::NOTDEF_GLYPH);
+        if reaches_notdef(source, code) && !reached {
+            codes.insert(byte, source.advance(code) * 1000.0);
         }
     }
     codes
@@ -162,19 +161,17 @@ pub(super) fn named_proved(
     if converted.substitute_program().is_some() {
         return Err(not_proved());
     }
-    for text in used.shown.keys() {
-        for code in font.decode(text) {
-            let byte = u8::try_from(code.value()).map_err(|_| not_proved())?;
-            let same = if given.contains_key(&byte) {
-                converted
-                    .outline(code)
-                    .is_none_or(|outline| outline.commands().is_empty())
-            } else {
-                glyph_of(byte).is_some() && converted.glyph_index(code) == glyph_of(byte)
-            };
-            if !same || super::disagrees(font.advance(code), converted.advance(code)) {
-                return Err(not_proved());
-            }
+    for code in distinct_codes(font, used) {
+        let byte = u8::try_from(code.value()).map_err(|_| not_proved())?;
+        let same = if given.contains_key(&byte) {
+            converted
+                .outline(code)
+                .is_none_or(|outline| outline.commands().is_empty())
+        } else {
+            glyph_of(byte).is_some() && converted.glyph_index(code) == glyph_of(byte)
+        };
+        if !same || super::disagrees(font.advance(code), converted.advance(code)) {
+            return Err(not_proved());
         }
     }
     Ok(())

@@ -37,6 +37,7 @@ use pdf_syntax::object::{Dictionary, Name, Object};
 
 use super::super::decision::{Because, Losses};
 use super::super::prepare::Spare;
+use super::super::shown_fonts::distinct_codes;
 use super::{
     Embedding, FaceAuthority, MetricRoute, NO_SPARE_OBJECT, PROGRAM_NOT_ENCODED, SubstitutedFont,
     Substitutes, base_font, name_of, program_stream, selected,
@@ -195,10 +196,8 @@ pub(super) fn written(
 /// A font whose strings hold no code is moved by nothing, and is written at Table 115's default
 /// width, the one the window would place a code by.
 fn one_advance(placed: &LoadedFont, used: &SelectedFont) -> Option<f32> {
-    let mut advances = used
-        .shown
-        .keys()
-        .flat_map(|text| placed.decode(text))
+    let mut advances = distinct_codes(placed, used)
+        .into_iter()
         .map(|code: Code| placed.advance(code));
     let Some(first) = advances.next() else {
         return Some(TABLE_115_DEFAULT_WIDTH);

@@ -39,6 +39,7 @@ use pdf_syntax::{Document, Version};
 use super::decision::{Because, Losses};
 use super::fonts::DirectFonts;
 use super::prepare::Spare;
+use super::shown_fonts::ShownByObject;
 use super::signatures::Site;
 
 /// The objects one rewrite touches.
@@ -2529,17 +2530,13 @@ fn selects_the_same_glyphs(
 ///
 /// A font the survey never reached drew nothing, which is a complete list of no strings: the
 /// rewrite is then free, because no operator in the file passes a code to this font at all.
-fn shown_by(survey: &Survey, font: ObjectId) -> (Vec<Vec<u8>>, bool) {
-    let mut strings = Vec::new();
-    let mut complete = true;
-    for selected in survey.fonts() {
-        if selected.id != Some(font) {
-            continue;
-        }
-        complete &= selected.shown_complete;
-        strings.extend(selected.shown.keys().cloned());
-    }
-    (strings, complete)
+fn shown_by(shown: &ShownByObject<'_>, font: ObjectId) -> (Vec<Vec<u8>>, bool) {
+    shown.font(font).map_or((Vec::new(), true), |selected| {
+        (
+            selected.shown.keys().cloned().collect(),
+            selected.shown_complete,
+        )
+    })
 }
 
 /// One font dictionary, loaded as this file states it, for a comparison to be made against.
@@ -2570,11 +2567,12 @@ pub(super) fn symbolic_truetype_encodings(
     }
     let mut at = BTreeSet::new();
     let mut to_unicode = BTreeMap::new();
+    let shown_fonts = ShownByObject::of(survey);
     for id in named {
         let resolved = document.get(id);
         let dict =
             dictionary_of(&resolved).ok_or(Because::NotBuiltYet(TRUETYPE_ENCODING_NOT_PROVEN))?;
-        let (shown, complete) = shown_by(survey, id);
+        let (shown, complete) = shown_by(&shown_fonts, id);
         // ISO 32000-2 §9.6.5.4 is about the glyph a shown code selects, so a font no operator
         // shows a code in selects none under either dictionary: there is nothing to compare, and
         // a program to load the comparison with is not needed (ADR 4854). Where the removal ends
@@ -2680,13 +2678,14 @@ pub(super) fn standard_truetype_encodings(
         return Err(Because::NotBuiltYet(TRUETYPE_ENCODING_NOT_PROVEN));
     }
     let mut found = StandardEncodings::default();
+    let shown_fonts = ShownByObject::of(survey);
     for id in named {
         let resolved = document.get(id);
         let dict =
             dictionary_of(&resolved).ok_or(Because::NotBuiltYet(TRUETYPE_ENCODING_NOT_PROVEN))?;
         let before = loaded_as_stated(document, dict)
             .ok_or(Because::NotBuiltYet(TRUETYPE_ENCODING_NOT_PROVEN))?;
-        let (shown, complete) = shown_by(survey, id);
+        let (shown, complete) = shown_by(&shown_fonts, id);
         let written = STANDARD_TRUETYPE_ENCODINGS
             .into_iter()
             .find_map(|name| {
@@ -2909,11 +2908,12 @@ pub(super) fn standard_route_names(
         return Err(refused);
     }
     let mut found = StandardRouteNames::default();
+    let shown_fonts = ShownByObject::of(survey);
     for id in named {
         let resolved = document.get(id);
         let dict = dictionary_of(&resolved).ok_or(refused.clone())?;
         let before = loaded_as_stated(document, dict).ok_or(refused.clone())?;
-        let (shown, complete) = shown_by(survey, id);
+        let (shown, complete) = shown_by(&shown_fonts, id);
         if !complete {
             return Err(refused);
         }

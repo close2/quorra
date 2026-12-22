@@ -43,11 +43,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use pdf_archive::survey::{
     GlyphsShown, MissingInStream, OpenedStream, Survey, standard_font_definition,
 };
-use pdf_model::Pages;
 use pdf_syntax::Document;
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId, Stream};
 
 use super::decision::Because;
+use super::every_page::EveryPage;
 use super::prepare::Spare;
 use super::sites::{PageResources, inherited_resources};
 
@@ -436,7 +436,7 @@ impl ReaderResources {
 
 /// Where page `index`'s resources live, `None` where the page states a value that is not a
 /// dictionary or names an object that is not one.
-fn location_of(document: &Document, pages: &Pages<'_>, index: usize) -> Option<Location> {
+fn location_of(document: &Document, pages: &EveryPage<'_>, index: usize) -> Option<Location> {
     let page = pages.get(index)?;
     match page.dict.get("Resources") {
         Some(Object::Reference(id)) => document.get(*id).as_dict().map(|_| Location::Object(*id)),
@@ -476,7 +476,7 @@ pub(super) fn assign(
     if survey.stopped_short() {
         return Err(Because::NotBuiltYet(SURVEY_STOPPED));
     }
-    let pages = Pages::new(document);
+    let pages = EveryPage::of(document);
     let mut found = ReaderResources::default();
     let mut given: BTreeMap<ObjectId, Object> = BTreeMap::new();
     let stated_by_streams: BTreeSet<ObjectId> = survey
@@ -562,7 +562,7 @@ pub(super) fn assign(
         }
     }
     if !glyphs.is_empty() {
-        give_type3_fonts(document, survey, spare, &glyphs, &mut found)?;
+        give_type3_fonts(document, &pages, survey, spare, &glyphs, &mut found)?;
     }
     Ok(found)
 }
@@ -574,7 +574,7 @@ pub(super) fn assign(
 /// page is the dictionary the page's names resolve through, and an edit of the copy is an edit of
 /// that page alone.
 fn written_on_page(
-    pages: &Pages<'_>,
+    pages: &EveryPage<'_>,
     index: usize,
     inherited: &Dictionary,
     plan: Option<&PageResources>,
@@ -604,6 +604,7 @@ const TILING_PATTERN: &str = "a tiling pattern";
 /// another while that page showed the glyph; anything else is refused by name.
 fn give_type3_fonts(
     document: &Document,
+    pages: &EveryPage<'_>,
     survey: &Survey,
     spare: &mut Spare,
     glyphs: &BTreeMap<ObjectId, BTreeSet<usize>>,
@@ -641,7 +642,6 @@ fn give_type3_fonts(
     {
         return Err(Because::NotBuiltYet(GLYPH_PROCEDURE));
     }
-    let pages = Pages::new(document);
     for (font, procedures) in &fonts {
         let shown_on: BTreeSet<usize> = procedures
             .iter()
@@ -652,7 +652,7 @@ fn give_type3_fonts(
         let mut locations = Vec::new();
         for page in &shown_on {
             locations.push(
-                location_of(document, &pages, *page)
+                location_of(document, pages, *page)
                     .ok_or(Because::NotBuiltYet(INHERITED_DIRECT))?,
             );
         }
@@ -1226,7 +1226,7 @@ pub(super) fn supply(
     if survey.stopped_short() {
         return Err(Because::NotBuiltYet(SURVEY_STOPPED));
     }
-    let pages = Pages::new(document);
+    let pages = EveryPage::of(document);
     let mut found = ReaderResources::default();
     let mut empties = Empties::default();
     let shared = assigned.map(|assigned| &assigned.shared_by_page);
@@ -1330,7 +1330,7 @@ pub(super) fn supply(
 /// it; `None` where no dictionary can be found, which [`target_of`] refuses on its own account.
 fn read_against(
     document: &Document,
-    pages: &Pages<'_>,
+    pages: &EveryPage<'_>,
     miss: &MissingInStream,
     assigned: Option<&ReaderResources>,
 ) -> Option<Dictionary> {
@@ -1375,7 +1375,7 @@ type Holder = (usize, Option<ObjectId>, bool, &'static str);
 /// A page given a copy of an inherited dictionary is filed an [`Edit::Assign`] on the way.
 fn target_of(
     document: &Document,
-    pages: &Pages<'_>,
+    pages: &EveryPage<'_>,
     miss: &MissingInStream,
     shared: Option<&BTreeMap<usize, ObjectId>>,
     found: &mut ReaderResources,
@@ -1420,7 +1420,7 @@ fn target_of(
 /// The holder and the dictionary a stream that states its own resources was read against.
 fn own_location(
     document: &Document,
-    pages: &Pages<'_>,
+    pages: &EveryPage<'_>,
     object: Option<ObjectId>,
     page: usize,
 ) -> Result<Location, Because> {
@@ -1436,7 +1436,7 @@ fn own_location(
             .get(page)
             .ok_or(Because::NotBuiltYet(UNFOLLOWED_STREAM))?;
         let id = page.id.ok_or(Because::NotBuiltYet(UNFOLLOWED_STREAM))?;
-        (id, page.dict)
+        (id, page.dict.clone())
     };
     match dict.get("Resources") {
         Some(Object::Reference(id)) => Ok(Location::Object(*id)),
@@ -1489,5 +1489,86 @@ fn require_dictionary(document: &Document, id: ObjectId) -> Result<(), Because> 
         Ok(())
     } else {
         Err(Because::NotBuiltYet(UNFOLLOWED_STREAM))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fmt::Write as _;
+
+    use pdf_archive::survey::Survey;
+    use pdf_syntax::{Document, Limits};
+
+    use super::super::prepare::Spare;
+    use crate::counted::{Work, during};
+
+    /// `count` pages in one `/Kids` array, each drawing a form of its own that states no
+    /// `/Resources` and names one of the page's.
+    fn a_form_on_every_page(count: usize) -> Document {
+        let page = |index: usize| index.saturating_mul(3).saturating_add(3);
+        let kids = (0..count).fold(String::new(), |mut kids, index| {
+            let _ = write!(kids, "{} 0 R ", page(index));
+            kids
+        });
+        let stream = |dict: &str, data: &str| {
+            format!(
+                "<< {dict} /Length {} >>\nstream\n{data}\nendstream",
+                data.len()
+            )
+        };
+        let mut objects = vec![
+            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+            format!("<< /Type /Pages /Kids [{kids}] /Count {count} >>"),
+        ];
+        for index in 0..count {
+            let at = page(index);
+            objects.push(format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents {} 0 R \
+                 /Resources << /XObject << /X0 {} 0 R >> /ExtGState << /G0 << /LW 1 >> >> >> >>",
+                at.saturating_add(1),
+                at.saturating_add(2)
+            ));
+            objects.push(stream("", "/X0 Do"));
+            objects.push(stream(
+                "/Type /XObject /Subtype /Form /BBox [0 0 9 9]",
+                "/G0 gs 0 0 9 9 re f",
+            ));
+        }
+        let mut out = "%PDF-1.7\n".to_owned();
+        let mut table = format!(
+            "xref\n0 {}\n0000000000 65535 f \n",
+            objects.len().saturating_add(1)
+        );
+        for (index, object) in objects.iter().enumerate() {
+            let _ = writeln!(table, "{:010} 00000 n ", out.len());
+            let _ = write!(out, "{} 0 obj\n{object}\nendobj\n", index.saturating_add(1));
+        }
+        let at = out.len();
+        let _ = write!(
+            out,
+            "{table}trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{at}\n%%EOF\n",
+            objects.len().saturating_add(1)
+        );
+        Document::open_with_limits(out.into_bytes(), Limits::DEFAULT).expect("it opens")
+    }
+
+    /// ISO 32000-2 §7.7.3.2's flat `/Kids` array is walked past every earlier page to reach one, so
+    /// the tree is read once for all the forms and not once a form.
+    #[test]
+    fn the_page_tree_is_walked_once_however_many_forms_need_their_pages_resources() {
+        let document = a_form_on_every_page(200);
+        let survey = Survey::of(&document);
+        let mut spare = Spare { next: 1_000 };
+        let (assigned, walked) = during(Work::TreeWalked, || {
+            super::assign(&document, &survey, &mut spare, None)
+        });
+        assert_eq!(
+            assigned
+                .expect("each form is given its page's")
+                .written
+                .len(),
+            200
+        );
+        assert_eq!(walked, 1);
     }
 }

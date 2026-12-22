@@ -269,11 +269,11 @@ fn greatest_stated_key(document: &Document) -> Result<Option<i64>, Because> {
             streams.extend(xobjects.iter().map(|(_, value)| value.clone()));
         }
     };
-    let pages = pdf_model::Pages::new(document);
-    for index in 0..pages.len() {
-        let Some(page) = pages.get(index) else {
-            continue;
-        };
+    for page in pdf_model::Pages::new(document)
+        .every()
+        .into_iter()
+        .flatten()
+    {
         note(&page.dict)?;
         named_xobjects(&page.resources, &mut streams);
         let annotations = pdf_model::page_annots(document, &page.dict);

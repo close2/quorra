@@ -73,7 +73,8 @@ const TRUETYPE_CMAP_REINTERPRETS: &str = "a rendered TrueType font is now the sy
      character a code is, so the text a reader extracts comes from the font's ToUnicode where \
      it has one";
 
-/// What writing `/CIDToGIDMap` `/Identity` asserts, which is `doc/adr/0948`'s condition on it.
+/// What giving a Type 0 font that names no `CIDFont` one that draws nothing asserts
+/// (`doc/adr/3109`).
 const DESCENDANT_WRITTEN: &str = "a Type 0 font in this file named no CIDFont, and this reader \
      drew nothing for it, moving past each code by the default width ISO 32000-2 Table 115 gives \
      a CIDFont stating none. It now names a CIDFontType2 that states that width and whose \
@@ -81,6 +82,7 @@ const DESCENDANT_WRITTEN: &str = "a Type 0 font in this file named no CIDFont, a
      what it did; the font's ToUnicode is kept, and the CIDs its pages show are listed with the \
      font";
 
+/// What restating a `CIDFont`'s character collection asserts (`doc/adr/2717`, `doc/adr/8486`).
 const COLLECTION_RESTATED: &str = "an embedded CIDFont in this file named a character collection \
      its CMap did not, and now names the CMap's. ISO 32000-2 \u{a7}9.7.4.2 selects an embedded \
      program's glyphs through its CIDToGIDMap or its own charset, not through the collection, and \
@@ -96,6 +98,7 @@ const COLLECTION_RESTATED: &str = "an embedded CIDFont in this file named a char
      supplement, embedded or not, is given the CMap's supplement, which ISO 32000-2 Table 114 \
      says shall not be used in determining compatibility and which no reading takes";
 
+/// What writing `/CIDToGIDMap` `/Identity` asserts, which is `doc/adr/0948`'s condition on it.
 const CID_TO_GID_REINTERPRETS: &str = "an embedded Type 2 CIDFont in this file stated no \
      CIDToGIDMap, and now states Identity. ISO 32000-1's table gives Identity as that entry's own \
      default, and that edition is the one describing this file: ISO 19005-2 section 5.1 makes a \
@@ -163,7 +166,8 @@ pub(super) const REMEDIES: &[Remedy] = &[
     // lays the glyphs by, so nothing on the page moves here; what the output states is the reading
     // a reader of the source had to choose, since a dictionary with a descriptor and no widths is
     // one the base standard does not admit (`doc/adr/2686`), and a font used only in mode 3 with
-    // no descriptor is given one of the face substituted for it (`doc/adr/2688`).
+    // no descriptor is given one of the face substituted for it (`doc/adr/2688`). A descriptor's
+    // missing `/Flags` are the same row's (`doc/adr/9644`).
     Remedy {
         requirement: "fonts/simple-font-states-its-widths",
         answer: Answer::Stated(
@@ -178,7 +182,11 @@ pub(super) const REMEDIES: &[Remedy] = &[
              and a descriptor of the face this viewer substitutes for it, with no program: it \
              paints nothing, and its text and the positions of its glyphs are the ones this \
              viewer read; a reader that laid the source out by another face would place the \
-             invisible text differently",
+             invisible text differently. A descriptor that stated no Flags is given them: whether \
+             the font is symbolic by the glyph names its encoding uses, where the font selects the \
+             same glyphs with the flag as without it, fixed pitch and italic as its program states \
+             them, serif and script as the program's classification does, and every other bit \
+             clear, which says nothing the file said",
         ),
     },
     Remedy {

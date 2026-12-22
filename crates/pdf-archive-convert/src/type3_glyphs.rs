@@ -47,6 +47,7 @@ use pdf_syntax::object::{Dictionary, Name, Object, ObjectId, Stream};
 
 use super::decision::Because;
 use super::prepare::Spare;
+use super::shown_fonts::ShownByObject;
 
 /// The requirement this answers for a Type 3 font.
 pub(super) const SITE: &str = "fonts/embedded-programs-define-every-glyph-shown";
@@ -108,7 +109,7 @@ pub(super) fn describe(
     if elsewhere {
         return Err(refused);
     }
-    let survey = survey.ok_or(refused.clone())?;
+    let shown_fonts = ShownByObject::of(survey.ok_or(refused.clone())?);
     let mut out = Described::default();
     let mut procedures_at: BTreeMap<String, ObjectId> = BTreeMap::new();
     for id in named {
@@ -124,7 +125,7 @@ pub(super) fn describe(
                 super::decision::THE_GLYPH_IS_NOT_IN_THE_PROGRAM,
             ));
         }
-        let shown = shown_codes(survey, id).ok_or(refused.clone())?;
+        let shown = shown_codes(&shown_fonts, id).ok_or(refused.clone())?;
         let (encoding, procedures) =
             given_glyphs(document, font, &shown, spare, &mut procedures_at, &mut out)
                 .ok_or(refused.clone())?;
@@ -134,23 +135,14 @@ pub(super) fn describe(
 }
 
 /// Every code a content stream rendered in the font `id`, or `None` where the survey kept only
-/// part of one selection's strings.
-///
-/// A font shared by several resource dictionaries is selected once for each, so the codes are
-/// the union over its selections.
-fn shown_codes(survey: &Survey, id: ObjectId) -> Option<BTreeSet<u8>> {
-    let mut codes = BTreeSet::new();
-    for used in survey.fonts() {
-        if used.id != Some(id) || !used.rendered {
-            continue;
-        }
-        if !used.shown_complete {
-            return None;
-        }
-        // A Type 3 font is a simple font, so each byte a string shows is one code (§9.6.4).
-        codes.extend(used.shown.keys().flatten().copied());
-    }
-    Some(codes)
+/// part of its strings.
+fn shown_codes(shown: &ShownByObject<'_>, id: ObjectId) -> Option<BTreeSet<u8>> {
+    let Some(used) = shown.font(id).filter(|used| used.rendered) else {
+        return Some(BTreeSet::new());
+    };
+    // A Type 3 font is a simple font, so each byte a string shows is one code (§9.6.4).
+    used.shown_complete
+        .then(|| used.shown.keys().flatten().copied().collect())
 }
 
 /// The `/Encoding` and `/CharProcs` one font is to state, every shown code it did not describe

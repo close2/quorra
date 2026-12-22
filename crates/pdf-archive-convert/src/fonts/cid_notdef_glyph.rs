@@ -41,7 +41,7 @@ use pdf_syntax::object::{Dictionary, Name, Object, ObjectId, Stream};
 use super::super::prepare::Spare;
 use super::super::sites::{dictionary_of, loaded_as_stated};
 use super::fresh_cid::{self, FreshCid};
-use super::notdef_glyph;
+use super::notdef_glyph::{self, Outlines};
 
 /// The most entries a map stream holds: one for each CID a 16-bit index names.
 const MOST_ENTRIES: usize = 1 << 16;
@@ -310,10 +310,11 @@ pub(crate) fn given<'a>(
         }
     }
     if let Some(restated) = &restated {
-        let notdef_outline = notdef_glyph::outline(&program, NOTDEF);
+        let notdef_outline = Outlines::of(&program)?.glyph(NOTDEF);
+        let written = Outlines::of(restated)?;
         if given
             .values()
-            .any(|glyph| notdef_glyph::outline(restated, *glyph) != notdef_outline)
+            .any(|glyph| written.glyph(*glyph) != notdef_outline)
         {
             return None;
         }

@@ -97,7 +97,20 @@ fn faces_from_the_fixtures() {
 /// described without a program by `flags` (Table 121: 1 fixed pitch, 2 serif, 32 nonsymbolic) and
 /// stating `width` for both codes. The colour is a `CalGray` space, so no output intent is asked.
 fn a_page(subtype: &str, base_font: &str, flags: u32, width: u32) -> Vec<u8> {
-    let content = "/CS0 cs 0 sc BT /F1 12 Tf 10 100 Td (AB) Tj ET";
+    a_page_showing(
+        "AB",
+        &format!(
+            "/Type /Font /Subtype /{subtype} /BaseFont /{base_font} /FirstChar 65 /LastChar 66 \
+             /Widths [{width} {width}] /FontDescriptor 7 0 R /Encoding /WinAnsiEncoding"
+        ),
+        (base_font, flags),
+    )
+}
+
+/// [`a_page`] showing `text` in a font whose dictionary holds `entries`, its descriptor naming
+/// `base_font` and stating `flags`.
+fn a_page_showing(text: &str, entries: &str, (base_font, flags): (&str, u32)) -> Vec<u8> {
+    let content = format!("/CS0 cs 0 sc BT /F1 12 Tf 10 100 Td ({text}) Tj ET");
     let objects = [
         "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
@@ -109,11 +122,7 @@ fn a_page(subtype: &str, base_font: &str, flags: u32, width: u32) -> Vec<u8> {
             content.len()
         ),
         "[/CalGray << /WhitePoint [0.9505 1.0 1.089] >>]".to_owned(),
-        format!(
-            "<< /Type /Font /Subtype /{subtype} /BaseFont /{base_font} /FirstChar 65 \
-             /LastChar 66 /Widths [{width} {width}] /FontDescriptor 7 0 R /Encoding \
-             /WinAnsiEncoding >>"
-        ),
+        format!("<< {entries} >>"),
         format!(
             "<< /Type /FontDescriptor /FontName /{base_font} /Flags {flags} /FontBBox \
              [0 0 1000 1000] /ItalicAngle 0 /Ascent 800 /Descent -200 /CapHeight 700 /StemV 80 >>"
@@ -353,6 +362,37 @@ fn a_machines_cff_face_restated_names_no_face_in_its_cff_table_either() {
     let cff = cff_table(&program);
     assert!(
         !states(&cff, "AuditCFF"),
+        "the CFF table's Name INDEX, FullName and FamilyName name no face"
+    );
+}
+
+/// ADR 5517's first decision renames a modified copy on every route the archive writes one, and a
+/// face that agrees with every width is modified all the same by the glyph drawing nothing that a
+/// code no route reaches is given (ADR 3493). The dictionary is a `TrueType` one restated as `Type1`,
+/// which is where a face with `CFF ` outlines is given such a glyph.
+#[test]
+fn a_machines_cff_face_given_an_empty_glyph_at_its_own_widths_names_no_face() {
+    faces_from_the_fixtures();
+    let (report, output) = convert(
+        &a_page_showing(
+            "ABC",
+            "/Type /Font /Subtype /TrueType /BaseFont /AuditSerif /FirstChar 65 /LastChar 67 \
+             /Widths [500 500 500] /FontDescriptor 7 0 R /Encoding << /Type /Encoding \
+             /BaseEncoding /WinAnsiEncoding /Differences [67 /noroutereachesthis] >>",
+            ("AuditSerif", 34),
+        ),
+        TWO_B,
+        Authorisations::default(),
+    );
+    let output = written(&report, output);
+    assert_eq!(substituted(&report).authority, FaceAuthority::Machine);
+    let (key, program) = embedded(&output);
+    assert_eq!(key, "FontFile3");
+    let names = identities(&program);
+    assert_ne!(names, [] as [String; 0], "the copy states its identity");
+    assert!(names.iter().all(|name| name == "QuorraText"), "{names:?}");
+    assert!(
+        !states(&cff_table(&program), "AuditCFF"),
         "the CFF table's Name INDEX, FullName and FamilyName name no face"
     );
 }

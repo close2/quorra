@@ -76,6 +76,7 @@ use pdf_syntax::{Document, Limits, Version};
 
 use super::super::decision::{Because, Cause, Loss, Losses};
 use super::super::prepare::Spare;
+use super::super::shown_fonts::distinct_codes;
 use super::{
     Embedding, FaceAuthority, MetricRoute, PROGRAM_NOT_ENCODED, SubstitutedFont, Substitutes,
     Table124, base_font, disagrees, name_of, program_stream, subtype_dictionary,
@@ -547,36 +548,34 @@ fn shown(
         name => pdf_font::predefined::cmap(name).ok_or(Because::NotBuiltYet(NOT_THIS_ROUTES))?,
     };
     let mut shown: BTreeMap<u16, Shown> = BTreeMap::new();
-    for text in used.shown.keys() {
-        for code in font.decode(text) {
-            let cid = cmap
-                .cid(code)
-                .and_then(|cid| u16::try_from(cid).ok())
-                .filter(|cid| *cid != 0)
-                .ok_or(Because::NotBuiltYet(NOT_THIS_ROUTES))?;
-            let glyph = font
-                .glyph_index(code)
-                .filter(|glyph| *glyph != pdf_font::NOTDEF_GLYPH);
-            if glyph.is_none() && font.outline(code).is_some() {
+    for code in distinct_codes(font, used) {
+        let cid = cmap
+            .cid(code)
+            .and_then(|cid| u16::try_from(cid).ok())
+            .filter(|cid| *cid != 0)
+            .ok_or(Because::NotBuiltYet(NOT_THIS_ROUTES))?;
+        let glyph = font
+            .glyph_index(code)
+            .filter(|glyph| *glyph != pdf_font::NOTDEF_GLYPH);
+        if glyph.is_none() && font.outline(code).is_some() {
+            return Err(Because::NotBuiltYet(NOT_THIS_ROUTES));
+        }
+        let height = font.is_vertical().then(|| font.vertical_metrics(code).0[1]);
+        let this = Shown {
+            glyph,
+            width: font.advance(code),
+            height,
+        };
+        match shown.get(&cid) {
+            Some(held)
+                if held.glyph != this.glyph
+                    || held.width.to_bits() != this.width.to_bits()
+                    || held.height.map(f32::to_bits) != this.height.map(f32::to_bits) =>
+            {
                 return Err(Because::NotBuiltYet(NOT_THIS_ROUTES));
             }
-            let height = font.is_vertical().then(|| font.vertical_metrics(code).0[1]);
-            let this = Shown {
-                glyph,
-                width: font.advance(code),
-                height,
-            };
-            match shown.get(&cid) {
-                Some(held)
-                    if held.glyph != this.glyph
-                        || held.width.to_bits() != this.width.to_bits()
-                        || held.height.map(f32::to_bits) != this.height.map(f32::to_bits) =>
-                {
-                    return Err(Because::NotBuiltYet(NOT_THIS_ROUTES));
-                }
-                _ => {
-                    shown.insert(cid, this);
-                }
+            _ => {
+                shown.insert(cid, this);
             }
         }
     }
@@ -891,18 +890,16 @@ fn proved(
 /// Whether `converted` draws every code the pages show through `used` as the window drew it from
 /// `source`: the outline once wound one way, the advance and the vertical metrics bit for bit.
 fn draws_as_drawn(used: &SelectedFont, source: &LoadedFont, converted: &LoadedFont) -> bool {
-    for text in used.shown.keys() {
-        for code in source.decode(text) {
-            let same_outline = match (source.outline(code), converted.outline(code)) {
-                (Some(before), Some(after)) => super::described::same_once_wound(&before, &after),
-                (None, None) => true,
-                _ => false,
-            };
-            let same_metrics = source.advance(code).to_bits() == converted.advance(code).to_bits()
-                && bits(source.vertical_metrics(code)) == bits(converted.vertical_metrics(code));
-            if !same_outline || !same_metrics {
-                return false;
-            }
+    for code in distinct_codes(source, used) {
+        let same_outline = match (source.outline(code), converted.outline(code)) {
+            (Some(before), Some(after)) => super::described::same_once_wound(&before, &after),
+            (None, None) => true,
+            _ => false,
+        };
+        let same_metrics = source.advance(code).to_bits() == converted.advance(code).to_bits()
+            && bits(source.vertical_metrics(code)) == bits(converted.vertical_metrics(code));
+        if !same_outline || !same_metrics {
+            return false;
         }
     }
     true

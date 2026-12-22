@@ -255,28 +255,55 @@ fn table(program: &[u8], tag: [u8; 4]) -> Option<&[u8]> {
     })
 }
 
+/// How many bytes past the table's own length the subtables of a rewritten `cmap` may come to.
+///
+/// Subtables may overlap in the source and each is written whole, so the sum is not bounded by the
+/// table it was read from; a table whose subtables do not overlap grows only by the format 4
+/// subtables restated, each under 64 KiB, the most its 16-bit length states.
+const SUBTABLES_GROW_BY: usize = 8 << 20;
+
+/// How many characters the segments of one `cmap`'s Unicode subtables may cover between them:
+/// sixteen subtables of every character a format 4 subtable can name.
+///
+/// The bound is on the segments' own ranges rather than on the length the subtable states, because
+/// that length is 16 bits wide and a producer's large subtable overflows it.
+const CHARACTERS_READ: usize = 16 * 65_536;
+
 /// A `cmap` table with each of `characters` sent to its glyph in every Unicode subtable — the
 /// Unicode platform's and the Microsoft platform's encodings 1 and 10 — and every other subtable
 /// kept byte for byte.
+///
+/// Records that name one subtable in the source name one in the output, as the table's format
+/// lets them, so 65 535 records over one subtable cost one body. `None` past
+/// [`SUBTABLES_GROW_BY`] or [`CHARACTERS_READ`] (`doc/adr/9639`).
 fn cmap_with(cmap: &[u8], characters: &BTreeMap<u16, u16>) -> Option<Vec<u8>> {
     let count = u16_at(cmap, 2)?;
     let mut records = Vec::with_capacity(usize::from(count));
     let mut bodies: Vec<Vec<u8>> = Vec::new();
+    let mut written: BTreeMap<(usize, bool), usize> = BTreeMap::new();
+    let mut bytes_left = cmap.len().checked_add(SUBTABLES_GROW_BY)?;
+    let mut characters_left = CHARACTERS_READ;
     for index in 0..usize::from(count) {
         let record = index.checked_mul(8)?.checked_add(4)?;
         let platform = u16_at(cmap, record)?;
         let encoding = u16_at(cmap, record.checked_add(2)?)?;
         let offset = usize::try_from(u32_at(cmap, record.checked_add(4)?)?).ok()?;
-        let subtable = cmap.get(offset..)?;
         let unicode = platform == 0 || (platform == 3 && matches!(encoding, 1 | 10));
+        if let Some(body) = written.get(&(offset, unicode)) {
+            records.push((platform, encoding, *body));
+            continue;
+        }
+        let subtable = cmap.get(offset..)?;
         let body = if unicode {
-            let mut entries = format_4_entries(subtable)?;
+            let mut entries = format_4_entries(subtable, &mut characters_left)?;
             entries.extend(characters);
             super::truetype_cmap::format_4(&entries)?
         } else {
             subtable.get(..subtable_length(subtable)?)?.to_vec()
         };
+        bytes_left = bytes_left.checked_sub(body.len())?;
         records.push((platform, encoding, bodies.len()));
+        written.insert((offset, unicode), bodies.len());
         bodies.push(body);
     }
     let mut out = Vec::new();
@@ -311,13 +338,14 @@ fn subtable_length(subtable: &[u8]) -> Option<usize> {
 }
 
 /// Every character a format 4 subtable maps to a glyph other than 0, and the glyph; `None`
-/// where the subtable is in another format or does not read.
+/// where the subtable is in another format, does not read, or its segments cover more characters
+/// than `left`, which each segment is charged to.
 ///
 /// The format's own algorithm: per segment, a character from `startCode` to `endCode` maps
 /// through `idDelta` alone where `idRangeOffset` is 0, and otherwise through the glyph index
 /// array at the place `idRangeOffset` counts to from its own position, `idDelta` added to a
 /// non-zero entry; all arithmetic is modulo 65536.
-fn format_4_entries(subtable: &[u8]) -> Option<BTreeMap<u16, u16>> {
+fn format_4_entries(subtable: &[u8], left: &mut usize) -> Option<BTreeMap<u16, u16>> {
     if u16_at(subtable, 0)? != 4 {
         return None;
     }
@@ -336,6 +364,8 @@ fn format_4_entries(subtable: &[u8]) -> Option<BTreeMap<u16, u16>> {
         if start > end {
             return None;
         }
+        let covered = usize::from(end.checked_sub(start)?).checked_add(1)?;
+        *left = left.checked_sub(covered)?;
         for character in start..=end {
             if character == 0xFFFF {
                 continue;
@@ -518,5 +548,87 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    /// A `cmap` table of one record for each of `records`: its platform, its encoding, and which
+    /// of `subtables` it names.
+    fn cmap_naming(records: &[(u16, u16, usize)], subtables: &[Vec<u8>]) -> Vec<u8> {
+        let mut at = records.len().saturating_mul(8).saturating_add(4);
+        let mut offsets = Vec::new();
+        for subtable in subtables {
+            offsets.push(u32::try_from(at).expect("a small table"));
+            at = at.saturating_add(subtable.len());
+        }
+        let mut out = vec![0, 0];
+        out.extend_from_slice(&u16::try_from(records.len()).expect("few").to_be_bytes());
+        for (platform, encoding, subtable) in records {
+            out.extend_from_slice(&platform.to_be_bytes());
+            out.extend_from_slice(&encoding.to_be_bytes());
+            out.extend_from_slice(&offsets[*subtable].to_be_bytes());
+        }
+        out.extend(subtables.iter().flatten());
+        out
+    }
+
+    /// A format 0 subtable stating `length`, its bytes past the header zero.
+    fn format_0(length: u16) -> Vec<u8> {
+        let mut out = vec![0, 0];
+        out.extend_from_slice(&length.to_be_bytes());
+        out.resize(usize::from(length), 0);
+        out
+    }
+
+    /// A format 4 subtable of `segments` segments, each from `start` to `end`, `idDelta` 0 and
+    /// `idRangeOffset` 0.
+    fn format_4_of(segments: u16, start: u16, end: u16) -> Vec<u8> {
+        let mut words = vec![4, 0, 0, segments.saturating_mul(2), 0, 0, 0];
+        words.extend((0..segments).map(|_| end));
+        words.push(0);
+        words.extend((0..segments).map(|_| start));
+        words.extend((0..segments.saturating_mul(2)).map(|_| 0));
+        words.into_iter().flat_map(u16::to_be_bytes).collect()
+    }
+
+    /// The `cmap` chapter of the TrueType Reference Manual gives each encoding record an offset to
+    /// its subtable and lets two records state one offset, so a thousand records are a thousand
+    /// names and not a thousand subtables.
+    #[test]
+    fn a_subtable_a_thousand_records_name_is_written_once() {
+        let records = vec![(1, 0, 0); 1_000];
+        let source = cmap_naming(&records, &[format_0(60_000)]);
+        let written = cmap_with(&source, &BTreeMap::new()).expect("it is rewritten");
+        assert_eq!(
+            written, source,
+            "nothing Unicode is stated, so nothing moves"
+        );
+    }
+
+    /// Subtables that overlap each other are each written whole, so what they come to is held to a
+    /// budget and the program past it is not one this rewrites.
+    #[test]
+    fn overlapping_subtables_past_the_budget_are_declined() {
+        let records: Vec<(u16, u16, usize)> = (0..1_000).map(|record| (1, 0, record)).collect();
+        // Each four-byte head states 60 000 bytes, which run over all the heads after it.
+        let mut subtables = vec![format_0(4); 999];
+        for head in &mut subtables {
+            head[2..4].copy_from_slice(&60_000_u16.to_be_bytes());
+        }
+        subtables.push(format_0(60_000));
+        assert_eq!(
+            cmap_with(&cmap_naming(&records, &subtables), &BTreeMap::new()),
+            None
+        );
+    }
+
+    /// A Unicode subtable names 65 536 characters at most, and one whose segments cover the same
+    /// characters a thousand times over is declined rather than read a thousand times.
+    #[test]
+    fn segments_covering_the_same_characters_over_and_over_are_declined() {
+        let hostile = cmap_naming(&[(3, 1, 0)], &[format_4_of(1_000, 0, 0xFFFE)]);
+        assert_eq!(cmap_with(&hostile, &BTreeMap::new()), None);
+        let whole = cmap_naming(&[(3, 1, 0), (0, 3, 0)], &[format_4_of(1, 0, 20_000)]);
+        let written = cmap_with(&whole, &BTreeMap::new()).expect("one segment is read once");
+        // A glyph index of two bytes for each character: one body for the two records, not two.
+        assert!(written.len() < 3 * 20_000, "{}", written.len());
     }
 }

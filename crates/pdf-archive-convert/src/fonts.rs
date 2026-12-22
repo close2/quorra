@@ -110,6 +110,7 @@ pub(super) use truetype_cmap::STANDARD_ROUTE_ROWS as TRUETYPE_ENCODING_ROWS;
 pub(super) use truetype_cmap::{CmapRestated, restated as truetype_cmaps_restated};
 pub(super) use truetype_cmap::{NOTDEF_NOT_GIVEN, notdef_fonts_have_truetype_programs};
 
+use std::borrow::Cow;
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -126,6 +127,7 @@ use pdf_syntax::serialize::flate_encode;
 use super::COMPRESSION_LEVEL;
 use super::decision::{Because, Loss, Losses};
 use super::prepare::Spare;
+use super::shown_fonts::{self, distinct_codes};
 
 /// The tolerance both parts allow between a dictionary's width and its program's, in ems.
 ///
@@ -607,56 +609,74 @@ fn every_code_asked(used: &SelectedFont) -> Result<(), Because> {
     }
 }
 
-/// The fonts written directly inside a resource dictionary that this conversion writes out as
-/// objects of their own, each with the object, found again by value.
+/// Font dictionaries told apart by value, each held with what is known of it.
 ///
-/// **Found by a digest, then by equality.** The rewrite meets every direct font of the file and
-/// asks whether it is one of these; compared with each in turn, a file of `n` direct fonts of which
-/// `k` are written out costs `n × k` comparisons of whole dictionaries (`doc/adr/5647`). The digest
-/// is computed over the same parts equality reads, so two equal dictionaries share it.
-#[derive(Debug, Default)]
-pub(super) struct DirectFonts {
-    /// Each font as the file wrote it, and the object it is written out as, in the order met.
-    written: Vec<(Dictionary, ObjectId)>,
-    /// The positions in `written` of the fonts of each digest.
+/// **Found by a digest, then by equality.** A walk that meets every direct font of the file and
+/// asks whether it is one of these would, compared with each in turn, cost a file of `n` direct
+/// fonts of which `k` are held `n × k` comparisons of whole dictionaries (`doc/adr/5647`). The
+/// digest is computed over the same parts equality reads, so two equal dictionaries share it.
+#[derive(Debug)]
+pub(super) struct FontsByValue<T> {
+    /// Each font as the file wrote it, and what is known of it, in the order met.
+    held: Vec<(Dictionary, T)>,
+    /// The positions in `held` of the fonts of each digest.
     by_digest: BTreeMap<u64, Vec<usize>>,
 }
 
-/// No font written out, for a conversion that substitutes none.
-pub(super) static NO_DIRECT_FONTS: DirectFonts = DirectFonts {
-    written: Vec::new(),
-    by_digest: BTreeMap::new(),
-};
+/// The fonts written directly inside a resource dictionary that this conversion writes out as
+/// objects of their own, each with the object.
+pub(super) type DirectFonts = FontsByValue<ObjectId>;
 
-impl DirectFonts {
-    /// Records that `font` is written out as `at`.
-    pub(super) fn push(&mut self, font: Dictionary, at: ObjectId) {
-        let position = self.written.len();
+/// No font written out, for a conversion that substitutes none.
+pub(super) static NO_DIRECT_FONTS: DirectFonts = DirectFonts::new();
+
+impl<T> Default for FontsByValue<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<T> FontsByValue<T> {
+    /// No font.
+    pub(super) const fn new() -> Self {
+        Self {
+            held: Vec::new(),
+            by_digest: BTreeMap::new(),
+        }
+    }
+
+    /// Holds `font` with `known`.
+    pub(super) fn push(&mut self, font: Dictionary, known: T) {
+        let position = self.held.len();
         self.by_digest
             .entry(digest_of(&font))
             .or_default()
             .push(position);
-        self.written.push((font, at));
+        self.held.push((font, known));
     }
 
-    /// Whether no font is written out.
+    /// Whether no font is held.
     pub(super) fn is_empty(&self) -> bool {
-        self.written.is_empty()
+        self.held.is_empty()
     }
 
-    /// Each font and the object it is written out as, in the order met.
-    pub(super) fn iter(&self) -> std::slice::Iter<'_, (Dictionary, ObjectId)> {
-        self.written.iter()
+    /// Each font and what is known of it, in the order met.
+    pub(super) fn iter(&self) -> std::slice::Iter<'_, (Dictionary, T)> {
+        self.held.iter()
     }
 
-    /// The object `font` is written out as, where it is one of these.
-    pub(super) fn find(&self, font: &Dictionary) -> Option<ObjectId> {
+    /// What is known of `font`, where a dictionary equal to it is held.
+    pub(super) fn find(&self, font: &Dictionary) -> Option<&T> {
         self.by_digest
             .get(&digest_of(font))?
             .iter()
-            .filter_map(|position| self.written.get(*position))
-            .find(|(written, _)| written == font)
-            .map(|(_, at)| *at)
+            .filter_map(|position| self.held.get(*position))
+            .find(|(held, _)| {
+                #[cfg(test)]
+                crate::counted::one(crate::counted::Work::FontCompared);
+                held == font
+            })
+            .map(|(_, known)| known)
     }
 }
 
@@ -834,6 +854,15 @@ pub(super) fn owed_routes_restated(
 }
 
 impl Substitutes {
+    /// The descriptor object this conversion wrote for the `CIDFont` `descendant` alone, where it
+    /// gave it one: what a font met again on another page is widened in.
+    fn own_descriptor(&self, descendant: ObjectId) -> Option<ObjectId> {
+        self.described
+            .get(&descendant)?
+            .get("FontDescriptor")?
+            .as_reference()
+    }
+
     /// Whether every program this preparation writes is one written as read (ADR 3569): no face
     /// embedded, described or photographed, so nothing was substituted.
     pub(super) fn wrote_only_as_read(&self) -> bool {
@@ -889,15 +918,6 @@ impl Substitutes {
         } else {
             &[]
         }
-    }
-
-    /// Whether this font is a direct dictionary equal to one already written out as an object.
-    ///
-    /// The survey keys a direct font by the page and the name it was selected by, so one
-    /// dictionary inherited by many pages is many selections of the same value; it is written out
-    /// once, and every place it stood is given the one reference (`doc/adr/2162`).
-    fn wrote_out(&self, used: &SelectedFont) -> bool {
-        used.id.is_none() && self.direct.find(&used.dict).is_some()
     }
 }
 
@@ -1020,10 +1040,8 @@ pub(super) fn restate_metrics(
     spare: &mut Spare,
 ) -> Result<Metrics, Because> {
     let mut metrics = Metrics::default();
-    for used in survey.fonts() {
-        if !used.rendered {
-            continue;
-        }
+    let fonts = shown_fonts::each_font_once(survey);
+    for used in fonts.iter().map(Cow::as_ref).filter(|used| used.rendered) {
         let Some((font, embedded)) = own_program(document, used) else {
             continue;
         };
@@ -1099,7 +1117,7 @@ pub(super) fn restate_metrics(
         // with the advances restated, so nothing a page shows is new (`doc/adr/2640`).
         let shares = metrics.at.contains_key(&embedded.at)
             || another_font_differs(
-                document, survey, used, &embedded, &widths, &heights, &metrics,
+                document, &fonts, used, &embedded, &widths, &heights, &metrics,
             );
         let at = if shares {
             copy_on_write(document, used, &embedded, stream, spare, &mut metrics)?
@@ -1142,17 +1160,18 @@ pub(super) fn restate_metrics(
 /// cost the other font its agreement.
 fn another_font_differs(
     document: &Document,
-    survey: &Survey,
+    fonts: &[Cow<'_, SelectedFont>],
     used: &SelectedFont,
     embedded: &Embedded,
     widths: &BTreeMap<u16, f32>,
     heights: &BTreeMap<u16, f32>,
     metrics: &Metrics,
 ) -> bool {
-    survey.fonts().any(|other| {
+    fonts.iter().map(Cow::as_ref).any(|other| {
         let same = match (other.id, used.id) {
             (Some(left), Some(right)) => left == right,
-            _ => other.name == used.name && other.dict == used.dict,
+            (None, None) => other.dict == used.dict,
+            _ => false,
         };
         let redirected = holder_of(document, other)
             .is_some_and(|holder| metrics.descriptors.contains_key(&holder));
@@ -1356,24 +1375,22 @@ fn shown_heights(
 ) -> Result<BTreeMap<u16, (f32, Option<f32>)>, Because> {
     every_code_asked(used)?;
     let mut heights: BTreeMap<u16, (f32, Option<f32>)> = BTreeMap::new();
-    for text in used.shown.keys() {
-        for code in font.decode(text) {
-            let Some(glyph) = font.glyph_index(code) else {
-                continue;
-            };
-            let (displacement, _) = font.vertical_metrics(code);
-            let Some(stated) = displacement.get(1).copied() else {
-                continue;
-            };
-            match heights.entry(glyph) {
-                Entry::Vacant(slot) => {
-                    slot.insert((stated, font.program_vertical_advance(code)));
-                }
-                Entry::Occupied(held) if disagrees(held.get().0, stated) => {
-                    return Err(Because::TheFence(TWO_HEIGHTS_FOR_ONE_GLYPH));
-                }
-                Entry::Occupied(_) => {}
+    for code in distinct_codes(font, used) {
+        let Some(glyph) = font.glyph_index(code) else {
+            continue;
+        };
+        let (displacement, _) = font.vertical_metrics(code);
+        let Some(stated) = displacement.get(1).copied() else {
+            continue;
+        };
+        match heights.entry(glyph) {
+            Entry::Vacant(slot) => {
+                slot.insert((stated, font.program_vertical_advance(code)));
             }
+            Entry::Occupied(held) if disagrees(held.get().0, stated) => {
+                return Err(Because::TheFence(TWO_HEIGHTS_FOR_ONE_GLYPH));
+            }
+            Entry::Occupied(_) => {}
         }
     }
     Ok(heights)
@@ -1396,24 +1413,22 @@ fn shown_widths(
     // could leave a shown glyph disagreeing (`doc/adr/5645`).
     every_code_asked(used)?;
     let mut widths: BTreeMap<u16, (f32, Option<f32>)> = BTreeMap::new();
-    for text in used.shown.keys() {
-        for code in font.decode(text) {
-            if single_byte(code).is_some_and(|byte| set_aside.contains(&byte)) {
-                continue;
+    for code in distinct_codes(font, used) {
+        if single_byte(code).is_some_and(|byte| set_aside.contains(&byte)) {
+            continue;
+        }
+        let Some(glyph) = font.glyph_index(code) else {
+            continue;
+        };
+        let stated = font.advance(code);
+        match widths.entry(glyph) {
+            Entry::Vacant(slot) => {
+                slot.insert((stated, program_statement(font, code, stated)));
             }
-            let Some(glyph) = font.glyph_index(code) else {
-                continue;
-            };
-            let stated = font.advance(code);
-            match widths.entry(glyph) {
-                Entry::Vacant(slot) => {
-                    slot.insert((stated, program_statement(font, code, stated)));
-                }
-                Entry::Occupied(held) if disagrees(held.get().0, stated) => {
-                    return Err(Because::TheFence(TWO_WIDTHS_FOR_ONE_GLYPH));
-                }
-                Entry::Occupied(_) => {}
+            Entry::Occupied(held) if disagrees(held.get().0, stated) => {
+                return Err(Because::TheFence(TWO_WIDTHS_FOR_ONE_GLYPH));
             }
+            Entry::Occupied(_) => {}
         }
     }
     Ok(widths)
@@ -1596,10 +1611,18 @@ pub(super) fn embed_faces(
     routes: &Routes<'_>,
 ) -> Result<Substitutes, Because> {
     let gate = routes.gate;
+    let fonts = shown_fonts::each_font_once(survey);
     let mut around: BTreeMap<Outcome, Because> = BTreeMap::new();
     loop {
         let mut failing = None;
-        let pass = embed_pass(document, survey, spare, routes, &around, &mut failing);
+        let pass = embed_pass(
+            document,
+            (survey, &fonts),
+            spare,
+            routes,
+            &around,
+            &mut failing,
+        );
         let Err(refusal) = pass else {
             return pass;
         };
@@ -1607,7 +1630,7 @@ pub(super) fn embed_faces(
             && gate.anywhere
             && around.len() < MAX_FONTS_PHOTOGRAPHED_AROUND
             && photographable(&refusal);
-        let font = failing.and_then(|index| survey.fonts().nth(index));
+        let font = failing.and_then(|index: usize| fonts.get(index));
         match font {
             Some(used) if held => {
                 around.insert(selected(used), refusal);
@@ -1654,15 +1677,18 @@ fn photographable(refusal: &Because) -> bool {
     !matches!(refusal, Because::TheFence(TWO_WIDTHS_FOR_ONE_GLYPH))
 }
 
-/// One pass over the rendered fonts, leaving in `failing` the position in the survey's order of the
-/// font a refusal came from, and `None` for a refusal that is no font's.
+/// One pass over the rendered fonts, leaving in `failing` the position in `fonts` of the font a
+/// refusal came from, and `None` for a refusal that is no font's.
+///
+/// `fonts` is the survey's, equal direct dictionaries one entry ([`shown_fonts::each_font_once`]),
+/// so each is asked about every code any page shows in it.
 #[expect(
     clippy::too_many_lines,
     reason = "one ordered preparation: select, prove, allocate, attach and report each font"
 )]
 fn embed_pass(
     document: &Document,
-    survey: &Survey,
+    (survey, fonts): (&Survey, &[Cow<'_, SelectedFont>]),
     spare: &mut Spare,
     routes: &Routes<'_>,
     around: &BTreeMap<Outcome, Because>,
@@ -1700,7 +1726,7 @@ fn embed_pass(
             (target, write_fitting),
         )?;
     }
-    for (index, used) in survey.fonts().enumerate() {
+    for (index, used) in fonts.iter().map(Cow::as_ref).enumerate() {
         // A Type 0 font naming no `CIDFont` is given one that draws nothing, in any mode, since
         // the row it answers binds every font a page uses (ADR 3109).
         if no_descendant::lacks_one(document, used) {
@@ -1756,9 +1782,6 @@ fn embed_pass(
                 Shortfall::None => continue,
             }
         };
-        if substitutes.wrote_out(used) {
-            continue;
-        }
         if !around.is_empty()
             && let Some(refusal) = around.get(&selected(used))
         {
@@ -2045,7 +2068,8 @@ fn embed_pass(
                 .collect();
             let (rebuilt, names) = empty::written(&program, face.format(), &advances)?;
             named_empty = names;
-            (rebuilt, None)
+            let renamed = renamed_modified_face(&rebuilt, face.format(), face.authority())?;
+            (renamed, None)
         } else {
             let mut made =
                 made_symbolic::restated(&font, &program, &empty, &|byte| face.glyph(byte))?;
@@ -2769,10 +2793,8 @@ fn split_twins(
 
 /// The single-byte codes a simple font's shown text holds.
 fn shown_bytes(font: &LoadedFont, used: &SelectedFont) -> Vec<u8> {
-    let codes: BTreeSet<u8> = used
-        .shown
-        .keys()
-        .flat_map(|text| font.decode(text))
+    let codes: BTreeSet<u8> = distinct_codes(font, used)
+        .into_iter()
         .filter_map(single_byte)
         .collect();
     codes.into_iter().collect()
@@ -2809,11 +2831,7 @@ fn face_widths(
     let mut splits: Vec<(u8, u16, f32)> = Vec::new();
     let mut empty: BTreeSet<u8> = BTreeSet::new();
     let mut unreached_codes: BTreeSet<u8> = BTreeSet::new();
-    let mut codes: Vec<Code> = used
-        .shown
-        .keys()
-        .flat_map(|text| font.decode(text))
-        .collect();
+    let mut codes = distinct_codes(font, used);
     codes.sort_by_key(|code| single_byte(*code).is_some_and(|byte| splittable.contains(&byte)));
     {
         for code in codes {
@@ -2865,6 +2883,8 @@ fn face_widths(
                 }
                 Entry::Occupied(_) => {}
             }
+            #[cfg(test)]
+            crate::counted::one(crate::counted::Work::AdvanceAsked);
             if pdf_font::restate::advance(face.program(), face.format(), glyph)
                 .is_none_or(|own| disagrees(stated, own))
             {
@@ -3828,5 +3848,32 @@ mod tests {
             super::owed_routes_restated(Ok(super::Substitutes::default()), &not_asked).is_ok(),
             "a substitution owing nothing needs no restatement"
         );
+    }
+
+    /// A string shows a code as often as its text has the letter, and the face answers a code the
+    /// same way every time, so what the face is asked is the distinct codes.
+    #[test]
+    fn a_face_is_asked_once_for_each_code_however_often_it_is_shown() {
+        let widths = "600 ".repeat(26);
+        let (document, dict) = one_font(&format!(
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Courier /FirstChar 65 /LastChar 90 \
+             /Widths [{widths}] >>"
+        ));
+        let font = LoadedFont::metrics_only(&document, &dict, "F1").expect("its metrics read");
+        let face = Face::Shipped(
+            pdf_font::standard::shipped_face(&document, &dict, "F1").expect("Courier is shipped"),
+        );
+        let mut used = showing(&dict, b"A", true);
+        for first in b'A'..=b'Z' {
+            for second in b'A'..=b'Z' {
+                used.shown
+                    .insert(vec![first, second, first], Replacement::default());
+            }
+        }
+        let (found, asked) = crate::counted::during(crate::counted::Work::AdvanceAsked, || {
+            super::face_widths(&font, &face, &used, (&[], false))
+        });
+        assert_eq!(found.expect("Courier has them").widths.len(), 26);
+        assert_eq!(asked, 26);
     }
 }

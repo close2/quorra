@@ -138,6 +138,7 @@ use pdf_syntax::object::{Name, Object, ObjectId};
 use pdf_syntax::{Document, Lexer, Token};
 
 use super::decision::Because;
+use super::every_page::EveryPage;
 use super::hexadecimal;
 
 /// Why a stream whose bytes cannot be written back keeps its runs.
@@ -433,13 +434,18 @@ impl Drawn {
     /// Whether the stream an operator the survey found stood in is one this write could not read,
     /// so that the run in it is still in the output: the object the survey names, or for a page's
     /// own content, any stream its `/Contents` names.
-    pub(super) fn left(&self, document: &Document, unlisted: &UnlistedOperator) -> bool {
+    pub(super) fn left(
+        &self,
+        document: &Document,
+        pages: &EveryPage<'_>,
+        unlisted: &UnlistedOperator,
+    ) -> bool {
         if self.unread.is_empty() {
             return false;
         }
         match unlisted.place.object {
             Some(object) => self.unread.contains(&object),
-            None => Pages::new(document).get(unlisted.page).is_none_or(|page| {
+            None => pages.get(unlisted.page).is_none_or(|page| {
                 hexadecimal::contents_of(document, &page.dict)
                     .iter()
                     .any(|id| self.unread.contains(id))

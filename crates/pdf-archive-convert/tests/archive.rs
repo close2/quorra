@@ -21199,8 +21199,12 @@ mod deep_jpx;
 mod descriptor_empty_glyphs;
 #[path = "archive/descriptor_extent.rs"]
 mod descriptor_extent;
+#[path = "archive/descriptor_flags.rs"]
+mod descriptor_flags;
 #[path = "archive/descriptor_inside_the_font.rs"]
 mod descriptor_inside_the_font;
+#[path = "archive/direct_fonts_on_pages.rs"]
+mod direct_fonts_on_pages;
 #[path = "archive/drawn_attachments.rs"]
 mod drawn_attachments;
 #[path = "archive/drew_nothing_subtypes.rs"]

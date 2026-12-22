@@ -56,6 +56,7 @@ use skrifa::outline::{DrawSettings, OutlinePen};
 
 use super::super::decision::{Because, Loss, Losses};
 use super::super::prepare::Spare;
+use super::super::shown_fonts::distinct_codes;
 use super::{
     Embedding, FaceAuthority, MetricRoute, PROGRAM_NOT_ENCODED, SubstitutedFont, Substitutes,
     TWO_WIDTHS_FOR_ONE_GLYPH, Table124, base_font, disagrees, every_string_read, name_of,
@@ -334,14 +335,7 @@ pub(super) fn embed(
                 .insert(home.descriptor, Object::Dictionary(own));
         }
     }
-    rename(
-        document,
-        descendant,
-        descendant_at,
-        &home,
-        &name,
-        substitutes,
-    );
+    rename(document, &home, &name, substitutes);
     substitutes.packed.insert(
         home.descriptor,
         Packed {
@@ -430,14 +424,12 @@ fn home_of(
     substitutes: &Substitutes,
 ) -> Result<Home, Because> {
     // A descendant met again on another page: its own descriptor, widened.
-    if let Some((descriptor, earlier)) = substitutes
-        .packed
-        .iter()
-        .find(|(_, earlier)| earlier.own.is_some() && earlier.descendants.contains(&descendant_at))
+    if let Some(descriptor) = substitutes.own_descriptor(descendant_at)
+        && let Some(earlier) = substitutes.packed.get(&descriptor)
     {
         widen(widths, &earlier.widths)?;
         return Ok(Home {
-            descriptor: *descriptor,
+            descriptor,
             program: earlier.at,
             own: earlier.own.clone(),
             descendants: earlier.descendants.clone(),
@@ -753,37 +745,40 @@ fn program_of(pack: Option<&CjkPack>, collection: Collection) -> Result<Arc<[u8]
 /// `/BaseFont` and the descriptor's `/FontName` are the program's own, and the descendant's
 /// `/Subtype` is the one Table 124 puts a CFF program under; a descendant given a descriptor of
 /// its own is pointed at it.
-fn rename(
-    document: &Document,
-    descendant: &Dictionary,
-    descendant_at: ObjectId,
-    home: &Home,
-    subset: &str,
-    substitutes: &mut Substitutes,
-) {
+///
+/// Every descendant that names the descriptor is renamed, and not only the font met now: a subset
+/// widened for a later font is written under a new tag, and Table 120 makes the descriptor's
+/// `/FontName` the `/BaseFont` of each of them (`doc/adr/9641`).
+fn rename(document: &Document, home: &Home, subset: &str, substitutes: &mut Substitutes) {
     let name = Object::Name(Name::new(subset.as_bytes()));
-    let mut gains = Dictionary::new();
-    gains.insert(Name::new(&b"BaseFont"[..]), name.clone());
-    if name_of(document, descendant, "Subtype").as_deref() != Some("CIDFontType0") {
-        gains.insert(
-            Name::new(&b"Subtype"[..]),
-            Object::Name(Name::new(&b"CIDFontType0"[..])),
-        );
+    for sharing in &home.descendants {
+        let descendant = document.get(*sharing);
+        let subtype = descendant
+            .as_dict()
+            .and_then(|descendant| name_of(document, descendant, "Subtype"));
+        let mut gains = Dictionary::new();
+        gains.insert(Name::new(&b"BaseFont"[..]), name.clone());
+        if subtype.as_deref() != Some("CIDFontType0") {
+            gains.insert(
+                Name::new(&b"Subtype"[..]),
+                Object::Name(Name::new(&b"CIDFontType0"[..])),
+            );
+        }
+        if home.own.is_some() {
+            // The descriptor this conversion wrote carries its `/FontName` itself; the descendant
+            // is pointed at it, which Table 117's indirect reference asks.
+            gains.insert(
+                Name::new(&b"FontDescriptor"[..]),
+                Object::Reference(home.descriptor),
+            );
+        }
+        substitutes.described.insert(*sharing, gains);
     }
-    if home.own.is_some() {
-        // The descriptor this conversion wrote carries its `/FontName` itself; the descendant
-        // is pointed at it, which Table 117's indirect reference asks.
-        gains.insert(
-            Name::new(&b"FontDescriptor"[..]),
-            Object::Reference(home.descriptor),
-        );
-        substitutes.described.insert(descendant_at, gains);
-        return;
+    if home.own.is_none() {
+        let mut named = Dictionary::new();
+        named.insert(Name::new(&b"FontName"[..]), name);
+        substitutes.described.insert(home.descriptor, named);
     }
-    substitutes.described.insert(descendant_at, gains);
-    let mut named = Dictionary::new();
-    named.insert(Name::new(&b"FontName"[..]), name);
-    substitutes.described.insert(home.descriptor, named);
 }
 
 /// The CIDs the page shows, each with the width the dictionary gives it.
@@ -799,23 +794,21 @@ fn shown_widths(
 ) -> Result<BTreeMap<u16, f32>, Because> {
     every_string_read(used)?;
     let mut widths: BTreeMap<u16, f32> = BTreeMap::new();
-    for text in used.shown.keys() {
-        for code in font.decode(text) {
-            let cid = cmap
-                .cid(code)
-                .and_then(|cid| u16::try_from(cid).ok())
-                .filter(|cid| *cid != pdf_font::NOTDEF_GLYPH)
-                .ok_or(Because::NotBuiltYet(PACK_LACKS_A_CID))?;
-            let stated = font.advance(code);
-            match widths.entry(cid) {
-                Entry::Vacant(slot) => {
-                    slot.insert(stated);
-                }
-                Entry::Occupied(held) if disagrees(*held.get(), stated) => {
-                    return Err(Because::TheFence(TWO_WIDTHS_FOR_ONE_GLYPH));
-                }
-                Entry::Occupied(_) => {}
+    for code in distinct_codes(font, used) {
+        let cid = cmap
+            .cid(code)
+            .and_then(|cid| u16::try_from(cid).ok())
+            .filter(|cid| *cid != pdf_font::NOTDEF_GLYPH)
+            .ok_or(Because::NotBuiltYet(PACK_LACKS_A_CID))?;
+        let stated = font.advance(code);
+        match widths.entry(cid) {
+            Entry::Vacant(slot) => {
+                slot.insert(stated);
             }
+            Entry::Occupied(held) if disagrees(*held.get(), stated) => {
+                return Err(Because::TheFence(TWO_WIDTHS_FOR_ONE_GLYPH));
+            }
+            Entry::Occupied(_) => {}
         }
     }
     Ok(widths)
@@ -907,6 +900,8 @@ mod tests {
     use std::sync::Arc;
 
     use pdf_font::LoadedFont;
+
+    use pdf_syntax::object::{Object, ObjectId};
 
     use super::super::SHOWN_NOT_ALL_READ;
     use super::super::tests::{one_font, showing};
@@ -1041,6 +1036,46 @@ mod tests {
         let pack = CjkPack::new(Arc::new(Directory(directory)));
         for collection in Collection::ALL {
             assert!(pack.program(collection).is_ok(), "{}", collection.file());
+        }
+    }
+
+    /// ISO 32000-2 §9.8.1's Table 120 on `/FontName`: "This name shall be the same as the value of
+    /// `BaseFont` in the font or `CIDFont` dictionary that refers to this font descriptor." A subset
+    /// widened for a second `CIDFont` is another subset with another tag, so the first is renamed
+    /// with it, each under the `/Subtype` its own dictionary needs.
+    #[test]
+    fn a_widened_subset_renames_every_descendant_that_names_its_descriptor() {
+        let (document, _) = one_font("<< /First << /Type /Font /Subtype /CIDFontType2 >> >>");
+        let (descriptor, at) = (ObjectId::new(8, 0), ObjectId::new(9, 0));
+        let (first, second) = (ObjectId::new(2, 0), ObjectId::new(3, 0));
+        let home = |descendants: &[ObjectId]| super::Home {
+            descriptor,
+            program: at,
+            own: None,
+            descendants: descendants.iter().copied().collect(),
+        };
+        let mut substitutes = super::Substitutes::default();
+        super::rename(&document, &home(&[first]), "AAAAAA+Pack", &mut substitutes);
+        super::rename(
+            &document,
+            &home(&[first, second]),
+            "BBBBBB+Pack",
+            &mut substitutes,
+        );
+        let stated = |id: ObjectId, key: &str| {
+            substitutes
+                .described
+                .get(&id)
+                .and_then(|gains| gains.get(key))
+                .and_then(Object::as_name)
+                .map(|name| String::from_utf8_lossy(name.as_bytes()).into_owned())
+        };
+        for (id, key) in [
+            (descriptor, "FontName"),
+            (first, "BaseFont"),
+            (second, "BaseFont"),
+        ] {
+            assert_eq!(stated(id, key).as_deref(), Some("BBBBBB+Pack"), "{id:?}");
         }
     }
 }

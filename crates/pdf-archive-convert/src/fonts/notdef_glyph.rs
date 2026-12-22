@@ -279,23 +279,46 @@ pub(crate) fn glyph_count(program: &[u8]) -> Option<u16> {
     u16_at(directory(program)?.get(b"maxp")?, 4)
 }
 
-/// One glyph's outline bytes in a program, by its `loca`.
-pub(crate) fn outline(program: &[u8], glyph: u16) -> Option<&[u8]> {
-    let tables = directory(program)?;
-    let count = u16_at(tables.get(b"maxp")?, 4)?;
-    if glyph >= count {
-        return None;
+/// The outline bytes of a program's glyphs, its `loca` decoded once for all that are asked.
+///
+/// A proof asks one program for as many glyphs as it was given, up to 65 535 of them, and a
+/// decode reads an offset for each glyph the program has (`doc/adr/9642`).
+#[derive(Debug)]
+pub(crate) struct Outlines<'a> {
+    /// The `glyf` table.
+    glyf: &'a [u8],
+    /// Where each glyph's outline starts in it, and the last one's end.
+    offsets: Vec<usize>,
+}
+
+impl<'a> Outlines<'a> {
+    /// The outlines of `program`; `None` where its `head`, `maxp`, `loca` or `glyf` does not read.
+    pub(crate) fn of(program: &'a [u8]) -> Option<Self> {
+        let tables = directory(program)?;
+        let count = u16_at(tables.get(b"maxp")?, 4)?;
+        let long = match i16_at(tables.get(b"head")?, 50)? {
+            0 => false,
+            1 => true,
+            _ => return None,
+        };
+        Some(Self {
+            glyf: tables.get(b"glyf")?,
+            offsets: loca_offsets(tables.get(b"loca")?, count, long)?,
+        })
     }
-    let long = match i16_at(tables.get(b"head")?, 50)? {
-        0 => false,
-        1 => true,
-        _ => return None,
-    };
-    let offsets = loca_offsets(tables.get(b"loca")?, count, long)?;
-    let at = usize::from(glyph);
-    tables
-        .get(b"glyf")?
-        .get(*offsets.get(at)?..*offsets.get(at.checked_add(1)?)?)
+
+    /// One glyph's outline bytes; `None` for a glyph the program does not have.
+    pub(crate) fn glyph(&self, glyph: u16) -> Option<&'a [u8]> {
+        let at = usize::from(glyph);
+        self.glyf
+            .get(*self.offsets.get(at)?..*self.offsets.get(at.checked_add(1)?)?)
+    }
+}
+
+/// One glyph's outline bytes in a program, by its `loca`.
+#[cfg(test)]
+pub(crate) fn outline(program: &[u8], glyph: u16) -> Option<&[u8]> {
+    Outlines::of(program)?.glyph(glyph)
 }
 
 /// One glyph's horizontal metric, its advance and left side bearing, by `hhea` and `hmtx`.
@@ -308,6 +331,8 @@ fn horizontal_metric(program: &[u8], glyph: u16) -> Option<(u16, i16)> {
 /// The `count + 1` offsets a `loca` table of either format holds, in bytes, each checked to be no
 /// smaller than the one before.
 fn loca_offsets(loca: &[u8], count: u16, long: bool) -> Option<Vec<usize>> {
+    #[cfg(test)]
+    crate::counted::one(crate::counted::Work::LocaDecoded);
     let entries = usize::from(count).checked_add(1)?;
     let mut offsets = Vec::with_capacity(entries);
     for index in 0..entries {

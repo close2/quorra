@@ -1364,7 +1364,7 @@ fn referenced_in(value: &mut Object, direct: &DirectFonts, depth: usize) -> usiz
         return 0;
     }
     if let Object::Dictionary(dict) = &*value
-        && let Some(at) = direct.find(dict)
+        && let Some(at) = direct.find(dict).copied()
     {
         *value = Object::Reference(at);
         return 1;
