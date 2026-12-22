@@ -48,12 +48,6 @@ const STANDARD_ROUTE_REINTERPRETS: &str = "a TrueType font's encoding now names 
      names nothing for, the name is the list's for a character the program's own Unicode cmap \
      subtable maps to the glyph this renderer drew, and the ToUnicode still gives the code's text";
 
-/// What restating a TrueType font's `cmap` asserts (`doc/adr/2520`).
-///
-/// Every code draws the glyph this reader drew, which the preparation proves; what changes is
-/// that the file now states the route to it, and with the route the font's kind: a font whose
-/// descriptor said Nonsymbolic and whose encoding named its glyphs is a symbolic font whose
-/// program maps the codes themselves.
 /// What a `.notdef` code given a glyph of its own changes, for a reader other than this one.
 const NOTDEF_GLYPH_REINTERPRETS: &str = "a code a TrueType font sent to its program's .notdef \
      glyph now reaches a glyph of its own whose outline and advance are copied from .notdef's, \
@@ -64,6 +58,12 @@ const NOTDEF_GLYPH_REINTERPRETS: &str = "a code a TrueType font sent to its prog
      outline, as this renderer drew no mark for it; a reader that drew the program's .notdef \
      for such a code draws nothing now";
 
+/// What restating a TrueType font's `cmap` asserts (`doc/adr/2520`).
+///
+/// Every code draws the glyph this reader drew, which the preparation proves; what changes is
+/// that the file now states the route to it, and with the route the font's kind: a font whose
+/// descriptor said Nonsymbolic and whose encoding named its glyphs is a symbolic font whose
+/// program maps the codes themselves.
 const TRUETYPE_CMAP_REINTERPRETS: &str = "a rendered TrueType font is now the symbolic font ISO \
      32000-2 \u{a7}9.6.5.4 describes: its program's cmap maps each code to the glyph this \
      renderer drew for it and its dictionary states no Encoding, where the file left some codes \

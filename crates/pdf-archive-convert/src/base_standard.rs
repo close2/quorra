@@ -874,7 +874,12 @@ const IN_CONTENT_BY_CLASS: &[(&str, &str, &str)] = &[
     in_content_because!(
         "model/colour-operands-do-not-fit-the-space",
         "ISO 32000-2 §8.6.8",
-        "the operator is written as the device operator this reader drew it as, its operands kept          (ADR 3679), only where the profile grants content-as-drawn, the stream is drawn in one          colour space wherever it is drawn, and this reader draws the page the same; a form          painted under two spaces — one its operands fit and one they do not — has one stream for          both, which no write draws the same under each (ADR 3802), and here one of those does          not hold"
+        "the operator is written as the device operator this reader drew it as, its operands kept \
+         (ADR 3679), only where the profile grants content-as-drawn, the stream is drawn in one \
+         colour space wherever it is drawn, and this reader draws the page the same; a form \
+         painted under two spaces — one its operands fit and one they do not — has one stream for \
+         both, which no write draws the same under each (ADR 3802), and here one of those does \
+         not hold"
     ),
     // Answered where the `BDC` naming the list is written out with its section (ADR 3615).
     in_content_operator!("model/property-list-unresolved", "ISO 32000-2 §14.6.2"),

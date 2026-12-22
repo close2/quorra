@@ -81,7 +81,6 @@
 
 use std::collections::BTreeMap;
 
-use pdf_archive::Outcome;
 use pdf_model::jpeg2000::Headers;
 use pdf_syntax::Document;
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId, Stream};
@@ -219,14 +218,9 @@ pub(super) fn reduce_specifications(
         if !ANSWERED.contains(&judgement.id) {
             continue;
         }
-        let Outcome::Failed { places, .. } = &judgement.outcome else {
-            continue;
-        };
-        for finding in places {
-            let id = finding
-                .place
-                .object
-                .ok_or(Because::NotBuiltYet(NO_IMAGE_OBJECT))?;
+        let places = super::sites::places_failed(judgement)?;
+        for place in places {
+            let id = place.object.ok_or(Because::NotBuiltYet(NO_IMAGE_OBJECT))?;
             if out.at.contains_key(&id) {
                 continue;
             }

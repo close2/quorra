@@ -26,6 +26,7 @@
 
 use pdf_syntax::Document;
 
+use super::report::Again;
 use super::{ArchivePlan, Conversion, Report, hold_the_output_to_the_target, run_pass};
 use pdf_transform::Sinks;
 
@@ -81,36 +82,172 @@ pub(super) fn second_conversion(
 
 /// Folds what the second conversion did into the first one's report.
 ///
+/// Whatever the second conversion wrote, took away or restated is in the file as surely as what
+/// the first did, so every record of it joins the first's (ADR 9595). **Its report is destructured
+/// without `..`**, so a record added to [`Conversion`] does not compile until this says what
+/// becomes of it.
+///
 /// The requirements it decided that the first did not are added to `decided`, so the report names
-/// each clause that changed something under it, and one both decided counts both passes' places; the faces it embedded and the metrics it restated
-/// are the report's `substituted` and `restated`; and the id of every requirement it decided is
-/// kept in [`Conversion::settled`], a row the first pass also held included, so a reader can tell
-/// that a second pass ran and what it answered.
+/// each clause that changed something under it, and one both decided counts both passes' places
+/// and keeps both decisions; the id of every requirement it decided is kept in
+/// [`Conversion::settled`], a row the first pass also held included, so a reader can tell that a
+/// second pass ran and what it answered.
 ///
 /// The second conversion runs the first's plan, so a loss it takes under a row naming
 /// `append-statement` — a page it photographed for a face only its constructed appearances show —
 /// is stated on a page it appends after the first's; [`fold_statement`] makes the report's one
 /// statement name both, and the sites the second handed on are the report's `unstated` with the
 /// first's.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one line per record of the report, taken apart and joined; the pattern that proves \
+              the list whole is one pattern"
+)]
 pub(super) fn fold(conversion: &mut Conversion, second: Conversion) {
-    fold_decided(
-        &mut conversion.decided,
-        &mut conversion.settled,
-        second.decided,
-    );
-    conversion.substituted.extend(second.substituted);
-    conversion.photographed.extend(second.photographed);
-    conversion.restated.extend(second.restated);
-    conversion.supplied.extend(second.supplied);
-    fold_statement(&mut conversion.statement, second.statement);
-    conversion.unstated.extend(second.unstated);
-    if conversion.profile.is_none() {
-        conversion.profile = second.profile;
-    }
-    conversion.recorded = match (conversion.recorded.take(), second.recorded) {
+    let Conversion {
+        // What was asked, and the source's own verdict and assertions: the first's, which read the
+        // source. The output the caller keeps is held to the target by the caller.
+        source: _,
+        target: _,
+        configuration: _,
+        fallback: _,
+        conformed: _,
+        not_checked: _,
+        achieved: _,
+        protection: _,
+        past_iso_32000_1: _,
+        // One extra pass at most, so the second settled nothing of its own.
+        settled: _,
+        decided,
+        profile,
+        recorded,
+        statement,
+        signatures,
+        recovered_structure,
+        press_assumed,
+        removed,
+        restated_properties,
+        replaced_packets,
+        restated_languages,
+        described_schemas,
+        described_fields,
+        moved_information,
+        attached,
+        kept_attachments,
+        appearances,
+        unconstructed,
+        unmapped_types,
+        removed_files,
+        removed_unreferenced_resources,
+        attachments,
+        removed_annotations,
+        external_data,
+        removed_actions,
+        removed_boundaries,
+        restated_pages,
+        removed_actual_texts,
+        runs_written_as_drawn,
+        restated_type3_widths,
+        undecodable_streams,
+        ascii_data_restated,
+        damaged_data_restated,
+        removed_transfer_functions,
+        restated_font_maps,
+        shown_annotations,
+        proxied_references,
+        transcoded_images,
+        embedded_cmaps,
+        substituted,
+        photographed,
+        restated,
+        departures,
+        derived,
+        resolved,
+        supplied,
+        preserved,
+        unstated,
+    } = second;
+    fold_decided(&mut conversion.decided, &mut conversion.settled, decided);
+    fold_statement(&mut conversion.statement, statement);
+    conversion.recorded = match (conversion.recorded.take(), recorded) {
         (Some(first), Some(second)) => Some(format!("{first}; {second}")),
         (first, second) => first.or(second),
     };
+    or_the_second(&mut conversion.profile, profile);
+    or_the_second(&mut conversion.signatures, signatures);
+    or_the_second(&mut conversion.recovered_structure, recovered_structure);
+    or_the_second(&mut conversion.press_assumed, press_assumed);
+
+    conversion.removed.extend(removed);
+    conversion.restated_properties.extend(restated_properties);
+    conversion.replaced_packets.extend(replaced_packets);
+    conversion.restated_languages.extend(restated_languages);
+    conversion.described_schemas.extend(described_schemas);
+    conversion.described_fields.extend(described_fields);
+    conversion.moved_information.extend(moved_information);
+    conversion.attached.extend(attached);
+    conversion.kept_attachments.extend(kept_attachments);
+    conversion.appearances.extend(appearances);
+    conversion.removed_files.extend(removed_files);
+    conversion
+        .removed_unreferenced_resources
+        .extend(removed_unreferenced_resources);
+    conversion.removed_annotations.extend(removed_annotations);
+    conversion.removed_actions.extend(removed_actions);
+    conversion.removed_boundaries.extend(removed_boundaries);
+    conversion.restated_pages.extend(restated_pages);
+    conversion.removed_actual_texts.extend(removed_actual_texts);
+    conversion
+        .runs_written_as_drawn
+        .extend(runs_written_as_drawn);
+    conversion
+        .restated_type3_widths
+        .extend(restated_type3_widths);
+    conversion.undecodable_streams.extend(undecodable_streams);
+    conversion.ascii_data_restated.extend(ascii_data_restated);
+    conversion
+        .damaged_data_restated
+        .extend(damaged_data_restated);
+    conversion
+        .removed_transfer_functions
+        .extend(removed_transfer_functions);
+    conversion.restated_font_maps.extend(restated_font_maps);
+    conversion.shown_annotations.extend(shown_annotations);
+    conversion.proxied_references.extend(proxied_references);
+    conversion.transcoded_images.extend(transcoded_images);
+    conversion.embedded_cmaps.extend(embedded_cmaps);
+    conversion.substituted.extend(substituted);
+    conversion.photographed.extend(photographed);
+    conversion.restated.extend(restated);
+    conversion.derived.extend(derived);
+    conversion.resolved.extend(resolved);
+    conversion.supplied.extend(supplied);
+    conversion.preserved.extend(preserved);
+    conversion.unstated.extend(unstated);
+
+    // What a pass finds standing rather than what it did: the second finds what the first left,
+    // so only a row the first does not hold is news.
+    with_the_news(&mut conversion.unconstructed, unconstructed);
+    with_the_news(&mut conversion.unmapped_types, unmapped_types);
+    with_the_news(&mut conversion.attachments, attachments);
+    with_the_news(&mut conversion.external_data, external_data);
+    with_the_news(&mut conversion.departures, departures);
+}
+
+/// The first pass's, or the second's where the first had none.
+fn or_the_second<T>(first: &mut Option<T>, second: Option<T>) {
+    if first.is_none() {
+        *first = second;
+    }
+}
+
+/// `rows` joined to `held`, each row `held` states already left out.
+fn with_the_news<T: PartialEq>(held: &mut Vec<T>, rows: Vec<T>) {
+    for row in rows {
+        if !held.contains(&row) {
+            held.push(row);
+        }
+    }
 }
 
 /// The second conversion's statement joined to the first's, so the report's one statement names
@@ -143,7 +280,8 @@ fn fold_statement(
 /// The second pass's decisions joined to the first's, each requirement once.
 ///
 /// A requirement both passes decided was met at the first pass's places and at the second's, which
-/// are places in the first output the source did not have, so its one row counts both.
+/// are places in the first output the source did not have, so its one row counts both. Its two
+/// decisions are both kept: either may cost a loss the other does not (ADR 9595).
 fn fold_decided(
     decided: &mut Vec<super::Decided>,
     settled: &mut Vec<&'static str>,
@@ -157,6 +295,12 @@ fn fold_decided(
         {
             held.places = held.places.saturating_add(row.places);
             held.changed = held.changed.saturating_add(row.changed);
+            held.in_this_file = held.in_this_file.or(row.in_this_file);
+            held.again = Some(Again {
+                decision: row.decision,
+                changed: row.changed,
+                objects: row.objects,
+            });
             held.tolerated = super::report::Tolerated::fold(held.tolerated.take(), row.tolerated);
             for note in row.noted {
                 if !held.noted.contains(&note) {
@@ -165,7 +309,18 @@ fn fold_decided(
             }
             continue;
         }
-        decided.push(row);
+        // Its objects are the first output's, which is the document the second pass read, so they
+        // are kept as the second conversion's and not as the source's.
+        let again = Again {
+            decision: row.decision.clone(),
+            changed: row.changed,
+            objects: row.objects,
+        };
+        decided.push(super::Decided {
+            objects: Vec::new(),
+            again: Some(again),
+            ..row
+        });
     }
 }
 
@@ -183,6 +338,8 @@ mod tests {
             places,
             decision: super::super::Decision::Refused(super::super::Because::NotBuiltYet("")),
             changed,
+            objects: Vec::new(),
+            again: None,
             noted: Vec::new(),
             in_this_file: None,
             tolerated: None,
@@ -236,6 +393,59 @@ mod tests {
             Some((false, 2)),
             "a pass whose place carried none leaves the failure tolerated in part"
         );
+    }
+
+    /// A report on a PDF/A-2b conversion that decided `rows` and removed `actions` actions.
+    fn conversion(rows: Vec<Decided>, actions: usize) -> Conversion {
+        let action = super::super::RemovedAction {
+            page: None,
+            holder: "the document catalog",
+            entry: "OpenAction".to_owned(),
+            what: "a Launch action".to_owned(),
+            by: super::super::Rewrite::ForbiddenActionRemoved,
+        };
+        Conversion {
+            decided: rows,
+            removed_actions: vec![action; actions],
+            ..Conversion::over(0, pdf_archive::Target::Two(pdf_archive::Level::B))
+        }
+    }
+
+    /// ADR 9595: a loss the second pass took under a requirement the first answered at no loss is
+    /// a loss of this conversion, on the page a person reads and in the JSON.
+    #[test]
+    fn a_loss_only_the_second_pass_took_is_named() {
+        use super::super::{Decision, Loss, Losses, Rewrite};
+        let free = Decision::Stated {
+            rewrite: Rewrite::RenderingIntent,
+            reinterprets: "an entry is restated",
+        };
+        let costly = Decision::Authorised {
+            losses: Losses::one(Loss::TransferFunction),
+            rewrite: Rewrite::TransferFunctionRemoved,
+        };
+        let row = |decision| Decided {
+            decision,
+            ..decided(1, 1)
+        };
+        for (one, other) in [(&free, &costly), (&costly, &free)] {
+            let mut first = conversion(vec![row(one.clone())], 0);
+            fold(&mut first, conversion(vec![row(other.clone())], 0));
+            assert_eq!(first.decided.len(), 1, "one row for the requirement");
+            assert!(first.losses().contains(Loss::TransferFunction));
+            let sentence = Loss::TransferFunction.describe();
+            assert!(first.render().contains(sentence), "{}", first.render());
+            assert!(first.to_json().render().contains("transfer-function"));
+            assert!(first.render().contains("an entry is restated"));
+        }
+    }
+
+    /// ADR 9595: what the second pass removed is on the first's lists.
+    #[test]
+    fn what_the_second_pass_removed_is_listed_with_what_the_first_did() {
+        let mut first = conversion(Vec::new(), 1);
+        fold(&mut first, conversion(Vec::new(), 2));
+        assert_eq!(first.removed_actions.len(), 3);
     }
 
     fn stated(pages: Vec<usize>, face: super::super::report::SetIn) -> StatementPage {

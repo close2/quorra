@@ -3114,14 +3114,6 @@ fn field_descriptions_key(
     Ok(entries.to_vec())
 }
 
-/// `language`: the BCP 47 tag section 6.7.4's two sites are answered with.
-///
-/// The empty string is accepted and states no fact — `doc/profiles/keep-everything.toml` writes
-/// `language = ""` with the note *empty stops rather than guessing* — so the site keeps its
-/// refusal. Any other value is held to BCP 47, the narrower of the two grammars: the rows the
-/// value answers read RFC 3066 (ISO 19005-2 section 6.7.4 names ISO 32000-1:2008, 14.9.2), and
-/// every tag BCP 47 admits has RFC 3066's shape, so a supply can never write a tag the
-/// requirement it answers would refuse (`doc/adr/2066`).
 /// The `role-map-preset` key: a preset this version knows, by its word (ADR 6199).
 fn role_map_preset_key(
     tbl: &toml::Table,
@@ -3143,6 +3135,14 @@ fn role_map_preset_key(
         })
 }
 
+/// `language`: the BCP 47 tag section 6.7.4's two sites are answered with.
+///
+/// The empty string is accepted and states no fact — `doc/profiles/keep-everything.toml` writes
+/// `language = ""` with the note *empty stops rather than guessing* — so the site keeps its
+/// refusal. Any other value is held to BCP 47, the narrower of the two grammars: the rows the
+/// value answers read RFC 3066 (ISO 19005-2 section 6.7.4 names ISO 32000-1:2008, 14.9.2), and
+/// every tag BCP 47 admits has RFC 3066's shape, so a supply can never write a tag the
+/// requirement it answers would refuse (`doc/adr/2066`).
 fn language_key(tbl: &toml::Table, site: &str) -> Result<Option<String>, ConfigError> {
     let Some(value) = tbl.get("language") else {
         return Ok(None);
@@ -4122,7 +4122,6 @@ pub(crate) fn losses_at(site: &str) -> Option<Losses> {
     loss_sites().get(site).copied()
 }
 
-/// Whether a requirement identifier names a requirement the target binds.
 /// Whether one row is answered by handing an attachment to a declared program.
 ///
 /// Two remedy words reach the same mechanism, and that is deliberate rather than an accident of
@@ -4161,6 +4160,7 @@ pub(crate) fn row_stating(
     })
 }
 
+/// Whether a requirement identifier names a requirement the target binds.
 fn requirement_binds(id: &str, target: Target) -> bool {
     table::requirements().any(|requirement| requirement.id == id && requirement.binds(target))
 }

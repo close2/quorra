@@ -275,10 +275,10 @@ pub use press::{PressRefused, configured_press};
 pub use protection::{PERMISSIONS_NO_LONGER_ASSERTED, SourceProtection};
 pub use recovered::{NotHeld, PartlyRead, RecoveredCatalog, RecoveredStructure, StatedCount};
 pub use report::{
-    Achieved, AttachmentAnswer, AttachmentOutcome, Conversion, ConvertedTo, Decided, Departed,
-    DepartureOutcome, Derived, DerivedOutcome, Listed, NotChecked, Preserved, Resolved, SetIn,
-    SignatureDecision, StatementPage, SuppliedFact, Tolerated, UnjudgedWriting, UnmappedType,
-    Unstated,
+    Achieved, Again, AttachmentAnswer, AttachmentOutcome, Conversion, ConvertedTo, Decided,
+    Departed, DepartureOutcome, Derived, DerivedOutcome, Listed, NotChecked, Preserved, Resolved,
+    SetIn, SignatureDecision, StatementPage, SuppliedFact, Tolerated, UnjudgedWriting,
+    UnmappedType, Unstated,
 };
 pub use rewrite::Rewrite;
 pub use signatures::{Reached, SignatureAt, SourceSignature};
@@ -992,75 +992,23 @@ fn conversion_before_deciding(
     remedies: &Remedies,
 ) -> Conversion {
     Conversion {
-        source: plan.source,
-        target: plan.target,
-        // The face that read the configuration names it; the plan does not carry it (ADR 1954).
-        configuration: None,
-        // Set by the face that ran a second conversion after this one refused (ADR 2498).
-        fallback: None,
-        // Set by `run`, which is what rebuilt the structure (ADR 2502).
-        recovered_structure: None,
-        press_assumed: None,
-        settled: Vec::new(),
         conformed: input
             .judgements
             .iter()
             .filter(|judgement| judgement.outcome == Outcome::Met)
             .map(|judgement| judgement.id)
             .collect(),
-        decided: Vec::new(),
         not_checked: input.unchecked().map(NotChecked::of).collect(),
-        achieved: None,
-        profile: None,
-        recorded: None,
-        removed: Vec::new(),
-        restated_properties: Vec::new(),
-        past_iso_32000_1: Vec::new(),
-        replaced_packets: Vec::new(),
-        restated_languages: Vec::new(),
-        described_schemas: Vec::new(),
-        described_fields: Vec::new(),
-        moved_information: Vec::new(),
-        attached: Vec::new(),
-        kept_attachments: Vec::new(),
-        appearances: Vec::new(),
-        unconstructed: Vec::new(),
-        unmapped_types: Vec::new(),
-        removed_files: Vec::new(),
-        removed_unreferenced_resources: Vec::new(),
-        attachments: Vec::new(),
-        removed_annotations: Vec::new(),
-        removed_actions: Vec::new(),
-        removed_boundaries: Vec::new(),
-        restated_pages: Vec::new(),
-        removed_actual_texts: Vec::new(),
-        runs_written_as_drawn: Vec::new(),
-        restated_type3_widths: Vec::new(),
-        undecodable_streams: Vec::new(),
-        ascii_data_restated: Vec::new(),
-        damaged_data_restated: Vec::new(),
-        removed_transfer_functions: Vec::new(),
-        restated_font_maps: Vec::new(),
-        shown_annotations: Vec::new(),
-        embedded_cmaps: Vec::new(),
-        proxied_references: Vec::new(),
-        transcoded_images: Vec::new(),
         // What this file keeps outside itself, named whether or not anything was resolved: the
         // caller reads it to know what to resolve, exactly as it reads `Report::requested` to
         // know what to run (`doc/adr/1199`).
         external_data: external_stream_data(document, input),
-        substituted: Vec::new(),
-        photographed: Vec::new(),
-        restated: Vec::new(),
-        signatures: None,
         departures,
         derived: remedies.derived_report.clone(),
         supplied: remedies.supplied_report.clone(),
         resolved: remedies.resolved_report.clone(),
-        preserved: Vec::new(),
-        statement: None,
-        unstated: Vec::new(),
         protection: SourceProtection::of(source),
+        ..Conversion::over(plan.source, plan.target)
     }
 }
 
@@ -1160,6 +1108,8 @@ fn decide_every_failure(
             places,
             decision: decision.clone(),
             changed: 0,
+            objects: Vec::new(),
+            again: None,
             noted: judgement.noted.clone(),
             in_this_file: printing_costs_nothing(&decision, &prepared),
             tolerated: Tolerated::of(judgement),
@@ -2098,7 +2048,12 @@ const FOUR_F_CLIP_NOT_FILED: &str = "ISO 19005-4 Annex A.2 makes an EmbeddedFile
      without one, ask for PDF/A-4";
 
 /// Why a site whose declared tool was run and did not answer keeps its refusal.
-const DERIVATION_DID_NOT_ANSWER: &str = "this configuration answers this requirement by deriving      a new representation with a program it declares, the program was run, and what came back      did not answer it — it failed, it declined, or it produced something other than the media      type the tool promised. doc/rfc/0007 section 4.2 does not trust what comes back, so the      requirement keeps its refusal rather than being answered by a remedy nobody asked for; the      report's derived row says which of the three happened";
+const DERIVATION_DID_NOT_ANSWER: &str = "this configuration answers this requirement by deriving \
+     a new representation with a program it declares, the program was run, and what came back \
+     did not answer it — it failed, it declined, or it produced something other than the media \
+     type the tool promised. doc/rfc/0007 section 4.2 does not trust what comes back, so the \
+     requirement keeps its refusal rather than being answered by a remedy nobody asked for; the \
+     report's derived row says which of the three happened";
 
 /// Why a conversion whose `preserve` asks the source attached is refused where the attachments
 /// were filed without it.
@@ -2929,10 +2884,13 @@ fn apply_the_decisions(
         };
     for decided in &mut conversion.decided {
         if let Some(rewrite) = decided.decision.rewrite() {
-            decided.changed = converted.applied.get(&rewrite).copied().unwrap_or(0);
+            let applied = &converted.applied;
+            decided.changed = applied.places.get(&rewrite).copied().unwrap_or(0);
+            decided.objects = applied.objects.get(&rewrite).cloned().unwrap_or_default();
+            decided.objects.sort_unstable();
         }
     }
-    count_signature_places(conversion, &converted.applied);
+    count_signature_places(conversion, &converted.applied.places);
 
     let (mut output, mut achieved) =
         hold_the_output_to_the_target(document, &converted.bytes, input, plan.target)?;

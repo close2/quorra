@@ -848,7 +848,6 @@ pub(super) const REFUSED_BY_NAME: &[(&str, Because)] = &[
     ),
 ];
 
-/// Why a `/DestOutputProfileRef` is not removed.
 /// What removing an output intent's profile reference asserts (`doc/adr/2083`).
 const PROFILE_REFERENCE_REINTERPRETS: &str = "an output intent in this file embeds its \
      DestOutputProfile and also states a DestOutputProfileRef naming profiles outside the file, \
@@ -1104,20 +1103,6 @@ pub(super) fn cmyk_answer_under_part_two(
     }
 }
 
-/// ISO 19005-4 section 6.2.4.3's, which has no `DeviceN` half: the intent where it is a CMYK one,
-/// the operator's press profile as the default otherwise, and the reason that could not be built —
-/// which says what the operator can do — where neither is in hand (`doc/adr/2130`).
-///
-/// **The press this program ships is a loss and not a statement** (`doc/adr/2518`): where the
-/// operator supplied none and the caller authorised [`Loss::PressAssumed`], the default over the
-/// shipped profile is an authorised loss. Without that authorisation the default is the profile
-/// of this renderer's own assumed inks, which states what the window drew and is a statement
-/// (`doc/adr/2747`).
-///
-/// **Overprint mode 1 written 0 beside the default is [`Loss::OverprintMode`]** whichever press
-/// it is (`doc/adr/2749`): the mode is the producer's instruction to a CMYK device (ISO 32000-2
-/// §8.6.7), so the decision carries that loss beside the press's own, the inks' restatement
-/// becoming a decision that loses it.
 /// The losses of the default with the photographs of the pages a mark is blended in four
 /// components on beside them (`doc/adr/3358`), where the default was prepared leaving any.
 ///
@@ -1150,6 +1135,20 @@ const BLENDED_NOT_PHOTOGRAPHED: &str = "this file paints in DeviceCMYK with over
      composites by the mode, so the default that makes those marks ICCBased is written only beside \
      a photograph of each such page; the pages were not photographed";
 
+/// ISO 19005-4 section 6.2.4.3's, which has no `DeviceN` half: the intent where it is a CMYK one,
+/// the operator's press profile as the default otherwise, and the reason that could not be built —
+/// which says what the operator can do — where neither is in hand (`doc/adr/2130`).
+///
+/// **The press this program ships is a loss and not a statement** (`doc/adr/2518`): where the
+/// operator supplied none and the caller authorised [`Loss::PressAssumed`], the default over the
+/// shipped profile is an authorised loss. Without that authorisation the default is the profile
+/// of this renderer's own assumed inks, which states what the window drew and is a statement
+/// (`doc/adr/2747`).
+///
+/// **Overprint mode 1 written 0 beside the default is [`Loss::OverprintMode`]** whichever press
+/// it is (`doc/adr/2749`): the mode is the producer's instruction to a CMYK device (ISO 32000-2
+/// §8.6.7), so the decision carries that loss beside the press's own, the inks' restatement
+/// becoming a decision that loses it.
 pub(super) fn cmyk_answer_under_part_four(
     prepared: &Prepared,
     authorised: Authorisations,

@@ -205,7 +205,6 @@ impl Rewriter<'_> {
         true
     }
 
-    /// A dictionary object, rewritten where its position asks for it.
     /// Writes the `/CIDToGIDMap` a descendant `CIDFont` owes once a program is embedded in it.
     ///
     /// §9.7.4.2 makes a Type 2 `CIDFont`'s `/CIDToGIDMap` the mapping to "the glyph indices for

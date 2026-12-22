@@ -111,3 +111,31 @@ fn a_field_type_past_the_climb_refuses_by_name_and_the_validator_records_the_cut
         );
     }
 }
+
+/// §7.3.10 lets any object be labelled as an indirect one, so `/Fields` may name an array and a
+/// field written directly in it may name that array as its own `/Kids` (ADR 9598).
+#[test]
+fn an_array_of_fields_its_own_direct_fields_name_ends_the_conversion() {
+    for array in [
+        "[<< /T (a) /Kids 6 0 R >>]",
+        "[<< /T (a) /Kids 6 0 R >> << /T (b) /Kids 6 0 R >>]",
+    ] {
+        for target in TARGETS {
+            let source = Conforming {
+                catalog: "/AcroForm << /Fields 6 0 R >>".to_owned(),
+                objects: vec![array.to_owned()],
+                ..match target {
+                    Target::Two(_) => Conforming::part_two(),
+                    Target::Four(_) => Conforming::default(),
+                }
+            }
+            .build();
+            let (report, output) = convert(&source, target, Authorisations::default());
+            assert!(
+                conversion(&report).signatures.is_none(),
+                "{target}: no field here is signed"
+            );
+            assert!(output.is_some(), "{}", conversion(&report).render());
+        }
+    }
+}

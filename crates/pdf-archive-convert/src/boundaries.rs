@@ -160,6 +160,7 @@ impl Boundaries {
 pub(super) fn removal(
     document: &Document,
     report: &pdf_archive::Report,
+    as_drawn: Option<&super::as_drawn::Drawn>,
     spare: &mut super::prepare::Spare,
 ) -> Result<Boundaries, Because> {
     let Some(judgement) = report.failures().find(|judgement| judgement.id == SITE) else {
@@ -206,7 +207,13 @@ pub(super) fn removal(
         failed.entry(index).or_default().insert(key);
     }
     let mut out = Boundaries {
-        restated: super::larger_units::restate(document, &at_the_media_box, &pages, spare)?,
+        restated: super::larger_units::restate(
+            document,
+            &at_the_media_box,
+            &pages,
+            as_drawn,
+            spare,
+        )?,
         ..Boundaries::default()
     };
     // The entries any holder lost, each asked of a page once.

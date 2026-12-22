@@ -239,17 +239,14 @@ pub(super) fn survey(
         if judgement.id != REQUIREMENT {
             continue;
         }
-        let pdf_archive::Outcome::Failed { places, .. } = &judgement.outcome else {
-            continue;
-        };
-        for finding in places {
-            let Some(name) = finding.place.name.as_deref() else {
+        for place in super::sites::places_failed(judgement)? {
+            let Some(name) = place.name.as_deref() else {
                 continue;
             };
             let abbreviation = FILTER_ABBREVIATIONS
                 .iter()
                 .any(|(short, _)| *short == name.as_bytes());
-            if let (false, Some(at)) = (abbreviation, finding.place.object) {
+            if let (false, Some(at)) = (abbreviation, place.object) {
                 named.insert((at, name.to_owned()));
             }
         }

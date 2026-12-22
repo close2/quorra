@@ -13,6 +13,7 @@ use std::collections::BTreeSet;
 
 use pdf_archive::{Judgement, MisusedProperty, Outcome, Target};
 
+use pdf_syntax::object::ObjectId;
 use pdf_transform::json::Value;
 
 use super::actions::RemovedAction;
@@ -20,6 +21,8 @@ use super::decision::Decision;
 use super::fonts::{Fitting, RestatedFont, SubstitutedFont};
 use super::prepare::{DestinationProfile, RemovedAnnotation, WrittenAppearance};
 use super::signatures::SourceSignature;
+
+mod records;
 
 /// What the conversion decided about the signatures the source carries, and what they were.
 ///
@@ -510,7 +513,7 @@ pub struct AttachmentOutcome {
     /// The requirement identifier whose row answered it.
     pub site: &'static str,
     /// The file specification, in the source's numbering.
-    pub object: pdf_syntax::object::ObjectId,
+    pub object: ObjectId,
     /// §7.11.3's `/UF`, else its `/F`, else the words for a specification naming none.
     pub name: String,
     /// What this conversion did with it.
@@ -519,7 +522,7 @@ pub struct AttachmentOutcome {
     ///
     /// §12.5.6.15's annotation stays on its page with the producer's appearance and names no file
     /// (`doc/adr/2537`); empty where no annotation on a kept page named the file.
-    pub annotations: Vec<pdf_syntax::object::ObjectId>,
+    pub annotations: Vec<ObjectId>,
     /// The first page (zero-based) of the statement `append-statement` appended naming this
     /// file's removal, where the row's loss was stated (`doc/rfc/0014` section 4).
     pub stated_on: Option<usize>,
@@ -945,6 +948,18 @@ pub struct Decided {
     /// Zero for a decision that performed none, and for a requirement the writer met by
     /// construction — there is no place to count when the whole file is the rewrite.
     pub changed: usize,
+    /// The source's objects the rewrite was written in, by number.
+    ///
+    /// Several of the sentences a decision carries say the report names each one, and an entry
+    /// that is gone or restated leaves nothing in the output to find it by (ADR 9594). Empty
+    /// where the rewrite is the file's own shape or was written only in objects this conversion
+    /// adds.
+    pub objects: Vec<ObjectId>,
+    /// What the second conversion decided about this requirement, where one ran and did.
+    ///
+    /// Kept beside [`Self::decision`] rather than in its place: the two answer different places,
+    /// and either may cost a loss the other does not (ADR 9595).
+    pub again: Option<Again>,
     /// The notes the validator's verdict on the input carried for this requirement, said again
     /// beside the decision because the decision answers that verdict: a `CIDFont` whose
     /// supplement this conversion restated was judged under erratum #77's direction
@@ -961,6 +976,19 @@ pub struct Decided {
     /// the decision is the one a finding without a tolerance gets. `None` where no place carried
     /// one, which says no tolerance was argued and not that the departure is breakage.
     pub tolerated: Option<Tolerated>,
+}
+
+/// What a second conversion over this one's own output did about one requirement
+/// ([`Conversion::settled`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Again {
+    /// What it decided.
+    pub decision: Decision,
+    /// How many places its rewrite touched, which [`Decided::changed`] counts too.
+    pub changed: usize,
+    /// The objects it rewrote, numbered as the first conversion's output numbers them, which is
+    /// the document it read.
+    pub objects: Vec<ObjectId>,
 }
 
 /// One structure type a refused `logical-structure/role-map-terminates-at-a-standard-type` waits
@@ -1237,7 +1265,7 @@ pub struct UnjudgedWriting {
     /// The row's identifier.
     pub requirement: &'static str,
     /// The written objects, in the output's numbering.
-    pub objects: Vec<pdf_syntax::object::ObjectId>,
+    pub objects: Vec<ObjectId>,
     /// Whether the output held more objects under the row than the validator names, so that the
     /// list is not every writing.
     pub cut_short: bool,
@@ -1618,6 +1646,70 @@ pub struct Conversion {
 }
 
 impl Conversion {
+    /// The report on a conversion of `source` to `target` that has done nothing yet.
+    pub(super) fn over(source: usize, target: Target) -> Self {
+        Self {
+            source,
+            target,
+            configuration: None,
+            fallback: None,
+            conformed: Vec::new(),
+            decided: Vec::new(),
+            not_checked: Vec::new(),
+            achieved: None,
+            profile: None,
+            recorded: None,
+            removed: Vec::new(),
+            restated_properties: Vec::new(),
+            past_iso_32000_1: Vec::new(),
+            replaced_packets: Vec::new(),
+            restated_languages: Vec::new(),
+            described_schemas: Vec::new(),
+            described_fields: Vec::new(),
+            moved_information: Vec::new(),
+            attached: Vec::new(),
+            kept_attachments: Vec::new(),
+            appearances: Vec::new(),
+            unconstructed: Vec::new(),
+            unmapped_types: Vec::new(),
+            removed_files: Vec::new(),
+            removed_unreferenced_resources: Vec::new(),
+            attachments: Vec::new(),
+            removed_annotations: Vec::new(),
+            external_data: Vec::new(),
+            removed_actions: Vec::new(),
+            removed_boundaries: Vec::new(),
+            restated_pages: Vec::new(),
+            removed_actual_texts: Vec::new(),
+            runs_written_as_drawn: Vec::new(),
+            restated_type3_widths: Vec::new(),
+            undecodable_streams: Vec::new(),
+            ascii_data_restated: Vec::new(),
+            damaged_data_restated: Vec::new(),
+            removed_transfer_functions: Vec::new(),
+            restated_font_maps: Vec::new(),
+            shown_annotations: Vec::new(),
+            proxied_references: Vec::new(),
+            transcoded_images: Vec::new(),
+            embedded_cmaps: Vec::new(),
+            substituted: Vec::new(),
+            photographed: Vec::new(),
+            restated: Vec::new(),
+            signatures: None,
+            departures: Vec::new(),
+            derived: Vec::new(),
+            resolved: Vec::new(),
+            supplied: Vec::new(),
+            preserved: Vec::new(),
+            statement: None,
+            unstated: Vec::new(),
+            protection: None,
+            recovered_structure: None,
+            press_assumed: None,
+            settled: Vec::new(),
+        }
+    }
+
     /// Whether every decision lets the conversion proceed.
     #[must_use]
     pub fn proceeds(&self) -> bool {
@@ -1645,8 +1737,12 @@ impl Conversion {
         let mut losses = self
             .decided
             .iter()
-            .filter_map(|decided| match decided.decision {
-                Decision::Authorised { losses, .. } => Some(losses),
+            .flat_map(|decided| {
+                std::iter::once(&decided.decision)
+                    .chain(decided.again.as_ref().map(|again| &again.decision))
+            })
+            .filter_map(|decision| match decision {
+                Decision::Authorised { losses, .. } => Some(*losses),
                 _ => None,
             })
             .flat_map(Losses::iter)
@@ -1675,7 +1771,10 @@ impl Conversion {
     /// The report as RFC 0002 section 4.5's JSON.
     #[expect(
         clippy::too_many_lines,
-        reason = "one entry per field of the report, in the order the rendered form states them.                   The entries that need a shape of their own are functions; what is left is a                   flat list, and splitting a flat list into two would put a reader of the schema                   in two places to read one object"
+        reason = "one entry per field of the report, in the order the rendered form states them. \
+                  The entries that need a shape of their own are functions; what is left is a \
+                  flat list, and splitting a flat list into two would put a reader of the schema \
+                  in two places to read one object"
     )]
     #[must_use]
     pub fn to_json(&self) -> Value {
@@ -2133,6 +2232,7 @@ impl Conversion {
                 decided.places,
                 describe_decision(decided, repeated)
             );
+            decided.render_where(&mut out);
             for note in &decided.noted {
                 let _ = writeln!(out, "      note on erratum #{}: {}", note.issue, note.says);
             }
@@ -2199,7 +2299,8 @@ impl Conversion {
             let _ = writeln!(
                 out,
                 "  settled by a second conversion over this one's own output, because that \
-                 output held what no pass over the source judged: {}",
+                 output held what no pass over the source judged, and an object number in a \
+                 row that conversion added is the number in that output: {}",
                 self.settled.join(", ")
             );
         }
@@ -2213,6 +2314,7 @@ impl Conversion {
             let _ = writeln!(out, "  past ISO 32000-1: {line}");
         }
         out.push_str(&self.render_what_was_written());
+        self.render_records(&mut out);
         out.push_str(&self.render_departures());
         out.push_str(&self.render_configured());
         if let Some(achieved) = &self.achieved {
@@ -3041,7 +3143,6 @@ fn predicate(departed: &Departed) -> String {
     }
 }
 
-/// One substituted font as JSON.
 /// The optional content groups a photographed page fixed, each by its name and the state drawn.
 fn fixed_groups_to_json(groups: &super::fonts::FixedGroups) -> Value {
     Value::Object(vec![
@@ -3067,6 +3168,7 @@ fn fixed_groups_to_json(groups: &super::fonts::FixedGroups) -> Value {
     ])
 }
 
+/// One photographed page as JSON.
 fn photographed_to_json(page: &super::PhotographedPage) -> Value {
     Value::Object(vec![
         (
@@ -3114,6 +3216,7 @@ fn photographed_to_json(page: &super::PhotographedPage) -> Value {
     ])
 }
 
+/// One substituted font as JSON.
 fn substituted_to_json(font: &SubstitutedFont) -> Value {
     let mut fields = vec![
         ("resource".to_owned(), Value::text(font.resource.clone())),
@@ -3256,12 +3359,6 @@ fn external_to_json(stream: &super::ExternalStream) -> Value {
     ])
 }
 
-/// One removed page boundary entry, with what a reader computed for it before and after.
-///
-/// The two rectangles are what says whether the removal cost anything: equal means
-/// §14.11.2.1 had already made the entry its intersection with the media box and no reader used
-/// what it said (`doc/adr/1210`).
-/// One run written as the number this reader draws, for the report's machine-readable form.
 fn undecodable_to_json(stream: &super::UndecodableStream) -> Value {
     let integer = |value: usize| Value::Integer(i64::try_from(value).unwrap_or(i64::MAX));
     Value::Object(vec![
@@ -3325,8 +3422,7 @@ fn damaged_data_to_json(stream: &super::DamagedDataRestated) -> Value {
 
 /// One Type 3 width written, for the JSON report (`doc/adr/2907`).
 fn type3_width_to_json(written: &super::RestatedType3Width) -> Value {
-    let object =
-        |id: pdf_syntax::object::ObjectId| Value::text(format!("{} {}", id.number, id.generation));
+    let object = |id: ObjectId| Value::text(format!("{} {}", id.number, id.generation));
     Value::Object(vec![
         ("font".to_owned(), written.font.map_or(Value::Null, object)),
         ("glyph".to_owned(), Value::text(written.glyph.clone())),
@@ -3338,6 +3434,7 @@ fn type3_width_to_json(written: &super::RestatedType3Width) -> Value {
     ])
 }
 
+/// One run written as the number this reader draws, for the report's machine-readable form.
 fn run_to_json(written: &super::WrittenRun) -> Value {
     let integer = |value: usize| Value::Integer(i64::try_from(value).unwrap_or(i64::MAX));
     Value::Object(vec![
@@ -3398,6 +3495,11 @@ fn restated_page_to_json(restated: &super::RestatedPage) -> Value {
     ])
 }
 
+/// One removed page boundary entry, with what a reader computed for it before and after.
+///
+/// The two rectangles are what says whether the removal cost anything: equal means
+/// §14.11.2.1 had already made the entry its intersection with the media box and no reader used
+/// what it said (`doc/adr/1210`).
 fn boundary_to_json(removed: &super::RemovedBoundary) -> Value {
     let rect = |sides: [f32; 4]| {
         Value::Array(
@@ -3712,6 +3814,16 @@ impl Decided {
             ("decision".to_owned(), Value::text(self.decision.word())),
             ("changed".to_owned(), Value::count(self.changed)),
         ];
+        if !self.objects.is_empty() {
+            fields.push(("objects".to_owned(), records::objects_json(&self.objects)));
+        }
+        if let Some(again) = &self.again {
+            let mut second = vec![("decision".to_owned(), Value::text(again.decision.word()))];
+            second.push(("changed".to_owned(), Value::count(again.changed)));
+            second.extend(decision_fields(&again.decision));
+            second.push(("objects".to_owned(), records::objects_json(&again.objects)));
+            fields.push(("second_conversion".to_owned(), Value::Object(second)));
+        }
         if !self.noted.is_empty() {
             fields.push(("notes".to_owned(), notes_json(&self.noted)));
         }
@@ -3721,42 +3833,48 @@ impl Decided {
         if let Some(tolerated) = &self.tolerated {
             fields.push(("tolerated".to_owned(), tolerated.to_json()));
         }
-        match &self.decision {
-            Decision::Mechanical(rewrite) => {
-                fields.push(("rewrite".to_owned(), Value::text(rewrite.word())));
-            }
-            Decision::Stated {
-                rewrite,
-                reinterprets,
-            } => {
-                fields.push(("rewrite".to_owned(), Value::text(rewrite.word())));
-                fields.push(("reinterprets".to_owned(), Value::text(*reinterprets)));
-            }
-            Decision::Authorised { losses, rewrite }
-            | Decision::Unauthorised { losses, rewrite } => {
-                fields.push(("rewrite".to_owned(), Value::text(rewrite.word())));
-                fields.push(("loss".to_owned(), Value::text(losses.words())));
-                fields.push(("loses".to_owned(), Value::text(losses.describe())));
-            }
-            Decision::Refused(because) => {
-                fields.push(("because".to_owned(), Value::text(because.word())));
-                fields.push(("reason".to_owned(), Value::text(because.sentence())));
-                if let Some(cause) = because.cause() {
-                    fields.push(("cause".to_owned(), Value::text(cause.to_string())));
-                }
-            }
-            Decision::Configured {
-                kind,
-                rewrite,
-                warns,
-            } => {
-                fields.push(("rewrite".to_owned(), Value::text(rewrite.word())));
-                fields.push(("remedy".to_owned(), Value::text(kind.word())));
-                fields.push(("warns".to_owned(), Value::text(*warns)));
-            }
-        }
+        fields.extend(decision_fields(&self.decision));
         Value::Object(fields)
     }
+}
+
+/// What a decision carries beside its word, as JSON fields.
+fn decision_fields(decision: &Decision) -> Vec<(String, Value)> {
+    let mut fields = Vec::new();
+    match decision {
+        Decision::Mechanical(rewrite) => {
+            fields.push(("rewrite".to_owned(), Value::text(rewrite.word())));
+        }
+        Decision::Stated {
+            rewrite,
+            reinterprets,
+        } => {
+            fields.push(("rewrite".to_owned(), Value::text(rewrite.word())));
+            fields.push(("reinterprets".to_owned(), Value::text(*reinterprets)));
+        }
+        Decision::Authorised { losses, rewrite } | Decision::Unauthorised { losses, rewrite } => {
+            fields.push(("rewrite".to_owned(), Value::text(rewrite.word())));
+            fields.push(("loss".to_owned(), Value::text(losses.words())));
+            fields.push(("loses".to_owned(), Value::text(losses.describe())));
+        }
+        Decision::Refused(because) => {
+            fields.push(("because".to_owned(), Value::text(because.word())));
+            fields.push(("reason".to_owned(), Value::text(because.sentence())));
+            if let Some(cause) = because.cause() {
+                fields.push(("cause".to_owned(), Value::text(cause.to_string())));
+            }
+        }
+        Decision::Configured {
+            kind,
+            rewrite,
+            warns,
+        } => {
+            fields.push(("rewrite".to_owned(), Value::text(rewrite.word())));
+            fields.push(("remedy".to_owned(), Value::text(kind.word())));
+            fields.push(("warns".to_owned(), Value::text(*warns)));
+        }
+    }
+    fields
 }
 
 impl NotChecked {

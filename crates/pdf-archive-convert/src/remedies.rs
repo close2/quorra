@@ -646,11 +646,11 @@ impl Remedies {
         for (at, _, name) in streams {
             let Some(media_type) = for_extension(&name, by_extension) else {
                 // The format's `unlisted` key is the operator's answer to an attachment their own
-                // table does not name, and `stop` is the only value built — the configuration
-                // reader refuses any other, because dropping an attachment is a rewrite nobody has
-                // written. So an attachment outside the table leaves its requirement refused,
-                // which is what `stop` is, and a converter that guessed the type here would be
-                // doing the one thing `supply` exists to avoid.
+                // table does not name, and `stop` is the only value this row takes: a type is what
+                // the row supplies, and an attachment it holds no type for keeps the requirement
+                // refused. Taking the file out instead is the `discard` remedy's, at the loss
+                // `embedded-file`, and a type guessed here would be the one thing `supply` exists
+                // to avoid.
                 answered = false;
                 continue;
             };
@@ -982,17 +982,13 @@ impl Remedies {
         judgement: &pdf_archive::Judgement,
         source: WriteModeSource,
     ) {
-        let Outcome::Failed { places, total } = &judgement.outcome else {
+        // A place list that is itself a prefix leaves the site unanswered, so its refusal stands.
+        let Ok(places) = super::sites::places_failed(judgement) else {
             return;
         };
-        if places.len() != *total {
-            // A finding list the validator shortened names fewer CMaps than failed, and answering
-            // those alone would leave the rest failing: the requirement keeps its refusal.
-            return;
-        }
         let mut answered = true;
-        for finding in places {
-            let Some(at) = finding.place.object else {
+        for place in places {
+            let Some(at) = place.object else {
                 answered = false;
                 continue;
             };

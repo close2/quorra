@@ -111,6 +111,7 @@ pub(super) fn prove(
         .map(|row| row.at)
         .collect();
     let mut companions = Vec::new();
+    let mut taken = BTreeSet::new();
     for row in linked {
         let object = document.get(row.at);
         let dict = object.as_dict().ok_or(REFUSED)?;
@@ -121,11 +122,7 @@ pub(super) fn prove(
         };
         let carried = !failing.contains(&popup);
         pair(document, &graph, (&hidden, carried), parent, popup)?;
-        if carried
-            && !companions
-                .iter()
-                .any(|row: &RemovedAnnotation| row.at == popup)
-        {
+        if carried && taken.insert(popup) {
             // A popup no page holds leaves nothing to take out of an `/Annots` array.
             let Some(page) = graph
                 .pages

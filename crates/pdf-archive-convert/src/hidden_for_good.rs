@@ -81,12 +81,15 @@ fn nothing_can_clear_it(document: &Document) -> bool {
         .unwrap_or(false);
     !xfa && document.xref().object_numbers().all(|number| {
         let object = document.get(document.defined_id(number));
-        !may_clear(&object, 0)
+        !may_clear(document, &object, 0)
     })
 }
 
 /// Whether a direct object is, or holds, an action that may clear a Hidden flag.
-fn may_clear(object: &Object, depth: usize) -> bool {
+///
+/// An action's type is read through the reference that states it (ISO 32000-2 §7.3.10), and one
+/// naming an object the file does not hold may be any type.
+fn may_clear(document: &Document, object: &Object, depth: usize) -> bool {
     if depth > DEPTH {
         return true;
     }
@@ -96,18 +99,20 @@ fn may_clear(object: &Object, depth: usize) -> bool {
         Object::Array(items) => {
             return items
                 .iter()
-                .any(|item| may_clear(item, depth.saturating_add(1)));
+                .any(|item| may_clear(document, item, depth.saturating_add(1)));
         }
         _ => return false,
     };
-    let kind = dict.get("S").and_then(Object::as_name);
-    if kind.is_some_and(|name| name.as_bytes() == b"Hide" || name.as_bytes() == b"JavaScript")
-        || dict.get("JS").is_some()
-    {
+    let may_be_either = match dict.get("S").map(|stated| document.resolve(stated)) {
+        Some(Object::Name(name)) => matches!(name.as_bytes(), b"Hide" | b"JavaScript"),
+        Some(Object::Null) => true,
+        _ => false,
+    };
+    if may_be_either || dict.get("JS").is_some() {
         return true;
     }
     dict.iter()
-        .any(|(_, value)| may_clear(value, depth.saturating_add(1)))
+        .any(|(_, value)| may_clear(document, value, depth.saturating_add(1)))
 }
 
 /// Whether the section 6.3.2 removal takes nothing: every annotation of the population stays, its

@@ -2539,8 +2539,35 @@ impl Rewrite {
 pub(super) struct Converted {
     /// The whole output file.
     pub(super) bytes: Vec<u8>,
+    /// How many places each rewrite touched, and in which objects.
+    pub(super) applied: Applied,
+}
+
+/// What the rewrites touched: how many places, and the source's objects they are written in.
+///
+/// A decision's sentence says the report names the objects a rewrite went to, and the walk is the
+/// one place that knows them all, so it keeps each beside the count (ADR 9594).
+#[derive(Debug, Default)]
+pub(super) struct Applied {
     /// How many places each rewrite touched.
-    pub(super) applied: BTreeMap<Rewrite, usize>,
+    pub(super) places: BTreeMap<Rewrite, usize>,
+    /// The source's objects each rewrite was written in, in the order the walk met them. An
+    /// object this conversion adds is not among them: the source has no number for it.
+    pub(super) objects: BTreeMap<Rewrite, Vec<ObjectId>>,
+}
+
+impl Applied {
+    /// Adds what the edits of the source's object `id` counted.
+    fn take(&mut self, id: ObjectId, here: BTreeMap<Rewrite, usize>) {
+        for (rewrite, places) in here {
+            if places == 0 {
+                continue;
+            }
+            let held = self.places.entry(rewrite).or_insert(0);
+            *held = held.saturating_add(places);
+            self.objects.entry(rewrite).or_default().push(id);
+        }
+    }
 }
 
 /// What [`convert`] produced: the output file, or the source's stream that stopped it.
@@ -2610,7 +2637,7 @@ pub(super) fn convert(
     let mut rewriter = Rewriter::of(document, target, wanted, sites, remedies, prepared);
     rewriter.removed_structure = removed_structure(document, wanted, prepared)?;
     rewriter.claim_cut = claim_cut(document, target, wanted, prepared);
-    let mut applied = BTreeMap::new();
+    let mut applied = Applied::default();
 
     let mut assembly = Assembly::new(vec![document]);
     assembly.set_permanent_identifier(kept_permanent_identifier(document));
@@ -2656,7 +2683,8 @@ pub(super) fn convert(
         }
         Err(error) => return Err(Refusal::Assembly(error.to_string())),
     }
-    count_what_has_no_place(wanted, prepared, &mut applied);
+    let places = &mut applied.places;
+    count_what_has_no_place(wanted, prepared, places);
     // Counted by property for `PropertyOutsideItsSchema`'s reason, in the function after it.
     // The packet a restating row writes carries both restatements wherever the property row's
     // decision named one of them, so each is counted under its own name (ADR 4717).
@@ -2670,22 +2698,22 @@ pub(super) fn convert(
         && let Ok(cleaned) = &prepared.properties
     {
         if !cleaned.restated.is_empty() {
-            applied.insert(Rewrite::OneItemArrayOrdered, cleaned.restated.len());
+            places.insert(Rewrite::OneItemArrayOrdered, cleaned.restated.len());
         }
         if !cleaned.unordered.is_empty() {
-            applied.insert(Rewrite::OneItemArrayUnordered, cleaned.unordered.len());
+            places.insert(Rewrite::OneItemArrayUnordered, cleaned.unordered.len());
         }
         if !cleaned.dates.is_empty() {
-            applied.insert(Rewrite::DateZoneInOneFormat, cleaned.dates.len());
+            places.insert(Rewrite::DateZoneInOneFormat, cleaned.dates.len());
         }
         if !cleaned.pdf_dates.is_empty() {
-            applied.insert(Rewrite::DateFromThePdfGrammar, cleaned.pdf_dates.len());
+            places.insert(Rewrite::DateFromThePdfGrammar, cleaned.pdf_dates.len());
         }
         if !cleaned.spellings.is_empty() {
-            applied.insert(Rewrite::ValueInItsTypesSpelling, cleaned.spellings.len());
+            places.insert(Rewrite::ValueInItsTypesSpelling, cleaned.spellings.len());
         }
         if !cleaned.unwrapped.is_empty() {
-            applied.insert(Rewrite::OneItemArrayAsItsItem, cleaned.unwrapped.len());
+            places.insert(Rewrite::OneItemArrayAsItsItem, cleaned.unwrapped.len());
         }
     }
     Ok(Serialized::File(Converted { bytes, applied }))
@@ -2897,7 +2925,7 @@ fn the_information_dictionary(
     assembly: &mut Assembly<'_>,
     prepared: &Prepared,
     replaced: &mut BTreeMap<ObjectId, Object>,
-    applied: &mut BTreeMap<Rewrite, usize>,
+    applied: &mut Applied,
 ) -> Result<(), Refusal> {
     // Direct or indirect (`information`, ADR 3719): `prepare` reads the entry through
     // `get_key`, so a direct dictionary's kept date is computed and has to be written too.
@@ -3096,7 +3124,7 @@ fn walk(
     assembly: &mut Assembly<'_>,
     start: ObjectId,
     replaced: &mut BTreeMap<ObjectId, Object>,
-    applied: &mut BTreeMap<Rewrite, usize>,
+    applied: &mut Applied,
 ) -> Result<ObjectId, pdf_syntax::AssemblyError> {
     let mut queue: VecDeque<ObjectId> = VecDeque::new();
     let first = enter(rewriter, assembly, start, replaced, applied, &mut queue)?
@@ -3119,7 +3147,7 @@ fn enter(
     assembly: &mut Assembly<'_>,
     id: ObjectId,
     replaced: &mut BTreeMap<ObjectId, Object>,
-    applied: &mut BTreeMap<Rewrite, usize>,
+    applied: &mut Applied,
     queue: &mut VecDeque<ObjectId>,
 ) -> Result<Option<ObjectId>, pdf_syntax::AssemblyError> {
     if let Some(already) = assembly.copied(0, id) {
@@ -3128,7 +3156,11 @@ fn enter(
     // An object this conversion *adds* is built in the source's numbering like every object it
     // rewrites, so that the walk maps its references exactly as it maps a rewritten object's.
     // [`Spare`] is what keeps its number from colliding with one the source uses.
-    if let Some(added) = rewriter.added.get(&id) {
+    if let Some(added) = rewriter
+        .added
+        .get(&id)
+        .filter(|_| !rewriter.stands_for_an_element(id))
+    {
         let placed = assembly.replace(0, id)?;
         // A program the embedding writes again, restated in Technical Note #5176's layout, goes in
         // here rather than through the stream rewrite, and is counted here (ADR 7277).
@@ -3138,7 +3170,7 @@ fn enter(
                 .and_then(|followed| followed.programs.get(&id))
                 .is_some_and(|followed| followed == added)
         {
-            count(applied, Rewrite::CompactFontLayoutFollowed);
+            count(&mut applied.places, Rewrite::CompactFontLayoutFollowed);
         }
         // The same for a Type 1 program restated to follow its specification (ADR 7325).
         if rewriter.wants(Rewrite::Type1FontFormatFollowed)
@@ -3147,7 +3179,7 @@ fn enter(
                 .and_then(|followed| followed.programs.get(&id))
                 .is_some_and(|followed| followed == added)
         {
-            count(applied, Rewrite::Type1FontFormatFollowed);
+            count(&mut applied.places, Rewrite::Type1FontFormatFollowed);
         }
         // The same for an sfnt program whose font directory is laid out again (ADR 7557).
         if rewriter.wants(Rewrite::SfntFontFormatFollowed)
@@ -3156,31 +3188,44 @@ fn enter(
                 .and_then(|followed| followed.programs.get(&id))
                 .is_some_and(|followed| followed == added)
         {
-            count(applied, Rewrite::SfntFontFormatFollowed);
+            count(&mut applied.places, Rewrite::SfntFontFormatFollowed);
         }
-        // An element or a parent-tree node another preparation wrote — the photographed page's
-        // pruned element, the rebuilt parent tree — loses what a removed annotation takes too.
-        let mut added = added.clone();
-        if let Object::Dictionary(dict) = &mut added {
-            rewriter
-                .removed_structure
-                .edit(rewriter.document, id, dict, false);
-        }
-        replaced.insert(id, rewriter.define_in_added(id, added, applied));
+        replaced.insert(
+            id,
+            rewriter.define_in_added(id, added.clone(), &mut applied.places),
+        );
         queue.push_back(id);
         return Ok(Some(placed));
     }
     // A font program no reader decodes is left out rather than written, so that every reference
     // to it is §7.3.10's null and the descriptor holds no program (`doc/adr/2689`).
     if rewriter.leaves_out(id) {
-        count(applied, Rewrite::UndecodableStreamRemoved);
+        applied.take(id, BTreeMap::from([(Rewrite::UndecodableStreamRemoved, 1)]));
         return Ok(None);
     }
-    let value = rewriter.document.get(id);
+    // An element that lost a photographed page's leaves is the source's object still, and every
+    // other edit of it starts from what those leaves left.
+    let pruned = rewriter
+        .added
+        .get(&id)
+        .filter(|_| rewriter.stands_for_an_element(id));
+    let value = match pruned {
+        Some(pruned) => pruned.clone(),
+        None => rewriter.document.get(id),
+    };
     if value == Object::Null {
         return Ok(None);
     }
-    match rewriter.rewrite(id, &value, applied) {
+    let mut here = BTreeMap::new();
+    let rewritten = rewriter.rewrite(id, &value, &mut here);
+    applied.take(id, here);
+    match rewritten {
+        Rewritten::Carried if pruned.is_some() => {
+            let placed = assembly.replace(0, id)?;
+            replaced.insert(id, value);
+            queue.push_back(id);
+            Ok(Some(placed))
+        }
         Rewritten::Carried => {
             let placed = assembly.copy(0, id)?;
             queue.push_back(id);
@@ -3202,7 +3247,7 @@ fn reach(
     value: &Object,
     depth: usize,
     replaced: &mut BTreeMap<ObjectId, Object>,
-    applied: &mut BTreeMap<Rewrite, usize>,
+    applied: &mut Applied,
     queue: &mut VecDeque<ObjectId>,
 ) -> Result<(), pdf_syntax::AssemblyError> {
     if depth >= MAX_WALK_DEPTH {
@@ -4051,6 +4096,13 @@ impl Rewriter<'_> {
         }
     }
 
+    /// Whether the object under `id` that this conversion adds is an element of the source's
+    /// structure tree without a photographed page's leaves (`super::fonts::untagged`).
+    fn stands_for_an_element(&self, id: ObjectId) -> bool {
+        self.substitutes
+            .is_some_and(|substitutes| substitutes.untagged_elements.contains(&id))
+    }
+
     /// What the structure tree loses with the annotations removed, written into `out`
     /// (`super::removed_structure`).
     fn take_the_removed_structure(&self, id: ObjectId, out: &mut Dictionary) -> bool {
@@ -4313,6 +4365,10 @@ impl Rewriter<'_> {
         changed |= self.extend_the_role_maps(id, &mut out, applied);
         changed |= self.lowering_edits(id, &mut out, applied);
         changed |= self.restate_languages(id, &mut out);
+        // Before the appended pages are added, which extends the `/Kids` and the `/Count` the two
+        // leave rather than being written over by them (`doc/adr/9592`).
+        changed |= self.restate_page_count(id, &mut out, applied);
+        changed |= self.restate_page_tree_node(id, &mut out, applied);
         changed |= self.preserve(id, &mut out, applied);
         changed |= self.remove_the_actions(id, &mut out);
         changed |= self.remove_unreferenced_resources(id, &mut out, applied);
@@ -4332,6 +4388,9 @@ impl Rewriter<'_> {
             count(applied, Rewrite::PresentationSteps);
             changed = true;
         }
+        // The parent tree's edits in one order: the entries it gains, here or with the appended
+        // pages above, then the ones a removed annotation takes with it (`doc/adr/9593`).
+        changed |= self.rebuild_the_parent_tree(id, &mut out, applied);
         changed |= self.annotation_edits(id, &mut out, applied);
         changed |= self.write_entries_in_place(id, &mut out, applied);
         if self.wants(Rewrite::AppearanceDictionary)
@@ -4442,7 +4501,7 @@ impl Rewriter<'_> {
         true
     }
 
-    /// The two steps that must see what every other step wrote into the dictionary.
+    /// The steps that must see what every other step wrote into the dictionary.
     fn last_steps(
         &self,
         id: ObjectId,
@@ -4451,11 +4510,13 @@ impl Rewriter<'_> {
     ) -> bool {
         let photographed =
             self.photographed_page(id, out, applied) | self.inherited_by_none(id, out);
-        // After the photograph, so that the bracket goes round whatever content the page keeps.
+        // Onto whatever content and resources the page keeps, the photograph's included.
+        let relocated = self.relocate_onto_page(id, out, applied);
+        // After both, so that the bracket goes round every mark the page now draws.
         let restated = self.restate_in_larger_units(id, out, applied);
         // Last, so that a dictionary an earlier step inserted — a page given the resources it
         // inherited — is searched too.
-        self.reference_direct_fonts(out, applied) | photographed | restated
+        self.reference_direct_fonts(out, applied) | photographed | relocated | restated
     }
 
     /// ISO 19005-4 section 6.2.10.8: an `/ActualText` holding a Private Use character, taken off
@@ -4503,7 +4564,8 @@ impl Rewriter<'_> {
     /// A page that failed ISO 19005-2 section 6.1.13 at its media box, restated in larger units:
     /// its boxes, its `/UserUnit` and its `/Contents` bracketed, as the preparation decided
     /// (`super::larger_units`, `doc/adr/2888`). A photographed page's content leaves nothing open,
-    /// so its bracket closes the prepended `q` alone.
+    /// and neither does one marks were relocated onto, so their bracket closes the prepended `q`
+    /// alone.
     fn restate_in_larger_units(
         &self,
         id: ObjectId,
@@ -4521,7 +4583,10 @@ impl Rewriter<'_> {
             && self
                 .substitutes
                 .is_some_and(|substitutes| substitutes.photographs.contains_key(&id));
-        restatement.write(out, photographed);
+        let relocated = self
+            .preserved
+            .is_some_and(|composed| composed.relocations.contains_key(&id));
+        restatement.write(out, photographed || relocated);
         count(applied, Rewrite::PageBoundaryRemoved);
         true
     }
@@ -4693,11 +4758,8 @@ impl Rewriter<'_> {
         // After both, for the same reason: it edits what `out` holds by then.
         changed |= self.name_configurations(id, out, applied);
         changed |= self.attach_page_resources(id, out, applied);
-        changed |= self.rebuild_the_parent_tree(id, out, applied);
         changed |= self.give_reader_resources(id, out, applied);
         changed |= self.define_empty_resources(id, out, applied);
-        changed |= self.restate_page_count(id, out, applied);
-        changed |= self.restate_page_tree_node(id, out, applied);
         changed |= self.state_page_type(id, out, applied);
         changed |= self.remove_descriptor_sets(id, out, applied);
         changed |= self.restate_descriptor_extent(id, out);

@@ -1,13 +1,14 @@
 //! Annotations: those removed, those hidden, and the appearance written into the page in their place.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
 
 use super::{PRINT, Rewrite, Rewriter, count};
 
 impl Rewriter<'_> {
-    /// Every edit this module makes to one object: a page's `/Annots` and its relocated marks, and
-    /// an annotation whose file went to appended pages.
+    /// Every edit this module makes to one object before the page's own content is settled: a
+    /// page's `/Annots`, an annotation whose file went to appended pages, and the structure a
+    /// removed annotation leaves.
     pub(super) fn annotation_edits(
         &self,
         id: ObjectId,
@@ -15,7 +16,6 @@ impl Rewriter<'_> {
         applied: &mut BTreeMap<Rewrite, usize>,
     ) -> bool {
         let mut changed = self.remove_the_annotations(id, out, applied);
-        changed |= self.relocate_onto_page(id, out, applied);
         changed |= self.link_to_the_appended_page(id, out);
         // The structure a removed annotation leaves is the removal's to take (ADR 4371).
         changed |= self.take_the_removed_structure(id, out);
@@ -24,13 +24,17 @@ impl Rewriter<'_> {
 
     /// Puts a forbidden annotation's marks back onto the producer's own page, where §12.5.5 had them.
     ///
-    /// `doc/adr/1123`, the construction `doc/adr/1120`'s amendment put in scope. The two edits are
-    /// composed in [`super::super::preserve::relocate_a_page`]: the page's `/Contents` becomes the array
-    /// with the `q`-prepend and the closing stream around the producer's own streams, and its
-    /// `/Resources` gains the appearance under `/XObject`. Neither is a mark — what draws is
-    /// §12.5.5's own placement of the producer's own stream. The producer's `/Contents` streams are
-    /// referenced, never rewritten, so not a byte of the marks changes.
-    fn relocate_onto_page(
+    /// `doc/adr/1123`, the construction `doc/adr/1120`'s amendment put in scope. The two streams and
+    /// the names are composed in [`super::super::preserve::relocate_a_page`]: the page's `/Contents`
+    /// becomes the array with the `q`-prepend and the closing stream around the streams it holds,
+    /// and its `/Resources` gains the appearance under `/XObject`. Neither is a mark — what draws is
+    /// §12.5.5's own placement of the producer's own stream. The `/Contents` streams are referenced,
+    /// never rewritten, so not a byte of the marks changes.
+    ///
+    /// Both entries are read from `out`, the page as every step before this one left it — a
+    /// photograph's content, a resource taken out — so nothing they wrote is undone
+    /// (`doc/adr/9592`).
+    pub(super) fn relocate_onto_page(
         &self,
         id: ObjectId,
         out: &mut Dictionary,
@@ -42,10 +46,90 @@ impl Rewriter<'_> {
         let Some(relocated) = composed.relocations.get(&id) else {
             return false;
         };
-        out.insert(Name::new(&b"Contents"[..]), relocated.contents.clone());
-        out.insert(Name::new(&b"Resources"[..]), relocated.resources.clone());
+        let resources = self.resources_as_written(id, out, applied);
+        let resources = relocated.name_in(resources, |category| match category {
+            Object::Reference(at) => self.dictionary_as_written(*at, applied),
+            direct => direct.as_dict().cloned(),
+        });
+        let contents = relocated.around(self.document, out.get("Contents"));
+        out.insert(Name::new(&b"Contents"[..]), contents);
+        out.insert(Name::new(&b"Resources"[..]), Object::Dictionary(resources));
         count(applied, Rewrite::RelocatedOnPage);
         true
+    }
+
+    /// The resources the page `out` draws with, as this conversion writes them: its own, or the
+    /// nearest ancestor's where it states none (§7.7.3.4).
+    ///
+    /// A dictionary that is an object of its own, or inside an ancestor, is copied into the page
+    /// with the edits this conversion makes to it there, because the copy is what the page then
+    /// draws with.
+    fn resources_as_written(
+        &self,
+        id: ObjectId,
+        out: &Dictionary,
+        applied: &mut BTreeMap<Rewrite, usize>,
+    ) -> Dictionary {
+        let mut stated = out.get("Resources").cloned();
+        let mut node = out.clone();
+        let mut visited = BTreeSet::from([id]);
+        while stated.as_ref().is_none_or(Object::is_null) {
+            let Some(parent) = node
+                .get("Parent")
+                .and_then(Object::as_reference)
+                .filter(|parent| visited.insert(*parent))
+            else {
+                break;
+            };
+            let Object::Dictionary(above) = self.document.get(parent) else {
+                break;
+            };
+            // The node's edits to this one entry, made on a dictionary holding nothing else: the
+            // node is written where the walk reaches it, and is counted there.
+            stated = above.get("Resources").map(|resources| {
+                // A page named as a page's parent is a malformed file's, and its edits are its own.
+                if self.sites.pages.contains(&parent) {
+                    return resources.clone();
+                }
+                let mut alone = Dictionary::new();
+                alone.insert(Name::new(&b"Resources"[..]), resources.clone());
+                self.rewrite_dictionary(parent, &alone, &mut BTreeMap::new())
+                    .and_then(|written| written.get("Resources").cloned())
+                    .unwrap_or_else(|| resources.clone())
+            });
+            node = above;
+        }
+        match stated {
+            Some(Object::Dictionary(resources)) => Some(resources),
+            Some(Object::Reference(at)) => self.dictionary_as_written(at, applied),
+            _ => None,
+        }
+        // not a repair: §7.7.3.3's Table 31 has a page needing no resources state an empty
+        // dictionary, and a page whose ancestry states none names nothing.
+        .unwrap_or_default()
+    }
+
+    /// The dictionary at `at` with the edits this conversion makes to it, or `None` where the
+    /// object is none.
+    ///
+    /// A page is read as the source wrote it: naming one as a resource dictionary is a loop only a
+    /// malformed file states, and its own edits are not a resource dictionary's.
+    fn dictionary_as_written(
+        &self,
+        at: ObjectId,
+        applied: &mut BTreeMap<Rewrite, usize>,
+    ) -> Option<Dictionary> {
+        let held = match self.added.get(&at) {
+            Some(added) => added.clone(),
+            None => self.document.get(at),
+        };
+        let Object::Dictionary(held) = held else {
+            return None;
+        };
+        if self.sites.pages.contains(&at) {
+            return Some(held);
+        }
+        Some(self.rewrite_dictionary(at, &held, applied).unwrap_or(held))
     }
 
     /// Makes a file attachment annotation whose file was laid out as pages a link to them.

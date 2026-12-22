@@ -57,6 +57,7 @@
 //! outline item's `/A`, the document-level ECMAScript name tree — followed through `/Next`.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use pdf_model::Pages;
 use pdf_model::outline::{Item, Outline};
@@ -934,29 +935,52 @@ fn for_each_field(document: &Document, mut visit: impl FnMut(&Where, &Dictionary
     let Some(form) = acro_form(document) else {
         return;
     };
-    let Object::Array(roots) = document.get_key(&form, "Fields") else {
-        return;
-    };
-    // Depth first in the tree's order, on a stack of its own: §12.7.4.1 sets no depth, each object
-    // is entered once, and what is written directly in another is as deep as the file nests it.
+    // Depth first in the tree's order, on a stack of its own: §12.7.4.1 sets no depth. Each field
+    // that is an object of its own is entered once and so is each array, which is what ends the
+    // walk where a field written directly in an array names that array as its `/Kids` (ADR 9598).
     let mut seen: BTreeSet<ObjectId> = BTreeSet::new();
-    let mut waiting: Vec<Object> = roots.iter().rev().cloned().collect();
+    let mut waiting: Vec<Object> = Vec::new();
+    if let Some(roots) = array_once(document, form.get("Fields"), &mut seen) {
+        waiting.extend(roots.iter().rev().cloned());
+    }
     while let Some(entry) = waiting.pop() {
+        let resolved = document.resolve(&entry);
+        let Some(dictionary) = resolved.as_dict() else {
+            continue;
+        };
         if let Some(id) = entry.as_reference()
             && !seen.insert(id)
         {
             continue;
         }
-        let resolved = document.resolve(&entry);
-        let Some(dictionary) = resolved.as_dict() else {
-            continue;
-        };
         let place = entry.as_reference().map_or_else(Where::file, Where::object);
         visit(&place, dictionary);
-        if let Object::Array(kids) = document.get_key(dictionary, "Kids") {
+        if let Some(kids) = array_once(document, dictionary.get("Kids"), &mut seen) {
             waiting.extend(kids.iter().rev().cloned());
         }
     }
+}
+
+/// The array `entry` holds or names, unless it names one `seen` holds already.
+///
+/// A dictionary written directly has no identity to remember, and it is met again only through an
+/// object above it: a dictionary, which the walks remember when they enter it, or an array (§7.3.10
+/// lets any object be labelled as an indirect one), which is remembered here.
+fn array_once(
+    document: &Document,
+    entry: Option<&Object>,
+    seen: &mut BTreeSet<ObjectId>,
+) -> Option<Arc<[Object]>> {
+    let entry = entry?;
+    let Object::Array(items) = document.resolve(entry) else {
+        return None;
+    };
+    if let Some(id) = entry.as_reference()
+        && !seen.insert(id)
+    {
+        return None;
+    }
+    Some(items)
 }
 
 /// Every widget annotation and every field, each visited once.
@@ -1165,7 +1189,8 @@ fn push_outline_actions(document: &Document, items: &[Item], roots: &mut Vec<(Wh
     }
 }
 
-/// One action, and every action its `/Next` chain performs after it, each object once.
+/// One action, and every action its `/Next` chain performs after it: each action that is an
+/// object of its own once, and each `/Next` array once ([`array_once`]).
 fn follow_actions(
     document: &Document,
     root: &Object,
@@ -1175,6 +1200,12 @@ fn follow_actions(
 ) {
     let mut waiting: Vec<(Object, Where)> = vec![(root.clone(), place.clone())];
     while let Some((entry, place)) = waiting.pop() {
+        // Only a dictionary is entered, so an array met where one action is asked for (an
+        // `/OpenAction` naming a destination) is still read where a `/Next` names it.
+        let resolved = document.resolve(&entry);
+        let Some(dictionary) = resolved.as_dict() else {
+            continue;
+        };
         if let Some(id) = entry.as_reference()
             && !seen.insert(id)
         {
@@ -1188,19 +1219,16 @@ fn follow_actions(
             },
             None => place,
         };
-        let resolved = document.resolve(&entry);
-        let Some(dictionary) = resolved.as_dict() else {
-            continue;
-        };
         visit(&here, dictionary);
         let Some(next) = dictionary.get("Next") else {
             continue;
         };
-        match document.resolve(next) {
-            Object::Array(items) => {
+        // An array read already is no dictionary, so nothing is entered for it above.
+        match array_once(document, Some(next), seen) {
+            Some(items) => {
                 waiting.extend(items.iter().rev().map(|item| (item.clone(), here.clone())));
             }
-            _ => waiting.push((next.clone(), here)),
+            None => waiting.push((next.clone(), here)),
         }
     }
 }
@@ -3507,6 +3535,62 @@ mod tests {
             "<< /S /Launch /F (x) >>",
         ]);
         assert_eq!(faults(&file, no_launch_multimedia_or_form_actions), 1);
+    }
+
+    /// How many fields `for_each_field` visits in a form whose `/Fields` is object 3 of `objects`.
+    fn fields_visited(array: &str) -> usize {
+        let document = document(&[
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields 3 0 R >> >>",
+            "<< /Type /Pages /Kids [] /Count 0 >>",
+            array,
+        ]);
+        let mut visited = 0_usize;
+        super::for_each_field(&document, |_, _| visited = visited.saturating_add(1));
+        visited
+    }
+
+    /// §7.3.10 lets any object be labelled as an indirect one, an array included, so a field
+    /// written directly in an array may name that array as its own `/Kids` (ADR 9598).
+    #[test]
+    fn an_array_of_fields_its_own_direct_fields_name_is_read_once() {
+        assert_eq!(fields_visited("[<< /T (a) /Kids 3 0 R >>]"), 1);
+        assert_eq!(
+            fields_visited("[<< /T (a) /Kids 3 0 R >> << /T (b) /Kids 3 0 R >>]"),
+            2
+        );
+    }
+
+    /// Table 196's `/Next` is "either a single action dictionary or an array of action
+    /// dictionaries", and an action in such an array may name the array it stands in (ADR 9598).
+    #[test]
+    fn an_array_of_actions_its_own_direct_action_names_is_read_once() {
+        let script = "<< /S /JavaScript /JS (1) /Next 4 0 R >>";
+        for array in [format!("[{script}]"), format!("[{script} {script}]")] {
+            let document = document(&[
+                "<< /Type /Catalog /Pages 2 0 R /OpenAction 3 0 R >>",
+                "<< /Type /Pages /Kids [] /Count 0 >>",
+                "<< /S /Named /N /NextPage /Next 4 0 R >>",
+                &array,
+            ]);
+            assert_eq!(
+                faults(&document, no_javascript_action),
+                array.matches("/JavaScript").count(),
+                "{array}"
+            );
+        }
+    }
+
+    /// An array met where an action is asked for is no action, and that meeting is not its
+    /// reading: `/OpenAction` may name an array, a destination (Table 29), before a `/Next` does.
+    #[test]
+    fn an_array_met_as_an_entry_is_still_read_as_a_next() {
+        let document = document(&[
+            "<< /Type /Catalog /Pages 2 0 R /OpenAction 4 0 R /AA << /WC 3 0 R >> >>",
+            "<< /Type /Pages /Kids [] /Count 0 >>",
+            "<< /S /Named /N /NextPage /Next 4 0 R >>",
+            "[<< /S /JavaScript /JS (1) >>]",
+        ]);
+        assert_eq!(faults(&document, no_javascript_action), 1);
     }
 
     /// The document-level script tree is a place a JavaScript action hides from a page walk.

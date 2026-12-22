@@ -315,18 +315,71 @@ impl UnkeptMarks {
     }
 }
 
-/// The two entries a relocation writes onto the producer's own page.
+/// What a relocation adds to the two entries it writes on the producer's own page.
 ///
-/// `doc/adr/1123`: neither is a mark. `/Contents` gains a `q` before the producer's operators and
+/// `doc/adr/1123`: neither is a mark. `/Contents` gains a `q` before the page's operators and
 /// a closing stream after them — §8.4.2's balance kept across the sequence — and `/Resources`
 /// gains the appearance as a form `XObject`. What draws is §12.5.5's own placement of the
 /// producer's own stream, so the page shows the marks where the producer had them.
+///
+/// **Held as what is added rather than as the entries**, because the page is another edit's to
+/// change too: the rewrite puts these beside what its dictionary holds by then (`doc/adr/9592`).
 #[derive(Debug, Clone)]
 pub(super) struct RelocatedPage {
-    /// The `/Contents` array: the `q`-prepend stream, the producer's own streams, the closing one.
-    pub(super) contents: Object,
-    /// The `/Resources` dictionary the effective one becomes, with the appearance(s) named.
-    pub(super) resources: Object,
+    /// The stream before the page's own content.
+    prepend: ObjectId,
+    /// The stream after it, which closes what is open and draws the appearances.
+    closing: ObjectId,
+    /// Each name the closing stream uses, under its resource category.
+    names: Vec<(&'static str, Name, Object)>,
+}
+
+impl RelocatedPage {
+    /// The `/Contents` array: the page's own `contents` between the two streams, an array's
+    /// members listed whether it is written in the page or named by it (§7.7.3.3, Table 31).
+    pub(super) fn around(&self, document: &Document, contents: Option<&Object>) -> Object {
+        let mut parts = vec![Object::Reference(self.prepend)];
+        match contents {
+            Some(Object::Array(own)) => parts.extend(own.iter().cloned()),
+            Some(Object::Reference(at)) => match document.get(*at) {
+                Object::Array(own) => parts.extend(own.iter().cloned()),
+                // A stream of the source's, or one this conversion adds under a number the source
+                // does not hold.
+                _ => parts.push(Object::Reference(*at)),
+            },
+            _ => {}
+        }
+        parts.push(Object::Reference(self.closing));
+        Object::Array(parts.into())
+    }
+
+    /// `resources` with each name added to its category, `category` reading the one stated there.
+    ///
+    /// Each category added to is written in place, holding the entries of the one it was, so that
+    /// no object the producer shares between pages is changed.
+    pub(super) fn name_in(
+        &self,
+        mut resources: Dictionary,
+        mut category: impl FnMut(&Object) -> Option<Dictionary>,
+    ) -> Dictionary {
+        let mut named: BTreeMap<&'static str, Dictionary> = BTreeMap::new();
+        for (key, name, value) in &self.names {
+            named
+                .entry(key)
+                .or_insert_with(|| {
+                    // not a repair: a category the resources do not state holds no name yet.
+                    resources
+                        .get(key)
+                        .and_then(&mut category)
+                        .unwrap_or_default()
+                })
+                .insert(name.clone(), value.clone());
+        }
+        for (key, entries) in named {
+            resources.insert(Name::new(key.as_bytes()), Object::Dictionary(entries));
+        }
+        resources
+    }
 }
 
 /// One piece of content a `preserve` remedy is to keep, with what the report calls it.
@@ -870,7 +923,8 @@ pub(super) fn overlaps(a: [f32; 4], b: [f32; 4]) -> bool {
     a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
 }
 
-/// The two new content streams a relocation adds to a page, and the `/Contents` array naming them.
+/// The two new content streams a relocation adds to a page: the one before its content, and the
+/// one after it.
 ///
 /// `depth` is [`producer_open_depth`]'s answer. The prepend is one `q`; the closing stream issues
 /// `depth + 1` `Q` operators — closing every state the producer left open and the prepended one,
@@ -883,10 +937,9 @@ pub(super) fn overlaps(a: [f32; 4], b: [f32; 4]) -> bool {
 fn relocation_streams(
     document: &Document,
     depth: usize,
-    original: &[Object],
     on_page: &[OnPage],
     spare: &mut Spare,
-) -> Result<(Vec<(ObjectId, Object)>, Object), Because> {
+) -> Result<[(ObjectId, Object); 2], Because> {
     let prepend_at = spare
         .take(document)
         .ok_or(Because::NotBuiltYet(NO_SPARE_OBJECT))?;
@@ -919,34 +972,55 @@ fn relocation_streams(
     }
     let closing =
         content_stream(closing.as_bytes()).ok_or(Because::NotBuiltYet(NO_SPARE_OBJECT))?;
-    let mut contents = vec![Object::Reference(prepend_at)];
-    contents.extend(original.iter().cloned());
-    contents.push(Object::Reference(closing_at));
-    Ok((
-        vec![(prepend_at, prepend), (closing_at, closing)],
-        Object::Array(contents.into()),
-    ))
+    Ok([(prepend_at, prepend), (closing_at, closing)])
 }
 
-/// The references a page's `/Contents` states, in order, for the array a relocation writes, or
-/// `None` where one of them is no reference this construction can carry over.
+/// Whether a page's `/Contents` states only references, which the array a relocation writes can
+/// carry over.
 ///
 /// §7.7.3.3's Table 31 admits a single stream or an array of them, and either may itself be an
-/// object the entry refers to: a stream's reference is the whole list, and an array's parts are the
-/// list whether the array is written in the page or named by it, so that the two new streams sit
-/// around the producer's without a byte of them moving and no array holds an array. A page stating
-/// no `/Contents` drew nothing of its own, and its list is empty.
-pub(super) fn contents_parts(document: &Document, original: &Object) -> Option<Vec<Object>> {
-    let resolved = document.resolve(original);
-    match (&resolved, original) {
-        (Object::Array(parts), _) => parts
-            .iter()
-            .map(|part| part.as_reference().map(Object::Reference))
-            .collect(),
-        (_, Object::Reference(_)) => Some(vec![original.clone()]),
-        (Object::Null, _) => Some(Vec::new()),
-        _ => None,
+/// object the entry refers to, so that the two new streams sit around the page's without a byte of
+/// them moving ([`RelocatedPage::around`]). A page stating no `/Contents` drew nothing of its own.
+pub(super) fn contents_are_references(document: &Document, original: &Object) -> bool {
+    match (document.resolve(original), original) {
+        (Object::Array(parts), _) => parts.iter().all(|part| part.as_reference().is_some()),
+        (_, Object::Reference(_)) | (Object::Null, _) => true,
+        _ => false,
     }
+}
+
+/// A page's content as this conversion writes it, or `None` where part of it does not decode.
+///
+/// §7.8.2 has the streams of a `/Contents` array read as one, and `as_drawn` balances a `q` the
+/// last of them left open (ADR 9511): the depth a bracket closes is the depth of what is written.
+pub(super) fn content_as_written(
+    document: &Document,
+    page: &pdf_model::Page,
+    as_drawn: Option<&super::as_drawn::Drawn>,
+) -> Option<Vec<u8>> {
+    let parts = super::hexadecimal::contents_of(document, &page.dict);
+    let Some(drawn) = as_drawn.filter(|drawn| parts.iter().any(|at| drawn.at.contains_key(at)))
+    else {
+        let (content, issues) = page.content_with_report(document);
+        return issues.is_empty().then_some(content);
+    };
+    let mut content = Vec::new();
+    for at in parts {
+        let part = drawn
+            .at
+            .get(&at)
+            .cloned()
+            .unwrap_or_else(|| document.get(at));
+        let data = document.decoded_stream_data(part.as_stream()?)?;
+        // An array may name one stream any number of times, so the whole is bounded as the
+        // reader that assembles a page's content bounds it.
+        if content.len().saturating_add(data.len()) > document.limits().max_stream_len {
+            return None;
+        }
+        content.extend_from_slice(&data);
+        content.push(b'\n');
+    }
+    Some(content)
 }
 
 /// Why a chosen resource name is not valid UTF-8, which cannot happen for a name this program picks.
@@ -974,52 +1048,24 @@ pub(super) fn content_stream(data: &[u8]) -> Option<Object> {
     })))
 }
 
-/// The page's effective resources with each relocated appearance named under `/XObject`, and its
-/// optional content and blend mode under `/Properties` and `/ExtGState`.
-///
-/// The effective (post-inheritance) resources are cloned and only those three are replaced, each
-/// with a fresh inline dictionary copying the effective one's entries and adding this
-/// conversion's — so no object a producer shares between pages is mutated, and §7.7.3.4's
-/// inheritance is written down identically for this page. `doc/adr/1123`.
-fn relocation_resources(document: &Document, effective: &Dictionary, on_page: &[OnPage]) -> Object {
-    let mut resources = effective.clone();
-    let mut add = |category: &[u8], entries: Vec<(&[u8], Object)>| {
-        if entries.is_empty() {
-            return;
+/// The names the closing stream uses, each under its resource category: every appearance under
+/// `/XObject`, and its optional content and blend mode under `/Properties` and `/ExtGState`.
+fn relocation_names(on_page: &[OnPage]) -> Vec<(&'static str, Name, Object)> {
+    let mut names = Vec::new();
+    for one in on_page {
+        names.push((
+            "XObject",
+            Name::new(one.name.as_slice()),
+            Object::Reference(one.appearance),
+        ));
+        if let Some((name, group)) = &one.optional_content {
+            names.push(("Properties", Name::new(name.as_slice()), group.clone()));
         }
-        let mut names = std::str::from_utf8(category)
-            .ok()
-            .and_then(|key| document.get_key(effective, key).as_dict().cloned())
-            .unwrap_or_default();
-        for (name, value) in entries {
-            names.insert(Name::new(name), value);
+        if let Some((name, mode)) = &one.blend {
+            names.push(("ExtGState", Name::new(name.as_slice()), blend_state(mode)));
         }
-        resources.insert(Name::new(category), Object::Dictionary(names));
-    };
-    add(
-        b"XObject",
-        on_page
-            .iter()
-            .map(|one| (one.name.as_slice(), Object::Reference(one.appearance)))
-            .collect(),
-    );
-    add(
-        b"Properties",
-        on_page
-            .iter()
-            .filter_map(|one| one.optional_content.as_ref())
-            .map(|(name, oc)| (name.as_slice(), oc.clone()))
-            .collect(),
-    );
-    add(
-        b"ExtGState",
-        on_page
-            .iter()
-            .filter_map(|one| one.blend.as_ref())
-            .map(|(name, mode)| (name.as_slice(), blend_state(mode)))
-            .collect(),
-    );
-    Object::Dictionary(resources)
+    }
+    names
 }
 
 /// Table 57's graphics state parameter dictionary setting one blend mode and nothing else.
@@ -1157,17 +1203,14 @@ fn placed(placement: [f32; 6], name: &[u8]) -> Result<String, Because> {
     Ok(content)
 }
 
-/// Builds one page's relocation from the appearances that land on it and its own resources.
+/// Builds one page's relocation from the appearances that land on it.
 ///
-/// The page's `/Contents`, as [`contents_parts`] lists them, and its effective `/Resources` are
-/// read by the caller off the model's [`pdf_model::Page`]; this assembles the two streams, the
-/// `/Contents` array and the new `/Resources`, and hands back the [`RelocatedPage`] the rewrite
-/// applies plus the objects the walk adds. `doc/adr/1123`.
+/// `depth` is what the content the page keeps leaves open. This assembles the two streams and the
+/// names they use, and hands back the [`RelocatedPage`] the rewrite applies plus the objects the
+/// walk adds. `doc/adr/1123`.
 pub(super) fn relocate_a_page(
     document: &Document,
     depth: usize,
-    original_contents: &[Object],
-    effective_resources: &Dictionary,
     mut on_page: Vec<OnPage>,
     spare: &mut Spare,
 ) -> Result<(RelocatedPage, Vec<(ObjectId, Object)>), Because> {
@@ -1183,17 +1226,16 @@ pub(super) fn relocate_a_page(
             one.placement = IDENTITY;
         }
     }
-    let (mut written, contents) =
-        relocation_streams(document, depth, original_contents, &on_page, spare)?;
+    let streams = relocation_streams(document, depth, &on_page, spare)?;
+    let [(prepend, _), (closing, _)] = &streams;
+    let relocated = RelocatedPage {
+        prepend: *prepend,
+        closing: *closing,
+        names: relocation_names(&on_page),
+    };
+    let mut written = Vec::from(streams);
     written.extend(groups);
-    let resources = relocation_resources(document, effective_resources, &on_page);
-    Ok((
-        RelocatedPage {
-            contents,
-            resources,
-        },
-        written,
-    ))
+    Ok((relocated, written))
 }
 
 /// How the appended pages are laid out, in the one sentence the report carries.
@@ -1880,7 +1922,8 @@ fn be_u16(bytes: &[u8], table: usize, at: usize) -> Option<u16> {
 fn be_i16(bytes: &[u8], table: usize, at: usize) -> Option<i16> {
     #[expect(
         clippy::cast_possible_wrap,
-        reason = "the two readings are the same bytes; the sfnt format states which tables hold                   which, and this is the signed one"
+        reason = "the two readings are the same bytes; the sfnt format states which tables hold \
+                  which, and this is the signed one"
     )]
     Some(be_u16(bytes, table, at)? as i16)
 }

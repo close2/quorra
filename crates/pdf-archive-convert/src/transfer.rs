@@ -74,7 +74,6 @@
 use std::collections::{BTreeSet, VecDeque};
 use std::fmt::Write as _;
 
-use pdf_archive::Outcome;
 use pdf_syntax::Document;
 use pdf_syntax::object::{Object, ObjectId};
 
@@ -293,17 +292,12 @@ pub(super) fn removal(
             }
             _ => continue,
         };
-        let Outcome::Failed { places, total } = &judgement.outcome else {
-            continue;
-        };
-        if places.len() != *total {
-            return Err(refused);
-        }
+        let places = super::sites::places_failed(judgement)?;
         if out.citation.is_empty() || key == "TR" {
             out.citation.clone_from(&judgement.citation);
         }
-        for finding in places {
-            let id = finding.place.object.ok_or(refused.clone())?;
+        for place in places {
+            let id = place.object.ok_or(refused.clone())?;
             let object = document.get(id);
             let state = object.as_dict().ok_or(refused.clone())?;
             let value = state.get(key).ok_or(refused.clone())?;
@@ -337,20 +331,15 @@ fn halftone_removal(
     budget: &mut Budget,
 ) -> Result<(), Because> {
     let refused = Because::NotBuiltYet(HALFTONE_NOT_REACHED);
-    let Outcome::Failed { places, total } = &judgement.outcome else {
-        return Ok(());
-    };
-    if places.len() != *total {
-        return Err(refused);
-    }
+    let places = super::sites::places_failed(judgement)?;
     if out.citation.is_empty() {
         out.citation.clone_from(&judgement.citation);
     }
-    for finding in places {
-        let holder_id = finding.place.object.ok_or(refused.clone())?;
+    for place in places {
+        let holder_id = place.object.ok_or(refused.clone())?;
         let holder = document.get(holder_id);
         let holder = holder.as_dict().ok_or(refused.clone())?;
-        let key = finding.place.name.as_deref().ok_or(refused.clone())?;
+        let key = place.name.as_deref().ok_or(refused.clone())?;
         // The finding's key is `HT` on a graphics state, and a colourant's name on a type 5
         // halftone: in both, the value is the halftone that states the entry.
         let at = holder

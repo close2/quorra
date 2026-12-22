@@ -379,8 +379,8 @@ struct Walk<'a> {
     permissions: signature::Permissions,
     /// The signature dictionaries reported already, so one reached twice is named once.
     seen_values: BTreeSet<ObjectId>,
-    /// The fields and widgets visited already, so a cycle ends and a merged dictionary that
-    /// is both a field and an annotation is unsigned once.
+    /// The fields and widgets visited already, and the arrays of fields read, so a cycle ends and
+    /// a merged dictionary that is both a field and an annotation is unsigned once.
     seen_fields: BTreeSet<ObjectId>,
     /// The names of the fields met, each built once from its parent's.
     names: Names,
@@ -394,17 +394,15 @@ impl Walk<'_> {
         };
         found.form = Some(Site::of(form));
         let resolved = self.document.resolve(form);
-        let Some(fields) = resolved.as_dict().and_then(|form| {
-            self.document
-                .get_key(form, "Fields")
-                .as_array()
-                .map(<[Object]>::to_vec)
-        }) else {
+        let Some(form) = resolved.as_dict() else {
             return;
         };
-        // Depth first in the tree's order, each object once ([`Self::visit`]): §12.7.4.1 sets no
-        // depth, and what is written directly in another is as deep as the file nests it.
-        let mut waiting: Vec<Object> = fields.into_iter().rev().collect();
+        // Depth first in the tree's order, each object once ([`Self::visit`]) and each array once
+        // ([`array_once`]): §12.7.4.1 sets no depth, so nothing else ends the walk.
+        let mut waiting: Vec<Object> = Vec::new();
+        if let Some(fields) = array_once(self.document, form.get("Fields"), &mut self.seen_fields) {
+            waiting.extend(fields.iter().rev().cloned());
+        }
         while let Some(entry) = waiting.pop() {
             let resolved = self.document.resolve(&entry);
             let Some(dict) = resolved.as_dict() else {
@@ -413,7 +411,7 @@ impl Walk<'_> {
             if !self.visit(&entry, dict, Reached::Field, FIELD_IS_DIRECT, found) {
                 continue;
             }
-            if let Some(kids) = self.document.get_key(dict, "Kids").as_array() {
+            if let Some(kids) = array_once(self.document, dict.get("Kids"), &mut self.seen_fields) {
                 waiting.extend(kids.iter().rev().cloned());
             }
         }
@@ -440,8 +438,9 @@ impl Walk<'_> {
 
     /// One field or widget: whether it is new, and the signature it holds if any.
     ///
-    /// `false` where the object was visited already, which ends a cycle and stops a merged
-    /// dictionary from being reported twice.
+    /// `false` where the object was visited already, which stops a merged dictionary from being
+    /// reported twice. A field written directly in an array is new at every meeting, and it is
+    /// [`array_once`] that ends a cycle through one.
     fn visit(
         &mut self,
         entry: &Object,
@@ -840,6 +839,28 @@ pub(super) fn remaining(document: &Document) -> Vec<SignatureAt> {
     find_without_verifying(document)
 }
 
+/// The array `entry` holds or names, unless it names one `seen` holds already.
+///
+/// A field written directly has no identity to remember, and it is met again only through an
+/// object above it: a field, which the walks remember when they enter it, or an array (§7.3.10
+/// lets any object be labelled as an indirect one), which is remembered here (ADR 9598).
+fn array_once(
+    document: &Document,
+    entry: Option<&Object>,
+    seen: &mut BTreeSet<ObjectId>,
+) -> Option<Arc<[Object]>> {
+    let entry = entry?;
+    let Object::Array(items) = document.resolve(entry) else {
+        return None;
+    };
+    if let Some(id) = entry.as_reference()
+        && !seen.insert(id)
+    {
+        return None;
+    }
+    Some(items)
+}
+
 /// [`find`]'s walk, reporting names only.
 fn find_without_verifying(document: &Document) -> Vec<SignatureAt> {
     let mut out = Vec::new();
@@ -865,31 +886,26 @@ fn find_without_verifying(document: &Document) -> Vec<SignatureAt> {
         }
     };
     let form = document.get_key(&catalog, "AcroForm");
-    if let Some(fields) = form.as_dict().and_then(|form| {
-        document
-            .get_key(form, "Fields")
-            .as_array()
-            .map(<[Object]>::to_vec)
-    }) {
+    if let Some(form) = form.as_dict() {
+        // Each object and each array once, as in [`Walk::form`].
         let mut entered: BTreeSet<ObjectId> = BTreeSet::new();
-        let mut queue: Vec<Object> = fields;
+        let mut queue: Vec<Object> = Vec::new();
+        if let Some(fields) = array_once(document, form.get("Fields"), &mut entered) {
+            queue.extend(fields.iter().cloned());
+        }
         while let Some(entry) = queue.pop() {
+            let resolved = document.resolve(&entry);
+            let Some(dict) = resolved.as_dict() else {
+                continue;
+            };
             if let Some(id) = entry.as_reference()
                 && !entered.insert(id)
             {
                 continue;
             }
-            let resolved = document.resolve(&entry);
-            let Some(dict) = resolved.as_dict() else {
-                continue;
-            };
             visit(dict, entry.as_reference(), &mut out);
-            if let Some(kids) = document
-                .get_key(dict, "Kids")
-                .as_array()
-                .map(<[Object]>::to_vec)
-            {
-                queue.extend(kids);
+            if let Some(kids) = array_once(document, dict.get("Kids"), &mut entered) {
+                queue.extend(kids.iter().cloned());
             }
         }
     }

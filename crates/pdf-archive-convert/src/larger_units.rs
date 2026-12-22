@@ -154,6 +154,7 @@ pub(super) fn restate(
     document: &Document,
     failing: &BTreeSet<usize>,
     pages: &[Option<Page>],
+    written: Option<&super::as_drawn::Drawn>,
     spare: &mut Spare,
 ) -> Result<Restated, Because> {
     let mut out = Restated::default();
@@ -206,10 +207,8 @@ pub(super) fn restate(
         let (prepend, closing) = match page.dict.get("Contents") {
             None | Some(Object::Null) => (None, None),
             Some(Object::Reference(_) | Object::Array(_)) => {
-                let (content, issues) = page.content_with_report(document);
-                if !issues.is_empty() {
-                    return Err(Because::NotBuiltYet(CONTENT_DID_NOT_DECODE));
-                }
+                let content = preserve::content_as_written(document, page, written)
+                    .ok_or(Because::NotBuiltYet(CONTENT_DID_NOT_DECODE))?;
                 let depths = preserve::bracket_depths(document, &content, &page.resources)?;
                 let prepend_at = spare.take(document).ok_or(Because::NotBuiltYet(NO_SPARE))?;
                 let closing_at = spare.take(document).ok_or(Because::NotBuiltYet(NO_SPARE))?;
@@ -260,8 +259,9 @@ pub(super) fn restate(
 
 impl Restatement {
     /// The page's dictionary in the new units: its boxes, its `/UserUnit`, and its `/Contents`
-    /// bracketed. `photographed` says the content is a photograph's, which leaves nothing open.
-    pub(super) fn write(&self, out: &mut Dictionary, photographed: bool) {
+    /// bracketed. `balanced` says the content is one this conversion wrote to leave nothing open: a
+    /// photograph's, or one marks were relocated onto.
+    pub(super) fn write(&self, out: &mut Dictionary, balanced: bool) {
         for (key, rect) in &self.boxes {
             out.insert(
                 Name::new(key.as_bytes()),
@@ -271,7 +271,7 @@ impl Restatement {
         if let Some(unit) = self.user_unit {
             out.insert(Name::new(&b"UserUnit"[..]), Object::Real(unit));
         }
-        let closing = if photographed {
+        let closing = if balanced {
             self.closing_balanced
         } else {
             self.closing

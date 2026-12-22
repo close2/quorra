@@ -48,11 +48,6 @@ pub(crate) const CMYK: &[u8] = include_bytes!("../../../../data/icc/GRACoL2006_C
 pub(crate) const ASSUMED_INKS: &[u8] =
     include_bytes!("../../../../data/icc/quorra-assumed-inks.icc");
 
-/// Why the `DeviceN` `/DefaultCMYK` could not be built for this document.
-///
-/// §10.4.2.5's transform produces `DeviceRGB`, so the alternate space this construction needs is
-/// an **RGB** ICC profile: writing the transform's three numbers into a space of any other family
-/// would be asserting an arithmetic the clause does not state.
 /// Why the `DeviceN` default is not written where the content could not be read to the end.
 const DEVICE_N_UNREAD: &str = "the content of this file could not be read to the end, so it \
      cannot be said whether a DeviceCMYK mark is painted with overprinting on under overprint mode \
@@ -66,6 +61,11 @@ const DEVICE_N_BLENDED: &str = "this file paints in DeviceCMYK with overprinting
      component it names replaces the backdrop's, so the window would move (ISO 32000-2 11.7.4.3, \
      doc/adr/6798)";
 
+/// Why the `DeviceN` `/DefaultCMYK` could not be built for this document.
+///
+/// §10.4.2.5's transform produces `DeviceRGB`, so the alternate space this construction needs is
+/// an **RGB** ICC profile: writing the transform's three numbers into a space of any other family
+/// would be asserting an arithmetic the clause does not state.
 const NO_RGB_ALTERNATE: &str = "the DeviceN DefaultCMYK this file needs states ISO 32000-2 \
      §10.4.2.5's transform, whose result is RGB, so its alternate space has to be an RGB ICC \
      profile — and the profile this conversion has is of another colour family. Supply the \

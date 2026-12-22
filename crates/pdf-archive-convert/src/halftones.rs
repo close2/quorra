@@ -62,7 +62,6 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-use pdf_archive::Outcome;
 use pdf_syntax::Document;
 use pdf_syntax::object::{Object, ObjectId};
 
@@ -230,14 +229,9 @@ pub(super) fn removal(document: &Document, input: &pdf_archive::Report) -> Resul
         if judgement.id != SITE {
             continue;
         }
-        let Outcome::Failed { places, total } = &judgement.outcome else {
-            continue;
-        };
-        if places.len() != *total {
-            return Err(refused);
-        }
-        for finding in places {
-            let id = finding.place.object.ok_or(refused.clone())?;
+        let places = super::sites::places_failed(judgement)?;
+        for place in places {
+            let id = place.object.ok_or(refused.clone())?;
             let object = document.get(id);
             let halftone = match &object {
                 Object::Dictionary(dict) => dict,
@@ -546,14 +540,9 @@ fn complete_findings(input: &pdf_archive::Report, site: &str) -> Option<BTreeSet
         if judgement.id != site {
             continue;
         }
-        let Outcome::Failed { places, total } = &judgement.outcome else {
-            continue;
-        };
-        if places.len() != *total {
-            return None;
-        }
-        for finding in places {
-            named.insert(finding.place.object?);
+        let places = super::sites::places_failed(judgement).ok()?;
+        for place in places {
+            named.insert(place.object?);
         }
     }
     Some(named)

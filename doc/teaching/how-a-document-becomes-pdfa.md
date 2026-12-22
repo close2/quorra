@@ -521,9 +521,15 @@ requirement before `decide`, or when the conditions on copying a conforming sour
 `crates/pdf-archive-convert/src/rewrite.rs::convert` walks the document through `pdf_syntax`'s
 serializer with one `Rewriter` deciding, object by object, what is replaced: the same closure walk
 `optimize` uses, except that a changed object is *replaced* so every reference lands on the new one.
-Each `Rewrite` variant reaches every place its requirement is about and nothing else, and its count
-of places done becomes the `changed` the report prints as *(1 done)*. Nothing in `rewrite.rs`
-decides anything; the objects it inserts were built in stage 2. What it writes into the trailer is
+Each `Rewrite` variant reaches every place its requirement is about and nothing else — every place
+that failed, not the sample of them a judgement carries for the report (ADR 9597) — and its count
+of places done becomes the `changed` the report prints as *(1 done)*, with the objects it was
+written in (ADR 9594). Nothing in `rewrite.rs`
+decides anything; the objects it inserts were built in stage 2. Where several rewrites change one
+object, each starts from what the last one wrote and never from the source again: a page tree root
+is repaired before appended pages join its `/Kids`, relocated marks go around whatever `/Contents`
+the page holds by then, a photograph included (ADR 9592), and the parent tree gains its entries
+before it loses a removed annotation's (ADR 9593). What it writes into the trailer is
 the serializer's: §14.4's `/ID`, keeping the source's permanent identifier where the source states
 one that ISO 32000-2 Table 15 would call one, sixteen bytes or more, and otherwise both halves the
 digest of the bytes written (`kept_permanent_identifier`, ADR 7229). The serializer is also the
@@ -733,7 +739,7 @@ flowchart TD
 `crates/pdf-model/src/appearance.rs`, `crates/pdf-archive-convert/src/inline_filters.rs`,
 `crates/pdf-archive-convert/src/prepare/history_entries.rs`, `crates/pdf-archive-convert/src/xfdf.rs`, ADR 0927, ADR 1014, ADR
 1123, ADR 1285, ADR 2130, ADR 2306, ADR 2394, ADR 2516, ADR 2518, ADR 2562, ADR 2600, ADR 2747, ADR 3358, ADR 4065, ADR 6629,
-ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197, ADR 7229, ADR 7382, ADR 8453, ADR 8501, ADR 8621, ADR 8677, ADR 8701, ADR 8733, ADR 8773, ADR 8878, ADR 9102, ADR 9134, ADR 9166, ADR 9167, ADR 9278, ADR 9407, ADR 9431, ADR 9447, ADR 9601, ADR 9471, ADR 2820, ADR 9487, ADR 9551 and ADR 9552, `crates/pdf-archive-convert/src/attach.rs`,
+ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197, ADR 7229, ADR 7382, ADR 8453, ADR 8501, ADR 8621, ADR 8677, ADR 8701, ADR 8733, ADR 8773, ADR 8878, ADR 9102, ADR 9134, ADR 9166, ADR 9167, ADR 9278, ADR 9407, ADR 9431, ADR 9447, ADR 9601, ADR 9471, ADR 2820, ADR 9487, ADR 9551, ADR 9552, ADR 9592, ADR 9593, ADR 9594 and ADR 9597, `crates/pdf-archive-convert/src/attach.rs`,
 `crates/pdf-archive-convert/src/halftones.rs`, ADR 1270. Redraw it when a page stating a loss may carry text that
 is neither a fact computed from the file nor the fixed vocabulary, when a remedy is carried out
 without an `xmpMM:History` entry, or when `rewrite.rs` starts deciding.
@@ -759,9 +765,10 @@ the font pass embeds Liberation Sans for `Helv` without a second implementation.
 is taken only where settling is allowed, the first output does not stand, and one of three things
 is true — the conversion constructed appearances, the output fails a requirement the source met (a
 regression), or a requirement this pass changed something for still fails — and the second output
-stands. `settle::fold` adds what the second pass decided
-to the first pass's report, and the `Conversion`'s `settled` field names each requirement it
-answered.
+stands. `settle::fold` adds everything the second pass decided, wrote and took away
+to the first pass's report, a requirement both passes decided keeping both decisions because either
+may cost a loss the other does not (`Decided::again`, ADR 9595), and the `Conversion`'s `settled`
+field names each requirement it answered.
 
 Then the last two checks. `stands_as_departed` is `conforms`, which is the strict verdict (a failure
 the ecosystem tolerates still fails it, ADR 7509), narrowed only by a departure the
@@ -777,7 +784,7 @@ flowchart TD
     ACHIEVED["Achieved: conforms, still_failing, regressions"]
     SETTLE{"settling allowed, the first output does not stand, and<br/>appearances constructed, a regression, or a changed row still failing?"}
     SECOND["settle.rs::second_conversion: run_pass over the output, settling cleared<br/>ADR 2534"]
-    FOLD["settle::fold: Conversion.settled, the second pass's rows and faces"]
+    FOLD["settle::fold: Conversion.settled, and every record of the second pass<br/>ADR 9595"]
     STANDS{"stands_as_departed and no signature remains?"}
     WRITE["the sink: the one file"]
     REFUSED["report.refused: declined_output names what still fails"]
@@ -791,7 +798,7 @@ flowchart TD
 
 **Maintenance note.** Depends on: `crates/pdf-archive-convert/src/lib.rs`,
 `crates/pdf-archive-convert/src/settle.rs`, `crates/pdf-archive-convert/src/report.rs`,
-`crates/pdf-archive/src/lib.rs`, ADR 0947, ADR 2534, ADR 2795 and ADR 2803. Redraw it when a
+`crates/pdf-archive/src/lib.rs`, ADR 0947, ADR 2534, ADR 2795, ADR 2803 and ADR 9595. Redraw it when a
 second pass may run for a
 reason other than those three, when settling may nest, or when a file can be written
 whose output verdict was not taken.
@@ -810,7 +817,10 @@ caller through `crates/pdf-archive-convert/src/lib.rs::Converted`'s `conversion`
 - **For a person**, `Conversion::render` on the error stream. The invoice's opens
   *PDF/A-2b: 153 of the requirements this file was held to were already met*, gives each decided
   requirement two lines — `graphics/image-interpolation-is-off (ISO 19005-2 section 6.2.8.1) — 1
-  place(s)` and *changed with your authorisation: an image's /Interpolate is set false …* — says
+  place(s)` and *changed with your authorisation: an image's /Interpolate is set false …* — and one
+  naming the objects it was written in, prints every list of what was removed, kept or restated
+  (`crates/pdf-archive-convert/src/report/records.rs`, which a list added to `Conversion` does not
+  compile without, ADR 9594), says
   *settled by a second conversion over this one's own output, because that output held what no
   pass over the source judged: fonts/font-programs-embedded*, names both
   substituted fonts, and ends *the output was held to PDF/A-2b again and conforms, over 161
@@ -833,7 +843,8 @@ caller through `crates/pdf-archive-convert/src/lib.rs::Converted`'s `conversion`
   screens' and the origins' files beside the halftone a press no longer screens with and the origin
   it no longer places it at (`PRESERVED_THRESHOLD_SCREEN`, `PRESERVED_HALFTONE_ORIGIN`, ADR 9471).
 - **For a program**, `Conversion::to_json` under `--report=json`: the same report as RFC 0002
-  section 4.5's JSON, one key per field — `decided` with each row's `decision` word and `rewrite`
+  section 4.5's JSON, one key per field — `decided` with each row's `decision` word and `rewrite`, the `objects` it was written in and, where the second pass decided the row too, its
+  answer as `second_conversion` (ADRs 9594, 9595)
   (a refused row's `because` word and `reason` instead, and its `cause` where a reader's own error
   stopped the step, ADR 6653; a `tolerated` object where the validator found a tolerance, ADR
   7789), `achieved`, `substituted_fonts`, `constructed_appearances`, `recorded_in_xmp_history`, `settled`,
@@ -900,7 +911,8 @@ flowchart TD
 `crates/pdf-model/src/xmp.rs`,
 `crates/quorra-transform/src/bin/quorra-transform.rs`, `crates/pdf-transform/src/executor.rs`,
 `crates/quorra-transform/src/bin/quorra-transform-worker.rs`, `crates/pdf-transform/src/lib.rs`
-(`Exit`, `Report::exit`, `Report::failure_to_json`, `Unopened`, `shortfall_json`), `crates/pdf-archive-convert/src/profiles.rs`, ADR 0927, ADR 2140, ADR 6269, ADR 6653, ADR 7789, ADR 7853, ADR 9134, ADR 9167, ADR 9367, ADR 9391, ADR 9407, ADR 9431, ADR 9447 and ADR 9471. Redraw it
+(`Exit`, `Report::exit`, `Report::failure_to_json`, `Unopened`, `shortfall_json`), `crates/pdf-archive-convert/src/profiles.rs`, ADR 0927, ADR 2140, ADR 6269, ADR 6653, ADR 7789, ADR 7853, ADR 9134, ADR 9167, ADR 9367, ADR 9391, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9594 and ADR 9595,
+`crates/pdf-archive-convert/src/report/records.rs`. Redraw it
 when an exit status joins or leaves, when a
 field joins the report without joining both its forms, when the statement page
 (`Conversion.statement`) stops being named in the report, or when the tool loop leaves the caller.

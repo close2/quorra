@@ -1,6 +1,6 @@
 # 9558 — A field tree is walked to its end
 
-Status: accepted. Session 3178. Review 3166 finding A13. Clauses: ISO 32000-2 §12.6.2,
+Status: accepted, amended by ADR 9598 (an array is remembered too). Session 3178. Review 3166 finding A13. Clauses: ISO 32000-2 §12.6.2,
 §12.7.4.1; ISO 19005-2 and ISO 19005-4 sections 6.4.1, 6.4.3. Builds on ADRs 2154, 2448, 4393.
 
 ## Context

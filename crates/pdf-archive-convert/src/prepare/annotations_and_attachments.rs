@@ -1129,10 +1129,7 @@ pub(super) fn the_attached_files(
             Site::Object(at) => document.get(at).as_dict().cloned(),
         };
         let form = form.ok_or(Because::NotBuiltYet(XFA_NOT_REMOVABLE))?;
-        Some(
-            super::super::attach::xfa_resource(document, &form)
-                .ok_or(Because::NotBuiltYet(XFA_NOT_READABLE))?,
-        )
+        Some(super::super::attach::xfa_resource(document, &form)?)
     } else {
         None
     };
@@ -1562,13 +1559,6 @@ const XFA_FILE_NAME: &str = "original-xfa.xdp";
 const XFA_NOT_REMOVABLE: &str = "this configuration keeps the XFA resource as an embedded file, \
      and the interactive form dictionary the catalog's AcroForm names is not one this conversion \
      can reach — so there is no resource to keep and the removal beside it does not happen either";
-
-/// Why an XFA resource this conversion cannot read stops the attachment.
-const XFA_NOT_READABLE: &str = "this configuration keeps the XFA resource as an embedded file, \
-     and §12.7.3's Table 224 makes the entry a stream or an array of packets whose streams are \
-     the resource end to end. This document's XFA is neither shape, or one of its streams will \
-     not decode — so what could be attached is part of a resource rather than the resource, and \
-     the removal beside it does not happen either";
 
 /// What the annotations [`Rewrite::AnnotationFlags`](super::super::rewrite::Rewrite) gives a flags
 /// entry draw, which decides whether the `Print` bit it writes prints anything (ADR 4853).

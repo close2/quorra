@@ -47,7 +47,6 @@
 
 use std::collections::BTreeSet;
 
-use pdf_archive::report::Outcome;
 use pdf_syntax::Document;
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
 
@@ -94,14 +93,9 @@ pub(crate) fn restate(
 /// naming no object, or one past the bound the validator cut its list at.
 pub(crate) fn bound_name_objects(input: &pdf_archive::Report) -> Option<Vec<ObjectId>> {
     let judgement = input.failures().find(|judgement| judgement.id == ROW)?;
-    let Outcome::Failed { places, total } = &judgement.outcome else {
-        return None;
-    };
-    // A list cut at the validator's bound names objects this module never sees.
-    if places.len() != *total {
-        return None;
-    }
-    places.iter().map(|finding| finding.place.object).collect()
+    // A list cut at the validator's own bound names objects this module never sees.
+    let places = super::super::sites::places_failed(judgement).ok()?;
+    places.iter().map(|place| place.object).collect()
 }
 
 /// Every object the output reaches from the trailer where no font route ran: the source's objects,

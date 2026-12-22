@@ -133,10 +133,6 @@ const NOT_INTO_THAT_KEY: &str = "a font program is filed under a key its format 
      key Table 124 gives it is FontFile or FontFile2, whose stream states lengths of the program's \
      own parts that this conversion does not compute";
 
-/// Why a finding list the validator shortened keeps its refusal.
-const NOT_ALL_NAMED: &str = "more font programs are misfiled than the validator's report names, \
-     so refiling the ones it named would leave the others failing";
-
 /// Why a program no font dictionary in the file names keeps its refusal.
 const NO_DICTIONARY: &str = "a font program the validator named is reached through a font \
      dictionary, or a descriptor written inside one, that this conversion's walk of the file's \
@@ -517,19 +513,9 @@ fn programs_named(input: &pdf_archive::Report) -> Result<BTreeSet<ObjectId>, Bec
         .failures()
         .filter(|judgement| judgement.id == REQUIREMENT)
     {
-        let Outcome::Failed { places, total } = &judgement.outcome else {
-            continue;
-        };
-        if places.len() != *total {
-            return Err(Because::NotBuiltYet(NOT_ALL_NAMED));
-        }
-        for finding in places {
-            named.insert(
-                finding
-                    .place
-                    .object
-                    .ok_or(Because::NotBuiltYet(NO_DICTIONARY))?,
-            );
+        let places = super::sites::places_failed(judgement)?;
+        for place in places {
+            named.insert(place.object.ok_or(Because::NotBuiltYet(NO_DICTIONARY))?);
         }
     }
     Ok(named)

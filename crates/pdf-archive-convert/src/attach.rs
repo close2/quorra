@@ -510,27 +510,99 @@ pub(super) fn filed_as(stem: &str, at: ObjectId, extension: &str) -> String {
 /// streams in the order the array states them, end to end, and nothing between them: the first
 /// opens the document element and the last closes it.
 ///
-/// `None` where the entry is neither shape, where an array is not wholly pairs of a string and a
-/// stream, or where a stream will not decode — there is then no whole resource to keep, and the
-/// caller refuses by name rather than attaching part of one (ADR 2997).
-pub(super) fn xfa_resource(document: &Document, form: &Dictionary) -> Option<Vec<u8>> {
+/// # Errors
+///
+/// [`XFA_NOT_READABLE`] where the entry is neither shape, where an array is not wholly pairs of a
+/// string and a stream, or where a stream will not decode: there is then no whole resource to
+/// keep, and part of one is not attached (ADR 2997). [`XFA_TOO_LONG`] where the packets together
+/// are longer than this reader holds of one stream: an array may name one stream any number of
+/// times, and the file attached is one stream of the output (ADR 9596).
+pub(super) fn xfa_resource(document: &Document, form: &Dictionary) -> Result<Vec<u8>, Because> {
+    let unreadable = || Because::NotBuiltYet(XFA_NOT_READABLE);
+    let most = document.limits().max_stream_len;
     let entry = document.get_key(form, "XFA");
     if let Some(stream) = entry.as_stream() {
         return document
             .decoded_stream_data(stream)
-            .map(|bytes| bytes.to_vec());
+            .map(|bytes| bytes.to_vec())
+            .ok_or_else(unreadable);
     }
-    let packets = entry.as_array()?;
+    let packets = entry.as_array().ok_or_else(unreadable)?;
     if packets.is_empty() || !packets.len().is_multiple_of(2) {
-        return None;
+        return Err(unreadable());
     }
     let mut out = Vec::new();
     for [name, packet] in packets.as_chunks::<2>().0 {
         if !matches!(document.resolve(name), Object::String(_)) {
-            return None;
+            return Err(unreadable());
         }
         let packet = document.resolve(packet);
-        out.extend_from_slice(&document.decoded_stream_data(packet.as_stream()?)?);
+        let data = packet
+            .as_stream()
+            .and_then(|stream| document.decoded_stream_data(stream))
+            .ok_or_else(unreadable)?;
+        if out.len().saturating_add(data.len()) > most {
+            return Err(Because::NotBuiltYet(XFA_TOO_LONG));
+        }
+        out.extend_from_slice(&data);
     }
-    (!out.is_empty()).then_some(out)
+    if out.is_empty() {
+        return Err(unreadable());
+    }
+    Ok(out)
+}
+
+/// Why an XFA resource that cannot be read whole is not kept as a file.
+const XFA_NOT_READABLE: &str = "this configuration keeps the XFA resource as an embedded file, \
+     and §12.7.3's Table 224 makes the entry a stream or an array of packets whose streams are \
+     the resource end to end. This document's XFA is neither shape, or one of its streams will \
+     not decode — so what could be attached is part of a resource rather than the resource, and \
+     the removal beside it does not happen either";
+
+/// Why an XFA resource longer than one stream may be is not kept as a file.
+const XFA_TOO_LONG: &str = "this configuration keeps the XFA resource as an embedded file, and the \
+     packets this document's XFA array names are together longer than this reader holds of one \
+     stream, which the file would be; what could be attached is part of a resource rather than the \
+     resource, and the removal beside it does not happen either";
+
+#[cfg(test)]
+mod tests {
+    use pdf_syntax::object::Object;
+    use pdf_syntax::{Document, Limits};
+
+    use super::xfa_resource;
+
+    /// ADR 9596: Annex K's array may name one stream many times, so the resource it states is
+    /// longer than the file by whatever the array says; past what this reader holds of one stream
+    /// it is refused rather than built.
+    #[test]
+    fn an_xfa_array_naming_one_packet_a_thousand_times_is_bounded_as_one_stream_is() {
+        const PACKET: usize = 1000;
+        let packets = "(template) 2 0 R ".repeat(1000);
+        let bytes = format!(
+            "%PDF-1.7\n1 0 obj\n<< /Type /Catalog /AcroForm << /XFA [{packets}] >> >>\nendobj\n\
+             2 0 obj\n<< /Length {PACKET} >>\nstream\n{}\nendstream\nendobj\n\
+             trailer\n<< /Size 3 /Root 1 0 R >>\n",
+            "x".repeat(PACKET)
+        );
+        let kept = |most: usize| {
+            let limits = Limits {
+                max_stream_len: most,
+                ..Limits::DEFAULT
+            };
+            let document = Document::open_with_limits(bytes.clone().into_bytes(), limits)
+                .expect("the fixture opens");
+            let catalog = document.catalog().expect("a catalog");
+            let Object::Dictionary(form) = document.get_key(&catalog, "AcroForm") else {
+                panic!("a form");
+            };
+            xfa_resource(&document, &form).map_or(0, |resource| resource.len())
+        };
+        assert_eq!(
+            kept(PACKET * 1000),
+            PACKET * 1000,
+            "at the bound it is whole"
+        );
+        assert_eq!(kept(PACKET * 999), 0, "and past it nothing is kept");
+    }
 }

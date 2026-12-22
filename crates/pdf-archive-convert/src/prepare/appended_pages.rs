@@ -70,6 +70,7 @@ pub(super) fn the_preserved_pages(
     recovery: super::super::recovered::Stated<'_>,
     met_at_no_cost: &BTreeSet<&'static str>,
     substitutes: Option<&Substitutes>,
+    as_drawn: Option<&super::super::as_drawn::Drawn>,
     runs: &[super::super::WrittenRun],
     type3_widths: &[super::super::RestatedType3Width],
     rebuilt: Option<&super::super::parent_tree::Rebuilt>,
@@ -199,6 +200,10 @@ pub(super) fn the_preserved_pages(
         Vec::new()
     };
     let outside_the_tree = tagged::marks_may_stand_outside(plan.authorised, plan.target);
+    let content = ContentKept {
+        substitutes,
+        as_drawn,
+    };
     // ADR 6149: where nobody answered the site and all the removal takes is appearances, the
     // relocation is the default — and only the relocation. Every way the operator's `preserve`
     // would reach an appended page instead (a tagged document, marks with nowhere to land, either
@@ -229,7 +234,8 @@ pub(super) fn the_preserved_pages(
                 // A refused relocation leaves the numbers it took unused rather than numbering
                 // objects nothing writes.
                 let before = spare.next;
-                let relocated = relocate_marks(document, site, removals, flags, &marks, spare)?;
+                let relocated =
+                    relocate_marks(document, site, removals, flags, &marks, content, spare)?;
                 if !relocated.fallback.is_empty() {
                     spare.next = before;
                     return Ok(None);
@@ -282,7 +288,7 @@ pub(super) fn the_preserved_pages(
                     unkept,
                 )));
             }
-            relocate_marks(document, site, removals, flags, &marks, spare)
+            relocate_marks(document, site, removals, flags, &marks, content, spare)
                 .map(|relocated| Some((site, relocated, Vec::new(), unkept)))
         })
         .transpose()?
@@ -1790,6 +1796,18 @@ impl<'a> FlagAnswers<'a> {
             .is_some_and(|hidden| (hidden.kept.is_some() || !self.shown) && hidden.at.contains(&at))
     }
 
+    /// Every annotation the answer takes off its page.
+    pub(super) fn removed(&self) -> BTreeSet<ObjectId> {
+        self.hidden.map_or_else(BTreeSet::new, |hidden| {
+            hidden
+                .at
+                .iter()
+                .copied()
+                .filter(|at| self.removes(*at))
+                .collect()
+        })
+    }
+
     /// Whether the answer keeps the annotation on its page, written with flags that show it.
     fn shows(&self, at: ObjectId) -> bool {
         self.hidden
@@ -1838,6 +1856,53 @@ const DRAWN_ON_NO_DEVICE: &str = "an annotation to be removed states flags under
      page's content would show everybody what its producer showed nobody, so they are not kept, \
      and this configuration does not accept losing them";
 
+/// What the pages draw once the edits of their own content are made, which is what marks relocated
+/// onto one go over.
+#[derive(Clone, Copy)]
+struct ContentKept<'a> {
+    /// The pages photographed, whose content and resources are the photograph's.
+    substitutes: Option<&'a Substitutes>,
+    /// The content streams written as this reader drew them.
+    as_drawn: Option<&'a super::super::as_drawn::Drawn>,
+}
+
+impl<'a> ContentKept<'a> {
+    /// How many graphics states `page`'s content leaves open, and the resources its names are in.
+    ///
+    /// # Errors
+    ///
+    /// [`Because::NotBuiltYet`] with the sentence that sends the page's marks to an appended page.
+    fn kept_by(
+        self,
+        document: &Document,
+        page: &'a pdf_model::Page,
+        id: ObjectId,
+    ) -> Result<(usize, &'a pdf_syntax::object::Dictionary), Because> {
+        if let Some(photograph) = self
+            .substitutes
+            .and_then(|substitutes| substitutes.photographs.get(&id))
+        {
+            return Ok((0, &photograph.resources));
+        }
+        // The `q`/`Q` count must be taken over *all* of the page's content, so a part that
+        // does not decode — an `LZWDecode` stream the reader does not implement, a damaged one —
+        // would leave the count short and the closing stream unbalanced. That page's marks take an
+        // appended page rather than a miscounted relocation (trap 5: an unsupported input stays
+        // loud). §7.8.2 concatenates the parts into the one sequence §8.4.2 is about.
+        let content = preserve::content_as_written(document, page, self.as_drawn)
+            .ok_or(Because::NotBuiltYet(CONTENT_DID_NOT_DECODE))?;
+        let depth = preserve::producer_open_depth(document, &content, &page.resources)?;
+        if page
+            .dict
+            .get("Contents")
+            .is_some_and(|stated| !preserve::contents_are_references(document, stated))
+        {
+            return Err(Because::NotBuiltYet(preserve::CONTENTS_NOT_REFERENCED));
+        }
+        Ok((depth, &page.resources))
+    }
+}
+
 /// Decides, per page, which forbidden-annotation marks relocate onto the producer's page.
 ///
 /// **The construction `doc/adr/1123` builds.** Marks are grouped by the page they were on, because
@@ -1851,6 +1916,7 @@ fn relocate_marks(
     removals: &ForbiddenAnnotations,
     flags: &FlagAnswers<'_>,
     marks: &[(&RemovedAnnotation, preserve::Marks)],
+    content: ContentKept<'_>,
     spare: &mut Spare,
 ) -> Result<RelocationPlan, Because> {
     let tree = pdf_model::Pages::new(document);
@@ -1883,28 +1949,13 @@ fn relocate_marks(
             fall_back(&mut plan, PAGE_NOT_RESOLVED);
             continue;
         };
-        // The `q`/`Q` count must be taken over *all* of the producer's content, so a part that
-        // does not decode — an `LZWDecode` stream the reader does not implement, a damaged one —
-        // would leave the count short and the closing stream unbalanced. That page's marks take an
-        // appended page rather than a miscounted relocation (trap 5: an unsupported input stays
-        // loud). §7.8.2 concatenates the parts into the one sequence §8.4.2 is about.
-        let (content, issues) = page.content_with_report(document);
-        if !issues.is_empty() {
-            fall_back(&mut plan, CONTENT_DID_NOT_DECODE);
-            continue;
-        }
-        let depth = match preserve::producer_open_depth(document, &content, &page.resources) {
-            Ok(depth) => depth,
+        let (depth, resources) = match content.kept_by(document, &page, page_id) {
+            Ok(kept) => kept,
             Err(Because::NotBuiltYet(reason)) => {
                 fall_back(&mut plan, reason);
                 continue;
             }
             Err(other) => return Err(other),
-        };
-        let original = page.dict.get("Contents").cloned().unwrap_or(Object::Null);
-        let Some(original) = preserve::contents_parts(document, &original) else {
-            fall_back(&mut plan, preserve::CONTENTS_NOT_REFERENCED);
-            continue;
         };
         let remaining = remaining_unhidden_rects(document, &page, &removals.at, flags);
         let mut on_page: Vec<preserve::OnPage> = Vec::new();
@@ -1932,11 +1983,7 @@ fn relocate_marks(
                 continue;
             }
             on_page.push(preserve::OnPage::of(
-                document,
-                &page.resources,
-                &marks,
-                rect,
-                &mut taken,
+                document, resources, &marks, rect, &mut taken,
             ));
             relocated_rows.push(Preserved {
                 site,
@@ -1951,8 +1998,7 @@ fn relocate_marks(
         if on_page.is_empty() {
             continue;
         }
-        let (relocated, written) =
-            preserve::relocate_a_page(document, depth, &original, &page.resources, on_page, spare)?;
+        let (relocated, written) = preserve::relocate_a_page(document, depth, on_page, spare)?;
         plan.relocations.insert(page_id, relocated);
         plan.written.extend(written);
         plan.rows.extend(relocated_rows);

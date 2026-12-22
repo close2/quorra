@@ -15,7 +15,10 @@ impl Rewriter<'_> {
     /// A stream object: the `XObject` rules, and the filter chain.
     #[expect(
         clippy::too_many_lines,
-        reason = "one branch per rewrite that replaces a whole stream, each with the two or                   three sentences saying why its bytes and its dictionary change together, and                   the branches are tried in an order a reader has to be able to see. Splitting                   them across functions would hide that order behind calls"
+        reason = "one branch per rewrite that replaces a whole stream, each with the two or \
+                  three sentences saying why its bytes and its dictionary change together, and \
+                  the branches are tried in an order a reader has to be able to see. Splitting \
+                  them across functions would hide that order behind calls"
     )]
     pub(super) fn rewrite_stream(
         &self,
@@ -458,16 +461,6 @@ impl Rewriter<'_> {
         Rewritten::Carried
     }
 
-    /// A content stream whose bytes one of the three content repairs wrote, with the edits every
-    /// other rewrite makes to the dictionary of the same object.
-    ///
-    /// A repair of a content stream's bytes changes its `/Filter`, `/DecodeParms` and `/Length`
-    /// and nothing else of its dictionary, and the dictionary still answers to every row that
-    /// asks something of it: a form's `/Resources` may hold a font written directly inside it
-    /// that `sites::cid_to_gid_maps` named the form a holder of (ADR 2722), and a form's own
-    /// entries are `rewrite_xobject`'s. So the replacement's dictionary is given the same edits
-    /// the stream's would have been given had its bytes crossed untouched (ADR 2860). Anything
-    /// other than a stream is returned as it stands.
     /// Counts the framing edits one metadata stream carries — the two cuts, the restatement in
     /// UTF-8 and the header's `begin` respelled — wherever the branch that writes it is: their
     /// bytes are what every later packet writer starts from, so whichever of them writes the
@@ -513,6 +506,16 @@ impl Rewriter<'_> {
         }
     }
 
+    /// A content stream whose bytes one of the three content repairs wrote, with the edits every
+    /// other rewrite makes to the dictionary of the same object.
+    ///
+    /// A repair of a content stream's bytes changes its `/Filter`, `/DecodeParms` and `/Length`
+    /// and nothing else of its dictionary, and the dictionary still answers to every row that
+    /// asks something of it: a form's `/Resources` may hold a font written directly inside it
+    /// that `sites::cid_to_gid_maps` named the form a holder of (ADR 2722), and a form's own
+    /// entries are `rewrite_xobject`'s. So the replacement's dictionary is given the same edits
+    /// the stream's would have been given had its bytes crossed untouched (ADR 2860). Anything
+    /// other than a stream is returned as it stands.
     fn with_its_dictionary_rewritten(
         &self,
         id: ObjectId,

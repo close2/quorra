@@ -2046,6 +2046,7 @@ impl HistoryReads {
         reads: &Reads<'_>,
         catalog: Option<&pdf_syntax::object::Dictionary>,
         packets: Edited<'_>,
+        removed_annotations: &BTreeSet<ObjectId>,
     ) -> Self {
         let &Reads {
             plan,
@@ -2116,7 +2117,7 @@ impl HistoryReads {
         // Read before any page is composed, because an appended page's parent tree key comes after
         // every key the rebuild hands out (`doc/adr/2674`).
         let parent_tree = asked(wanted(Rewrite::ParentTreeRebuilt), || {
-            super::parent_tree::Rebuilt::of(document)
+            super::parent_tree::Rebuilt::of(document, removed_annotations)
         });
         Self {
             history_cut,
@@ -2569,13 +2570,20 @@ impl Prepared {
             fields: fields_described.as_ref().ok(),
             history: None,
         };
+        // What the two annotation rows take off their pages, which the parent tree is rebuilt
+        // without and the appended pages keep the marks of.
+        let flag_answers = FlagAnswers::of(plan, hidden_annotations.as_ref().ok());
+        let mut removed_annotations = flag_answers.removed();
+        if let Ok(forbidden) = &forbidden_annotations {
+            removed_annotations.extend(forbidden.at.iter().copied());
+        }
         let HistoryReads {
             history_cut,
             history_cut_recorded,
             information,
             stated_information,
             parent_tree,
-        } = HistoryReads::of(&reads, catalog.as_ref(), packets);
+        } = HistoryReads::of(&reads, catalog.as_ref(), packets, &removed_annotations);
         let edited = Edited {
             history: history_cut.as_ref().ok(),
             ..packets
@@ -2602,7 +2610,7 @@ impl Prepared {
             properties.as_ref(),
             fresh.as_ref(),
             forbidden_annotations.as_ref(),
-            &FlagAnswers::of(plan, hidden_annotations.as_ref().ok()),
+            &flag_answers,
             embedded_files.as_ref(),
             intent.is_ok() || states_an_output_intent(document, catalog.as_ref()),
             remedies,
@@ -2617,6 +2625,7 @@ impl Prepared {
                 properties.as_ref().ok(),
             ),
             substitutes.as_ref().ok(),
+            as_drawn.as_ref().ok(),
             stated_runs(plan, &failed, as_drawn.as_ref().ok()),
             stated_type3_widths(plan, &failed, type3_widths.as_ref().ok()),
             parent_tree.as_ref().ok(),
@@ -3219,7 +3228,7 @@ impl Prepared {
         // absence: §7.7.3.3's Table 31 makes four of the five boxes optional and §14.11.2.1
         // gives each of those a default that is another box in the same file (`doc/adr/1210`).
         let boundaries = asked(wanted(Rewrite::PageBoundaryRemoved), || {
-            super::boundaries::removal(document, input, &mut spare)
+            super::boundaries::removal(document, input, as_drawn.as_ref().ok(), &mut spare)
         });
         let already = Already {
             packet_headers: headers,

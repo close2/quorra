@@ -447,7 +447,8 @@ impl FaceAuthority {
         match self {
             Self::Shipped => "a face this program ships",
             Self::Operator => {
-                "a program the converting operator named, who states it may lawfully be embedded                  for unlimited, universal rendering"
+                "a program the converting operator named, who states it may lawfully be embedded \
+                 for unlimited, universal rendering"
             }
             Self::Machine => {
                 "the face installed on the converting machine that this viewer drew the font from, \
@@ -761,6 +762,9 @@ pub(super) struct Substitutes {
     /// photographed, each of which the output writes without the entry (ISO 32000-2 §7.7.3.4: a
     /// page stating its own resources inherits none; `doc/adr/3193`).
     pub(super) inherited_by_none: BTreeSet<ObjectId>,
+    /// The structure elements among [`Self::written`]: the source's own, without the leaves that
+    /// named a photographed page (`untagged`). Every other edit of an element starts from them.
+    pub(super) untagged_elements: BTreeSet<ObjectId>,
     /// The font objects the pages selected that no object of the output holds once the
     /// photographs have taken their pages' content and resources (`photographed::taken_away`,
     /// `doc/adr/3193`).

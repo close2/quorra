@@ -2053,7 +2053,21 @@ pub(super) struct CompletedOrders {
     pub(super) properties: Option<(ObjectId, Dictionary)>,
     /// The `/OCProperties` value the catalog is to state, where it states one directly.
     pub(super) in_catalog: Option<Dictionary>,
+    /// How many entries have been compared: each configuration reads its own array and every
+    /// group, so the work and the arrays written are the product of two counts.
+    compared: usize,
 }
+
+/// The most entries [`completed_orders`] compares over every configuration.
+///
+/// Hundreds of configurations over a thousand groups are inside it, and a file stating more is
+/// refused by name: the arrays the correction writes would be many times the file (ADR 9596).
+const MOST_ORDER_ENTRIES: usize = 1 << 20;
+
+/// Why the `/Order` arrays of too many configurations over too many groups are not completed.
+const ORDERS_TOO_LONG: &str = "this file states so many optional content configurations over so \
+     many groups that Order arrays naming every group in each would be many times the file's own \
+     length, so none is completed and the configurations keep the arrays their producer wrote";
 
 /// How deep an `/Order` array's nesting is followed.
 ///
@@ -2091,13 +2105,10 @@ pub(super) fn completed_orders(document: &Document) -> Result<CompletedOrders, B
     let mut found = CompletedOrders::default();
     let mut rebuilt = properties.clone();
     let mut any_direct = false;
+    let named: BTreeSet<ObjectId> = listed.iter().filter_map(Object::as_reference).collect();
     let unlisted: Vec<Object> = census
         .iter()
-        .filter(|id| {
-            !listed
-                .iter()
-                .any(|entry| entry.as_reference() == Some(**id))
-        })
+        .filter(|id| !named.contains(id))
         .copied()
         .map(Object::Reference)
         .collect();
@@ -2112,12 +2123,12 @@ pub(super) fn completed_orders(document: &Document) -> Result<CompletedOrders, B
             continue;
         };
         let replacement = match (key, entry) {
-            ("D", entry) => one_configuration(document, entry, &groups, &mut found),
+            ("D", entry) => one_configuration(document, entry, &groups, &mut found)?,
             (_, Object::Array(items)) => {
                 let mut out = Vec::with_capacity(items.len());
                 let mut changed = false;
                 for item in items.iter() {
-                    match one_configuration(document, item, &groups, &mut found) {
+                    match one_configuration(document, item, &groups, &mut found)? {
                         Some(value) => {
                             out.push(value);
                             changed = true;
@@ -2134,7 +2145,7 @@ pub(super) fn completed_orders(document: &Document) -> Result<CompletedOrders, B
                 let resolved = document.resolve(entry);
                 let items = resolved.as_array().map_or_default(<[Object]>::to_vec);
                 for item in &items {
-                    if one_configuration(document, item, &groups, &mut found).is_some() {
+                    if one_configuration(document, item, &groups, &mut found)?.is_some() {
                         return Err(Because::NotBuiltYet(ORDER_NOT_REACHABLE));
                     }
                 }
@@ -2382,13 +2393,24 @@ fn one_configuration(
     entry: &Object,
     groups: &[Object],
     found: &mut CompletedOrders,
-) -> Option<Object> {
+) -> Result<Option<Object>, Because> {
     let resolved = document.resolve(entry);
-    let configuration = resolved.as_dict()?;
+    let Some(configuration) = resolved.as_dict() else {
+        return Ok(None);
+    };
     let order = document.get_key(configuration, "Order");
-    let order = order.as_array()?;
+    let Some(order) = order.as_array() else {
+        return Ok(None);
+    };
     let mut referenced = BTreeSet::new();
-    order_references(order, 0, &mut referenced);
+    let read = order_references(order, 0, &mut referenced);
+    found.compared = found
+        .compared
+        .saturating_add(read)
+        .saturating_add(groups.len());
+    if found.compared > MOST_ORDER_ENTRIES {
+        return Err(Because::NotBuiltYet(ORDERS_TOO_LONG));
+    }
     let missing: Vec<Object> = groups
         .iter()
         .filter(|group| {
@@ -2399,39 +2421,43 @@ fn one_configuration(
         .cloned()
         .collect();
     if missing.is_empty() {
-        return None;
+        return Ok(None);
     }
     let mut completed = order.to_vec();
     completed.extend(missing);
     if let Some(at) = entry.as_reference() {
         found.at.insert(at, completed);
-        return None;
+        return Ok(None);
     }
     let mut out = configuration.clone();
     out.insert(Name::new(&b"Order"[..]), Object::Array(completed.into()));
-    Some(Object::Dictionary(out))
+    Ok(Some(Object::Dictionary(out)))
 }
 
 /// Every optional content group an `/Order` array references, however deeply nested.
 ///
 /// The entries are read as the array states them rather than resolved, which is what the
 /// validator's own reading of this rule does: §8.11.4.3 makes the array's elements optional
-/// content group dictionaries and arrays, and a group is named by reference.
-fn order_references(order: &[Object], depth: usize, into: &mut BTreeSet<ObjectId>) {
+/// content group dictionaries and arrays, and a group is named by reference. Returns how many
+/// entries were read.
+fn order_references(order: &[Object], depth: usize, into: &mut BTreeSet<ObjectId>) -> usize {
     if depth >= MAX_ORDER_DEPTH {
-        return;
+        return 0;
     }
+    let mut read = order.len();
     for entry in order {
         match entry {
             Object::Reference(id) => {
                 into.insert(*id);
             }
             Object::Array(nested) => {
-                order_references(nested, depth.saturating_add(1), into);
+                let nested = order_references(nested, depth.saturating_add(1), into);
+                read = read.saturating_add(nested);
             }
             _ => {}
         }
     }
+    read
 }
 
 /// Why a deprecated XMP packet header attribute could not be cut out.
@@ -2759,12 +2785,13 @@ pub(super) fn type3_notdef_renames(
             .iter()
             .map(|item| document.resolve(item))
             .collect();
+        let stated: BTreeSet<&[u8]> = differences
+            .iter()
+            .filter_map(Object::as_name)
+            .map(Name::as_bytes)
+            .collect();
         let taken = |candidate: &str| {
-            procedures.get(candidate).is_some()
-                || differences.iter().any(|item| {
-                    item.as_name()
-                        .is_some_and(|name| name.as_bytes() == candidate.as_bytes())
-                })
+            procedures.get(candidate).is_some() || stated.contains(candidate.as_bytes())
         };
         // One more candidate than there are names in the two places, so one of them is free.
         let bound = procedures.len().saturating_add(differences.len());
@@ -3606,12 +3633,8 @@ pub(super) fn colorant_entries(
         if judgement.id != "graphics/spot-colourants-appear-in-the-colorants-dictionary" {
             continue;
         }
-        let Outcome::Failed { places, .. } = &judgement.outcome else {
-            continue;
-        };
-        for finding in places {
-            let (Some(id), Some(colourant)) = (finding.place.object, finding.place.name.as_ref())
-            else {
+        for place in places_failed(judgement)? {
+            let (Some(id), Some(colourant)) = (place.object, place.name.as_ref()) else {
                 return Err(Because::NotBuiltYet(COLORANTS_NOT_REACHABLE));
             };
             let colourant = colourant.clone().into_bytes();
@@ -4642,7 +4665,34 @@ mod tests {
     use pdf_syntax::object::{Object, ObjectId};
     use pdf_syntax::{Document, Limits};
 
-    use super::{Because, Holding, PLACES_CUT_SHORT, places_failed};
+    use super::{Because, Holding, PLACES_CUT_SHORT, completed_orders, places_failed};
+
+    /// A document whose `/OCProperties` lists `groups` groups and states `configurations`
+    /// configurations, each with an empty `/Order`.
+    fn configurations_missing_every_group(configurations: usize, groups: usize) -> Document {
+        let listed = (10..groups.saturating_add(10))
+            .map(|number| format!("{number} 0 R"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let configs = "<< /Order [] >> ".repeat(configurations);
+        Document::open(
+            format!(
+                "%PDF-1.7\n1 0 obj\n<< /Type /Catalog /OCProperties << /OCGs [{listed}] \
+                 /D << /Order [] >> /Configs [{configs}] >> >>\nendobj\n\
+                 trailer\n<< /Size 2 /Root 1 0 R >>\n"
+            )
+            .into_bytes(),
+        )
+        .expect("the fixture opens")
+    }
+
+    /// ADR 9596: every configuration missing every group gains them all, so the arrays written are
+    /// the product of two counts a small file states; past the bound the remedy refuses by name.
+    #[test]
+    fn orders_the_product_of_two_counts_long_are_refused() {
+        assert!(completed_orders(&configurations_missing_every_group(20, 100)).is_ok());
+        assert!(completed_orders(&configurations_missing_every_group(200, 10_000)).is_err());
+    }
 
     /// ISO 32000-2 §7.9.6 lets a node's `/Kids` name one node twice. Twenty levels of that are a
     /// million paths through twenty-three objects; the walk enters each node object once, so its

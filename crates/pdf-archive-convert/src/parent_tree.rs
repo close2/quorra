@@ -351,14 +351,17 @@ pub(super) struct Rebuilt {
 impl Rebuilt {
     /// The keys and entries every holder the parent tree loses takes, read from the structure tree.
     ///
-    /// Empty where the document has no structure tree or no holder is lost.
+    /// Empty where the document has no structure tree or no holder is lost. An annotation of
+    /// `removed` is no holder: the conversion takes it off its page and its object reference out
+    /// of the tree (`super::removed_structure`), so no element of the output claims it and an
+    /// entry would carry it there (`doc/adr/9593`).
     ///
     /// # Errors
     ///
     /// [`Because::NotBuiltYet`] with [`STRUCTURE_TOO_LARGE`], [`ITEM_AND_CONTAINER`],
     /// [`CLAIMED_INLINE_ONLY`], [`IDENTIFIER_TOO_LARGE`] or [`KEYS_TOO_MANY`], or with one of [`Planned::of`]'s refusals of a parent tree it
     /// cannot read.
-    pub(super) fn of(document: &Document) -> Result<Self, Because> {
+    pub(super) fn of(document: &Document, removed: &BTreeSet<ObjectId>) -> Result<Self, Because> {
         let Some(planned) = Planned::of(document)? else {
             return Ok(Self::default());
         };
@@ -418,6 +421,9 @@ impl Rebuilt {
             rebuilt.take(*holder, Holds::Sequences, Object::Array(array.into()));
         }
         for (object, claimants) in &claims.objects {
+            if removed.contains(object) {
+                continue;
+            }
             let value = document.get(*object);
             let Some(dict) = value.as_dict() else {
                 continue;
@@ -487,6 +493,8 @@ impl Rebuilt {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use pdf_syntax::{Document, Limits};
 
     use super::{IDENTIFIER_TOO_LARGE, MOST_SEQUENCE_SLOTS, Rebuilt};
@@ -531,10 +539,14 @@ mod tests {
     /// rather than sized from, and the last one inside it is written (`doc/adr/5624`).
     #[test]
     fn an_identifier_past_the_slots_is_refused_rather_than_sized_from() {
-        let refused = Rebuilt::of(&claiming(MOST_SEQUENCE_SLOTS)).map(|rebuilt| rebuilt.len());
+        let refused = Rebuilt::of(&claiming(MOST_SEQUENCE_SLOTS), &BTreeSet::new())
+            .map(|rebuilt| rebuilt.len());
         assert_eq!(refused, Err(Because::NotBuiltYet(IDENTIFIER_TOO_LARGE)));
-        let rebuilt =
-            Rebuilt::of(&claiming(MOST_SEQUENCE_SLOTS.saturating_sub(1))).expect("it is rebuilt");
+        let rebuilt = Rebuilt::of(
+            &claiming(MOST_SEQUENCE_SLOTS.saturating_sub(1)),
+            &BTreeSet::new(),
+        )
+        .expect("it is rebuilt");
         assert_eq!(rebuilt.len(), 1, "the page takes one entry");
         let Some((_, pdf_syntax::object::Object::Array(slots))) = rebuilt.pairs.first() else {
             panic!("a sequences entry: {:?}", rebuilt.pairs);

@@ -1014,8 +1014,7 @@ impl Loss {
                  mode is set to 0, or the mark is read through a DeviceN DefaultCMYK, to which \
                  ISO 32000-2 8.6.7 does not apply the mode: on a press, black text knocks out the \
                  colour beneath it where it overprinted. Nothing in this viewer's window moves, \
-                 and the report names every graphics state changed and the pages whose \
-                 DeviceCMYK marks it governed"
+                 and the report names every object it was written in"
             }
             Self::LanguageIdentifier => {
                 "a Lang entry that is not a language identifier - on the catalog, a structure \
@@ -2376,11 +2375,6 @@ const NOT_BUILT_YET: &str = "this converter does not yet meet this requirement; 
      doc/pdf-a-conversion-limits.md names the resource or the decision each remaining one waits \
      on, and no file is written rather than one wearing a claim it has not earned";
 
-/// Decides what to do about every requirement the document failed.
-///
-/// The middle stage, as a pure function of the validator's report and the caller's
-/// authorisations. **A requirement absent from [`REMEDIES`] and [`WRITER_EMITS`] is refused by
-/// name** — never passed over, and never answered by a rewrite invented here.
 /// The rewrite the table answers one requirement with, where it answers it with exactly one.
 ///
 /// **Read off [`REMEDIES`] rather than written down a second time**, so that a `preserve` remedy
@@ -2573,6 +2567,10 @@ fn bound_names_answer(
 }
 
 /// The decision the table takes about one requirement the document failed.
+///
+/// The middle stage, as a pure function of the validator's report and the caller's
+/// authorisations. **A requirement absent from [`REMEDIES`] and [`WRITER_EMITS`] is refused by
+/// name** — never passed over, and never answered by a rewrite invented here.
 ///
 /// `answers` is the caller's authorisations and `configured`, the operator's own answer to a row
 /// where the configuration gave one; the table asks it of each rule a compound row names
@@ -2966,8 +2964,6 @@ fn appearance_answer(
     }
 }
 
-/// A rewrite that loses `losses`: authorised where every one of them was, and the question a
-/// person has to answer otherwise.
 /// The collapse's answer: a statement where every collapse selects a producer's stream, the loss
 /// `field-appearances` where a button's states named none and are written drawing nothing
 /// (ADR 3461), and the loss `unselected-appearance` where an appearance dictionary selected no
@@ -3022,6 +3018,8 @@ fn extra_states_beside_nothing(authorised: Authorisations, prepared: &Prepared) 
     losing(losses, rewrite, authorised)
 }
 
+/// A rewrite that loses `losses`: authorised where every one of them was, and the question a
+/// person has to answer otherwise.
 pub(super) fn losing(losses: Losses, rewrite: Rewrite, authorised: Authorisations) -> Decision {
     if authorised.grants_all(losses) {
         Decision::Authorised { losses, rewrite }

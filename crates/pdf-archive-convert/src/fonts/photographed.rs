@@ -592,6 +592,7 @@ fn untag(
     let pages: BTreeSet<ObjectId> = taken_here.iter().map(|(id, _)| *id).collect();
     let untagged = super::untagged::untag(document, &pages)?;
     for (id, element) in untagged.written {
+        substitutes.untagged_elements.insert(id);
         substitutes.written.insert(id, element);
     }
     for (id, at) in taken_here {

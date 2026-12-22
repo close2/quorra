@@ -287,9 +287,9 @@ impl Rewriter<'_> {
     /// > tree.
     ///
     /// The root is an ancestor of every page, so it is the only node whose count changes. The
-    /// producer's own number is added to rather than recomputed: a file whose count was wrong
-    /// before this conversion is wrong in the same way afterwards, and correcting it is a change
-    /// no failed requirement asked for.
+    /// number is added to rather than recomputed: `node` holds the count and the kids as their own
+    /// rows' rewrites left them ([`Self::restate_page_count`], [`Self::restate_page_tree_node`]),
+    /// and where neither was asked the producer's number is one no failed requirement questions.
     fn append_the_pages(
         &self,
         node: &mut Dictionary,
