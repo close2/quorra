@@ -2722,6 +2722,9 @@ fn decide_by_the_table(
         }
         return Decision::Mechanical(Rewrite::WholeFileRewritten);
     }
+    if only_the_trailer_is_past_a_limit(judgement) {
+        return Decision::Mechanical(Rewrite::WholeFileRewritten);
+    }
     if let Some(answered) = drew_nothing_answer(judgement, configured, prepared) {
         return answered;
     }
@@ -2753,6 +2756,29 @@ fn row_answer(
         || answer_of(answer, authorised, prepared),
         Decision::Refused,
     )
+}
+
+/// Whether a value past one of ISO 19005-2 section 6.1.13's limits stands in a trailer alone.
+///
+/// The rewrite writes a trailer of its own — ISO 32000-2 §7.5.5's Table 15 entries, with nothing
+/// of the source's carried but the objects they name — so such a value is one the output does not
+/// hold. The four rows read objects and trailers, and only a trailer is a place with neither an
+/// object nor a page. A list cut at its bound says nothing of the places past it.
+fn only_the_trailer_is_past_a_limit(judgement: &Judgement) -> bool {
+    const READ_IN_TRAILERS: [&str; 4] = [
+        "implementation-limits/integer-values",
+        "implementation-limits/name-lengths",
+        "implementation-limits/real-values",
+        "implementation-limits/string-lengths",
+    ];
+    let pdf_archive::report::Outcome::Failed { places, total } = &judgement.outcome else {
+        return false;
+    };
+    READ_IN_TRAILERS.contains(&judgement.id)
+        && places.len() == *total
+        && places
+            .iter()
+            .all(|finding| finding.place.object.is_none() && finding.place.page.is_none())
 }
 
 /// ISO 19005-2 section 6.1.13's two rows where `super::integer_reals` answers them other than

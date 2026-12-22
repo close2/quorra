@@ -1606,8 +1606,8 @@ pub fn to_unicode(document: &Document, dict: &Dictionary) -> tounicode::ToUnicod
     } else if map.damaged() {
         crate::repair::noted(document, &crate::repair::TO_UNICODE_DAMAGED, at());
     }
-    if map.truncated().is_some() {
-        crate::repair::noted(document, &crate::repair::TO_UNICODE_PAST_A_BOUND, at());
+    if let Some(bound) = map.truncated() {
+        document.record_cut(tounicode::cut(bound, at()));
     }
     map
 }

@@ -142,7 +142,8 @@ pub(super) fn complete(document: &Document, survey: Option<&Survey>) -> Result<C
     Ok(out)
 }
 
-/// Every content stream object, with the resource dictionary in force inside it.
+/// Every content stream object, with the resource dictionary in force inside it: a page's is the
+/// one §7.7.3.4 has it inherit where it states none.
 ///
 /// The resources are wanted for one thing only: §8.9.7 lets an inline image's `/CS` name a colour
 /// space the resources define, and the component count is what says where its data ends.
@@ -154,14 +155,9 @@ pub(super) fn streams(
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
     for page in pages.every().into_iter().flatten() {
-        let resources = document
-            .get_key(&page.dict, "Resources")
-            .as_dict()
-            .cloned()
-            .unwrap_or_default();
         for entry in contents_of(document, &page.dict) {
             if seen.insert(entry) {
-                out.push((entry, resources.clone()));
+                out.push((entry, Dictionary::clone(&page.resources)));
             }
         }
     }
@@ -180,7 +176,7 @@ pub(super) fn streams(
             .or_else(|| {
                 pages
                     .get(opened.page)
-                    .and_then(|page| document.get_key(&page.dict, "Resources").as_dict().cloned())
+                    .map(|page| Dictionary::clone(&page.resources))
             })
             .unwrap_or_default();
         out.push((id, resources));

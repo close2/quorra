@@ -33,7 +33,7 @@ use std::collections::BTreeSet;
 use super::closure::Edits;
 use crate::Document;
 use crate::object::{Dictionary, Name, Object, ObjectId};
-use crate::repair::{self, Site};
+use crate::repair::Site;
 
 /// Table 225's bit 2, `AppendOnly`.
 const APPEND_ONLY: i64 = 1 << 1;
@@ -104,8 +104,7 @@ impl Edited<'_> {
             }
         }
         if let Object::Reference(id) = current {
-            self.document
-                .record_repair(&repair::REFERENCE_CHAIN_TOO_DEEP, Site::Object(id));
+            self.document.record_long_chain(id, |id| self.get(id));
         }
         Object::Null
     }

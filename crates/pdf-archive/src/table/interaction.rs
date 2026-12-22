@@ -7,9 +7,8 @@
 //! difference is the whole of PDF/A-4's change of posture: ISO 19005-2 forbids everything that
 //! could execute or that reaches outside the file, while ISO 19005-4 permits ECMAScript and
 //! additional-actions dictionaries and puts the restriction on *when a processor may run them*
-//! instead. The rows below are split wherever that happens, because a row's predicate cannot
-//! see which target it is being judged for — a rule the two parts state differently is two
-//! rows, each citing the part that states it.
+//! instead. The rows below are split wherever that happens: a rule the two parts state
+//! differently is two rows, each citing the part that states it.
 //!
 //! The four sharpest divergences, each a row of its own:
 //!
@@ -32,11 +31,10 @@
 //! # The rows no document can fail
 //!
 //! This is the tranche where a processor's obligations are thickest, because part 4's whole change
-//! of posture is to permit a construct and constrain what a reader *does* with it. Seven rows here
-//! are [`Check::Processor`] — displaying an annotation's `/Contents`, rendering a form field from
-//! its appearance rather than its value, running ECMAScript only on an explicit user action,
-//! showing the target of a `GoToR`, `GoToE`, `URI` or `SubmitForm` action, performing the four
-//! permitted named actions, and Annex B's two sentences about displaying 3D artwork. They are
+//! of posture is to permit a construct and constrain what a reader *does* with it. The rows
+//! that are [`Check::Processor`] — displaying an annotation's `/Contents`, rendering a form field
+//! from its appearance rather than its value, running ECMAScript only on an explicit user action,
+//! and showing the target of a `GoToR` action are among them — are
 //! carried and named rather than left out, and they sit outside the coverage denominator: counting
 //! them as debts this crate owes overstated the gap, and counting them as met would claim
 //! something about a *program* in a verdict about a file.
@@ -2341,7 +2339,7 @@ fn digest_covers_the_whole_file(exam: &Examination<'_>, findings: &mut Findings)
 /// - **PKCS#7** is the parse, [`pdf_signature::cms::signed_data`], as far as it goes: a value that
 ///   is not a `ContentInfo` wrapping a `SignedData` is not the object the annex names. What the
 ///   parse cannot settle — the annex's reference to RFC 2315 rather than RFC 5652 — is the row
-///   beside this one, and stays unchecked for its own reason.
+///   beside this one ([`pkcs7`]).
 /// - **The signer's certificate and one signer** are the parse's `signers` count and
 ///   [`pdf_signature::signature::signer_certificate`], which finds the certificate the
 ///   `SignerInfo` names among the ones the object carries and does not fall back to "the only

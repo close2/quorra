@@ -233,6 +233,18 @@ pub static SHIFTS: &[Shift] = &[
                   has no 12.8.5.3, and the PDF/A-4 row that cites it is 12.8.5.2's",
     },
     Shift {
+        clause: "14.7.4",
+        earlier: Earlier::Absent,
+        subject: "namespaces, which are PDF 2.0's; ISO 32000-1's own 14.7.4 is *Structure \
+                  Content*, and the names row reads a namespace's role map at PDF/A-4 alone",
+    },
+    Shift {
+        clause: "14.7.4.2",
+        earlier: Earlier::Absent,
+        subject: "the namespace dictionary, which is PDF 2.0's; ISO 32000-1's own 14.7.4.2 is \
+                  *Marked-Content Sequences as Content Items*, which 14.7.5.2 became",
+    },
+    Shift {
         clause: "14.7.5.1.1",
         earlier: Earlier::NumberedAndRetitled("14.7.4.1"),
         subject: "content items, which ISO 32000-1 states in its structure content's *General* \
@@ -267,6 +279,18 @@ pub static SHIFTS: &[Shift] = &[
         earlier: Earlier::Absent,
         subject: "embedded associated files, which are PDF 2.0's; ISO 32000-1 has no clause \
                   14.13, and the rows that cite it bind PDF/A-4 alone",
+    },
+    Shift {
+        clause: "14.13.5",
+        earlier: Earlier::Absent,
+        subject: "associated files linked to graphics objects, which are PDF 2.0's; ISO 32000-1 \
+                  has no clause 14.13, and the rows that cite it bind PDF/A-4 alone",
+    },
+    Shift {
+        clause: "14.13.7",
+        earlier: Earlier::Absent,
+        subject: "associated files linked to XObjects, which are PDF 2.0's; ISO 32000-1 has no \
+                  clause 14.13, and the rows that cite it bind PDF/A-4 alone",
     },
     Shift {
         clause: "14.8.6.1",

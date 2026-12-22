@@ -1052,19 +1052,14 @@ impl Interpreter<'_> {
     /// selects the font draws what was repaired, so it says so as well, once a page, as every
     /// other note here is said: at the first `Tf` of this page that selects the font, whether
     /// it was loaded for this page or served from the cache that outlives it. Not logged again,
-    /// since the load logged it at the font's own site. Two classes are left out because the
-    /// page already says their fault in words of its own (ADR 6213's decision 3): the
-    /// `/ToUnicode` bound, as [`Self::note_to_unicode_truncation`]'s limit, and the unreadable
-    /// program, as the refusal that names the substitute face.
+    /// since the load logged it at the font's own site. One class is left out because the
+    /// page already says its fault in words of its own (ADR 6213's decision 3): the unreadable
+    /// program, as the refusal that names the substitute face. A bound that cut the font's
+    /// `/ToUnicode` is no repair, and is [`Self::note_to_unicode_truncation`]'s limit.
     fn say_font_repairs(&mut self, font: &Font) {
-        /// The classes whose fault the page says in other words.
-        const SAID_OTHERWISE: [&pdf_syntax::RepairClass; 2] = [
-            &pdf_font::repair::TO_UNICODE_PAST_A_BOUND,
-            &pdf_font::repair::PROGRAM_UNREADABLE,
-        ];
         if let Font::Program(program) = font {
             for class in program.repaired() {
-                if !SAID_OTHERWISE.contains(class) {
+                if class.name != pdf_font::repair::PROGRAM_UNREADABLE.name {
                     self.unsupported.repair(class);
                 }
             }

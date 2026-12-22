@@ -119,6 +119,19 @@ pub const CUT_BY_RANGES: &str = "max_tounicode_ranges";
 /// What [`ToUnicode::truncated`] answers when one section's operands outran the buffer.
 pub const CUT_BY_OPERANDS: &str = "max_tounicode_operands";
 
+/// The cut [`ToUnicode::truncated`]'s answer is, for a map read at `at` (ADR 9630).
+pub(crate) fn cut(bound: &'static str, at: pdf_syntax::Site) -> pdf_syntax::Cut {
+    let (class, limit) = match bound {
+        CUT_BY_SINGLES => (&crate::repair::TO_UNICODE_SINGLES, MAX_SINGLES),
+        CUT_BY_RANGES => (&crate::repair::TO_UNICODE_RANGES, MAX_RANGES),
+        _ => (
+            &crate::repair::TO_UNICODE_OPERANDS,
+            MAX_SINGLES.saturating_mul(4),
+        ),
+    };
+    crate::repair::one_past(class, limit, at)
+}
+
 /// A source code as a lookup asks for it: its value, and the number of bytes it occupied where
 /// the caller knows it.
 ///

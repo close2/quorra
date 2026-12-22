@@ -7,6 +7,8 @@ use pdf_model::content::reader::ContentReader;
 use pdf_model::content::reader::LOOKAHEAD;
 use pdf_model::content::reader::NestedContent;
 use pdf_model::content::reader::WINDOW;
+use pdf_model::content::reader::issue_cut;
+use pdf_model::content::reader::refusal_cut;
 use pdf_syntax::Dictionary;
 use pdf_syntax::Object;
 use pdf_syntax::ObjectId;
@@ -170,8 +172,14 @@ impl Walk<'_> {
         }
         let begun = key.map(|key| (key, TextStart::of(state, &self.marks)));
         self.note_begun(begun.as_ref(), None);
-        let Ok(content) = NestedContent::of(self.document, stream, description.to_owned()) else {
-            return;
+        let content = match NestedContent::of(self.document, stream, description.to_owned()) {
+            Ok(content) => content,
+            Err(refusal) => {
+                if let Some(cut) = refusal_cut(&refusal, Site::Content(id)) {
+                    self.document.record_cut(cut);
+                }
+                return;
+            }
         };
         self.opened = self.opened.saturating_add(1);
         let place = id.map_or_else(|| Where::page(page), Where::object);
@@ -240,6 +248,11 @@ impl Walk<'_> {
         let site = Site::Content(id);
         for class in reader.lexical_repairs() {
             self.document.record_repair(class, site);
+        }
+        let issues = reader.take_issues();
+        let refused = issues.iter().filter_map(|issue| issue_cut(issue, site));
+        for cut in reader.cuts(site).chain(refused) {
+            self.document.record_cut(cut);
         }
         if let Some(ledger) = &mut self.ledger {
             ledger.leave();
@@ -446,27 +459,24 @@ impl Walk<'_> {
                     // Settled by the bound alone: the interpreter reads no further either, and
                     // logs it (ADR 3629).
                     let past_the_bound = !complete && scanned.image.is_err();
-                    Some((
-                        scanned.resume,
-                        scanned.image.ok(),
-                        scanned.repairs,
-                        past_the_bound,
-                    ))
+                    Some((scanned, past_the_bound))
                 } else {
                     None
                 }
             };
-            if let Some((resume, image, repairs, past_the_bound)) = settled {
+            if let Some((scanned, past_the_bound)) = settled {
                 // What reading the image needed goes with the stream's own repairs, to the page's
                 // or form's content site (ADR 3541).
-                for class in repairs {
-                    reader.note_repair(class);
-                }
+                reader.note_scan(&scanned);
                 if past_the_bound {
-                    reader.note_repair(&pdf_model::repair::CONTENT_PAST_A_BOUND);
+                    reader.note_cut(
+                        &pdf_model::repair::INLINE_IMAGE_LOOKAHEAD,
+                        bound.saturating_add(1),
+                        bound,
+                    );
                 }
-                reader.skip(resume);
-                if let Some(image) = image {
+                reader.skip(scanned.resume);
+                if let Ok(image) = scanned.image {
                     let place = Where::page(context.page);
                     self.stencil_mask(&image.dict, state, context);
                     self.image_space(&image.dict, &place, state, context, "an inline image");

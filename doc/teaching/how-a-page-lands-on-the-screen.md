@@ -319,9 +319,9 @@ same (`repaired`): a consumer that refuses a page with a mark missing reads the 
 `repaired` also carries each class of repair `pdf-font` logged loading a font the page selects
 with `Tf` (`LoadedFont::repaired`, said by `crates/pdf-model/src/content/font.rs`'s
 `Interpreter::say_font_repairs`), once a page, whether the font was loaded for this page or served
-from the cache that outlives it — which is what keeps the cache from changing the answer. The two
-classes the page already says in words of its own, an unreadable program and a `/ToUnicode`
-bound, are left out (ADR 6261).
+from the cache that outlives it — which is what keeps the cache from changing the answer. The one
+class the page already says in words of its own, an unreadable program, is left out (ADR 6261); a
+bound that cut a `/ToUnicode` is no repair, and the page names it as a limit reached (ADR 9630).
 
 ```mermaid
 flowchart TD

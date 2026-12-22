@@ -88,7 +88,12 @@ impl Document {
             Err(no_room) => {
                 // Two threads refusing at once record one refusal, which is the same refusal.
                 let _ = self.scan_refused.set(no_room);
-                self.record_repair(&crate::repair::SCAN_REFUSED, crate::repair::Site::WholeFile);
+                self.record_cut(crate::repair::Cut {
+                    bound: &crate::repair::WHOLE_FILE_SCAN_BYTES,
+                    at: crate::repair::Site::WholeFile,
+                    spent: no_room.length,
+                    limit: 0,
+                });
                 None
             }
         }

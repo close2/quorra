@@ -743,7 +743,8 @@ impl Interpreter<'_> {
         // reading's report, so a stream that met it is read. What lexing it repaired is a class
         // `run` logs at the stream's own site, whatever invoked it, and the log holds it once: the
         // module's third kind, where only whether a form marks is asked (ADR 4183).
-        let repaired = !reader.lexical_repairs().is_empty();
+        let repaired = !reader.lexical_repairs().is_empty()
+            || reader.cuts(self.content_site()).next().is_some();
         if repaired {
             scan.reports = true;
         }

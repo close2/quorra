@@ -744,6 +744,36 @@ mod tests {
         assert!(left.marked_obstacle.is_some());
     }
 
+    /// ISO 32000-2 §7.7.3.4 has a page inherit the `/Resources` it states none of, so a property
+    /// list its content names stands in the dictionary an ancestor states.
+    #[test]
+    fn a_property_list_of_inherited_resources_is_restated() {
+        let data = "/Span /L BDC EMC";
+        let text = format!(
+            "%PDF-1.7\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
+             2 0 obj\n<< /Type /Pages /Kids [4 0 R] /Count 1 /Resources << /Properties \
+             << /L 5 0 R >> >> >>\nendobj\n\
+             4 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Contents 6 0 R >>\nendobj\n\
+             5 0 obj\n<< /Lang (es_MX) >>\nendobj\n\
+             6 0 obj\n<< /Length {} >>\nstream\n{data}\nendstream\nendobj\n\
+             trailer\n<< /Root 1 0 R /Size 7 >>\n%%EOF\n",
+            data.len()
+        );
+        let document =
+            Document::open(text.into_bytes()).expect("the fixture is a well-formed file");
+        let values = Values {
+            catalog: "",
+            marked: "",
+        };
+        let restated = restate(&document, None, None, values);
+        let list = ObjectId {
+            number: 5,
+            generation: 0,
+        };
+        assert!(restated.dictionaries.contains_key(&list));
+        assert!(restated.marked_obstacle.is_none());
+    }
+
     /// ISO 19005-2 section 6.7.4 sends a `/Lang` to ISO 32000-1:2008, 14.9.2, whose grammar is
     /// RFC 3066's: `en-a`, a singleton with nothing after it, is a tag there and no BCP 47 tag, so
     /// the walk leaves it as the producer wrote it. `en_US` is a tag under neither.

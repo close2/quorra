@@ -133,14 +133,18 @@ impl Walk {
         closes
     }
 
-    /// Whether a walk `depth` levels down has passed `MAX_TREE_DEPTH` or `MAX_NODES_VISITED`: a
-    /// bound of this reader's, logged so that what lies past it is not read in silence.
+    /// Whether a walk `depth` levels down has passed `MAX_TREE_DEPTH` or `MAX_NODES_VISITED`:
+    /// bounds of this reader's, each a cut on the document's channel (ADR 9630).
     fn past_a_bound(&self, document: &Document, node: Node<'_>, depth: usize) -> bool {
-        let past = depth > MAX_TREE_DEPTH || self.visited > MAX_NODES_VISITED;
-        if past {
-            document.record_repair(&repair::PAGE_TREE_PAST_A_BOUND, site_of(node.id()));
-        }
-        past
+        let (bound, spent, limit) = if depth > MAX_TREE_DEPTH {
+            (&repair::PAGE_TREE_DEPTH, depth, MAX_TREE_DEPTH)
+        } else if self.visited > MAX_NODES_VISITED {
+            (&repair::PAGE_TREE_NODES, self.visited, MAX_NODES_VISITED)
+        } else {
+            return false;
+        };
+        document.record_cut(repair::cut(bound, site_of(node.id()), spent, limit));
+        true
     }
 
     /// Steps beneath `node`.
@@ -1198,8 +1202,12 @@ impl Pages<'_> {
                 current = parent;
             }
             if cut_short {
-                self.document
-                    .record_repair(&repair::PAGE_TREE_PAST_A_BOUND, Site::Object(id));
+                self.document.record_cut(repair::cut(
+                    &repair::PAGE_TREE_DEPTH,
+                    Site::Object(id),
+                    ancestry.len(),
+                    MAX_TREE_DEPTH,
+                ));
             }
             let mut walk = Walk::default();
             let start = Inherited {

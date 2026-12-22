@@ -690,7 +690,6 @@ pub static COVERAGE: &[(&RepairClass, Reading)] = &[
     (&repair::MARKED_CONTENT_UNBALANCED, Reading::Grammar),
     (&repair::PROPERTY_LIST_UNRESOLVED, Reading::Grammar),
     (&repair::CONTENTS_ENTRY_NOT_A_STREAM, Reading::Reader),
-    (&repair::CONTENT_PAST_A_BOUND, Reading::Reader),
     (&repair::INLINE_OBJECT_MALFORMED, Reading::Reader),
     (&repair::INLINE_IMAGE_KEY_TWICE, Reading::Reader),
     (

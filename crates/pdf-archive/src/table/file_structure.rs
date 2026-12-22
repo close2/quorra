@@ -789,6 +789,9 @@ fn nothing_after_the_end(exam: &Examination<'_>, findings: &mut Findings) {
     }
 }
 
+/// The fewest bytes ISO 32000-2 §7.5.5's Table 15 lets one half of a file identifier have.
+const SHORTEST_IDENTIFIER: usize = 16;
+
 /// ISO 19005-2 section 6.1.3, and ISO 19005-4 section 5.1 through ISO 32000-2 Table 15.
 ///
 /// The value is ISO 32000-2 §14.4's file identifier, which that clause makes "an array of two
@@ -837,13 +840,25 @@ fn nothing_after_the_end(exam: &Examination<'_>, findings: &mut Findings) {
 /// Where the chain cannot be read at all — a table [`pdf_syntax::xref::rebuild`] recovered by
 /// scanning states no sections — the merge is used instead. That is deliberately the weaker
 /// test: the alternative is to fail a document over a trailer this crate synthesised.
+///
+/// # What a stated value is, and how long
+///
+/// The entry is read as any other, through a reference where it is one: ISO 32000-2 §7.5.5's
+/// Table 15 asks for direct objects only where the trailer states `/Encrypt`, which this part
+/// forbids. A reference that reaches nothing states no identifier (§7.3.10).
+///
+/// ISO 32000-2 §7.5.5's Table 15 also states a length, which section 5.1 of ISO 19005-4 makes
+/// binding and ISO 32000-1 does not state, so it is asked at part 4 alone:
+///
+/// > Each PDF file identifier byte-string shall have a minimum length of 16 bytes.
 fn file_identifier(exam: &Examination<'_>, findings: &mut Findings) {
     let document = exam.document;
-    let governing = stated_trailer(document);
-    let Some(stated) = governing.get("ID") else {
+    let governing = stated_trailer(exam);
+    let stated = document.get_key(&governing, "ID");
+    if stated.is_null() {
         findings.record(Where::file().named("ID"), "the trailer states no ID");
         return;
-    };
+    }
     let Some(parts) = stated.as_array().filter(|parts| parts.len() == 2) else {
         findings.record(
             Where::file().named("ID"),
@@ -851,6 +866,7 @@ fn file_identifier(exam: &Examination<'_>, findings: &mut Findings) {
         );
         return;
     };
+    let part_four = matches!(exam.target, crate::Target::Four(_));
     for part in parts {
         match document.resolve(part).as_string() {
             None => findings.record(
@@ -860,6 +876,14 @@ fn file_identifier(exam: &Examination<'_>, findings: &mut Findings) {
             Some([]) => findings.record(
                 Where::file().named("ID"),
                 "one half of the trailer's ID is empty, so it identifies no contents",
+            ),
+            Some(half) if part_four && half.len() < SHORTEST_IDENTIFIER => findings.record(
+                Where::file().named("ID"),
+                format!(
+                    "one half of the trailer's ID is {} bytes long, where the base standard asks \
+                     for {SHORTEST_IDENTIFIER}",
+                    half.len()
+                ),
             ),
             Some(_) => {}
         }
@@ -1466,7 +1490,14 @@ fn catalog_version_key(exam: &Examination<'_>, findings: &mut Findings) {
         return;
     };
     let stated = document.get_key(&catalog, "Version");
+    if stated.is_null() {
+        return;
+    }
     let Some(name) = stated.as_name() else {
+        findings.record(
+            Where::file().named("Version"),
+            "the document catalog's Version is not a name",
+        );
         return;
     };
     let shaped = matches!(name.as_bytes(), [b'2', b'.', digit] if digit.is_ascii_digit());
@@ -1575,15 +1606,49 @@ fn for_each_value(
     }
 }
 
-/// Runs `visit` over every value of every object a cross-reference section names.
+/// Runs `visit` over every value of every object a cross-reference section names, and of every
+/// trailer the file states, each with where a finding about it is placed.
+///
+/// A trailer dictionary (ISO 32000-2 §7.5.5) is no indirect object, so the first population has
+/// none of them, and the limits are stated of the file. A cross-reference stream's dictionary
+/// (§7.5.8) is that stream's own, and is read with the trailers only where no section names the
+/// stream.
 fn for_each_object_value(
     exam: &Examination<'_>,
-    mut visit: impl FnMut(ObjectId, Option<&Name>, &Object),
+    mut visit: impl FnMut(&Where, Option<&Name>, &Object),
 ) {
     let bound = value_depth_bound(exam.document);
     for (id, object) in exam.objects() {
-        for_each_value(object, 0, bound, &mut |key, value| visit(*id, key, value));
+        let place = Where::object(*id);
+        for_each_value(object, 0, bound, &mut |key, value| {
+            visit(&place, key, value);
+        });
     }
+    for section in trailers_of_no_object(exam) {
+        let trailer = Object::Dictionary(section.trailer.clone());
+        for_each_value(&trailer, 0, bound, &mut |key, value| {
+            visit(&Where::file(), key, value);
+        });
+    }
+}
+
+/// The sections whose trailer no object of the population holds: every classic one, and a
+/// cross-reference stream no section names.
+fn trailers_of_no_object<'e>(
+    exam: &'e Examination<'_>,
+) -> impl Iterator<Item = &'e pdf_syntax::xref::SectionRecord> {
+    let mut placed = None;
+    exam.sections().iter().filter(move |section| {
+        section.classic
+            || !placed
+                .get_or_insert_with(|| {
+                    exam.placed_objects()
+                        .iter()
+                        .map(|(at, _)| *at)
+                        .collect::<std::collections::BTreeSet<_>>()
+                })
+                .contains(&section.offset)
+    })
 }
 
 /// What a report prints for a value that made a document fail a limit.
@@ -1618,12 +1683,12 @@ const SMALLEST_INTEGER: i64 = -2_147_483_648;
 fn integer_values(exam: &Examination<'_>, findings: &mut Findings) {
     // What the reader repaired here is read from its log (ADR 3477), beside the bytes.
     crate::repairs::record_logged(exam, "implementation-limits/integer-values", findings);
-    for_each_object_value(exam, |id, _, value| {
+    for_each_object_value(exam, |place, _, value| {
         if let Object::Integer(number) = value
             && (*number > LARGEST_INTEGER || *number < SMALLEST_INTEGER)
         {
             findings.record(
-                Where::object(id).named(number.to_string()),
+                place.clone().named(number.to_string()),
                 "an integer lies outside the range this part allows",
             );
         }
@@ -1645,19 +1710,19 @@ const SMALLEST_REAL: f64 = 1.175e-38;
 ///
 /// The real objects the limit bounds are those ISO 32000-2 §7.3.3 defines.
 fn real_values(exam: &Examination<'_>, findings: &mut Findings) {
-    for_each_object_value(exam, |id, _, value| {
+    for_each_object_value(exam, |place, _, value| {
         let Object::Real(number) = value else {
             return;
         };
         let magnitude = number.abs();
         if magnitude > LARGEST_REAL {
             findings.record(
-                Where::object(id).named(number.to_string()),
+                place.clone().named(number.to_string()),
                 "a real number is larger in magnitude than this part allows",
             );
         } else if magnitude > 0.0 && magnitude < SMALLEST_REAL {
             findings.record(
-                Where::object(id).named(number.to_string()),
+                place.clone().named(number.to_string()),
                 "a non-zero real number is nearer to zero than this part allows",
             );
         }
@@ -1685,12 +1750,12 @@ const LONGEST_STRING: usize = 32_767;
 ///
 /// The string objects the limit bounds are those ISO 32000-2 §7.3.4 defines.
 fn string_lengths(exam: &Examination<'_>, findings: &mut Findings) {
-    for_each_object_value(exam, |id, _, value| {
+    for_each_object_value(exam, |place, _, value| {
         if let Object::String(bytes) = value
             && bytes.len() > LONGEST_STRING
         {
             findings.record(
-                Where::object(id).named(shortened(bytes)),
+                place.clone().named(shortened(bytes)),
                 "a string is longer than this part allows",
             );
         }
@@ -1714,20 +1779,20 @@ const LONGEST_NAME: usize = 127;
 /// C.1 states it here. The record is cited beside this row's verdict because a validator counting
 /// the bytes the file wrote would disagree with it on every escaped name.
 fn name_lengths(exam: &Examination<'_>, findings: &mut Findings) {
-    let check = |id: ObjectId, name: &Name, findings: &mut Findings| {
+    let check = |place: &Where, name: &Name, findings: &mut Findings| {
         if name.as_bytes().len() > LONGEST_NAME {
             findings.record(
-                Where::object(id).named(shortened(name.as_bytes())),
+                place.clone().named(shortened(name.as_bytes())),
                 "a name is longer than this part allows",
             );
         }
     };
-    for_each_object_value(exam, |id, key, value| {
+    for_each_object_value(exam, |place, key, value| {
         if let Some(key) = key {
-            check(id, key, findings);
+            check(place, key, findings);
         }
         if let Object::Name(name) = value {
-            check(id, name, findings);
+            check(place, name, findings);
         }
     });
 }
@@ -1881,7 +1946,7 @@ const MOST_COLOURANTS: usize = 32;
 /// tintTransform]`, so the count is the length of the second element.
 fn devicen_colourants(exam: &Examination<'_>, findings: &mut Findings) {
     let document = exam.document;
-    for_each_object_value(exam, |id, _, value| {
+    for_each_object_value(exam, |place, _, value| {
         let Some(items) = value.as_array() else {
             return;
         };
@@ -1897,7 +1962,7 @@ fn devicen_colourants(exam: &Examination<'_>, findings: &mut Findings) {
         };
         if names.len() > MOST_COLOURANTS {
             findings.record(
-                Where::object(id).named(names.len().to_string()),
+                place.clone().named(names.len().to_string()),
                 "a DeviceN colour space names more colourants than this part allows",
             );
         }
@@ -2009,10 +2074,13 @@ const GREATEST_CID: u32 = 65_535;
 /// skipped.
 fn character_identifiers(exam: &Examination<'_>, findings: &mut Findings) {
     let document = exam.document;
-    for (id, object) in exam.objects() {
-        let Some(dict) = object.as_dict() else {
-            continue;
-        };
+    let indirect = exam
+        .objects()
+        .iter()
+        .filter_map(|(id, object)| Some((id, object.as_dict()?)));
+    // A font written directly in a resource dictionary states its CMap no less.
+    let direct = exam.direct_fonts().iter().map(|(id, font)| (id, font));
+    for (id, dict) in indirect.chain(direct) {
         if !states_name(document, dict, "Subtype", b"Type0") {
             continue;
         }
@@ -2122,27 +2190,49 @@ impl BoundName {
 /// A name's bytes are ISO 32000-2 §7.3.5's.
 fn bound_names_are_valid_utf8(exam: &Examination<'_>, findings: &mut Findings) {
     let document = exam.document;
+    let namespaces = matches!(exam.target, crate::Target::Four(_));
+    let mut judge = |place: Where, kind: BoundName, name: &Name| {
+        if name.as_str().is_none() {
+            findings.record(
+                place.named(shortened(name.as_bytes())),
+                format!("{} is not a valid UTF-8 sequence", kind.describe()),
+            );
+        }
+    };
     for (id, object) in exam.objects() {
-        for_each_bound_name(document, object, 0, &mut |kind, name| {
-            if name.as_str().is_none() {
-                findings.record(
-                    Where::object(*id).named(shortened(name.as_bytes())),
-                    format!("{} is not a valid UTF-8 sequence", kind.describe()),
-                );
-            }
+        for_each_bound_name(document, object, 0, namespaces, &mut |kind, name| {
+            judge(Where::object(*id), kind, name);
         });
+    }
+    // An element that states no `/Type` is known for one by where it stands in the tree, so the
+    // tree names it; the walk above has read the others.
+    let Some(tree) = pdf_model::structure::Tree::of(document) else {
+        return;
+    };
+    for (_, child) in tree.walk(document).items {
+        let pdf_model::structure::Child::Element(element) = child else {
+            continue;
+        };
+        if states_name(document, &element, "Type", b"StructElem") {
+            continue;
+        }
+        if let Object::Name(name) = document.get_key(&element, "S") {
+            judge(Where::file(), BoundName::StructureType, &name);
+        }
     }
 }
 
 /// Visits the names of one object that ISO 19005-2 section 6.1.8 binds.
 ///
-/// A structure element is recognised by its `/Type`, which ISO 32000-2 Table 355 makes optional;
-/// an element that omits it contributes nothing here, and its `/S` is reached anyway wherever the
-/// role map names the same type.
+/// A structure element is recognised here by its `/Type`, which ISO 32000-2 Table 355 makes
+/// optional; [`bound_names_are_valid_utf8`] reads one that omits it off the structure tree.
+/// `namespaces` is whether the target's base standard has §14.7.4's namespaces, whose role maps
+/// name structure types as the root's does.
 fn for_each_bound_name(
     document: &Document,
     object: &Object,
     depth: u32,
+    namespaces: bool,
     visit: &mut impl FnMut(BoundName, &Name),
 ) {
     if depth >= value_depth_bound(document) {
@@ -2153,12 +2243,14 @@ fn for_each_bound_name(
         Object::Array(items) => {
             colourants_of_a_colour_space(document, items, visit);
             for item in items.iter() {
-                for_each_bound_name(document, item, deeper, visit);
+                for_each_bound_name(document, item, deeper, namespaces, visit);
             }
         }
-        Object::Dictionary(dict) => bound_names_of_a_dictionary(document, dict, deeper, visit),
+        Object::Dictionary(dict) => {
+            bound_names_of_a_dictionary(document, dict, deeper, namespaces, visit);
+        }
         Object::Stream(stream) => {
-            bound_names_of_a_dictionary(document, &stream.dict, deeper, visit);
+            bound_names_of_a_dictionary(document, &stream.dict, deeper, namespaces, visit);
         }
         _ => {}
     }
@@ -2208,20 +2300,18 @@ fn bound_names_of_a_dictionary(
     document: &Document,
     dict: &Dictionary,
     deeper: u32,
+    namespaces: bool,
     visit: &mut impl FnMut(BoundName, &Name),
 ) {
     for key in ["BaseFont", "FontName"] {
-        if let Some(Object::Name(name)) = dict.get(key) {
-            visit(BoundName::Font, name);
+        if let Object::Name(name) = document.get_key(dict, key) {
+            visit(BoundName::Font, &name);
         }
     }
-    let is_element = dict
-        .get("Type")
-        .and_then(Object::as_name)
-        .map(Name::as_bytes)
-        == Some(b"StructElem".as_slice());
-    if is_element && let Some(Object::Name(name)) = dict.get("S") {
-        visit(BoundName::StructureType, name);
+    if states_name(document, dict, "Type", b"StructElem")
+        && let Object::Name(name) = document.get_key(dict, "S")
+    {
+        visit(BoundName::StructureType, &name);
     }
     // §14.7.3's role map: both sides of every entry are structure types, and the corpus exercises
     // each of them separately. Resolved rather than read directly, because a structure tree root
@@ -2229,8 +2319,24 @@ fn bound_names_of_a_dictionary(
     if let Object::Dictionary(map) = document.get_key(dict, "RoleMap") {
         for (key, value) in map.iter() {
             visit(BoundName::StructureType, key);
-            if let Object::Name(name) = value {
-                visit(BoundName::StructureType, name);
+            if let Object::Name(name) = document.resolve(value) {
+                visit(BoundName::StructureType, &name);
+            }
+        }
+    }
+    // §14.7.4.2's Table 356: a namespace's role map, whose values are a name or an array of a name
+    // and the namespace it is in.
+    if namespaces && let Object::Dictionary(map) = document.get_key(dict, "RoleMapNS") {
+        for (key, value) in map.iter() {
+            visit(BoundName::StructureType, key);
+            let mapped = match document.resolve(value) {
+                Object::Array(pair) => pair
+                    .first()
+                    .map_or(Object::Null, |first| document.resolve(first)),
+                other => other,
+            };
+            if let Object::Name(name) = mapped {
+                visit(BoundName::StructureType, &name);
             }
         }
     }
@@ -2241,7 +2347,7 @@ fn bound_names_of_a_dictionary(
         }
     }
     for (_, value) in dict.iter() {
-        for_each_bound_name(document, value, deeper, visit);
+        for_each_bound_name(document, value, deeper, namespaces, visit);
     }
 }
 
@@ -2251,14 +2357,10 @@ fn bound_names_of_a_dictionary(
 /// short of the header still finds it, and small enough that one read per object stays cheap.
 const HEADER_WINDOW: usize = 96;
 
-/// How many bytes are read at the end of an indirect object, to find its `endobj` keyword.
+/// How many bytes are first read back from the end of an object's region, to find an `endobj`
+/// [`endobj_of`] could not place by reading forward; doubled until one is found or the region is
+/// read.
 const TAIL_WINDOW: usize = 512;
-
-/// The same, for the object no other object follows in the file.
-///
-/// Wider because what follows it is the cross-reference table and the trailer rather than another
-/// object, and those stand between the last `endobj` and the end of the file.
-const LAST_TAIL_WINDOW: usize = 4096;
 
 /// ISO 32000-2 §7.2.3's white-space characters — ISO 32000-1:2008, 7.2.2 at a part 2 target,
 /// where 7.2.3 is *Comments* and the character set is one subclause earlier.
@@ -2272,15 +2374,263 @@ const fn is_end_of_line(byte: u8) -> bool {
     matches!(byte, b'\r' | b'\n')
 }
 
-/// How many bytes of an indirect object's own syntax are read when looking for its strings.
+/// How many bytes of an indirect object's own syntax are first read.
 ///
-/// An object's bytes run to wherever the next one begins, and that is usually a few hundred; the
-/// cap is what stops a stream object whose data is a megabyte from being read whole to reach the
-/// dictionary in its first line, since the reading stops at the `stream` keyword anyway. An
-/// object stating more than this much syntax — an array of tens of thousands of numbers — is read
-/// as far as the cap and no further, which is this crate's standing direction of error:
-/// under-report rather than mis-report.
+/// An object's bytes run to wherever the next one begins, and its syntax is usually a few hundred
+/// of them; the rest is a stream's data, which the reading stops short of. So a window is read
+/// first, and one that ends before the object's syntax does is doubled and lexed again
+/// ([`lex_object`]): a token the window cut is no token of the file's, and a string §7.3.4.3 would
+/// complete with a zero is one whose last digit the *file* leaves out (ADR 9629).
 const OBJECT_SYNTAX_WINDOW: usize = 64 * 1024;
+
+/// What one indirect object's own syntax says, as the file writes it between its `obj` and its
+/// `endobj`: read once for the rows about hexadecimal strings and the one about `endobj`.
+#[derive(Debug)]
+pub(crate) struct ObjectSyntax {
+    /// The object.
+    id: ObjectId,
+    /// Where its cross-reference entry places it.
+    start: usize,
+    /// Its hexadecimal strings, a stream's data left out.
+    strings: pdf_syntax::HexadecimalStrings,
+    /// Where its own `endobj` stands, or `None` where it has none before the next thing the file's
+    /// cross-reference information places.
+    endobj: Option<usize>,
+}
+
+/// What ended the syntax of one object.
+#[derive(Debug, Clone, Copy)]
+enum SyntaxEnd {
+    /// Its `endobj`, at this offset.
+    Endobj(usize),
+    /// Its `stream` keyword, whose last byte is just before this offset.
+    Stream(usize),
+}
+
+/// Every object the cross-reference table places in the file itself, by offset.
+pub(crate) fn placed_objects(exam: &Examination<'_>) -> Vec<(usize, ObjectId)> {
+    let mut placed: Vec<(usize, ObjectId)> = exam
+        .objects()
+        .iter()
+        .filter_map(|(id, _)| match exam.document.xref().location(id.number) {
+            Some(Location::Offset(at)) => Some((at, *id)),
+            _ => None,
+        })
+        .collect();
+    placed.sort_unstable();
+    placed
+}
+
+/// The syntax of every object the file places, in the file's order, its cross-reference streams
+/// included: one no section names is an indirect object all the same (§7.5.8.1).
+///
+/// Each object's region ends where the next object or cross-reference section begins: §7.3.10's
+/// `endobj` is what ends an object, and one whose producer omitted it would otherwise have the
+/// object after it read as its own.
+pub(crate) fn object_syntax(exam: &Examination<'_>) -> Vec<ObjectSyntax> {
+    let mut placed = exam.placed_objects().to_vec();
+    placed.extend(
+        trailers_of_no_object(exam)
+            .filter(|section| !section.classic)
+            .filter_map(|section| {
+                let head = section.offset..section.offset.saturating_add(HEADER_WINDOW);
+                let bytes = exam.document.bytes().read(head);
+                Some((section.offset, header_of(&mut Lexer::at(&bytes, 0))?))
+            }),
+    );
+    placed.sort_unstable();
+    let mut sections: Vec<usize> = exam.sections().iter().map(|at| at.offset).collect();
+    sections.sort_unstable();
+    let mut out = Vec::with_capacity(placed.len());
+    for (index, (start, id)) in placed.iter().enumerate() {
+        let next = placed
+            .get(index.saturating_add(1))
+            .map_or(exam.document.bytes().len(), |(at, _)| *at);
+        let section = sections.partition_point(|at| at <= start);
+        let end = sections.get(section).map_or(next, |at| next.min(*at));
+        let (strings, stopped) = lex_object(exam.document, *start, end);
+        out.push(ObjectSyntax {
+            id: *id,
+            start: *start,
+            strings,
+            endobj: endobj_of(exam.document, *id, stopped, *start..end),
+        });
+    }
+    out
+}
+
+/// Lexes one object's syntax from `start`, as far as its `endobj`, its `stream` or `end`.
+///
+/// Stopping at `stream` is what keeps a stream's *data* out of this: those bytes are an image or a
+/// compressed run, not syntax, and lexing them would invent hexadecimal strings out of binary that
+/// happens to hold an angle bracket. §7.3.8.1 puts the data immediately after the keyword, so the
+/// keyword is the boundary. A second `obj` is another object's header, which no section names.
+///
+/// Where no header stands at `start` there is no object's syntax to read: a damaged section places
+/// an object at an offset inside another's data, and those bytes are not syntax either.
+fn lex_object(
+    document: &Document,
+    start: usize,
+    end: usize,
+) -> (pdf_syntax::HexadecimalStrings, Option<SyntaxEnd>) {
+    let mut window = OBJECT_SYNTAX_WINDOW;
+    loop {
+        let to = end.min(start.saturating_add(window)).max(start);
+        let bytes = document.bytes().read(start..to);
+        let mut lexer = Lexer::at(&bytes, 0);
+        if header_of(&mut lexer).is_none() {
+            return (pdf_syntax::HexadecimalStrings::default(), None);
+        }
+        let mut stopped = None;
+        while let Some(token) = lexer.next_token() {
+            let Token::Keyword(word) = token else {
+                continue;
+            };
+            let after = start.saturating_add(lexer.position());
+            if word == b"obj" {
+                return (lexer.hexadecimal_strings(), None);
+            } else if word == b"stream" {
+                stopped = Some(SyntaxEnd::Stream(after));
+                break;
+            } else if let Some(at) = endobj_in(word) {
+                let from = after.saturating_sub(word.len()).saturating_add(at);
+                stopped = Some(SyntaxEnd::Endobj(from));
+                break;
+            }
+        }
+        // A window that ended before the object did may have cut a token; one that reached `end`
+        // read all there is.
+        if stopped.is_some() || to >= end {
+            return (lexer.hexadecimal_strings(), stopped);
+        }
+        window = window.saturating_mul(2);
+    }
+}
+
+/// The object §7.3.10's number, generation number and `obj` name, where they are what the lexer
+/// reads first.
+fn header_of(lexer: &mut Lexer<'_>) -> Option<ObjectId> {
+    let mut number = || match lexer.next_token() {
+        Some(Token::Integer(stated)) => Some(stated),
+        _ => None,
+    };
+    let (object, generation) = (number()?, number()?);
+    matches!(lexer.next_token(), Some(Token::Keyword(b"obj"))).then_some(())?;
+    Some(ObjectId::new(
+        u32::try_from(object).ok()?,
+        u16::try_from(generation).ok()?,
+    ))
+}
+
+/// Where a run of regular characters spells `endobj`, at either end of it: a keyword written
+/// against the token before it or after it is still the object's, and is what the row about its
+/// line endings is for.
+fn endobj_in(word: &[u8]) -> Option<usize> {
+    const KEYWORD: &[u8] = b"endobj";
+    if word.starts_with(KEYWORD) {
+        Some(0)
+    } else if word.ends_with(KEYWORD) {
+        Some(word.len().saturating_sub(KEYWORD.len()))
+    } else {
+        None
+    }
+}
+
+/// Where the `endobj` of one object stands, its syntax having `stopped` where it did.
+///
+/// An object that is no stream has it where the lexing stopped. A stream's stands after its data
+/// and its `endstream`, and the data is as long as the reader read it. Where the file does not
+/// have the two keywords there, the last `endobj` of the object's `region` is taken: data may
+/// spell the word, and after the object's own keyword only an object no section names can.
+///
+/// `None` is an object with no `endobj`, which the reader's log says by name
+/// (`syntax/endobj-missing`).
+fn endobj_of(
+    document: &Document,
+    id: ObjectId,
+    stopped: Option<SyntaxEnd>,
+    region: std::ops::Range<usize>,
+) -> Option<usize> {
+    let after = match stopped? {
+        SyntaxEnd::Endobj(at) => return Some(at),
+        SyntaxEnd::Stream(after) => after,
+    };
+    if let Object::Stream(stream) = document.get(id) {
+        let line = document.bytes().read(after..after.saturating_add(2));
+        let marker = match &line[..] {
+            [b'\r', b'\n', ..] => 2,
+            [b'\r' | b'\n', ..] => 1,
+            _ => 0,
+        };
+        let from = after
+            .saturating_add(marker)
+            .saturating_add(stream.data.len());
+        if from < region.end {
+            let to = region.end.min(from.saturating_add(TAIL_WINDOW));
+            let bytes = document.bytes().read(from..to);
+            let mut lexer = Lexer::at(&bytes, 0);
+            if matches!(lexer.next_token(), Some(Token::Keyword(b"endstream")))
+                && let Some(Token::Keyword(word)) = lexer.next_token()
+                && let Some(at) = endobj_in(word)
+            {
+                return Some(
+                    from.saturating_add(lexer.position())
+                        .saturating_sub(word.len())
+                        .saturating_add(at),
+                );
+            }
+        }
+    }
+    let mut window = TAIL_WINDOW;
+    loop {
+        let from = region.end.saturating_sub(window).max(after);
+        let bytes = document.bytes().read(from..region.end.max(from));
+        if let Some(at) = bytes.windows(6).rposition(|word| word == b"endobj") {
+            return Some(from.saturating_add(at));
+        }
+        if from <= after {
+            return None;
+        }
+        window = window.saturating_mul(2);
+    }
+}
+
+/// The hexadecimal strings of each classic section's trailer dictionary, read from the bytes for
+/// the reason [`hexadecimal_string_digits`] gives. A cross-reference stream's dictionary is an
+/// object's syntax, and [`object_syntax`] reads it.
+fn trailer_spans(exam: &Examination<'_>, out: &mut Vec<HexadecimalSpan>) {
+    const KEYWORD: &[u8] = b"trailer";
+    let document = exam.document;
+    let place = || Where::file().named("trailer");
+    for section in exam.sections().iter().filter(|section| section.classic) {
+        let end = exam
+            .placed_objects()
+            .iter()
+            .map(|(at, _)| *at)
+            .chain(exam.sections().iter().map(|other| other.offset))
+            .filter(|at| *at > section.offset)
+            .min()
+            .unwrap_or(document.bytes().len());
+        let bytes = document.bytes().read(section.offset..end);
+        // A section with no keyword stated no dictionary to read.
+        let Some(at) = bytes
+            .windows(KEYWORD.len())
+            .position(|word| word == KEYWORD)
+        else {
+            continue;
+        };
+        let mut lexer = Lexer::at(&bytes, at.saturating_add(KEYWORD.len()));
+        while let Some(token) = lexer.next_token() {
+            if matches!(
+                token,
+                Token::Keyword(b"startxref" | b"obj" | b"endobj" | b"stream")
+            ) {
+                break;
+            }
+        }
+        record_span(out, place(), &lexer);
+    }
+}
 
 /// One span of a document's bytes that is PDF syntax, and what its hexadecimal strings looked
 /// like as written.
@@ -2361,36 +2711,11 @@ pub(crate) fn hexadecimal_spans(exam: &Examination<'_>) -> Vec<HexadecimalSpan> 
     let mut held = |id: ObjectId| kept.remove(&id);
     let surveyed = exam.survey().lexed(); // lexed by the survey, not lexed again (ADR 6221)
 
-    // The file's own syntax, object by object. Bounded by where the next object begins, because
-    // §7.3.10's `endobj` is what ends one and a producer that omitted it would otherwise have
-    // this reader lex the object after it twice.
-    let mut placed: Vec<(usize, ObjectId)> = exam
-        .objects()
-        .iter()
-        .filter_map(|(id, _)| match document.xref().location(id.number) {
-            Some(Location::Offset(at)) => Some((at, *id)),
-            _ => None,
-        })
-        .collect();
-    placed.sort_unstable();
-    for (index, (start, id)) in placed.iter().enumerate() {
-        let next = placed
-            .get(index.saturating_add(1))
-            .map_or(document.bytes().len(), |(at, _)| *at);
-        let end = next.min(start.saturating_add(OBJECT_SYNTAX_WINDOW));
-        let window = document.bytes().read(*start..end.max(*start));
-        let mut lexer = Lexer::at(&window, 0);
-        // Stopping at `stream` is what keeps a stream's *data* out of this: those bytes are an
-        // image or a compressed run, not syntax, and lexing them would invent hexadecimal
-        // strings out of binary that happens to hold an angle bracket. §7.3.8.1 puts the data
-        // immediately after the keyword, so the keyword is the boundary.
-        while let Some(token) = lexer.next_token() {
-            if matches!(token, Token::Keyword(b"stream" | b"endobj")) {
-                break;
-            }
-        }
-        record_span(&mut out, Where::object(*id), &lexer);
+    // The file's own syntax: each object's, and each trailer's that is no object.
+    for object in exam.object_syntax() {
+        record_strings(&mut out, Where::object(object.id), object.strings);
     }
+    trailer_spans(exam, &mut out);
 
     object_stream_spans(exam, &mut held, &mut out);
 
@@ -2421,13 +2746,7 @@ pub(crate) fn hexadecimal_spans(exam: &Examination<'_>) -> Vec<HexadecimalSpan> 
                     (item.as_reference().and_then(&mut held))
                         .or_else(|| document.decoded_stream_data(stream))
                 },
-                || {
-                    document
-                        .get_key(&page.dict, "Resources")
-                        .as_dict()
-                        .cloned()
-                        .unwrap_or_default()
-                },
+                || Dictionary::clone(&page.resources),
                 item.as_reference().and_then(|id| surveyed.get(&id)),
                 Where::page(index),
                 &mut out,
@@ -2456,9 +2775,9 @@ pub(crate) fn hexadecimal_spans(exam: &Examination<'_>) -> Vec<HexadecimalSpan> 
                     .as_dict()
                     .cloned()
                     .or_else(|| {
-                        exam.pages().get(opened.page).and_then(|page| {
-                            document.get_key(&page.dict, "Resources").as_dict().cloned()
-                        })
+                        exam.pages()
+                            .get(opened.page)
+                            .map(|page| Dictionary::clone(&page.resources))
                     })
                     .unwrap_or_default()
             },
@@ -2693,11 +3012,38 @@ fn hexadecimal_string_holds_only_digits(exam: &Examination<'_>, findings: &mut F
     }
 }
 
-/// How deep [`each_page_tree_node`] descends, `pdf_model`'s own bound over the same tree.
+/// How deep this crate's walks of the page tree descend. `pdf_model` reads the tree deeper, and no
+/// clause bounds it, so a tree past this is a cut (`archive/page-tree-depth`) and what
+/// lies past it is judged by no page tree row.
 const MAX_PAGE_TREE_DEPTH: usize = 64;
 
-/// How many nodes [`each_page_tree_node`] visits before it stops, `pdf_model`'s own bound.
+/// How many nodes this crate's walks of the page tree visit before they stop, `pdf_model`'s own
+/// bound; past it they are a cut (`archive/page-tree-nodes`).
 const MAX_PAGE_TREE_NODES: usize = 1 << 20;
+
+/// Whether a walk of the page tree is past one of its two bounds at `entry`, recorded as a cut
+/// where it is.
+fn past_the_tree_bounds(document: &Document, entry: &Object, depth: usize, visited: usize) -> bool {
+    let (bound, spent, limit) = if depth > MAX_PAGE_TREE_DEPTH {
+        (&crate::repairs::PAGE_TREE_DEPTH, depth, MAX_PAGE_TREE_DEPTH)
+    } else if visited >= MAX_PAGE_TREE_NODES {
+        (
+            &crate::repairs::PAGE_TREE_NODES,
+            visited.saturating_add(1),
+            MAX_PAGE_TREE_NODES,
+        )
+    } else {
+        return false;
+    };
+    let count = |figure| u64::try_from(figure).unwrap_or(u64::MAX);
+    document.record_cut(pdf_syntax::Cut {
+        bound,
+        at: entry.as_reference().map_or(Site::WholeFile, Site::Object),
+        spent: count(spent),
+        limit: count(limit),
+    });
+    true
+}
 
 /// Every page tree node the catalog's `/Pages` reaches, with the place a finding about it names.
 ///
@@ -2718,7 +3064,7 @@ fn each_page_tree_node(document: &Document, visit: &mut dyn FnMut(Where, &Dictio
     let mut visited = 0_usize;
     let mut stack: Vec<(Object, usize)> = vec![(root.clone(), 0)];
     while let Some((entry, depth)) = stack.pop() {
-        if depth > MAX_PAGE_TREE_DEPTH || visited >= MAX_PAGE_TREE_NODES {
+        if past_the_tree_bounds(document, &entry, depth, visited) {
             continue;
         }
         let (place, value) = match &entry {
@@ -2800,7 +3146,7 @@ fn page_tree_root_states_no_parent(exam: &Examination<'_>, findings: &mut Findin
         .get_key(node, "Type")
         .as_name()
         .is_some_and(|name| name.as_bytes() == b"Pages");
-    if (declares_a_node || node.get("Kids").is_some()) && node.get("Parent").is_some() {
+    if (declares_a_node || node.get("Kids").is_some()) && states(document, node, "Parent") {
         findings.record(place, "the root node of the page tree states Parent");
     }
 }
@@ -2906,7 +3252,8 @@ fn page_tree_node_count_is_an_integer(exam: &Examination<'_>, findings: &mut Fin
 /// `/Kids` entry that is a reference or a dictionary is a child, any other entry is no leaf, a
 /// child naming the node or one above it closes a cycle and is stepped over, and a dictionary with
 /// no `/Kids` array is a leaf unless it declares `/Type /Pages`. A node reached by two routes is
-/// judged on each and named once.
+/// judged on each and named once. A node above one the walk's bounds stopped at has leaves nobody
+/// counted, so it is not judged, and the bound is a cut.
 fn page_tree_node_count_counts_its_leaves(exam: &Examination<'_>, findings: &mut Findings) {
     let document = exam.document;
     let Some(root) = document
@@ -2941,18 +3288,23 @@ struct LeafWalk<'a, 'f> {
 }
 
 impl LeafWalk<'_, '_> {
-    /// The leaves beneath one `/Kids` entry, recording each node that states another number.
-    fn leaves(&mut self, entry: &Object, depth: usize) -> usize {
-        if depth > MAX_PAGE_TREE_DEPTH || self.visited >= MAX_PAGE_TREE_NODES {
-            return 0;
+    /// The leaves beneath one `/Kids` entry, recording each node that states another number; `None`
+    /// where a bound of the walk stopped it before they were counted.
+    fn leaves(&mut self, entry: &Object, depth: usize) -> Option<usize> {
+        // An entry that is no node costs no visit, so the bounds are asked of one that may be.
+        if !matches!(entry, Object::Reference(_) | Object::Dictionary(_)) {
+            return Some(0);
+        }
+        if past_the_tree_bounds(self.document, entry, depth, self.visited) {
+            return None;
         }
         let (id, value) = match entry {
             Object::Reference(id) => (Some(*id), self.document.get(*id)),
             Object::Dictionary(_) => (None, entry.clone()),
-            _ => return 0,
+            _ => return Some(0),
         };
         let Some(node) = value.as_dict() else {
-            return 0;
+            return Some(0);
         };
         self.visited = self.visited.saturating_add(1);
         let Some(kids) = self
@@ -2966,26 +3318,30 @@ impl LeafWalk<'_, '_> {
                 .get_key(node, "Type")
                 .as_name()
                 .is_some_and(|name| name.as_bytes() == b"Pages");
-            return usize::from(!declares_a_node);
+            return Some(usize::from(!declares_a_node));
         };
         self.path.extend(id);
-        let mut count = 0_usize;
+        let mut count = Some(0_usize);
         for kid in &kids {
             if let Object::Reference(kid) = kid
                 && self.path.contains(kid)
             {
                 continue;
             }
-            count = count.saturating_add(self.leaves(kid, depth.saturating_add(1)));
+            let beneath = self.leaves(kid, depth.saturating_add(1));
+            count = count
+                .zip(beneath)
+                .map(|(so_far, more)| so_far.saturating_add(more));
         }
         if id.is_some() {
             self.path.pop();
         }
+        let count = count?;
         if let Some(stated) = self.document.get_key(node, "Count").as_integer()
             && usize::try_from(stated).ok() != Some(count)
         {
             let place = match id {
-                Some(id) if !self.named.insert(id) => return count,
+                Some(id) if !self.named.insert(id) => return Some(count),
                 Some(id) => Where::object(id),
                 None => Where::file().named("a page tree node written inside its parent's Kids"),
             };
@@ -2997,7 +3353,7 @@ impl LeafWalk<'_, '_> {
                 ),
             );
         }
-        count
+        Some(count)
     }
 }
 
@@ -3032,18 +3388,18 @@ const XREF_KEYWORD_WINDOW: usize = 96;
 
 /// The trailer the file itself states most recently, rather than the `/Prev` chain's merge.
 ///
-/// The newest section is the first [`pdf_syntax::xref::sections`] reports, because that walk
+/// The newest section is the first [`Examination::sections`] holds, because that walk
 /// follows `startxref` and then `/Prev`. An empty dictionary there is not treated as a statement:
 /// a section this crate could not read a trailer out of says nothing about what the file states,
 /// so the merge answers instead. See [`file_identifier`] for the clause that makes the
 /// distinction matter.
-fn stated_trailer(document: &Document) -> Dictionary {
-    let newest = pdf_syntax::xref::sections(document.bytes(), document.limits())
-        .into_iter()
-        .next()
-        .map(|section| section.trailer)
-        .filter(|trailer| trailer.iter().next().is_some());
-    newest.unwrap_or_else(|| document.trailer().clone())
+fn stated_trailer(exam: &Examination<'_>) -> Dictionary {
+    exam.sections()
+        .first()
+        .map(|section| &section.trailer)
+        .filter(|trailer| trailer.iter().next().is_some())
+        .unwrap_or_else(|| exam.document.trailer())
+        .clone()
 }
 
 /// ISO 19005-2 section 6.1.4, ISO 19005-4 section 6.1.4.
@@ -3076,7 +3432,7 @@ fn stated_trailer(document: &Document) -> Dictionary {
 /// at all, and is silent for the same reason.
 fn cross_reference_keyword_line_endings(exam: &Examination<'_>, findings: &mut Findings) {
     let document = exam.document;
-    for section in pdf_syntax::xref::sections(document.bytes(), document.limits()) {
+    for section in exam.sections() {
         if !section.classic {
             continue;
         }
@@ -3155,32 +3511,22 @@ fn describe_separator(separator: &[u8]) -> String {
 /// which is not an exemption this crate grants but the shape of the construct: ISO 32000-2
 /// §7.5.7 puts those objects in a stream's data, where no such keywords exist.
 ///
-/// # What it costs, and what is given up to bound it
+/// # Where the two keywords are read
 ///
-/// Two reads per object: a window at the header, and a window at the end of the region the
-/// object occupies. Finding `endobj` by lexing the whole object would be exact and would cost a
-/// pass over the file's every byte, so the tail window is read backwards from where the next
-/// object begins instead. An object whose `endobj` stands further than [`TAIL_WINDOW`] before
-/// the next object's header is therefore not checked — under-reporting, in the direction this
-/// crate errs everywhere else.
+/// The header is read at the offset the table gives, a window at each. The `endobj` is where the
+/// object's own syntax ends ([`object_syntax`], shared with the hexadecimal rows) or, for a
+/// stream, after its data; an object no section names, standing between two that are named, is
+/// not taken for the one before it (ADR 9629).
 fn indirect_object_syntax(exam: &Examination<'_>, findings: &mut Findings) {
-    // What the reader repaired here is read from its log (ADR 3477), beside the bytes.
+    // What the reader repaired here is read from its log (ADR 3477), beside the bytes: an object
+    // with no `endobj` is one of those.
     crate::repairs::record_logged(exam, "file-structure/indirect-object-syntax", findings);
     let document = exam.document;
-    let mut placed: Vec<(usize, ObjectId)> = exam
-        .objects()
-        .iter()
-        .filter_map(|(id, _)| match document.xref().location(id.number) {
-            Some(Location::Offset(at)) => Some((at, *id)),
-            _ => None,
-        })
-        .collect();
-    placed.sort_unstable();
-    let length = document.bytes().len();
-    for (index, (start, id)) in placed.iter().enumerate() {
-        let next = placed.get(index.saturating_add(1)).map(|(at, _)| *at);
-        if object_header(document, *start, *id, findings) {
-            end_of_object(document, *start, *id, next, length, findings);
+    for object in exam.object_syntax() {
+        if object_header(document, object.start, object.id, findings)
+            && let Some(at) = object.endobj
+        {
+            end_of_object(document, object.id, at, findings);
         }
     }
 }
@@ -3260,42 +3606,11 @@ fn object_header(document: &Document, start: usize, id: ObjectId, findings: &mut
     true
 }
 
-/// Checks the `endobj` that closes one object, found by reading backwards from the next object.
-///
-/// The *last* `endobj` in the region is the object's own: a string or a stream's data may spell
-/// the word — the corpus is full of outline titles that do — but only after the object's own
-/// keyword can nothing else follow.
-fn end_of_object(
-    document: &Document,
-    start: usize,
-    id: ObjectId,
-    next: Option<usize>,
-    length: usize,
-    findings: &mut Findings,
-) {
-    let boundary = next.unwrap_or(length).min(length);
-    let window = if next.is_some() {
-        TAIL_WINDOW
-    } else {
-        LAST_TAIL_WINDOW
-    };
-    let from = boundary.saturating_sub(window).max(start);
-    if from >= boundary {
-        return;
-    }
-    // One byte past the boundary, so that a keyword ending exactly there can still be asked what
-    // follows it.
-    let tail = document
-        .bytes()
-        .read(from..boundary.saturating_add(1).min(length));
-    let owned = boundary.saturating_sub(from);
-    let Some(at) = tail
-        .windows(6)
-        .take(owned)
-        .rposition(|word| word == b"endobj")
-    else {
-        return;
-    };
+/// Checks the line endings around the `endobj` at `keyword` that closes one object.
+fn end_of_object(document: &Document, id: ObjectId, keyword: usize, findings: &mut Findings) {
+    let from = keyword.saturating_sub(1);
+    let at = keyword.saturating_sub(from);
+    let tail = document.bytes().read(from..keyword.saturating_add(7));
     if at > 0
         && !tail
             .get(at.saturating_sub(1))

@@ -431,9 +431,6 @@ classes! {
     /// An object whose loading reaches itself through references.
     REFERENCE_CYCLE = "syntax/reference-cycle", "ISO 32000-2 §7.3.10",
         "an object that its own loading refers back to was read as null at the second visit";
-    /// A reference chain deeper than this reader follows.
-    REFERENCE_CHAIN_TOO_DEEP = "syntax/reference-chain-too-deep", "ISO 32000-2 §7.3.10",
-        "a reference chain deeper than this reader's bound was read as null";
     /// A file with no `%PDF-` or `%FDF-` header, read with its offsets counted from byte zero.
     HEADER_MISSING = "syntax/header-missing", "ISO 32000-2 §7.5.2",
         "a file with no header was read with its byte offsets counted from its first byte";
@@ -443,9 +440,6 @@ classes! {
     /// A compressed object its object stream does not hold.
     COMPRESSED_OBJECT_ABSENT = "syntax/compressed-object-absent", "ISO 32000-2 §7.5.7",
         "an object its entry places in an object stream that does not hold it was read as null";
-    /// A file too large to be held for a header scan.
-    SCAN_REFUSED = "syntax/scan-refused", "ISO 32000-2 §7.5.4",
-        "a repair needing the whole file was not made, because the file could not be held";
 
     // ---- the cross-reference information, §7.5.4 to §7.5.8 -------------------------------
 
@@ -581,6 +575,17 @@ crate::bound_classes! {
          document's version",
         "the catalogs of the revisions past the allowance are not read, and the version is the \
          latest any revision read stated";
+    /// References followed from one value to another, or loads nested in one another, before a
+    /// chain §7.3.10 allows is given up (ADR 9630).
+    REFERENCE_CHAIN_DEPTH = "syntax/reference-chain-depth",
+        "references followed one from another, per value resolved",
+        "the object past the bound is not read, and the reference is taken as null";
+    /// The file held whole for a scan of its object headers (§7.5.4), where the process has no
+    /// room for it. What was asked for is the file's length, and the limit is written as zero:
+    /// the refusal is the process's, which names no figure (ADR 9630).
+    WHOLE_FILE_SCAN_BYTES = "syntax/whole-file-scan-bytes",
+        "bytes of the file held at once, per scan of the file for its objects",
+        "the file is not scanned, and an object only the scan would find is taken as null";
 }
 
 #[cfg(test)]

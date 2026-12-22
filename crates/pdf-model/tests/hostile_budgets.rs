@@ -2954,10 +2954,10 @@ fn a_node_named_many_times_whose_kids_name_nothing_reaches_the_budget() {
     assert_eq!(pages.len(), 0, "no entry names a page");
     assert!(
         document
-            .repair_classes()
+            .cuts()
             .iter()
-            .any(|class| class.name == pdf_model::repair::PAGE_TREE_PAST_A_BOUND.name),
+            .any(|cut| cut.bound.name == pdf_model::repair::PAGE_TREE_NODES.name),
         "{NAMED} × {NAMED} entries are past the walk's budget: {:?}",
-        document.repair_classes()
+        document.cuts()
     );
 }

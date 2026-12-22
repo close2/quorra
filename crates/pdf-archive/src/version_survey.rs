@@ -74,6 +74,7 @@
 //! ([`VersionSurvey::is_complete`]): an incomplete survey cannot say that nothing is past
 //! ISO 32000-1, so the converter keeps refusing such a file rather than guessing.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 
@@ -697,16 +698,23 @@ fn fits(spec: &ObjectSpec, value: &Object) -> bool {
 /// A candidate type, and whether the link that offered it is gated past ISO 32000-1.
 type Candidate = (&'static ObjectSpec, bool);
 
-/// [`score`]'s answer: whether every always-required key is present, and how many names matched.
-type Score = (bool, usize);
+/// [`score`]'s answer, greatest for the type the value is read as: how few of the names that say
+/// what an object is contradict the type, then how few of its other names do, then whether every
+/// always-required key is present, and how many names matched.
+type Score = (Reverse<usize>, Reverse<usize>, bool, usize);
+
+/// The keys whose names say which type an object is, where the model lists values for them.
+const NAMING_KEYS: [&str; 3] = ["Type", "Subtype", "S"];
 
 /// The types among the candidates the value is read as.
 ///
-/// A candidate is ruled out where an entry the value states is a name its type does not list
-/// for that key (`/Subtype /Link` rules out `AnnotText`). Of the rest, those whose
-/// always-required keys the value holds are preferred, and then those with the most such names
-/// matched; where that leaves more than one, the value is read as each (the module comment says
-/// why).
+/// A candidate is passed over where an entry the value states is a name its type does not list
+/// for that key (`/Subtype /Link` contradicts `AnnotText`) and another candidate has fewer such
+/// contradictions, those of [`NAMING_KEYS`] first: a link annotation whose `/H` is no name its
+/// type lists is a link annotation still, and reading it as nothing would miss what it holds
+/// (ADR 9632). Of the rest, those whose always-required keys the value holds are preferred, and
+/// then those with the most names matched; where that leaves more than one, the value is read as
+/// each (the module comment says why).
 fn choose(
     document: &Document,
     candidates: &[(&'static ObjectSpec, bool)],
@@ -737,8 +745,8 @@ fn choose(
         .collect()
 }
 
-/// How well a value matches a type: whether it holds every always-required key, and how many of
-/// its names the type lists; `None` where a name contradicts the type.
+/// How well a value matches a type, as [`Score`] orders it; `None` for a value that is neither an
+/// array nor a dictionary.
 ///
 /// An array is matched by its first [`ARRAY_ELEMENTS_READ`] elements: a name against the values
 /// its position lists, and a dictionary against the types its position links to, so that a
@@ -746,22 +754,26 @@ fn choose(
 /// structure element (§12.3.2.2's two forms).
 fn score(document: &Document, spec: &ObjectSpec, value: &Object) -> Option<Score> {
     let mut matched = 0usize;
+    let mut naming = 0usize;
+    let mut contradicted = 0usize;
     if let Object::Array(items) = value {
         for (at, item) in items.iter().take(ARRAY_ELEMENTS_READ).enumerate() {
             let Some(key) = u32::try_from(at).ok().and_then(|at| spec.element(at)) else {
                 continue;
             };
-            match document.resolve(item) {
-                Object::Name(name) => {
-                    matched = matched.saturating_add(name_matches(key, &name.0)?);
-                }
+            let answer = match document.resolve(item) {
+                Object::Name(name) => name_matches(key, &name.0),
                 element @ (Object::Dictionary(_) | Object::Stream(_)) => {
-                    matched = matched.saturating_add(element_matches(key, &element)?);
+                    element_matches(key, &element)
                 }
-                _ => {}
+                _ => continue,
+            };
+            match answer {
+                Some(more) => matched = matched.saturating_add(more),
+                None => naming = naming.saturating_add(1),
             }
         }
-        return Some((true, matched));
+        return Some((Reverse(naming), Reverse(contradicted), true, matched));
     }
     let dict: &Dictionary = value.as_dict()?;
     let mut required_present = true;
@@ -770,9 +782,11 @@ fn score(document: &Document, spec: &ObjectSpec, value: &Object) -> Option<Score
             continue;
         };
         match dict.get(key_text) {
-            Some(Object::Name(name)) => {
-                matched = matched.saturating_add(name_matches(key, &name.0)?);
-            }
+            Some(Object::Name(name)) => match name_matches(key, &name.0) {
+                Some(more) => matched = matched.saturating_add(more),
+                None if NAMING_KEYS.contains(&key_text) => naming = naming.saturating_add(1),
+                None => contradicted = contradicted.saturating_add(1),
+            },
             Some(_) => {}
             None => {
                 if key.required == Requirement::Always {
@@ -781,7 +795,12 @@ fn score(document: &Document, spec: &ObjectSpec, value: &Object) -> Option<Score
             }
         }
     }
-    Some((required_present, matched))
+    Some((
+        Reverse(naming),
+        Reverse(contradicted),
+        required_present,
+        matched,
+    ))
 }
 
 /// How many of an array's elements [`score`] reads.

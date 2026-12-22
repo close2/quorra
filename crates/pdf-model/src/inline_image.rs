@@ -105,6 +105,8 @@ pub enum InlineImageError {
     PastABound {
         /// Which bound, and where.
         detail: String,
+        /// The bound's figure.
+        limit: usize,
     },
     /// Where the data ends could not be established.
     #[error("no EI ends the image data")]
@@ -194,12 +196,15 @@ pub fn scan(
         Err(error) => {
             // The dictionary is what says where the data ends, so without it there is
             // nothing to do but look for the terminator and carry on from there.
-            let class = match error {
-                InlineImageError::PastABound { .. } => &crate::repair::CONTENT_PAST_A_BOUND,
-                InlineImageError::Truncated => &crate::repair::INLINE_IMAGE_DATA_EXTENT,
-                _ => &crate::repair::INLINE_OBJECT_MALFORMED,
-            };
-            note(&mut repairs, class);
+            match error {
+                // No repair: the bound is this reader's, and the caller records it as a cut from
+                // the error (`ContentReader::note_scan`).
+                InlineImageError::PastABound { .. } => {}
+                InlineImageError::Truncated => {
+                    note(&mut repairs, &crate::repair::INLINE_IMAGE_DATA_EXTENT);
+                }
+                _ => note(&mut repairs, &crate::repair::INLINE_OBJECT_MALFORMED),
+            }
             return Scan {
                 resume: search_for_terminator(content, at).map_or(content.len(), |found| found.1),
                 image: Err(error),
@@ -345,8 +350,14 @@ fn read_dictionary(
         let mut parser = Parser::at(content, lexer.position(), limits);
         let value = parser.parse_object().map_err(|error| {
             let detail = format!("/{}: {error}", String::from_utf8_lossy(&key));
-            if matches!(error, pdf_syntax::SyntaxError::LimitExceeded { .. }) {
-                InlineImageError::PastABound { detail }
+            if let pdf_syntax::SyntaxError::LimitExceeded { limit, .. } = error {
+                let limit = match limit {
+                    "max_depth" => limits.max_depth,
+                    "max_array_len" => limits.max_array_len,
+                    "max_dict_len" => limits.max_dict_len,
+                    _ => limits.max_string_len,
+                };
+                InlineImageError::PastABound { detail, limit }
             } else {
                 InlineImageError::Malformed { detail }
             }
@@ -356,6 +367,7 @@ fn read_dictionary(
         if dict.len() >= limits.max_dict_len {
             return Err(InlineImageError::PastABound {
                 detail: "more entries than max_dict_len allows".to_owned(),
+                limit: limits.max_dict_len,
             });
         }
         // §8.9.7, of Table 91's keys: "Entries other than those listed shall be ignored."

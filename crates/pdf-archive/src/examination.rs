@@ -46,7 +46,7 @@ use pdf_syntax::{Dictionary, Document, Object, ObjectId};
 
 use crate::reach::{Exempt, Reach};
 use crate::survey::Survey;
-use crate::table::file_structure::HexadecimalSpan;
+use crate::table::file_structure::{HexadecimalSpan, ObjectSyntax};
 use crate::target::Target;
 
 /// One document, held to one target, with the shared work computed on demand.
@@ -70,6 +70,12 @@ pub struct Examination<'a> {
     pages: OnceCell<Vec<pdf_model::Page>>,
     /// Every span of the file that is PDF syntax, lexed once; see [`Self::hexadecimal_spans`].
     spans: OnceCell<Vec<HexadecimalSpan>>,
+    /// Each cross-reference section the file states, newest first; see [`Self::sections`].
+    sections: OnceCell<Vec<pdf_syntax::xref::SectionRecord>>,
+    /// Each object the table places in the file itself, by offset; see [`Self::placed_objects`].
+    placed: OnceCell<Vec<(usize, ObjectId)>>,
+    /// Each placed object's own syntax; see [`Self::object_syntax`].
+    object_syntax: OnceCell<Vec<ObjectSyntax>>,
     /// What the whole read decoded of the streams the hexadecimal walk lexes; see
     /// [`Self::take_syntax_data`].
     syntax_data: RefCell<BTreeMap<ObjectId, Arc<[u8]>>>,
@@ -119,6 +125,9 @@ impl<'a> Examination<'a> {
             annotations: OnceCell::new(),
             pages: OnceCell::new(),
             spans: OnceCell::new(),
+            sections: OnceCell::new(),
+            placed: OnceCell::new(),
+            object_syntax: OnceCell::new(),
             syntax_data: RefCell::new(BTreeMap::new()),
             reach: OnceCell::new(),
             exempt: OnceCell::new(),
@@ -321,6 +330,28 @@ impl<'a> Examination<'a> {
     pub(crate) fn hexadecimal_spans(&self) -> &[HexadecimalSpan] {
         self.spans
             .get_or_init(|| crate::table::file_structure::hexadecimal_spans(self))
+    }
+
+    /// Each cross-reference section `startxref` and the `/Prev` chain name, newest first: a second
+    /// walk of the chain, made once for the rows about a section's own bytes and trailer.
+    pub(crate) fn sections(&self) -> &[pdf_syntax::xref::SectionRecord] {
+        self.sections.get_or_init(|| {
+            pdf_syntax::xref::sections(self.document.bytes(), self.document.limits())
+        })
+    }
+
+    /// Each object the cross-reference table places in the file itself, with its offset, in the
+    /// file's order.
+    pub(crate) fn placed_objects(&self) -> &[(usize, ObjectId)] {
+        self.placed
+            .get_or_init(|| crate::table::file_structure::placed_objects(self))
+    }
+
+    /// What each placed object's own syntax says, read from the bytes once for the hexadecimal
+    /// rows and the one about `endobj`.
+    pub(crate) fn object_syntax(&self) -> &[ObjectSyntax] {
+        self.object_syntax
+            .get_or_init(|| crate::table::file_structure::object_syntax(self))
     }
 
     /// The decoded data the whole read kept for [`Self::hexadecimal_spans`], handed over once.

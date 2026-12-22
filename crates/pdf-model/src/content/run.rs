@@ -141,6 +141,10 @@ impl Interpreter<'_> {
         for class in reader.lexical_repairs() {
             self.record_repair(class);
         }
+        let site = self.content_site();
+        for cut in reader.cuts(site) {
+            self.document.record_cut(cut);
+        }
         self.pattern_initial = outer;
         self.nesting = self.nesting.saturating_sub(1);
         self.chain.pop();
@@ -154,6 +158,9 @@ impl Interpreter<'_> {
             if let Some(class) = reader.pumped_class(&issue) {
                 self.document
                     .record_repair(class, pdf_syntax::Site::WholeFile);
+            }
+            if let Some(cut) = super::reader::issue_cut(&issue, site) {
+                self.document.record_cut(cut);
             }
             self.note_nested(issue, content.detail());
         }

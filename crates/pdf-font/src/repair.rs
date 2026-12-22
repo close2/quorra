@@ -188,11 +188,8 @@ classes! {
         "a CMap stream's /WMode, or the one its file defines, that is not the integer 0 or 1 was \
          read as the nearer of the two, or as 0";
 
-    // ---- bounds of this reader ---------------------------------------------------------------
+    // ---- what a /ToUnicode builds on -----------------------------------------------------------
 
-    /// A `/ToUnicode` map past a bound this reader keeps.
-    TO_UNICODE_PAST_A_BOUND = "font/to-unicode-past-a-bound", "ISO 32000-2 §9.10.3",
-        "a /ToUnicode CMap past the entry count this reader keeps was read as far as the bound";
     /// A `/ToUnicode` whose `/UseCMap` chain names a map already in it (review 2492, U14).
     TO_UNICODE_USE_CMAP_CYCLE = "font/to-unicode-use-cmap-cycle", "ISO 32000-2 §9.10.3",
         "a /ToUnicode CMap whose /UseCMap chain names a CMap already in the chain was read \
@@ -222,6 +219,51 @@ pdf_syntax::bound_classes! {
     CMAP_CHAIN_ENTRIES = "font/cmap-chain-entries",
         "CMaps entered, per /Encoding or /ToUnicode read",
         "the CMaps past the allowance are not read";
+    /// Codespace ranges of one `CMap` (§9.7.6.2; ADR 9630).
+    CMAP_CODESPACE_RANGES = "font/cmap-codespace-ranges",
+        "codespace ranges kept, per CMap an /Encoding is",
+        "the ranges past the bound are not kept, and a code only they hold is not taken as one";
+    /// Single mappings of one `CMap`, per code length (§9.7.5.4; ADR 9630).
+    CMAP_SINGLES = "font/cmap-singles",
+        "single mappings kept, per code length of a CMap an /Encoding is",
+        "the mappings past the bound are not kept, and their codes select no CID of their own";
+    /// Range mappings of one `CMap`, per code length (§9.7.5.4; ADR 9630).
+    CMAP_RANGES = "font/cmap-ranges",
+        "range mappings kept, per code length of a CMap an /Encoding is",
+        "the ranges past the bound are not kept, and their codes select no CID of their own";
+    /// Operands of one section of a `CMap` (§9.7.5.4; ADR 9630).
+    CMAP_OPERANDS = "font/cmap-operands",
+        "operands read, per section of a CMap an /Encoding is",
+        "the section's operands past the bound are not read, nor the mappings they state";
+    /// Single mappings of one `/ToUnicode` `CMap`, per code length (§9.10.3; ADR 9630).
+    TO_UNICODE_SINGLES = "font/to-unicode-singles",
+        "bfchar mappings kept, per /ToUnicode read",
+        "the mappings past the bound are not kept, and their codes have no Unicode value here";
+    /// Range mappings of one `/ToUnicode` `CMap` (§9.10.3; ADR 9630).
+    TO_UNICODE_RANGES = "font/to-unicode-ranges",
+        "bfrange mappings kept, per /ToUnicode read",
+        "the ranges past the bound are not kept, and their codes have no Unicode value here";
+    /// Operands of one section of a `/ToUnicode` `CMap` (§9.10.3; ADR 9630).
+    TO_UNICODE_OPERANDS = "font/to-unicode-operands",
+        "operands read, per section of a /ToUnicode CMap",
+        "the section's operands past the bound are not read, nor the mappings they state";
+}
+
+/// The cut of a map one of whose bounds, of figure `limit`, was met at `at` by an entry it then
+/// did not keep: the entry is the one more that was asked for.
+pub(crate) fn one_past(
+    bound: &'static pdf_syntax::BoundClass,
+    limit: usize,
+    at: Site,
+) -> pdf_syntax::Cut {
+    // not a repair: this reader's own bound, widened to be reported.
+    let limit = u64::try_from(limit).unwrap_or(u64::MAX);
+    pdf_syntax::Cut {
+        bound,
+        at,
+        spent: limit.saturating_add(1),
+        limit,
+    }
 }
 
 /// Records a repair of `class` at `at` on the document read from (ADR 3565).

@@ -44,8 +44,9 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use pdf_syntax::{
-    Damage, Dictionary, Document, HexadecimalStrings, Lexer, Name, Object, ObjectId, Pumped,
-    Pumping, RepairClass, Site, Stream, StreamRefusal, StreamRole, StreamSource, Token,
+    BoundClass, Cut, Damage, Dictionary, Document, HexadecimalStrings, Lexer, Name, Object,
+    ObjectId, Pumped, Pumping, RepairClass, Site, Stream, StreamRefusal, StreamRole, StreamSource,
+    Token,
 };
 
 use crate::page::{ContentIssue, Page, filter_names};
@@ -307,6 +308,7 @@ impl NestedContent {
                 ))),
                 runs: Runs::Salvaged,
                 repairs: Vec::new(),
+                cuts: Vec::new(),
                 log: None,
                 record: None,
             },
@@ -314,6 +316,7 @@ impl NestedContent {
                 held: Held::Window(Box::new(Window::refused(*limit))),
                 runs: Runs::Salvaged,
                 repairs: Vec::new(),
+                cuts: Vec::new(),
                 log: None,
                 record: None,
             },
@@ -411,6 +414,9 @@ pub struct ContentReader<'a, const KEEPS_LEXING: bool = false> {
     /// The classes of repair lexing the stream has needed so far; see
     /// [`ContentReader::lexical_repairs`].
     repairs: Vec<&'static RepairClass>,
+    /// Each bound of this reader's that reading the stream ran out of, once, with what was asked
+    /// for and the figure; see [`ContentReader::cuts`].
+    cuts: Vec<(&'static BoundClass, usize, usize)>,
     /// Where this reader's repairs go as it is dropped: the document it reads a page of, and the
     /// page's content site (ADR 3541). `None` for a reader whose caller records them itself.
     log: Option<(&'a Document, Site)>,
@@ -430,6 +436,9 @@ impl<const KEEPS_LEXING: bool> Drop for ContentReader<'_, KEEPS_LEXING> {
         };
         for class in &self.repairs {
             document.record_repair(class, site);
+        }
+        for cut in self.cuts(site) {
+            document.record_cut(cut);
         }
         if let Held::Window(window) = &self.held {
             log_issues(document, site, &window.issues, &window.parts);
@@ -456,7 +465,10 @@ fn log_issues(document: &Document, site: Site, issues: &[ContentIssue], parts: &
                 },
             ),
             ContentIssue::TokenTooLong { .. } | ContentIssue::TooLarge { .. } => {
-                (&crate::repair::CONTENT_PAST_A_BOUND, site)
+                if let Some(cut) = issue_cut(issue, site) {
+                    document.record_cut(cut);
+                }
+                continue;
             }
             ContentIssue::Damaged { .. } | ContentIssue::Undecodable { .. } => {
                 match pumped_class(parts, issue) {
@@ -466,6 +478,41 @@ fn log_issues(document: &Document, site: Site, issues: &[ContentIssue], parts: &
             }
         };
         document.record_repair(class, at);
+    }
+}
+
+/// The cut `issue` is, where it is a bound of this reader's rather than damage: a token no buffer
+/// holds, or a stream past the bytes one stream decodes to (ADR 9630).
+#[must_use]
+pub fn issue_cut(issue: &ContentIssue, site: Site) -> Option<Cut> {
+    let (bound, limit) = match issue {
+        ContentIssue::TokenTooLong { limit } => (&crate::repair::CONTENT_TOKEN_BYTES, *limit),
+        ContentIssue::TooLarge { limit, .. } => (&crate::repair::CONTENT_STREAM_BYTES, *limit),
+        _ => return None,
+    };
+    Some(crate::repair::cut(
+        bound,
+        site,
+        limit.saturating_add(1),
+        limit,
+    ))
+}
+
+/// The cut a nested stream's refusal is, where its decode ran past the bytes one stream may hold:
+/// [`issue_cut`] for a stream [`NestedContent::of`] refused before a reader began on it.
+#[must_use]
+pub fn refusal_cut(refusal: &StreamRefusal, site: Site) -> Option<Cut> {
+    match refusal {
+        StreamRefusal::Filter {
+            why: pdf_syntax::FilterRefusal::TooLarge { limit },
+            ..
+        } => Some(crate::repair::cut(
+            &crate::repair::CONTENT_STREAM_BYTES,
+            site,
+            limit.saturating_add(1),
+            *limit,
+        )),
+        _ => None,
     }
 }
 
@@ -553,6 +600,7 @@ impl<'a> ContentReader<'a> {
             },
             runs: Runs::Salvaged,
             repairs: Vec::new(),
+            cuts: Vec::new(),
             log: None,
             record: None,
         }
@@ -570,6 +618,7 @@ impl<'a> ContentReader<'a> {
             },
             runs: Runs::Salvaged,
             repairs: Vec::new(),
+            cuts: Vec::new(),
             log: None,
             record: None,
         }
@@ -622,6 +671,7 @@ impl<'a> ContentReader<'a> {
             held: Held::Window(Box::new(window)),
             runs: Runs::Salvaged,
             repairs: Vec::new(),
+            cuts: Vec::new(),
             log: Some((document, Site::Content(page.id))),
             record: None,
         }
@@ -670,6 +720,7 @@ impl<'a> ContentReader<'a> {
             held,
             runs: self.runs,
             repairs: std::mem::take(&mut self.repairs),
+            cuts: std::mem::take(&mut self.cuts),
             log: self.log.take(),
             record: Some(Box::new(record)),
         }
@@ -762,6 +813,38 @@ impl<const KEEPS_LEXING: bool> ContentReader<'_, KEEPS_LEXING> {
         if !self.repairs.iter().any(|kept| std::ptr::eq(*kept, class)) {
             self.repairs.push(class);
         }
+    }
+
+    /// Keeps that reading this stream ran out of `bound`, `spent` asked for of the `limit` it
+    /// has, once a bound: as [`Self::note_repair`] keeps a repair (ADR 9630).
+    pub fn note_cut(&mut self, bound: &'static BoundClass, spent: usize, limit: usize) {
+        if !self.cuts.iter().any(|(kept, ..)| kept.name == bound.name) {
+            self.cuts.push((bound, spent, limit));
+        }
+    }
+
+    /// Keeps what scanning an inline image of this stream needed: the repairs, and the bound its
+    /// dictionary ran out of where it did.
+    pub fn note_scan(&mut self, scanned: &crate::inline_image::Scan) {
+        for class in &scanned.repairs {
+            self.note_repair(class);
+        }
+        if let Err(crate::inline_image::InlineImageError::PastABound { limit, .. }) = scanned.image
+        {
+            self.note_cut(
+                &crate::repair::INLINE_IMAGE_VALUE,
+                limit.saturating_add(1),
+                limit,
+            );
+        }
+    }
+
+    /// The cuts reading this stream has made so far, each at `site`: for a caller whose reader
+    /// logs nothing of its own, as [`Self::lexical_repairs`] is.
+    pub fn cuts(&self, site: Site) -> impl Iterator<Item = Cut> + '_ {
+        self.cuts
+            .iter()
+            .map(move |(bound, spent, limit)| crate::repair::cut(bound, site, *spent, *limit))
     }
 
     /// The classes of repair lexing this stream has needed so far, once each (ADR 3477): a
@@ -2677,7 +2760,7 @@ fn dictionary_at<const KEEPS_LEXING: bool>(
 
     let mut dict = Dictionary::new();
     if depth > MAX_DEPTH {
-        reader.note_repair(&crate::repair::CONTENT_PAST_A_BOUND);
+        reader.note_cut(&crate::repair::CONTENT_OBJECT_DEPTH, depth, MAX_DEPTH);
         return dict;
     }
     loop {
@@ -2736,7 +2819,7 @@ fn inline_array<const KEEPS_LEXING: bool>(
 
     let mut out = Vec::new();
     if depth > MAX_DEPTH {
-        reader.note_repair(&crate::repair::CONTENT_PAST_A_BOUND);
+        reader.note_cut(&crate::repair::CONTENT_OBJECT_DEPTH, depth, MAX_DEPTH);
         // Consumed rather than left, so the caller resumes at the right token: an array this
         // deep is nothing this reader will use, and the stream after it still has to parse.
         while reader.with_token(|token| match token {
@@ -2768,7 +2851,11 @@ fn inline_array<const KEEPS_LEXING: bool>(
         if out.len() < MAX_ELEMENTS {
             out.push(value);
         } else {
-            reader.note_repair(&crate::repair::CONTENT_PAST_A_BOUND);
+            reader.note_cut(
+                &crate::repair::CONTENT_ARRAY_ELEMENTS,
+                MAX_ELEMENTS.saturating_add(1),
+                MAX_ELEMENTS,
+            );
         }
     }
     out

@@ -231,6 +231,29 @@ fn the_same_input_twice_produces_identical_bytes() {
 }
 
 #[test]
+fn a_limit_only_the_trailer_is_past_is_met_by_the_trailer_written() {
+    // ISO 19005-2 section 6.1.13 bounds every integer of the file at 2147483647, and
+    // the output's trailer is this writer's: ISO 32000-2 Table 15's entries and no private one.
+    let bytes = Conforming::part_two().build();
+    let at = bytes
+        .windows(9)
+        .rposition(|window| window == b"trailer\n<")
+        .expect("the fixture writes a classic trailer")
+        + b"trailer\n<<".len();
+    let mut source = bytes[..at].to_vec();
+    source.extend_from_slice(b" /Private 4294967296");
+    source.extend_from_slice(&bytes[at..]);
+    let (report, output) = convert(&source, Target::Two(Level::B), Authorisations::default());
+    assert_eq!(
+        decision(&report, "implementation-limits/integer-values"),
+        Decision::Mechanical(Rewrite::WholeFileRewritten)
+    );
+    let output = output.expect("the document converts");
+    let held = holds(&output, Target::Two(Level::B));
+    assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
+}
+
+#[test]
 fn a_requirements_dictionary_is_removed_and_the_removal_is_reported() {
     // ISO 19005-4 section 6.12 forbids the catalog's Requirements key outright.
     let source = Conforming {

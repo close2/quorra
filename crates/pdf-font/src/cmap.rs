@@ -88,6 +88,17 @@ pub const CUT_BY_CODESPACE: &str = "max_cmap_codespace";
 /// What [`CMap::truncated`] answers when one section's operands outran the buffer.
 pub const CUT_BY_OPERANDS: &str = "max_cmap_operands";
 
+/// The cut [`CMap::truncated`]'s answer is, for a map read at `at` (ADR 9630).
+pub(crate) fn cut(bound: &'static str, at: pdf_syntax::Site) -> pdf_syntax::Cut {
+    let (class, limit) = match bound {
+        CUT_BY_SINGLES => (&crate::repair::CMAP_SINGLES, MAX_SINGLES),
+        CUT_BY_RANGES => (&crate::repair::CMAP_RANGES, MAX_RANGES),
+        CUT_BY_CODESPACE => (&crate::repair::CMAP_CODESPACE_RANGES, MAX_CODESPACE),
+        _ => (&crate::repair::CMAP_OPERANDS, MAX_SINGLES.saturating_mul(4)),
+    };
+    crate::repair::one_past(class, limit, at)
+}
+
 /// A character code taken from a string shown by a text operator.
 ///
 /// Its length is part of its identity, not a decoding detail: see the module comment.

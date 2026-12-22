@@ -62,9 +62,9 @@ fn a_chain_of_indirect_lengths_ends_in_a_repair_not_an_overflow() {
         );
         assert!(
             document
-                .repairs()
+                .cuts()
                 .iter()
-                .any(|repair| repair.class.name == "syntax/reference-chain-too-deep"),
+                .any(|cut| cut.bound.name == "syntax/reference-chain-depth"),
             "the load past the bound is recorded by name"
         );
     });

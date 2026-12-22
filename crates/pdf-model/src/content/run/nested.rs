@@ -79,13 +79,16 @@ impl Interpreter<'_> {
             let (ahead, complete) = reader.lookahead(want);
             let scanned = crate::inline_image::scan(self.document, ahead, 0, resources, complete);
             if complete || scanned.image.is_ok() {
-                for class in &scanned.repairs {
-                    reader.note_repair(class);
-                }
+                reader.note_scan(&scanned);
                 return scanned;
             }
             if want >= bound {
-                reader.note_repair(&crate::repair::CONTENT_PAST_A_BOUND);
+                reader.note_scan(&scanned);
+                reader.note_cut(
+                    &crate::repair::INLINE_IMAGE_LOOKAHEAD,
+                    bound.saturating_add(1),
+                    bound,
+                );
                 return crate::inline_image::Scan {
                     resume: scanned.resume,
                     image: Err(crate::inline_image::InlineImageError::Unbuffered { bound }),

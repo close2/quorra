@@ -149,6 +149,12 @@ pub fn composite_cmap(
                     crate::repair::site(dict, "Encoding"),
                 );
             }
+            if let Some(bound) = cmap.truncated() {
+                document.record_cut(crate::cmap::cut(
+                    bound,
+                    crate::repair::site(dict, "Encoding"),
+                ));
+            }
             if cmap.damaged() {
                 crate::repair::noted(
                     document,

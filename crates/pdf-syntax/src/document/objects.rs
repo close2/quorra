@@ -22,6 +22,18 @@ enum Held {
     Unread,
 }
 
+/// The cut of a chain of references, or of nested loads, given up at `at`.
+fn chain_cut(at: ObjectId) -> repair::Cut {
+    // not a repair: this reader's own bound, widened to be reported.
+    let limit = u64::try_from(MAX_REFERENCE_DEPTH).unwrap_or(u64::MAX);
+    repair::Cut {
+        bound: &repair::REFERENCE_CHAIN_DEPTH,
+        at: Site::Object(at),
+        spent: limit.saturating_add(1),
+        limit,
+    }
+}
+
 impl Document {
     /// Returns the trailer dictionary.
     #[must_use]
@@ -81,7 +93,7 @@ impl Document {
                 return Object::Null;
             }
             Loading::TooDeep => {
-                self.record_repair(&repair::REFERENCE_CHAIN_TOO_DEEP, Site::Object(id));
+                self.record_cut(chain_cut(id));
                 return Object::Null;
             }
         }
@@ -217,9 +229,30 @@ impl Document {
             }
         }
         if let Object::Reference(id) = current {
-            self.record_repair(&repair::REFERENCE_CHAIN_TOO_DEEP, Site::Object(id));
+            self.record_long_chain(id, |id| self.get(id));
         }
         Object::Null
+    }
+
+    /// Records why a chain of references was given up at `reached`, `MAX_REFERENCE_DEPTH` links
+    /// in: a chain that comes back to an object it passed through never reaches a value, which is
+    /// the file's fault and a repair; one that does not is this reader's bound and a cut
+    /// (ADR 9630). `get` is how the caller read the chain's objects.
+    #[cold]
+    pub(crate) fn record_long_chain(&self, reached: ObjectId, get: impl Fn(ObjectId) -> Object) {
+        let mut passed = std::collections::BTreeSet::from([reached]);
+        let mut current = get(reached);
+        while let Object::Reference(id) = current {
+            if !passed.insert(id) {
+                self.record_repair(&repair::REFERENCE_CYCLE, Site::Object(reached));
+                return;
+            }
+            if passed.len() > MAX_REFERENCE_DEPTH {
+                break;
+            }
+            current = get(id);
+        }
+        self.record_cut(chain_cut(reached));
     }
 
     /// Looks up a key in a dictionary and resolves the result.

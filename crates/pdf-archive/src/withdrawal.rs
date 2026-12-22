@@ -644,9 +644,11 @@ static SUBJECTS: &[Subject] = &[
     Subject {
         part: Part::Two,
         clause: "6.8",
-        reaches: Reaches::NotAResource(
-            "an embedded file is reached from the catalog's name dictionary or from a file \
-             attachment annotation.",
+        reaches: Reaches::Resource(
+            "the rows judge every file specification the file holds that states `/EF`, whatever \
+             names it, and a form or an image `XObject` a resources dictionary names may hold \
+             one: a specification only an unreferenced entry reaches is exempt, though ISO \
+             32000-1 gives such an object no key for it.",
         ),
     },
     Subject {
@@ -1110,9 +1112,11 @@ static SUBJECTS: &[Subject] = &[
     Subject {
         part: Part::Four,
         clause: "6.9",
-        reaches: Reaches::NotAResource(
-            "an embedded file is reached from the catalog's name dictionary or from a file \
-             attachment annotation.",
+        reaches: Reaches::Resource(
+            "ISO 32000-2 §14.13.7 lets a form or an image `XObject` name a file specification \
+             through `/AF`, and a marked-content property list may name one too (§14.13.5), so an \
+             embedded file only an unreferenced entry reaches is exempt. One the name dictionary \
+             or an annotation also names never is.",
         ),
     },
     Subject {

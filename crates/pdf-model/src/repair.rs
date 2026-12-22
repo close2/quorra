@@ -61,9 +61,6 @@ classes! {
     /// A `/Kids` element naming the node it is in, or a node above it.
     PAGE_TREE_CYCLE = "model/page-tree-cycle", "ISO 32000-2 §7.7.3.2",
         "a /Kids element naming a node above it in the tree was skipped";
-    /// A page tree deeper, or with more nodes, than this reader walks.
-    PAGE_TREE_PAST_A_BOUND = "model/page-tree-past-a-bound", "ISO 32000-2 §7.7.3.2",
-        "a page tree deeper or wider than this reader walks was read as far as the bound";
     /// A `/Resources` that is not a dictionary, read as the one an ancestor states.
     RESOURCES_NOT_A_DICTIONARY = "model/resources-not-a-dictionary", "ISO 32000-2 §7.7.3.3",
         "a /Resources entry that is not a dictionary was read as the one an ancestor states, or \
@@ -96,10 +93,6 @@ classes! {
     /// An entry of `/Contents` that is not a stream.
     CONTENTS_ENTRY_NOT_A_STREAM = "model/contents-entry-not-a-stream", "ISO 32000-2 §7.7.3.3",
         "an entry of a page's /Contents that is not a stream was read as no content";
-    /// A content stream, a token in it or an object written inside it past this reader's bounds.
-    CONTENT_PAST_A_BOUND = "model/content-past-a-bound", "ISO 32000-2 §7.8.2",
-        "a content stream, a token or an inline object larger or deeper than this reader holds \
-         was read as far as the bound";
     /// An inline dictionary or array holding a token that is no object where one belongs.
     INLINE_OBJECT_MALFORMED = "model/inline-object-malformed", "ISO 32000-2 §7.8.2",
         "a dictionary or array written inside a content stream holding a token that is no \
@@ -442,11 +435,65 @@ classes! {
          zero in its place";
 }
 
+/// The [`pdf_syntax::Cut`] of a reading that asked `spent` of `bound`, whose figure is `limit`.
+pub(crate) fn cut(
+    bound: &'static pdf_syntax::BoundClass,
+    at: pdf_syntax::Site,
+    spent: usize,
+    limit: usize,
+) -> pdf_syntax::Cut {
+    // not a repair: this reader's own counts, widened to be reported.
+    let count = |figure| u64::try_from(figure).unwrap_or(u64::MAX);
+    pdf_syntax::Cut {
+        bound,
+        at,
+        spent: count(spent),
+        limit: count(limit),
+    }
+}
+
 // The bounds this crate's readers keep against a hostile file, each a cut on the same channel
 // when a reading runs out of it (ADR 4393, `doc/questions/A1746`). A bound is not a repair: the
 // file may be valid, and a validator maps every one to "not fully read". The figures are each
 // reader's own and are argued beside it; ADR 4396 argues the walks'.
 pdf_syntax::bound_classes! {
+    /// Levels of §7.7.3.2's page tree walked down, or climbed by `/Parent` from one page
+    /// (ADR 9630).
+    PAGE_TREE_DEPTH = "model/page-tree-depth",
+        "levels of the page tree, per walk down it or climb up it",
+        "the nodes past the bound are not read: the pages below them are not counted, or what \
+         they pass down is not inherited";
+    /// Nodes of §7.7.3.2's page tree entered (ADR 9630).
+    PAGE_TREE_NODES = "model/page-tree-nodes",
+        "nodes of the page tree entered, per walk of it",
+        "the nodes past the allowance are not read, and the pages they hold are not counted";
+    /// Bytes one content stream decodes to (§7.8.2), the parts of a page's `/Contents` together
+    /// (ADR 9630).
+    CONTENT_STREAM_BYTES = "model/content-stream-bytes",
+        "bytes of decoded content, per content stream",
+        "the content past the bound is not read, nor what it paints";
+    /// Bytes one token of a content stream spans (ADR 9630).
+    CONTENT_TOKEN_BYTES = "model/content-token-bytes",
+        "bytes of one token, per token of a content stream",
+        "the token is stepped over";
+    /// How deep arrays and dictionaries written in a content stream nest (ADR 9630).
+    CONTENT_OBJECT_DEPTH = "model/content-object-depth",
+        "levels of arrays and dictionaries nested, per object written in a content stream",
+        "what is nested past the bound is not read, and is taken as empty";
+    /// Elements of one array written in a content stream (ADR 9630).
+    CONTENT_ARRAY_ELEMENTS = "model/content-array-elements",
+        "elements of one array, per array written in a content stream",
+        "the elements past the bound are not read, and an operator is given the array without \
+         them";
+    /// Bytes buffered to find where an inline image's data ends (§8.9.7; ADR 9630).
+    INLINE_IMAGE_LOOKAHEAD = "model/inline-image-lookahead",
+        "bytes buffered, per inline image",
+        "the image is not read, and the stream is taken up again past what was buffered";
+    /// How long, wide or deep one value of an inline image's dictionary is, or how many entries
+    /// the dictionary has (§8.9.7; ADR 9630).
+    INLINE_IMAGE_VALUE = "model/inline-image-value",
+        "elements, bytes or levels of one value, or entries, per inline image's dictionary",
+        "the image's dictionary is not read, nor the image";
     /// Field dictionaries entered in an FDF file's §12.7.8.3.1 `/Fields` trees, its templates'
     /// and its embedded files' included (review 2496, B02 and B03).
     FDF_FIELD_TREE_ENTRIES = "model/fdf-field-tree-entries",

@@ -53,10 +53,6 @@ pub struct Mapped {
 /// Section 5.1 alone.
 const ONLY_THE_BASE_STANDARD: Breaches = Breaches::Rows(&[]);
 
-/// The reason every bound of this reader's is mapped to no row.
-const A_BOUND_OF_THIS_READER: &str = "a bound this reader keeps, which a conforming file can \
-                                      reach; reaching it says nothing about the file";
-
 /// Every class of repair the reader crates declare, and what it breaches (ADR 3506).
 pub static MAPPING: &[Mapped] = &[
     // The lexer.
@@ -95,13 +91,11 @@ pub static MAPPING: &[Mapped] = &[
     // section 5.1.
     base("syntax/object-unparsable"),
     base("syntax/reference-cycle"),
-    no_row("syntax/reference-chain-too-deep", A_BOUND_OF_THIS_READER),
     // A file with no header is section 6.1.2's departure too, which that row reads from the
     // bytes on its own; the rewrite writes a header (ADR 3621).
     rows("syntax/header-missing", &["file-structure/file-header"]),
     base("syntax/xref-offset-searched"),
     base("syntax/compressed-object-absent"),
-    no_row("syntax/scan-refused", A_BOUND_OF_THIS_READER),
     // The cross-reference information. Section 6.1.4 states only the line ending after `xref`,
     // which its own row reads from the bytes; the rest of the table's correctness is ISO 32000-2's.
     base("syntax/xref-rebuilt"),
@@ -151,7 +145,6 @@ pub static MAPPING: &[Mapped] = &[
     base("model/page-dictionary-damaged"),
     base("model/kids-entry-not-a-node"),
     base("model/page-tree-cycle"),
-    no_row("model/page-tree-past-a-bound", A_BOUND_OF_THIS_READER),
     base("model/resources-not-a-dictionary"),
     base("model/resources-absent"),
     // Section 6.1.13's boundary row measures the rectangles a page states and passes over one it
@@ -172,7 +165,6 @@ pub static MAPPING: &[Mapped] = &[
     base("model/user-unit-unusable"),
     // A content stream's parts, its inline objects and its operators' operands (ADR 3541).
     base("model/contents-entry-not-a-stream"),
-    no_row("model/content-past-a-bound", A_BOUND_OF_THIS_READER),
     base("model/inline-object-malformed"),
     base("model/inline-image-key-twice"),
     base("model/inline-image-colour-space-unresolved"),
@@ -281,7 +273,11 @@ pub static MAPPING: &[Mapped] = &[
     // file states it, and the output's own check refuses by the class's name (ADR 3765).
     base("model/outline-entry-unusable"),
     base("model/page-label-entry-unusable"),
-    no_row("model/page-label-past-a-bound", A_BOUND_OF_THIS_READER),
+    no_row(
+        "model/page-label-past-a-bound",
+        "a label past the length this reader writes, which a conforming file can ask for: nothing \
+         of the file is unread, and no requirement reads a label",
+    ),
     base("model/soft-mask-backdrop-unusable"),
     // A requirement's `/Penalty` and a media criterion's `/L`: dictionaries outside content, so
     // the whole-file rewrite carries the entry as the file states it, and the output's own check
@@ -374,7 +370,6 @@ pub static MAPPING: &[Mapped] = &[
     // (ADR 6493).
     base("font/descriptor-extent-unstated"),
     base("font/descent-positive"),
-    no_row("font/to-unicode-past-a-bound", A_BOUND_OF_THIS_READER),
     // A /UseCMap chain that names a map already in it describes no map §9.10.3 can build.
     base("font/to-unicode-use-cmap-cycle"),
     // A /ToUnicode stream whose filter refuses its bytes, and a /UseCMap naming none of Adobe's
@@ -413,6 +408,8 @@ pub static CUTS: &[&str] = &[
     "archive/field-parent-chain",
     "archive/optional-content-order-depth",
     "archive/optional-content-order-entries",
+    "archive/page-tree-depth",
+    "archive/page-tree-nodes",
     "archive/separation-comparison-depth",
     "archive/separation-comparison-pairs",
     "archive/survey-actual-text-bytes",
@@ -436,8 +433,19 @@ pub static CUTS: &[&str] = &[
     "colour/icc-tags",
     "font/cmap-chain-depth",
     "font/cmap-chain-entries",
+    "font/cmap-codespace-ranges",
+    "font/cmap-operands",
+    "font/cmap-ranges",
+    "font/cmap-singles",
+    "font/to-unicode-operands",
+    "font/to-unicode-ranges",
+    "font/to-unicode-singles",
     "model/action-array-entries",
     "model/action-name-bytes",
+    "model/content-array-elements",
+    "model/content-object-depth",
+    "model/content-stream-bytes",
+    "model/content-token-bytes",
     "model/displayed-text-bytes",
     "model/fdf-embedded-bytes",
     "model/fdf-embedded-files",
@@ -448,21 +456,27 @@ pub static CUTS: &[&str] = &[
     "model/fdf-pages",
     "model/fdf-templates",
     "model/fdf-text-bytes",
+    "model/inline-image-lookahead",
+    "model/inline-image-value",
     "model/moved-coordinates",
     "model/optional-content-order-depth",
     "model/optional-content-order-entries",
+    "model/page-tree-depth",
+    "model/page-tree-nodes",
     "model/resident-bytes",
     "model/structure-destination-depth",
     "model/structure-destination-entries",
     "model/visibility-expression-depth",
     "model/visibility-expression-entries",
     "syntax/filter-chain-stages",
+    "syntax/reference-chain-depth",
     "syntax/refused-decode-bytes",
     "syntax/revision-table-entries",
     "syntax/tree-depth",
     "syntax/tree-key-bytes",
     "syntax/tree-objects",
     "syntax/tree-pairs",
+    "syntax/whole-file-scan-bytes",
 ];
 
 // The bounds this crate's own walks keep against a hostile file, each a cut on the document's
@@ -496,6 +510,16 @@ pdf_syntax::bound_classes! {
         "levels of nested arrays, per reading of one configuration's /Order",
         "the /Order arrays nested deeper than the bound are not read, and the groups only they \
          reference are not reported missing";
+    /// Levels of ISO 32000-2 §7.7.3.2's page tree the page tree rows walk (ADR 9631).
+    PAGE_TREE_DEPTH = "archive/page-tree-depth",
+        "levels of the page tree, per walk of it",
+        "the nodes past the bound are judged by no page tree row, and no node above them is held \
+         to the leaves it counts";
+    /// Nodes of the page tree the page tree rows visit (ADR 9631).
+    PAGE_TREE_NODES = "archive/page-tree-nodes",
+        "nodes of the page tree visited, per walk of it",
+        "the nodes past the allowance are judged by no page tree row, and no node above them is \
+         held to the leaves it counts";
     /// Content-stream tokens read surveying one document ([`crate::survey`]). ISO 19005-2 section
     /// 6.2.2 and ISO 19005-4 section 6.2.2 bind every content stream, so a survey this or any
     /// other bound stopped has not judged the file whole (ADR 9583).

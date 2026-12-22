@@ -41,6 +41,9 @@ const INLINE_IMAGE: &str = "crates/pdf-model/src/inline_image.rs";
 /// The content reader and its inline-object reader, which both walks run.
 const READER: &str = "crates/pdf-model/src/content/reader.rs";
 
+/// Where `pdf-model` declares its repairs and its bounds.
+const REPAIRS: &str = "crates/pdf-model/src/repair.rs";
+
 /// The lexer under both readers.
 const LEXER: &str = "crates/pdf-syntax/src/lexer.rs";
 
@@ -204,6 +207,19 @@ fn every_content_class_is_read_by_the_walk_or_named_as_the_interpreters() {
         logged.len()
     );
 
+    // A bound of the reader is a cut and no repair: `repair_classes` holds each one to the
+    // validator's list of them, and no walk's grammar has anything to say of it.
+    let repairs = read(&root, REPAIRS);
+    let bounds: BTreeSet<String> = repairs
+        .split_once("bound_classes! {")
+        .map(|(_, block)| names_after(block.split("\n}").next().unwrap_or(block), "\n    "))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|name| format!("model/{name}"))
+        .collect();
+    assert!(!bounds.is_empty(), "{REPAIRS} declares no bound");
+    logged.retain(|class| !bounds.contains(class));
+
     let mut defects = Vec::new();
     for class in &logged {
         if !entries.contains_key(class) {
@@ -258,7 +274,7 @@ fn every_content_class_is_read_by_the_walk_or_named_as_the_interpreters() {
         (
             SURVEY_IMAGES,
             &survey_images,
-            "repair::CONTENT_PAST_A_BOUND",
+            "repair::INLINE_IMAGE_LOOKAHEAD",
         ),
     ] {
         if !code(text).contains(call) {
