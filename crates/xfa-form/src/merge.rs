@@ -393,7 +393,7 @@ impl FormDom {
             records: config.records().clone(),
             adjust_data: config.adjust_data().clone(),
         };
-        let (template, _) = Template::read_noting(&tree, template);
+        let (template, _) = Template::read_in_views(&tree, template, config.views());
         let datasets = tree.first("datasets");
         let datasets = datasets.map(|at| {
             // not a repair: the text is held only for a writer's splice, which a merge never

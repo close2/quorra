@@ -145,22 +145,24 @@ pub fn spans(markup: &str, default_style: Option<&str>, root_size: f32) -> Optio
 fn span_of(text: &str, character: &Character, alignment: &str, root_size: f32) -> Span {
     // A rise is measured in root sizes and points, as every length the style computes is.
     let rise = character.rise.at(root_size);
+    // not a repair: text whose markup states no decoration has none (page 1208).
+    let lines = character.decoration.unwrap_or_default();
     Span {
         alignment: alignment.to_owned(),
-        font_family: character.families.clone(),
+        font_family: character.families.to_vec(),
         font_stretch: STRETCHES
             .get(usize::from(character.stretch))
             .or_else(|| STRETCHES.get(usize::from(NORMAL_STRETCH)))
             .map_or_else(|| "normal".to_owned(), |name| (*name).to_owned()),
         font_style: if character.italic { "italic" } else { "normal" }.to_owned(),
         font_weight: character.weight,
-        strikethrough: character.line_through,
+        strikethrough: lines.line_through,
         subscript: rise < 0.0,
         superscript: rise > 0.0,
         text: text.to_owned(),
         text_color: character.colour,
         text_size: character.size.at(root_size),
-        underline: character.underline != Underline::None,
+        underline: lines.underline != Underline::None,
     }
 }
 

@@ -20,10 +20,8 @@
 //! angle page 732 does not allow, declined where it is placed — is laid unturned and has no
 //! corresponding edge: its leader keeps its paragraph's margin grid and is declined by name.
 
-use super::{
-    Decoration, Layout, Matrix, Node, Rect, Remark, Source, TextMetrics, TextRun, named, tabs,
-};
-use crate::template::Template;
+use super::{Layout, Matrix, Node, Rect, Remark, Source, TextMetrics, TextRun, named, tabs};
+use crate::template::{Decoration, Template};
 
 /// What a page-aligned leader in content laid unturned against its stated `rotate` is declined by
 /// (page 65).

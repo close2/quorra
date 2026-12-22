@@ -384,6 +384,9 @@ pub(crate) fn plain_text(text: &str, default_style: Option<&str>, root: &Charact
     }
     character.spacerun = true;
     character.tab_count = 0;
+    let mut body = block.clone();
+    body.margins = Block::root().margins;
+    body.take_frame(&mut block);
     let mut paragraphs = Vec::new();
     for line in text.split("\r\n").flat_map(|line| line.split(['\r', '\n'])) {
         let pieces = if line.is_empty() {
@@ -400,9 +403,10 @@ pub(crate) fn plain_text(text: &str, default_style: Option<&str>, root: &Charact
         });
     }
     RichText {
-        body: block,
+        body,
         paragraphs,
         unapplied,
+        breaks_pages: false,
     }
 }
 

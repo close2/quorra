@@ -28,6 +28,7 @@ mod geometry;
 mod pagination;
 mod prototype;
 mod som;
+mod views;
 
 pub use drawing::{
     Aspect, Barcode, Border, Cap, Comb, Corner, DataPrep, Edge, Figure, Fill, Hand, Hatch,
@@ -36,8 +37,8 @@ pub use drawing::{
 };
 pub use event::{Content, Execute, Submit};
 pub use geometry::{
-    Anchor, BoxModel, Caption, CheckButton, ContentArea, Draw, Fixed, Font, HAlign, LetterSpacing,
-    Margin, Medium, Member, Para, Placement, Strategy, VAlign, measurement,
+    Anchor, BoxModel, Caption, CheckButton, ContentArea, Decoration, Draw, Fixed, Font, HAlign,
+    LetterSpacing, Line, Margin, Medium, Member, Para, Placement, Strategy, VAlign, measurement,
 };
 pub use pagination::{
     Blank, Break, BreakTo, Keep, Keeping, Leaders, PagePosition, Pagination, Paging, Parity,
@@ -874,8 +875,21 @@ impl Template {
     /// Page 225 resolves prototype references as the Template DOM loads, so the template is read
     /// from its packet with every reference this reader follows followed (the `prototype`
     /// module); the element of every container the packet holds keeps its index in `tree`.
+    ///
+    /// Every element is read, as where the configuration names no view; [`Self::read_in_views`]
+    /// reads the views it names.
+    #[must_use]
     pub fn read_noting(tree: &Tree, root: usize) -> (Self, Vec<Noted>) {
-        let resolved = prototype::resolve(tree, root);
+        Self::read_in_views(tree, root, &[])
+    }
+
+    /// [`Self::read_noting`] of a form whose configuration lists `views` as its active ones
+    /// ([`crate::config::Config::views`]): an element whose `relevant` leaves them is not in the
+    /// template (pages 69–70), nor is a prototype outside them there to refer to (page 170).
+    #[must_use]
+    pub fn read_in_views(tree: &Tree, root: usize, views: &[String]) -> (Self, Vec<Noted>) {
+        let included = views::included(tree, root, views);
+        let resolved = prototype::resolve(&included, root);
         let tree = resolved.tree.as_ref();
         let mut noted = Vec::new();
         let mut template = Self {

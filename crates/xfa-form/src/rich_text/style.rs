@@ -25,6 +25,26 @@
 //! does not show.
 
 use std::fmt::Write as _;
+use std::sync::Arc;
+
+/// The most items kept of a list one declaration states: a `font-family`'s names, a `tab-stops`'
+/// stops.
+///
+/// Both are inherited, so a list stated once stands on every paragraph and run beneath it. This
+/// crate shares it between them, and a caller that hands each run to a host copies it out, so the
+/// list's own size is bounded: past any list a form states, and small beside the markup that
+/// repeats it.
+pub const MAX_LISTED: usize = 64;
+
+/// The most characters of names and leader contents kept of such a list, in bytes, for the same
+/// reason.
+pub const MAX_LISTED_BYTES: usize = 1024;
+
+/// The most tab stops one element's `xfa-tab-count` advances by.
+///
+/// Each is a step for the layout and a character for a host, and the count is digits in the
+/// markup; no line holds this many.
+pub const MAX_TAB_COUNT: u16 = 1024;
 
 /// A quantity some of whose part follows the size the field's text is set at.
 ///
@@ -310,7 +330,9 @@ impl Underline {
 pub struct Character {
     /// `font-family`'s search path, nearest first; empty where nothing names one, which leaves
     /// the face the field's `/DA` names.
-    pub families: Vec<String>,
+    ///
+    /// Shared by every run that inherits it, at most [`MAX_LISTED`] names.
+    pub families: Arc<[String]>,
     /// `font-size`, as the height of the em the run is set in.
     pub size: Linear,
     /// `font-weight`, on CSS2's scale from 100 to 900, where 400 is normal and 700 bold.
@@ -319,10 +341,9 @@ pub struct Character {
     pub italic: bool,
     /// `color`, in sRGB; `None` where nothing states one, which leaves the `/DA`'s own colour.
     pub colour: Option<[f32; 3]>,
-    /// `text-decoration`'s underline.
-    pub underline: Underline,
-    /// `text-decoration`'s `line-through`.
-    pub line_through: bool,
+    /// `text-decoration`; `None` where nothing states one, which leaves what the container's own
+    /// font draws (page 45), and no line for `none`.
+    pub decoration: Option<TextDecoration>,
     /// How far the run's baseline sits above the line's: `vertical-align`, `sub` and `sup`.
     pub rise: Linear,
     /// `letter-spacing`, added after every glyph.
@@ -342,6 +363,15 @@ pub struct Character {
     /// `kerning-mode`: whether the run is kerned by its face's own pairs (*Kerning*, pages 1203
     /// and 1204; ADR 1682).
     pub kerning: Kerning,
+}
+
+/// `text-decoration`'s lines (page 1208).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TextDecoration {
+    /// The underline.
+    pub underline: Underline,
+    /// `line-through`.
+    pub line_through: bool,
 }
 
 /// Chapter 27's *Kerning* table, its two values.
@@ -389,13 +419,12 @@ impl Character {
     #[must_use]
     pub fn root() -> Self {
         Self {
-            families: Vec::new(),
+            families: Arc::default(),
             size: Linear::ROOT,
             weight: 400,
             italic: false,
             colour: None,
-            underline: Underline::None,
-            line_through: false,
+            decoration: None,
             rise: Linear::default(),
             letter_spacing: Spacing::Length(Linear::default()),
             horizontal_scale: 1.0,
@@ -423,18 +452,55 @@ pub struct Block {
     /// `text-valign`.
     pub valign: Option<VerticalAlign>,
     /// `margin-top`, `margin-right`, `margin-bottom` and `margin-left`, in that order, which is
-    /// CSS2 section 8.3's for the `margin` shorthand.
-    pub margins: [Linear; 4],
-    /// `text-indent`, the first line's extra indent.
-    pub indent: Linear,
+    /// CSS2 section 8.3's for the `margin` shorthand; `None` where no element states one, which
+    /// is not a stated zero: page 45 has the markup override what its container states.
+    pub margins: [Option<Linear>; 4],
+    /// `text-indent`, the first line's extra indent; `None` where nothing states one.
+    pub indent: Option<Linear>,
     /// `line-height`, the distance between baselines; `None` derives it from the tallest thing
     /// on each line, which chapter 27's *Line Spacing* states as the default (page 1191).
     pub line_height: Option<Linear>,
     /// `tab-interval`: the distance between default tab stops, from the left margin.
     pub tab_interval: Option<Linear>,
     /// `tab-stops` and `xfa-tab-stops`: the stops at stated positions from the left margin, in
-    /// the order stated, each with its alignment and its leader.
-    pub tab_stops: Vec<TabStop>,
+    /// the order stated, each with its alignment and its leader. Shared by every paragraph that
+    /// inherits them, at most [`MAX_LISTED`].
+    pub tab_stops: Arc<[TabStop]>,
+    /// `orphans`: the fewest lines a split of the paragraph leaves behind (*Orphan Control*, page
+    /// 1192).
+    pub orphans: Option<u32>,
+    /// `widows`: the fewest lines it carries on (*Widow Control*, page 1197).
+    pub widows: Option<u32>,
+    /// `page-break-inside:avoid`: the paragraph is not broken between its lines (*Page Break
+    /// Control*, page 1193).
+    pub kept_whole: bool,
+    /// `page-break-before`, the element's own.
+    pub break_before: PageBreak,
+    /// `page-break-after`, the element's own.
+    pub break_after: PageBreak,
+}
+
+/// Whether a page break stands before or after an element (*Page Break Control*, page 1193).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PageBreak {
+    /// `auto`, the default, and CSS2's `inherit`, which page 1194 has treated as it.
+    #[default]
+    Auto,
+    /// `always`, and CSS2's `left` and `right`, which page 1194 has treated as it.
+    Always,
+    /// `avoid`.
+    Avoid,
+}
+
+impl PageBreak {
+    fn read(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "auto" | "inherit" => Some(Self::Auto),
+            "always" | "left" | "right" => Some(Self::Always),
+            "avoid" => Some(Self::Avoid),
+            _ => None,
+        }
+    }
 }
 
 /// One stated tab stop: chapter 2's `[alignment] [leader] location` (page 63).
@@ -520,26 +586,48 @@ impl Block {
         Self {
             align: None,
             valign: None,
-            margins: [Linear::default(); 4],
-            indent: Linear::default(),
+            margins: [None; 4],
+            indent: None,
             line_height: None,
             tab_interval: None,
-            tab_stops: Vec::new(),
+            tab_stops: Arc::default(),
+            orphans: None,
+            widows: None,
+            kept_whole: false,
+            break_before: PageBreak::Auto,
+            break_after: PageBreak::Auto,
         }
     }
 
-    /// The properties a nested element inherits from this one.
+    /// The properties a nested element takes from this one where it states none of its own.
     ///
-    /// CSS2 makes `text-align`, `text-indent` and `line-height` inherited and the margins not
-    /// (sections 16.1, 16.2 and 10.8.1, 8.3); `text-valign` is chapter 27's own and is treated the
-    /// way its CSS2 namesake for table cells is, as a property of the block that states it, which
-    /// a paragraph inherits from the body.
+    /// Page 1214 states the rule of its margins, which CSS2 does not inherit: "XFA processing of
+    /// XHTML currently does not treat properties on nested elements as cumulative. Instead, the
+    /// inner-most value applies." So every property is handed down, and one the nested element
+    /// states replaces it; `text-align`, `text-indent`, `line-height`, `orphans`, `widows` and
+    /// `page-break-inside` are inherited in CSS2 too (sections 16.1, 16.2, 10.8.1 and 13.3). A
+    /// break before or after an element is an event at that element, and is not.
     #[must_use]
     pub fn inherited(&self) -> Self {
         Self {
-            margins: [Linear::default(); 4],
+            break_before: PageBreak::Auto,
+            break_after: PageBreak::Auto,
             ..self.clone()
         }
+    }
+
+    /// Takes the frame of the whole text that `container`, an `html` or a `body`, states: its
+    /// margins above and below, which leave it, since they lie outside the first paragraph and the
+    /// last rather than around each, and its alignments. A margin it does not state leaves the
+    /// one an outer container did (page 1214). Its left and right margins stay with it, for the
+    /// paragraphs to inherit.
+    pub fn take_frame(&mut self, container: &mut Self) {
+        let [top, _, bottom, _] = &mut container.margins;
+        let [own_top, _, own_bottom, _] = &mut self.margins;
+        *own_top = top.take().or(*own_top);
+        *own_bottom = bottom.take().or(*own_bottom);
+        self.align = container.align;
+        self.valign = container.valign;
     }
 }
 
@@ -607,7 +695,7 @@ pub fn apply(
     for Declaration { name, value } in &declarations.0 {
         let value = value.as_str();
         if name == "font" {
-            font_shorthand(value, parent_size, character, block);
+            font_shorthand(value, parent_size, character, block, unapplied);
         } else if !character_property(name, value, character, unapplied) {
             block_property(name, value, character, block, unapplied);
         }
@@ -633,7 +721,7 @@ fn character_property(
         "font-family" => {
             let families = families(value);
             if !families.is_empty() {
-                character.families = families;
+                character.families = listed(name, families, String::len, unapplied);
             }
         }
         "font-weight" => {
@@ -649,7 +737,10 @@ fn character_property(
         // *Tab Stops* (page 1206): a non-negative integer, and zero changes nothing.
         "xfa-tab-count" => {
             if let Ok(count) = value.trim().parse::<u16>() {
-                character.tab_count = count;
+                if count > MAX_TAB_COUNT {
+                    unapplied.note(format!("{name} past {MAX_TAB_COUNT}"));
+                }
+                character.tab_count = count.min(MAX_TAB_COUNT);
             }
         }
         "font-stretch" => {
@@ -759,7 +850,7 @@ fn block_property(
         }
         "text-indent" => {
             if let Some(indent) = relative(value, character.size, Linear::default()) {
-                block.indent = indent;
+                block.indent = Some(indent);
             }
         }
         "line-height" => {
@@ -783,7 +874,7 @@ fn block_property(
                 [top, right, bottom, left] => [*top, *right, *bottom, *left],
                 _ => return,
             };
-            block.margins = [top, right, bottom, left];
+            block.margins = [top, right, bottom, left].map(Some);
         }
         "margin-top" | "margin-right" | "margin-bottom" | "margin-left" => {
             let Some(side) = margin(value, character.size) else {
@@ -796,7 +887,7 @@ fn block_property(
                 _ => 3,
             };
             if let Some(slot) = block.margins.get_mut(index) {
-                *slot = side;
+                *slot = Some(side);
             }
         }
         // *Tab Stops* (page 1206): a non-zero measurement between default stops.
@@ -811,18 +902,66 @@ fn block_property(
         // optional leader between them (chapter 2's *Tab Leader Pattern*, page 63).
         "tab-stops" | "xfa-tab-stops" => {
             let (stops, page_aligned) = tab_stops(value, character.size);
-            block.tab_stops = stops;
+            let length = |stop: &TabStop| match &stop.leader {
+                Some(Leader {
+                    pattern: LeaderPattern::Content(content),
+                    ..
+                }) => content.len(),
+                _ => 0,
+            };
+            block.tab_stops = listed(name, stops, length, unapplied);
             if page_aligned {
                 unapplied.note(format!("{name}{LEADER_TO_PAGE}"));
             }
         }
-        // Chapter 27's flow controls between content regions (pages 1192 to 1197): a field's
-        // and a note's appearance is one box, so no paragraph ever flows from one region to
-        // another and each of these has nothing to act on. Read, and carried out by there
-        // being nothing to do — as is a property CSS2 section 4.2 ignores because it is
-        // unknown, or one taken above.
+        // Chapter 27's flow controls between content regions (pages 1192 to 1198). A field's and
+        // a note's appearance is one box, where they have nothing to act on; a form's text is
+        // poured from one region to the next.
+        // not a repair: an invalid value is ignored, CSS2 section 4.2's rule, here and below.
+        "orphans" => block.orphans = value.trim().parse().ok().or(block.orphans),
+        // not a repair: as for `orphans`.
+        "widows" => block.widows = value.trim().parse().ok().or(block.widows),
+        "page-break-inside" => match PageBreak::read(value) {
+            Some(PageBreak::Avoid) => block.kept_whole = true,
+            Some(PageBreak::Auto) => block.kept_whole = false,
+            Some(PageBreak::Always) | None => {}
+        },
+        "page-break-before" => {
+            // not a repair: an invalid value is ignored, CSS2 section 4.2's rule.
+            block.break_before = PageBreak::read(value).unwrap_or(block.break_before);
+        }
+        "page-break-after" => {
+            // not a repair: an invalid value is ignored, CSS2 section 4.2's rule.
+            block.break_after = PageBreak::read(value).unwrap_or(block.break_after);
+        }
+        // A property CSS2 section 4.2 ignores because it is unknown, or one taken above.
         _ => {}
     }
+}
+
+/// The list the property `name` states, to be shared by everything that inherits it: its first
+/// items as far as [`MAX_LISTED`] and, of the characters `length` counts in each,
+/// [`MAX_LISTED_BYTES`]. A list cut there is noted.
+fn listed<T>(
+    name: &str,
+    mut items: Vec<T>,
+    length: impl Fn(&T) -> usize,
+    unapplied: &mut Unapplied,
+) -> Arc<[T]> {
+    let mut bytes = 0_usize;
+    let kept = items
+        .iter()
+        .take(MAX_LISTED)
+        .take_while(|item| {
+            bytes = bytes.saturating_add(length(item));
+            bytes <= MAX_LISTED_BYTES
+        })
+        .count();
+    if kept < items.len() {
+        unapplied.note(format!("a {name} list past {kept} items"));
+        items.truncate(kept);
+    }
+    items.into()
 }
 
 /// A `tab-stops` or `xfa-tab-stops` value: each stop's alignment, position and leader, and
@@ -1050,18 +1189,16 @@ fn weight(value: &str, inherited: u16) -> Option<u16> {
 
 /// `text-decoration`: chapter 27's decoration styles and `line-through`, in either order.
 ///
-/// CSS2 section 16.3.1 makes the property apply to the text of every descendant and lets no
-/// descendant take it away, so a decoration stated here is added to the inherited ones rather
-/// than replacing them; `none` adds nothing.
+/// A decoration stated here replaces the inherited one, `none` leaving nothing. CSS2 section 16.3.1
+/// draws an element's decoration across every descendant whatever they state; page 1214 says what
+/// XFA does instead: it "does not treat properties on nested elements as cumulative. Instead, the
+/// inner-most value applies."
 fn decoration(value: &str, character: &mut Character) {
     let words: Vec<String> = value
         .split_whitespace()
         .map(str::to_ascii_lowercase)
         .collect();
     let has = |word: &str| words.iter().any(|stated| stated == word);
-    if has("line-through") {
-        character.line_through = true;
-    }
     let underline = match (has("double"), has("word"), has("underline")) {
         (true, true, _) => Underline::DoubleWord,
         (true, false, _) => Underline::Double,
@@ -1069,8 +1206,12 @@ fn decoration(value: &str, character: &mut Character) {
         (false, false, true) => Underline::Single,
         (false, false, false) => Underline::None,
     };
-    if underline != Underline::None {
-        character.underline = underline;
+    let line_through = has("line-through");
+    if underline != Underline::None || line_through || has("none") {
+        character.decoration = Some(TextDecoration {
+            underline,
+            line_through,
+        });
     }
 }
 
@@ -1121,11 +1262,19 @@ fn shorthand_size(value: &str, parent_size: Linear) -> Option<Linear> {
     character.size = parent_size;
     let mut block = Block::root();
     let before = character.families.clone();
-    font_shorthand(value, parent_size, &mut character, &mut block);
+    // The declaration is read again where it is applied, which is where what it cuts is noted.
+    let mut noted = Unapplied::default();
+    font_shorthand(value, parent_size, &mut character, &mut block, &mut noted);
     (character.families != before).then_some(character.size)
 }
 
-fn font_shorthand(value: &str, parent_size: Linear, character: &mut Character, block: &mut Block) {
+fn font_shorthand(
+    value: &str,
+    parent_size: Linear,
+    character: &mut Character,
+    block: &mut Block,
+    unapplied: &mut Unapplied,
+) {
     let tokens = split_outside_quotes(value, ' ');
     let tokens: Vec<&str> = tokens
         .into_iter()
@@ -1170,7 +1319,7 @@ fn font_shorthand(value: &str, parent_size: Linear, character: &mut Character, b
     character.italic = italic;
     character.weight = weight_value;
     character.size = size;
-    character.families = named;
+    character.families = listed("font-family", named, String::len, unapplied);
     block.line_height = line.and_then(|line| line_height(line, size));
 }
 
@@ -1275,7 +1424,7 @@ mod tests {
         assert!(character.italic);
         assert!(character.bold());
         assert_eq!(character.size, Linear::points(16.0));
-        assert_eq!(character.families, vec!["Minion Pro"]);
+        assert_eq!(*character.families, ["Minion Pro"]);
         assert!(
             block
                 .line_height
@@ -1325,25 +1474,53 @@ mod tests {
     #[test]
     fn text_decoration_reads_every_style_the_chapter_lists() {
         assert_eq!(
-            styled("text-decoration:underline").0.underline,
+            styled("text-decoration:underline")
+                .0
+                .decoration
+                .unwrap_or_default()
+                .underline,
             Underline::Single
         );
         assert_eq!(
-            styled("text-decoration:word").0.underline,
+            styled("text-decoration:word")
+                .0
+                .decoration
+                .unwrap_or_default()
+                .underline,
             Underline::SingleWord
         );
         assert_eq!(
-            styled("text-decoration:double").0.underline,
+            styled("text-decoration:double")
+                .0
+                .decoration
+                .unwrap_or_default()
+                .underline,
             Underline::Double
         );
         assert_eq!(
-            styled("text-decoration:double word").0.underline,
+            styled("text-decoration:double word")
+                .0
+                .decoration
+                .unwrap_or_default()
+                .underline,
             Underline::DoubleWord
         );
         let (character, _, _) = styled("text-decoration:line-through underline");
-        assert!(character.line_through && character.underline == Underline::Single);
+        assert_eq!(
+            character.decoration,
+            Some(super::TextDecoration {
+                underline: Underline::Single,
+                line_through: true,
+            })
+        );
         let (character, _, _) = styled("text-decoration:underline line-through");
-        assert!(character.line_through && character.underline == Underline::Single);
+        assert_eq!(
+            character.decoration,
+            Some(super::TextDecoration {
+                underline: Underline::Single,
+                line_through: true,
+            })
+        );
     }
 
     /// Chapter 27's five alignments, `justify-all` among them (page 1190).
@@ -1363,13 +1540,18 @@ mod tests {
     /// CSS2 section 8.3's one to four margin values (page 1195).
     #[test]
     fn the_margin_shorthand_takes_one_to_four_values() {
-        let sides = |text: &str| styled(text).1.margins.map(|side| side.at(0.0));
+        let sides = |text: &str| {
+            styled(text)
+                .1
+                .margins
+                .map(|side| side.map(|side| side.at(0.0)))
+        };
         let same = |text: &str, expected: [f32; 4]| {
             let got = sides(text);
             assert!(
                 got.iter()
                     .zip(expected)
-                    .all(|(got, expected)| near(*got, expected)),
+                    .all(|(got, expected)| got.is_some_and(|got| near(got, expected))),
                 "{text}: {got:?}"
             );
         };
@@ -1377,7 +1559,7 @@ mod tests {
         same("margin:1pt 2pt", [1.0, 2.0, 1.0, 2.0]);
         same("margin:1pt 2pt 3pt", [1.0, 2.0, 3.0, 2.0]);
         same("margin:1pt 2pt 3pt 4pt", [1.0, 2.0, 3.0, 4.0]);
-        same("margin-left:0.5in", [0.0, 0.0, 0.0, 36.0]);
+        assert_eq!(sides("margin-left:0.5in"), [None, None, None, Some(36.0)]);
     }
 
     /// Chapter 27's relative letter spacing: an `em` is the font's size and a `%` the width of

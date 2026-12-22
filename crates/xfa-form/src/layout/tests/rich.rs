@@ -2,10 +2,10 @@
 //! page named, in the fixed-pitch host's measures.
 
 use super::{laid, laid_with, laid_with_in, named, near, sized};
-use crate::layout::{Decoration, TextRun};
+use crate::layout::TextRun;
 use crate::locale::LocaleSet;
-use crate::rich_text::style::Underline;
 use crate::template::LetterSpacing;
+use crate::template::{Decoration, Line};
 use crate::xml::parse;
 
 const XHTML: &str = "xmlns=\"http://www.w3.org/1999/xhtml\"";
@@ -160,34 +160,127 @@ fn a_decoration_travels_with_its_run() {
             .collect()
     };
     let plain = Decoration::default();
+    let line = |count, by_word| Line { count, by_word };
     let under = |underline| Decoration {
         underline,
-        line_through: false,
+        ..Decoration::default()
     };
     assert_eq!(
         decorated("D"),
         [
             ("The ".to_owned(), plain),
-            ("second".to_owned(), under(Underline::Single)),
+            ("second".to_owned(), under(line(1, false))),
             (" and ".to_owned(), plain),
             (
                 "fourth".to_owned(),
                 Decoration {
-                    underline: Underline::Single,
-                    line_through: true,
+                    underline: line(1, false),
+                    line_through: line(1, false),
+                    ..Decoration::default()
                 }
             ),
             (" ".to_owned(), plain),
-            ("two words".to_owned(), under(Underline::DoubleWord)),
+            ("two words".to_owned(), under(line(2, true))),
         ]
     );
     assert_eq!(
         decorated("B"),
         [
-            ("aaa".to_owned(), under(Underline::Single)),
-            ("bbb".to_owned(), under(Underline::Single)),
+            ("aaa".to_owned(), under(line(1, false))),
+            ("bbb".to_owned(), under(line(1, false))),
         ]
     );
+}
+
+/// Pages 742 to 744: a `font`'s `underline`, `lineThrough` and `overline` count the lines drawn
+/// with its text, and each period says whether they are "interrupted at word breaks". A caption
+/// and rich text take their font's too, until the markup's `text-decoration` stands in its place
+/// (page 45), `none` clearing it.
+#[test]
+fn a_font_s_lines_are_on_its_runs() {
+    let font = "<font underline=\"2\" underlinePeriod=\"word\" lineThrough=\"1\" overline=\"1\"/>";
+    let (template, layout) = laid(&format!(
+        "<draw name=\"D\" w=\"4in\">{font}<value><text>two words</text></value></draw>\
+         <draw name=\"R\" y=\"1in\" w=\"4in\">{font}<value><exData contentType=\"text/html\">\
+         <body {XHTML}><p>as <span style=\"text-decoration:none\">bare</span></p></body>\
+         </exData></value></draw>"
+    ));
+    assert_eq!(layout.declined, []);
+    let decorated = |name: &str| -> Vec<(String, Decoration)> {
+        named(&template, &layout, name)
+            .text
+            .iter()
+            .map(|run| (run.text.clone(), run.decoration))
+            .collect()
+    };
+    let line = |count, by_word| Line { count, by_word };
+    let own = Decoration {
+        underline: line(2, true),
+        line_through: line(1, false),
+        overline: line(1, false),
+    };
+    assert_eq!(decorated("D"), [("two words".to_owned(), own)]);
+    assert_eq!(
+        decorated("R"),
+        [
+            ("as ".to_owned(), own),
+            (
+                "bare".to_owned(),
+                Decoration {
+                    overline: line(1, false),
+                    ..Decoration::default()
+                }
+            ),
+        ]
+    );
+}
+
+/// Page 744's `all`: "The rendered line extends across word breaks". A spread line replaces its
+/// white space by a blank region (page 59), so the region is a run of no text that carries the
+/// line from one word's end to the next word's start, in plain text and in rich text; a `word`
+/// period has none.
+#[test]
+fn an_unbroken_line_crosses_a_spread_line_s_blank_regions() {
+    let draw = |name: &str, y: u8, period: &str, value: &str| {
+        format!(
+            "<draw name=\"{name}\" y=\"{y}in\" w=\"2in\"><font underline=\"1\" \
+             underlinePeriod=\"{period}\"/><para hAlign=\"justifyAll\"/>\
+             <value>{value}</value></draw>"
+        )
+    };
+    let plain = "<text>aaa bbb</text>";
+    let rich =
+        format!("<exData contentType=\"text/html\"><body {XHTML}><p>aaa bbb</p></body></exData>");
+    let (template, layout) = laid(
+        &[
+            draw("P", 0, "all", plain),
+            draw("R", 1, "all", &rich),
+            draw("W", 2, "word", plain),
+            draw("X", 3, "word", &rich),
+        ]
+        .concat(),
+    );
+    assert_eq!(layout.declined, []);
+    for name in ["P", "R"] {
+        let runs = &named(&template, &layout, name).text;
+        let texts: Vec<&str> = runs.iter().map(|run| run.text.as_str()).collect();
+        assert_eq!(texts, ["aaa", "", "bbb"], "{name}");
+        for pair in runs.windows(2) {
+            let [before, after] = pair else {
+                panic!("two runs")
+            };
+            assert!(near(before.x + before.advance, after.x), "{name}");
+        }
+        for run in runs {
+            assert_eq!(run.decoration.underline.count, 1, "{name}");
+        }
+        assert!(near(runs[2].x + runs[2].advance, 144.0), "{name}");
+    }
+    for name in ["W", "X"] {
+        let runs = &named(&template, &layout, name).text;
+        let texts: Vec<&str> = runs.iter().map(|run| run.text.as_str()).collect();
+        assert_eq!(texts, ["aaa", "bbb"], "{name}");
+    }
 }
 
 /// Page 222's Example 5.9, its reference written as a same-document URI: the hidden field's value
@@ -716,6 +809,68 @@ fn a_list_item_takes_no_first_line_indent() {
     );
     assert_eq!(first(para, "<ol><li>a</li></ol>"), Some(36.0));
     assert_eq!(first(para, "<p>a</p>"), Some(20.0));
+}
+
+/// Page 1214: "the effective left margin of the list item content is 3mm" where its list states
+/// 5 mm, the list's indent beneath it; and page 45 makes the markup's formatting "take precedence
+/// over formatting specifications in the containing element", so a margin or an indent it states,
+/// zero among them, stands in the `para`'s place.
+#[test]
+fn the_innermost_margin_is_the_one_a_paragraph_is_set_at() {
+    let at = |para: &str, inside: &str| {
+        let (template, layout) = laid(&format!(
+            "<draw name=\"L\" w=\"4in\" h=\"2in\"><para {para}/><value>\
+             <exData contentType=\"text/html\">{inside}</exData></value></draw>"
+        ));
+        assert_eq!(layout.declined, [], "{inside}");
+        let runs = &named(&template, &layout, "L").text;
+        let run = runs.iter().find(|run| run.text == "a").expect("the text");
+        run.x
+    };
+    let body = |inside: &str| format!("<body {XHTML}>{inside}</body>");
+    let three = 3.0 * 72.0 / 25.4;
+    let list = "<ol style=\"margin-left:5mm\"><li style=\"margin-left:3mm\">a</li></ol>";
+    for (para, inside, want) in [
+        ("", body(list), 36.0 + three),
+        ("marginLeft=\"9pt\"", body(list), 36.0 + three),
+        ("marginLeft=\"9pt\"", body("<p>a</p>"), 9.0),
+        (
+            "marginLeft=\"9pt\"",
+            body("<p style=\"margin-left:0pt\">a</p>"),
+            0.0,
+        ),
+        (
+            "textIndent=\"9pt\"",
+            body("<p style=\"text-indent:0pt\">a</p>"),
+            0.0,
+        ),
+        (
+            "",
+            format!(
+                "<body {XHTML} style=\"margin-left:7pt\"><p style=\"margin-left:4pt\">a</p></body>"
+            ),
+            4.0,
+        ),
+        (
+            "",
+            format!("<html {XHTML}><body style=\"margin-left:7pt\"><p>a</p></body></html>"),
+            7.0,
+        ),
+    ] {
+        let got = at(para, &inside);
+        assert!(near(got, want), "{inside} under {para}: {got}, not {want}");
+    }
+}
+
+/// Page 1197's Example 27.14 states `text-valign` on a paragraph: one 10-point line in the middle
+/// of a 30-point draw has its baseline 8 points below the 10 above it.
+#[test]
+fn example_27_14s_paragraph_is_aligned_vertically() {
+    let (template, layout) = laid(&format!(
+        "<draw name=\"V\" w=\"4in\" h=\"30pt\"><value><exData contentType=\"text/html\">\
+         <body {XHTML}><p style=\"text-valign:middle\">a</p></body></exData></value></draw>"
+    ));
+    runs_are(&named(&template, &layout, "V").text, &[("a", 0.0, 18.0)]);
 }
 
 /// Example 27.34 (page 1218): text inside a list that is in no item aligns with the items'

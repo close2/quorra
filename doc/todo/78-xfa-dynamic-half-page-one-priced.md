@@ -420,10 +420,15 @@ takes content or is asked for by a count that ends, and is charged when it is la
 `draw` that states it may split doing so (292); an `unordered` set in data order (349); a button of a
 group bound in the short format taking its state from the group (196); a value with no picture by its
 locale's default (165), a null clause for a field with no value (1184); text broken in linear work;
-no first-line indent for a list item (1214). **Owed from the same review, in the shared markup
-reader** (`rich_text/markup.rs`, `rich_text/style.rs`): the innermost list margin rather than their
-sum (1214), and `orphans`, `widows` and `page-break-*` of a rich paragraph (1188–1198), dropped
-without a word today. A subform set's break is declined by name.
+no first-line indent for a list item (1214). A subform set's break is declined by name.
+
+**Built (ADRs 9575–9580)**, the markup reader `pdf-model`'s fields and notes share, and two
+readings of the template: inherited lists shared and bounded; the innermost value applying, and
+standing in the `para`'s or `font`'s place, a zero included (1214, 45); item tags, end tags and
+prefixes; a rich paragraph's `orphans`, `widows` and `page-break-inside` (1193–1198); a font's
+underline, line through and overline (742–744), across a spread line's blank regions; the views
+the configuration's `relevant` lists (69, 170). Declined by name: `page-break-before` and
+`page-break-after`, which need a break inside one object's text.
 
 **The next slices, in order** — section 5's census ranks what holds pages back, most documents first;
 images, layout targets and tab stops hold back none (an external `href`, never fetched, is the only

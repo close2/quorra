@@ -19,16 +19,17 @@
 //! text: stretched glyphs, pair kerning, a property chapter 27 names that the reader does not
 //! carry out (ADR 7798), and a tab on a line that is reordered.
 
+use super::cuts::Kept;
 use super::direction::{self, Resolved as Bidi};
 use super::tabs::{self, Stops};
 use super::text;
-use super::{Decoration, LeaderRule, LineMetrics, Neighbours, PageLeader, TextMetrics, TextRun};
+use super::{LeaderRule, LineMetrics, Neighbours, PageLeader, TextMetrics, TextRun};
 use crate::rich_text::markup::{self, Embed, ListIndent, Piece, ReadPast, RichText};
 use crate::rich_text::style::{
     Align, Block as Formatting, Character, Kerning, LEADER_TO_PAGE, Leader, LeaderPattern, Linear,
     NORMAL_STRETCH, PAIR_KERNING, Spacing, TabStop, VerticalAlign,
 };
-use crate::template::{Font, HAlign, LetterSpacing, Para, VAlign};
+use crate::template::{Decoration, Font, HAlign, LetterSpacing, Line as Drawn, Para, VAlign};
 
 /// Rich text read for the layout: its paragraphs, and what it states that is not set here.
 pub(super) struct Read {
@@ -50,7 +51,7 @@ pub(super) fn read(
     embedded: &mut dyn FnMut(&Embed) -> Result<String, &'static str>,
 ) -> Result<Read, &'static str> {
     let root = Character {
-        families: vec![font.typeface.clone()],
+        families: [font.typeface.clone()].into(),
         // Chapter 27's sizes are points (page 1200); XFA's `size` is too (page 743).
         #[expect(
             clippy::cast_possible_truncation,
@@ -130,7 +131,18 @@ pub(super) fn read(
             }
         }
     }
-    if rich.body.margins[0] != Linear::default() || rich.body.margins[2] != Linear::default() {
+    if rich.breaks_pages {
+        declined.push(
+            "states a page-break-before or a page-break-after in its rich text (page 1193), which \
+             this layout does not carry out",
+        );
+    }
+    let [above, _, below, _] = rich.body.margins;
+    if [above, below]
+        .into_iter()
+        .flatten()
+        .any(|margin| margin != Linear::default())
+    {
         declined.push(
             "states a margin above or below the rich text's body (page 1195), which this layout \
              does not set yet",
@@ -195,6 +207,21 @@ fn font_of(character: &Character, root: &Font) -> Font {
         baseline_shift: root.baseline_shift,
         // The host kerns the run by its face's pairs, or says why not (`read`).
         pair_kerning: character.kerning == Kerning::Pair,
+        // Page 45: the markup's own decoration, where it states one, in the font's place. An
+        // overline is the font's alone, which chapter 27 has no name for.
+        decoration: character
+            .decoration
+            .map_or(root.decoration, |stated| Decoration {
+                underline: Drawn {
+                    count: stated.underline.lines(),
+                    by_word: stated.underline.by_word(),
+                },
+                line_through: Drawn {
+                    count: u8::from(stated.line_through),
+                    by_word: false,
+                },
+                overline: root.decoration.overline,
+            }),
     }
 }
 
@@ -288,6 +315,9 @@ struct Unit {
     /// The UAX #9 level of the white space after it, which a blank region that replaces it
     /// takes when a right-to-left line is reordered (page 58).
     blank_level: u8,
+    /// That blank region's own run, holding no text and as yet no width, where the white space it
+    /// replaces carries a line that crosses a word break (pages 744 and 1208).
+    blank_run: Option<Segment>,
 }
 
 /// *List Layout*'s single list indent, "the additional amount that a list indents its content
@@ -306,8 +336,10 @@ pub(super) struct Block {
     pub(super) declined: Vec<&'static str>,
     pub(super) width: f64,
     pub(super) height: f64,
-    /// `text-valign`, where the markup's body states one.
+    /// `text-valign`, where the markup states one.
     v_align: Option<VAlign>,
+    /// Beside each paragraph, how many of its lines a split keeps together.
+    pub(super) kept: Vec<Kept>,
 }
 
 /// One paragraph's formatting resolved against the containing element's `para` (pages 43, 45
@@ -320,6 +352,8 @@ struct Resolved {
     line_height: Option<f64>,
     above: f64,
     below: f64,
+    /// How many of its lines a split keeps together.
+    kept: Kept,
 }
 
 impl Resolved {
@@ -334,6 +368,7 @@ impl Resolved {
             line_height: para.line_height,
             above: para.space_above,
             below: para.space_below,
+            kept: Kept::of(para),
         }
     }
 
@@ -356,9 +391,10 @@ impl Resolved {
     }
 }
 
-/// A paragraph's formatting: the markup's where it states it, the `para`'s otherwise. A CSS
-/// margin is the paragraph's own box inside the body's, so the body's margins, the paragraph's
-/// and the `para`'s add (ADR 7798).
+/// A paragraph's formatting: the markup's where it states it, the `para`'s otherwise. Page 45
+/// makes the markup "take precedence over formatting specifications in the containing element,
+/// which appear in the font and para elements", and the markup's own value is its innermost
+/// element's (page 1214), so margins do not add.
 fn resolve(
     formatting: &Formatting,
     body: &Formatting,
@@ -375,25 +411,34 @@ fn resolve(
         Some(Align::JustifyAll) => HAlign::JustifyAll,
         None => para_align(para, right_to_left),
     };
-    let [top, right, bottom, left] = formatting.margins.map(at);
-    let [_, body_right, _, body_left] = body.margins.map(at);
-    let stated = |linear: Linear| (linear != Linear::default()).then(|| at(linear));
+    let [top, right, bottom, left] = formatting.margins.map(|margin| margin.map(at));
+    // A stated negative space is none, page 61 taking the greater of one paragraph's and the next's.
+    let space = |stated: Option<f64>, para: f64| stated.map_or(para, |space| space.max(0.0));
+    let kept = Kept::of(para);
     Resolved {
         align,
-        left: para.margin_left + body_left + left,
-        right: para.margin_right + body_right + right,
-        // not a repair: a paragraph that states no `text-indent` keeps the `para`'s (page 45).
-        indent: stated(formatting.indent).unwrap_or(para.text_indent),
+        // not a repair: page 45, what the markup does not state is the `para`'s.
+        left: left.unwrap_or(para.margin_left),
+        // not a repair: page 45, the `para`'s.
+        right: right.unwrap_or(para.margin_right),
+        indent: formatting.indent.map_or(para.text_indent, at),
         line_height: formatting
             .line_height
             .or(body.line_height)
             .map(at)
             .or(para.line_height),
-        above: if top > 0.0 { top } else { para.space_above },
-        below: if bottom > 0.0 {
-            bottom
-        } else {
-            para.space_below
+        above: space(top, para.space_above),
+        below: space(bottom, para.space_below),
+        kept: Kept {
+            // A paragraph that avoids a break inside is one no split leaves a line of behind.
+            orphans: if formatting.kept_whole {
+                u32::MAX
+            } else {
+                // not a repair: page 45, the `para`'s.
+                formatting.orphans.unwrap_or(kept.orphans)
+            },
+            // not a repair: page 45, the `para`'s.
+            widows: formatting.widows.unwrap_or(kept.widows),
         },
     }
 }
@@ -484,7 +529,14 @@ pub(super) fn measure(
         let stops = paragraph_stops(paragraph, para, &strut);
         measuring.paragraph(index, &cut, &resolved, tag, &stops, &strut);
     }
-    let v_align = rich.body.valign.map(|valign| match valign {
+    // The text is one block in its region, so one alignment places it: the body's, or where it states
+    // none its first paragraph's, which is where page 1197's Example 27.14 states it.
+    let first = rich.paragraphs.first();
+    let stated = rich
+        .body
+        .valign
+        .or_else(|| first.and_then(|first| first.block.valign));
+    let v_align = stated.map(|valign| match valign {
         VerticalAlign::Top => VAlign::Top,
         VerticalAlign::Middle => VAlign::Middle,
         VerticalAlign::Bottom => VAlign::Bottom,
@@ -532,6 +584,8 @@ struct Measuring<'m> {
     hyphenate: bool,
     /// The space below the paragraph before, which page 61 sets against the next one's above.
     previous_below: Option<f64>,
+    /// Beside each paragraph, how many of its lines a split keeps together.
+    kept: Vec<Kept>,
 }
 
 impl<'m> Measuring<'m> {
@@ -550,6 +604,7 @@ impl<'m> Measuring<'m> {
             unread_breaks: false,
             hyphenate,
             previous_below: None,
+            kept: Vec::new(),
         }
     }
 
@@ -574,6 +629,7 @@ impl<'m> Measuring<'m> {
             .previous_below
             .map_or(0.0, |below| below.max(resolved.above));
         self.previous_below = Some(resolved.below);
+        self.kept.push(resolved.kept);
         let room = self
             .limit
             .map(|limit| limit - resolved.left - resolved.right);
@@ -654,6 +710,7 @@ impl<'m> Measuring<'m> {
             width,
             height,
             v_align,
+            kept: self.kept,
         }
     }
 }
@@ -909,6 +966,7 @@ fn spread_units(
                 advance: x,
                 blanks,
                 blank_level,
+                blank_run: record.blank(to, blank_level),
             }
         })
         .collect()
@@ -1052,6 +1110,7 @@ pub(super) struct TabbedRun {
     pub(super) text: String,
     pub(super) x: f64,
     pub(super) advance: f64,
+    pub(super) decoration: Decoration,
     pub(super) rule: Option<LeaderRule>,
     pub(super) page_leader: Option<PageLeader>,
 }
@@ -1082,6 +1141,7 @@ pub(super) fn plain_tabbed(
                     text: segment.text,
                     x: segment.x,
                     advance: segment.advance,
+                    decoration: segment.decoration,
                     rule: segment.rule,
                     page_leader: segment.page,
                 })
@@ -1111,7 +1171,7 @@ fn plain_record(record: &str, font: &Font) -> Record {
         from: 0,
         to: text.len(),
         font: font.clone(),
-        decoration: Decoration::default(),
+        decoration: font.decoration,
         rise: 0.0,
     }];
     Record { text, spans, tabs }
@@ -1324,19 +1384,30 @@ impl Block {
 /// A line's `units` spread over `width` as page 59's `justifyAll` spreads plain text: "blank
 /// regions are inserted between layout units, one per breaking whitespace character in the
 /// original text, sized, until the line fills the region from left to right". The white space
-/// is replaced, not drawn, and so is the decoration it would carry. `None` where no white space
+/// is replaced, not drawn, and a line it carries across the word break crosses the region in its
+/// place. `None` where no white space
 /// lies between units, or the units alone are wider than `width`, which leaves the line set at
 /// the left, as plain text's is.
 fn spread(units: Vec<Unit>, width: f64) -> Option<Vec<Segment>> {
     let blank = blank_region(&units, width)?;
     let mut x = 0.0;
     let mut segments = Vec::new();
-    for unit in units {
+    let last = units.len().saturating_sub(1);
+    for (at, unit) in units.into_iter().enumerate() {
         segments.extend(unit.segments.into_iter().map(|mut segment| {
             segment.x += x;
             segment
         }));
-        x += unit.advance + blank * unit.blanks;
+        x += unit.advance;
+        let blank = blank * unit.blanks;
+        if let Some(run) = unit.blank_run.filter(|_| at < last && blank > 0.0) {
+            segments.push(Segment {
+                x,
+                advance: blank,
+                ..run
+            });
+        }
+        x += blank;
     }
     Some(segments)
 }
@@ -1384,7 +1455,11 @@ fn spread_cells(units: Vec<Unit>, width: f64) -> Option<Vec<Cell>> {
                 .map(|segment| Cell::Run(Box::new(segment))),
         );
         if at.saturating_add(1) < count && unit.blanks > 0.0 {
-            cells.push(Cell::Blank(blank * unit.blanks, unit.blank_level));
+            let advance = blank * unit.blanks;
+            cells.push(match unit.blank_run {
+                Some(run) => Cell::Run(Box::new(Segment { advance, ..run })),
+                None => Cell::Blank(advance, unit.blank_level),
+            });
         }
     }
     Some(cells)
@@ -1533,6 +1608,25 @@ impl Record {
         segments
     }
 
+    /// The run of the blank region that replaces the white space at byte `at`, of level `level`:
+    /// the lines of the span it lies in that cross a word break, where it has any.
+    fn blank(&self, at: usize, level: u8) -> Option<Segment> {
+        let span = self.crossed(at, at.saturating_add(1)).next()?;
+        let decoration = span.decoration.unbroken();
+        (!decoration.is_none()).then(|| Segment {
+            text: String::new(),
+            font: span.font.clone(),
+            x: 0.0,
+            advance: 0.0,
+            decoration,
+            rule: None,
+            page: None,
+            rise: span.rise,
+            level,
+            neighbours: Neighbours::default(),
+        })
+    }
+
     /// Whether a line ending at byte `end` breaks there: inside the record, at no tab, and
     /// before no white space.
     fn broken_at(&self, end: usize) -> bool {
@@ -1594,16 +1688,14 @@ fn records(pieces: &[Piece], root: &Font) -> Vec<Record> {
                 if let Some(record) = records.last_mut() {
                     let from = record.text.len();
                     record.text.push_str(characters);
+                    let font = font_of(character, root);
                     record.spans.push(Span {
                         from,
                         to: record.text.len(),
-                        font: font_of(character, root),
                         // Page 1208: the decoration is the span's own, drawn by the host in the
                         // run's colour.
-                        decoration: Decoration {
-                            underline: character.underline,
-                            line_through: character.line_through,
-                        },
+                        decoration: font.decoration,
+                        font,
                         // Page 1199: the measurement is the baseline's distance above the
                         // surrounding line's, and a percentage or an em is of the run's own size.
                         rise: f64::from(character.rise.at(points(root.size))),

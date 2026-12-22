@@ -277,6 +277,56 @@ fn rich_text_s_decoration_is_drawn_under_and_through_its_run() {
     }
 }
 
+/// Pages 742 to 744's lines of a `font`, where ADR 9579 puts them: "H H" in 10-point Helvetica
+/// (§9.2.4: an `H` 7.22 points wide, a space 2.78) under a double underline broken at the word
+/// boundary, through a double line and under one overline, both along the whole run. The words
+/// are the stretches 0 to 7.22 and 10 to 17.22; each second line lies a point from the first.
+#[test]
+fn a_font_s_lines_are_drawn_by_their_count_and_period() {
+    let document = form(
+        LETTER,
+        "<draw name=\"D\" x=\"1in\" y=\"1in\"><font typeface=\"Helvetica\" size=\"10pt\" \
+         underline=\"2\" underlinePeriod=\"word\" lineThrough=\"2\" overline=\"1\"/>\
+         <value><text>H H</text></value></draw>",
+    );
+    let generated = page_one(&document)
+        .expect("an XFA resource")
+        .expect("page one");
+    assert_eq!(generated.declined, []);
+    let lines: Vec<[f64; 4]> = generated
+        .list
+        .commands()
+        .iter()
+        .filter_map(|command| match command {
+            Command::Fill {
+                path, transform, ..
+            } if near(transform.a, 1.0) => path.bounds(*transform),
+            _ => None,
+        })
+        .map(|line| [line.min.x, line.max.x, line.min.y, line.max.y].map(f64::from))
+        .collect();
+    let baseline = 11.0 * 72.0 - 82.0;
+    let expected = [
+        (0.0, 7.22, -1.5),
+        (10.0, 17.22, -1.5),
+        (0.0, 7.22, -2.5),
+        (10.0, 17.22, -2.5),
+        (0.0, 17.22, 2.8),
+        (0.0, 17.22, 3.8),
+        (0.0, 17.22, 8.5),
+    ];
+    assert_eq!(lines.len(), expected.len(), "{lines:?}");
+    for (line, (from, to, above)) in lines.iter().zip(expected) {
+        let bottom = baseline + above;
+        for (drawn, stated) in line
+            .iter()
+            .zip([72.0 + from, 72.0 + to, bottom, bottom + 0.5])
+        {
+            assert!((drawn - stated).abs() < 1e-3, "{line:?}");
+        }
+    }
+}
+
 /// Page 63's rule leader, drawn by ADR 1660's choices: "H\tH" in 10-point Helvetica with a stop
 /// at one inch (page 61) leaves the room from the first `H`'s end, 7.22 points in (§9.2.4), to the
 /// stop; `rule(solid 1pt)` fills it with one bar centred on the baseline, a point thick, in the

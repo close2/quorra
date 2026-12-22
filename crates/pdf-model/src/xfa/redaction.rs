@@ -370,7 +370,8 @@ fn splices(
     let form_template = form_packet.map(|(packet, root)| {
         (
             packet,
-            read_template(document, packet.stream, &packet.tree, *root),
+            // Every view: what a view leaves out of the form still holds its value in the file.
+            read_template(document, packet.stream, &packet.tree, *root, &[]),
         )
     });
     let mut by_stream: Vec<(ObjectId, Splices)> = Vec::new();

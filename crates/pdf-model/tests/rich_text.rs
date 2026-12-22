@@ -480,6 +480,39 @@ fn a_left_margin_indents_the_paragraph() {
     );
 }
 
+/// Page 1214: properties on nested elements are not cumulative and "the inner-most value applies",
+/// so a paragraph's own margin stands in its body's place, and its body's where it states none —
+/// inside an `html` too, whose `body` is the same container (page 1189).
+#[test]
+fn the_innermost_margin_indents_the_paragraph() {
+    let start = |markup: &str| {
+        let (reports, raster) = draw(field(RICH_MULTILINE, "Indented", markup, ""));
+        assert_eq!(reports, [] as [String; 0], "{markup}");
+        columns(&raster).0
+    };
+    let own = start("<body><p style=\"margin-left:0.5in\">Indented</p></body>");
+    let far = start("<body><p style=\"margin-left:1in\">Indented</p></body>");
+    assert_eq!(far, own + 36);
+    let body = "<body style=\"margin-left:1in\"><p style=\"margin-left:0.5in\">Indented</p></body>";
+    assert_eq!(start(body), own);
+    let body = "<body style=\"margin-left:1in\"><p>Indented</p></body>";
+    assert_eq!(start(body), far);
+    assert_eq!(start(&format!("<html>{body}</html>")), far);
+}
+
+/// Chapter 27's flow controls (pages 1192 to 1198) act where text flows from one content region to
+/// another; a field's appearance is one box, so they change nothing in it and nothing is owed.
+#[test]
+fn flow_controls_have_nothing_to_act_on_in_a_field() {
+    let plain = appearance(rich("One Two", "<body><p>One</p><p>Two</p></body>"));
+    let controlled = appearance(rich(
+        "One Two",
+        "<body><p style=\"orphans:2;widows:2;page-break-inside:avoid\">One</p>\
+         <p style=\"page-break-before:always;page-break-after:avoid\">Two</p></body>",
+    ));
+    assert_eq!(controlled, plain);
+}
+
 /// `text-indent` indents the first line only — *First Line Indent*, Example 27.2 (page 1190).
 #[test]
 fn a_first_line_indent_moves_the_first_line_alone() {

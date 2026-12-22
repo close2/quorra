@@ -207,11 +207,12 @@ impl Resource {
         let locale_set = tree.first("localeSet").map(|at| (&tree, at));
         let config = tree.first("config").is_some().then_some(&tree);
         let locales = noted(document, id, LocaleSet::read(locale_set, config));
-        let template = read_template(document, id, &tree, template);
+        let config = Config::read(&tree);
+        let template = read_template(document, id, &tree, template, config.views());
         Ok(Self {
             template,
             locales,
-            config: Config::read(&tree),
+            config,
             datasets: Datasets::new(text, tree, datasets),
             datasets_stream: id,
         })
@@ -223,6 +224,9 @@ impl Resource {
         let named = |wanted: &str| named_packet(packets, wanted);
         let template_id = named("template").ok_or(PacketError::Missing("template"))?;
         let datasets_id = named("datasets").ok_or(PacketError::Missing("datasets"))?;
+        // Read first, for the views the template is read in (XFA 3.3 pages 69 and 170).
+        let config = config_tree(document, named("config"));
+        let settings = config.as_ref().map_or_default(Config::read);
         // The template's tree is dropped once its containers are read, before the `datasets`
         // packet is parsed (ADR 4107). Its repairs are recorded, and a template element it lacks
         // refused, only after the datasets packet has parsed, the order in which they were when
@@ -230,7 +234,7 @@ impl Resource {
         let read = {
             let tree = packet_tree(document, template_id, "template")?;
             tree.first("template")
-                .map(|root| Template::read_noting(&tree, root))
+                .map(|root| Template::read_in_views(&tree, root, settings.views()))
         };
         let (text, tree) = packet(document, datasets_id, "datasets")?;
         let (template, noted) = read.ok_or(PacketError::Missing("template"))?;
@@ -238,25 +242,12 @@ impl Resource {
             .first("datasets")
             .ok_or(PacketError::Missing("datasets"))?;
         record_template_repairs(document, template_id, noted);
-        // A `config` packet that is stated and does not read leaves the form without its
-        // configured locale and with page 509's and page 1340's defaults, rather than refusing
-        // the fields that need neither, and is recorded at its stream (review 2489-Z11).
-        let config = named("config").and_then(|id| {
-            packet_tree(document, id, "config")
-                .inspect_err(|_| {
-                    document.record_repair(
-                        &crate::repair::XFA_CONFIG_UNREADABLE,
-                        pdf_syntax::Site::Object(id),
-                    );
-                })
-                .ok()
-        });
         Ok(Self {
             template,
             datasets: Datasets::new(text, tree, datasets),
             datasets_stream: datasets_id,
             locales: Self::locales(document, named("localeSet"), config.as_ref()),
-            config: config.as_ref().map_or_default(Config::read),
+            config: settings,
         })
     }
 
@@ -496,7 +487,7 @@ fn merged_stream(
         records: config.records().clone(),
         adjust_data: config.adjust_data().clone(),
     };
-    let template = read_template(document, id, &tree, template);
+    let template = read_template(document, id, &tree, template, config.views());
     let datasets = tree
         .first("datasets")
         .map(|at| Datasets::new(text, tree, at));
@@ -511,6 +502,9 @@ fn merged_packets(
 ) -> Result<MergedForm, MergeError> {
     let named = |wanted: &str| named_packet(packets, wanted);
     let template_id = named("template").ok_or(PacketError::Missing("template"))?;
+    // As `Resource::from_packets` reads them, `config` first.
+    let config = config_tree(document, named("config"));
+    let settings = config.as_ref().map_or_default(Config::read);
     // The template's tree is dropped once its containers are read, before the `datasets` packet
     // is parsed, so that the two trees are never held together (ADR 4107).
     let (template, mode) = {
@@ -519,7 +513,7 @@ fn merged_packets(
             .first("template")
             .ok_or(PacketError::Missing("template"))?;
         (
-            read_template(document, template_id, &tree, root),
+            read_template(document, template_id, &tree, root, settings.views()),
             MergeMode::read(&tree, root),
         )
     };
@@ -531,25 +525,11 @@ fn merged_packets(
         }
         None => None,
     };
-    // As `Resource::from_packets` reads them; a `config` packet that does not read is recorded at
-    // its stream, as `config` records it, and leaves the defaults here: the default locale, and no
-    // extended mapping rule to name.
-    let config = named("config").and_then(|id| {
-        packet_tree(document, id, "config")
-            .inspect_err(|_| {
-                document.record_repair(
-                    &crate::repair::XFA_CONFIG_UNREADABLE,
-                    pdf_syntax::Site::Object(id),
-                );
-            })
-            .ok()
-    });
-    let read = config.as_ref().map(Config::read);
     let options = MergeOptions {
         mode,
-        unfollowed: read.as_ref().and_then(Config::unfollowed),
-        records: read.as_ref().map_or_default(|read| read.records().clone()),
-        adjust_data: read.map_or_default(|read| read.adjust_data().clone()),
+        unfollowed: settings.unfollowed(),
+        records: settings.records().clone(),
+        adjust_data: settings.adjust_data().clone(),
     };
     let form = FormDom::merge(&template, datasets.as_ref(), &options)?;
     let locales = locales.then(|| Resource::locales(document, named("localeSet"), config.as_ref()));
@@ -643,10 +623,32 @@ fn packet_streams(packets: &[Object]) -> Vec<ObjectId> {
         .collect()
 }
 
+/// The array form's `config` packet, stream `id`, where the array names one. One that does not
+/// read leaves the form without its configured locale and with page 509's and page 1340's defaults
+/// and every view, rather than refusing the fields that need none of them, and is recorded at its
+/// stream (review 2489-Z11).
+fn config_tree(document: &Document, id: Option<ObjectId>) -> Option<xml::Tree> {
+    let id = id?;
+    packet_tree(document, id, "config")
+        .inspect_err(|_| {
+            document.record_repair(
+                &crate::repair::XFA_CONFIG_UNREADABLE,
+                pdf_syntax::Site::Object(id),
+            );
+        })
+        .ok()
+}
+
 /// The template under `root` of the packet stream `id`, every repair its reading made recorded at
-/// that stream (ADR 3621).
-fn read_template(document: &Document, id: ObjectId, tree: &xml::Tree, root: usize) -> Template {
-    let (template, noted) = Template::read_noting(tree, root);
+/// that stream (ADR 3621); `views` are those its configuration lists.
+fn read_template(
+    document: &Document,
+    id: ObjectId,
+    tree: &xml::Tree,
+    root: usize,
+    views: &[String],
+) -> Template {
+    let (template, noted) = Template::read_in_views(tree, root, views);
     record_template_repairs(document, id, noted);
     template
 }
@@ -941,6 +943,53 @@ mod tests {
             assert_eq!(form.bound(), 2);
             assert_eq!(form.roots().len(), 1);
             assert_eq!(form.declined(), &[]);
+        }
+    }
+
+    /// XFA 3.3 pages 69 and 170, in both of §K.2's forms and in [`Resource::read`]'s two readings: a
+    /// subform whose `relevant` excludes the view the `config` packet lists is in neither the
+    /// template nor the form, and is in both where the packet lists another.
+    #[test]
+    fn a_container_outside_the_configured_view_is_not_in_the_form() {
+        use super::{Resource, merged};
+        let template = TEMPLATE.replace(
+            "<subform name=\"S\"",
+            "<subform name=\"S\" relevant=\"-print\"",
+        );
+        assert_ne!(template, TEMPLATE);
+        for (view, held) in [("print", false), ("screen", true)] {
+            let config = format!(
+                "<config xmlns=\"http://www.xfa.org/schema/xci/3.1/\"><present><common><template>\
+                 <relevant>{view}</relevant></template></common></present></config>"
+            );
+            let as_packets = document(&[
+                "<< /Type /Catalog /Pages 2 0 R /AcroForm 3 0 R >>",
+                PAGES,
+                "<< /Fields [] /XFA [(xdp:xdp) 4 0 R (config) 5 0 R (template) 6 0 R \
+                 (datasets) 7 0 R (</xdp:xdp>) 8 0 R] >>",
+                &stream(XDP_OPEN),
+                &stream(&config),
+                &stream(&template),
+                &stream(DATASETS),
+                &stream("</xdp:xdp>"),
+            ]);
+            let as_stream = document(&[
+                "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [] /XFA 3 0 R >> >>",
+                PAGES,
+                &stream(&format!("{XDP_OPEN}{config}{template}{DATASETS}</xdp:xdp>")),
+            ]);
+            for document in [as_packets, as_stream] {
+                let resource = Resource::read(&document)
+                    .expect("a resource")
+                    .expect("it reads");
+                assert_eq!(
+                    resource.template.container_count(),
+                    if held { 4 } else { 2 }
+                );
+                let form = merged(&document).expect("a resource").expect("merges");
+                let outline = form.outline(&resource.template);
+                assert_eq!(outline.contains("two"), held, "{outline}");
+            }
         }
     }
 

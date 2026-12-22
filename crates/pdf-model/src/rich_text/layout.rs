@@ -22,13 +22,15 @@
 //! leaves to the reader too, and the two list measurements chapter 27 fixes itself.
 
 use std::fmt::Write as _;
+use std::sync::Arc;
 
 use pdf_syntax::write::NonFinite;
 use pdf_syntax::{Dictionary, Document, Name, Object};
 
 use super::markup::{ListIndent, Piece, RichText};
 use super::style::{
-    Align, Character, Kerning, Linear, NORMAL_STRETCH, STRETCHES, Spacing, Underline, VerticalAlign,
+    Align, Character, Kerning, Linear, NORMAL_STRETCH, STRETCHES, Spacing, TextDecoration,
+    Underline, VerticalAlign,
 };
 use crate::variable_text::{
     self, Asked, Caret, DefaultAppearance, Face, Glyph, LaidOut, Order, Owed, Placed, Quadding,
@@ -289,7 +291,7 @@ impl Held {
 }
 
 /// What a search path is resolved from: the family list, bold, italic, and the width.
-type StyleKey = (Vec<String>, bool, bool, u8);
+type StyleKey = (Arc<[String]>, bool, bool, u8);
 
 /// The faces of one layout, and which of them a style's family list reaches.
 ///
@@ -396,12 +398,12 @@ impl<'a> Faces<'a> {
             return path.clone();
         }
         let families = if style.families.is_empty() {
-            vec![self.base.0.clone()]
+            [self.base.0.clone()].into()
         } else {
             style.families.clone()
         };
         let mut path = Vec::new();
-        for family in &families {
+        for family in families.iter() {
             if let Some(index) = self.resolve(family, style.bold(), style.italic, style.stretch)
                 && !path.contains(&index)
             {
@@ -1145,7 +1147,7 @@ fn kern(
     }
 }
 
-/// The box the text is laid out in, less the body's margins.
+/// The box the text is laid out in, and the margins that frame the whole text.
 #[derive(Debug, Clone, Copy)]
 struct Room {
     left: f32,
@@ -1155,14 +1157,12 @@ struct Room {
     /// The body's own top and bottom margins, which the vertical placement counts as text.
     margin_top: Linear,
     margin_bottom: Linear,
-    margin_left: Linear,
-    margin_right: Linear,
     valign: Option<VerticalAlign>,
 }
 
 impl Room {
     fn of(box_: [f32; 4], rich: &RichText) -> Self {
-        let [top, right, bottom, left] = rich.body.margins;
+        let [top, _, bottom, _] = rich.body.margins.map(stated);
         Self {
             left: box_[0].min(box_[2]),
             right: box_[0].max(box_[2]),
@@ -1170,8 +1170,6 @@ impl Room {
             bottom: box_[1].min(box_[3]),
             margin_top: top,
             margin_bottom: bottom,
-            margin_left: left,
-            margin_right: right,
             valign: rich
                 .body
                 .valign
@@ -1524,8 +1522,15 @@ fn one_line(paragraphs: &[Encoded]) -> Broken {
     }
 }
 
-/// Where a paragraph's line may start, and how long it may be: the box less the body's and the
-/// paragraph's margins, a list's indent, and on its first line the paragraph's indent.
+/// A length the markup states, or none where it states none: a field and a note have no container
+/// element whose own would stand in its place.
+fn stated(length: Option<Linear>) -> Linear {
+    // not a repair: CSS2 section 8.3's and 16.1's initial value of a margin and of `text-indent`.
+    length.unwrap_or_default()
+}
+
+/// Where a paragraph's line may start, and how long it may be: the box less the paragraph's
+/// margins, a list's indent, and on its first line the paragraph's indent.
 fn horizontal(
     measure: &Measure,
     paragraph: &Encoded,
@@ -1533,7 +1538,7 @@ fn horizontal(
     area: Room,
     first: bool,
 ) -> (f32, f32) {
-    let [_, right, _, left] = paragraph.block.margins;
+    let [_, right, _, left] = paragraph.block.margins.map(stated);
     let list = match paragraph.list {
         ListIndent::None => 0.0,
         ListIndent::Levels(levels) => LIST_INDENT * f32::from(levels),
@@ -1548,12 +1553,12 @@ fn horizontal(
     // *List Support*'s `text-indent` row: a list item's first-line indent is ignored, because
     // the tag stands where it would go (page 1214).
     let indent = if first && paragraph.tag.is_none() {
-        paragraph.block.indent.at(root)
+        stated(paragraph.block.indent).at(root)
     } else {
         0.0
     };
-    let start = area.left + area.margin_left.at(root) + left.at(root) + list + indent;
-    let end = area.right - area.margin_right.at(root) - right.at(root);
+    let start = area.left + left.at(root) + list + indent;
+    let end = area.right - right.at(root);
     (start, (end - start).max(0.0))
 }
 
@@ -1594,7 +1599,7 @@ fn stack(
         match previous {
             None => {
                 let top_margin =
-                    paragraph.map_or(0.0, |paragraph| paragraph.block.margins[0].at(root));
+                    paragraph.map_or(0.0, |paragraph| stated(paragraph.block.margins[0]).at(root));
                 y -= top_margin + ascent;
             }
             Some((previous_descent, previous_paragraph)) => {
@@ -1602,9 +1607,9 @@ fn stack(
                     // CSS2 section 8.3.1: adjoining vertical margins collapse to the larger.
                     let bottom = paragraphs
                         .get(previous_paragraph)
-                        .map_or(0.0, |paragraph| paragraph.block.margins[2].at(root));
-                    let top =
-                        paragraph.map_or(0.0, |paragraph| paragraph.block.margins[0].at(root));
+                        .map_or(0.0, |paragraph| stated(paragraph.block.margins[2]).at(root));
+                    let top = paragraph
+                        .map_or(0.0, |paragraph| stated(paragraph.block.margins[0]).at(root));
                     y -= bottom.max(top);
                 }
                 // not a repair: the specification's own default for an absent line height, the
@@ -1626,7 +1631,7 @@ fn stack(
     let bottom_margin = broken
         .last()
         .and_then(|line| paragraphs.get(line.paragraph))
-        .map_or(0.0, |paragraph| paragraph.block.margins[2].at(root));
+        .map_or(0.0, |paragraph| stated(paragraph.block.margins[2]).at(root));
     // not a repair: the last baseline of lines this program stacked, absent only when there is no
     //   line, not a value the file states.
     let total = -(baselines.last().copied().unwrap_or(0.0) + last_descent)
@@ -2767,8 +2772,12 @@ fn write_group(
     show_group(stream, group)?;
 
     // Chapter 27's underline and line through, in the run's own colour (page 1208).
-    let underline = style.underline;
-    if underline == Underline::None && !style.line_through {
+    // not a repair: text whose markup states no decoration has none (page 1208).
+    let TextDecoration {
+        underline,
+        line_through,
+    } = style.decoration.unwrap_or_default();
+    if underline == Underline::None && !line_through {
         return Ok(());
     }
     let thickness = DECORATION_THICKNESS * size;
@@ -2813,7 +2822,7 @@ fn write_group(
             );
         }
     }
-    if style.line_through {
+    if line_through {
         let y = LINE_THROUGH_ABOVE.mul_add(size, base);
         let _ = writeln!(
             decorations,

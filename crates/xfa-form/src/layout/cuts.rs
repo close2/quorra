@@ -12,6 +12,7 @@
 use std::cell::Cell;
 
 use super::paginate::EPSILON;
+use crate::template::Para;
 
 /// How many looks a pagination has taken at its galley.
 pub(super) type Looks = Cell<usize>;
@@ -95,13 +96,30 @@ struct Paragraph {
     widows: usize,
 }
 
-/// Which paragraph of its node a text run sets a line of, and that paragraph's `orphans` and
-/// `widows` (pages 291, 801 and 803).
+/// How many of a paragraph's lines a split keeps together on each side of it, zero meaning one
+/// (pages 291, 801 and 803).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Kept {
+    pub(super) orphans: u32,
+    pub(super) widows: u32,
+}
+
+impl Kept {
+    /// What the containing element's `para` states.
+    pub(super) fn of(para: &Para) -> Self {
+        Self {
+            orphans: para.orphans,
+            widows: para.widows,
+        }
+    }
+}
+
+/// Which paragraph of its node a text run sets a line of, and what a split of that paragraph
+/// keeps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Tag {
     pub(super) paragraph: usize,
-    pub(super) orphans: u32,
-    pub(super) widows: u32,
+    pub(super) kept: Kept,
 }
 
 /// An object's lines of text, which page 291 splits it between.
@@ -140,8 +158,8 @@ impl Lines {
                 let least = |lines: u32| usize::try_from(lines).unwrap_or(usize::MAX).max(1);
                 Some(Paragraph {
                     lines,
-                    orphans: least(tag.orphans),
-                    widows: least(tag.widows),
+                    orphans: least(tag.kept.orphans),
+                    widows: least(tag.kept.widows),
                 })
             })
             .collect();

@@ -335,7 +335,8 @@ struct Places {
     breaks: Vec<usize>,
     /// The byte offsets a word too wide for its region may be broken at (page 58): before every
     /// character but one that combines with the character before it, or that follows a soft
-    /// hyphen, whose line would be shown with a mark the longer line has not; and the end.
+    /// hyphen, whose line would be shown with a mark the longer line has not and so is no
+    /// narrower than every longer one ([`Self::fit`] asks that opportunity by itself); and the end.
     characters: Vec<usize>,
 }
 
@@ -413,7 +414,11 @@ impl Places {
             .get(start..)
             .and_then(|rest| rest.find(|c| !breaks_after(c)))
             .map_or(record.len(), |spaces| start.saturating_add(spaces));
-        let within = self.breaks.partition_point(|&at| at <= longest);
+        // Page 66's mark is narrower than some letters, so a line can end at a soft hyphen before
+        // the first offset that does not fit; every opportunity below that one is asked.
+        // not a repair: past the last offset, every opportunity is below the record's end.
+        let next = nth(low.max(1).saturating_add(1)).unwrap_or(record.len());
+        let within = self.breaks.partition_point(|&at| at < next);
         // not a repair: `within` is a place among the breaks, or their end.
         self.breaks
             .get(..within)
@@ -1058,6 +1063,45 @@ mod tests {
         assert!(super::breaks_at("ab\u{AD}cd", 4));
         assert!(!super::breaks_at("ab\u{AD} cd", 4));
         assert!(!super::breaks_at("ab\u{AD}", 4));
+    }
+
+    /// Page 66's goal is "to place as many grapheme clusters as possible before the hyphenation", with
+    /// the mark at the line's end: where `super-` is 28 wide and `superm` 35, a region of 30 ends its
+    /// line at the soft hyphen, though the letter after it is wider than the mark. One of 27 has no
+    /// room for the mark, and the word is broken where its letters stop fitting (page 58).
+    #[test]
+    fn a_line_ends_at_a_soft_hyphen_narrower_than_the_next_letter() {
+        let text = "super\u{AD}market";
+        let width = |shown: &str| -> f64 {
+            let each = shown.chars().map(|c| match c {
+                'm' => 10.0,
+                '-' | '\u{2010}' => 3.0,
+                _ => 5.0,
+            });
+            each.sum()
+        };
+        let advance = |from: usize, to: usize| {
+            let part = text.get(from..to).expect("character boundaries");
+            width(&super::shown(part, to < text.len()))
+        };
+        assert_eq!(
+            break_measured(text, 30.0, 40.0, &advance),
+            [(0, 7), (7, 13)]
+        );
+        assert_eq!(
+            break_measured(text, 27.0, 40.0, &advance),
+            [(0, 5), (5, 13)]
+        );
+        // The word is not the line's first: the line ends in it, not at the word before.
+        let text = "a super\u{AD}market";
+        let advance = |from: usize, to: usize| {
+            let part = text.get(from..to).expect("character boundaries");
+            width(&super::shown(part, to < text.len()))
+        };
+        assert_eq!(
+            break_measured(text, 40.0, 40.0, &advance),
+            [(0, 9), (9, 15)]
+        );
     }
 
     /// Hebrew words break at their spaces (`LB18`) and not within (`LB28`); `LB21a` holds a hyphen

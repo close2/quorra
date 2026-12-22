@@ -279,7 +279,8 @@ impl BoxModel {
 /// `fontVerticalScale`, `letterSpacing` and `baselineShift` are applied to the glyphs as the host
 /// measures and draws them (ADR 8405), and `kerningMode` kerns them by the face's pairs, the host
 /// saying why where it does not (`layout::TextMetrics::unkerned`, ADR 8445). The `underline`,
-/// `lineThrough` and `overline` decorations are the drawing slice's (`doc/todo/78` section 4b).
+/// `lineThrough` and `overline` lines go with each run the font sets
+/// ([`crate::layout::TextRun::decoration`]), and the host draws them.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Font {
     /// `typeface`: Courier where absent (page 743).
@@ -311,6 +312,54 @@ pub struct Font {
     /// glyphs are kerned by the pairs their face states, or the layout declines the text by the
     /// reason the host gives for not kerning it.
     pub pair_kerning: bool,
+    /// The lines drawn with the text: `underline`, `lineThrough` and `overline`, each with its
+    /// period (pages 742 to 744).
+    pub decoration: Decoration,
+}
+
+/// The lines drawn with a run of text: a `font`'s (pages 57 and 58), or chapter 27's
+/// `text-decoration` (page 1208: "Underlining is rendered on the baseline in the same color as the
+/// associated text."). Neither states a line's offset or thickness, and the host that draws the run
+/// chooses them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Decoration {
+    /// The line under the text.
+    pub underline: Line,
+    /// The line through it.
+    pub line_through: Line,
+    /// The line over it.
+    pub overline: Line,
+}
+
+impl Decoration {
+    /// Whether nothing is drawn.
+    #[must_use]
+    pub fn is_none(&self) -> bool {
+        [self.underline, self.line_through, self.overline]
+            .iter()
+            .all(|line| line.count == 0)
+    }
+
+    /// Those of its lines that are `all`'s rather than `word`'s: what crosses a word break.
+    #[must_use]
+    pub fn unbroken(self) -> Self {
+        let unbroken = |line: Line| if line.by_word { Line::default() } else { line };
+        Self {
+            underline: unbroken(self.underline),
+            line_through: unbroken(self.line_through),
+            overline: unbroken(self.overline),
+        }
+    }
+}
+
+/// One of a font's decorations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Line {
+    /// How many lines: none, one or two.
+    pub count: u8,
+    /// Whether its period is `word`, "interrupted at word breaks", rather than `all`, which "extends
+    /// across" them (page 744).
+    pub by_word: bool,
 }
 
 /// `letterSpacing`'s relative measurement (pages 37 and 742), resolved as far as the template can:
@@ -337,6 +386,7 @@ impl Default for Font {
             vertical_scale: 1.0,
             baseline_shift: 0.0,
             pair_kerning: false,
+            decoration: Decoration::default(),
         }
     }
 }
@@ -385,6 +435,31 @@ impl Font {
                 false
             }
         };
+        let mut line = |name: &str, period: &str| {
+            let count = match font.attribute(name).map(str::trim) {
+                None | Some("" | "0") => 0,
+                Some("1") => 1,
+                Some("2") => 2,
+                Some(_) => {
+                    note(noted, Noted::AttributeUnusable);
+                    0
+                }
+            };
+            let by_word = match font.attribute(period).map(str::trim) {
+                None | Some("" | "all") => false,
+                Some("word") => true,
+                Some(_) => {
+                    note(noted, Noted::AttributeUnusable);
+                    false
+                }
+            };
+            Line { count, by_word }
+        };
+        let decoration = Decoration {
+            underline: line("underline", "underlinePeriod"),
+            line_through: line("lineThrough", "lineThroughPeriod"),
+            overline: line("overline", "overlinePeriod"),
+        };
         Self {
             typeface: font
                 .attribute("typeface")
@@ -400,6 +475,7 @@ impl Font {
             vertical_scale,
             baseline_shift,
             pair_kerning,
+            decoration,
         }
     }
 

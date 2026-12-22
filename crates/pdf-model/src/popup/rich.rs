@@ -348,9 +348,11 @@ fn leader(leader: &crate::rich_text::parts::Leader) -> RichLeader {
 /// One run's style as a host reads it, `letter-spacing` and chapter 27's two font scales among it:
 /// a host that cannot set one says so itself (ADR 1654).
 fn run(text: String, style: &Character) -> RichRun {
+    // not a repair: text whose markup states no decoration has none (page 1208).
+    let lines = style.decoration.unwrap_or_default();
     RichRun {
         text,
-        families: style.families.clone(),
+        families: style.families.to_vec(),
         size: Measure {
             per_base: style.size.per_root,
             points: style.size.points,
@@ -360,9 +362,9 @@ fn run(text: String, style: &Character) -> RichRun {
         colour: style
             .colour
             .map(|[r, g, b]| pdf_render::Color { r, g, b, a: 1.0 }),
-        underlines: style.underline.lines(),
-        underline_by_word: style.underline.by_word(),
-        line_through: style.line_through,
+        underlines: lines.underline.lines(),
+        underline_by_word: lines.underline.by_word(),
+        line_through: lines.line_through,
         rise: Measure {
             per_base: style.rise.per_root,
             points: style.rise.points,

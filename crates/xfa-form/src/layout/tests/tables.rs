@@ -389,6 +389,80 @@ fn widows_carry_their_lines_together_below_a_split() {
     assert_eq!((parts[0].text.len(), parts[1].text.len()), (2, 2));
 }
 
+/// [`paragraph`] of four lines of rich text, its `p` styled `style`.
+fn rich_paragraph(style: &str, para: &str, above: &str) -> String {
+    format!(
+        "{}<draw name=\"F\" w=\"2in\"><keep intact=\"none\"/><para {para}/><value>\
+         <exData contentType=\"text/html\"><body xmlns=\"http://www.w3.org/1999/xhtml\">\
+         <p style=\"{style}\">0<br/>1<br/>2<br/>3</p></body></exData></value></draw>",
+        block("Above", above),
+    )
+}
+
+/// Example 27.6 (page 1192), `orphans:2;widows:1`: "the orphan constraint forbids" the one line
+/// the first region has room for, so the paragraph is placed in the second. Example 27.15 (page
+/// 1197), `orphans:1;widows:2`: "the third line of text is deferred". The markup takes precedence
+/// over the `para` (page 45), and is inherited from the body as CSS2 section 13.3.2 has it.
+#[test]
+fn a_rich_paragraphs_orphans_and_widows_govern_its_split() {
+    let set = two_areas("30pt", "1in");
+    let split = |style: &str, para: &str, above: &str| {
+        let (template, laid) = paged(&set, &rich_paragraph(style, para, above));
+        assert_eq!(laid.declined, [], "{style}");
+        on(&template, &laid, 0, "F")
+            .iter()
+            .map(|part| part.text.len())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(split("orphans:1;widows:1", "", "20pt"), [1, 3]);
+    assert_eq!(split("orphans:2;widows:1", "", "20pt"), [4]);
+    assert_eq!(split("", "orphans=\"2\"", "20pt"), [4]);
+    assert_eq!(split("orphans:1", "orphans=\"2\"", "20pt"), [1, 3]);
+    assert_eq!(split("orphans:1;widows:1", "", "0pt"), [3, 1]);
+    assert_eq!(split("orphans:1;widows:2", "", "0pt"), [2, 2]);
+}
+
+/// `page-break-inside:avoid` (page 1193): "the paragraph is pushed back to the next page" rather
+/// than broken between its lines.
+#[test]
+fn a_rich_paragraph_that_avoids_a_break_inside_is_kept_whole() {
+    let (template, laid) = paged(
+        &two_areas("30pt", "1in"),
+        &rich_paragraph("page-break-inside:avoid", "", "0pt"),
+    );
+    assert_eq!(laid.declined, []);
+    assert_eq!(one(&template, &laid, 0, "F").text.len(), 4);
+}
+
+/// Page 1193's emergency: where no region has room for a paragraph that avoids a break inside, the
+/// constraint gives way and the text is all laid down, in regions that end.
+#[test]
+fn a_rich_paragraph_kept_whole_in_no_region_is_still_laid_down() {
+    let (template, laid) = paged(
+        &two_areas("20pt", "20pt"),
+        &rich_paragraph("page-break-inside:avoid", "", "0pt"),
+    );
+    let lines: usize = (0..laid.pages.len())
+        .flat_map(|page| on(&template, &laid, page, "F"))
+        .map(|part| part.text.len())
+        .sum();
+    assert_eq!(lines, 4);
+}
+
+/// `page-break-before` and `page-break-after` (page 1193) are not carried out, and text that
+/// states one other than `auto` says so, on a paragraph that holds nothing too.
+#[test]
+fn a_rich_paragraphs_page_break_is_declined_by_name() {
+    let set = two_areas("30pt", "1in");
+    for style in ["page-break-before:always", "page-break-after:avoid"] {
+        let (_, laid) = paged(&set, &rich_paragraph(style, "", "0pt"));
+        assert_eq!(laid.declined.len(), 1, "{style}: {:?}", laid.declined);
+        assert!(laid.declined[0].what.contains("page-break"), "{style}");
+    }
+    let (_, laid) = paged(&set, &rich_paragraph("page-break-after:auto", "", "0pt"));
+    assert_eq!(laid.declined, []);
+}
+
 /// Pages 801 and 803: an `orphans` or `widows` of zero, the default, is the same as one, so a
 /// single line may stay behind or go ahead.
 #[test]

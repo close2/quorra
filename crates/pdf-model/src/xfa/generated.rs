@@ -149,6 +149,10 @@ pub fn display_list(page: &layout::Page, fonts: &FormFonts<'_>) -> Result<Conver
                 leader_rule(&mut list, run, rule, (height, place));
                 continue;
             }
+            if run.text.is_empty() {
+                blank_run(&mut list, run, (height, place));
+                continue;
+            }
             let face = match fonts.face(&run.font) {
                 Ok(face) => face,
                 Err(refusal) => {
@@ -214,7 +218,7 @@ fn text_run(
     // taller above it.
     let height = height + run.font.baseline_shift;
     let mut pen = run.x;
-    let mut words = Words::new(run.decoration.underline.by_word());
+    let mut words = Words::default();
     for drawn in displayed(fonts, face, run) {
         // A pair's room lies between a glyph and the one after it in logical order, which in a
         // run read right to left is displayed before it.
@@ -242,36 +246,32 @@ fn text_run(
             pen += drawn.kern;
         }
     }
-    decorate(
-        list,
-        run,
-        &words.ended(pen),
-        (run.x, pen),
-        (height, place),
-        &paint,
-    );
+    let words = words.ended(pen);
+    decorate(list, run, (&words, (run.x, pen)), (height, place), &paint);
 }
 
-/// The stretches of a run an underline is drawn under: the whole run, or each word of it where
-/// the underline breaks at word boundaries (chapter 27's `word` and `double word`, page 1208).
+/// The lines that cross a spread line's blank region, `run`, which holds no text (page 744's
+/// `all`: "The rendered line extends across word breaks").
+fn blank_run(list: &mut DisplayList, run: &layout::TextRun, (height, place): (f64, Transform)) {
+    let paint = Paint::Solid(colour(run.font.colour));
+    let whole = (run.x, run.x + run.advance);
+    let height = height + run.font.baseline_shift;
+    decorate(list, run, (&[], whole), (height, place), &paint);
+}
+
+/// The words of a run, each from where it starts to where it ends: the stretches a line whose
+/// period is `word` is drawn along (page 744, and chapter 27's `word` and `double word`, page
+/// 1208).
+#[derive(Default)]
 struct Words {
-    by_word: bool,
     spans: Vec<(f64, f64)>,
     open: Option<f64>,
 }
 
 impl Words {
-    fn new(by_word: bool) -> Self {
-        Self {
-            by_word,
-            spans: Vec::new(),
-            open: None,
-        }
-    }
-
     /// A character drawn at `pen`: white space closes the word before it.
     fn at(&mut self, pen: f64, space: bool) {
-        if space && self.by_word {
+        if space {
             if let Some(from) = self.open.take() {
                 self.spans.push((from, pen));
             }
@@ -280,7 +280,7 @@ impl Words {
         }
     }
 
-    /// The stretches, the run ending at `pen`.
+    /// The words, the run ending at `pen`.
     fn ended(mut self, pen: f64) -> Vec<(f64, f64)> {
         if let Some(from) = self.open.take() {
             self.spans.push((from, pen));
@@ -308,17 +308,18 @@ fn displayed(fonts: &FormFonts<'_>, face: &Face, run: &layout::TextRun) -> Vec<S
     glyphs
 }
 
-/// `run`'s underline and line through, filled in its colour: page 1208 has underlining "rendered
-/// on the baseline in the same color as the associated text" and states no line's offset or
-/// thickness. These are the program's one choice for chapter 27's decorations (ADR 1634, the
-/// constants beside [`crate::rich_text`]'s layout): the underline's top a tenth of an em below
-/// the baseline, a second line a tenth of an em below the first, a line through at 0.28 em above
-/// the baseline, each a twentieth of an em thick (ADR 7845).
+/// `run`'s underline, line through and overline, filled in its colour, each along the whole run or
+/// along each of its words by its period: page 1208 has underlining "rendered on the baseline in
+/// the same color as the associated text", and no page states a line's offset or thickness. These
+/// are the program's one choice for decorations (ADR 1634, the constants beside
+/// [`crate::rich_text`]'s layout): the underline's top a tenth of an em below the baseline, a second
+/// line a tenth of an em below the first, a line through at 0.28 em above the baseline, each a
+/// twentieth of an em thick (ADR 7845); a second line through a tenth of an em above the first, and
+/// an overline at [`OVERLINE_ABOVE`], its second line as far above it (ADR 9579).
 fn decorate(
     list: &mut DisplayList,
     run: &layout::TextRun,
-    words: &[(f64, f64)],
-    whole: (f64, f64),
+    (words, whole): (&[(f64, f64)], (f64, f64)),
     (height, place): (f64, Transform),
     paint: &Paint,
 ) {
@@ -326,30 +327,39 @@ fn decorate(
         DECORATION_THICKNESS, LINE_THROUGH_ABOVE, SECOND_UNDERLINE_BELOW, UNDERLINE_BELOW,
     };
     let size = run.font.size;
-    let thickness = f64::from(DECORATION_THICKNESS) * size;
+    let thickness = f64::from(DECORATION_THICKNESS);
+    let apart = f64::from(SECOND_UNDERLINE_BELOW);
     // The list is y up from the page's bottom; the layout's baseline is y down from its top.
     let base = height - run.baseline;
-    let underline = run.decoration.underline;
-    for line in 0..underline.lines() {
-        let depth =
-            f64::from(SECOND_UNDERLINE_BELOW).mul_add(f64::from(line), f64::from(UNDERLINE_BELOW));
-        for &span in words {
-            bar(list, span, (base - depth * size, thickness), place, paint);
+    let whole = [whole];
+    // Each kind's first line, by its top in ems above the baseline, and where the next one lies.
+    let lines = [
+        (
+            run.decoration.underline,
+            -f64::from(UNDERLINE_BELOW),
+            -apart,
+        ),
+        (
+            run.decoration.line_through,
+            f64::from(LINE_THROUGH_ABOVE) + thickness,
+            apart,
+        ),
+        (run.decoration.overline, OVERLINE_ABOVE + thickness, apart),
+    ];
+    for (line, top, apart) in lines {
+        let spans = if line.by_word { words } else { &whole };
+        for number in 0..line.count {
+            let top = base + apart.mul_add(f64::from(number), top) * size;
+            for &span in spans {
+                bar(list, span, (top, thickness * size), place, paint);
+            }
         }
     }
-    if run.decoration.line_through {
-        bar(
-            list,
-            whole,
-            (
-                base + f64::from(LINE_THROUGH_ABOVE) * size + thickness,
-                thickness,
-            ),
-            place,
-            paint,
-        );
-    }
 }
+
+/// Where an overline's lower edge lies above the baseline, in ems. **A choice**, the pages stating
+/// none: above the capitals and ascenders of a Latin face, and inside its em.
+const OVERLINE_ABOVE: f64 = 0.85;
 
 /// The rule a tab leader draws across `run`, its room (page 63: "drawn in the current text
 /// color"), with the choices ADR 1660 made for the same leader in a field's rich text, where the

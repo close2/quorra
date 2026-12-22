@@ -16,7 +16,7 @@
 //! is the one exception (page 1220): inside a span styled `xfa-spacerun:yes`, every space is kept
 //! and every no-break space is read as an ordinary one.
 
-use super::style::{self, Block, Character, Declarations, Linear, Unapplied};
+use super::style::{self, Block, Character, Declarations, PageBreak, Unapplied};
 
 /// The most markup this module reads, in bytes.
 ///
@@ -42,13 +42,19 @@ const MAX_PIECES: usize = 1 << 14;
 /// A rich text string, read.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RichText {
-    /// The block properties the `body`, the `html` and the default style string state, whose
-    /// margins frame the whole text.
+    /// The block properties the `body`, the `html` and the default style string state. Its margins
+    /// are the two that frame the whole text, above and below it; the left and right ones are on
+    /// each paragraph that states no other (page 1214).
     pub body: Block,
     /// The paragraphs, in order.
     pub paragraphs: Vec<Paragraph>,
     /// What chapter 27 names, the string states, and this tree does not carry out.
     pub unapplied: Unapplied,
+    /// Whether an element that is a block states a `page-break-before` or a `page-break-after`
+    /// other than `auto` (page 1193). Apart from [`Self::unapplied`], because a text in one box, as
+    /// a field's or a note's is, has no page to break; and apart from [`Self::paragraphs`],
+    /// because a list may state it, or a paragraph that holds nothing.
+    pub breaks_pages: bool,
 }
 
 impl RichText {
@@ -169,8 +175,8 @@ pub fn parse(markup: &str, default_style: Option<&str>, root: Character) -> Opti
 /// caller decides what each is called where it records them (ADR 3621).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReadPast {
-    /// The markup is not well-formed XML: a tokenizer's refusal, or a reference no entity
-    /// defines kept as written.
+    /// The markup is not well-formed XML: a tokenizer's refusal, a reference no entity defines
+    /// kept as written, or an end tag that does not name the element it ends.
     Malformed,
     /// An `ol start`, an `li value` or a `body`'s `xfa:spec` that does not read as the number or
     /// version its grammar gives it, read as absent.
@@ -178,9 +184,10 @@ pub enum ReadPast {
 }
 
 /// [`parse`], and what the reading read past (ADR 3621): [`ReadPast::Malformed`] where the
-/// markup is not well-formed XML — a tokenizer's refusal, or a reference no entity defines kept as
-/// written ([`crate::xml::unescape_noting`], ADR 3795) — and [`ReadPast::AttributeUnusable`] for
-/// each attribute read as absent.
+/// markup is not well-formed XML — a tokenizer's refusal, a reference no entity defines kept as
+/// written ([`crate::xml::unescape_noting`], ADR 3795), or an element ended by another's end tag
+/// or by none, which is read as ended there — and [`ReadPast::AttributeUnusable`] for each
+/// attribute read as absent.
 ///
 /// Returned rather than recorded because this reads a string and holds no document; the caller
 /// that took the string from its file records them. Only one whose source *is* rich text records
@@ -212,23 +219,29 @@ pub fn parse_noting(
     // The wrapper is an element the string did not open, so it does not count as one.
     let mut elements = 0_usize;
     let mut wrapper_seen = false;
-    let mut kept = false;
+    let mut malformed = false;
+    // The names of the open elements, as written: XML 1.0's *Element Type Match* has an end tag
+    // repeat its start tag's.
+    let mut names: Vec<&str> = Vec::new();
     for token in xmlparser::Tokenizer::from(wrapped.as_str()) {
         let Ok(token) = token else {
             return (None, vec![ReadPast::Malformed]);
         };
         match token {
-            xmlparser::Token::ElementStart { prefix, local, .. } => {
-                if let Some(open) = pending.take() {
-                    walk.open(&open, false);
-                }
+            xmlparser::Token::ElementStart {
+                prefix,
+                local,
+                span,
+            } => {
                 if wrapper_seen {
                     elements = elements.saturating_add(1);
                 }
                 wrapper_seen = true;
+                names.push(qualified(span.as_str()));
                 pending = Some(Pending {
                     name: local.as_str().to_ascii_lowercase(),
-                    xhtml: prefix.as_str().is_empty(),
+                    prefix: prefix.as_str().to_owned(),
+                    bindings: Vec::new(),
                     attributes: Vec::new(),
                 });
             }
@@ -239,28 +252,38 @@ pub fn parse_noting(
                 ..
             } => {
                 if let Some(open) = pending.as_mut() {
+                    if prefix.as_str() == "xmlns" {
+                        let name = unescaped(value.as_str(), &mut malformed);
+                        open.bindings
+                            .push((local.as_str().to_owned(), Namespace::named(&name)));
+                        continue;
+                    }
                     open.attributes.push((
                         prefix.as_str().to_owned(),
                         local.as_str().to_ascii_lowercase(),
-                        unescaped(value.as_str(), &mut kept),
+                        unescaped(value.as_str(), &mut malformed),
                     ));
                 }
             }
-            xmlparser::Token::ElementEnd { end, .. } => match end {
+            xmlparser::Token::ElementEnd { end, span } => match end {
                 xmlparser::ElementEnd::Open => {
                     if let Some(open) = pending.take() {
                         walk.open(&open, false);
                     }
                 }
                 xmlparser::ElementEnd::Empty => {
+                    names.pop();
                     if let Some(open) = pending.take() {
                         walk.open(&open, true);
                     }
                 }
-                xmlparser::ElementEnd::Close(..) => walk.close(),
+                xmlparser::ElementEnd::Close(..) => {
+                    malformed |= names.pop() != Some(qualified(span.as_str()));
+                    walk.close();
+                }
             },
             xmlparser::Token::Text { text } => {
-                walk.text(&unescaped(text.as_str(), &mut kept));
+                walk.text(&unescaped(text.as_str(), &mut malformed));
             }
             // XML 1.0 section 2.7: inside a CDATA section only its end is markup, so a reference
             // there is the characters it is written as.
@@ -274,10 +297,17 @@ pub fn parse_noting(
         return (None, walk.repairs);
     }
     let (rich, mut repairs) = walk.finish();
-    if kept {
+    if malformed || !names.is_empty() {
         repairs.push(ReadPast::Malformed);
     }
     (rich, repairs)
+}
+
+/// The qualified name a start or an end tag's text states: `h:p` of `<h:p` and of `</h:p >`.
+fn qualified(tag: &str) -> &str {
+    tag.trim_start_matches(['<', '/'])
+        .trim_end_matches('>')
+        .trim_end()
 }
 
 /// The text of a node or an attribute with XML's references resolved.
@@ -286,29 +316,60 @@ pub fn parse_noting(
 /// shares for the identical grammar; and XHTML's `&nbsp;`, the one entity of XHTML's own that chapter 27's
 /// examples lean on — its *Retaining Consecutive Spaces* is about exactly that character — and
 /// which an XML reader without XHTML's document type would otherwise leave as six characters.
-/// Any other reference no entity defines is kept as written and sets `kept`.
-fn unescaped(text: &str, kept: &mut bool) -> String {
+/// Any other reference no entity defines is kept as written and sets `malformed`.
+fn unescaped(text: &str, malformed: &mut bool) -> String {
     let mut out = String::with_capacity(text.len());
-    *kept |= crate::xml::unescape_noting(&text.replace("&nbsp;", "\u{a0}"), &mut out);
+    *malformed |= crate::xml::unescape_noting(&text.replace("&nbsp;", "\u{a0}"), &mut out);
     out
 }
 
 /// An element whose start has been read and whose attributes are still arriving.
 struct Pending {
+    /// Its local name.
     name: String,
-    /// Whether it is in XHTML's namespace, which is the default one; a prefixed element is some
-    /// other grammar's and is one chapter 27 does not name.
-    xhtml: bool,
+    /// Its prefix, empty where it has none.
+    prefix: String,
+    /// The prefixes it declares, each with the namespace it binds it to.
+    bindings: Vec<(String, Namespace)>,
     /// `(prefix, local name, value)`.
     attributes: Vec<(String, String, String)>,
 }
 
 impl Pending {
-    fn attribute(&self, prefix: &str, name: &str) -> Option<&str> {
+    /// The attribute `name` in no namespace.
+    fn attribute(&self, name: &str) -> Option<&str> {
         self.attributes
             .iter()
-            .find(|(stated, local, _)| stated == prefix && local == name)
+            .find(|(prefix, local, _)| prefix.is_empty() && local == name)
             .map(|(_, _, value)| value.as_str())
+    }
+}
+
+/// The namespaces chapter 27 gives its markup, a prefix being only what stands for one (Namespaces
+/// in XML 1.0, section 4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Namespace {
+    /// XHTML's, whose elements the chapter names.
+    Xhtml,
+    /// The XFA data namespace, which holds the embedding attributes and `spec` (pages 1222 and
+    /// 1223).
+    Xfa,
+    /// Any other grammar's, which the chapter does not name.
+    Other,
+}
+
+impl Namespace {
+    /// The namespace `name` names. The XFA one is known by the part of it that is not a version, and
+    /// each is known with or without its last solidus, which producers drop.
+    fn named(name: &str) -> Self {
+        let name = name.trim().trim_end_matches('/');
+        if name == "http://www.w3.org/1999/xhtml" {
+            Self::Xhtml
+        } else if name.starts_with("http://www.xfa.org/schema/xfa-data/") {
+            Self::Xfa
+        } else {
+            Self::Other
+        }
     }
 }
 
@@ -334,6 +395,8 @@ struct Frame {
     kind: Kind,
     character: Character,
     block: Block,
+    /// How many prefixes were bound where the element opened, which is how many are once it ends.
+    bound: usize,
 }
 
 /// One open list.
@@ -347,10 +410,6 @@ struct List {
     ancestry: Vec<String>,
     /// The uncompounded tag of the item open in this list, for a list nested inside it.
     current: Option<String>,
-    /// Its own margins with those of the lists enclosing it: the box every paragraph inside it
-    /// lies in, which *List Layout* measures the list indent from (page 1218, Example 27.34's
-    /// `margin-left` on an `ol`).
-    margins: [Linear; 4],
 }
 
 /// The walk's state.
@@ -359,14 +418,20 @@ struct Walk {
     lists: Vec<List>,
     /// Depth of an element being ignored with its content; zero when reading.
     ignoring: usize,
-    paragraphs: Vec<Paragraph>,
+    /// What is said of text inside the element being ignored, where the ignoring is not the
+    /// chapter's own rule for markup it does not name (page 1187).
+    unread: Option<&'static str>,
+    /// The prefixes bound where the walk stands, innermost last.
+    namespaces: Vec<(String, Namespace)>,
+    /// What is read so far.
+    text: RichText,
     current: Option<Paragraph>,
     /// Whether the last character placed was a collapsible space, or nothing has been placed on
     /// the line yet — in both of which a space is not added.
     after_space: bool,
     pieces: usize,
-    unapplied: Unapplied,
-    body: Block,
+    /// Whether the string's own `body` has been opened, whose frame is the text's.
+    framed: bool,
     /// Whether XFA 3.3's list elements are read: `xfa:spec` names 3.3 or later, or nothing.
     lists_respected: bool,
     /// The `li` whose first paragraph is still to take its tag.
@@ -390,20 +455,30 @@ impl Walk {
         }
         // A count is an event at an element, and a default style string is not one.
         character.tab_count = 0;
+        let mut body = block.clone();
+        body.margins = Block::root().margins;
+        body.take_frame(&mut block);
         Self {
-            body: block.clone(),
+            text: RichText {
+                body,
+                paragraphs: Vec::new(),
+                unapplied,
+                breaks_pages: false,
+            },
             stack: vec![Frame {
                 kind: Kind::Container,
                 character,
                 block,
+                bound: 0,
             }],
             lists: Vec::new(),
             ignoring: 0,
-            paragraphs: Vec::new(),
+            unread: None,
+            namespaces: Vec::new(),
+            framed: false,
             current: None,
             after_space: true,
             pieces: 0,
-            unapplied,
             lists_respected: true,
             tag_waiting: None,
             repairs: Vec::new(),
@@ -417,21 +492,71 @@ impl Walk {
         )
     }
 
+    /// The namespace `prefix` stands for where the walk is: its innermost declaration, and for a
+    /// string that declares none the XFA data namespace for `xfa`, the prefix the chapter writes it
+    /// with throughout.
+    fn namespace(&self, prefix: &str) -> Option<Namespace> {
+        self.namespaces
+            .iter()
+            .rev()
+            .find(|(bound, _)| bound == prefix)
+            .map(|(_, namespace)| *namespace)
+            .or_else(|| (prefix == "xfa").then_some(Namespace::Xfa))
+    }
+
+    /// The attribute `name` of `element` in the XFA data namespace.
+    fn xfa_attribute<'e>(&self, element: &'e Pending, name: &str) -> Option<&'e str> {
+        element
+            .attributes
+            .iter()
+            .find(|(prefix, local, _)| {
+                local == name && self.namespace(prefix) == Some(Namespace::Xfa)
+            })
+            .map(|(_, _, value)| value.as_str())
+    }
+
+    /// Ignores an element with its content, `unread` said of any text in it.
+    fn ignore(&mut self, empty: bool, unread: Option<&'static str>) {
+        if !empty {
+            self.ignoring = 1;
+            self.unread = unread;
+        }
+    }
+
     fn open(&mut self, element: &Pending, empty: bool) {
-        if self.ignoring > 0 || self.stack.len() >= MAX_DEPTH {
+        if self.ignoring > 0 {
             if !empty {
                 self.ignoring = self.ignoring.saturating_add(1);
             }
             return;
         }
+        if self.stack.len() >= MAX_DEPTH {
+            self.ignore(empty, Some("text nested past this reader's depth"));
+            return;
+        }
+        let bound = self.namespaces.len();
+        self.namespaces.extend(element.bindings.iter().cloned());
+        if !self.read(element, empty, bound) {
+            self.namespaces.truncate(bound);
+        }
+    }
+
+    /// Reads `element`, `bound` prefixes having been bound outside it; answers whether it is left
+    /// open.
+    fn read(&mut self, element: &Pending, empty: bool, bound: usize) -> bool {
         let (mut character, parent_block) = self.top();
         let mut block = parent_block.inherited();
         let kind = self.kind_of(element);
         if kind == Kind::Ignored {
-            if !empty {
-                self.ignoring = 1;
-            }
-            return;
+            // A prefix nothing declares names no namespace, so whether the chapter knows the element
+            // is not known either; a declared one is another grammar's, ignored by page 1187.
+            let undeclared =
+                !element.prefix.is_empty() && self.namespace(&element.prefix).is_none();
+            self.ignore(
+                empty,
+                undeclared.then_some("text in an element whose namespace prefix is not declared"),
+            );
+            return false;
         }
         match element.name.as_str() {
             "b" => character.weight = 700,
@@ -454,18 +579,23 @@ impl Walk {
                 // Following the link is not this reader's: what a click does is the host's
                 // question, so the link is drawn as the formatting it is (ADR 1660).
                 character.colour = Some([0.0, 0.0, 1.0]);
-                character.underline = style::Underline::Single;
+                character.decoration = Some(style::TextDecoration {
+                    underline: style::Underline::Single,
+                    line_through: false,
+                });
             }
             _ => {}
         }
-        if let Some(stated) = element.attribute("", "style") {
+        if let Some(stated) = element.attribute("style") {
             style::apply(
                 &Declarations::parse(stated),
                 &mut character,
                 &mut block,
-                &mut self.unapplied,
+                &mut self.text.unapplied,
             );
         }
+        self.text.breaks_pages |= kind != Kind::Character
+            && (block.break_before, block.break_after) != (PageBreak::Auto, PageBreak::Auto);
         // *Tab Stops* (page 1206): the element advances by its count of stops where it opens, and
         // nothing inside it inherits the count.
         let advanced = character.tab_count > 0;
@@ -476,20 +606,20 @@ impl Walk {
             }
             self.push(Piece::Tab(count));
         }
-        if let Some(reference) = element.attribute("xfa", "embed") {
+        if let Some(reference) = self.xfa_attribute(element, "embed") {
             self.embed(element, reference, &block, &character);
         }
         // The chapter recommends the span be empty and says what it contains "may be discarded"
         // (page 1206): a producer is told not to count on it, and it is discarded, so that what
         // it holds never sets text after the stop the span advanced to (ADR 8517).
         if advanced && element.name == "span" && !empty {
-            self.ignoring = 1;
-            return;
+            self.ignore(empty, None);
+            return false;
         }
         match kind {
             Kind::Container => {
                 if element.name == "body"
-                    && let Some(spec) = element.attribute("xfa", "spec")
+                    && let Some(spec) = self.xfa_attribute(element, "spec")
                 {
                     // A version that does not read is read as none stated, which keeps the
                     // lists.
@@ -498,16 +628,13 @@ impl Walk {
                         None => self.repairs.push(ReadPast::AttributeUnusable),
                     }
                 }
-                // The body's margins frame the whole text; its inherited properties reach every
-                // paragraph through the stack.
-                if self.stack.len() <= 2 {
-                    for (into, from) in self.body.margins.iter_mut().zip(block.margins) {
-                        *into = into.plus(from);
-                    }
-                    self.body.align = block.align;
-                    self.body.valign = block.valign;
+                // The frame is the `body`'s, inside an `html` or not (page 1189), over what the
+                // containers around it state; a `body` inside that one hands its margins on.
+                if !self.framed {
+                    self.text.body.take_frame(&mut block);
+                    // The first of the stack is the walk's root and the second its own wrapper.
+                    self.framed = element.name == "body" && self.stack.len() > 1;
                 }
-                block.margins = Block::root().margins;
             }
             Kind::Paragraph => {
                 // Chapter 27's *Paragraph*: `p` elements cannot nest (page 1194), so one starting
@@ -515,28 +642,56 @@ impl Walk {
                 self.end_paragraph();
                 self.start_paragraph(block.clone(), character.clone());
             }
-            Kind::List => self.open_list(element, &mut block),
+            Kind::List => self.open_list(element),
             Kind::Item => self.open_item(element, &character),
             Kind::Character | Kind::Ignored => {}
         }
         if element.name == "br" {
             self.line_break(&character, &block);
         }
-        if !empty {
+        if empty {
+            self.end(kind, &character, &block);
+        } else {
             self.stack.push(Frame {
                 kind,
                 character,
                 block,
+                bound,
             });
-        } else if kind == Kind::Paragraph {
+        }
+        !empty
+    }
+
+    /// Ends an element of `kind`, set in `character` and `block`.
+    fn end(&mut self, kind: Kind, character: &Character, block: &Block) {
+        match kind {
+            Kind::Paragraph => self.end_paragraph(),
+            Kind::Item => {
+                self.end_paragraph();
+                self.settle_tag(character, block);
+            }
+            Kind::List => {
+                self.end_paragraph();
+                self.lists.pop();
+            }
+            Kind::Container | Kind::Character | Kind::Ignored => {}
+        }
+    }
+
+    /// Writes the paragraph of an item that held nothing before it ended, or before an item inside
+    /// it began, where one is waiting: the tag is its item's (page 1217) and no later paragraph's.
+    fn settle_tag(&mut self, character: &Character, block: &Block) {
+        if self.tag_waiting.is_some() {
+            self.start_paragraph(block.clone(), character.clone());
             self.end_paragraph();
-        } else if kind == Kind::List {
-            self.lists.pop();
         }
     }
 
     fn kind_of(&self, element: &Pending) -> Kind {
-        if !element.xhtml {
+        // An element with no prefix is read as XHTML whatever default namespace the string states,
+        // which is a choice: chapter 27 knows an element by its local name, and a default
+        // misspelled by its producer would otherwise take the whole text with it.
+        if !element.prefix.is_empty() && self.namespace(&element.prefix) != Some(Namespace::Xhtml) {
             return Kind::Ignored;
         }
         match element.name.as_str() {
@@ -559,14 +714,8 @@ impl Walk {
         let Some(frame) = self.stack.pop() else {
             return;
         };
-        match frame.kind {
-            Kind::Paragraph | Kind::Item => self.end_paragraph(),
-            Kind::List => {
-                self.end_paragraph();
-                self.lists.pop();
-            }
-            Kind::Container | Kind::Character | Kind::Ignored => {}
-        }
+        self.namespaces.truncate(frame.bound);
+        self.end(frame.kind, &frame.character, &frame.block);
         if self.stack.is_empty() {
             // The root frame is never closed by markup; a stray end tag cannot remove it.
             self.stack.push(frame);
@@ -574,7 +723,15 @@ impl Walk {
     }
 
     fn text(&mut self, text: &str) {
-        if self.ignoring > 0 || self.pieces >= MAX_PIECES {
+        let unread = if self.ignoring > 0 {
+            self.unread
+        } else {
+            (self.pieces >= MAX_PIECES).then_some("text past this reader's count of runs")
+        };
+        if self.ignoring > 0 || unread.is_some() {
+            if let Some(unread) = unread.filter(|_| !text.trim().is_empty()) {
+                self.text.unapplied.note(unread);
+            }
             return;
         }
         let (character, block) = self.top();
@@ -643,14 +800,14 @@ impl Walk {
         // span stands, which an XFA layout resolves against its form. A PDF field's rich
         // text has no XFA object model to resolve it in, so its readers draw the span as
         // what it holds — a choice — and the text it would have inserted is said (ADR 1660).
-        self.unapplied.note("an embedded object (xfa:embed)");
-        let kind = match element.attribute("xfa", "embedtype").map(str::trim) {
+        self.text.unapplied.note("an embedded object (xfa:embed)");
+        let kind = match self.xfa_attribute(element, "embedtype").map(str::trim) {
             Some(kind) if kind.eq_ignore_ascii_case("som") => Some(EmbedKind::Som),
             Some(kind) if kind.eq_ignore_ascii_case("uri") => Some(EmbedKind::Uri),
             _ => None,
         };
-        let raw = element
-            .attribute("xfa", "embedmode")
+        let raw = self
+            .xfa_attribute(element, "embedmode")
             .is_some_and(|mode| mode.trim().eq_ignore_ascii_case("raw"));
         if self.current.is_none() {
             self.start_paragraph(block.clone(), character.clone());
@@ -679,13 +836,7 @@ impl Walk {
         }
     }
 
-    fn start_paragraph(&mut self, mut block: Block, strut: Character) {
-        // A paragraph inside a list lies in the list's box (page 1218).
-        if let Some(list) = self.lists.last() {
-            for (own, outer) in block.margins.iter_mut().zip(list.margins) {
-                *own = own.plus(outer);
-            }
-        }
+    fn start_paragraph(&mut self, block: Block, strut: Character) {
         let list = self
             .tag_waiting
             .as_ref()
@@ -738,26 +889,20 @@ impl Walk {
                 paragraph.pieces.pop();
             }
             if !paragraph.pieces.is_empty() || paragraph.tag.is_some() {
-                self.paragraphs.push(paragraph);
+                self.text.paragraphs.push(paragraph);
             }
         }
         self.after_space = true;
     }
 
-    /// Opens the list `element`, whose block `block` is: its margins become the list's own, for
-    /// every paragraph inside it, and leave the block, so that text directly inside the list
-    /// does not take them twice.
-    fn open_list(&mut self, element: &Pending, block: &mut Block) {
+    /// Opens the list `element`. Its margins stand in its block, which every paragraph inside it
+    /// inherits, and *List Layout* measures the list indent from them (page 1218, Example 27.34's
+    /// `margin-left` on an `ol`).
+    fn open_list(&mut self, element: &Pending) {
         self.end_paragraph();
-        let mut margins = std::mem::replace(&mut block.margins, Block::root().margins);
-        if let Some(enclosing) = self.lists.last() {
-            for (own, outer) in margins.iter_mut().zip(enclosing.margins) {
-                *own = own.plus(outer);
-            }
-        }
         let ordered = element.name == "ol";
         let declarations = element
-            .attribute("", "style")
+            .attribute("style")
             .map_or_default(Declarations::parse);
         let stated = |name: &str| {
             declarations
@@ -773,7 +918,7 @@ impl Walk {
         let level = self.lists.len();
         let style = stated("list-style-type")
             .and_then(|value| ListStyle::named(&value))
-            .or_else(|| element.attribute("", "type").and_then(ListStyle::html_type))
+            .or_else(|| element.attribute("type").and_then(ListStyle::html_type))
             // not a repair: *List Support* (page 1212) states the default when no type is named:
             // "If omitted, the default for ordered lists is decimal (see below)", and disc, circle
             // or square by level for an unordered list.
@@ -795,7 +940,7 @@ impl Walk {
         };
         // not a repair: HTML 4.01 section 10.2, which XHTML takes over, makes an `ol`'s default
         //   starting number 1.
-        let start = element.attribute("", "start").map_or(1, |start| {
+        let start = element.attribute("start").map_or(1, |start| {
             start.trim().parse::<i64>().unwrap_or_else(|_| {
                 self.repairs.push(ReadPast::AttributeUnusable);
                 1
@@ -812,12 +957,13 @@ impl Walk {
             compound,
             ancestry,
             current: None,
-            margins,
         });
     }
 
     fn open_item(&mut self, element: &Pending, character: &Character) {
         self.end_paragraph();
+        let (enclosing, block) = self.top();
+        self.settle_tag(&enclosing, &block);
         if self.lists.is_empty() {
             // *List in Combination of Other XHTML* (page 1217): an item outside any list is
             // read as if an unordered list held it, with minimal list indent.
@@ -832,7 +978,7 @@ impl Walk {
         let Some(list) = self.lists.last_mut() else {
             return;
         };
-        if let Some(value) = element.attribute("", "value") {
+        if let Some(value) = element.attribute("value") {
             match value.trim().parse::<i64>() {
                 Ok(value) => list.next = value,
                 Err(_) => self.repairs.push(ReadPast::AttributeUnusable),
@@ -862,25 +1008,9 @@ impl Walk {
 
     fn finish(mut self) -> (Option<RichText>, Vec<ReadPast>) {
         self.end_paragraph();
-        if let Some((tag, list)) = self.tag_waiting.take() {
-            // An empty item still shows its tag.
-            let (character, block) = self.top();
-            self.paragraphs.push(Paragraph {
-                block,
-                strut: character,
-                pieces: Vec::new(),
-                tag: Some(tag),
-                list,
-            });
-        }
-        (
-            Some(RichText {
-                body: self.body,
-                paragraphs: self.paragraphs,
-                unapplied: self.unapplied,
-            }),
-            self.repairs,
-        )
+        let (character, block) = self.top();
+        self.settle_tag(&character, &block);
+        (Some(self.text), self.repairs)
     }
 }
 
@@ -1523,8 +1653,10 @@ fn roman(number: i64) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ListIndent, Piece, RichText, parse};
-    use crate::rich_text::style::{Character, Underline};
+    use std::sync::Arc;
+
+    use super::{Embed, EmbedKind, ListIndent, Piece, ReadPast, RichText, parse, parse_noting};
+    use crate::rich_text::style::{Block, Character, Underline, VerticalAlign};
 
     fn read(markup: &str) -> RichText {
         parse(markup, None, Character::root()).expect("the fixture is rich text")
@@ -1663,7 +1795,10 @@ mod tests {
         };
         assert_eq!(text, "here");
         assert_eq!(style.colour, Some([0.0, 0.0, 1.0]));
-        assert_eq!(style.underline, Underline::Single);
+        assert_eq!(
+            style.decoration.map(|lines| lines.underline),
+            Some(Underline::Single)
+        );
         assert!(rich.unapplied.is_empty(), "{:?}", rich.unapplied);
     }
 
@@ -1682,7 +1817,7 @@ mod tests {
             .iter()
             .filter_map(|piece| match piece {
                 Piece::Text(_, style) => {
-                    Some((style.size.at(0.0), style.colour, style.families.clone()))
+                    Some((style.size.at(0.0), style.colour, style.families.to_vec()))
                 }
                 Piece::Break | Piece::Tab(_) | Piece::Embed(_) => None,
             })
@@ -1711,7 +1846,7 @@ mod tests {
     #[test]
     fn a_reference_no_entity_defines_is_kept_and_noted() {
         use super::ReadPast;
-        let noted = |markup: &str| super::parse_noting(markup, None, Character::root());
+        let noted = |markup: &str| parse_noting(markup, None, Character::root());
         let (rich, repairs) = noted("<p>a &copy; b</p>");
         assert_eq!(
             rich.expect("well formed but for the reference").text(),
@@ -1733,7 +1868,7 @@ mod tests {
     #[test]
     fn what_the_walk_reads_past_is_noted() {
         use super::ReadPast;
-        let noted = |markup: &str| super::parse_noting(markup, None, Character::root());
+        let noted = |markup: &str| parse_noting(markup, None, Character::root());
         let (rich, repairs) = noted("<p>a < b</p>");
         assert!(rich.is_none());
         assert_eq!(repairs, [ReadPast::Malformed]);
@@ -1896,5 +2031,206 @@ mod tests {
             "4000.",
             "past 3999, decimal"
         );
+    }
+
+    /// A string's paragraphs as each one's tag, text and left margin in points.
+    fn outline(markup: &str) -> Vec<(Option<String>, String, f32)> {
+        read(markup)
+            .paragraphs
+            .iter()
+            .map(|paragraph| {
+                let text = paragraph
+                    .pieces
+                    .iter()
+                    .filter_map(|piece| match piece {
+                        Piece::Text(text, _) => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect();
+                let tag = paragraph.tag.as_ref().map(|tag| tag.text.clone());
+                (tag, text, left(&paragraph.block))
+            })
+            .collect()
+    }
+
+    fn left(block: &Block) -> f32 {
+        block.margins[3].map_or(0.0, |left| left.at(10.0))
+    }
+
+    /// XFA 3.3 page 1217: the list elements' tags are their items', so an item that holds nothing
+    /// keeps its own and the paragraph after it takes neither the tag nor the list's indent.
+    #[test]
+    fn an_empty_items_tag_stays_with_it() {
+        let rich = read("<ul><li/></ul><p>after</p>");
+        assert_eq!(rich.paragraphs.len(), 2);
+        assert!(rich.paragraphs[0].tag.is_some() && rich.paragraphs[0].pieces.is_empty());
+        assert_eq!(rich.paragraphs[1].tag, None);
+        assert_eq!(rich.paragraphs[1].list, ListIndent::None);
+        for (markup, texts) in [
+            ("<ol><li/><li>b</li></ol>", ["", "b"]),
+            ("<ol><li></li><li>b</li></ol>", ["", "b"]),
+            // *List item in list item* (page 1217): flattened, each in its own line.
+            ("<ol><li><li>b</li></li></ol>", ["", "b"]),
+        ] {
+            let read: Vec<(Option<String>, String)> = outline(markup)
+                .into_iter()
+                .map(|(tag, text, _)| (tag, text))
+                .collect();
+            let want = [
+                (Some("1.".to_owned()), texts[0].to_owned()),
+                (Some("2.".to_owned()), texts[1].to_owned()),
+            ];
+            assert_eq!(read, want, "{markup}");
+        }
+    }
+
+    /// XFA 3.3 page 1189: the text "may also be enclosed in a body element that is itself within an
+    /// html element", which "is merely a container", so the string reads as it does without it.
+    #[test]
+    fn a_body_inside_an_html_keeps_its_margins_and_its_alignment() {
+        let body = "<body style=\"margin:1in;text-valign:middle\"><p>x</p></body>";
+        let bare = read(body);
+        assert_eq!(bare.body.valign, Some(VerticalAlign::Middle));
+        assert_eq!(read(&format!("<html>{body}</html>")), bare);
+        assert_eq!(
+            read(&format!("<html><head><title>t</title></head>{body}</html>")),
+            bare
+        );
+    }
+
+    /// XFA 3.3 page 1214: properties on nested elements are not cumulative and "the inner-most value
+    /// applies" — the page's own example, a list of 5 mm holding an item of 3 mm, is 3 mm.
+    #[test]
+    fn the_innermost_margin_applies() {
+        let millimetres = |stated: f32| stated * 72.0 / 25.4;
+        for (markup, want) in [
+            (
+                "<ol style=\"margin-left:5mm\"><li style=\"margin-left:3mm\">a</li></ol>",
+                3.0,
+            ),
+            ("<ol style=\"margin-left:5mm\"><li>a</li></ol>", 5.0),
+            ("<ol style=\"margin-left:5mm\"><li><p>a</p></li></ol>", 5.0),
+            (
+                "<ol style=\"margin-left:5mm\"><li style=\"margin-left:0mm\">a</li></ol>",
+                0.0,
+            ),
+            (
+                "<body style=\"margin-left:5mm\"><p style=\"margin-left:3mm\">a</p></body>",
+                3.0,
+            ),
+            ("<body style=\"margin-left:5mm\"><p>a</p></body>", 5.0),
+        ] {
+            let read = outline(markup);
+            assert_eq!(read.len(), 1, "{markup}");
+            assert!(
+                (read[0].2 - millimetres(want)).abs() < 1e-3,
+                "{markup}: {read:?}"
+            );
+        }
+    }
+
+    /// XML 1.0 requires an end tag to name the element it ends, and every element to be ended.
+    #[test]
+    fn a_tag_that_ends_another_element_or_none_is_noted() {
+        for markup in [
+            "<p>One</b>",
+            "<p>One",
+            "<p><b>One</p></b>",
+            "<x>a</y><p>One</p>",
+        ] {
+            let (rich, noted) = parse_noting(markup, None, Character::root());
+            assert_eq!(
+                rich.map(|rich| rich.text()),
+                Some("One".to_owned()),
+                "{markup}"
+            );
+            assert_eq!(noted, [ReadPast::Malformed], "{markup}");
+        }
+        let (_, noted) = parse_noting("<html><p>One<br/></p></html>", None, Character::root());
+        assert_eq!(noted, []);
+    }
+
+    /// Namespaces in XML 1.0: a prefix stands for the name it is bound to. XFA 3.3 page 1222 puts
+    /// the embedding attributes in the XFA data namespace, whatever its prefix.
+    #[test]
+    fn a_prefix_is_the_namespace_it_is_bound_to() {
+        let bound = "<h:p xmlns:h=\"http://www.w3.org/1999/xhtml\">x<h:b>y</h:b></h:p>";
+        assert_eq!(read(bound).text(), "xy");
+        let embed = read(
+            "<p xmlns:d=\"http://www.xfa.org/schema/xfa-data/1.0/\">\
+             <span d:embed=\"total\" d:embedType=\"som\"/></p>",
+        );
+        assert!(matches!(
+            embed.paragraphs[0].pieces[0],
+            Piece::Embed(Embed {
+                kind: Some(EmbedKind::Som),
+                ..
+            })
+        ));
+        // A binding ends with its element, and a foreign one is markup the chapter does not name.
+        let ended = read("<p xmlns:h=\"http://www.w3.org/1999/xhtml\">x</p><h:p>y</h:p>");
+        assert_eq!(ended.text(), "x");
+        assert!(
+            !ended.unapplied.is_empty(),
+            "text under no declared prefix is said"
+        );
+        let foreign = read("<p>x<o:p xmlns:o=\"urn:other\">y</o:p></p>");
+        assert_eq!(foreign.text(), "x");
+        assert!(
+            foreign.unapplied.is_empty(),
+            "page 1187: ignored with its content"
+        );
+    }
+
+    /// What this reader's own bounds leave out is said.
+    #[test]
+    fn text_past_a_bound_is_noted() {
+        let deep = format!("<p>{}x{}</p>", "<span>".repeat(65), "</span>".repeat(65));
+        assert!(!read(&deep).unapplied.is_empty());
+        let shallow = format!("<p>{}x{}</p>", "<span>".repeat(9), "</span>".repeat(9));
+        assert_eq!(read(&shallow).text(), "x");
+        assert!(read(&shallow).unapplied.is_empty());
+    }
+
+    /// A list a string states once is held once however many paragraphs and runs inherit it, and one
+    /// past the reader's bound is cut and said: 64 KiB of markup may not state gigabytes.
+    #[test]
+    fn a_long_list_of_stops_or_families_is_cut_and_said() {
+        let stops = format!(
+            "<body style=\"tab-stops:{}\">{}</body>",
+            "0 ".repeat(1000),
+            "<p>a</p>".repeat(100)
+        );
+        let rich = read(&stops);
+        assert_eq!(rich.paragraphs.len(), 100);
+        let kept: usize = rich
+            .paragraphs
+            .iter()
+            .map(|one| one.block.tab_stops.len())
+            .sum();
+        assert!(kept <= 100 * 64, "{kept} stops");
+        let shared = &rich.paragraphs[0].block.tab_stops;
+        assert!(
+            rich.paragraphs
+                .iter()
+                .all(|one| Arc::ptr_eq(shared, &one.block.tab_stops))
+        );
+        assert!(!rich.unapplied.is_empty());
+        let families = format!(
+            "<p style=\"font-family:{}\">{}</p>",
+            "a,".repeat(1000),
+            "<b>a</b><i>a</i>".repeat(50)
+        );
+        let rich = read(&families);
+        let kept: usize = rich.paragraphs[0]
+            .pieces
+            .iter()
+            .filter_map(|piece| match piece {
+                Piece::Text(_, style) => Some(style.families.len()),
+                _ => None,
+            })
+            .sum();
+        assert!(kept <= 100 * 64, "{kept} families");
+        assert!(!rich.unapplied.is_empty());
     }
 }

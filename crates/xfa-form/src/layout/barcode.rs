@@ -170,7 +170,7 @@ impl Plan {
                         x,
                         baseline,
                         advance: width,
-                        decoration: super::Decoration::default(),
+                        decoration: font.decoration,
                         rule: None,
                         page_leader: None,
                         right_to_left: false,

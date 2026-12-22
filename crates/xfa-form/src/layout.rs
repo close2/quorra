@@ -109,18 +109,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 pub use barcode::{BarcodeRefusal, PlacedBarcode};
-use cuts::Tag;
+use cuts::{Kept, Tag};
 use page_aligned::PageLeader;
 pub use turn::{Matrix, Turn};
 
 use crate::locale::LocaleSet;
 use crate::merge::{BoundItems, FormDom, FormNode, Property};
 use crate::rich_text::markup::{Embed, EmbedKind};
-use crate::rich_text::style::{RuleStyle, Underline};
+use crate::rich_text::style::RuleStyle;
 use crate::template::{
-    Border, BoxModel, Caption, Class, Construct, Container, Draw, Edge, Figure, Fixed, Font,
-    HAlign, ImageContent, Margin, Mark, Member, Para, Placement, Presence, Rgb, RichDefault, Shape,
-    SomNode, Strategy, Template, Unresolved, VAlign, Widget, measurement,
+    Border, BoxModel, Caption, Class, Construct, Container, Decoration, Draw, Edge, Figure, Fixed,
+    Font, HAlign, ImageContent, Margin, Mark, Member, Para, Placement, Presence, Rgb, RichDefault,
+    Shape, SomNode, Strategy, Template, Unresolved, VAlign, Widget, measurement,
 };
 
 /// How far, in points, members may reach past a tiled line's width and still be on it: far below
@@ -299,8 +299,9 @@ pub struct TextRun {
     pub baseline: f64,
     /// How far it advances, as the host measured it.
     pub advance: f64,
-    /// The lines drawn with it: rich text's `text-decoration` (chapter 27, page 1208); plain text
-    /// states none.
+    /// The lines drawn with it: its font's, or rich text's `text-decoration` (page 1208) in their
+    /// place. A run of no text that is no leader is the blank region a spread line puts in place of
+    /// white space (page 59), and carries the lines that cross a word break (page 744).
     pub decoration: Decoration,
     /// The rule a tab stop's leader draws across the room before the stop (page 63), where this
     /// run is that room: its text is empty, and the rule runs from [`Self::x`] across
@@ -350,17 +351,6 @@ pub struct LeaderRule {
     /// page's right edge, from which a leader aligned to the page lies to the left (`page`, ADR
     /// 8013), so that this distance is then negative.
     pub from_grid: f64,
-}
-
-/// The lines chapter 27's `text-decoration` draws with a run (page 1208): "Underlining is
-/// rendered on the baseline in the same color as the associated text." The chapter states no
-/// line's offset or thickness, and the host that draws the run chooses them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Decoration {
-    /// The underline: none, single or double, continuous or broken at word boundaries.
-    pub underline: Underline,
-    /// Whether a line strikes through the run.
-    pub line_through: bool,
 }
 
 /// One node of the layout: an object placed on a page.
@@ -1270,12 +1260,14 @@ impl Run<'_> {
         let mut paragraph = 0;
         let below = below_caption(caption.as_ref(), usable);
         let comb = object.widget.as_ref().and_then(|widget| widget.comb);
+        let mut content_kept = Vec::new();
         let content = block.map(|block| match (block, comb) {
             (Measured::Plain(block), Some(cells)) => {
                 self.set_in_comb(block, (below, widget_region, cells), object.font, para)
             }
             (Measured::Plain(block), None) => self.set(block, below, object.font, para),
-            (Measured::Rich(block), comb) => {
+            (Measured::Rich(mut block), comb) => {
+                content_kept = std::mem::take(&mut block.kept);
                 if comb.is_some() {
                     self.layout.declined.push(Remark {
                         object: object.name.clone(),
@@ -1291,13 +1283,17 @@ impl Run<'_> {
         {
             let inline = caption.placement == Placement::Inline;
             let region = inset(if inline { usable } else { caption_region }, caption.margin);
+            let mut kept = Vec::new();
             let (mut set, last) = match block {
                 Measured::Plain(block) => {
                     let set = self.set(block, region, caption.font, caption.para);
                     let last = LastLine::of_plain(&set);
                     (set, last)
                 }
-                Measured::Rich(block) => block.set_lines(region, caption.para),
+                Measured::Rich(mut block) => {
+                    kept = std::mem::take(&mut block.kept);
+                    block.set_lines(region, caption.para)
+                }
             };
             // Page 643: an inline caption ends where the content's first line begins, and its
             // last line lies on that line's baseline, its earlier lines above it as set.
@@ -1317,11 +1313,11 @@ impl Run<'_> {
                     run.baseline += drop;
                 }
             }
-            paragraph = tag(&mut tags, &set, caption.para, paragraph);
+            paragraph = tag(&mut tags, &set, (&kept, caption.para), paragraph);
             text.extend(set.into_iter().map(|(run, _)| run));
         }
         if let Some(set) = content {
-            tag(&mut tags, &set, para, paragraph);
+            tag(&mut tags, &set, (&content_kept, para), paragraph);
             text.extend(set.into_iter().map(|(run, _)| run));
         }
         if !tags.is_empty() {
@@ -2508,7 +2504,7 @@ impl Run<'_> {
                         x: left + placed.x,
                         baseline,
                         advance: placed.advance,
-                        decoration: Decoration::default(),
+                        decoration: placed.decoration,
                         rule: placed.rule,
                         page_leader: placed.page_leader,
                         right_to_left: false,
@@ -2539,7 +2535,7 @@ impl Run<'_> {
                     x,
                     baseline,
                     advance: line.advance,
-                    decoration: Decoration::default(),
+                    decoration: font.decoration,
                     rule: None,
                     page_leader: None,
                     right_to_left: false,
@@ -2610,7 +2606,7 @@ impl Run<'_> {
                     font: font.clone(),
                     baseline,
                     advance,
-                    decoration: Decoration::default(),
+                    decoration: font.decoration,
                     rule: None,
                     page_leader: None,
                     right_to_left: false,
@@ -2650,21 +2646,29 @@ impl Run<'_> {
             return None;
         }
         let mut x = left;
+        let run = |text: &str, x: f64, advance: f64, decoration: Decoration| TextRun {
+            text: text.to_owned(),
+            font: font.clone(),
+            x,
+            baseline,
+            advance,
+            decoration,
+            rule: None,
+            page_leader: None,
+            right_to_left: false,
+            neighbours: Neighbours::default(),
+        };
+        let crossing = font.decoration.unbroken();
+        let last = measured.len().saturating_sub(1);
         let mut runs = Vec::with_capacity(measured.len());
-        for (word, spaces, advance) in measured {
-            runs.push(TextRun {
-                text: word.to_owned(),
-                font: font.clone(),
-                x,
-                baseline,
-                advance,
-                decoration: Decoration::default(),
-                rule: None,
-                page_leader: None,
-                right_to_left: false,
-                neighbours: Neighbours::default(),
-            });
-            x += advance + spaces * blank;
+        for (at, (word, spaces, advance)) in measured.into_iter().enumerate() {
+            runs.push(run(word, x, advance, font.decoration));
+            x += advance;
+            let blank = spaces * blank;
+            if at < last && blank > 0.0 && !crossing.is_none() {
+                runs.push(run("", x, blank, crossing));
+            }
+            x += blank;
         }
         Some(runs)
     }
@@ -3037,17 +3041,24 @@ impl Run<'_> {
     }
 }
 
-/// Adds to `tags` a tag for each run of `set`, its paragraph counted on from `first` and set by
-/// `para`; answers the first paragraph after them.
-fn tag(tags: &mut Vec<Tag>, set: &[(TextRun, usize)], para: &Para, first: usize) -> usize {
+/// Adds to `tags` a tag for each run of `set`, its paragraph counted on from `first` and kept
+/// together as `kept` says beside it, or as `para` does where the text is plain; answers the first
+/// paragraph after them.
+fn tag(
+    tags: &mut Vec<Tag>,
+    set: &[(TextRun, usize)],
+    (kept, para): (&[Kept], &Para),
+    first: usize,
+) -> usize {
     let mut next = first;
     for &(_, paragraph) in set {
+        // not a repair: plain text states nothing of its own, so the `para`'s is all there is.
+        let kept = kept
+            .get(paragraph)
+            .copied()
+            .unwrap_or_else(|| Kept::of(para));
         let paragraph = first.saturating_add(paragraph);
-        tags.push(Tag {
-            paragraph,
-            orphans: para.orphans,
-            widows: para.widows,
-        });
+        tags.push(Tag { paragraph, kept });
         next = paragraph.saturating_add(1);
     }
     next

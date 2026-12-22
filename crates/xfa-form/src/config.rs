@@ -1,7 +1,7 @@
 //! XFA 3.3's `config` packet, read for what binding a field's data and validating a form before a
 //! save, a submit or a print depend on.
 //!
-//! Three things are read, each where XFA 3.3 places it (ADR 2450):
+//! These things are read, each where XFA 3.3 places it (ADR 2450):
 //!
 //! - **Chapter 15's extended mapping rules** (pages 508–509): the `data` element of a `common`
 //!   element. Its `transform` elements' `picture` is sequence 14 of page 509's table, the default
@@ -16,6 +16,8 @@
 //!   Page 1340's note has the Acrobat family look under `acrobat` and fall back to `present`, and
 //!   this crate does the same, for a host that presents the form as the Acrobat family does.
 //! - **Page 386's `validationMessaging`**: how the messages of a validation are presented.
+//! - **Page 919's `relevant`**: the views of the template that are active, taken from `acrobat`
+//!   and else from `present` as `validate` is, for the same reason (ADR 9580).
 //! - **Pages 530–532's `record` and `range`** (sequences 12 and 13): which data groups are the
 //!   records the merge binds in turn, and which of them it processes ([`Records`], ADR 7501).
 //!
@@ -125,6 +127,8 @@ pub struct Config {
     validates_on_print: bool,
     /// Page 386's option.
     messaging: Messaging,
+    /// What [`Config::views`] answers.
+    views: Vec<String>,
     /// The text of `config`'s `acrobat`, `acrobat7`, `dynamicRender` element, where it is stated.
     dynamic_render: Option<String>,
 }
@@ -145,6 +149,7 @@ impl Default for Config {
             validates_on_submit: true,
             validates_on_print: false,
             messaging: Messaging::default(),
+            views: Vec::new(),
             dynamic_render: None,
         }
     }
@@ -189,6 +194,17 @@ impl Config {
         let lists = |activity: &str| {
             validate.is_some_and(|element| element.text.split_whitespace().any(|a| a == activity))
         };
+        // Pages 919 and 926: a list in the `template` of the application's `common`.
+        config.views = ["acrobat", "present"]
+            .iter()
+            .find_map(|name| {
+                let common = tree.child(tree.child(root, name)?, "common")?;
+                tree.get(tree.child(tree.child(common, "template")?, "relevant")?)
+            })
+            .map_or_default(|relevant| {
+                let views = relevant.text.split_whitespace();
+                views.map(str::to_owned).collect()
+            });
         config.settle_records();
         config.settle_adjust_data();
         config.validates_on_save = lists("preSave");
@@ -399,6 +415,13 @@ impl Config {
     #[must_use]
     pub fn messaging(&self) -> Messaging {
         self.messaging
+    }
+
+    /// The viewnames page 919's `relevant` lists as active; none where it is absent or empty, which
+    /// page 69 has include every container.
+    #[must_use]
+    pub fn views(&self) -> &[String] {
+        &self.views
     }
 
     /// Whether the form is dynamic by the test ISO 14289-1 section 7.15 gives a reader: "locate
