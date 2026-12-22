@@ -320,6 +320,13 @@ pub enum Undetermined {
         "the OCSP response covering that certificate was not signed by an authorised responder"
     )]
     ResponderNotAuthorised,
+    /// The delegate that signed an OCSP response had a certificate whose validity period does not
+    /// include the response's `producedAt` (RFC 5280 section 6.1.3 (a)(2)).
+    #[error(
+        "the OCSP response covering that certificate was signed by a responder whose own \
+         certificate was not valid when it answered"
+    )]
+    ResponderNotValidWhenItAnswered,
     /// The CRL issuer's certificate states a `keyUsage` without `cRLSign` — section 6.3.3 (f).
     #[error("the issuer's certificate states a key usage that forbids signing revocation lists")]
     KeyUsageForbidsCrlSigning,
@@ -2593,6 +2600,22 @@ pub fn stated_retention(
     Ok(stated)
 }
 
+/// Whether `response` answers about `subject` and one of section 4.2.2.2's responders signed it.
+pub(crate) fn answers_about(
+    subject: &Subject<'_>,
+    response: &BasicResponse<'_>,
+    single: &SingleResponse<'_>,
+    material: &Material<'_>,
+) -> bool {
+    names(single, subject) && authorised(subject, response, material).is_ok()
+}
+
+/// Whether a `SingleResponse`'s `CertID` names an issuer whose encoded `Name` is `issuer_name`.
+pub(crate) fn names_issuer(single: &SingleResponse<'_>, issuer_name: &[u8]) -> bool {
+    Digest::from_oid(single.hash_algorithm)
+        .is_some_and(|digest| digest.compute(&[issuer_name]) == single.issuer_name_hash)
+}
+
 /// Whether a `SingleResponse`'s `CertID` names this certificate — RFC 6960 section 4.1.1's three
 /// fields, all three of them.
 fn names(single: &SingleResponse<'_>, subject: &Subject<'_>) -> bool {
@@ -2710,6 +2733,16 @@ fn authorised<'m>(
             response.signature,
             responder.public_key,
         ) {
+            // RFC 6960 section 4.2.2.2 delegates by a certificate, and RFC 5280 section 6.1.3
+            // (a)(2) relies on one only inside its validity period: asked at the instant the
+            // delegate says it signed, since an archived response outlives its responder.
+            Ok(true)
+                if !responder
+                    .validity
+                    .is_some_and(|period| period.includes(response.produced_at)) =>
+            {
+                refusal = Undetermined::ResponderNotValidWhenItAnswered;
+            }
             Ok(true) => return Ok(Some(responder)),
             Ok(false) => refusal = Undetermined::NotUnderIssuersKey,
             Err(unverified) => refusal = Undetermined::AlgorithmNotVerifiable(unverified),

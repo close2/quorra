@@ -360,6 +360,141 @@ fn a_looser_level_restated_after_signing_does_not_loosen_it() {
     assert!(notes.contains("a later revision restates it at"), "{notes}");
 }
 
+/// The certified fixture's signature dictionary, object 4, without its `/Reference` and with
+/// `entries` in its place.
+fn certified_signature_stripped(entries: &str) -> Vec<u8> {
+    let start = CERTIFIED
+        .windows(8)
+        .position(|window| window == b"4 0 obj\n")
+        .expect("the fixture's signature dictionary")
+        .saturating_add(8);
+    let end = start.saturating_add(
+        CERTIFIED[start..]
+            .windows(7)
+            .position(|window| window == b"\nendobj")
+            .expect("its end"),
+    );
+    let body = String::from_utf8(CERTIFIED[start..end].to_vec()).expect("ASCII");
+    let from = body
+        .find("/Reference")
+        .expect("the certification's transform");
+    let mut open = 0_usize;
+    let mut to = from;
+    for (at, byte) in body.bytes().enumerate().skip(from) {
+        match byte {
+            b'[' => open = open.saturating_add(1),
+            b']' => {
+                open = open.saturating_sub(1);
+                if open == 0 {
+                    to = at.saturating_add(1);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    assert!(to > from, "the array closes");
+    format!("{}{entries}{}", &body[..from], &body[to..]).into_bytes()
+}
+
+/// A catalog that no longer names the certification in `/Perms`.
+const CATALOG_WITHOUT_PERMS: &[u8] =
+    b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] /SigFlags 3 >> >>";
+
+/// **An update that rewrites the signature dictionary without its `/Reference` does not take the
+/// certification off** (§12.8.2.2.2, Table 257's 1: "any change to the document shall invalidate
+/// the signature"). The dictionary the signer wrote lies in the signed range; the update's copy
+/// does not, and what it says of itself is said to be the update's.
+#[test]
+fn a_signature_dictionary_rewritten_without_its_transforms_keeps_the_certification() {
+    let mut objects = vec![
+        (1, CATALOG_WITHOUT_PERMS.to_vec()),
+        (4, certified_signature_stripped("/Reason (rewritten) ")),
+    ];
+    objects.extend(a_page_drawn_on());
+    let notes = report_under(
+        &updated_over(CERTIFIED, CERTIFIED_XREF, &objects),
+        CERTIFIED_ANCHOR,
+    );
+    assert!(!notes.contains("is locally valid"), "{notes}");
+    assert!(!notes.contains("that signature is valid"), "{notes}");
+    assert!(
+        notes.contains("§12.8.2.2's Table 257 does not permit"),
+        "{notes}"
+    );
+    assert!(
+        !notes.contains("reason: rewritten"),
+        "the reason shown is the signer's: {notes}"
+    );
+    assert!(
+        notes.contains("a later revision rewrote that signature's dictionary"),
+        "{notes}"
+    );
+}
+
+/// **An update whose own cross-reference section cannot be read does not take it off either**:
+/// the certification is in the signed bytes, which read alone, and where the two states cannot be
+/// put beside each other the report says so and withholds the word.
+#[test]
+fn an_update_that_cannot_be_compared_withholds_the_word_and_keeps_the_certification() {
+    let mut objects = vec![
+        (1, CATALOG_WITHOUT_PERMS.to_vec()),
+        (4, certified_signature_stripped("")),
+    ];
+    objects.extend(a_page_drawn_on());
+    let whole = updated_over(CERTIFIED, CERTIFIED_XREF, &objects);
+    let text = String::from_utf8_lossy(&whole).into_owned();
+    let last = text.rfind("startxref\n").expect("the update's own");
+    let mut broken = whole[..whole.len() - (text.len() - last)].to_vec();
+    broken.extend_from_slice(b"startxref\n7\n%%EOF\n");
+    let unchained = String::from_utf8_lossy(&whole)
+        .contains(&format!("/Prev {CERTIFIED_XREF}"))
+        .then(|| {
+            let needle = format!("/Prev {CERTIFIED_XREF}");
+            let at = whole
+                .windows(needle.len())
+                .rposition(|window| window == needle.as_bytes())
+                .expect("the update's /Prev");
+            let mut bytes = whole.clone();
+            bytes[at + "/Prev ".len()..at + needle.len()].fill(b'9');
+            bytes
+        })
+        .expect("the update names the section before it");
+    // The section reads and its chain is whole, and the catalog it leads to is not where it says,
+    // so the reader has to look for its objects elsewhere.
+    let entry = format!("1 1\n{:010} 00000 n", CERTIFIED.len());
+    let misplaced = {
+        let at = whole
+            .windows(entry.len())
+            .rposition(|window| window == entry.as_bytes())
+            .expect("the update's entry for the catalog");
+        let mut bytes = whole.clone();
+        bytes[at + 4..at + 14].copy_from_slice(b"0000000007");
+        bytes
+    };
+    // That one is compared all the same, and refused by what it changed.
+    let notes = report_under(&misplaced, CERTIFIED_ANCHOR);
+    assert!(!notes.contains("is locally valid"), "{notes}");
+    assert!(notes.contains("a certification signature"), "{notes}");
+    assert!(
+        notes.contains("§12.8.2.2's Table 257 does not permit"),
+        "{notes}"
+    );
+    for bytes in [broken, unchained] {
+        let notes = report_under(&bytes, CERTIFIED_ANCHOR);
+        assert!(!notes.contains("is locally valid"), "{notes}");
+        assert!(!notes.contains("that signature is valid"), "{notes}");
+        assert!(
+            notes.contains("a certification signature"),
+            "what was signed is read from the signed bytes: {notes}"
+        );
+        assert!(
+            notes.contains("not compared with the revision it signed"),
+            "{notes}"
+        );
+    }
+}
+
 /// RFC 4648 section 4's base64, for a certificate written into a trusted list.
 fn base64(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

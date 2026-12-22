@@ -126,6 +126,9 @@ pub enum Later {
         /// The transform.
         transform: Transform,
     },
+    /// Bytes follow the ones it signed and the two states could not be compared, for a signature
+    /// that states no transform: what those bytes changed is not known.
+    NotExamined,
 }
 
 impl fmt::Display for Later {
@@ -148,6 +151,11 @@ impl fmt::Display for Later {
                 "the changes after it were not compared with the revision it signed, so whether \
                  {} permits them was not decided",
                 transform.clause()
+            ),
+            Self::NotExamined => write!(
+                f,
+                "bytes follow the ones it signed and the file was not compared with the revision \
+                 it signed, so what they changed is not known"
             ),
         }
     }

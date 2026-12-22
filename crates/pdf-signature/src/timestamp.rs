@@ -65,7 +65,7 @@ use crate::cms::{CmsError, Digest, ID_CT_TST_INFO, SignedData};
 use crate::der::{
     self, DerError, INTEGER, NotCanonical, OBJECT_IDENTIFIER, OCTET_STRING, Reader, SEQUENCE,
 };
-use crate::revocation::{Material, Revocation};
+use crate::revocation::{Material, Revocation, RevocationReason, Undetermined};
 use crate::signature::{self, Authenticity, Integrity, Signature, SignedEnd};
 use crate::trust::{CertifiedKey, Purpose, Responder, Trust, TrustAnchors};
 use crate::trusted_list::TrustedList;
@@ -464,6 +464,7 @@ pub fn signature_timestamp_established(
     Some(match trust {
         Trust::Anchored {
             revocation,
+            each,
             keys,
             responders,
             ..
@@ -471,6 +472,7 @@ pub fn signature_timestamp_established(
             at: info.gen_time,
             accuracy: info.accuracy,
             revocation,
+            each,
             asked_at,
             through,
             keys,
@@ -708,6 +710,9 @@ pub enum Time {
         accuracy: Option<Accuracy>,
         /// What §12.8.4's material said about the authority's path.
         revocation: Revocation,
+        /// The same material's answer about each certificate of that path
+        /// ([`Trust::Anchored::each`]), which [`Time::usable`] asks.
+        each: Vec<Revocation>,
         /// Which instant that path was validated at.
         asked_at: AskedAt,
         /// Whose anchor that path ended at.
@@ -721,6 +726,64 @@ pub enum Time {
     },
     /// It did not, and this is where it stopped.
     Unknown(Unestablished),
+}
+
+impl Time {
+    /// The established instant, where what the material says of the authority's path lets it be
+    /// used; `None` where nothing was established either.
+    ///
+    /// ISO 32000-2 §12.8.3.4.8 asks "each certificate of the certification path of the
+    /// timestamping unit's certificate", so each is asked by itself (ADR 9704):
+    ///
+    /// > If a certificate has been revoked for a reason which is either "keyCompromise" or
+    /// > "cACompromise" or if the revocation reason is missing, then the UTC time included in the
+    /// > timestamp token cannot be considered as reliable and the time indicated in the timestamp
+    /// > token cannot be used.
+    ///
+    /// Revoked for another reason, the time is usable "only if the time of the revocation of that
+    /// timestamping unit's certificate occurred after the UTC time included in the timestamp
+    /// token"; a hold is such a reason. Where a later document timestamp fixed the instant the
+    /// path was asked at, §12.8.5.3 asks the first of these "at the time when the new timestamp
+    /// token has been applied to the document", so a compromise the issuer dates after that
+    /// instant leaves the earlier token what it was.
+    #[must_use]
+    pub fn usable(&self) -> Option<Instant> {
+        let Self::Established {
+            at,
+            revocation,
+            each,
+            asked_at,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        let lets_it_be_used = |answer: &Revocation| match answer {
+            Revocation::Revoked {
+                at: revoked,
+                invalid_from,
+                reason:
+                    None | Some(RevocationReason::KeyCompromise | RevocationReason::CaCompromise),
+                ..
+            } => match asked_at {
+                AskedAt::ALaterTimestamp { at: later, .. } => [Some(*revoked), *invalid_from]
+                    .into_iter()
+                    .flatten()
+                    .all(|since| since.unix_seconds() > later.unix_seconds()),
+                AskedAt::TheCallersInstant(_) => false,
+            },
+            Revocation::Revoked { at: since, .. }
+            | Revocation::Unknown {
+                why: Undetermined::OnHold { since },
+                ..
+            } => since.unix_seconds() > at.unix_seconds(),
+            _ => true,
+        };
+        std::iter::once(revocation)
+            .chain(each)
+            .all(lets_it_be_used)
+            .then_some(*at)
+    }
 }
 
 /// Whose anchor a token's authority's path ended at: the reader's own, or the digital identity of
@@ -889,6 +952,7 @@ pub fn established(
     match trust {
         Trust::Anchored {
             revocation,
+            each,
             keys,
             responders,
             ..
@@ -896,6 +960,7 @@ pub fn established(
             at: info.gen_time,
             accuracy: info.accuracy,
             revocation,
+            each,
             asked_at,
             through,
             keys,
@@ -1022,14 +1087,12 @@ impl Link {
         matches!(self.integrity, Integrity::Unchanged { .. }) && self.covers.contains(&index)
     }
 
-    /// The instant this timestamp establishes for signature `index`: its [`Time::Established`]
-    /// instant where it [vouches for](Self::vouches_for) that signature, and `None` otherwise.
+    /// The instant this timestamp establishes for signature `index`: its
+    /// [usable](Time::usable) instant where it [vouches for](Self::vouches_for) that signature,
+    /// and `None` otherwise.
     #[must_use]
     pub fn established_for(&self, index: usize) -> Option<Instant> {
-        match self.time {
-            Time::Established { at, .. } if self.vouches_for(index) => Some(at),
-            _ => None,
-        }
+        self.time.usable().filter(|_| self.vouches_for(index))
     }
 }
 

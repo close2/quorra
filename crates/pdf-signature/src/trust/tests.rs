@@ -367,6 +367,7 @@ fn a_chain_to_a_supplied_anchor_validates() {
         validate(&leaf, &[mid], &anchors, &Material::none(), WITHIN),
         Trust::Anchored {
             length: 2,
+            each: Vec::new(),
             revocation: Revocation::NotChecked,
             keys,
             responders: Vec::new(),

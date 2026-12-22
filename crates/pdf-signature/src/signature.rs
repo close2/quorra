@@ -108,6 +108,11 @@ use pdf_syntax::{Dictionary, Document, FileBytes, Object, ObjectId};
 /// bound is on a file built to make a reader work rather than on any real workflow.
 const MAX_SIGNATURES: usize = 1024;
 
+/// How deep §12.7.4.1's `/Kids` hierarchy is walked for signature fields.
+///
+/// A guard on the call stack; [`signature_walk_was_cut`] says where a form is deeper.
+const MAX_FIELD_DEPTH: usize = 32;
+
 /// How much of a signed range is resident while it is digested, in bytes.
 ///
 /// A window rather than the range (ADR 0812): the range of a signed document is the document,
@@ -1337,6 +1342,31 @@ impl Signature {
             Some(false) => Excluded::TheDigitsOfTheSignatureValue,
             None => Excluded::NotTheSignatureValue { at, length: size },
         }
+    }
+
+    /// Whether `other` is this signature: the same value over the same bytes.
+    ///
+    /// §12.8.1 makes a signature its value and the range the value was computed over; the other
+    /// entries of the dictionary are signed only in the revision that wrote them, and an update
+    /// may write the dictionary again with others. Two ranges are the same where they cover the
+    /// same bytes, however many pairs state them.
+    #[must_use]
+    pub fn is_the_same_signature_as(&self, other: &Self) -> bool {
+        self.contents == other.contents && self.bytes_covered() == other.bytes_covered()
+    }
+
+    /// `/ByteRange` with pairs that adjoin written as one and empty pairs left out.
+    fn bytes_covered(&self) -> Vec<(u64, u64)> {
+        let mut covered: Vec<(u64, u64)> = Vec::new();
+        for &(start, size) in self.byte_range.iter().filter(|(_, size)| *size > 0) {
+            match covered.last_mut() {
+                Some((from, length)) if from.saturating_add(*length) == start => {
+                    *length = length.saturating_add(size);
+                }
+                _ => covered.push((start, size)),
+            }
+        }
+        covered
     }
 
     /// Where the bytes this signature signed stop, measured against §12.8.1.
@@ -3415,62 +3445,90 @@ pub enum Modification {
 /// preventing changes does not depend on a flag a file writes about itself.
 #[must_use]
 pub fn signatures(document: &Document) -> Vec<Signature> {
+    collected(document).signatures
+}
+
+/// Whether the form holds more fields than [`signatures`] walks, so that a signature it does not
+/// list may be there.
+#[must_use]
+pub fn signature_walk_was_cut(document: &Document) -> bool {
+    collected(document).cut
+}
+
+/// The walk behind [`signatures`] and [`signature_walk_was_cut`].
+fn collected(document: &Document) -> Collected {
     let Ok(catalog) = document.catalog() else {
-        return Vec::new();
+        return Collected::default();
     };
     let form = document.get_key(&catalog, "AcroForm");
     let Some(form) = form.as_dict() else {
-        return Vec::new();
+        return Collected::default();
     };
     let fields = document.get_key(form, "Fields");
     let Some(fields) = fields.as_array().map(<[Object]>::to_vec) else {
-        return Vec::new();
+        return Collected::default();
     };
-    let mut out = Vec::new();
-    let mut seen = std::collections::BTreeSet::new();
+    let mut found = Collected::default();
     for field in &fields {
-        collect(document, field, &mut out, &mut seen, 0);
+        collect(document, field, false, &mut found, 0);
     }
-    out
+    found
+}
+
+/// What the walk of the form's signature fields gathered.
+#[derive(Debug, Default)]
+struct Collected {
+    /// The signatures, in the order their fields are met.
+    signatures: Vec<Signature>,
+    /// The fields entered, each once.
+    seen: std::collections::BTreeSet<ObjectId>,
+    /// Whether the form holds more than was walked.
+    cut: bool,
 }
 
 /// One level of the field walk, gathering the `/V` of every signature field.
+///
+/// `inherits` is whether the field above is a signature field: Table 226 makes `/FT` inheritable,
+/// so a kid that states none is of its parent's type (§12.7.4.1).
 fn collect(
     document: &Document,
     field: &Object,
-    out: &mut Vec<Signature>,
-    seen: &mut std::collections::BTreeSet<ObjectId>,
+    inherits: bool,
+    found: &mut Collected,
     depth: usize,
 ) {
-    if out.len() >= MAX_SIGNATURES || depth > 32 {
-        return;
-    }
     if let Some(id) = field.as_reference()
-        && !seen.insert(id)
+        && found.seen.contains(&id)
     {
         return;
     }
+    if found.signatures.len() >= MAX_SIGNATURES || depth > MAX_FIELD_DEPTH {
+        found.cut = true;
+        return;
+    }
+    found.seen.extend(field.as_reference());
     let resolved = document.resolve(field);
     let Some(dict) = resolved.as_dict() else {
         return;
     };
-    if document
-        .get_key(dict, "FT")
-        .as_name()
-        .is_some_and(|kind| kind.as_bytes() == b"Sig")
+    let signs = match document.get_key(dict, "FT") {
+        Object::Name(kind) => kind.as_bytes() == b"Sig",
+        // A field the array names while its parent stands outside the form states its type there.
+        _ => {
+            inherits
+                || (depth == 0
+                    && crate::revision::field_type(document, dict).as_deref() == Some("Sig"))
+        }
+    };
+    if signs
         && let Some(value) = document.get_key(dict, "V").as_dict()
         && let Some(signature) = read(document, value)
     {
-        out.push(signature);
+        found.signatures.push(signature);
     }
-    if let Some(kids) = document
-        .get_key(dict, "Kids")
-        .as_array()
-        .map(<[Object]>::to_vec)
-    {
-        for kid in &kids {
-            collect(document, kid, out, seen, depth.saturating_add(1));
-        }
+    let kids = document.get_key(dict, "Kids");
+    for kid in kids.as_array().unwrap_or_default() {
+        collect(document, kid, signs, found, depth.saturating_add(1));
     }
 }
 
@@ -3753,8 +3811,9 @@ pub fn field_lock_of(document: &Document, signature: &Signature) -> Option<Modif
         let Some(level) = lock_level(document, field) else {
             return;
         };
-        if own.is_none() && read(document, dict).as_ref() == Some(signature) {
-            own = Some(level);
+        if is_the_dictionary_of(document, dict, signature) {
+            // Two fields holding one signature each lock it, and the stricter lock binds.
+            own = Some(own.map_or(level, |other: i64| other.min(level)));
         } else {
             in_effect = Some(in_effect.map_or(level, |standing| standing.min(level)));
         }
@@ -3872,33 +3931,33 @@ pub fn transform_methods(document: &Document) -> Vec<String> {
 pub fn field_mdp(document: &Document) -> Vec<FieldMdp> {
     let mut out = Vec::new();
     for_each_signed_field(document, |_field, signature| {
-        let references = document.get_key(signature, "Reference");
-        let Some(references) = references.as_array().map(<[Object]>::to_vec) else {
-            return;
-        };
-        for reference in &references {
-            let resolved = document.resolve(reference);
-            let Some(reference) = resolved.as_dict() else {
-                continue;
-            };
-            let is_field_mdp = document
-                .get_key(reference, "TransformMethod")
-                .as_name()
-                .is_some_and(|method| method.as_bytes() == b"FieldMDP");
-            if !is_field_mdp {
-                continue;
-            }
-            if let Some(parameters) = document.get_key(reference, "TransformParams").as_dict()
-                && let Some(selection) = read_selection(document, parameters)
-            {
-                out.push(FieldMdp {
-                    selection,
-                    data: reference.get("Data").and_then(Object::as_reference),
-                });
-            }
-        }
+        field_mdp_stated(document, signature, &mut out);
     });
     out
+}
+
+/// The `FieldMDP` transforms one signature dictionary's `/Reference` states, added to `out`.
+fn field_mdp_stated(document: &Document, signature: &Dictionary, out: &mut Vec<FieldMdp>) {
+    let references = document.get_key(signature, "Reference");
+    for reference in references.as_array().unwrap_or_default() {
+        let resolved = document.resolve(reference);
+        let Some(reference) = resolved.as_dict() else {
+            continue;
+        };
+        let is_field_mdp = document
+            .get_key(reference, "TransformMethod")
+            .as_name()
+            .is_some_and(|method| method.as_bytes() == b"FieldMDP");
+        if is_field_mdp
+            && let Some(parameters) = document.get_key(reference, "TransformParams").as_dict()
+            && let Some(selection) = read_selection(document, parameters)
+        {
+            out.push(FieldMdp {
+                selection,
+                data: reference.get("Data").and_then(Object::as_reference),
+            });
+        }
+    }
 }
 
 /// The `FieldMDP` transforms `signature` itself states, in the order its `/Reference` array
@@ -3911,31 +3970,9 @@ pub fn field_mdp(document: &Document) -> Vec<FieldMdp> {
 #[must_use]
 pub fn field_mdp_of(document: &Document, signature: &Signature) -> Vec<FieldMdp> {
     let mut out = Vec::new();
-    for_each_signed_field(document, |_field, dict| {
-        if read(document, dict).as_ref() != Some(signature) {
-            return;
-        }
-        let references = document.get_key(dict, "Reference");
-        for reference in references.as_array().unwrap_or_default() {
-            let resolved = document.resolve(reference);
-            let Some(reference) = resolved.as_dict() else {
-                continue;
-            };
-            let is_field_mdp = document
-                .get_key(reference, "TransformMethod")
-                .as_name()
-                .is_some_and(|method| method.as_bytes() == b"FieldMDP");
-            if is_field_mdp
-                && let Some(parameters) = document.get_key(reference, "TransformParams").as_dict()
-                && let Some(selection) = read_selection(document, parameters)
-            {
-                out.push(FieldMdp {
-                    selection,
-                    data: reference.get("Data").and_then(Object::as_reference),
-                });
-            }
-        }
-    });
+    if let Some(dict) = dictionary_of_signature(document, signature) {
+        field_mdp_stated(document, &dict, &mut out);
+    }
     out
 }
 
@@ -3951,22 +3988,103 @@ pub fn field_mdp_of(document: &Document, signature: &Signature) -> Vec<FieldMdp>
 /// the author certified, which no later update can lift or loosen (review 2387 Y02, ADR 4058).
 #[must_use]
 pub fn certification(document: &Document, signature: &Signature) -> Option<Modification> {
-    let mut level = None;
+    modification(document, &dictionary_of_signature(document, signature)?)
+}
+
+/// Whether `dict` is the dictionary of `signature` ([`Signature::is_the_same_signature_as`]).
+fn is_the_dictionary_of(document: &Document, dict: &Dictionary, signature: &Signature) -> bool {
+    read(document, dict).is_some_and(|read| read.is_the_same_signature_as(signature))
+}
+
+/// The dictionary of `signature` in `document`: a signature field's value, one §12.8.6's
+/// permissions dictionary names, or the object whose bytes the range's hole lies in.
+///
+/// The last is for the revision the signature signed, where the hole is where the signer wrote
+/// `/Contents` (§12.8.1): a dictionary no walk of the form reaches is found by where it is.
+fn dictionary_of_signature(document: &Document, signature: &Signature) -> Option<Dictionary> {
+    let mut found = None;
     for_each_signed_field(document, |_field, dict| {
-        if level.is_none() && read(document, dict).as_ref() == Some(signature) {
-            level = modification(document, dict);
+        if found.is_none() && is_the_dictionary_of(document, dict, signature) {
+            found = Some(dict.clone());
         }
     });
-    if level.is_some() {
-        return level;
+    if found.is_some() {
+        return found;
     }
-    let catalog = document.catalog().ok()?;
+    let is_it = |dict: &Dictionary| is_the_dictionary_of(document, dict, signature);
+    if let Some((_, dict)) = named_in_permissions(document)
+        .into_iter()
+        .find(|(_, dict)| is_it(dict))
+    {
+        return Some(dict);
+    }
+    let hole = match signature.bytes_covered().first() {
+        Some(&(start, size)) => usize::try_from(start.saturating_add(size)).ok()?,
+        None => return None,
+    };
+    let around = document
+        .xref()
+        .object_numbers()
+        .filter_map(|number| match document.xref().location(number)? {
+            pdf_syntax::xref::Location::Offset(at) if at <= hole => Some((at, number)),
+            _ => None,
+        })
+        .max()?
+        .1;
+    let object = document.get(document.defined_id(around));
+    object.as_dict().filter(|dict| is_it(dict)).cloned()
+}
+
+/// `signature` as `document` states it, with the name, the reason, the time and the transforms
+/// that state gives it.
+///
+/// Asked of the revision the signature signed ([`crate::revision::signed_revision`]), this is
+/// what the signer wrote: that dictionary lies inside the signed range, and one an update wrote
+/// again does not (§12.8.1).
+#[must_use]
+pub fn as_stated_in(document: &Document, signature: &Signature) -> Option<Signature> {
+    read(document, &dictionary_of_signature(document, signature)?)
+}
+
+/// The signature dictionaries §12.8.6's `/Perms` names, with the object each is where it is one.
+fn named_in_permissions(document: &Document) -> Vec<(Option<u32>, Dictionary)> {
+    let Ok(catalog) = document.catalog() else {
+        return Vec::new();
+    };
     let perms = document.get_key(&catalog, "Perms");
-    let doc_mdp = document.get_key(perms.as_dict()?, "DocMDP");
-    let doc_mdp = doc_mdp.as_dict()?;
-    (read(document, doc_mdp).as_ref() == Some(signature))
-        .then(|| modification(document, doc_mdp))
-        .flatten()
+    let Some(perms) = perms.as_dict() else {
+        return Vec::new();
+    };
+    ["DocMDP", "UR3", "UR"]
+        .into_iter()
+        .filter_map(|key| {
+            Some((
+                perms.get(key)?.as_reference().map(|id| id.number),
+                document.get_key(perms, key).as_dict()?.clone(),
+            ))
+        })
+        .collect()
+}
+
+/// Every signature `document` holds, in a field or in §12.8.6's permissions dictionary, with the
+/// object its dictionary is where it is one.
+pub(crate) fn held(document: &Document) -> Vec<(Option<u32>, Signature)> {
+    let mut out = Vec::new();
+    let mut keep = |number: Option<u32>, dict: &Dictionary| {
+        if let Some(signature) = read(document, dict)
+            && !signature.contents.is_empty()
+        {
+            out.push((number, signature));
+        }
+    };
+    for_each_signed_field(document, |field, dict| {
+        let number = field.get("V").and_then(Object::as_reference);
+        keep(number.map(|id| id.number), dict);
+    });
+    for (number, dict) in named_in_permissions(document) {
+        keep(number, &dict);
+    }
+    out
 }
 
 /// Every signature field in this document that **has been signed**, as its field dictionary and
@@ -4008,7 +4126,7 @@ fn walk_signed_fields(
     visited: &mut usize,
     depth: usize,
 ) {
-    if *visited >= MAX_SIGNATURES || depth > 32 {
+    if *visited >= MAX_SIGNATURES || depth > MAX_FIELD_DEPTH {
         return;
     }
     if let Some(id) = field.as_reference()
@@ -4116,7 +4234,10 @@ pub fn usage_rights_signatures(document: &Document) -> Vec<Signature> {
         let Some(signature) = stated_usage_rights_signature(revision) else {
             return;
         };
-        if !found.contains(&signature) {
+        if !found
+            .iter()
+            .any(|kept: &Signature| kept.is_the_same_signature_as(&signature))
+        {
             found.push(signature);
         }
     };
@@ -4163,7 +4284,7 @@ pub fn usage_rights_of(document: &Document, signature: &Signature) -> Option<Usa
     let perms = document.get_key(&catalog, "Perms");
     let ur3 = document.get_key(perms.as_dict()?, "UR3");
     let ur3 = ur3.as_dict()?;
-    (read(document, ur3).as_ref() == Some(signature))
+    is_the_dictionary_of(document, ur3, signature)
         .then(|| usage_rights(document, ur3))
         .flatten()
 }
@@ -4597,6 +4718,53 @@ mod tests {
             objects.len().saturating_add(1)
         );
         out.into_bytes()
+    }
+
+    /// **A signature on a kid that inherits `/FT` is a signature** (review 3201 T10). Table 226
+    /// makes `/FT` inheritable, so the kid is a signature field
+    /// by its parent's word.
+    #[test]
+    fn a_signature_on_a_kid_that_inherits_its_field_type_is_listed() {
+        let document = document(&[
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /SigFlags 3 /Fields [4 0 R] >> >>",
+            "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>",
+            "<< /FT /Sig /T (s) /Kids [5 0 R] >>",
+            "<< /Parent 4 0 R /T (a) /V 6 0 R >>",
+            "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached \
+             /ByteRange [0 1 2 3] /Contents <00> >>",
+        ]);
+        assert_eq!(signatures(&document).len(), 1);
+    }
+
+    /// **A signature under more fields than the walk descends is not listed, and the walk says it
+    /// was cut**, so that a report can say one may be missing. The control is the same signature
+    /// one field down.
+    #[test]
+    fn a_signature_below_the_walks_bound_is_said_to_be_missing() {
+        let nested = |depth: usize| {
+            let mut objects = vec![
+                "<< /Type /Catalog /Pages 2 0 R /AcroForm << /SigFlags 3 /Fields [5 0 R] >> >>"
+                    .to_owned(),
+                "<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_owned(),
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>".to_owned(),
+                "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached \
+                 /ByteRange [0 1 2 3] /Contents <00> >>"
+                    .to_owned(),
+            ];
+            for level in 0..depth {
+                objects.push(format!("<< /T (g) /Kids [{} 0 R] >>", level + 6));
+            }
+            objects.push("<< /FT /Sig /T (s) /V 4 0 R >>".to_owned());
+            let objects: Vec<&str> = objects.iter().map(String::as_str).collect();
+            document(&objects)
+        };
+        let shallow = nested(1);
+        assert_eq!(signatures(&shallow).len(), 1);
+        assert!(!super::signature_walk_was_cut(&shallow));
+        let deep = nested(64);
+        assert_eq!(signatures(&deep).len(), 0);
+        assert!(super::signature_walk_was_cut(&deep));
     }
 
     /// §12.7.5.5's Table 236 `/P` binds the signature whose field states it, and a number greater

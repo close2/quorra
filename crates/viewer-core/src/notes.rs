@@ -1057,11 +1057,29 @@ fn signatures(
             later: compared.later(),
             ..asked
         };
-        about_one(signature, document, length, &asked, notes, fetchable);
+        // What the signer wrote lies in the bytes signed; an update may write the dictionary
+        // again with another name, reason or time, and that copy nobody signed (ADR 9701).
+        let stated = compared.stated.as_ref().unwrap_or(signature);
+        about_one(stated, document, length, &asked, notes, fetchable);
+        if stated != signature {
+            notes.push(
+                "a later revision rewrote that signature's dictionary: what is said of it here — \
+                 its signer, reason, time and transforms — is what the revision it signed states \
+                 (§12.8.1), and the later copy is covered by no signature of its own"
+                    .to_owned(),
+            );
+        }
         modifications(&compared, notes);
         merge_wanted(
             &mut fetchable.revocation,
             signature.revocation_wanted(&stored, &reading.anchors, &material, trust.anchors.at()),
+        );
+    }
+    if pdf_signature::signature::signature_walk_was_cut(document) {
+        notes.push(
+            "this document's form holds more fields, or fields nested deeper, than this program \
+             walks, so it may carry a signature that is not in this report (§12.7.4)"
+                .to_owned(),
         );
     }
     notes.extend(fetched_note(fetched));
@@ -1070,16 +1088,23 @@ fn signatures(
     document_timestamps(&chain, notes);
     anchors_note(trust, &reading, notes);
     lists_note(trust, &list_reading, notes);
-    // The three questions, named, in the order §12.8.1 states them. This paragraph is what stops
-    // the sentences above it being read as "the signature is good": where nobody named an anchor
-    // two of them are answered, and the third is the one that decides whether a signature means
-    // anything about a *person*, because a key that verifies is a key and this program has nothing
-    // to say about whose.
-    //
-    // **Keyed on what *read*, not on what was handed over.** A host that named a directory of six
-    // files none of which is a certificate has supplied no anchor, and the paragraph below would
-    // otherwise tell a reader that the third question was asked when nothing could ask it.
-    notes.push(if reading.anchors.is_empty() && lists.is_empty() {
+    notes.push(questions_answered(
+        reading.anchors.is_empty() && lists.is_empty(),
+    ));
+    except_fetched(fetched, notes);
+}
+
+/// The three questions, named, in the order §12.8.1 states them. This paragraph is what stops
+/// the sentences above it being read as "the signature is good": where nobody named an anchor
+/// two of them are answered, and the third is the one that decides whether a signature means
+/// anything about a *person*, because a key that verifies is a key and this program has nothing
+/// to say about whose.
+///
+/// **Keyed on what *read*, not on what was handed over.** A host that named a directory of six
+/// files none of which is a certificate has supplied no anchor, and the paragraph below would
+/// otherwise tell a reader that the third question was asked when nothing could ask it.
+fn questions_answered(nothing_read: bool) -> String {
+    if nothing_read {
         "of the three questions a signature asks, this program answers two: whether the document \
          changed since it was signed (§12.8.1's digest, recomputed above) and whether the \
          signature verifies under the public key in the certificate the file itself carries \
@@ -1102,8 +1127,7 @@ fn signatures(
          whether a certificate was revoked is answered from the material this file itself carries \
          and from nothing else"
             .to_owned()
-    });
-    except_fetched(fetched, notes);
+    }
 }
 
 /// Adds one signature's wanted certificates to the document's, each once: two signatures by one
@@ -1249,12 +1273,12 @@ fn standing(chain: &pdf_signature::timestamp::Chain) -> pdf_signature::verdict::
     use pdf_signature::verdict::Timestamps;
     match chain.outermost() {
         None => Timestamps::None,
-        // Anything but an established instant is a time this program did not establish, which is
-        // the conservative reading and the one a variant added later should get by default.
-        Some(link) => match link.time {
-            pdf_signature::timestamp::Time::Established { at, .. } => Timestamps::Established(at),
-            _ => Timestamps::NotEstablished,
-        },
+        // Anything but an instant that can be used is a time this program did not establish,
+        // which is the conservative reading and the one a variant added later should get.
+        Some(link) => link
+            .time
+            .usable()
+            .map_or(Timestamps::NotEstablished, Timestamps::Established),
     }
 }
 
@@ -1315,36 +1339,15 @@ fn signature_timestamps_instant(
     {
         return None;
     }
-    match pdf_signature::timestamp::signature_timestamp_established(
+    // §12.8.3.4.8's three cases on the timestamping unit's path (ADR 2968).
+    pdf_signature::timestamp::signature_timestamp_established(
         &cms,
         anchors,
         lists,
         material,
         pdf_signature::timestamp::AskedAt::TheCallersInstant(now),
-    )? {
-        // §12.8.3.4.8's three cases on the timestamping unit's path: nothing revoked, and the
-        // time "can be considered as reliable"; revoked for "keyCompromise" or "cACompromise" or
-        // with no reason, and it "cannot be used"; revoked for any other reason, and it is usable
-        // "only if the time of the revocation of that timestamping unit's certificate occurred
-        // after the UTC time included in the timestamp token" (ADR 2968).
-        pdf_signature::timestamp::Time::Established { at, revocation, .. } => {
-            use pdf_signature::revocation::{Revocation, RevocationReason};
-            match revocation {
-                Revocation::Revoked {
-                    reason:
-                        None | Some(RevocationReason::KeyCompromise | RevocationReason::CaCompromise),
-                    ..
-                } => None,
-                Revocation::Revoked { at: revoked, .. } => {
-                    (revoked.unix_seconds() > at.unix_seconds()).then_some(at)
-                }
-                _ => Some(at),
-            }
-        }
-        // Every other answer, including one a later build adds: an instant is established or it is
-        // not, and a variant this build has no name for is not a reason to believe a `genTime`.
-        _ => None,
-    }
+    )?
+    .usable()
 }
 
 /// Where the anchors came from, said once, beside every verdict that rests on them.
@@ -1584,6 +1587,14 @@ fn document_timestamps(chain: &pdf_signature::timestamp::Chain, notes: &mut Vec<
     // so the four steps ADR 1071 states end at an anchor — and which of the two sentences below is
     // true of this run is decided by whether a host named one.
     notes.push(match chain.outermost().map(|link| &link.time) {
+        Some(time @ pdf_signature::timestamp::Time::Established { .. })
+            if time.usable().is_none() =>
+        {
+            "the outermost of those timestamps reads and verifies, and its time cannot be used: a \
+             certificate on its authority's certification path is revoked for a compromised key, \
+             for no stated reason, or since before that time (§12.8.3.4.8)"
+                .to_owned()
+        }
         Some(pdf_signature::timestamp::Time::Established { at, through, .. }) => format!(
             "the outermost of those timestamps establishes an instant: its authority's \
              certification path reaches {}, its token's signature verifies, and the token's \
@@ -1654,7 +1665,10 @@ fn signatures_with(
         .cloned()
         .chain(permissions.doc_mdp_signature.clone())
     {
-        if !signatures.contains(&extra) {
+        if !signatures
+            .iter()
+            .any(|listed| listed.is_the_same_signature_as(&extra))
+        {
             signatures.push(extra);
         }
     }
@@ -2760,6 +2774,14 @@ fn modifications(compared: &Compared, notes: &mut Vec<String>) {
     if let Some(lock) = compared.lock {
         ranked_by_field_lock(comparison, lock, notes);
     }
+    if comparison.form_was_cut() && !compared.field_mdps.is_empty() {
+        notes.push(
+            "this document's form holds more fields, or fields nested deeper, than this program \
+             walks, so a change it could not attribute to a field is not said to leave the locked \
+             ones alone (§12.8.2.4)"
+                .to_owned(),
+        );
+    }
     for transform in &compared.field_mdps {
         ranked_by_field_mdp(comparison, transform, notes);
     }
@@ -2885,6 +2907,9 @@ struct Compared {
     /// Whether §12.8.1's signed range covers the whole file, so that no update was appended after
     /// it and no later change exists to rank, whether or not the two states could be compared.
     covers_everything: bool,
+    /// The signature as the revision it signed states it; `None` where that revision was not
+    /// opened or holds no such signature (ADR 9701).
+    stated: Option<pdf_signature::signature::Signature>,
     /// `None` where there is nothing to compare: the range covers the whole file and no transform
     /// asks.
     comparison:
@@ -2900,14 +2925,18 @@ impl Compared {
         permissions: &pdf_signature::signature::Permissions,
         usage_rights: &[pdf_signature::signature::Signature],
     ) -> Self {
+        let is_named = |named: Option<&pdf_signature::signature::Signature>| {
+            named.is_some_and(|named| named.is_the_same_signature_as(signature))
+        };
         let current_level = pdf_signature::signature::certification(document, signature);
-        let grants_rights = usage_rights.contains(signature);
-        let current_rights = if permissions.usage_rights_signature.as_ref() == Some(signature) {
+        let grants_rights = usage_rights
+            .iter()
+            .any(|named| named.is_the_same_signature_as(signature));
+        let current_rights = if is_named(permissions.usage_rights_signature.as_ref()) {
             permissions.usage_rights.clone()
         } else {
             None
         };
-        let field_mdps = pdf_signature::signature::field_mdp_of(document, signature);
         // §12.8.1 puts the end of a signed range at "the end of the \"%%EOF\" comment, possibly
         // followed by an optional EOL marker, terminating the incremental update that adds the
         // digital signature dictionary", so a signature covering the whole file has nothing
@@ -2917,56 +2946,66 @@ impl Compared {
         let asks = !covers_everything || current_level.is_some() || grants_rights;
         let comparison = asks.then(|| pdf_signature::revision::Comparison::of(signature, document));
         // §12.8.2.2.2: the signed range "is known to correspond to the state of the document at
-        // the time of signing", so that state is where the author's level is read; the current
-        // catalog is a later revision's word and may have dropped `/Perms` or loosened `/P`
-        // (review 2387 Y02). Where the two states cannot be put side by side, the current file's
-        // reading of the signature's own transform is all there is.
-        let (level, restated) = match comparison.as_ref() {
-            Some(Ok(comparison)) => {
-                let signed = comparison.signed_revision();
+        // the time of signing", so that state is where the signer's own statements are read: the
+        // current file is a later revision's word and may have dropped `/Perms`, loosened `/P` or
+        // written the signature dictionary again without its transforms (review 2387 Y02,
+        // ADR 9701). That state is read alone where it cannot be put beside the current one, and
+        // the current file's reading is used only where the signed bytes open as no document.
+        let alone = match comparison.as_ref() {
+            Some(Err(_)) => pdf_signature::revision::signed_revision(signature, document).ok(),
+            _ => None,
+        };
+        let signed = match comparison.as_ref() {
+            Some(Ok(comparison)) => Some(comparison.signed_revision()),
+            _ => alone.as_ref(),
+        };
+        let stated =
+            signed.and_then(|signed| pdf_signature::signature::as_stated_in(signed, signature));
+        let named_then = signed.map(pdf_signature::signature::permissions);
+        let (level, restated) = match signed {
+            Some(signed) => {
                 let signed_level = pdf_signature::signature::certification(signed, signature);
-                let named_then = pdf_signature::signature::permissions(signed)
-                    .doc_mdp_signature
+                let was_named = named_then
                     .as_ref()
-                    == Some(signature);
-                let named_now = permissions.doc_mdp_signature.as_ref() == Some(signature);
+                    .is_some_and(|then| is_named(then.doc_mdp_signature.as_ref()));
                 let restated = match (signed_level, current_level) {
                     (None, Some(_)) => Some(Restated::StatedOnlyLater),
                     (Some(_), now) if now != signed_level => Some(Restated::Level(now)),
-                    (Some(_), _) if named_then && !named_now => Some(Restated::NoLongerNamed),
+                    (Some(_), _)
+                        if was_named && !is_named(permissions.doc_mdp_signature.as_ref()) =>
+                    {
+                        Some(Restated::NoLongerNamed)
+                    }
                     _ => None,
                 };
                 (signed_level.or(current_level), restated)
             }
-            _ => (current_level, None),
+            None => (current_level, None),
         };
-        // Table 236's `/P` is read where `level` is, and for its reason: the lock is the signer's
-        // statement, so a later revision may not lift it (ADR 5669).
-        let lock = match comparison.as_ref() {
-            Some(Ok(comparison)) => {
-                pdf_signature::signature::field_lock_of(comparison.signed_revision(), signature)
-                    .or_else(|| pdf_signature::signature::field_lock_of(document, signature))
-            }
-            _ => pdf_signature::signature::field_lock_of(document, signature),
-        };
-        // §12.8.2.3's rights are the signer's, so they are read where the signer stated them: the
-        // revision the signature signed, which a later catalog cannot widen, narrow or drop
-        // (ADR 4063). Where the two states cannot be compared, the current catalog's reading is
-        // all there is, and the comparison's refusal already withholds the word.
-        let (rights, rights_restated) = match comparison.as_ref() {
-            Some(Ok(comparison)) if grants_rights => {
-                let signed = comparison.signed_revision();
+        // Table 236's `/P` and §12.8.2.4's transforms are read where `level` is, and for its
+        // reason: the lock is the signer's statement, so a later revision may not lift it
+        // (ADR 5669).
+        let lock = signed
+            .and_then(|signed| pdf_signature::signature::field_lock_of(signed, signature))
+            .or_else(|| pdf_signature::signature::field_lock_of(document, signature));
+        let field_mdps = signed
+            .map(|signed| pdf_signature::signature::field_mdp_of(signed, signature))
+            .filter(|stated| !stated.is_empty())
+            .unwrap_or_else(|| pdf_signature::signature::field_mdp_of(document, signature));
+        // §12.8.2.3's rights are the signer's too, which a later catalog cannot widen, narrow or
+        // drop (ADR 4063).
+        let (rights, rights_restated) = match signed {
+            Some(signed) if grants_rights => {
                 let signed_rights = pdf_signature::signature::usage_rights_of(signed, signature);
-                let named_then = pdf_signature::signature::permissions(signed)
-                    .usage_rights_signature
+                let was_named = named_then
                     .as_ref()
-                    == Some(signature);
-                let named_now = permissions.usage_rights_signature.as_ref() == Some(signature);
+                    .is_some_and(|then| is_named(then.usage_rights_signature.as_ref()));
+                let named_now = is_named(permissions.usage_rights_signature.as_ref());
                 // A catalog that stops naming the signature also stops stating its rights, so the
                 // dropped entry is said before the rights it took with it.
                 let restated = match (&signed_rights, &current_rights) {
                     (None, Some(_)) => Some(RightsRestated::StatedOnlyLater),
-                    (Some(_), _) if named_then && !named_now => Some(RightsRestated::NoLongerNamed),
+                    (Some(_), _) if was_named && !named_now => Some(RightsRestated::NoLongerNamed),
                     (Some(_), None) => Some(RightsRestated::NoTransform),
                     (Some(then), Some(now)) if then != now => Some(RightsRestated::Restated),
                     _ => None,
@@ -2983,6 +3022,7 @@ impl Compared {
             field_mdps,
             lock,
             covers_everything,
+            stated,
             comparison,
         }
     }
@@ -3025,7 +3065,8 @@ impl Compared {
                 .into_iter()
                 .flatten()
                 .next()
-                .map(|transform| Later::NotCompared { transform });
+                .map(|transform| Later::NotCompared { transform })
+                .or((!self.covers_everything).then_some(Later::NotExamined));
             }
         };
         if let Some(level) = self.level {
@@ -3337,6 +3378,10 @@ fn what_changed(kind: pdf_signature::revision::Kind) -> &'static str {
         Kind::CrossReferenceStream => "an update's own cross-reference stream (§7.5.8)",
         Kind::FieldFilledIn => "a form field filled in",
         Kind::Signing => "a signature applied",
+        Kind::SignatureUndone => "a signature taken away or changed",
+        Kind::UnsignedSignatureField => {
+            "a signature field added or removed with no signature in it"
+        }
         Kind::TemplateInstantiated => "a page instantiated from a template (§12.7.7)",
         Kind::FieldAppearance => "the appearance stream of a field filled in",
         Kind::Annotation => "an annotation created, deleted or modified",
@@ -5007,6 +5052,7 @@ mod tests {
             field_mdps: Vec::new(),
             lock: None,
             covers_everything,
+            stated: None,
             comparison: Some(Err(
                 pdf_signature::revision::NotComparable::RecoveredByScan { which: "current" },
             )),

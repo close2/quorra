@@ -403,7 +403,7 @@ pub enum Purpose {
     TimeStamping,
     /// A §12.8 document signature: the signer's key verifies a signature over the document's bytes.
     ///
-    /// No `KeyPurposeId` is asked — §12.8 names none — but RFC 5280 section 4.2.1.3's `keyUsage`
+    /// No `KeyPurposeId` is required — §12.8 names none — but RFC 5280 section 4.2.1.3's `keyUsage`
     /// is, where the certificate states one. The two bits that say a key verifies signatures other
     /// than on certificates and CRLs are `digitalSignature` — "asserted when the subject public key
     /// is used for verifying digital signatures, other than signatures on certificates (bit 5) and
@@ -411,6 +411,14 @@ pub enum Purpose {
     /// non-repudiation service.
     /// A certificate asserting neither has said its key is for something else, `keyEncipherment`
     /// say, and a document signature verified under it is a signature the certificate disowns.
+    ///
+    /// **Nor an `extKeyUsage` that names only other purposes.** Section 4.2.1.12: "the certificate
+    /// MUST only be used for one of the purposes indicated". Four of the purposes that section
+    /// defines are each a protocol of its own — TLS server and client authentication, time
+    /// stamping, signing OCSP responses — and a certificate naming nothing but those is not for
+    /// documents. RFC 9336 section 1 records that document signers are issued under email
+    /// protection, code signing or a vendor's own purpose, so a certificate naming one of these,
+    /// or any purpose this program has no name for, is admitted (ADR 9705).
     DocumentSigning,
 }
 
@@ -434,6 +442,32 @@ impl Purpose {
         match self {
             Self::Unstated | Self::TimeStamping => true,
             Self::DocumentSigning => usage.digital_signature() || usage.non_repudiation(),
+        }
+    }
+}
+
+/// Whether an `ExtKeyUsageSyntax` names purposes and each is one of RFC 5280 section 4.2.1.12's
+/// that is a protocol of its own and no document's: `id-kp` 1, 2, 8 and 9.
+fn names_only_other_purposes(encoded: &[u8]) -> bool {
+    const ID_KP: &[u8] = &[0x2B, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03];
+    let Ok(mut reader) = crate::der::Reader::new(encoded) else {
+        return false;
+    };
+    let Ok(Some(list)) = reader.next_value() else {
+        return false;
+    };
+    let Ok(mut purposes) = list.children() else {
+        return false;
+    };
+    let mut named = false;
+    loop {
+        match purposes.next_value() {
+            Ok(Some(purpose)) => match purpose.contents.strip_prefix(ID_KP) {
+                Some([1 | 2 | 8 | 9]) => named = true,
+                _ => return false,
+            },
+            Ok(None) => return named,
+            Err(_) => return false,
         }
     }
 }
@@ -492,6 +526,13 @@ pub enum PathRefusal {
     /// ([`Purpose::DocumentSigning`], RFC 5280 section 4.2.1.3).
     #[error("the signer's certificate states a key usage that does not include signing documents")]
     KeyUsageForbidsDocumentSigning,
+    /// The target certificate's `extKeyUsage` names purposes and every one of them is something
+    /// other than signing documents ([`Purpose::DocumentSigning`], RFC 5280 section 4.2.1.12).
+    #[error(
+        "the signer's certificate states an extended key usage (extKeyUsage) that names only \
+         other purposes than signing documents"
+    )]
+    ExtendedKeyUsageForbidsDocumentSigning,
     /// A certificate's issuer is not the name of the certificate above it — section 6.1.3 (a)(4).
     ///
     /// **Reaching this is this program disagreeing with itself rather than a file being wrong.**
@@ -792,6 +833,14 @@ pub enum Trust {
         /// What §12.8.4's material in this document said about revocation, over every
         /// certificate on the path — [`Revocation::NotChecked`] where the caller supplied none.
         revocation: Revocation,
+        /// The same material's answer about each certificate of the path, the anchor's subject
+        /// first, of which [`Self::Anchored::revocation`] is the worst; empty where nothing was
+        /// asked.
+        ///
+        /// **A caller that sets a revocation aside for its date asks each of these**: one
+        /// certificate's revocation may postdate the signature while another's does not, and the
+        /// worst answer is one certificate's alone (ADR 9704).
+        each: Vec<Revocation>,
         /// Each certificate's key and validity, target first and the anchor excluded, so
         /// `length` of them: what ETSI TS 119 312 clause 9.5 asks of the authorities' keys.
         keys: Vec<CertifiedKey>,
@@ -1095,6 +1144,7 @@ pub fn validate_constrained<'p, 'c: 'p>(
             );
             return Validation::pathless(Trust::Anchored {
                 length: 0,
+                each: vec![asked.revocation.clone()],
                 revocation: asked.revocation,
                 keys: Vec::new(),
                 responders: asked.responders,
@@ -1105,6 +1155,7 @@ pub fn validate_constrained<'p, 'c: 'p>(
         return Validation::pathless(Trust::Anchored {
             length: 0,
             revocation: Revocation::NotChecked,
+            each: Vec::new(),
             keys: Vec::new(),
             responders: Vec::new(),
             revocation_issued: None,
@@ -1129,6 +1180,7 @@ pub fn validate_constrained<'p, 'c: 'p>(
         first_refusal: None,
         revocation: Revocation::NotChecked,
         revocation_issued: None,
+        each: Vec::new(),
         responders: Vec::new(),
         policies: Policies::default(),
         wanted: Vec::new(),
@@ -1142,6 +1194,7 @@ pub fn validate_constrained<'p, 'c: 'p>(
             trust: Trust::Anchored {
                 length: validated.len(),
                 revocation: search.revocation,
+                each: std::mem::take(&mut search.each),
                 keys: CertifiedKey::of_path(&validated),
                 responders: std::mem::take(&mut search.responders),
                 revocation_issued: search.revocation_issued,
@@ -1323,6 +1376,8 @@ struct Search<'s, 'p, 'c: 'p> {
     /// Written by [`Self::walk`] on the one path that passes, so a prospective path that was
     /// refused for some other reason leaves nothing behind here.
     revocation: Revocation,
+    /// What it answered about each certificate of that path, written as [`Self::revocation`] is.
+    each: Vec<Revocation>,
     /// The issue instant of the instance that decided the target's status on the path that
     /// validated, written as [`Self::revocation`] is.
     revocation_issued: Option<Instant>,
@@ -1466,6 +1521,7 @@ impl<'p, 'c: 'p> Search<'_, 'p, 'c> {
                     first_refusal: None,
                     revocation: Revocation::NotChecked,
                     revocation_issued: None,
+                    each: Vec::new(),
                     responders: Vec::new(),
                     policies: Policies::default(),
                     wanted: Vec::new(),
@@ -1526,6 +1582,7 @@ impl<'p, 'c: 'p> Search<'_, 'p, 'c> {
         let mut responders = Vec::new();
         let mut wanted = Vec::new();
         let mut target_issued = None;
+        let mut each = Vec::new();
         let crl_signers = self.crl_signers(anchor);
         for (index, certificate) in path.iter().rev().enumerate() {
             // One certificate looked at, whether it passes or not: `examined` is the cost this
@@ -1578,6 +1635,7 @@ impl<'p, 'c: 'p> Search<'_, 'p, 'c> {
                 if !matches!(answer, Revocation::Good { .. }) {
                     wanted.extend(named(&subject, certificate, self.material));
                 }
+                each.push(answer.clone());
                 revocation = revocation::worst(revocation, answer);
                 // ETSI TS 119 312 clause 9.5's responder keys. The authorisation is checked a
                 // second time here rather than threaded out of the status decision, which keeps
@@ -1617,6 +1675,7 @@ impl<'p, 'c: 'p> Search<'_, 'p, 'c> {
         let target = path.first().ok_or(PathRefusal::IssuerNameDoesNotChain)?;
         self.policies = constraints.wrap_up(target, path.len(), &self.inputs)?;
         self.revocation = revocation;
+        self.each = each;
         self.revocation_issued = target_issued;
         self.responders = responders;
         self.wanted = wanted;
@@ -1672,6 +1731,14 @@ fn basic_processing(
         && !purpose.admits(usage)
     {
         return Err(PathRefusal::KeyUsageForbidsDocumentSigning);
+    }
+    if purpose == Purpose::DocumentSigning
+        && certificate
+            .extensions
+            .extended_key_usage
+            .is_some_and(names_only_other_purposes)
+    {
+        return Err(PathRefusal::ExtendedKeyUsageForbidsDocumentSigning);
     }
     if let Some(oid) = certificate.extensions.unrecognised_critical {
         // A critical `extKeyUsage` this call recognised is not unrecognised, and `x509` records it

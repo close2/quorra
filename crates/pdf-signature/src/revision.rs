@@ -49,13 +49,21 @@
 //!
 //! ADRs 1043 and 1049.
 
+mod form;
+mod reach;
+mod signing;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use pdf_syntax::xref::{self, Location, XrefTable};
 use pdf_syntax::{Dictionary, Document, Object, ObjectId, SyntaxError};
 
+use form::Form;
+use reach::Ways;
+use signing::Signatures;
+
 use crate::signature::{
-    Coverage, Excluded, FieldMdp, Modification, Operation, Signature, SignedEnd, UsageRights,
+    self, Coverage, Excluded, FieldMdp, Modification, Operation, Signature, SignedEnd, UsageRights,
 };
 
 /// Most object numbers a [`Objects`] names before it stops naming and only counts.
@@ -88,19 +96,21 @@ pub struct Comparison {
     updates_after: usize,
     /// How the two states' objects differ.
     changes: Changes,
-    /// Every changed object number, ascending and unabridged.
+    /// Every changed object number, ascending and unabridged, but for objects an update wrote
+    /// again as they stood, which modify nothing.
     ///
     /// [`Changes`] bounds its *naming* at [`MAX_NAMED`] and [`Ranking`] bounds its detail; this is
     /// the population both are views of, because a selection has to be applied to all of it. It is
     /// bounded by the file's own object count, as [`compare`]'s own set already is.
     changed: BTreeSet<u32>,
-    /// Which form field each object of the interactive form belongs to.
-    ///
-    /// Over the whole form rather than over the changed objects alone, because Table 256's
-    /// `/Data` may name a field that did not itself change: the entry says which object the
-    /// analysis runs *on*, and answering that needs the tree whether or not the tree moved. The
-    /// walk is bounded by [`MAX_FORM_FIELDS`].
-    subjects: BTreeMap<u32, Subject>,
+    /// Which form field each changed object belongs to, over both states' whole forms, because
+    /// Table 256's `/Data` may name a field that did not itself change.
+    subjects: Form,
+    /// The changed field dictionaries whose inheritable entries moved, which changes every field
+    /// beneath that states none of its own (Table 226).
+    inherited: BTreeSet<u32>,
+    /// The signature, as the revision it signed states it.
+    stated: Signature,
     /// The objects Table 256's `/Data` may name to scope the analysis to every field there is.
     ///
     /// Three of them, and the first is the one a real producer writes. Table 15's `/Root` is
@@ -161,6 +171,13 @@ pub enum NotComparable {
     /// The prefix did not open as a document.
     #[error("the signed revision did not open as a document: {0}")]
     PrefixNotADocument(#[source] SyntaxError),
+    /// The signed bytes open as a document that does not hold this signature.
+    ///
+    /// §12.8.1 has the range run to the end of "the incremental update that adds the digital
+    /// signature dictionary to the document", so the dictionary the signer wrote is in it. Where
+    /// it is not, what the signature was made to mean cannot be read from what it signed.
+    #[error("the revision it signed does not hold that signature")]
+    SignatureNotInItsRevision,
     /// One of the two states' cross-reference tables was rebuilt by scanning for objects, or
     /// read past a `/Prev` that named no section.
     ///
@@ -260,11 +277,18 @@ pub struct Changes {
     pub unplaceable: Objects,
     /// Whether the trailer's `/Root` names a different object than it did.
     ///
-    /// The one entry of the trailer this compares, because it is the one whose change moves the
-    /// whole document: Table 15 makes `/Root` "\[t]he catalog dictionary for the PDF file". The
-    /// rest of the trailer is §7.5.6's required restatement of the previous one, so comparing it
-    /// wholesale would report a conforming update as a change.
+    /// Apart from [`Self::trailer_moved`], because it is the entry whose change moves the whole
+    /// document: Table 15 makes `/Root` "\[t]he catalog dictionary for the PDF file".
     pub catalog_moved: bool,
+    /// The other entries of the trailer that name something else than they did: `/Info` and
+    /// `/Encrypt`.
+    ///
+    /// §7.5.6: "The added trailer shall contain all the entries except the Prev entry (if
+    /// present) from the previous trailer, whether modified or not." `/ID` is not one of these:
+    /// §14.4 makes it say which file this is, and nothing in it is the document's content. Writers
+    /// that sign by incremental update replace both its halves, against that clause's "shall not
+    /// change", and what they changed is the identifier (ADR 9701).
+    pub trailer_moved: Vec<&'static str>,
 }
 
 impl Changes {
@@ -276,6 +300,7 @@ impl Changes {
             && self.removed.is_empty()
             && self.unplaceable.is_empty()
             && !self.catalog_moved
+            && self.trailer_moved.is_empty()
     }
 }
 
@@ -316,10 +341,18 @@ pub enum Kind {
     FieldFilledIn,
     /// A signature applied — Table 257's "signing".
     ///
-    /// A `/FT /Sig` field that gained a value, or a Table 255 signature dictionary the update
-    /// added. §12.7.5.5 makes the first the shape signing takes: a signature "shall be the value
-    /// of a signature field".
+    /// A `/FT /Sig` field that gained a signature the signed revision did not hold, and the Table
+    /// 255 dictionary that is its value. §12.7.5.5 makes that the shape signing takes: a
+    /// signature "shall be the value of a signature field".
     Signing,
+    /// A signature the signed revision held, taken away or changed.
+    ///
+    /// Not signing, and named by none of Table 257's lists.
+    SignatureUndone,
+    /// A signature field added or removed with no signature in it.
+    ///
+    /// Building a form rather than signing or filling one in, which Table 257 names at no level.
+    UnsignedSignatureField,
     /// A page instantiated from a template — Table 257's "instantiating page templates".
     ///
     /// §12.7.7 is what makes this decidable, and it decides it in two sentences. The first says
@@ -417,22 +450,6 @@ const MAX_TEMPLATES: usize = 256;
 /// The same reasoning: §7.3.8's stream length is the file's to state. A template whose content
 /// exceeds this is not compared, so the page instantiated from it is refused rather than ranked.
 const MAX_TEMPLATE_CONTENT: usize = 1 << 20;
-
-/// How many objects of one interactive form are recorded for §12.8.2.4's transform to select on.
-///
-/// §12.7.3 states no bound — "\[a] PDF document may contain any number of fields appearing on any
-/// combination of pages" — so the population comes out of the file (trap 38). A form larger than
-/// this leaves its remaining objects unrecorded, which makes a changed one of them
-/// [`Included::Excluded`] from the analysis rather than silently covered.
-const MAX_FORM_FIELDS: usize = 8192;
-
-/// How deep §12.7.4.1's `/Kids` hierarchy is walked building those names.
-///
-/// The mirror of [`MAX_FIELD_ANCESTRY`], which climbs the same chain from the other end, and for
-/// the same reason: "\[a]n interactive PDF processor shall not limit the range of inheritance for
-/// field dictionaries", so this is a guard against a cycle and a field deeper than it is named by
-/// nothing rather than named wrongly.
-const MAX_FORM_DEPTH: usize = 32;
 
 /// What one update after the signed revision is, as far as Table 257's carve-out is concerned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -908,19 +925,8 @@ impl Comparison {
     ///
     /// [`NotComparable`], one variant per way the two states cannot be put beside each other.
     pub fn of(signature: &Signature, current: &Document) -> Result<Self, NotComparable> {
-        let file = current.bytes();
-        let length = u64::try_from(file.len()).unwrap_or(u64::MAX);
-        match signature.coverage(length) {
-            Coverage::WholeFile | Coverage::Unsigned { .. } => {}
-            Coverage::Malformed => return Err(NotComparable::RangeNotInThisFile),
-        }
-        match signature.excluded(file) {
-            Excluded::TheSignatureValue | Excluded::TheDigitsOfTheSignatureValue => {}
-            Excluded::RangeNotInThisFile => return Err(NotComparable::RangeNotInThisFile),
-            Excluded::RangeNotReadable => return Err(NotComparable::RangeNotReadable),
-            other => return Err(NotComparable::MoreThanTheValueIsUnsigned(other)),
-        }
-        match signature.signed_end(file) {
+        let boundary = boundary(signature, current)?;
+        match signature.signed_end(current.bytes()) {
             SignedEnd::AtAnEndOfFileMarker => {}
             SignedEnd::RangeNotInThisFile => return Err(NotComparable::RangeNotInThisFile),
             SignedEnd::RangeNotReadable => return Err(NotComparable::RangeNotReadable),
@@ -931,53 +937,63 @@ impl Comparison {
         if current.was_recovered() || current.cross_reference_chain_was_cut() {
             return Err(NotComparable::RecoveredByScan { which: "current" });
         }
-        let Some(&(start, size)) = signature.byte_range.last() else {
-            return Err(NotComparable::RangeNotInThisFile);
-        };
-        let end = start.saturating_add(size);
-        let Ok(boundary) = usize::try_from(end) else {
-            return Err(NotComparable::RangeNotInThisFile);
-        };
-        let prefix = file
-            .prefix(boundary)
-            .map_err(NotComparable::PrefixNotHeld)?;
-        let signed = Document::open_with_limits(prefix, current.limits())
-            .map_err(NotComparable::PrefixNotADocument)?;
+        let signed = open_prefix(current, boundary)?;
         if signed.was_recovered() || signed.cross_reference_chain_was_cut() {
             return Err(NotComparable::RecoveredByScan { which: "signed" });
         }
-        let tables: BTreeSet<usize> = xref::sections(file, current.limits())
+        let stated = signature::as_stated_in(&signed, signature)
+            .ok_or(NotComparable::SignatureNotInItsRevision)?;
+        // not a repair: a usize past u64 does not exist on any target this builds for.
+        let end = u64::try_from(boundary).unwrap_or(u64::MAX);
+        let tables: BTreeSet<usize> = xref::sections(current.bytes(), current.limits())
             .iter()
             .map(|section| section.offset)
             .filter(|&offset| u64::try_from(offset).unwrap_or(u64::MAX) >= end)
             .collect();
         let updates_after = tables.len();
         let (changes, touched) = compare(&signed, current, end);
-        let (tally, exercises) =
-            classify(&signed, current, &touched, changes.catalog_moved, &tables);
-        let mut moved: BTreeSet<u32> = touched.iter().map(|&(number, _)| number).collect();
-        if changes.catalog_moved
-            && let Some(Object::Reference(root)) = current.xref().trailer().get("Root")
-        {
-            moved.insert(root.number);
-        }
-        let mut subjects = BTreeMap::new();
-        // The current state first and the signed one after it, so that a field both states hold is
-        // named as it is named now and a field the update *removed* is still named at all.
-        field_subjects(current, &mut subjects);
-        field_subjects(&signed, &mut subjects);
-        let form = form_objects(current);
+        let classified = classify(&signed, current, &touched, &changes, &tables);
+        let subjects = Form::of(
+            &signed,
+            current,
+            &classified.changed,
+            &no_longer_on_a_page(&signed, current, &touched),
+        );
+        let mut form = form_objects(current);
+        form.extend(form_objects(&signed));
         Ok(Self {
+            inherited: inherited_from(&signed, current, &touched),
             signed,
             end,
             updates_after,
             changes,
-            tally,
-            exercises,
-            changed: moved,
+            tally: classified.tally,
+            exercises: classified.exercises,
+            changed: classified.changed,
             subjects,
+            stated,
             form,
         })
+    }
+
+    /// The signature as the revision it signed states it: the name, the reason, the time and the
+    /// transforms its signer wrote.
+    ///
+    /// §12.8.1's range covers that dictionary and not one a later update wrote under the same
+    /// object number, so where the two differ this is the one the signature vouches for.
+    #[must_use]
+    pub fn stated(&self) -> &Signature {
+        &self.stated
+    }
+
+    /// Whether either state's interactive form holds more fields, or deeper ones, than
+    /// [`Self::against_field_mdp`] walks.
+    ///
+    /// Where it does, no change is ranked as outside what a transform locks: the field it belongs
+    /// to may be one that was not read.
+    #[must_use]
+    pub fn form_was_cut(&self) -> bool {
+        self.subjects.cut
     }
 
     /// The document as it stood when the signature was made.
@@ -1173,7 +1189,7 @@ impl Comparison {
             return Err(NotScoped::NoData);
         };
         let whole_form = self.form.contains(&data.number);
-        if !whole_form && !self.names_a_field(data.number) {
+        if !whole_form && !self.subjects.names_a_field(data.number) {
             return Err(NotScoped::DataIsNotTheForm(data.number));
         }
         let mut ranking = FieldRanking {
@@ -1183,31 +1199,10 @@ impl Comparison {
             undecided: Objects::default(),
             detail: Vec::new(),
         };
-        for &number in &self.changed {
-            let (field, included) = match self.subjects.get(&number) {
-                None => (None, Included::Excluded),
-                Some(Subject::Unnamed) => (None, Included::Undecided),
-                Some(Subject::Field {
-                    name,
-                    signed_name,
-                    under,
-                }) => {
-                    if whole_form || under.contains(&data.number) {
-                        let covered = transform.selection.covers(name)
-                            || signed_name
-                                .as_deref()
-                                .is_some_and(|signed| transform.selection.covers(signed));
-                        let included = if covered {
-                            Included::Covered
-                        } else {
-                            Included::Outside
-                        };
-                        (Some(name.clone()), included)
-                    } else {
-                        (Some(name.clone()), Included::Excluded)
-                    }
-                }
-            };
+        let lost = self.subjects.lost.keys();
+        let moved: BTreeSet<u32> = self.changed.iter().chain(lost).copied().collect();
+        for number in moved {
+            let (field, included) = self.included(number, transform, whole_form, data.number);
             match included {
                 Included::Covered => ranking.covered.push(number),
                 Included::Outside => ranking.outside.push(number),
@@ -1234,16 +1229,108 @@ impl Comparison {
         Ok(self.against_field_mdp(transform)?.judgement())
     }
 
-    /// Whether `number` is a field dictionary in the interactive form.
+    /// What `transform` says about one changed object, and the name of the field that decided it.
     ///
-    /// [`Subject::Field::under`] begins with the object itself, so a `/Data` naming a field is one
-    /// the walk recorded as its own first ancestor.
-    fn names_a_field(&self, number: u32) -> bool {
-        self.subjects.values().any(|subject| match subject {
-            Subject::Field { under, .. } => under.first() == Some(&number),
-            Subject::Unnamed => false,
-        })
+    /// An object may belong to several fields — a font two appearances share, a field renamed
+    /// between the two states — and the strictest answer is the object's: a locked field that
+    /// shares it has been modified whatever else shares it. Table 259's `/Fields` was signed
+    /// against the names the signer saw, so a field is named by both states' names (ADR 2996).
+    fn included(
+        &self,
+        number: u32,
+        transform: &FieldMdp,
+        whole_form: bool,
+        data: u32,
+    ) -> (Option<String>, Included) {
+        let scoped = |field: &&form::Field| whole_form || field.under.contains(&data);
+        let covers = |field: &&form::Field| {
+            field
+                .name
+                .as_deref()
+                .is_some_and(|name| transform.selection.covers(name))
+        };
+        let locked = self
+            .subjects
+            .owners(number)
+            .filter(scoped)
+            .find(covers)
+            .or_else(|| {
+                // A field takes the entries it does not state from the field above it, so one
+                // whose ancestor's moved has moved too.
+                self.inherited
+                    .contains(&number)
+                    .then(|| self.subjects.beneath(number).filter(scoped).find(covers))
+                    .flatten()
+            });
+        if let Some(field) = locked {
+            return (field.name.clone(), Included::Covered);
+        }
+        let name = self
+            .subjects
+            .owners(number)
+            .find_map(|field| field.name.clone());
+        let unnamed = self
+            .subjects
+            .owners(number)
+            .filter(scoped)
+            .any(|field| field.name.is_none());
+        if unnamed || self.subjects.cut {
+            return (name, Included::Undecided);
+        }
+        if self.subjects.owners(number).any(|field| scoped(&field)) {
+            (name, Included::Outside)
+        } else {
+            (name, Included::Excluded)
+        }
     }
+}
+
+/// The document as it stood when `signature` was made, opened from the bytes it signed.
+///
+/// §12.8.2.2.2 says the signed range "is known to correspond to the state of the document at the
+/// time of signing", and that state can be read alone: what the signature certified, locked or
+/// granted is in it whatever a later update did to the file. [`Comparison::of`] asks more — that
+/// the two states can be put beside each other — and this does not.
+///
+/// # Errors
+///
+/// [`NotComparable`], where the range names no bytes of this file, leaves out more than the
+/// signature value, or does not open as a document.
+pub fn signed_revision(
+    signature: &Signature,
+    current: &Document,
+) -> Result<Document, NotComparable> {
+    open_prefix(current, boundary(signature, current)?)
+}
+
+/// Where the bytes `signature` signed stop, where its range describes this file and leaves out
+/// the signature value alone.
+fn boundary(signature: &Signature, current: &Document) -> Result<usize, NotComparable> {
+    let file = current.bytes();
+    let length = u64::try_from(file.len()).unwrap_or(u64::MAX);
+    match signature.coverage(length) {
+        Coverage::WholeFile | Coverage::Unsigned { .. } => {}
+        Coverage::Malformed => return Err(NotComparable::RangeNotInThisFile),
+    }
+    match signature.excluded(file) {
+        Excluded::TheSignatureValue | Excluded::TheDigitsOfTheSignatureValue => {}
+        Excluded::RangeNotInThisFile => return Err(NotComparable::RangeNotInThisFile),
+        Excluded::RangeNotReadable => return Err(NotComparable::RangeNotReadable),
+        other => return Err(NotComparable::MoreThanTheValueIsUnsigned(other)),
+    }
+    let Some(&(start, size)) = signature.byte_range.last() else {
+        return Err(NotComparable::RangeNotInThisFile);
+    };
+    usize::try_from(start.saturating_add(size)).map_err(|_| NotComparable::RangeNotInThisFile)
+}
+
+/// The first `boundary` bytes of `current`'s file, as a document.
+fn open_prefix(current: &Document, boundary: usize) -> Result<Document, NotComparable> {
+    let prefix = current
+        .bytes()
+        .prefix(boundary)
+        .map_err(NotComparable::PrefixNotHeld)?;
+    Document::open_with_limits(prefix, current.limits()).map_err(NotComparable::PrefixNotADocument)
 }
 
 /// Where an object's bytes are, as a key two tables can be compared on.
@@ -1274,6 +1361,7 @@ fn compare(signed: &Document, current: &Document, end: u64) -> (Changes, Vec<(u3
     let after = current.xref();
     let mut changes = Changes {
         catalog_moved: !same_reference(before.trailer().get("Root"), after.trailer().get("Root")),
+        trailer_moved: trailer_moved(signed, current),
         ..Changes::default()
     };
     let mut touched = Vec::new();
@@ -1316,6 +1404,15 @@ fn compare(signed: &Document, current: &Document, end: u64) -> (Changes, Vec<(u3
     (changes, touched)
 }
 
+/// The entries of [`Changes::trailer_moved`] that differ between the two trailers.
+fn trailer_moved(signed: &Document, current: &Document) -> Vec<&'static str> {
+    let (before, after) = (signed.trailer(), current.trailer());
+    ["Info", "Encrypt"]
+        .into_iter()
+        .filter(|key| !same_value(before.get(key), after.get(key)))
+        .collect()
+}
+
 /// Whether two trailer entries name the same object.
 ///
 /// Compared as references rather than as resolved dictionaries. Table 15 makes `/Root`
@@ -1343,6 +1440,92 @@ enum Bucket {
     Unplaceable,
 }
 
+/// What [`classify`] came to for one comparison.
+struct Classified {
+    /// Every changed object by [`Kind`] and by its update's [`Disposition`].
+    tally: BTreeMap<(Kind, Disposition), Objects>,
+    /// The same objects by [`Exercise`].
+    exercises: BTreeMap<Exercise, Objects>,
+    /// Their numbers, but for those an update wrote again as they stood.
+    changed: BTreeSet<u32>,
+}
+
+/// The facts about the two states that every changed object is judged against.
+struct Evidence<'a> {
+    /// The revision that was signed.
+    signed: &'a Document,
+    /// The document as the file now states it.
+    current: &'a Document,
+    /// The cross-reference sections of the updates since.
+    tables: &'a BTreeSet<usize>,
+    /// How the signed revision reaches each changed object.
+    ways: BTreeMap<u32, Ways>,
+    /// The signatures of both states.
+    signatures: Signatures,
+    /// What the current document security store holds.
+    material: BTreeSet<u32>,
+    /// The fields, widgets and dictionaries of document timestamps the updates added.
+    timestamps: BTreeSet<u32>,
+    /// The templates the signed revision kept.
+    ///
+    /// Read out of the **signed** revision, which is the whole of what makes the answer mean
+    /// anything: a template the update itself added is not one the signer put out of the page
+    /// tree's reach, so instantiating "it" would be a page composed after signing.
+    templates: Vec<Template>,
+}
+
+impl<'a> Evidence<'a> {
+    /// Gathers them.
+    fn of(
+        signed: &'a Document,
+        current: &'a Document,
+        touched: &[(u32, Bucket)],
+        tables: &'a BTreeSet<usize>,
+    ) -> Self {
+        let watched: BTreeSet<u32> = touched.iter().map(|&(number, _)| number).collect();
+        let ways = if watched.is_empty() {
+            BTreeMap::new()
+        } else {
+            reach::ways(signed, &watched)
+        };
+        let mut evidence = Self {
+            signed,
+            current,
+            tables,
+            ways,
+            signatures: Signatures::of(signed, current, touched),
+            material: validation_material(current),
+            timestamps: BTreeSet::new(),
+            templates: templates(signed, current),
+        };
+        evidence.timestamps = evidence.timestamps(touched);
+        evidence
+    }
+
+    /// Whether the signed revision's pages, or the tree they hang in, reach object `number`.
+    fn is_drawn(&self, number: u32) -> bool {
+        self.ways.get(&number).is_some_and(|ways| ways.drawn)
+    }
+
+    /// Whether the signed revision reaches object `number` by the `/AP` of `owners` alone, or not
+    /// at all.
+    fn only_appearances_of(&self, number: u32, owners: &BTreeSet<u32>) -> bool {
+        self.ways
+            .get(&number)
+            .is_none_or(|ways| ways.only_appearances_of(owners))
+    }
+
+    /// Object `number` as the signed revision states it.
+    fn before(&self, number: u32) -> Object {
+        self.signed.get(self.signed.defined_id(number))
+    }
+
+    /// Object `number` as the current file states it.
+    fn after(&self, number: u32) -> Object {
+        self.current.get(self.current.defined_id(number))
+    }
+}
+
 /// What every changed object is, tallied by [`Kind`] and by its update's [`Disposition`], and
 /// what it did, tallied by [`Exercise`].
 ///
@@ -1351,75 +1534,48 @@ enum Bucket {
 /// either from the other would make one of the two rankings a restatement of a question the
 /// standard asks separately (Table 257's levels, Table 258's rights).
 ///
+/// **An object the signed revision held is what it was there** ([`Evidence::ways`]). The update's
+/// own copy says what the object became, and an update may say anything; its word alone decides
+/// only for an object it added and the signed revision never named (ADR 9701).
+///
 /// Two passes, because an appearance stream is identified by its *owner* and the owner's object
 /// number may be higher than its own: the first decides every object on its own evidence, the
-/// second raises the ones an owner claimed. Both read objects through [`Document::get`], which
-/// caches, so the second pass re-parses nothing.
+/// second raises the ones an owner claimed and nothing else reaches. Both read objects through
+/// [`Document::get`], which caches, so the second pass re-parses nothing.
 fn classify(
     signed: &Document,
     current: &Document,
     touched: &[(u32, Bucket)],
-    catalog_moved: bool,
+    changes: &Changes,
     tables: &BTreeSet<usize>,
-) -> (
-    BTreeMap<(Kind, Disposition), Objects>,
-    BTreeMap<Exercise, Objects>,
-) {
-    let material = validation_material(current);
-    let timestamps = timestamp_fields(current, touched);
-    // Read out of the **signed** revision, which is the whole of what makes the answer mean
-    // anything: a template the update itself added is not one the signer put out of the page
-    // tree's reach, so instantiating "it" would be a page composed after signing.
-    let templates = templates(signed, current);
+) -> Classified {
+    let evidence = Evidence::of(signed, current, touched, tables);
     let mut kinds: BTreeMap<u32, Kind> = BTreeMap::new();
     // The second vocabulary, kept per object beside the first for the reason in this function's
     // own comment; an appearance stream takes its owner's entry, so this is filled in two passes
     // exactly as `kinds` is.
     let mut exercises: BTreeMap<u32, Exercise> = BTreeMap::new();
-    let mut of_a_field: BTreeSet<u32> = BTreeSet::new();
-    let mut of_an_annotation: BTreeSet<u32> = BTreeSet::new();
-    let mut of_a_template: BTreeSet<u32> = BTreeSet::new();
-    // What the object that claimed an appearance stream was itself seen to do. Filling a field in
-    // writes an appearance beside it (Table 166), so the stream is part of that same operation and
-    // needs the same right rather than one of its own.
-    let mut claimed: BTreeMap<u32, Exercise> = BTreeMap::new();
+    let mut of_a_field = Claimed::default();
+    let mut of_an_annotation = Claimed::default();
+    let mut of_a_template = Claimed::default();
 
     for &(number, bucket) in touched {
-        if bucket == Bucket::Unplaceable {
-            kinds.insert(number, Kind::Unplaceable);
-            exercises.insert(number, Exercise::Unrecognised);
-            continue;
-        }
+        let (kind, exercise) = evidence.classify_one(number, bucket);
         let held = if bucket == Bucket::Removed {
             signed
         } else {
             current
         };
-        let offset = placement(current.xref(), number).map(|(at, _)| at);
-        let (kind, exercise) = classify_one(
-            signed,
-            current,
-            number,
-            bucket,
-            (&material, &timestamps),
-            tables,
-            offset,
-            &templates,
-        );
         if let Some(dict) = dictionary_of(&held.get(held.defined_id(number))) {
-            let owned = appearances(held, &dict);
+            // What claimed an appearance stream was itself seen to do is what the stream is part
+            // of: filling a field in writes an appearance beside it (Table 166), so the stream
+            // needs the same right rather than one of its own.
             match kind {
                 Kind::FieldFilledIn | Kind::Signing => {
-                    for stream in &owned {
-                        claimed.insert(*stream, exercise);
-                    }
-                    of_a_field.extend(owned);
+                    of_a_field.claim(number, exercise, appearances(held, &dict));
                 }
                 Kind::Annotation => {
-                    for stream in &owned {
-                        claimed.insert(*stream, exercise);
-                    }
-                    of_an_annotation.extend(owned);
+                    of_an_annotation.claim(number, exercise, appearances(held, &dict));
                 }
                 // The page's content is the template's, and §12.7.7 does not say whether an
                 // implementation shares the stream object or copies it. Where it copied, the copy
@@ -1427,10 +1583,7 @@ fn classify(
                 // so it is claimed here by the page it draws, on the evidence that its bytes were
                 // already what [`instantiated`] matched.
                 Kind::TemplateInstantiated => {
-                    for stream in content_streams(held, &dict) {
-                        claimed.insert(stream, exercise);
-                        of_a_template.insert(stream);
-                    }
+                    of_a_template.claim(number, exercise, content_streams(held, &dict));
                 }
                 _ => {}
             }
@@ -1444,30 +1597,44 @@ fn classify(
     // §12.5.5), and an update that wrote the stream wrote those beside it. Only objects the update
     // *added* are taken this way: a redefined object reached from an appearance is a change to
     // something the signed revision already held, and stays its own question (ADR 3938).
-    claim_what_appearances_draw(current, touched, &mut of_a_field, &mut of_an_annotation);
+    let added: BTreeSet<u32> = touched
+        .iter()
+        .filter(|(_, bucket)| *bucket == Bucket::Added)
+        .map(|(number, _)| *number)
+        .collect();
+    of_a_field.with_what_they_draw(current, &added);
+    of_an_annotation.with_what_they_draw(current, &added);
 
+    // An annotation's appearance may be one a filled field's was too, and level 3 permits both.
+    let mut either = of_an_annotation.by.clone();
+    either.extend(&of_a_field.by);
+    let none = BTreeSet::new();
     for (number, kind) in &mut kinds {
         if *kind != Kind::Unclassified {
             continue;
         }
-        if of_a_field.contains(number) {
-            *kind = Kind::FieldAppearance;
-        } else if of_an_annotation.contains(number) {
-            *kind = Kind::AnnotationAppearance;
-        } else if of_a_template.contains(number) {
-            *kind = Kind::TemplateInstantiated;
-        } else {
-            continue;
-        }
-        if let Some(&exercise) = claimed.get(number) {
-            exercises.insert(*number, exercise);
+        let claims = [
+            (&of_a_field, &of_a_field.by, Kind::FieldAppearance),
+            (&of_an_annotation, &either, Kind::AnnotationAppearance),
+            (&of_a_template, &none, Kind::TemplateInstantiated),
+        ];
+        // An object something else of the signed revision reaches changed there as well, whatever
+        // owns it now.
+        let owned = claims.into_iter().find(|(claimed, by, _)| {
+            claimed.objects.contains_key(number) && evidence.only_appearances_of(*number, by)
+        });
+        if let Some((claimed, _, raised)) = owned {
+            *kind = raised;
+            if let Some(Some(exercise)) = claimed.objects.get(number) {
+                exercises.insert(*number, *exercise);
+            }
         }
     }
 
     extend_instantiations(signed, current, &mut kinds, &mut exercises);
-    extend_containers(signed, current, &mut kinds);
+    extend_containers(&evidence, &mut kinds);
 
-    if catalog_moved {
+    if changes.catalog_moved {
         // The object the *current* trailer points at, which is what a reader now opens. A direct
         // `/Root` names no object at all, and 0 is the free list's head and can be no catalog, so
         // it stands for "the trailer said it" without pretending to be an object number.
@@ -1483,6 +1650,11 @@ fn classify(
         // its arrays as covering it would be the lenient default this module refuses.
         exercises.insert(root, Exercise::Unrecognised);
     }
+    if !changes.trailer_moved.is_empty() {
+        // Named by the free list's head, as a catalog no object number names is.
+        kinds.insert(0, Kind::Unclassified);
+        exercises.insert(0, Exercise::Unrecognised);
+    }
 
     let dispositions = dispositions(current, &kinds, tables);
     let ranked: BTreeMap<u32, (Kind, Disposition)> = kinds
@@ -1494,7 +1666,42 @@ fn classify(
             (*number, (*kind, disposition))
         })
         .collect();
-    (tally_by(&ranked), tally_by(&exercises))
+    Classified {
+        tally: tally_by(&ranked),
+        exercises: tally_by(&exercises),
+        changed: kinds
+            .iter()
+            .filter(|(_, kind)| **kind != Kind::RestatedUnchanged)
+            .map(|(number, _)| *number)
+            .collect(),
+    }
+}
+
+/// The objects one kind of change claims as part of itself.
+#[derive(Default)]
+struct Claimed {
+    /// The changed objects that claimed them.
+    by: BTreeSet<u32>,
+    /// What they claimed, with what the claiming object was seen to do; `None` for an object
+    /// only an appearance draws with.
+    objects: BTreeMap<u32, Option<Exercise>>,
+}
+
+impl Claimed {
+    /// Records that `owner`, seen to do `exercise`, claims `objects`.
+    fn claim(&mut self, owner: u32, exercise: Exercise, objects: Vec<u32>) {
+        self.by.insert(owner);
+        self.objects
+            .extend(objects.into_iter().map(|object| (object, Some(exercise))));
+    }
+
+    /// Adds the objects of `added` that what is claimed draws with ([`drawn_with`]).
+    fn with_what_they_draw(&mut self, current: &Document, added: &BTreeSet<u32>) {
+        let roots: BTreeSet<u32> = self.objects.keys().copied().collect();
+        for number in drawn_with(current, &roots, added) {
+            self.objects.entry(number).or_insert(None);
+        }
+    }
 }
 
 /// Folds a per-object classification into a tally: exact counts, naming bounded by [`MAX_NAMED`].
@@ -1593,171 +1800,276 @@ fn update_of(current: &Document, number: u32, tables: &BTreeSet<usize>) -> Optio
     tables.range(offset..).next().copied()
 }
 
-/// What one changed object is, and what it did, both on its own evidence.
-///
-/// The two answers are returned together because they are read off the same facts and the reader
-/// of each is a different clause: [`Kind`] is what Table 257's levels rank and [`Exercise`] what
-/// Table 258's rights do. Where they disagree the disagreement is deliberate and is named at the
-/// line that makes it.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "every one of them is a fact about the object under test that this function may not \
-              recompute per object: the two states, its number, which bucket it landed in, the \
-              update's own tables, the validation material and the signed revision's templates"
-)]
-fn classify_one(
-    signed: &Document,
-    current: &Document,
-    number: u32,
-    bucket: Bucket,
-    (material, timestamps): (&BTreeSet<u32>, &BTreeSet<u32>),
-    tables: &BTreeSet<usize>,
-    offset: Option<usize>,
-    templates: &[Vec<u8>],
-) -> (Kind, Exercise) {
-    let held = if bucket == Bucket::Removed {
-        signed
-    } else {
-        current
-    };
-    let object = held.get(held.defined_id(number));
-    let Some(dict) = dictionary_of(&object) else {
-        return (Kind::Unclassified, Exercise::Unrecognised);
-    };
-    if matches!(object, Object::Stream(_))
-        && name(&dict, "Type").as_deref() == Some("XRef")
-        && offset.is_some_and(|at| tables.contains(&at))
-    {
-        return (Kind::CrossReferenceStream, Exercise::Nothing);
-    }
-    let timestamp = bucket != Bucket::Removed && timestamps.contains(&number);
-    if material.contains(&number)
-        || timestamp
-        || name(&dict, "Type").as_deref() == Some("DocTimeStamp")
-    {
-        // **The two tables part company here.** Table 257 carves a DSS or document-timestamp
-        // update out of the question entirely; Table 258 states no such carve-out and names no
-        // right that covers one, so the same object is disregarded there and refused here.
-        return (Kind::ValidationMaterial, Exercise::Unrecognised);
-    }
-    if name(&dict, "Type").as_deref() == Some("Sig") {
-        // Table 258's `/Signature` `Modify` "permits a user to apply a digital signature to an
-        // existing signature form field or clear a signed signature form field", and a Table 255
-        // signature dictionary appearing or going is one of those two whichever way it went.
-        return (Kind::Signing, Exercise::Did(Operation::SignatureModified));
-    }
-    let field = field_type(held, &dict);
-    match bucket {
-        Bucket::Redefined => {
-            let before = signed.get(signed.defined_id(number));
-            if restated(&before, &object) {
+impl Evidence<'_> {
+    /// What one changed object is, and what it did, both on its own evidence.
+    ///
+    /// The two answers are returned together because they are read off the same facts and the
+    /// reader of each is a different clause: [`Kind`] is what Table 257's levels rank and
+    /// [`Exercise`] what Table 258's rights do. Where they disagree the disagreement is
+    /// deliberate and is named at the line that makes it.
+    fn classify_one(&self, number: u32, bucket: Bucket) -> (Kind, Exercise) {
+        const REFUSED: (Kind, Exercise) = (Kind::Unclassified, Exercise::Unrecognised);
+        if bucket == Bucket::Unplaceable {
+            return (Kind::Unplaceable, Exercise::Unrecognised);
+        }
+        let object = if bucket == Bucket::Removed {
+            self.before(number)
+        } else {
+            self.after(number)
+        };
+        let Some(dict) = dictionary_of(&object) else {
+            if bucket == Bucket::Redefined && restated(&self.before(number), &object) {
                 return (Kind::RestatedUnchanged, Exercise::Nothing);
             }
-            let was = dictionary_of(&before).unwrap_or_default();
-            let moved = changed_keys(&was, &dict);
-            if registers_material(current, &was, &dict, &moved, timestamps) {
-                return (Kind::ValidationMaterial, Exercise::Unrecognised);
-            }
-            if let Some(field) = field {
-                if moved.iter().all(|key| named_in(&FILLING_WRITES, key)) {
-                    return if field == "Sig" {
-                        (Kind::Signing, Exercise::Did(Operation::SignatureModified))
-                    } else {
-                        // Table 258's `/Form` `FillIn`, whose own words are what a fill is: it
-                        // "[p]ermits the user to save a document on which form fill-in has been
-                        // done".
-                        (Kind::FieldFilledIn, Exercise::Did(Operation::FormFilledIn))
-                    };
+            return REFUSED;
+        };
+        let ways = self.ways.get(&number);
+        let is_a_stream = matches!(object, Object::Stream(_));
+        if is_a_stream
+            && ways.is_none()
+            && name(&dict, "Type").as_deref() == Some("XRef")
+            && placement(self.current.xref(), number)
+                .is_some_and(|(offset, _)| self.tables.contains(&offset))
+        {
+            return (Kind::CrossReferenceStream, Exercise::Nothing);
+        }
+        if bucket != Bucket::Removed
+            && (self.timestamps.contains(&number)
+                || (self.material.contains(&number) && ways.is_none_or(Ways::only_the_store)))
+        {
+            // **The two tables part company here.** Table 257 carves a DSS or document-timestamp
+            // update out of the question entirely; Table 258 states no such carve-out and names
+            // no right that covers one, so the same object is disregarded there and refused here.
+            return (Kind::ValidationMaterial, Exercise::Unrecognised);
+        }
+        // Neither a field, nor an annotation, nor a signature: §12.7.4.1, Table 166 and Table 255
+        // each make those a dictionary and not a stream, and a page or what it draws with is one
+        // whatever its entries say.
+        let is_the_pages = is_a_stream || self.is_drawn(number);
+        match bucket {
+            Bucket::Redefined => self.redefined(number, &object, &dict, is_the_pages),
+            Bucket::Added => {
+                // Only an *added* page can be an instantiation: §12.7.7's operation "add[s] the
+                // named page to the current document", and a page the signed revision already
+                // displayed was not added by anybody.
+                if instantiated(self.current, &dict, &self.templates) {
+                    // Table 258's `/Form` `SpawnTemplate`: "[p]ermits new pages to be
+                    // instantiated from named page templates", which is §12.7.7's operation by
+                    // its own name.
+                    return (
+                        Kind::TemplateInstantiated,
+                        Exercise::Did(Operation::PageTemplateSpawned),
+                    );
                 }
-                if moved.iter().any(|key| named_in(&FIELD_DEFINING, key)) {
-                    return (Kind::Unclassified, Exercise::Unrecognised);
+                if is_the_pages {
+                    return REFUSED;
                 }
-            }
-            if is_annotation(&dict) {
+                if self.signatures.is_a_new_value(self.current, number, &dict) {
+                    return SIGNED;
+                }
+                let field = field_type(self.current, &dict);
+                let kind = match (field.as_deref(), is_annotation(&dict)) {
+                    (Some("Sig"), _) if self.signatures.gains_one(self.current, &dict) => {
+                        Kind::Signing
+                    }
+                    (Some("Sig"), _) => Kind::UnsignedSignatureField,
+                    (None, true) => Kind::Annotation,
+                    // A field of any other type is a form being built rather than filled in,
+                    // which Table 257 permits at no level.
+                    _ => Kind::Unclassified,
+                };
                 (
-                    Kind::Annotation,
-                    Exercise::Did(Operation::AnnotationModified),
+                    kind,
+                    added_or_removed(true, field.is_some(), is_annotation(&dict)),
                 )
-            } else {
-                (Kind::Unclassified, Exercise::Unrecognised)
+            }
+            _ => {
+                if is_the_pages {
+                    return REFUSED;
+                }
+                if self.signatures.was_one(number) {
+                    return UNDONE;
+                }
+                let field = field_type(self.signed, &dict);
+                let kind = match (field.as_deref(), is_annotation(&dict)) {
+                    (Some("Sig"), _) if signing::value_of(self.signed, &dict).is_some() => {
+                        Kind::SignatureUndone
+                    }
+                    (Some("Sig"), _) => Kind::UnsignedSignatureField,
+                    (None, true) => Kind::Annotation,
+                    _ => Kind::Unclassified,
+                };
+                (
+                    kind,
+                    added_or_removed(false, field.is_some(), is_annotation(&dict)),
+                )
             }
         }
-        // An added signature field is signing; an added field of any other type is a form being
-        // built rather than filled in, which Table 257 permits at no level.
-        Bucket::Added | Bucket::Removed => {
-            // Only an *added* page can be an instantiation: §12.7.7's operation "add[s] the named
-            // page to the current document", and a page the signed revision already displayed was
-            // not added by anybody.
-            if bucket == Bucket::Added && instantiated(current, &dict, templates) {
-                // Table 258's `/Form` `SpawnTemplate`: "[p]ermits new pages to be instantiated
-                // from named page templates", which is §12.7.7's operation by its own name.
-                return (
-                    Kind::TemplateInstantiated,
-                    Exercise::Did(Operation::PageTemplateSpawned),
-                );
-            }
-            let kind = match (field.as_deref(), is_annotation(&dict)) {
-                (Some("Sig"), _) => Kind::Signing,
-                (None, true) => Kind::Annotation,
-                _ => Kind::Unclassified,
-            };
-            // **Table 258 asks a question Table 257 does not, and the answer is not the `Kind`.**
-            // The table names `/Form` `Add` — "[p]ermits the user to add form fields to the
-            // document" — and `/Form` `Delete`, where Table 257 states no operation for either and
-            // therefore permits them at no level. So an added or removed *field* names a right
-            // even where its kind is [`Kind::Unclassified`].
-            //
-            // **And an object that is both is refused rather than assigned.** A widget annotation
-            // is a field (Table 226's `/FT`) and an annotation (Table 166) at once; `/Form` `Add`
-            // and `/Annots` `Create` both describe adding one, the file says which of the two the
-            // producer needed nowhere, and picking one would grant a change on a right the
-            // producer may not have been given.
-            let created = bucket == Bucket::Added;
-            let exercise = match (field.is_some(), is_annotation(&dict)) {
-                (true, false) if created => Exercise::Did(Operation::FormFieldAdded),
-                (true, false) => Exercise::Did(Operation::FormFieldDeleted),
-                (false, true) if created => Exercise::Did(Operation::AnnotationCreated),
-                (false, true) => Exercise::Did(Operation::AnnotationDeleted),
-                _ => Exercise::Unrecognised,
-            };
-            (kind, exercise)
+    }
+
+    /// [`Self::classify_one`] for an object both states hold, `object` with the dictionary `dict`
+    /// being the current one's.
+    ///
+    /// Each kind is asked of the signed revision's object as well as the current one's: a field
+    /// filled in was a field, an annotation modified was an annotation.
+    fn redefined(
+        &self,
+        number: u32,
+        object: &Object,
+        dict: &Dictionary,
+        is_the_pages: bool,
+    ) -> (Kind, Exercise) {
+        const REFUSED: (Kind, Exercise) = (Kind::Unclassified, Exercise::Unrecognised);
+        let before = self.before(number);
+        if restated(&before, object) {
+            return (Kind::RestatedUnchanged, Exercise::Nothing);
         }
-        Bucket::Unplaceable => (Kind::Unplaceable, Exercise::Unrecognised),
+        let Object::Dictionary(was) = &before else {
+            return REFUSED;
+        };
+        let moved = changed_keys(was, dict);
+        if registers_material(
+            self.signed,
+            self.current,
+            was,
+            dict,
+            &moved,
+            &self.timestamps,
+        ) {
+            return (Kind::ValidationMaterial, Exercise::Unrecognised);
+        }
+        if is_the_pages {
+            return REFUSED;
+        }
+        if self.signatures.was_one(number) {
+            return UNDONE;
+        }
+        if self.signatures.is_a_new_value(self.current, number, dict)
+            && (!self.ways.contains_key(&number) || name(was, "Type").as_deref() == Some("Sig"))
+        {
+            return SIGNED;
+        }
+        let field = field_type(self.signed, was);
+        let filling = moved.iter().all(|key| named_in(&FILLING_WRITES, key));
+        if field.is_some() && field == field_type(self.current, dict) {
+            if field.as_deref() == Some("Sig") {
+                let held = signing::value_of(self.signed, was);
+                let holds = signing::value_of(self.current, dict);
+                match (&held, &holds) {
+                    (Some(held), Some(holds)) if held.is_the_same_signature_as(holds) => {}
+                    (Some(_), _) => return UNDONE,
+                    (None, Some(holds)) if self.signatures.is_new(holds) => {
+                        if filling {
+                            return SIGNED;
+                        }
+                    }
+                    (None, Some(_)) => return REFUSED,
+                    (None, None) => {}
+                }
+            } else if filling {
+                // Table 258's `/Form` `FillIn`, whose own words are what a fill is: it "[p]ermits
+                // the user to save a document on which form fill-in has been done".
+                return (Kind::FieldFilledIn, Exercise::Did(Operation::FormFilledIn));
+            }
+        }
+        if (field.is_some() || field_type(self.current, dict).is_some())
+            && moved.iter().any(|key| named_in(&FIELD_DEFINING, key))
+        {
+            return REFUSED;
+        }
+        if is_annotation(was) && is_annotation(dict) {
+            (
+                Kind::Annotation,
+                Exercise::Did(Operation::AnnotationModified),
+            )
+        } else {
+            REFUSED
+        }
+    }
+
+    /// The signature fields of the current revision whose value is a §12.8.5 document timestamp
+    /// the update added, their widgets, and those timestamps' dictionaries.
+    ///
+    /// §12.8.1 states where such a dictionary lives: "The timestamp signature dictionary of a
+    /// document timestamp signature shall be the value of a signature field". So the field, and
+    /// the widget annotation through which §12.7.5.5 places a signature field on a page, are data
+    /// necessary to add the timestamp, as the timestamp dictionary itself is. A field the signed
+    /// revision held is one of them only where it was an empty signature field and gained that
+    /// value alone, and none is one that shows an object the signed revision already had.
+    fn timestamps(&self, touched: &[(u32, Bucket)]) -> BTreeSet<u32> {
+        let buckets: BTreeMap<u32, Bucket> = touched.iter().copied().collect();
+        let added = |number: &u32| buckets.get(number) == Some(&Bucket::Added);
+        let mut found = BTreeSet::new();
+        for (&number, &bucket) in &buckets {
+            if self.is_drawn(number) || matches!(bucket, Bucket::Removed | Bucket::Unplaceable) {
+                continue;
+            }
+            let Object::Dictionary(dict) = self.after(number) else {
+                continue;
+            };
+            if field_type(self.current, &dict).as_deref() != Some("Sig")
+                || !signing::value_of(self.current, &dict)
+                    .is_some_and(|value| value.timestamp && self.signatures.is_new(&value))
+                || !appearances(self.current, &dict).iter().all(added)
+            {
+                continue;
+            }
+            if bucket == Bucket::Redefined {
+                let Object::Dictionary(was) = self.before(number) else {
+                    continue;
+                };
+                if field_type(self.signed, &was).as_deref() != Some("Sig")
+                    || signing::value_of(self.signed, &was).is_some()
+                    || !changed_keys(&was, &dict)
+                        .iter()
+                        .all(|key| named_in(&FILLING_WRITES, key))
+                {
+                    continue;
+                }
+            }
+            found.insert(number);
+            if let Some(Object::Reference(value)) = dict.get("V")
+                && added(&value.number)
+                && !self.is_drawn(value.number)
+            {
+                found.insert(value.number);
+            }
+        }
+        found
     }
 }
 
-/// The signature fields of the current revision whose value is §12.8.5's document timestamp,
-/// and their widgets, among the objects an update touched.
+/// A signature the update applied: Table 258's `/Signature` `Modify` "permits a user to apply a
+/// digital signature to an existing signature form field or clear a signed signature form field".
+const SIGNED: (Kind, Exercise) = (Kind::Signing, Exercise::Did(Operation::SignatureModified));
+
+/// A signature the signed revision held and the update took away or changed, which is the other
+/// half of that right and no operation of Table 257's.
+const UNDONE: (Kind, Exercise) = (
+    Kind::SignatureUndone,
+    Exercise::Did(Operation::SignatureModified),
+);
+
+/// What adding (`created`) or removing a field or an annotation is in Table 258's vocabulary.
 ///
-/// §12.8.1 states where such a dictionary lives: "The timestamp signature dictionary of a document
-/// timestamp signature shall be the value of a signature field". So the field, and the widget
-/// annotation through which §12.7.5.5 places a signature field on a page, are data necessary to
-/// add the timestamp, as the timestamp dictionary itself is.
-fn timestamp_fields(current: &Document, touched: &[(u32, Bucket)]) -> BTreeSet<u32> {
-    let holds_timestamp = |dict: &Dictionary| {
-        let value = current.get_key(dict, "V");
-        value
-            .as_dict()
-            .is_some_and(|value| name(value, "Type").as_deref() == Some("DocTimeStamp"))
-    };
-    let mut found = BTreeSet::new();
-    for &(number, bucket) in touched {
-        if bucket == Bucket::Removed {
-            continue;
-        }
-        let Some(dict) = dictionary_of(&current.get(current.defined_id(number))) else {
-            continue;
-        };
-        if field_type(current, &dict).as_deref() != Some("Sig") {
-            continue;
-        }
-        // A widget kid states no `/V`; §12.7.4.1 makes it its field's, one `/Parent` up.
-        let parent = current.get_key(&dict, "Parent");
-        if holds_timestamp(&dict) || parent.as_dict().is_some_and(&holds_timestamp) {
-            found.insert(number);
-        }
+/// **Table 258 asks a question Table 257 does not, and the answer is not the [`Kind`].** The table
+/// names `/Form` `Add` — "\[p]ermits the user to add form fields to the document" — and `/Form`
+/// `Delete`, where Table 257 states no operation for either and therefore permits them at no
+/// level. So an added or removed *field* names a right even where its kind is
+/// [`Kind::Unclassified`].
+///
+/// **And an object that is both is refused rather than assigned.** A widget annotation is a field
+/// (Table 226's `/FT`) and an annotation (Table 166) at once; `/Form` `Add` and `/Annots`
+/// `Create` both describe adding one, the file says which of the two the producer needed nowhere,
+/// and picking one would grant a change on a right the producer may not have been given.
+fn added_or_removed(created: bool, is_a_field: bool, is_an_annotation: bool) -> Exercise {
+    match (is_a_field, is_an_annotation) {
+        (true, false) if created => Exercise::Did(Operation::FormFieldAdded),
+        (true, false) => Exercise::Did(Operation::FormFieldDeleted),
+        (false, true) if created => Exercise::Did(Operation::AnnotationCreated),
+        (false, true) => Exercise::Did(Operation::AnnotationDeleted),
+        _ => Exercise::Unrecognised,
     }
-    found
 }
 
 /// Whether a redefined dictionary changed only to register §12.8.4.3's store or §12.8.5's
@@ -1772,6 +2084,7 @@ fn timestamp_fields(current: &Document, touched: &[(u32, Bucket)]) -> BTreeSet<u
 /// Table 225 lists, describes the form's signature fields, so it may move beside `/Fields`.
 /// Anything else that moved is a change (ADR 2996).
 fn registers_material(
+    signed: &Document,
     current: &Document,
     was: &Dictionary,
     now: &Dictionary,
@@ -1782,8 +2095,8 @@ fn registers_material(
         return false;
     }
     let only_gains_timestamps = |key: &str, before: &Dictionary, after: &Dictionary| {
-        let members = |dict: &Dictionary| -> Option<Vec<u32>> {
-            match current.get_key(dict, key) {
+        let members = |document: &Document, dict: &Dictionary| -> Option<Vec<u32>> {
+            match document.get_key(dict, key) {
                 Object::Null => Some(Vec::new()),
                 Object::Array(items) => items
                     .iter()
@@ -1795,7 +2108,7 @@ fn registers_material(
                 _ => None,
             }
         };
-        let (Some(before), Some(after)) = (members(before), members(after)) else {
+        let (Some(before), Some(after)) = (members(signed, before), members(current, after)) else {
             return false;
         };
         let kept: Vec<u32> = after
@@ -1814,7 +2127,7 @@ fn registers_material(
         // The interactive form dictionary written inside the catalog.
         b"AcroForm" => {
             let (Some(before), Some(after)) = (
-                current.get_key(was, "AcroForm").as_dict().cloned(),
+                signed.get_key(was, "AcroForm").as_dict().cloned(),
                 current.get_key(now, "AcroForm").as_dict().cloned(),
             ) else {
                 return false;
@@ -1871,162 +2184,67 @@ fn validation_material(current: &Document) -> BTreeSet<u32> {
 
 /// The object numbers an array's elements name, for [`validation_material`]'s one level of reach.
 fn referenced(object: &Object, into: &mut BTreeSet<u32>) {
-    if let Object::Array(items) = object {
-        for item in items.iter() {
-            if let Object::Reference(id) = item {
-                into.insert(id.number);
-            }
-        }
-    }
+    into.extend(references(object));
 }
 
-/// What §12.8.2.4's analysis takes one object of the interactive form to be.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Subject {
-    /// An object belonging to the field §12.7.4.2 gives this fully qualified name.
-    Field {
-        /// The fully qualified name, "formed by appending the child field's partial name to the
-        /// parent's fully qualified name, separated by a PERIOD (2Eh)".
-        name: String,
-        /// The name the signed revision gave the same object, where an update renamed it.
-        ///
-        /// Table 259's `/Fields` was signed against the names the signer saw, and a rename does
-        /// not take a field out of what the signer locked: an object is in a selection if either
-        /// name is (ADR 2996).
-        signed_name: Option<String>,
-        /// The field objects it sits under, itself first and then each ancestor.
-        ///
-        /// Table 256's `/Data` may name a field rather than the whole form, and this is what says
-        /// whether a given object is inside what it named.
-        under: Vec<u32>,
-    },
-    /// An object in the field tree that no chain of `/T` entries names.
-    Unnamed,
-}
-
-/// Every object of this document's interactive form, under the field it belongs to.
-///
-/// Entries already present are kept, so a caller walking the current state first and the signed
-/// one after it gets each field named as it is named *now* and still hears about a field the
-/// update removed; a field the update renamed keeps its signed name beside the current one.
-fn field_subjects(document: &Document, into: &mut BTreeMap<u32, Subject>) {
-    let Ok(catalog) = document.catalog() else {
-        return;
-    };
-    let form = document.get_key(&catalog, "AcroForm");
-    let Some(form) = form.as_dict() else {
-        return;
-    };
-    let fields = document.get_key(form, "Fields");
-    let Some(fields) = fields.as_array().map(<[Object]>::to_vec) else {
-        return;
-    };
-    let mut seen = BTreeSet::new();
-    for field in &fields {
-        walk_field_subjects(document, field, None, &[], into, &mut seen, 0);
-    }
-}
-
-/// Records `subject` for `number`, or, where an earlier walk named the object differently, the
-/// second walk's name as [`Subject::Field::signed_name`].
-fn record(into: &mut BTreeMap<u32, Subject>, number: u32, subject: &Subject) {
-    match (into.get_mut(&number), subject) {
-        (None, _) => {
-            into.insert(number, subject.clone());
-        }
-        (
-            Some(Subject::Field {
-                name, signed_name, ..
-            }),
-            Subject::Field { name: signed, .. },
-        ) if name != signed && signed_name.is_none() => {
-            *signed_name = Some(signed.clone());
-        }
-        _ => {}
-    }
-}
-
-/// One level of [`field_subjects`]'s walk.
-///
-/// §12.7.4.2 decides the two cases that are not a simple append. A field with no parent takes its
-/// own partial name — "\[f]or a field with no parent, the partial and fully qualified names are the
-/// same" — and one with no `/T` at all is not a field but its parent's widget:
-///
-/// > A field dictionary that does not have a partial field name ( T entry) of its own shall not be
-/// > considered a field but simply a Widget annotation.
-///
-/// so such an object carries the parent's name rather than none, which is exactly what makes a
-/// widget's change a change to the field a `/Fields` array can have named.
-fn walk_field_subjects(
-    document: &Document,
-    field: &Object,
-    inherited: Option<&str>,
-    ancestry: &[u32],
-    into: &mut BTreeMap<u32, Subject>,
-    seen: &mut BTreeSet<ObjectId>,
-    depth: usize,
-) {
-    if depth > MAX_FORM_DEPTH || into.len() >= MAX_FORM_FIELDS {
-        return;
-    }
-    if let Some(id) = field.as_reference()
-        && !seen.insert(id)
-    {
-        return;
-    }
-    let resolved = document.resolve(field);
-    let Some(dict) = resolved.as_dict() else {
-        return;
-    };
-    let partial = match dict.get("T") {
-        Some(Object::String(bytes)) => Some(pdf_syntax::text_string(bytes)),
-        _ => None,
-    };
-    let name = match (inherited, partial.as_deref()) {
-        (Some(prefix), Some(partial)) => Some(format!("{prefix}.{partial}")),
-        (None, Some(partial)) => Some(partial.to_owned()),
-        (Some(prefix), None) => Some(prefix.to_owned()),
-        (None, None) => None,
-    };
-    let mut under = Vec::with_capacity(ancestry.len().saturating_add(1));
-    if let Some(id) = field.as_reference() {
-        under.push(id.number);
-    }
-    under.extend_from_slice(ancestry);
-    let subject = match &name {
-        Some(name) => Subject::Field {
-            name: name.clone(),
-            signed_name: None,
-            under: under.clone(),
-        },
-        None => Subject::Unnamed,
-    };
-    if let Some(id) = field.as_reference() {
-        record(into, id.number, &subject);
-        // Table 166's `/AP` belongs to the field the way `/V` does — it is what §12.7.4.3 has the
-        // processor construct *for* a value — so an appearance stream rewritten by an update is a
-        // change to the field it draws, and a transform naming that field reaches it.
-        for appearance in appearances(document, dict) {
-            record(into, appearance, &subject);
-        }
-    }
-    if let Some(kids) = document
-        .get_key(dict, "Kids")
+/// The object numbers an array's elements name, in its order.
+fn references(object: &Object) -> Vec<u32> {
+    object
         .as_array()
-        .map(<[Object]>::to_vec)
-    {
-        for kid in &kids {
-            walk_field_subjects(
-                document,
-                kid,
-                name.as_deref(),
-                &under,
-                into,
-                seen,
-                depth.saturating_add(1),
-            );
+        .unwrap_or_default()
+        .iter()
+        .filter_map(Object::as_reference)
+        .map(|id| id.number)
+        .collect()
+}
+
+/// The annotations a changed page of the signed revision named in its `/Annots`, itself or in an
+/// array of its own, and no longer does.
+fn no_longer_on_a_page(
+    signed: &Document,
+    current: &Document,
+    touched: &[(u32, Bucket)],
+) -> BTreeSet<u32> {
+    let named = |document: &Document, number: u32| -> Vec<u32> {
+        match document.get(document.defined_id(number)) {
+            array @ Object::Array(_) => references(&array),
+            Object::Dictionary(dict) => references(&document.get_key(&dict, "Annots")),
+            _ => Vec::new(),
         }
+    };
+    let mut lost = BTreeSet::new();
+    for &(number, bucket) in touched {
+        if bucket != Bucket::Redefined {
+            continue;
+        }
+        let now: BTreeSet<u32> = named(current, number).into_iter().collect();
+        lost.extend(
+            named(signed, number)
+                .into_iter()
+                .filter(|member| !now.contains(member)),
+        );
     }
+    lost
+}
+
+/// The redefined dictionaries an entry of [`form::INHERITED`] moved in.
+fn inherited_from(
+    signed: &Document,
+    current: &Document,
+    touched: &[(u32, Bucket)],
+) -> BTreeSet<u32> {
+    touched
+        .iter()
+        .filter(|(_, bucket)| *bucket == Bucket::Redefined)
+        .filter_map(|&(number, _)| {
+            let before = dictionary_of(&signed.get(signed.defined_id(number)))?;
+            let after = dictionary_of(&current.get(current.defined_id(number)))?;
+            changed_keys(&before, &after)
+                .iter()
+                .any(|key| named_in(&form::INHERITED, key))
+                .then_some(number)
+        })
+        .collect()
 }
 
 /// The objects a Table 256 `/Data` may name to scope the analysis to every field in the document.
@@ -2065,7 +2283,7 @@ fn form_objects(document: &Document) -> BTreeSet<u32> {
 ///
 /// `document` is the signed revision, which this module opens for itself, so a cut of its tree is
 /// recorded on `current`, the document a host holds and reads its cuts from (ADR 9535).
-fn templates(document: &Document, current: &Document) -> Vec<Vec<u8>> {
+fn templates(document: &Document, current: &Document) -> Vec<Template> {
     let mut out = Vec::new();
     let Ok(catalog) = document.catalog() else {
         return out;
@@ -2091,10 +2309,46 @@ fn templates(document: &Document, current: &Document) -> Vec<Vec<u8>> {
         if let Some(dict) = dictionary_of(&page)
             && let Some(content) = page_content(document, &dict)
         {
-            out.push(content);
+            out.push(Template {
+                content,
+                drawn_under: drawn_under(document, &dict),
+            });
         }
     }
     out
+}
+
+/// One page of the signed revision's `/Templates` tree, as far as it says what it draws.
+struct Template {
+    /// [`page_content`].
+    content: Vec<u8>,
+    /// [`drawn_under`].
+    drawn_under: Vec<Object>,
+}
+
+/// Table 31's entries that decide what a page's content draws and where, each resolved and, for
+/// the ones Table 31 marks inheritable, taken from the nearest page tree node that states it.
+///
+/// The operation adds *the named page* (§12.7.7), and the same content under other resources or
+/// in another box is another page.
+fn drawn_under(document: &Document, page: &Dictionary) -> Vec<Object> {
+    ["Resources", "MediaBox", "CropBox", "Rotate", "UserUnit"]
+        .into_iter()
+        .map(|key| {
+            let mut here = page.clone();
+            for _ in 0..MAX_FIELD_ANCESTRY {
+                let stated = document.get_key(&here, key);
+                if !matches!(stated, Object::Null) {
+                    return stated;
+                }
+                let Some(parent) = document.get_key(&here, "Parent").as_dict().cloned() else {
+                    break;
+                };
+                here = parent;
+            }
+            Object::Null
+        })
+        .collect()
 }
 
 /// Table 31's `/Contents` as the bytes its streams hold, or `None` where there are none to hold.
@@ -2110,6 +2364,7 @@ fn templates(document: &Document, current: &Document) -> Vec<Vec<u8>> {
 fn page_content(document: &Document, page: &Dictionary) -> Option<Vec<u8>> {
     let contents = document.get_key(page, "Contents");
     let mut bytes: Vec<u8> = Vec::new();
+    let mut filters: Vec<Object> = Vec::new();
     let mut absorb = |stream: &pdf_syntax::Stream| -> bool {
         if stream.decryption_failed
             || bytes.len().saturating_add(stream.data.len()) > MAX_TEMPLATE_CONTENT
@@ -2117,6 +2372,13 @@ fn page_content(document: &Document, page: &Dictionary) -> Option<Vec<u8>> {
             return false;
         }
         bytes.extend_from_slice(&stream.data);
+        // The same bytes under another filter are another content.
+        for key in ["Filter", "DecodeParms"] {
+            let filter = document.get_key(&stream.dict, key);
+            if !matches!(filter, Object::Null) {
+                filters.push(filter);
+            }
+        }
         true
     };
     match &contents {
@@ -2138,7 +2400,13 @@ fn page_content(document: &Document, page: &Dictionary) -> Option<Vec<u8>> {
         }
         _ => return None,
     }
-    if bytes.is_empty() { None } else { Some(bytes) }
+    if bytes.is_empty() {
+        return None;
+    }
+    if !filters.is_empty() {
+        bytes.extend_from_slice(format!("{filters:?}").as_bytes());
+    }
+    Some(bytes)
 }
 
 /// Whether an added object is a page instantiated from one of `templates`.
@@ -2149,8 +2417,8 @@ fn page_content(document: &Document, page: &Dictionary) -> Option<Vec<u8>> {
 /// §12.7.7 says a template is precisely the page that has neither: "\[s]uch invisible pages shall
 /// have an object type of Template rather than Page and shall have no Parent or B entry". So the
 /// object added has to be the *regular* page the operation produces. The third test is the
-/// content, which is what identifies *which* page it is.
-fn instantiated(current: &Document, page: &Dictionary, templates: &[Vec<u8>]) -> bool {
+/// content with what it is drawn under, which is what identifies *which* page it is.
+fn instantiated(current: &Document, page: &Dictionary, templates: &[Template]) -> bool {
     if templates.is_empty()
         || name(page, "Type").as_deref() != Some("Page")
         || page.get("Parent").is_none()
@@ -2160,7 +2428,15 @@ fn instantiated(current: &Document, page: &Dictionary, templates: &[Vec<u8>]) ->
     let Some(content) = page_content(current, page) else {
         return false;
     };
-    templates.contains(&content)
+    let drawn_under = drawn_under(current, page);
+    templates.iter().any(|template| {
+        template.content == content
+            && template
+                .drawn_under
+                .iter()
+                .zip(&drawn_under)
+                .all(|(then, now)| same_value(Some(then), Some(now)))
+    })
 }
 
 /// Whether a page tree node changed only by receiving pages this update instantiated.
@@ -2193,12 +2469,23 @@ fn extended_by_instantiation(
     }
     let was = kids(signed, &before);
     let now = kids(current, &after);
-    now.len() > was.len()
-        && was.iter().all(|kid| now.contains(kid))
-        && now
-            .iter()
-            .filter(|kid| !was.contains(kid))
-            .all(|kid| instantiated.contains(&kid.number))
+    // The signed kids in their order, each as often as it was, with instantiated pages between
+    // them and each of those once: instantiating adds a page and moves or repeats none.
+    let kept: Vec<ObjectId> = now
+        .iter()
+        .copied()
+        .filter(|kid| was.contains(kid))
+        .collect();
+    let added: Vec<ObjectId> = now
+        .iter()
+        .copied()
+        .filter(|kid| !was.contains(kid))
+        .collect();
+    let once: BTreeSet<ObjectId> = added.iter().copied().collect();
+    kept == was
+        && !added.is_empty()
+        && once.len() == added.len()
+        && added.iter().all(|kid| instantiated.contains(&kid.number))
 }
 
 /// The objects Table 31's `/Contents` names, where it names any.
@@ -2240,45 +2527,24 @@ fn kids(document: &Document, node: &Dictionary) -> Vec<ObjectId> {
 /// §12.5.5: "Each entry in the appearance dictionary may contain either a single appearance
 /// stream or an appearance subdictionary . In the latter case, the subdictionary shall define
 /// multiple appearance streams corresponding to different appearance states of the annotation."
-/// So two levels reach every stream an annotation has and no more.
+/// So two levels reach every stream an annotation has and no more. Either dictionary may be an
+/// object of its own, and its number is one of these too.
 fn appearances(document: &Document, dict: &Dictionary) -> Vec<u32> {
     let mut found = Vec::new();
-    let appearance = document.get_key(dict, "AP");
-    let Some(appearance) = appearance.as_dict() else {
-        return found;
-    };
-    for (_, entry) in appearance.iter() {
-        match entry {
-            Object::Reference(id) => found.push(id.number),
-            Object::Dictionary(states) => {
-                for (_, state) in states.iter() {
-                    if let Object::Reference(id) = state {
-                        found.push(id.number);
-                    }
-                }
+    let mut level: Vec<Object> = dict.get("AP").cloned().into_iter().collect();
+    for _ in 0..3 {
+        let mut beneath = Vec::new();
+        for entry in level {
+            if let Object::Reference(id) = entry {
+                found.push(id.number);
             }
-            _ => {}
+            if let Object::Dictionary(entries) = document.resolve(&entry) {
+                beneath.extend(entries.iter().map(|(_, value)| value.clone()));
+            }
         }
+        level = beneath;
     }
     found
-}
-
-/// [`drawn_with`] over the appearances fields and annotations claimed, added to what each claimed.
-fn claim_what_appearances_draw(
-    current: &Document,
-    touched: &[(u32, Bucket)],
-    of_a_field: &mut BTreeSet<u32>,
-    of_an_annotation: &mut BTreeSet<u32>,
-) {
-    let added: BTreeSet<u32> = touched
-        .iter()
-        .filter(|(_, bucket)| *bucket == Bucket::Added)
-        .map(|(number, _)| *number)
-        .collect();
-    let drawn_by_fields = drawn_with(current, of_a_field, &added);
-    let drawn_by_annotations = drawn_with(current, of_an_annotation, &added);
-    of_a_field.extend(drawn_by_fields);
-    of_an_annotation.extend(drawn_by_annotations);
 }
 
 /// How many objects [`drawn_with`] follows from the appearance streams it starts at.
@@ -2328,143 +2594,177 @@ fn drawn_with(current: &Document, roots: &BTreeSet<u32>, added: &BTreeSet<u32>) 
     found
 }
 
-/// Page `/Annots` arrays and form `/Fields` arrays that changed only by gaining or losing members
-/// that are themselves a signing or an annotation, raised to that operation.
+/// Page `/Annots` arrays and form `/Fields` arrays that changed only by gaining signature fields
+/// this update signed, or by gaining or losing annotations, raised to that operation.
 ///
 /// Placing a signature field on a page puts its widget in the page's `/Annots` (Table 31) and its
 /// field in the form's `/Fields` (Table 224), and creating or deleting an annotation does the
 /// first; a reader that ranked the array apart from the member would refuse every second
 /// signature on a certified document. So a redefined dictionary whose changed entries are only
 /// `/Annots`, `/Fields` and (beside `/Fields`) `/SigFlags` — or a catalog whose inline
-/// `/AcroForm` changed only in those two — or a redefined array, whose every
-/// member gained or lost is a [`Kind::Signing`], takes that kind, and one whose members are
-/// signings and annotations takes [`Kind::Annotation`]. Anything else stays
-/// [`Kind::Unclassified`] (ADR 3938).
-fn extend_containers(signed: &Document, current: &Document, kinds: &mut BTreeMap<u32, Kind>) {
+/// `/AcroForm` changed only in those two — or such an array that is an object of its own, takes
+/// [`Kind::Signing`] where every member gained is one, and [`Kind::Annotation`] where the members
+/// gained or lost are annotations too. A form loses no field that way, and what an array keeps it
+/// keeps in its order, which is the order annotations are drawn in. Anything else stays
+/// [`Kind::Unclassified`] (ADRs 3938 and 9702).
+fn extend_containers(evidence: &Evidence<'_>, kinds: &mut BTreeMap<u32, Kind>) {
     let unclassified: Vec<u32> = kinds
         .iter()
         .filter(|(_, kind)| **kind == Kind::Unclassified)
         .map(|(number, _)| *number)
         .collect();
     for number in unclassified {
-        if let Some(kind) = container_kind(signed, current, number, kinds) {
+        if let Some(kind) = container_kind(evidence, number, kinds) {
             kinds.insert(number, kind);
         }
     }
 }
 
+/// Which members two states of one array disagree about.
+#[derive(Default)]
+struct Members {
+    /// Those only the current state names.
+    gained: BTreeSet<u32>,
+    /// Those only the signed state named.
+    lost: BTreeSet<u32>,
+}
+
+impl Members {
+    /// Adds what `now` gained and lost beside `was`, or `None` where the members both have are
+    /// in another order or named another number of times.
+    fn between(&mut self, was: &[u32], now: &[u32]) -> Option<()> {
+        let kept = |of: &[u32], in_the_other: &[u32]| -> Vec<u32> {
+            of.iter()
+                .copied()
+                .filter(|member| in_the_other.contains(member))
+                .collect()
+        };
+        if kept(was, now) != kept(now, was) {
+            return None;
+        }
+        self.gained
+            .extend(now.iter().filter(|member| !was.contains(member)));
+        self.lost
+            .extend(was.iter().filter(|member| !now.contains(member)));
+        Some(())
+    }
+}
+
+/// The members of the array `key` of `dict` names, or of no array where it states none; `None`
+/// where the entry is no array, or a member is not an indirect object.
+fn members(document: &Document, dict: &Dictionary, key: &str) -> Option<Vec<u32>> {
+    match document.get_key(dict, key) {
+        Object::Null => Some(Vec::new()),
+        array => all_references(&array),
+    }
+}
+
+/// The object numbers an array names, where it is one of nothing else.
+fn all_references(object: &Object) -> Option<Vec<u32>> {
+    object
+        .as_array()?
+        .iter()
+        .map(|item| Some(item.as_reference()?.number))
+        .collect()
+}
+
 /// [`extend_containers`]' answer for one object.
 fn container_kind(
-    signed: &Document,
-    current: &Document,
+    evidence: &Evidence<'_>,
     number: u32,
     kinds: &BTreeMap<u32, Kind>,
 ) -> Option<Kind> {
-    let members = |document: &Document, object: &Object| -> Option<BTreeSet<u32>> {
-        match document.resolve(object) {
-            Object::Null => Some(BTreeSet::new()),
-            Object::Array(items) => items
-                .iter()
-                .map(|item| match item {
-                    Object::Reference(id) => Some(id.number),
-                    _ => None,
-                })
-                .collect(),
-            _ => None,
-        }
-    };
-    let before = signed.get(signed.defined_id(number));
-    let after = current.get(current.defined_id(number));
-    let mut moved_members = BTreeSet::new();
+    let (signed, current) = (evidence.signed, evidence.current);
+    let (before, after) = (evidence.before(number), evidence.after(number));
+    let mut annotations = Members::default();
+    let mut fields = Members::default();
     if let (Object::Array(_), Object::Array(_)) = (&before, &after) {
-        let was = members(signed, &before)?;
-        let now = members(current, &after)?;
-        moved_members.extend(was.symmetric_difference(&now).copied());
+        let ways = evidence.ways.get(&number)?;
+        let moved = match (ways.annots, ways.fields) {
+            (true, false) => &mut annotations,
+            (false, true) => &mut fields,
+            _ => return None,
+        };
+        moved.between(&all_references(&before)?, &all_references(&after)?)?;
     } else {
-        {
-            let was = dictionary_of(&before)?;
-            let now = dictionary_of(&after)?;
-            let moved = changed_keys(&was, &now);
-            if moved.is_empty() {
-                return None;
-            }
-            for key in &moved {
-                match key.as_slice() {
-                    b"Annots" | b"Fields" => {
-                        let key = if key.as_slice() == b"Annots" {
-                            "Annots"
-                        } else {
-                            "Fields"
-                        };
-                        let was = members(signed, was.get(key).unwrap_or(&Object::Null))?;
-                        let now = members(current, now.get(key).unwrap_or(&Object::Null))?;
-                        moved_members.extend(was.symmetric_difference(&now).copied());
-                    }
-                    b"SigFlags" if now.get("Fields").is_some() => {}
-                    // The interactive form dictionary written inside the catalog, held to the
-                    // same two entries.
-                    b"AcroForm" => {
-                        let before = signed.resolve(was.get("AcroForm")?);
-                        let after = current.resolve(now.get("AcroForm")?);
-                        let (Some(before), Some(after)) = (before.as_dict(), after.as_dict())
-                        else {
-                            return None;
-                        };
-                        for inner in changed_keys(before, after) {
-                            match inner.as_slice() {
-                                b"Fields" => {
-                                    let was = members(
-                                        signed,
-                                        before.get("Fields").unwrap_or(&Object::Null),
-                                    )?;
-                                    let now = members(
-                                        current,
-                                        after.get("Fields").unwrap_or(&Object::Null),
-                                    )?;
-                                    moved_members.extend(was.symmetric_difference(&now).copied());
-                                }
-                                b"SigFlags" => {}
-                                _ => return None,
-                            }
+        let (Object::Dictionary(was), Object::Dictionary(now)) = (&before, &after) else {
+            return None;
+        };
+        for key in changed_keys(was, now) {
+            match key.as_slice() {
+                b"Annots" => annotations.between(
+                    &members(signed, was, "Annots")?,
+                    &members(current, now, "Annots")?,
+                )?,
+                b"Fields" => fields.between(
+                    &members(signed, was, "Fields")?,
+                    &members(current, now, "Fields")?,
+                )?,
+                b"SigFlags" if now.get("Fields").is_some() => {}
+                // The interactive form dictionary written inside the catalog, held to the same
+                // two entries.
+                b"AcroForm" => {
+                    let (was, now) = (
+                        signed.get_key(was, "AcroForm"),
+                        current.get_key(now, "AcroForm"),
+                    );
+                    let (was, now) = (was.as_dict()?, now.as_dict()?);
+                    for inner in changed_keys(was, now) {
+                        match inner.as_slice() {
+                            b"Fields" => fields.between(
+                                &members(signed, was, "Fields")?,
+                                &members(current, now, "Fields")?,
+                            )?,
+                            b"SigFlags" => {}
+                            _ => return None,
                         }
                     }
-                    _ => return None,
                 }
+                _ => return None,
             }
         }
     }
-    if moved_members.is_empty() {
+    if !fields.lost.is_empty() {
         return None;
     }
-    let mut kind = Kind::Signing;
-    for member in moved_members {
-        // A member neither state changed — an existing widget newly listed, or one dropped from
-        // the array and left in the file: what it is decides, read where it now stands.
-        let member_kind = if let Some(kind) = kinds.get(&member) {
-            *kind
-        } else {
-            {
-                let (held, dict) = [current, signed].into_iter().find_map(|held| {
-                    dictionary_of(&held.get(held.defined_id(member))).map(|dict| (held, dict))
-                })?;
-                match (field_type(held, &dict).as_deref(), is_annotation(&dict)) {
-                    (Some("Sig"), _) => Kind::Signing,
-                    (None, true) => Kind::Annotation,
-                    _ => return None,
-                }
-            }
-        };
-        match member_kind {
-            Kind::Signing | Kind::RestatedUnchanged => {}
-            Kind::Annotation => kind = Kind::Annotation,
-            _ => return None,
-        }
+    if annotations.gained.is_empty() && annotations.lost.is_empty() && fields.gained.is_empty() {
+        return None;
     }
-    Some(kind)
+    // A member neither state changed — an existing annotation newly listed, or one dropped from
+    // the array and left in the file — is what it says it is where it stands.
+    let is_an_annotation = |member: &u32| match kinds.get(member) {
+        Some(Kind::Annotation) => true,
+        None | Some(Kind::RestatedUnchanged) => {
+            !evidence.is_drawn(*member)
+                && matches!(
+                    evidence.before(*member),
+                    Object::Dictionary(dict)
+                        if is_annotation(&dict) && field_type(signed, &dict).is_none()
+                )
+        }
+        _ => false,
+    };
+    let signs = |member: &u32| kinds.get(member) == Some(&Kind::Signing);
+    if annotations.lost.is_empty()
+        && annotations.gained.iter().all(signs)
+        && fields.gained.iter().all(signs)
+    {
+        Some(Kind::Signing)
+    } else if fields.gained.iter().all(signs)
+        && annotations
+            .gained
+            .iter()
+            .all(|member| signs(member) || is_an_annotation(member))
+        && annotations.lost.iter().all(is_an_annotation)
+    {
+        Some(Kind::Annotation)
+    } else {
+        None
+    }
 }
 
 /// Table 226's `/FT`, followed up the `/Parent` chain because the entry is inheritable.
-fn field_type(document: &Document, dict: &Dictionary) -> Option<String> {
+pub(crate) fn field_type(document: &Document, dict: &Dictionary) -> Option<String> {
     let mut here = dict.clone();
     for _ in 0..MAX_FIELD_ANCESTRY {
         if let Some(field) = name(&here, "FT") {
@@ -2623,9 +2923,11 @@ fn verdict(level: Modification, kind: Kind, disposition: Disposition) -> Verdict
             | Kind::Signing
             | Kind::FieldAppearance
             | Kind::TemplateInstantiated => Verdict::Permitted,
-            Kind::Annotation | Kind::AnnotationAppearance | Kind::Unclassified => {
-                Verdict::NotPermitted
-            }
+            Kind::Annotation
+            | Kind::AnnotationAppearance
+            | Kind::SignatureUndone
+            | Kind::UnsignedSignatureField
+            | Kind::Unclassified => Verdict::NotPermitted,
             _ => Verdict::Unrankable,
         },
         // "3 Permitted changes shall be the same as for 2, as well as annotation creation,
@@ -2642,7 +2944,9 @@ fn verdict(level: Modification, kind: Kind, disposition: Disposition) -> Verdict
             // level does not permit, not one it could not rank (review 2319 G05, ADR 3938). A
             // replaced catalog stays unranked: the replacement may restate the same document,
             // and this reader does not resolve a whole catalog to an operation.
-            Kind::Unclassified => Verdict::NotPermitted,
+            Kind::SignatureUndone | Kind::UnsignedSignatureField | Kind::Unclassified => {
+                Verdict::NotPermitted
+            }
             _ => Verdict::Unrankable,
         },
         // Table 257 states three values and a default of 2. A `/P` that is none of them is an
@@ -2656,6 +2960,8 @@ fn verdict(level: Modification, kind: Kind, disposition: Disposition) -> Verdict
 mod tests {
     #[path = "field_mdp_signed_name_spec_audit.rs"]
     mod field_mdp_signed_name_spec_audit;
+    #[path = "what_a_change_was.rs"]
+    mod what_a_change_was;
 
     use std::fmt::Write as _;
 
@@ -2711,7 +3017,11 @@ mod tests {
             "<< /FT /Sig /T (Signature1) /V 4 0 R /Subtype /Widget >>",
         ];
         objects.extend_from_slice(extra);
+        signed_objects(&objects, "")
+    }
 
+    /// `objects`, numbered from 1 with the signature at 4, under a trailer stating `trailer` too.
+    fn signed_objects(objects: &[&str], trailer: &str) -> Vec<u8> {
         let mut out = String::from("%PDF-1.7\n");
         let mut offsets = Vec::new();
         for (index, body) in objects.iter().enumerate() {
@@ -2726,7 +3036,7 @@ mod tests {
         }
         let _ = write!(
             out,
-            "trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref_at}\n%%EOF\n"
+            "trailer\n<< /Size {size} /Root 1 0 R {trailer} >>\nstartxref\n{xref_at}\n%%EOF\n"
         );
         let mut bytes = out.into_bytes();
         fill_in_the_range(&mut bytes);
@@ -2759,6 +3069,17 @@ mod tests {
     /// `freed` are object numbers the update deletes, which §7.5.6 does by cross-reference entry
     /// rather than by removing bytes.
     fn update(bytes: &mut Vec<u8>, objects: &[(u32, &str)], freed: &[u32], root: u32) {
+        update_under(bytes, objects, freed, root, "");
+    }
+
+    /// [`update`], its trailer stating `trailer` as well.
+    fn update_under(
+        bytes: &mut Vec<u8>,
+        objects: &[(u32, &str)],
+        freed: &[u32],
+        root: u32,
+        trailer: &str,
+    ) {
         let previous = String::from_utf8(bytes.clone())
             .expect("the fixture is ASCII")
             .rfind("startxref\n")
@@ -2793,7 +3114,7 @@ mod tests {
         let size = usize::try_from(highest).unwrap_or(0).saturating_add(1);
         let _ = write!(
             out,
-            "trailer\n<< /Size {size} /Root {root} 0 R /Prev {previous} >>\n\
+            "trailer\n<< /Size {size} /Root {root} 0 R /Prev {previous} {trailer} >>\n\
              startxref\n{xref_at}\n%%EOF\n"
         );
         bytes.extend_from_slice(out.as_bytes());
@@ -3263,7 +3584,10 @@ mod tests {
     fn a_second_signature_placed_on_a_page_is_signing_and_an_annotation_beside_it_is_not() {
         let catalog = "<< /Type /Catalog /Pages 2 0 R /Perms << /DocMDP 4 0 R >> \
                        /AcroForm << /Fields [5 0 R 6 0 R] /SigFlags 3 >> >>";
-        let widget = "<< /FT /Sig /T (Signature2) /Subtype /Widget /Rect [0 0 0 0] /P 3 0 R >>";
+        let widget = "<< /FT /Sig /T (Signature2) /V 8 0 R /Subtype /Widget /Rect [0 0 0 0] \
+                      /P 3 0 R >>";
+        let value = "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached \
+                     /ByteRange [0 1 2 3] /Contents <0badcafe> >>";
         let mut bytes = signed_file(&[]);
         update(
             &mut bytes,
@@ -3274,19 +3598,21 @@ mod tests {
                     "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Annots [6 0 R] >>",
                 ),
                 (6, widget),
+                (8, value),
             ],
             &[],
             1,
         );
         let document = Document::open(bytes).expect("a valid file");
         let comparison =
-            Comparison::of(&only_signature(&document), &document).expect("two comparable states");
+            Comparison::of(&signatures(&document)[0], &document).expect("two comparable states");
         assert_eq!(
             detail(&comparison, Modification::FormFilling),
             [
                 "1 Signing Permitted",
                 "3 Signing Permitted",
-                "6 Signing Permitted"
+                "6 Signing Permitted",
+                "8 Signing Permitted"
             ]
         );
 
@@ -3300,6 +3626,7 @@ mod tests {
                     "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Annots [6 0 R 7 0 R] >>",
                 ),
                 (6, widget),
+                (8, value),
                 (7, "<< /Type /Annot /Subtype /Text /Rect [1 1 2 2] >>"),
             ],
             &[],
@@ -3307,7 +3634,7 @@ mod tests {
         );
         let document = Document::open(bytes).expect("a valid file");
         let comparison =
-            Comparison::of(&only_signature(&document), &document).expect("two comparable states");
+            Comparison::of(&signatures(&document)[0], &document).expect("two comparable states");
         assert_eq!(
             comparison.against(Modification::FormFilling),
             Judgement::NotPermitted {

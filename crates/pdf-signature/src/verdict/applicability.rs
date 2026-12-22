@@ -64,9 +64,7 @@ use super::{BestSignatureTime, Proof};
 use crate::cms::{self, Digest, SignedData};
 use crate::der::DerError;
 use crate::policy_rules::signer_attributes;
-use crate::revocation::{
-    self, CertStatus, Evidence, Material, MaterialRefusal, Revocation, RevocationReason,
-};
+use crate::revocation::{self, CertStatus, Evidence, Material, MaterialRefusal, RevocationReason};
 use crate::saml::{self, Saml, SignatureCheck};
 use crate::signature::{Authenticity, Family, Signature};
 use crate::timestamp::{self, Accuracy, AskedAt, Chain, Time};
@@ -511,7 +509,13 @@ impl Report {
             signature_timestamp(cms, asked, &mut times, &mut imprints, &mut tokens);
         }
         if let Some(Ok(certificate)) = &parsed {
-            revocation_times(certificate, asked.material, &mut times);
+            let carried: Vec<x509::Certificate<'_>> = cms
+                .iter()
+                .flat_map(|cms| &cms.certificates)
+                .filter_map(|held| x509::read(*held).ok())
+                .collect();
+            let issuers = issuers_of(certificate, asked.anchors, &carried);
+            revocation_times(certificate, &issuers, asked.material, &mut times);
         }
         times.push(Timing {
             kind: TimeKind::BestSignatureTime,
@@ -717,52 +721,17 @@ fn signature_timestamp(
         token_cms.as_ref().map(|(token, _)| token),
         &time,
     ));
-    let mut assurance = token(
+    let assurance = token(
         &attribute.claim,
         &time,
         token_cms.as_ref().map(|(token, _)| token),
         asked.lists,
     );
-    if let Assurance::Token { established, .. } = &mut assurance {
-        *established &= reliable(&time);
-    }
     times.push(Timing {
         kind: TimeKind::SignatureTimestamp,
         at: attribute.claim.gen_time,
         assurance,
     });
-}
-
-/// ISO 32000-2 §12.8.3.4.8's three cases on the time-stamping unit's path, whose revocation is
-/// checked "at the current UTC time" — the instant [`Asked::now`] the path was validated at:
-///
-/// > If a certificate has been revoked for a reason which is either "keyCompromise" or
-/// > "cACompromise" or if the revocation reason is missing, then the UTC time included in the
-/// > timestamp token cannot be considered as reliable and the time indicated in the timestamp
-/// > token cannot be used.
-///
-/// Revoked for another reason, the time is usable "only if the time of the revocation of that
-/// timestamping unit's certificate occurred after the UTC time included in the timestamp token".
-/// The same rule `viewer_core`'s best signature time applies (ADR 2968), asked here of the line
-/// the report states about the token (ADR 3106).
-fn reliable(time: &Time) -> bool {
-    match time {
-        Time::Established {
-            at,
-            revocation:
-                Revocation::Revoked {
-                    at: revoked,
-                    reason,
-                    ..
-                },
-            ..
-        } => match reason {
-            None | Some(RevocationReason::KeyCompromise | RevocationReason::CaCompromise) => false,
-            Some(_) => revoked > at,
-        },
-        Time::Established { .. } => true,
-        _ => false,
-    }
 }
 
 /// The key of the time-stamping unit that signed a token, with the padding its signature used.
@@ -945,7 +914,7 @@ fn token(
         EuQualified::TokenNotEstablished
     };
     Assurance::Token {
-        established: matches!(time, Time::Established { .. }),
+        established: time.usable().is_some(),
         policy: claim.policy.clone(),
         accuracy: claim.accuracy,
         eu_qualified,
@@ -963,8 +932,16 @@ fn token(
 /// the certificate out speaks for others. Its entries are searched under section 5.3.3's
 /// attribution with every name of the certificate's issuer, the distinguished name and
 /// section 4.2.1.7's `issuerAltName` (ADR 4248), as the validation path searches them.
-fn revocation_times(
-    certificate: &x509::Certificate<'_>,
+///
+/// **A response states something about it where its `CertID` names it**, and RFC 6960 section
+/// 4.1.1 makes that the hashes of the issuer's name and of its key beside the serial number: two
+/// authorities may each have issued that number. The issuer's name is the certificate's own word
+/// and is always compared. Its key is known where `issuers` holds the issuer, and then the
+/// response is one the validation path would take — the key's hash and an authorised responder's
+/// signature too (ADR 9706).
+fn revocation_times<'i>(
+    certificate: &x509::Certificate<'i>,
+    issuers: &[revocation::Subject<'i>],
     material: &Material<'_>,
     times: &mut Vec<Timing>,
 ) {
@@ -1023,11 +1000,21 @@ fn revocation_times(
             }),
         }
     }
+    let issuer_name = sequence(certificate.issuer);
     for response in &material.responses {
         for single in response
             .responses
             .iter()
             .filter(|single| same_serial(single.serial_number, serial))
+            .filter(|single| {
+                if issuers.is_empty() {
+                    revocation::names_issuer(single, &issuer_name)
+                } else {
+                    issuers.iter().any(|subject| {
+                        revocation::answers_about(subject, response, single, material)
+                    })
+                }
+            })
         {
             times.push(Timing {
                 kind: TimeKind::ResponseProduced {
@@ -1047,6 +1034,67 @@ fn revocation_times(
             }
         }
     }
+}
+
+/// `certificate` as the subject of a status question, once for each key among the anchors and the
+/// certificates the signature carries that is under the name it states as its issuer.
+fn issuers_of<'i>(
+    certificate: &x509::Certificate<'i>,
+    anchors: &TrustAnchors<'i>,
+    carried: &[x509::Certificate<'i>],
+) -> Vec<revocation::Subject<'i>> {
+    let subject = |name, key_bits, key, key_usage| revocation::Subject {
+        issuer: certificate.issuer,
+        serial_number: certificate.serial_number,
+        issuer_name: name,
+        issuer_key_bits: key_bits,
+        issuer_key: key,
+        issuer_key_usage: key_usage,
+        position: 0,
+        scope: revocation::Scope::of(certificate),
+    };
+    let anchored = anchors
+        .anchors()
+        .iter()
+        .filter(|anchor| anchor.name == certificate.issuer)
+        .map(|anchor| {
+            subject(
+                anchor.name_encoding,
+                anchor.key_bits,
+                anchor.key,
+                anchor.key_usage,
+            )
+        });
+    let held = carried
+        .iter()
+        .filter(|held| held.subject == certificate.issuer)
+        .map(|held| {
+            subject(
+                held.subject_encoding,
+                held.public_key_bits,
+                held.public_key,
+                held.extensions.key_usage,
+            )
+        });
+    anchored.chain(held).collect()
+}
+
+/// `contents` under a DER `SEQUENCE` header (ITU-T X.690 clauses 8.1.3 and 10.1): a `Name` as the
+/// certificate that states it encodes it.
+fn sequence(contents: &[u8]) -> Vec<u8> {
+    let length = contents.len();
+    let mut out = vec![0x30];
+    if length < 0x80 {
+        out.push(length.to_le_bytes()[0]);
+    } else {
+        let octets = length.to_be_bytes();
+        let zeros = octets.iter().take_while(|octet| **octet == 0).count();
+        let significant = &octets[zeros..];
+        out.push(0x80 | significant.len().to_le_bytes()[0]);
+        out.extend_from_slice(significant);
+    }
+    out.extend_from_slice(contents);
+    out
 }
 
 /// Two serial numbers as the same integer, leading zero octets aside — the comparison

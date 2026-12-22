@@ -66,6 +66,7 @@ use crate::x509::Instant;
 pub struct Anchored {
     length: usize,
     revocation: Revocation,
+    each: Vec<Revocation>,
     revocation_issued: Option<Instant>,
     revocation_issuer: Option<CertifiedKey>,
     keys: Vec<CertifiedKey>,
@@ -137,6 +138,7 @@ impl Anchored {
             Trust::Anchored {
                 length,
                 revocation,
+                each,
                 keys,
                 responders,
                 revocation_issued,
@@ -144,6 +146,7 @@ impl Anchored {
             } => Some(Self {
                 length: *length,
                 revocation: revocation.clone(),
+                each: each.clone(),
                 revocation_issued: *revocation_issued,
                 revocation_issuer: *revocation_issuer,
                 keys: keys.clone(),
@@ -696,60 +699,14 @@ impl Verdict {
             _ => return Self::Reserved(Reservation::VerificationNotDecided),
         }
         // Question 3's remaining half: the path reached an anchor, and this is what the document's
-        // own material said about it (ADR 1067).
-        match anchored.revocation() {
-            Revocation::Good { .. } => {}
-            Revocation::Revoked {
-                position,
-                at: took_effect,
-                invalid_from,
-                ..
-            } => {
-                // **ETSI EN 319 102-1 clause 5.5.4 step 4) a): a revocation that took effect after
-                // the signature is proven to have existed does not reach it.** The clause's own
-                // condition is what the second half of this test is: the carve-out needs a proof of
-                // existence, and the reader's clock is not one — without a token the process has no
-                // evidence that the signature predates the revocation, and the answer stays what it
-                // was. RFC 5280 section 6.3.3 states no such rule and could not: its steps (i)–(k)
-                // never look at `revocationDate` at all, which is why holding the clause's
-                // document was what this took.
-                //
-                // **And the instant compared against is the earlier of the two the issuer states.**
-                // Section 5.3.2's `invalidityDate` is when the certificate is known or suspected to
-                // have become invalid and "may be earlier than the revocation date in the CRL
-                // entry", which is only when the CA processed it — so a carve-out measured from the
-                // processing date would excuse a signature made with a key the issuer says was
-                // already compromised.
-                let from = invalid_from.unwrap_or(*took_effect);
-                if !(when.is_proven() && from.unix_seconds() > when.at().unix_seconds()) {
-                    return Self::Reserved(Reservation::Revoked {
-                        position: *position,
-                    });
-                }
-            }
-            Revocation::Unknown { why, .. } => {
-                // A hold is the material answering, not the material missing: [`Acceptance`] is
-                // what a host takes where §12.8.4's material answers nothing, and a suspension the
-                // issuer stated is not that. EN 319 102-1 clause 5.2.6.4 step 4) c) makes it
-                // INDETERMINATE/TRY_LATER whatever the host accepts (ADR 3939).
-                if acceptance == Acceptance::RevocationMustBeGood
-                    || matches!(why, Undetermined::OnHold { .. })
-                {
-                    return Self::Reserved(Reservation::RevocationUndetermined {
-                        why: why.clone(),
-                    });
-                }
-            }
-            Revocation::NotChecked => {
-                // A path of no certificates is no exception: its target's revocation was never
-                // asked, and a host that requires a good status has not been given one. Where
-                // ETSI TS 119 172-4 REQ-4.2-03 d) holds such a target to no constraint, the
-                // caller that runs that validation says so in the acceptance it passes
-                // (`level::determine`, ADR 4059).
-                if acceptance == Acceptance::RevocationMustBeGood {
-                    return Self::Reserved(Reservation::RevocationNotChecked);
-                }
-            }
+        // own material said about it (ADR 1067). Each certificate is held to the signature's time
+        // by itself, because the worst answer is one certificate's: an authority revoked after
+        // that time does not excuse a signer revoked before it (ADR 9704).
+        if let Some(reservation) = std::iter::once(anchored.revocation())
+            .chain(&anchored.each)
+            .find_map(|answer| revocation_reserves(answer, acceptance, when))
+        {
+            return Self::Reserved(reservation);
         }
         if timestamps == Timestamps::NotEstablished {
             return Self::Reserved(Reservation::TimestampNotEstablished);
@@ -829,6 +786,70 @@ impl Verdict {
     }
 }
 
+/// What one certificate's revocation answer withholds the word for at `when`, or `None` where it
+/// withholds nothing.
+fn revocation_reserves(
+    answer: &Revocation,
+    acceptance: Acceptance,
+    when: BestSignatureTime,
+) -> Option<Reservation> {
+    match answer {
+        Revocation::Good { .. } => {}
+        Revocation::Revoked {
+            position,
+            at: took_effect,
+            invalid_from,
+            ..
+        } => {
+            // **ETSI EN 319 102-1 clause 5.5.4 step 4) a): a revocation that took effect after
+            // the signature is proven to have existed does not reach it.** The clause's own
+            // condition is what the second half of this test is: the carve-out needs a proof of
+            // existence, and the reader's clock is not one — without a token the process has no
+            // evidence that the signature predates the revocation, and the answer stays what it
+            // was. RFC 5280 section 6.3.3 states no such rule and could not: its steps (i)–(k)
+            // never look at `revocationDate` at all, which is why holding the clause's
+            // document was what this took.
+            //
+            // **And the instant compared against is the earlier of the two the issuer states.**
+            // Section 5.3.2's `invalidityDate` is when the certificate is known or suspected to
+            // have become invalid and "may be earlier than the revocation date in the CRL
+            // entry", which is only when the CA processed it — so a carve-out measured from the
+            // processing date would excuse a signature made with a key the issuer says was
+            // already compromised.
+            let from = invalid_from
+                .filter(|from| from.unix_seconds() < took_effect.unix_seconds())
+                .unwrap_or(*took_effect);
+            if !(when.is_proven() && from.unix_seconds() > when.at().unix_seconds()) {
+                return Some(Reservation::Revoked {
+                    position: *position,
+                });
+            }
+        }
+        Revocation::Unknown { why, .. } => {
+            // A hold is the material answering, not the material missing: [`Acceptance`] is
+            // what a host takes where §12.8.4's material answers nothing, and a suspension the
+            // issuer stated is not that. EN 319 102-1 clause 5.2.6.4 step 4) c) makes it
+            // INDETERMINATE/TRY_LATER whatever the host accepts (ADR 3939).
+            if acceptance == Acceptance::RevocationMustBeGood
+                || matches!(why, Undetermined::OnHold { .. })
+            {
+                return Some(Reservation::RevocationUndetermined { why: why.clone() });
+            }
+        }
+        Revocation::NotChecked => {
+            // A path of no certificates is no exception: its target's revocation was never
+            // asked, and a host that requires a good status has not been given one. Where
+            // ETSI TS 119 172-4 REQ-4.2-03 d) holds such a target to no constraint, the
+            // caller that runs that validation says so in the acceptance it passes
+            // (`level::determine`, ADR 4059).
+            if acceptance == Acceptance::RevocationMustBeGood {
+                return Some(Reservation::RevocationNotChecked);
+            }
+        }
+    }
+    None
+}
+
 /// [`Reservation::SuiteNotAdmitted`]'s clause: which table, and what it said.
 fn withheld(issue: &applicability::ts_119_312::Issue) -> String {
     use applicability::ts_119_312::{Class, Issue};
@@ -858,3 +879,6 @@ pub use level::Level;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod path_answers_tests;

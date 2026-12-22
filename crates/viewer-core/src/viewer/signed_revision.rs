@@ -83,16 +83,18 @@ impl Viewer {
             )));
             return;
         };
-        let named = sentence(signature, chosen);
         let comparison = match pdf_signature::revision::Comparison::of(chosen, &open.document) {
             Ok(comparison) => comparison,
             Err(why) => {
+                let named = sentence(signature, chosen);
                 events.push(failed(format!(
                     "the revision {named} signed cannot be shown (ISO 32000-2 §12.8.1): {why}"
                 )));
                 return;
             }
         };
+        // Named as that revision names it: a later one may have written the dictionary again.
+        let named = sentence(signature, comparison.stated());
         let bytes = comparison.signed_revision().bytes().clone();
         let updates = comparison.updates_after();
         self.open(id, bytes, None, None, events);

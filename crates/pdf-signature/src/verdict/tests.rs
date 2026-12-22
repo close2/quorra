@@ -598,6 +598,7 @@ fn a_proof_in_hand_is_not_a_verdict() {
     };
     let revoked = Anchored::of(&Trust::Anchored {
         length: 2,
+        each: Vec::new(),
         revocation: Revocation::Revoked {
             at: AT,
             invalid_from: None,
@@ -627,6 +628,7 @@ fn a_proof_in_hand_is_not_a_verdict() {
 
     let unknown = Anchored::of(&Trust::Anchored {
         length: 2,
+        each: Vec::new(),
         revocation: Revocation::Unknown {
             why: Undetermined::NoMaterial,
             position: 0,
@@ -664,6 +666,7 @@ fn a_proof_in_hand_is_not_a_verdict() {
 fn a_verification_answers_for_the_bytes_only_where_it_is_over_them() {
     let anchored = Anchored::of(&Trust::Anchored {
         length: 1,
+        each: Vec::new(),
         revocation: Revocation::Good {
             from: crate::revocation::Evidence::CertificateRevocationList,
             covered: 1,
@@ -817,6 +820,7 @@ fn a_change_the_transform_does_not_permit_withholds_the_word() {
         Later::NotCompared {
             transform: Transform::FieldMdp,
         },
+        Later::NotExamined,
     ] {
         assert_eq!(
             reached(Some(why)),
@@ -839,6 +843,7 @@ fn a_certificate_on_hold_is_undetermined_whatever_the_host_accepts() {
     let since = Instant::from_unix_seconds(1_780_000_000);
     let anchored = Anchored::of(&Trust::Anchored {
         length: 2,
+        each: Vec::new(),
         revocation: Revocation::Unknown {
             why: Undetermined::OnHold { since },
             position: 0,
@@ -914,6 +919,7 @@ fn a_revocation_after_a_proven_instant_does_not_reach_the_signature() {
     let revoked = |at: Instant, invalid_from: Option<Instant>| {
         Anchored::of(&Trust::Anchored {
             length: 2,
+            each: Vec::new(),
             revocation: Revocation::Revoked {
                 at,
                 invalid_from,
@@ -1023,6 +1029,7 @@ fn only_an_anchored_trust_is_a_proof() {
     assert!(
         Anchored::of(&Trust::Anchored {
             length: 1,
+            each: Vec::new(),
             revocation: Revocation::NotChecked,
             keys: Vec::new(),
             responders: Vec::new(),

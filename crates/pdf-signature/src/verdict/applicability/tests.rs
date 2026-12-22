@@ -223,7 +223,7 @@ fn revocation_times_are_what_the_material_states_about_the_signers_certificate()
     let material = Material::read(&[&crl], &[&ocsp]);
     assert!(material.refused.is_empty(), "{:?}", material.refused);
     let mut times = Vec::new();
-    revocation_times(&leaf, &material, &mut times);
+    revocation_times(&leaf, &[], &material, &mut times);
     let at = Instant::from_unix_seconds;
     let list = Assurance::StatedBy(Evidence::CertificateRevocationList);
     let response = Assurance::StatedBy(Evidence::OcspResponse);
@@ -268,7 +268,7 @@ fn material_about_another_certificate_states_no_time() {
     let ocsp = hex(revocation_fixtures::OCSP_REVOKED_BY_CA);
     let material = Material::read(&[&crl], &[&ocsp]);
     let mut times = Vec::new();
-    revocation_times(&other, &material, &mut times);
+    revocation_times(&other, &[], &material, &mut times);
     assert!(times.is_empty(), "{times:?}");
 }
 
@@ -1381,7 +1381,7 @@ fn a_list_too_long_to_search_is_a_revocation_not_searched() {
     let material = Material::read(&[&crl], &[]);
     assert!(material.refused.is_empty(), "{:?}", material.refused);
     let mut times = Vec::new();
-    revocation_times(&leaf, &material, &mut times);
+    revocation_times(&leaf, &[], &material, &mut times);
     assert_eq!(
         times,
         [
@@ -1409,7 +1409,7 @@ fn times_about(leaf: &[u8], lists: &[&[u8]]) -> Vec<(TimeKind, i64)> {
     let material = Material::read(lists, &[]);
     assert!(material.refused.is_empty(), "{:?}", material.refused);
     let mut times = Vec::new();
-    revocation_times(&leaf, &material, &mut times);
+    revocation_times(&leaf, &[], &material, &mut times);
     times
         .into_iter()
         .map(|time| {
@@ -1522,4 +1522,38 @@ fn a_delta_list_is_reported_as_set_aside() {
             ),
         ]
     );
+}
+
+/// **An answer about another authority's certificate of the same number is not this one's**
+/// (review 3201 T13). RFC 6960 section 4.1.1 names a certificate by its issuer's name and key as
+/// well as its serial number, whether or not the issuer's certificate is at hand to check the key.
+#[test]
+fn another_authoritys_answer_for_the_same_serial_states_no_time() {
+    let leaf = x509::parse(include_bytes!(
+        "../../../tests/fixtures/path_answers/leaf.der"
+    ))
+    .expect("the signer parses");
+    let ca = x509::parse(include_bytes!(
+        "../../../tests/fixtures/path_answers/ca.der"
+    ))
+    .expect("its authority parses");
+    let anchors = TrustAnchors::of(std::slice::from_ref(&ca));
+    let known = issuers_of(&leaf, &anchors, &[]);
+    assert_eq!(known.len(), 1);
+    let stated = |response: &[u8], issuers: &[revocation::Subject<'_>]| {
+        let material = Material::read(&[], &[response]);
+        assert!(material.refused.is_empty(), "{:?}", material.refused);
+        let mut times = Vec::new();
+        revocation_times(&leaf, issuers, &material, &mut times);
+        times.len()
+    };
+    let other = include_bytes!("../../../tests/fixtures/path_answers/other.ocsp");
+    let own = include_bytes!("../../../tests/fixtures/path_answers/current.ocsp");
+    let late = include_bytes!("../../../tests/fixtures/path_answers/late.ocsp");
+    assert_eq!(stated(other, &[]), 0);
+    assert_eq!(stated(other, &known), 0);
+    assert_eq!(stated(own, &[]), 1);
+    assert_eq!(stated(own, &known), 1);
+    // Its delegate's certificate had ended, so the validation path takes no answer from it.
+    assert_eq!(stated(late, &known), 0);
 }

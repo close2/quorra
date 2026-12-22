@@ -376,7 +376,9 @@ says choosing them is a matter of policy (ADR 1039). **That sentence is this sta
    more thing, because the path is asked for a use: `trust_as_of` and `Signature::trust` pass
    `Purpose::DocumentSigning`, so a `keyUsage` that asserts neither `digitalSignature` nor
    `nonRepudiation` — RFC 5280 section 4.2.1.3's two bits for a key that verifies signatures other
-   than on certificates and CRLs — is `PathRefusal::KeyUsageForbidsDocumentSigning` (ADR 9335). The policy tree of sections 6.1.2 to 6.1.5
+   than on certificates and CRLs — is `PathRefusal::KeyUsageForbidsDocumentSigning` (ADR 9335), and an
+   `extKeyUsage` that names nothing but TLS authentication, time stamping or OCSP signing is
+   `PathRefusal::ExtendedKeyUsageForbidsDocumentSigning` (section 4.2.1.12, ADR 9705). The policy tree of sections 6.1.2 to 6.1.5
    is processed too (`crates/pdf-signature/src/trust/policies.rs`), and so are the name constraints
    on directory names, `rfc822Name`, `dNSName`, URIs and IP addresses
    (`crates/pdf-signature/src/trust/names.rs`), under the initial inputs `PathInputs` carries.
@@ -413,12 +415,16 @@ says choosing them is a matter of policy (ADR 1039). **That sentence is this sta
    `certificateHold` stands whatever was issued after it, because RFC 5280 section 5.3.1 makes the
    hold the one reversible reason. A hold is `Undetermined::OnHold` (INDETERMINATE/TRY_LATER), not
    revoked, and withholds the word whatever the host accepts. The path's answer is then the worst
-   over its certificates (`crates/pdf-signature/src/revocation.rs::worst`). A list from the
+   over its certificates (`crates/pdf-signature/src/revocation.rs::worst`), and `Trust::Anchored`
+   carries every certificate's own answer beside it, because the verdict sets a revocation aside for
+   its date and one certificate's date says nothing of another's (ADR 9704). An OCSP response signed
+   by a delegate counts only where the delegate's certificate was valid at the response's
+   `producedAt` (`Undetermined::ResponderNotValidWhenItAnswered`, ADR 9706). A list from the
    certificate's own issuer that states an issuing distribution point, critical or not, and whose
    scope takes the certificate under no point says nothing about it
    (`Undetermined::ScopedByDistributionPoint`, RFC 5280 section 6.3.3 (b)), and a delta list is set aside because
    `use-deltas` is false here, said as `Undetermined::DeltaNotApplied` where nothing else answers (ADR 8629). The times the
-   report states for the signer's certificate come from those same lists, by the same section 6.3.3 (b) test (ADR 8630). A store that repeats the same bytes is read
+   report states for the signer's certificate come from those same lists, by the same section 6.3.3 (b) test (ADR 8630), and from the OCSP responses that name its issuer as well as its serial number (ADR 9706). A store that repeats the same bytes is read
    once (`Material::read`, ADR 3939), and the signature's archive joins it through an index, each item
    compared only with those sharing its signed bytes and signature value (`Material::absorb`, ADR 8782). A certificate no material covers is `Revocation::Unknown`,
    never `Revocation::Good`; a `Revoked` does not need a fresh list, because a revocation is a
@@ -437,7 +443,9 @@ says choosing them is a matter of policy (ADR 1039). **That sentence is this sta
    signature's value (`SignatureTimestamp::covers_the_signature`) — and §12.8.5's chain of document
    timestamps is established from the outside in, each earlier token asked about at the instant the
    nearest one over it that vouches for it established (`crates/pdf-signature/src/timestamp.rs::chain`,
-   ADRs 1071, 9039).
+   ADRs 1071, 9039). An established instant is used only where `timestamp.rs::Time::usable` lets it
+   be: §12.8.3.4.8 drops a token's time where any certificate of its authority's path was revoked for
+   a compromised key or for no stated reason, or for another reason before the token (ADR 9704).
 
 The answer is `Trust`. `Trust::Anchored` carries the path's length and what the material said about
 revocation; `NoPathToAnyAnchor` and `Refused` say how far the search got, and `Cut` that a bound
@@ -467,8 +475,8 @@ flowchart TD
 **Maintenance note.** Depends on: `crates/pdf-signature/src/trust.rs` (`validate_constrained`,
 `issuers_by_name`, `reach`, `SearchBound`, `Purpose::DocumentSigning`, `anchor_revocation`), `crates/pdf-signature/src/trust/policies.rs`, `crates/pdf-signature/src/trust/names.rs`,
 `crates/pdf-signature/src/revocation.rs`, `crates/pdf-signature/src/certificate_signature.rs`,
-`crates/pdf-signature/src/signature/security_store.rs`, `crates/pdf-signature/src/timestamp.rs`,
-`crates/pdf-signature/src/trusted_list.rs` (`listed_anchors`),
+`crates/pdf-signature/src/signature/security_store.rs`, `crates/pdf-signature/src/timestamp.rs`
+(`Time::usable`), `crates/pdf-signature/src/trusted_list.rs` (`listed_anchors`),
 `crates/pdf-signature/src/signature.rs` (`trust`, `trust_beside`, `StoredCertificates`,
 `with_stored`), `crates/viewer-core/src/notes.rs`
 (`signatures`, `verdicts`, `BestSignatureTime`'s use, `listed_or_local`, `candidates`, `trust_as_of`, `signature_timestamps_instant`),
@@ -476,7 +484,7 @@ flowchart TD
 `crates/viewer-core/src/viewer/navigation.rs` (`revocation_material`),
 `crates/viewer-host/src/revocation_fetch.rs`,
 `crates/pdf-signature/src/verdict.rs` (`Anchored::listed`), ADR 1039, ADR 1067, ADR 1071, ADR 2724,
-ADR 2834, ADR 3939, ADR 4059, ADR 4160, ADR 4201, ADR 4247, ADR 6005, ADR 6006, ADR 6007, ADR 6008, ADR 6054, ADR 8366, ADR 8367, ADR 8629, ADR 8630, ADR 8782, ADR 9039, ADR 9198, ADR 9238 and ADR 9335. Redraw
+ADR 2834, ADR 3939, ADR 4059, ADR 4160, ADR 4201, ADR 4247, ADR 6005, ADR 6006, ADR 6007, ADR 6008, ADR 6054, ADR 8366, ADR 8367, ADR 8629, ADR 8630, ADR 8782, ADR 9039, ADR 9198, ADR 9238, ADR 9335, ADR 9704, ADR 9705 and ADR 9706. Redraw
 it when anything here opens a socket, when a default anchor set appears, when the store or its
 certificates start being read more than once per document, when the candidates stop being chosen
 by name before their bound or a cut search stops saying so, when name chaining stops being byte comparison, when the defaults the signer's path is
@@ -625,7 +633,8 @@ or when a broken constraint stops withholding the verdict of stage 5.
    document's bytes, which is again `ChangeNotDecided`),
    then reads the `Binding` of stage 1 — `Reservation::RangeLeavesBytesUnsigned` where the range
    hides bytes, and `Reservation::ChangedAfterSigning` where the later changes are `binding::Later`
-   `NotPermitted`, `NotRanked` or `NotCompared` against §12.8.2.2's Table 257, the `/P` of
+   `NotPermitted`, `NotRanked` or `NotCompared` (or `NotExamined`, where bytes follow the range of a
+   signature that states no transform and the two states could not be compared) against §12.8.2.2's Table 257, the `/P` of
    §12.7.5.5's Table 236 in the signature's own field's `/Lock` (`signature.rs::field_lock_of`,
    ADR 5669), §12.8.2.3's Table 258 or §12.8.2.4's FieldMDP (ADR 3937). The level and the rights ranked against are the ones the
    **signed revision** states, not the current file: `signature.rs::certification` reads the `/P`
@@ -633,13 +642,18 @@ or when a broken constraint stops withholding the verdict of stage 5.
    certifies; `/Perms` adds prevention), and `signature.rs::usage_rights_of` reads Table 258's
    parameters from the `/UR3` that revision's `/Perms` names, each asked of
    `Comparison::signed_revision`, because the signed range "is known to correspond to the state of
-   the document at the time of signing" (§12.8.2.2.2); only where the signed revision states none,
-   or the two states cannot be compared, is the current file's reading used. A later update that
+   the document at the time of signing" (§12.8.2.2.2). Where the two states cannot be compared that
+   revision is still opened alone (`revision.rs::signed_revision`), and the signer's name, reason and
+   time come from it too (`signature.rs::as_stated_in`, ADR 9701); only where it states none, or
+   does not open, is the current file's reading used. What changed is ranked by what each object was
+   in the signed revision and by every way that revision reaches it
+   (`crates/pdf-signature/src/revision/reach.rs`), never by what the update calls it. A later update that
    dropped `/Perms` or loosened `/P` therefore weakens nothing, and what it changed is said beside the ranking (ADRs
    4058, 4063) — then question 2, then what the document's material said about revocation, then the host's
    `Acceptance` where that material decided nothing, then the document timestamps. A revocation that
    took effect after the signature is *proven* to have existed does not reach it (ETSI EN 319 102-1
-   clause 5.5.4) — and the reader's clock is not a proof, so without a token it does. Two checks
+   clause 5.5.4) — and the reader's clock is not a proof, so without a token it does. That is asked
+   of each certificate on the path by itself (`verdict.rs::revocation_reserves`, ADR 9704). Two checks
    run after the word is reached, and each can only withhold it, never grant it.
    `Verdict::under_policy` takes stage 4's findings and turns a `Valid` into a `Reservation` naming
    the first broken constraint of a bound policy, because §12.8.3.4.4 says handlers "shall enforce
@@ -734,8 +748,8 @@ flowchart TD
 `crates/viewer-ui/src/bin/quorra/dispatch.rs`, `crates/viewer-host/src/native_window.rs`,
 `crates/pdf-signature/src/verdict/binding.rs`, `crates/pdf-signature/src/revision.rs`
 (`Comparison::signed_revision`), `crates/pdf-signature/src/signature.rs` (`certification`,
-`field_lock_of`, `usage_rights_of`), ADR 1044, ADR 1076, ADR 2560, ADR 2834, ADR 3937, ADR 4011,
-ADR 4058, ADR 4063, ADR 5669, ADR 6054, ADR 8366, ADR 8673 and ADR 9336, `crates/pdf-signature/src/signature/security_store.rs`
+`field_lock_of`, `usage_rights_of`, `as_stated_in`), `crates/pdf-signature/src/revision/reach.rs`, ADR 1044, ADR 1076, ADR 2560, ADR 2834, ADR 3937, ADR 4011,
+ADR 4058, ADR 4063, ADR 5669, ADR 6054, ADR 8366, ADR 8673, ADR 9336, ADR 9701 and ADR 9704, `crates/pdf-signature/src/signature/security_store.rs`
 (`vri_key`, `Vri::names`). Redraw it when a second function can make a `Valid`, when the
 level or the rights stop being read from the signed revision, when the order of
 `Verdict::reached`'s checks or the `Binding` it reads changes, or when the report moves in front of the first page.
