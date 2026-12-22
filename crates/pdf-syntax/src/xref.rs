@@ -601,7 +601,14 @@ impl XrefTable {
     }
 
     /// Merges trailer keys that are not already present.
+    ///
+    /// The first trailer merged is taken whole, sharing its entries rather than copying each: the
+    /// newest section's, which every open merges first (ADR 9719).
     fn merge_trailer(&mut self, dict: &Dictionary) {
+        if self.trailer.is_empty() {
+            self.trailer = dict.clone();
+            return;
+        }
         for (key, value) in dict.iter() {
             if self.trailer.get_by_name(key).is_none() {
                 self.trailer.insert(key.clone(), value.clone());
@@ -622,11 +629,13 @@ impl XrefTable {
     /// (ADR 9466). The keys that describe a section rather than the file ([`SECTION_OWN_KEYS`])
     /// are never the newer trailer's to restate.
     fn merge_older_trailer(&mut self, dict: &Dictionary, at: usize) {
+        // The trailer is asked before the list: nearly every key of an older trailer is restated,
+        // and the list compares a key with twelve names (ADR 9719).
         let inherited = dict.iter().any(|(key, _)| {
-            !SECTION_OWN_KEYS
-                .iter()
-                .any(|own| own.as_bytes() == key.as_bytes())
-                && self.trailer.get_by_name(key).is_none()
+            self.trailer.get_by_name(key).is_none()
+                && !SECTION_OWN_KEYS
+                    .iter()
+                    .any(|own| own.as_bytes() == key.as_bytes())
         });
         if inherited {
             self.note(&repair::TRAILER_ENTRY_INHERITED, Site::Offset(at));

@@ -516,8 +516,8 @@ pub struct ViewState {
     scripting: scripts::Scripting,
     /// The work the file holds: none for a document as it opens, and what a save wrote once a host
     /// has said its bytes are on disk ([`Self::mark_written`]). What is unsaved is measured against
-    /// it.
-    in_file: Box<Work>,
+    /// it. Absent until then, so that an open makes and drops no empty one (ADR 9719).
+    in_file: Option<Box<Work>>,
 }
 
 /// One annotation a person added, and the page it belongs to.
@@ -1380,7 +1380,7 @@ impl ViewState {
             sequences_stopped: 0,
             runner: scripts::Runner::default(),
             scripting: scripts::Scripting::default(),
-            in_file: Box::default(),
+            in_file: None,
         }
     }
 

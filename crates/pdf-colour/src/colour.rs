@@ -600,6 +600,55 @@ mod tests {
     use super::{ColourSpace, GreyRoute, InkScale, RgbRoute, Tints};
     use crate::icc::Rendering;
 
+    /// Two blending spaces are equal exactly where their order puts neither first: every variant
+    /// beside every other, and each payload beside one of its own and a copy of itself.
+    #[test]
+    fn equality_agrees_with_the_order() {
+        use std::sync::Arc;
+
+        use super::{Compositing, DeviceSpots, Plane};
+
+        let calibrated = |gamma: f32| {
+            let space = ColourSpace::CalGray {
+                white: [0.9505, 1.0, 1.089],
+                black: [0.0; 3],
+                gamma,
+            };
+            Compositing::Calibrated(Arc::new(GreyRoute::of(&space).expect("a route")))
+        };
+        let additive = |gamma: f32| {
+            let space = gamma_space([gamma, 1.0, 1.0]);
+            Compositing::Additive(Arc::new(RgbRoute::of(&space).expect("a route")))
+        };
+        let spots = DeviceSpots::new(vec![Name::new(b"Spot".as_slice())], vec![], None);
+        let subtractive = |plane, press, spots: &DeviceSpots| {
+            Compositing::Subtractive(plane, press, spots.clone())
+        };
+        let make = || {
+            let none = DeviceSpots::default();
+            [
+                Compositing::Device,
+                Compositing::Grey,
+                Compositing::Luminosity(InkScale::Unit),
+                Compositing::Luminosity(InkScale::Double),
+                calibrated(1.8),
+                calibrated(2.2),
+                additive(1.8),
+                additive(2.2),
+                subtractive(Plane::Chromatic, super::assumed_press(), &none),
+                subtractive(Plane::Black, super::assumed_press(), &none),
+                subtractive(Plane::Black, super::device_ink_press(), &none),
+                subtractive(Plane::Black, super::assumed_press(), &spots),
+            ]
+        };
+        for (at, one) in make().iter().enumerate() {
+            for (beside, two) in make().iter().enumerate() {
+                assert_eq!(one == two, at == beside, "{at} beside {beside}");
+                assert_eq!(one == two, one.cmp(two).is_eq(), "{at} beside {beside}");
+            }
+        }
+    }
+
     /// The assumed press's grid, for the tests that search against it directly.
     fn assumed() -> pdf_render::BlendingSpace {
         super::assumed_press().blending_space()

@@ -181,9 +181,24 @@ impl Compositing {
     }
 }
 
+/// What `Compositing::key` and `Compositing::spots` compare, variant against variant.
+///
+/// Written out because every solid paint asks it of the group it composites in, and comparing two
+/// `CompositingKey`s built for the question was 90 instructions where this is 13: 52 thousand of
+/// a page of 574 commands (ADR 9719). The cost is a second statement of what tells two apart, which
+/// `equality_agrees_with_the_order` holds to the first.
 impl PartialEq for Compositing {
     fn eq(&self, other: &Self) -> bool {
-        self.key() == other.key() && self.spots() == other.spots()
+        match (self, other) {
+            (Self::Device, Self::Device) | (Self::Grey, Self::Grey) => true,
+            (Self::Luminosity(one), Self::Luminosity(two)) => one == two,
+            (Self::Calibrated(one), Self::Calibrated(two)) => one.identity == two.identity,
+            (Self::Additive(one), Self::Additive(two)) => one.identity == two.identity,
+            (Self::Subtractive(plane, press, spots), Self::Subtractive(other, theirs, beside)) => {
+                plane == other && press.identity == theirs.identity && spots == beside
+            }
+            _ => false,
+        }
     }
 }
 

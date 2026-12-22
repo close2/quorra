@@ -52,6 +52,25 @@ pub struct Work {
     popups_opened: BTreeMap<ObjectId, bool>,
 }
 
+/// The work of a document as it opens: none.
+static NONE: Work = Work {
+    edited: BTreeMap::new(),
+    imported: BTreeMap::new(),
+    reset: BTreeSet::new(),
+    appended: Vec::new(),
+    served: Vec::new(),
+    added: Vec::new(),
+    retyped: BTreeMap::new(),
+    removed: BTreeMap::new(),
+    moved: BTreeMap::new(),
+    filed: Vec::new(),
+    unfiled: Vec::new(),
+    drawn: BTreeMap::new(),
+    one_widget: BTreeSet::new(),
+    annotations_hidden: BTreeMap::new(),
+    popups_opened: BTreeMap::new(),
+};
+
 impl ViewState {
     /// What a save would write now, copied: what a host keeps beside the bytes of a save until it
     /// knows they are on disk, and then hands to [`Self::mark_written`].
@@ -134,7 +153,7 @@ impl ViewState {
     ///
     /// Not what this state holds: a person goes on editing while a host writes.
     pub fn mark_written(&mut self, work: Work) {
-        *self.in_file = work;
+        self.in_file = Some(Box::new(work));
     }
 
     /// Records that the file holds everything this view state does ([`Self::mark_written`] for
@@ -150,6 +169,8 @@ impl ViewState {
     /// every command and before every script.
     #[must_use]
     pub fn unsaved(&self) -> bool {
+        // not a repair: a document as it opens holds no work, and nothing of the file is read.
+        let in_file = self.in_file.as_deref().unwrap_or(&NONE);
         let Work {
             edited,
             imported,
@@ -166,7 +187,7 @@ impl ViewState {
             one_widget,
             annotations_hidden,
             popups_opened,
-        } = self.in_file.as_ref();
+        } = in_file;
         *edited != self.edited
             || *imported != self.imported
             || *reset != self.reset
