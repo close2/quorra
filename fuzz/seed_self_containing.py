@@ -155,41 +155,64 @@ def free_records():
     return bytes(out)
 
 
-def templates_holding_itself():
-    """C05: a signed revision whose `/Templates` node is its own two kids, and an update after it."""
-    first = bytearray(
+def signed_then_updated(catalog, rest, update):
+    """A signed revision with `catalog`'s entries and `rest` from object 6, and an update after it
+    writing `update`, pairs of an object number and its body in ascending order."""
+    file = bytearray(
         assemble(
             [
                 b"<< /Type /Catalog /Pages 2 0 R /Perms << /DocMDP 4 0 R >> "
-                b"/AcroForm << /Fields [5 0 R] /SigFlags 3 >> /Names << /Templates 6 0 R >> >>",
+                b"/AcroForm << /Fields [5 0 R] /SigFlags 3 >> %s >>" % catalog,
                 b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
                 b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>",
                 b"<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached "
                 b"/ByteRange [0000000000 0000000000 0000000000 0000000000] /Contents <00112233> >>",
                 b"<< /FT /Sig /T (Signature1) /V 4 0 R /Subtype /Widget >>",
-                b"<< /Kids [6 0 R 6 0 R] >>",
+                *rest,
             ]
         )
     )
-    opens = first.index(b"<00112233>")
+    opens = file.index(b"<00112233>")
     closes = opens + len(b"<00112233>")
-    ranges = b"[%010d %010d %010d %010d]" % (0, opens, closes, len(first) - closes)
-    first = first.replace(b"[0000000000 0000000000 0000000000 0000000000]", ranges)
-    previous = first.rindex(b"xref\n0 ")
-    moved = len(first)
-    first += b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>\nendobj\n"
-    at = len(first)
-    first += (
-        b"xref\n3 1\n%010d 00000 n \ntrailer\n<< /Size 7 /Root 1 0 R /Prev %d >>\n"
-        b"startxref\n%d\n%%%%EOF\n" % (moved, previous, at)
+    ranges = b"[%010d %010d %010d %010d]" % (0, opens, closes, len(file) - closes)
+    file = file.replace(b"[0000000000 0000000000 0000000000 0000000000]", ranges)
+    previous = file.rindex(b"xref\n0 ")
+    table = b""
+    for number, body in update:
+        table += b"%d 1\n%010d 00000 n \n" % (number, len(file))
+        file += b"%d 0 obj\n" % number + body + b"\nendobj\n"
+    size = max(5 + len(rest), *(number for number, _ in update)) + 1
+    at = len(file)
+    file += (
+        b"xref\n%strailer\n<< /Size %d /Root 1 0 R /Prev %d >>\nstartxref\n%d\n%%%%EOF\n"
+        % (table, size, previous, at)
     )
-    return bytes(first)
+    return bytes(file)
+
+
+def templates_holding_itself():
+    """C05: a signed revision whose `/Templates` node is its own two kids, and an update after it."""
+    return signed_then_updated(
+        b"/Names << /Templates 6 0 R >>",
+        [b"<< /Kids [6 0 R 6 0 R] >>"],
+        [(3, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>")],
+    )
+
+
+def kids_naming_the_next_thirty_times():
+    """3235-C01: an added signature field over 30^8 paths of kids, in nine objects."""
+    kids = [
+        b"<< %s /Kids [%s] >>"
+        % (b"/FT /Sig /T (a)" if number == 6 else b"", b"%d 0 R " % (number + 1) * 30)
+        for number in range(6, 14)
+    ]
+    return signed_then_updated(b"", [], list(enumerate([*kids, b"<< >>"], 6)))
 
 
 SEEDS = {
     "page": [function_tree, inflating_profile, value_holding_itself],
     "document": [free_records],
-    "signed_document": [templates_holding_itself],
+    "signed_document": [templates_holding_itself, kids_naming_the_next_thirty_times],
     "edits": [value_holding_itself, deep_name, ink_holding_itself, thread_last_reply_first],
 }
 

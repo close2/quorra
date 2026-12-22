@@ -14,7 +14,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use pdf_syntax::{Dictionary, Document, Object};
+use pdf_syntax::{Dictionary, Document, Object, ObjectId};
+
+use super::steps;
 
 /// The bytes of stream data one reader of the walk may hold before the next takes over.
 ///
@@ -37,8 +39,13 @@ pub(super) struct Ways {
     pub(super) store: bool,
     /// Through anything that is none of the other ways.
     pub(super) elsewhere: bool,
-    /// As an appearance: the objects whose `/AP` names it (§12.5.5).
-    pub(super) appearance_of: BTreeSet<u32>,
+    /// As an appearance, or an appearance dictionary (§12.5.5).
+    pub(super) appearance: bool,
+    /// As a member of a page's `/Annots` or of a form's `/Fields`, or as a kid of one: a place
+    /// where an annotation or a field stands and nothing else does.
+    pub(super) listed: bool,
+    /// As the `/V` of such a member: a field's value.
+    pub(super) value: bool,
     /// As the value of a page's `/Annots` (Table 31).
     pub(super) annots: bool,
     /// As the value of a form's `/Fields` (Table 224).
@@ -46,14 +53,68 @@ pub(super) struct Ways {
 }
 
 impl Ways {
-    /// Whether nothing but the `/AP` entries of `owners` reaches the object.
-    pub(super) fn only_appearances_of(&self, owners: &BTreeSet<u32>) -> bool {
-        !self.drawn && !self.store && !self.elsewhere && self.appearance_of.is_subset(owners)
+    /// Whether nothing but `/AP` entries reaches the object.
+    pub(super) fn only_appearances(&self) -> bool {
+        !self.drawn && !self.store && !self.elsewhere && !self.listed && !self.value
     }
 
     /// Whether nothing but the document security store reaches the object.
     pub(super) fn only_the_store(&self) -> bool {
-        !self.drawn && !self.elsewhere && self.appearance_of.is_empty()
+        !self.drawn && !self.elsewhere && !self.appearance && !self.listed && !self.value
+    }
+
+    /// Whether the revision names the object for anything but the place of an annotation or a
+    /// field, a field's value, or the store.
+    pub(super) fn for_another_use(&self) -> bool {
+        self.drawn || self.elsewhere || self.appearance || self.annots || self.fields
+    }
+}
+
+/// An appearance, or an appearance dictionary, at the level of an `/AP` entry it was read at.
+type Shown = (u32, u8);
+
+/// How one state's annotations lead to their appearances.
+///
+/// Many annotations may name one appearance dictionary of many states, so a dictionary that is an
+/// object of its own is read once and the annotations showing it are kept beside it, rather than
+/// beside every state it holds.
+#[derive(Debug, Default)]
+struct Appearances {
+    /// What each object names in an `/AP` of its own, and which objects do.
+    shown_by: BTreeMap<Shown, BTreeSet<u32>>,
+    /// What each appearance dictionary that is an object of its own names.
+    holds: BTreeMap<Shown, Vec<Shown>>,
+}
+
+/// What the walk of the signed revision heard.
+#[derive(Debug, Default)]
+pub(super) struct Reached {
+    /// The ways each watched object is reached; one that is not has no entry.
+    pub(super) ways: BTreeMap<u32, Ways>,
+    /// What its annotations show.
+    appearances: Appearances,
+}
+
+impl Reached {
+    /// The objects that the `/AP` of an object not among `owners` leads to.
+    pub(super) fn shown_by_others(&self, owners: &BTreeSet<u32>) -> BTreeSet<u32> {
+        let mut entered: BTreeSet<Shown> = self
+            .appearances
+            .shown_by
+            .iter()
+            .filter(|(_, by)| !by.is_subset(owners))
+            .map(|(&shown, _)| shown)
+            .collect();
+        let mut waiting: Vec<Shown> = entered.iter().copied().collect();
+        while let Some(shown) = waiting.pop() {
+            for &held in self.appearances.holds.get(&shown).into_iter().flatten() {
+                steps::step();
+                if entered.insert(held) {
+                    waiting.push(held);
+                }
+            }
+        }
+        entered.into_iter().map(|(number, _)| number).collect()
     }
 }
 
@@ -69,25 +130,31 @@ enum Through {
     /// A stream outside the page tree, or resources there, and what those lead to. Their keys
     /// are names the file chose, so none of them means what it means in an annotation.
     Shown,
+    /// A page's `/Annots`, a form's `/Fields` and a field's `/Kids`: annotations and fields.
+    Listed,
     /// Everything else.
     Elsewhere,
 }
 
 /// How `signed` reaches each object of `watched`; one it does not reach has no entry.
 ///
+/// An object only an update defines is watched with the generation the update gave it: §7.3.10
+/// identifies an object by both numbers, so a reference that states another generation is to an
+/// object nobody defined, before the update and after it.
+///
 /// Each object is entered at most once per [`Through`], so the walk is linear in the signed
 /// revision, whose every byte the digest has read already. It has no bound of its own: one that
 /// stopped short would answer that an object is reached no other way without having looked.
-pub(super) fn ways(signed: &Document, watched: &BTreeSet<u32>) -> BTreeMap<u32, Ways> {
+pub(super) fn ways(signed: &Document, watched: &BTreeMap<u32, Option<u16>>) -> Reached {
     let mut walk = Walk {
         watched,
-        found: BTreeMap::new(),
+        found: Reached::default(),
         entered: HashSet::new(),
         waiting: Vec::new(),
     };
     let root = match signed.trailer().get("Root") {
-        Some(Object::Reference(id)) => id.number,
-        _ => 0,
+        Some(&Object::Reference(id)) => id,
+        _ => ObjectId::new(0, 0),
     };
     if let Some(ways) = walk.ways_of(root) {
         ways.drawn = true;
@@ -99,6 +166,7 @@ pub(super) fn ways(signed: &Document, watched: &BTreeSet<u32>) -> BTreeMap<u32, 
     }
     if let Ok(catalog) = signed.catalog() {
         for (key, value) in catalog.iter() {
+            let root = root.number;
             match key.as_bytes() {
                 b"Pages" => walk.object(signed, value, Through::PageTree, root),
                 b"DSS" => walk.object(signed, value, Through::Store, root),
@@ -129,10 +197,11 @@ pub(super) fn ways(signed: &Document, watched: &BTreeSet<u32>) -> BTreeMap<u32, 
 
 /// What the walk has found and has still to enter.
 struct Walk<'a> {
-    /// The object numbers whose ways are wanted.
-    watched: &'a BTreeSet<u32>,
+    /// The object numbers whose ways are wanted, one the signed revision does not define with the
+    /// generation it was defined at since.
+    watched: &'a BTreeMap<u32, Option<u16>>,
     /// Their ways, as far as they have been heard.
-    found: BTreeMap<u32, Ways>,
+    found: Reached,
     /// What has been entered, once per way of entering it.
     entered: HashSet<(u32, Through)>,
     /// What is still to be entered.
@@ -140,11 +209,12 @@ struct Walk<'a> {
 }
 
 impl Walk<'_> {
-    /// The ways of `number`, where they are wanted.
-    fn ways_of(&mut self, number: u32) -> Option<&mut Ways> {
-        self.watched
-            .contains(&number)
-            .then(|| self.found.entry(number).or_default())
+    /// The ways of the object `id` names, where they are wanted.
+    fn ways_of(&mut self, id: ObjectId) -> Option<&mut Ways> {
+        let defined_since = self.watched.get(&id.number)?;
+        defined_since
+            .is_none_or(|generation| generation == id.generation)
+            .then(|| self.found.ways.entry(id.number).or_default())
     }
 
     /// Puts `number` among what is still to be entered, once per `through`.
@@ -158,10 +228,11 @@ impl Walk<'_> {
     fn object(&mut self, document: &Document, object: &Object, through: Through, holder: u32) {
         match object {
             Object::Reference(id) => {
-                if let Some(ways) = self.ways_of(id.number) {
+                if let Some(ways) = self.ways_of(*id) {
                     match through {
                         Through::PageTree | Through::Content => ways.drawn = true,
                         Through::Store => ways.store = true,
+                        Through::Listed => ways.listed = true,
                         Through::Shown | Through::Elsewhere => ways.elsewhere = true,
                     }
                 }
@@ -175,7 +246,7 @@ impl Walk<'_> {
             Object::Dictionary(dict) => self.dictionary(document, dict, through, holder),
             Object::Stream(stream) => {
                 let through = match through {
-                    Through::Elsewhere => Through::Shown,
+                    Through::Elsewhere | Through::Listed => Through::Shown,
                     through => through,
                 };
                 self.dictionary(document, &stream.dict, through, holder);
@@ -195,28 +266,44 @@ impl Walk<'_> {
         for (key, value) in dict.iter() {
             let key = key.as_bytes();
             let next = match (through, key) {
-                // Back to the page or the field above, which the walk came from; and Table 357's
-                // `/Stm`, which says which stream a marked-content identifier is counted in.
-                (Through::PageTree, b"Parent")
-                | (Through::Elsewhere, b"Parent" | b"P" | b"Stm") => {
+                // Back to the page or the field above, which the walk came from — unless nothing
+                // is there: what an update puts there gives the page or field below it entries.
+                (Through::PageTree | Through::Elsewhere | Through::Listed, b"Parent") => {
+                    if let Object::Reference(id) = value
+                        && self.watched.get(&id.number).is_some_and(Option::is_some)
+                        && let Some(ways) = self.ways_of(*id)
+                    {
+                        ways.elsewhere = true;
+                    }
                     continue;
                 }
-                (Through::Elsewhere, b"AP") => {
+                // The annotation's page; and Table 357's `/Stm`, which says which stream a
+                // marked-content identifier is counted in.
+                (Through::Elsewhere | Through::Listed, b"P" | b"Stm") => continue,
+                (Through::Elsewhere | Through::Listed, b"AP") => {
                     self.appearance(document, value, holder);
                     continue;
                 }
-                (Through::Elsewhere, b"Resources" | b"DR") => Through::Shown,
+                (Through::Elsewhere | Through::Listed, b"Resources" | b"DR") => Through::Shown,
                 (Through::PageTree, b"Kids") => Through::PageTree,
                 (Through::PageTree, b"Contents" | b"Resources") => Through::Content,
-                (Through::PageTree, _) => Through::Elsewhere,
+                (Through::PageTree, b"Annots")
+                | (Through::Elsewhere, b"Fields")
+                | (Through::Listed, b"Kids") => Through::Listed,
+                (Through::PageTree | Through::Listed, _) => Through::Elsewhere,
                 (through, _) => through,
             };
             if let Object::Reference(id) = value
-                && let Some(ways) = self.ways_of(id.number)
+                && let Some(ways) = self.ways_of(*id)
             {
-                match key {
-                    b"Annots" if through == Through::PageTree => ways.annots = true,
-                    b"Fields" if through == Through::Elsewhere => ways.fields = true,
+                match (through, key) {
+                    (Through::PageTree, b"Annots") => ways.annots = true,
+                    (Through::Elsewhere, b"Fields") => ways.fields = true,
+                    (Through::Listed, b"V") => {
+                        ways.value = true;
+                        self.enter(id.number, Through::Elsewhere);
+                        continue;
+                    }
                     _ => {}
                 }
             }
@@ -231,19 +318,42 @@ impl Walk<'_> {
     /// multiple appearance streams corresponding to different appearance states of the
     /// annotation." What a stream found so leads to in its turn — its fonts, its images — is
     /// shared by whatever else names it, and is reached [`Through::Shown`].
+    ///
+    /// A dictionary that is an object of its own is read once for each level it is named at, and
+    /// what it holds is kept under its own number ([`Appearances`]).
     fn appearance(&mut self, document: &Document, value: &Object, holder: u32) {
-        let mut level = vec![value.clone()];
-        for _ in 0..3 {
+        // Each entry with what names it: the dictionary object it stands in, or else the holder.
+        let mut level: Vec<(Option<Shown>, Object)> = vec![(None, value.clone())];
+        for depth in 0..3_u8 {
             let mut beneath = Vec::new();
-            for entry in level {
-                if let Object::Reference(id) = entry
-                    && let Some(ways) = self.ways_of(id.number)
-                {
-                    ways.appearance_of.insert(holder);
+            for (within, entry) in level {
+                steps::step();
+                let mut within = within;
+                if let Object::Reference(id) = entry {
+                    if let Some(ways) = self.ways_of(id) {
+                        ways.appearance = true;
+                    }
+                    let shown = (id.number, depth);
+                    let appearances = &mut self.found.appearances;
+                    let is_new = !appearances.shown_by.contains_key(&shown);
+                    // The entry of the map says the object was read at this level, whoever named it.
+                    let by = appearances.shown_by.entry(shown).or_default();
+                    match within {
+                        None => {
+                            by.insert(holder);
+                        }
+                        Some(dictionary) => {
+                            appearances.holds.entry(dictionary).or_default().push(shown);
+                        }
+                    }
+                    if !is_new {
+                        continue;
+                    }
+                    within = Some(shown);
                 }
                 match (document.resolve(&entry), entry) {
                     (Object::Dictionary(states), _) => {
-                        beneath.extend(states.iter().map(|(_, state)| state.clone()));
+                        beneath.extend(states.iter().map(|(_, state)| (within, state.clone())));
                     }
                     (_, Object::Reference(id)) => self.enter(id.number, Through::Elsewhere),
                     (other, _) => self.object(document, &other, Through::Elsewhere, holder),
@@ -253,7 +363,7 @@ impl Walk<'_> {
         }
         // An `/AP` that is no appearance dictionary — §7.7.4's name dictionary spells a name tree
         // so — is what any other entry is.
-        for deeper in level {
+        for (_, deeper) in level {
             self.object(document, &deeper, Through::Elsewhere, holder);
         }
     }

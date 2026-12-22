@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use pdf_syntax::{Dictionary, Document, Object, ObjectId};
 
-use super::same_value;
+use super::{same_value, steps};
 
 /// How many fields and widgets of one revision's interactive form are walked.
 ///
@@ -59,6 +59,8 @@ pub(super) struct Form {
     pub(super) lost: BTreeMap<u32, BTreeSet<usize>>,
     /// Whether either state's form holds more than was walked.
     pub(super) cut: bool,
+    /// What the fields of each state lead to, where an object that is no field changed.
+    parts: Vec<Parts>,
 }
 
 impl Form {
@@ -100,33 +102,79 @@ impl Form {
                 form.lost.entry(number).or_default().insert(index);
             }
         }
-        let loose: BTreeSet<u32> = changed
-            .iter()
-            .copied()
-            .filter(|number| !form.of.contains_key(number))
-            .collect();
-        if !loose.is_empty() {
-            form.attribute(current, &now.numbers, &loose);
-            form.attribute(signed, &then.numbers, &loose);
+        if changed.iter().any(|number| !form.of.contains_key(number)) {
+            form.parts = vec![
+                Parts::of(current, now.numbers),
+                Parts::of(signed, then.numbers),
+            ];
         }
         form
     }
 
-    /// The fields `number` is, or belongs to.
-    pub(super) fn owners(&self, number: u32) -> impl Iterator<Item = &Field> {
-        self.of
-            .get(&number)
+    /// For each object that is, or belongs to, a field `wanted` holds of, the first such field.
+    ///
+    /// The fields are followed to their parts in their order and an object is entered for the
+    /// first field that leads to it and for no other, so the cost is that of the parts however
+    /// many fields share them. A field the current state lost is asked after those it holds.
+    pub(super) fn first_owners(&self, wanted: impl Fn(&Field) -> bool) -> BTreeMap<u32, &Field> {
+        let holds: Vec<bool> = self.fields.iter().map(wanted).collect();
+        let first = |of: &BTreeSet<usize>| {
+            of.iter()
+                .copied()
+                .find(|&index| holds.get(index).copied().unwrap_or(false))
+        };
+        let mut owners: BTreeMap<u32, usize> = self
+            .of
+            .iter()
+            .filter_map(|(&number, of)| Some((number, first(of)?)))
+            .collect();
+        let fields = owners.clone();
+        for parts in &self.parts {
+            let mut order: Vec<(usize, u32)> = parts
+                .fields
+                .iter()
+                .filter_map(|number| Some((*fields.get(number)?, *number)))
+                .collect();
+            order.sort_unstable();
+            let mut entered: BTreeSet<u32> = BTreeSet::new();
+            for (index, field) in order {
+                let mut waiting = vec![field];
+                while let Some(number) = waiting.pop() {
+                    for &part in parts.leads.get(&number).into_iter().flatten() {
+                        steps::step();
+                        if entered.insert(part) {
+                            // An object that is a field in the other state is that field alone.
+                            if !self.of.contains_key(&part) {
+                                let owner = owners.entry(part).or_insert(index);
+                                *owner = (*owner).min(index);
+                            }
+                            waiting.push(part);
+                        }
+                    }
+                }
+            }
+        }
+        for (&number, lost) in &self.lost {
+            if let Some(index) = first(lost) {
+                owners.entry(number).or_insert(index);
+            }
+        }
+        owners
             .into_iter()
-            .chain(self.lost.get(&number))
-            .flatten()
-            .filter_map(|&index| self.fields.get(index))
+            .filter_map(|(number, index)| Some((number, self.fields.get(index)?)))
+            .collect()
     }
 
-    /// The fields `number` is an ancestor of, or is.
-    pub(super) fn beneath(&self, number: u32) -> impl Iterator<Item = &Field> {
-        self.fields
-            .iter()
-            .filter(move |field| field.under.contains(&number))
+    /// For each object that is a field `wanted` holds of, or an ancestor of one, the first such
+    /// field.
+    pub(super) fn first_beneath(&self, wanted: impl Fn(&Field) -> bool) -> BTreeMap<u32, &Field> {
+        let mut first = BTreeMap::new();
+        for field in self.fields.iter().filter(|field| wanted(field)) {
+            for &number in &field.under {
+                first.entry(number).or_insert(field);
+            }
+        }
+        first
     }
 
     /// Whether `number` is a field in either state of the form.
@@ -225,14 +273,21 @@ impl Form {
             );
         }
     }
+}
 
-    /// Places each object of `loose` under the fields of `document` that lead to it.
-    ///
-    /// Each object is read once however many fields share it, and the references are then followed
-    /// backwards from the changed ones, so a form whose fields all draw with one font costs that
-    /// font once.
-    fn attribute(&mut self, document: &Document, fields: &BTreeSet<u32>, loose: &BTreeSet<u32>) {
-        let mut named_by: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+/// What the fields of one state lead to.
+#[derive(Debug, Default)]
+struct Parts {
+    /// The fields and widgets, by object number.
+    fields: BTreeSet<u32>,
+    /// What each field, and each part of one, names that is no field itself.
+    leads: BTreeMap<u32, Vec<u32>>,
+}
+
+impl Parts {
+    /// What `fields` lead to in `document`, each object read once however many of them share it.
+    fn of(document: &Document, fields: BTreeSet<u32>) -> Self {
+        let mut leads: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
         let mut entered: BTreeSet<Led> = BTreeSet::new();
         let mut waiting: Vec<Led> = fields
             .iter()
@@ -249,32 +304,17 @@ impl Form {
                 &mut names,
             );
             for next in names {
+                steps::step();
                 if fields.contains(&next.to) {
                     continue;
                 }
-                named_by.entry(next.to).or_default().push(at.to);
+                leads.entry(at.to).or_default().push(next.to);
                 if entered.insert(next) {
                     waiting.push(next);
                 }
             }
         }
-        for &number in loose {
-            let mut back = vec![number];
-            let mut passed = BTreeSet::from([number]);
-            while let Some(at) = back.pop() {
-                for &from in named_by.get(&at).into_iter().flatten() {
-                    if !passed.insert(from) {
-                        continue;
-                    }
-                    if fields.contains(&from) {
-                        let owners = self.of.get(&from).cloned().unwrap_or_default();
-                        self.of.entry(number).or_default().extend(owners);
-                    } else {
-                        back.push(from);
-                    }
-                }
-            }
-        }
+        Self { fields, leads }
     }
 }
 

@@ -1334,7 +1334,12 @@ fn three_dimensional_stream_format(exam: &Examination<'_>, findings: &mut Findin
             return;
         }
         let shared = document.get_key(annotation, "3DD");
-        let names_it = shared.as_dict().unwrap_or(annotation);
+        // A stream has a dictionary of its own (§7.3.8.1) and is not one: named here, it is the
+        // artwork itself.
+        let names_it = match &shared {
+            Object::Dictionary(reference) => reference,
+            _ => annotation,
+        };
         let artwork = document.get_key(names_it, "3DD");
         let Some(stream) = artwork.as_stream() else {
             return;
@@ -3432,6 +3437,25 @@ mod tests {
             1,
             "a PDF name is case-sensitive, so u3d is not U3D"
         );
+
+        // Table 311 makes `/Type` optional, so a stream the annotation names directly is judged
+        // whether or not it states one.
+        let untyped = |entries: &str| {
+            document(&[
+                "<< /Type /Catalog /Pages 2 0 R >>",
+                "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Annots [4 0 R] >>",
+                "<< /Type /Annot /Subtype /3D /Rect [0 0 1 1] /F 4 /3DD 5 0 R >>",
+                &format!("<< {entries} /Length 0 >>\nstream\n\nendstream"),
+            ])
+        };
+        for (entries, expected) in [("/Subtype /STEP", 1), ("", 1), ("/Subtype /PRC", 0)] {
+            assert_eq!(
+                faults(&untyped(entries), three_dimensional_stream_format),
+                expected,
+                "a stream without /Type stating {entries:?}"
+            );
+        }
 
         let rich_media = document(&[
             "<< /Type /Catalog /Pages 2 0 R >>",

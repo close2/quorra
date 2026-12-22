@@ -632,3 +632,206 @@ fn a_signature_dictionary_rewritten_by_an_update_is_read_from_the_revision_it_si
         Some(Modification::None)
     );
 }
+
+/// **A signature below an added field is found however many levels down it is** (§12.7.4.1: "An
+/// interactive PDF processor shall not limit the range of inheritance for field dictionaries").
+#[test]
+fn a_signature_ten_kids_below_an_added_field_is_signing() {
+    let catalog = "<< /Type /Catalog /Pages 2 0 R /Perms << /DocMDP 4 0 R >> \
+                   /AcroForm << /Fields [5 0 R 10 0 R] /SigFlags 3 >> >>";
+    let with = |value: &str| {
+        let mut objects = vec![(1, catalog.to_owned())];
+        for number in 10..20_u32 {
+            let above = if number == 10 {
+                "/FT /Sig".to_owned()
+            } else {
+                format!("/Parent {} 0 R", number - 1)
+            };
+            objects.push((
+                number,
+                format!("<< {above} /T (a) /Kids [{} 0 R] >>", number + 1),
+            ));
+        }
+        objects.push((20, format!("<< /Parent 19 0 R /T (a) {value} >>")));
+        objects.push((21, SECOND_VALUE.to_owned()));
+        let objects: Vec<(u32, &str)> = objects
+            .iter()
+            .map(|(number, body)| (*number, body.as_str()))
+            .collect();
+        after(signed_file(&[]), &objects)
+    };
+    permitted(&with("/V 21 0 R"), Modification::FormFilling);
+    refused(&with(""), Modification::FormFilling);
+}
+
+/// **A signature the walk of the signed form did not come to is still one the signer saw.** The
+/// walk stops at a depth; the dictionary the update rewrote says what it was.
+#[test]
+fn a_signature_below_the_walk_of_the_signed_form_is_not_a_new_one() {
+    let mut fields: Vec<String> = (7..47_u32)
+        .map(|number| format!("<< /T (a) /Kids [{} 0 R] >>", number + 1))
+        .collect();
+    fields.push("<< /FT /Sig /T (Approval) /V 48 0 R >>".to_owned());
+    fields.push(SECOND_VALUE.to_owned());
+    let mut extra = vec![CONTENT];
+    extra.extend(fields.iter().map(String::as_str));
+    let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>";
+    let replaced = SECOND_VALUE.replace("0badcafe", "0badbeef");
+    let comparison = after(
+        signed_with_page(FORM, page, &extra),
+        &[(48, &replaced), (49, "<< /FT /Sig /T (b) /V 48 0 R >>")],
+    );
+    refused(&comparison, Modification::FormFilling);
+}
+
+/// The catalog of the signing tests with an entry naming object 50, which nothing defines.
+fn waiting_in_the_catalog(entry: &str) -> String {
+    CATALOG.replace("/AcroForm", &format!("{entry} /AcroForm"))
+}
+
+/// **What the signed revision left undefined, an update that defines it changes** (§7.3.10: a
+/// reference to an undefined object "shall be treated as a reference to the null object"). The
+/// signed catalog's layers were null; whatever the update calls the object that switches them, it
+/// switched them.
+#[test]
+fn an_object_the_signed_catalog_was_left_waiting_for_is_not_what_the_update_calls_it() {
+    let layers = "/OCGs [6 0 R] /D << /OFF [6 0 R] >>";
+    let timestamp = "<< /Type /DocTimeStamp /ByteRange [0 1 2 3] /Contents <0badcafe> >>";
+    let field = format!("<< /FT /Sig /T (t) /V 60 0 R {layers} >>");
+    let note = format!("<< /Type /Annot /Subtype /Text /Rect [0 0 0 0] {layers} >>");
+    let page =
+        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Contents 7 0 R {layers} >>");
+    let layer = "<< /Type /OCG /Name (Terms) >>";
+    let waiting = waiting_in_the_catalog("/OCProperties 50 0 R");
+    let signed = || signed_file_under(&waiting, &[layer]);
+    refused(
+        &after(signed(), &[(50, &field), (60, timestamp)]),
+        Modification::None,
+    );
+    refused(
+        &after(signed(), &[(50, &field), (60, SECOND_VALUE)]),
+        Modification::FormFilling,
+    );
+    refused(
+        &after(signed(), &[(50, &note)]),
+        Modification::FormFillingAndAnnotation,
+    );
+    let template = CATALOG_WITH_A_TEMPLATE.replace("/Names", "/OCProperties 50 0 R /Names");
+    refused(
+        &after(
+            signed_file_under(&template, &[TEMPLATE, TEMPLATE_CONTENT]),
+            &[(50, &page)],
+        ),
+        Modification::FormFilling,
+    );
+    // The value of a timestamp field, waited for as something else: the field beside it is
+    // validation material and the value is not, so the update is not one Table 257 disregards.
+    let value = timestamp.replace(
+        "/Type /DocTimeStamp",
+        &format!("/Type /DocTimeStamp {layers}"),
+    );
+    let field = "<< /FT /Sig /T (t) /V 50 0 R >>";
+    let judgement = after(signed(), &[(50, &value), (60, field)]).against(Modification::None);
+    assert!(
+        matches!(judgement, Judgement::NotClassified { .. }),
+        "{judgement:?}"
+    );
+}
+
+/// The entries a page takes from the node its `/Parent` names (Table 31) are the page's, and so
+/// are its resources: a node or a resource dictionary supplied later is no signature field and no
+/// template's page.
+#[test]
+fn a_parent_or_resources_the_signed_page_was_left_waiting_for_are_the_pages() {
+    let page = "<< /Type /Page /Parent 50 0 R /Contents 6 0 R >>";
+    let node = "<< /FT /Sig /T (t) /V 60 0 R /MediaBox [0 0 90 90] /Rotate 90 >>";
+    let comparison = after(
+        signed_with_page(CATALOG, page, &[CONTENT]),
+        &[(50, node), (60, SECOND_VALUE)],
+    );
+    refused(&comparison, Modification::FormFilling);
+
+    let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Resources 50 0 R >>";
+    let resources = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Contents 7 0 R \
+                     /XObject << /Im0 7 0 R >> >>";
+    let signed = signed_with_page(CATALOG_WITH_A_TEMPLATE, page, &[TEMPLATE, TEMPLATE_CONTENT]);
+    refused(
+        &after(signed, &[(50, resources)]),
+        Modification::FormFilling,
+    );
+}
+
+/// The controls: a page's `/Annots` and a form's `/Fields` are where an annotation and a field are
+/// put, so one supplied under a number they already named is what it is; and a reference at another
+/// generation names another object, which the update did not define.
+#[test]
+fn an_annotation_or_field_the_signed_arrays_were_left_waiting_for_is_what_it_is() {
+    let note = "<< /Type /Annot /Subtype /Text /Rect [0 0 0 0] >>";
+    let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Annots [50 0 R] >>";
+    let comparison = after(signed_with_page(CATALOG, page, &[]), &[(50, note)]);
+    permitted(&comparison, Modification::FormFillingAndAnnotation);
+    refused(&comparison, Modification::FormFilling);
+
+    let form = CATALOG.replace("[5 0 R]", "[5 0 R 50 0 R]");
+    let comparison = after(
+        signed_file_under(&form, &[]),
+        &[(50, "<< /FT /Sig /T (t) /V 60 0 R >>"), (60, SECOND_VALUE)],
+    );
+    permitted(&comparison, Modification::FormFilling);
+
+    // The value a signed signature field was left waiting for is a signature or nothing.
+    let empty = "<< /FT /Sig /T (Approval) /V 50 0 R >>";
+    let form = CATALOG.replace("[5 0 R]", "[5 0 R 6 0 R]");
+    let signed = || signed_file_under(&form, &[empty]);
+    permitted(
+        &after(signed(), &[(50, SECOND_VALUE)]),
+        Modification::FormFilling,
+    );
+    refused(
+        &after(signed(), &[(50, note)]),
+        Modification::FormFillingAndAnnotation,
+    );
+
+    let comparison = after(
+        signed_file_under(&waiting_in_the_catalog("/OCProperties 50 1 R"), &[]),
+        &[(50, note)],
+    );
+    permitted(&comparison, Modification::FormFillingAndAnnotation);
+}
+
+/// **An instantiated page carries what its template carries** (§12.7.7). An annotation written in
+/// the page's own array has no object number, so nothing but this comparison sees it; the same
+/// holds for the page's actions and its transparency group.
+#[test]
+fn a_page_with_what_its_template_lacks_is_not_that_template() {
+    let square = "<< /Type /Annot /Subtype /Square /Rect [0 0 5 5] >>";
+    let with = |template: &str, page: &str| {
+        let template = TEMPLATE.replace("/Contents", &format!("{template} /Contents"));
+        let added =
+            format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Contents 7 0 R {page} >>");
+        after(
+            signed_file_under(
+                CATALOG_WITH_A_TEMPLATE,
+                &[&template, TEMPLATE_CONTENT, square],
+            ),
+            &[
+                (2, "<< /Type /Pages /Count 2 /Kids [3 0 R 9 0 R] >>"),
+                (9, &added),
+            ],
+        )
+    };
+    let direct = "/Annots [<< /Type /Annot /Subtype /FreeText /Rect [0 0 9 9] /DA (/F0 9 Tf) \
+                  /Contents (Paid) >>]";
+    let actions = "/AA << /O << /S /URI /URI (http://example.com) >> >>";
+    let group = "/Group << /S /Transparency /CS /DeviceCMYK >>";
+    let signed_one = "/Annots [8 0 R]";
+    for carried in [direct, actions, group, signed_one] {
+        refused(&with("", carried), Modification::FormFilling);
+        permitted(&with(carried, carried), Modification::FormFilling);
+    }
+    refused(&with(group, ""), Modification::FormFilling);
+    permitted(
+        &with("", "/LastModified (D:20260101000000Z)"),
+        Modification::FormFilling,
+    );
+}

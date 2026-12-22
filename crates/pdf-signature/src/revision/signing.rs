@@ -1,18 +1,12 @@
 //! Which signatures each state of a document holds, so that applying one, taking one away and
 //! drawing an empty field are told apart (ISO 32000-2 §12.8.2.2.2, Table 257's "signing").
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use pdf_syntax::{Dictionary, Document, Object};
 
-use super::{Bucket, MAX_FIELD_ANCESTRY, dictionary_of, field_type};
+use super::{Bucket, MAX_FIELD_ANCESTRY, field_type, steps};
 use crate::signature::{self, Signature};
-
-/// How many levels of kids an added signature field is searched for the signature it holds.
-///
-/// §12.7.4.1 states no bound; a signature deeper than this is not found, and the field is then
-/// refused as one with no signature in it.
-const MAX_KIDS_BELOW: usize = 8;
 
 /// The signatures of the signed revision, and the objects each state keeps them in.
 #[derive(Debug, Default)]
@@ -24,6 +18,8 @@ pub(super) struct Signatures {
     then: BTreeSet<u32>,
     /// The dictionaries that are a signature field's value in the current state.
     now: BTreeSet<u32>,
+    /// The signature fields the update touched that have a new signature somewhere below them.
+    above_a_new_one: BTreeSet<u32>,
 }
 
 impl Signatures {
@@ -37,17 +33,95 @@ impl Signatures {
         for (number, _) in signature::held(current) {
             found.now.extend(number);
         }
-        // A field an update placed on a page and not in the form holds its value all the same.
+        let mut fields = Vec::new();
         for &(number, bucket) in touched {
             if bucket != Bucket::Removed
                 && let Object::Dictionary(dict) = current.get(current.defined_id(number))
                 && field_type(current, &dict).as_deref() == Some("Sig")
-                && let Some(Object::Reference(id)) = dict.get("V")
             {
-                found.now.insert(id.number);
+                fields.push(number);
+                // A field an update placed on a page and not in the form holds its value all the
+                // same.
+                if let Some(Object::Reference(id)) = dict.get("V") {
+                    found.now.insert(id.number);
+                }
             }
         }
+        found.above_a_new_one = found.above_new_ones(current, fields);
         found
+    }
+
+    /// Those of `fields`, and of what their `/Kids` lead to, that have a new signature below them.
+    ///
+    /// Each object, a field or a `/Kids` array of its own, is entered once and its members are read
+    /// once, however many fields name it. So the walk costs the kids the file states and needs no
+    /// bound: §12.7.4.1 has none, and a walk that stopped short would have to call a field unsigned
+    /// without having looked (ADR 9829). What holds a new signature is then followed back up to
+    /// every field it hangs under.
+    fn above_new_ones(&self, current: &Document, fields: Vec<u32>) -> BTreeSet<u32> {
+        let mut entered: BTreeSet<u32> = fields.iter().copied().collect();
+        let mut waiting = fields;
+        let mut hangs_under: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+        let mut read_as_new: BTreeMap<u32, bool> = BTreeMap::new();
+        let mut above: BTreeSet<u32> = BTreeSet::new();
+        while let Some(number) = waiting.pop() {
+            // What is written inside the object is part of it: its kids, theirs, and no reference.
+            let mut written_here = vec![current.get(current.defined_id(number))];
+            while let Some(object) = written_here.pop() {
+                let members: Vec<Object> = match &object {
+                    Object::Array(kids) => kids.to_vec(),
+                    Object::Dictionary(dict) => dict.get("Kids").cloned().into_iter().collect(),
+                    _ => continue,
+                };
+                for member in members {
+                    steps::step();
+                    if let Object::Dictionary(kid) = current.resolve(&member)
+                        && self.value_is_new(current, &kid, &mut read_as_new)
+                    {
+                        above.insert(number);
+                    }
+                    if let Object::Reference(id) = member {
+                        hangs_under.entry(id.number).or_default().push(number);
+                        if entered.insert(id.number) {
+                            waiting.push(id.number);
+                        }
+                    } else {
+                        written_here.push(member);
+                    }
+                }
+            }
+        }
+        let mut waiting: Vec<u32> = above.iter().copied().collect();
+        while let Some(number) = waiting.pop() {
+            for &parent in hangs_under.get(&number).into_iter().flatten() {
+                steps::step();
+                if above.insert(parent) {
+                    waiting.push(parent);
+                }
+            }
+        }
+        above
+    }
+
+    /// Whether the `/V` that `dict` states itself is a new signature, each object asked once.
+    fn value_is_new(
+        &self,
+        current: &Document,
+        dict: &Dictionary,
+        asked: &mut BTreeMap<u32, bool>,
+    ) -> bool {
+        let is_new = || {
+            current
+                .get_key(dict, "V")
+                .as_dict()
+                .and_then(|value| read(current, value))
+                .is_some_and(|signature| self.is_new(&signature))
+        };
+        match dict.get("V") {
+            Some(Object::Reference(id)) => *asked.entry(id.number).or_insert_with(is_new),
+            Some(_) => is_new(),
+            None => false,
+        }
     }
 
     /// Whether `signature` is one the signed revision did not hold.
@@ -75,39 +149,18 @@ impl Signatures {
             && read(current, dict).is_some_and(|signature| self.is_new(&signature))
     }
 
-    /// Whether the added field `dict`, or a field below it, holds a signature the signed revision
-    /// did not.
-    pub(super) fn gains_one(&self, current: &Document, dict: &Dictionary) -> bool {
-        if let Some(signature) = value_of(current, dict) {
-            return self.is_new(&signature);
+    /// Whether the added field `dict`, object `number`, or a field below it, holds a signature the
+    /// signed revision did not.
+    pub(super) fn gains_one(&self, current: &Document, number: u32, dict: &Dictionary) -> bool {
+        match value_of(current, dict) {
+            Some(signature) => self.is_new(&signature),
+            None => self.above_a_new_one.contains(&number),
         }
-        self.gained_below(current, dict, MAX_KIDS_BELOW)
-    }
-
-    /// [`Self::gains_one`] over the kids alone.
-    fn gained_below(&self, current: &Document, dict: &Dictionary, levels: usize) -> bool {
-        let Some(levels) = levels.checked_sub(1) else {
-            return false;
-        };
-        current
-            .get_key(dict, "Kids")
-            .as_array()
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|kid| dictionary_of(&current.resolve(kid)))
-            .any(|kid| {
-                current
-                    .get_key(&kid, "V")
-                    .as_dict()
-                    .and_then(|value| read(current, value))
-                    .is_some_and(|signature| self.is_new(&signature))
-                    || self.gained_below(current, &kid, levels)
-            })
     }
 }
 
 /// The signature a dictionary holds; one with no octets of a value is a field prepared for one.
-fn read(document: &Document, dict: &Dictionary) -> Option<Signature> {
+pub(super) fn read(document: &Document, dict: &Dictionary) -> Option<Signature> {
     signature::read(document, dict).filter(|signature| !signature.contents.is_empty())
 }
 

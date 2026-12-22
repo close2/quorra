@@ -464,8 +464,10 @@ unsafe fn spool_package(job: &Job<'_>) -> Result<Spooled, Error> {
     // The sink is connected before the first page so that the job's number, which the first
     // status report carries, is not missed.
     let seen = Arc::new(Mutex::new(status::Seen::default()));
-    let watch = match job.wait {
-        Some(_) => Some(status::connect(&target, &seen)?),
+    // The target is already a job on the queue, so one that cannot be watched is cancelled too.
+    let watch = match job.wait.map(|_| status::connect(&target, &seen)) {
+        Some(Err(error)) => return Err(cancelled(&target, error)),
+        Some(Ok(connection)) => Some(connection),
         None => None,
     };
     let written = write_pages(&package, &target);
@@ -488,9 +490,9 @@ unsafe fn spool_package(job: &Job<'_>) -> Result<Spooled, Error> {
     })
 }
 
-/// The job on `target` cancelled after `error` stopped it part way, so that the pages already added
-/// do not stand in the queue as a job; where that fails too, the sentence says the job may still be
-/// there.
+/// The job on `target` cancelled after `error` stopped it part way, so that the job and any pages
+/// already added do not stand in the queue; where that fails too, the sentence says the job may
+/// still be there.
 unsafe fn cancelled(target: &IPrintDocumentPackageTarget, error: Error) -> Error {
     match (
         target
