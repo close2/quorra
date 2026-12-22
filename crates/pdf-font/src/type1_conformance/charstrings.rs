@@ -175,9 +175,11 @@ impl Judged {
         self.departures.len().saturating_add(self.beyond)
     }
 
-    fn record(&mut self, departure: Departure) {
+    /// Counts a departure, and keeps it where there is room; `departure` is asked for only then,
+    /// since it copies a name whose length is the program's to choose.
+    fn record(&mut self, departure: impl FnOnce() -> Departure) {
         if self.departures.len() < MOST_DEPARTURES {
-            self.departures.push(departure);
+            self.departures.push(departure());
         } else {
             self.beyond = self.beyond.saturating_add(1);
         }
@@ -678,7 +680,7 @@ fn seac_components(ran: &[Ran<'_>], judged: &mut Judged) {
             continue;
         };
         let mut fault = |fault| {
-            judged.record(Departure {
+            judged.record(|| Departure {
                 glyph: (*name).to_owned(),
                 subr: seac.subr,
                 at: seac.at,
@@ -775,7 +777,7 @@ impl Shared<'_> {
         for (index, wanted) in (0_i64..).zip(wanted) {
             let held = self.subrs.get(&index).and_then(|(bytes, _)| tokens(bytes));
             if held.as_deref() != Some(wanted) {
-                self.judged.record(Departure {
+                self.judged.record(|| Departure {
                     glyph: glyph.clone(),
                     subr: Some(index),
                     at: self.subrs.get(&index).map_or(at, |(_, at)| *at),
@@ -985,12 +987,17 @@ impl<'r, 's> Run<'r, 's> {
             ),
             None => (None, self.glyph_at),
         };
-        self.shared.judged.record(Departure {
-            glyph: self.glyph.to_owned(),
-            subr,
-            at,
-            offset: place.offset.saturating_add(self.shared.len_iv),
-            fault,
+        let offset = place.offset.saturating_add(self.shared.len_iv);
+        self.shared.judged.record(|| {
+            #[cfg(test)]
+            crate::cost::add("glyph names copied", 1);
+            Departure {
+                glyph: self.glyph.to_owned(),
+                subr,
+                at,
+                offset,
+                fault,
+            }
         });
     }
 

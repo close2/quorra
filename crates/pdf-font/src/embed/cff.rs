@@ -120,14 +120,21 @@ pub(super) fn cids_reach_glyphs(program: &[u8], glyphs: &BTreeSet<u16>) -> bool 
     };
     match crate::cff::uses_cid_operators(cff) {
         Ok(false) => true,
-        Ok(true) => match crate::cff::CodeToGlyph::read(cff) {
-            Ok(crate::cff::CodeToGlyph::Keyed { by_cid }) => {
-                glyphs.iter().all(|glyph| by_cid.get(glyph) == Some(glyph))
-            }
-            _ => false,
-        },
+        Ok(true) => first_cid_elsewhere(cff, glyphs).is_none(),
         Err(_) => false,
     }
+}
+
+/// The first of `glyphs` a CID-keyed program's charset does not give its own index as its CID,
+/// the charset read once for them all; the first of them where the charset does not read.
+fn first_cid_elsewhere(cff: &[u8], glyphs: &BTreeSet<u16>) -> Option<u16> {
+    let Ok(crate::cff::CodeToGlyph::Keyed { by_cid }) = crate::cff::CodeToGlyph::read(cff) else {
+        return glyphs.first().copied();
+    };
+    glyphs
+        .iter()
+        .copied()
+        .find(|glyph| by_cid.get(glyph) != Some(glyph))
 }
 
 /// The face written whole under `OpenType` (ADR 1438).
@@ -154,11 +161,8 @@ fn whole(program: &[u8], used: &BTreeSet<u16>) -> Result<Embedded, Refusal> {
 
     let cid_keyed = crate::cff::uses_cid_operators(cff).map_err(Refusal::Cff)?;
     let system = if cid_keyed {
-        if let Some(glyph) = used
-            .iter()
-            .find(|glyph| !cids_reach_glyphs(program, &BTreeSet::from([**glyph])))
-        {
-            return Err(Refusal::CidsAreNotGlyphs(*glyph));
+        if let Some(glyph) = first_cid_elsewhere(cff, used) {
+            return Err(Refusal::CidsAreNotGlyphs(glyph));
         }
         Some(system_info(cff).ok_or(Refusal::Malformed("CFF "))?)
     } else {
@@ -1594,6 +1598,22 @@ mod tests {
         assert_eq!(whole.name, "MachineFace");
         let subset = for_embedding(&wrapped(&cff, 0x0004), &used).expect("preview and print");
         assert!(matches!(subset.outlines, Outlines::CompactCid { .. }));
+    }
+
+    /// A CID-keyed face written whole for many glyphs has its charset read once.
+    #[test]
+    fn a_whole_cid_keyed_face_reads_its_charset_once() {
+        // `fsType` 0x0100: no subsetting.
+        let face = wrapped(&cid_keyed([1, 2]), 0x0100);
+        let used = BTreeSet::from([0, 1, 2]);
+        let (written, read) = crate::cost::of("charsets read", || super::whole(&face, &used));
+        assert!(written.is_ok(), "{:?}", written.err());
+        assert_eq!(read, 1);
+        let renumbered = wrapped(&cid_keyed([1, 3]), 0x0100);
+        assert!(matches!(
+            super::whole(&renumbered, &used),
+            Err(Refusal::CidsAreNotGlyphs(2))
+        ));
     }
 
     /// A face written whole holds every glyph the stream shows, as a subset does: one past the

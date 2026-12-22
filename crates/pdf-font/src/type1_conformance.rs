@@ -906,7 +906,12 @@ enum Item {
     /// An executable name: an operator or a procedure's name.
     Word(Vec<u8>),
     String,
-    Open(u8),
+    /// A bracket opened, and the place in the tokens of the one that closes it, where one does.
+    Open {
+        bracket: u8,
+        close: Option<usize>,
+    },
+    /// A bracket closed, named by the one that opens it.
     Close(u8),
     /// The binary bytes a reading procedure takes after its count (section 2.4).
     Binary(Vec<u8>),
@@ -921,6 +926,7 @@ fn tokens(
 ) -> Vec<Token> {
     let mut out: Vec<Token> = Vec::new();
     let mut readers: HashSet<Vec<u8>> = [b"RD".to_vec(), b"-|".to_vec()].into_iter().collect();
+    let mut brackets = Brackets::default();
     let mut at = 0;
     while let Some(&byte) = text.get(at) {
         let start = at;
@@ -942,7 +948,10 @@ fn tokens(
             }
             b'<' if text.get(at) == Some(&b'<') => {
                 at = at.saturating_add(1);
-                Item::Open(b'<')
+                Item::Open {
+                    bracket: b'<',
+                    close: None,
+                }
             }
             b'>' if text.get(at) == Some(&b'>') => {
                 at = at.saturating_add(1);
@@ -955,7 +964,10 @@ fn tokens(
                 at = at.saturating_add(1);
                 Item::String
             }
-            b'[' | b'{' => Item::Open(byte),
+            b'[' | b'{' => Item::Open {
+                bracket: byte,
+                close: None,
+            },
             b']' | b'}' => Item::Close(if byte == b']' { b'[' } else { b'{' }),
             b'/' => {
                 let end = name_end(text, at);
@@ -1006,10 +1018,11 @@ fn tokens(
         }
         // A procedure defined with `readstring` in it reads charstrings, whatever it is called.
         if matches!(&item, Item::Word(word) if word == b"readstring")
-            && let Some(name) = procedure_being_defined(&out)
+            && let Some(name) = brackets.procedure_being_defined(&out)
         {
             readers.insert(name);
         }
+        brackets.note(&item, &mut out);
         out.push(Token {
             at: place(start),
             item,
@@ -1018,14 +1031,60 @@ fn tokens(
     out
 }
 
-/// The name of the procedure whose body the last tokens are, where they open with `/name {`.
-fn procedure_being_defined(tokens: &[Token]) -> Option<Vec<u8>> {
-    let open = tokens
-        .iter()
-        .rposition(|token| matches!(token.item, Item::Open(b'{')))?;
-    match tokens.get(open.checked_sub(1)?)?.item {
-        Item::Literal(ref name) => Some(name.clone()),
-        _ => None,
+/// The brackets of a program's tokens still open, each kind matched among its own: a `]` between
+/// a `{` and its `}` closes neither.
+#[derive(Debug, Default)]
+struct Brackets {
+    /// The places of the openers of `[`, `{` and `<<` in the tokens, the innermost last.
+    open: [Vec<usize>; 3],
+    /// The place of the token the last `{` followed, until a `readstring` has asked for it.
+    defining: Option<usize>,
+}
+
+impl Brackets {
+    /// The openers of `bracket`'s kind.
+    const fn of(&mut self, bracket: u8) -> &mut Vec<usize> {
+        let [array, procedure, dictionary] = &mut self.open;
+        match bracket {
+            b'[' => array,
+            b'{' => procedure,
+            _ => dictionary,
+        }
+    }
+
+    /// Notes the bracket `out` is about to gain, telling the opener a closing one matches where
+    /// it closes, so that no reader of the tokens searches for it.
+    fn note(&mut self, item: &Item, out: &mut [Token]) {
+        #[cfg(test)]
+        crate::cost::add("type 1 tokens searched", 1);
+        let place = out.len();
+        match *item {
+            Item::Open { bracket, .. } => {
+                self.of(bracket).push(place);
+                if bracket == b'{' {
+                    self.defining = place.checked_sub(1);
+                }
+            }
+            Item::Close(bracket) => {
+                if let Some(Token {
+                    item: Item::Open { close, .. },
+                    ..
+                }) = self.of(bracket).pop().and_then(|open| out.get_mut(open))
+                {
+                    *close = Some(place);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The name of the procedure whose body the last tokens of `out` are, where they open with
+    /// `/name {`; asked for once a procedure, since its name is then known.
+    fn procedure_being_defined(&mut self, out: &[Token]) -> Option<Vec<u8>> {
+        match &out.get(self.defining.take()?)?.item {
+            Item::Literal(name) => Some(name.clone()),
+            _ => None,
+        }
     }
 }
 
@@ -1660,12 +1719,12 @@ fn value(tokens: &[Token], at: usize) -> Option<(Value, usize)> {
             },
             next,
         ),
-        Item::Open(open) => {
-            let close = closing(tokens, next, *open)?;
-            // not a repair: `closing` searches from `next`, so the range is inside the tokens; a
+        Item::Open { bracket, close } => {
+            let close = (*close)?;
+            // not a repair: a bracket closes after it opens, so the range is inside the tokens; a
             // bound of this reader's.
             let inside = tokens.get(next..close).unwrap_or_default();
-            let value = if *open == b'<' {
+            let value = if *bracket == b'<' {
                 Value::Dictionary
             } else {
                 Value::Array {
@@ -1677,7 +1736,7 @@ fn value(tokens: &[Token], at: usize) -> Option<(Value, usize)> {
                             _ => None,
                         })
                         .collect(),
-                    procedure: *open == b'{',
+                    procedure: *bracket == b'{',
                 }
             };
             (value, close.saturating_add(1))
@@ -1686,69 +1745,109 @@ fn value(tokens: &[Token], at: usize) -> Option<(Value, usize)> {
     })
 }
 
-/// The index of the token closing the bracket opened just before `at`.
-fn closing(tokens: &[Token], at: usize, open: u8) -> Option<usize> {
-    let mut depth = 1_usize;
-    for (index, token) in tokens.iter().enumerate().skip(at) {
-        match token.item {
-            Item::Open(other) if other == open => depth = depth.saturating_add(1),
-            Item::Close(other) if other == open => {
-                depth = depth.saturating_sub(1);
-                if depth == 0 {
-                    return Some(index);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
+/// An array being filled by [`built`].
+struct Filling {
+    declared: i64,
+    puts: Vec<(i64, Value, usize)>,
+    /// Where the `dup` begins that assigns this array to an element of the one outside it, and
+    /// that element's index.
+    element: Option<(usize, i64)>,
 }
 
 /// An `N array` and the element assignments after it: `dup i value put`, or a `for` loop filling
 /// it (section 2.3's `Encoding`), each through any access operator.
+///
+/// An element may be an array filled in its turn, to any depth the program writes, so the arrays
+/// being filled are a list and not a call each. Such an element is kept as an array of the length
+/// it declares: nothing the module judges reads an element's elements.
 fn built(tokens: &[Token], mut at: usize, declared: i64) -> (Value, usize) {
-    let mut puts = Vec::new();
+    let word = |index: usize| match tokens.get(index).map(|t| &t.item) {
+        Some(Item::Word(word)) => Some(word.as_slice()),
+        _ => None,
+    };
+    let integer = |index: usize| match tokens.get(index).map(|t| &t.item) {
+        Some(Item::Integer(value)) => Some(*value),
+        _ => None,
+    };
+    // Where the tokens go on after the operator putting the element whose value ends at `end`.
+    let put = |mut end: usize| {
+        while word(end).is_some_and(|w| ACCESS.contains(&w)) {
+            end = end.saturating_add(1);
+        }
+        word(end)
+            .is_some_and(|w| PUTTERS.contains(&w))
+            .then(|| end.saturating_add(1))
+    };
+    let mut outside: Vec<Filling> = Vec::new();
+    let mut filling = Filling {
+        declared,
+        puts: Vec::new(),
+        element: None,
+    };
     loop {
-        let word = |index: usize| match tokens.get(index).map(|t| &t.item) {
-            Some(Item::Word(word)) => Some(word.as_slice()),
-            _ => None,
-        };
         if word(at) == Some(b"dup")
-            && let Some(Token {
-                item: Item::Integer(index),
-                ..
-            }) = tokens.get(at.saturating_add(1))
-            && let Some((element, after)) = value(tokens, at.saturating_add(2))
+            && let Some(index) = integer(at.saturating_add(1))
         {
-            let mut end = after;
-            while word(end).is_some_and(|w| ACCESS.contains(&w)) {
-                end = end.saturating_add(1);
+            let element = at.saturating_add(2);
+            if let Some(declared) = integer(element)
+                && word(element.saturating_add(1)) == Some(b"array")
+            {
+                outside.push(std::mem::replace(
+                    &mut filling,
+                    Filling {
+                        declared,
+                        puts: Vec::new(),
+                        element: Some((at, index)),
+                    },
+                ));
+                at = element.saturating_add(2);
+                continue;
             }
-            if word(end).is_some_and(|w| PUTTERS.contains(&w)) {
+            if let Some((value, after)) = value(tokens, element)
+                && let Some(after) = put(after)
+            {
                 let place = tokens.get(at).map_or(0, |t| t.at);
-                puts.push((*index, element, place));
-                at = end.saturating_add(1);
+                filling.puts.push((index, value, place));
+                at = after;
                 continue;
             }
         }
         // `0 1 255 { … } for`: the loop that fills an array before its assignments.
-        if let (
-            Some(Item::Integer(_)),
-            Some(Item::Integer(_)),
-            Some(Item::Integer(_)),
-            Some(Item::Open(b'{')),
-        ) = (
-            tokens.get(at).map(|t| &t.item),
-            tokens.get(at.saturating_add(1)).map(|t| &t.item),
-            tokens.get(at.saturating_add(2)).map(|t| &t.item),
-            tokens.get(at.saturating_add(3)).map(|t| &t.item),
-        ) && let Some(close) = closing(tokens, at.saturating_add(4), b'{')
+        if (0..3).all(|offset| integer(at.saturating_add(offset)).is_some())
+            && let Some(Item::Open {
+                bracket: b'{',
+                close: Some(close),
+            }) = tokens.get(at.saturating_add(3)).map(|t| &t.item)
             && word(close.saturating_add(1)) == Some(b"for")
         {
             at = close.saturating_add(2);
             continue;
         }
-        return (Value::Built { declared, puts }, at);
+        // Nothing more fills this array: it is the element it was begun for where a `put`
+        // follows, and otherwise the array outside it ends before that element's `dup`.
+        let (Some((mut dup, index)), Some(mut around)) = (filling.element, outside.pop()) else {
+            let Filling { declared, puts, .. } = filling;
+            return (Value::Built { declared, puts }, at);
+        };
+        if let Some(after) = put(at) {
+            let element = Value::Built {
+                declared: filling.declared,
+                puts: Vec::new(),
+            };
+            let place = tokens.get(dup).map_or(0, |t| t.at);
+            around.puts.push((index, element, place));
+            filling = around;
+            at = after;
+            continue;
+        }
+        // No array outside this one is put either, for a `dup` is no operator that puts: the
+        // outermost ends before the `dup` of the element these were filled for.
+        while let Some(outer) = outside.pop() {
+            dup = around.element.map_or(dup, |(dup, _)| dup);
+            around = outer;
+        }
+        let Filling { declared, puts, .. } = around;
+        return (Value::Built { declared, puts }, dup);
     }
 }
 

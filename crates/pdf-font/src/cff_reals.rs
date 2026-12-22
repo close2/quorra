@@ -31,7 +31,7 @@ use std::ops::Range;
 use super::{CffError, ESCAPE, OP_FD_ARRAY, OP_PRIVATE, index_offset, real_width};
 
 /// Which DICT of a CFF program an operand is in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DictKind {
     /// The program's Top DICT (Adobe Technical Note #5176, section 9).
     Top,
@@ -59,7 +59,8 @@ pub struct DigitlessReal {
 ///
 /// [`CffError::Malformed`] where the header, the Name INDEX or the Top DICT INDEX cannot be
 /// located. A Private DICT or an `FDArray` that cannot be located is not read, which leaves its
-/// operands unreported rather than guessed at.
+/// operands unreported rather than guessed at. [`CffError::PrivatesOverlap`] where the Private
+/// DICTs the Font DICTs locate come to more than a program is read for.
 pub fn digitless_reals(data: &[u8]) -> Result<Vec<DigitlessReal>, CffError> {
     let unread = || CffError::Malformed {
         detail: "the Top DICT INDEX could not be located".to_owned(),
@@ -87,12 +88,19 @@ pub fn digitless_reals(data: &[u8]) -> Result<Vec<DigitlessReal>, CffError> {
     // it: each is read once, where reading it per Font DICT multiplied its tokens by the
     // `FDArray`'s length and reported each real as often (ADR 5929).
     let mut privates_read = std::collections::HashSet::new();
+    // Private DICTs of one offset and many sizes are no two of them one, so what they hold together
+    // is bounded by what the program does, as it is for every writer (`Misstated::Overlapping`).
+    let mut held = 0usize;
     for font in fd_array.map_or_else(Vec::new, |index| index.items) {
         let font_tokens = tokens(data, font);
         read_reals(&font_tokens, DictKind::Font, &mut found);
         if let Some(private) = private_of(&font_tokens)
             && privates_read.insert((private.start, private.end))
         {
+            held = held.saturating_add(private.len());
+            if held > data.len() {
+                return Err(CffError::PrivatesOverlap);
+            }
             read_reals(&tokens(data, private), DictKind::Private, &mut found);
         }
     }

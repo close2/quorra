@@ -344,11 +344,13 @@ fn proved(source: &[u8], written: &[u8], given: &[(u16, u16)]) -> Result<(), Cff
     let to: Vec<u16> = pairs.iter().map(|&(_, _, glyph)| glyph).collect();
     let widths_from = super::charstring_widths(source, &from)?;
     let widths_to = super::charstring_widths(written, &to).map_err(|e| unread(&e))?;
+    let mut source = super::Drawer::open(source)?;
+    let mut written = super::Drawer::open(written).map_err(|e| unread(&e))?;
     for (index, &(cid, from, to)) in pairs.iter().enumerate() {
         let mut before = Recorded::default();
-        super::draw(source, from, &mut before)?;
+        source.draw(from, &mut before)?;
         let mut after = Recorded::default();
-        super::draw(written, to, &mut after).map_err(|e| unread(&e))?;
+        written.draw(to, &mut after).map_err(|e| unread(&e))?;
         if before.0 != after.0 {
             return Err(refused(&format!("CID {cid} draws another outline")));
         }

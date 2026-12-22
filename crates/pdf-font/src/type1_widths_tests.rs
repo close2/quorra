@@ -181,3 +181,23 @@ fn each_seac_glyph_is_listed_with_its_base_glyph() {
         )]))
     );
 }
+
+/// The base of each accented glyph is found by its name in an index made once.
+#[test]
+fn the_bases_of_many_accented_glyphs_are_not_each_searched_for() {
+    let names: Vec<String> = (0..500).map(|index| format!("g{index}")).collect();
+    let mut glyphs = vec![
+        (".notdef", empty(250)),
+        ("e", boxed(600)),
+        ("acute", boxed(600)),
+    ];
+    glyphs.extend(
+        names
+            .iter()
+            .map(|name| (name.as_str(), accented(50, 101, 194))),
+    );
+    let (data, _) = program(&glyphs, &PLAIN);
+    let (bases, compared) = crate::cost::of("glyph names compared", || seac_bases(&data));
+    assert_eq!(bases.map(|bases| bases.len()), Ok(500));
+    assert!(compared <= 2 * 503, "{compared} names compared");
+}

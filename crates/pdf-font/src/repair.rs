@@ -209,6 +209,12 @@ classes! {
 // The bounds this crate's readers keep, each a cut on the document's channel when a reading runs
 // out of it (ADR 4393).
 pdf_syntax::bound_classes! {
+    /// Steps over the arrays of an embedded program's `cmap`, putting its format 4 segments in
+    /// order and proving a restated subtable code by code (§9.9; ADR 9559).
+    CMAP_ARRAY_STEPS = "font/cmap-array-steps",
+        "segments read and codes asked repairing one embedded program's cmap table",
+        "the cmap's segments are read as the program states them past the bound, neither put in \
+         order nor restated where they overlap";
     /// `CMap`s read down one `/UseCMap` chain, an `/Encoding`'s (§9.7.5.3) or a `/ToUnicode`'s
     /// (§9.10.3): the walk's stack guard.
     CMAP_CHAIN_DEPTH = "font/cmap-chain-depth",

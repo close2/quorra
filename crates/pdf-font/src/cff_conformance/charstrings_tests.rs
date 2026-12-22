@@ -186,13 +186,7 @@ fn the_limits_are_appendix_bs() {
     // The fixtures' INDEX writer states one-byte offsets, so the glyph is located by hand.
     let mut long = [n(0), 12, 18].repeat(21_846);
     long.push(ENDCHAR);
-    let font = Located {
-        charstrings: std::iter::once(0..long.len()).collect(),
-        local_subrs: vec![None],
-        font_dict_of: None,
-        names: None,
-        charstring_type: 2,
-    };
+    let font = Located::of_charstrings(std::iter::once(0..long.len()).collect());
     let mut judged = judge(&[]);
     let mut left = u64::MAX;
     assert_eq!(

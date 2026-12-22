@@ -156,12 +156,12 @@ use skrifa::raw::tables::cmap::{Cmap, Cmap4};
 use skrifa::raw::{FontData, FontRead};
 
 use super::{
-    CHECKSUM_ADJUSTMENT, CmapFault, Departure, Fault, GlyphFault, Reserved, derived_search, judge,
-    judged_with_reserved,
+    BUDGET, CHECKSUM_ADJUSTMENT, CmapFault, Departure, Fault, GlyphFault, Judged, Reach, Reserved,
+    derived_search, judge_within, judged_with_reserved,
 };
 use crate::cff::conformance as compact;
-use crate::cmap_search::{self, Searched};
-use crate::sfnt::{be16, laid_out, located, sfnt_records};
+use crate::cmap_search::{self, Proved, Work, WorkSpent};
+use crate::sfnt::{Coverage, be16, laid_out, located, sfnt_records, tables_claimed_within_bound};
 use crate::truetype::in_turn;
 
 /// A component's flag bit 4, which the Manual's `glyf` page calls obsolete and OpenType's reserves.
@@ -189,6 +189,28 @@ pub enum NotFollowed {
         tag_text(*.0)
     )]
     TableTwice([u8; 4]),
+    /// The program, or what was restated of it, was not judged whole within the judge's budget:
+    /// what follows the place it stopped at may depart as well.
+    #[error(
+        "the program could not be judged whole within the budget one program is given, so what \
+         departs past the place the judgement stopped at is not known"
+    )]
+    Unjudged,
+    /// The directory's records claim the program's bytes many times over, and laying the program
+    /// out again would write them once for each.
+    #[error(
+        "the font directory's records claim the program's bytes more than four times over, and \
+         a table's record states that table's own bytes (the TrueType Reference Manual's chapter \
+         6, Font files; the OpenType specification's OpenType font file)"
+    )]
+    TablesOverlap,
+    /// The proofs of the format 4 subtables restated by the text's search pass the bound one
+    /// program's `cmap` is given.
+    #[error(
+        "the 'cmap' table names more format 4 subtables whose segments share an endCode than can \
+         be proved, code by code, to read alike when restated"
+    )]
+    CmapSearchPastBound,
     /// The restatement's tables are not the program's, byte for byte.
     #[error(
         "the program laid out again does not hold every table of the program as read byte for \
@@ -324,16 +346,32 @@ fn restated_here(departure: &Departure) -> bool {
 /// # Errors
 ///
 /// [`NotFollowed`] naming the first departure the module does not restate, or the first the
-/// restated program still has; a directory naming a table twice; a restatement whose tables are
-/// not the program's.
+/// restated program still has; a directory naming a table twice, or claiming the program's bytes
+/// many times over; a program or a restatement the judge's budget did not reach the end of; a
+/// restatement whose tables are not the program's.
 pub fn with_format_followed(data: &[u8]) -> Result<Option<Vec<u8>>, NotFollowed> {
-    let (judged, reserved) = judged_with_reserved(data);
+    with_format_followed_within(data, BUDGET)
+}
+
+/// [`with_format_followed`] with each judgement under another budget, so a test can reach it.
+pub(super) fn with_format_followed_within(
+    data: &[u8],
+    budget: u64,
+) -> Result<Option<Vec<u8>>, NotFollowed> {
+    let (judged, reserved) = judged_with_reserved(data, budget);
+    judged_whole(&judged)?;
+    // A directory the judge could not read, or a table past the end, is its departure to name.
+    if sfnt_records(data).is_some() && !tables_claimed_within_bound(data) {
+        return Err(NotFollowed::TablesOverlap);
+    }
     if let Some(counted) = count_held(data, &judged.departures) {
         count_proved(data, &counted)?;
         // `loca` now holds every entry the count asks, so the judge reads the glyphs it could not
         // reach before, and whatever else departs is restated from the counted program.
         // not a repair: a counted program nothing else departs in is written as counted.
-        return Ok(Some(with_format_followed(&counted)?.unwrap_or(counted)));
+        return Ok(Some(
+            with_format_followed_within(&counted, budget)?.unwrap_or(counted),
+        ));
     }
     let restated = match judged.departures.first() {
         None => None,
@@ -372,9 +410,10 @@ pub fn with_format_followed(data: &[u8]) -> Result<Option<Vec<u8>>, NotFollowed>
     // not a repair: a program nothing departs in is written as it is, so it is the one judged.
     let written = restated.as_deref().unwrap_or(data);
     let mut again = match &restated {
-        Some(restated) => judge(restated),
+        Some(restated) => judge_within(restated, budget),
         None => judged,
     };
+    judged_whole(&again)?;
     if let Some(left) = again.departures.first() {
         return Err(NotFollowed::Departs(left.clone()));
     }
@@ -393,7 +432,8 @@ pub fn with_format_followed(data: &[u8]) -> Result<Option<Vec<u8>>, NotFollowed>
                 .ok_or(NotFollowed::TablesChanged)?;
             crate::as_read::sfnt_draws_alike(data, &spliced)
                 .map_err(|apart| NotFollowed::DrawsOtherwise(apart.to_string()))?;
-            again = judge(&spliced);
+            again = judge_within(&spliced, budget);
+            judged_whole(&again)?;
             if let Some(left) = again.departures.first() {
                 return Err(NotFollowed::Departs(left.clone()));
             }
@@ -405,14 +445,35 @@ pub fn with_format_followed(data: &[u8]) -> Result<Option<Vec<u8>>, NotFollowed>
     let restated = spliced.or(restated);
     let written = restated.as_deref().unwrap_or(data);
     if let Some(cff) = again.cff.and_then(|range| written.get(range)) {
-        if let Some(first) = compact::judge(cff).departures.first() {
+        let layout = compact::judge(cff);
+        if let Some(first) = layout.departures.first() {
             return Err(NotFollowed::CompactLayout(first.clone()));
         }
-        if let Some(first) = compact::charstrings::judge(cff).departures.first() {
+        let charstrings = compact::charstrings::judge(cff);
+        if let Some(first) = charstrings.departures.first() {
             return Err(NotFollowed::CompactCharstrings(first.clone()));
+        }
+        if layout.past_budget
+            || matches!(
+                charstrings.reach,
+                compact::charstrings::Reach::PastBudget { .. }
+            )
+        {
+            return Err(NotFollowed::CompactUnproved(
+                crate::cff::CharstringsNotFollowed::Unjudged,
+            ));
         }
     }
     Ok(restated)
+}
+
+/// Refuses a judgement its budget stopped: a program it read only in part is not known to follow
+/// the format, nor to depart only where it was read.
+fn judged_whole(judged: &Judged) -> Result<(), NotFollowed> {
+    match judged.reach {
+        Reach::Whole { .. } => Ok(()),
+        Reach::PastBudget => Err(NotFollowed::Unjudged),
+    }
 }
 
 /// Every proof the restatement owes the program, each refusing it by name (the module comment's
@@ -460,8 +521,12 @@ fn proved(data: &[u8], restated: &[u8], sites: &Sites<'_>) -> Result<(), NotFoll
 /// by [`crate::cff::with_layout_followed`], then its charstrings in the table as laid out by
 /// [`crate::cff::with_charstrings_followed`]; `None` where the table conforms.
 fn cff_table_followed(table: &[u8]) -> Result<Option<Vec<u8>>, NotFollowed> {
-    let laid_out = crate::cff::with_layout_followed(table)
-        .map_err(|refused| NotFollowed::CompactLayout(refused.departure))?;
+    let laid_out = crate::cff::with_layout_followed(table).map_err(|refused| match refused {
+        crate::cff::NotFollowed::Departs(departure) => NotFollowed::CompactLayout(departure),
+        crate::cff::NotFollowed::Unjudged => {
+            NotFollowed::CompactUnproved(crate::cff::CharstringsNotFollowed::Unjudged)
+        }
+    })?;
     // not a repair: a table whose layout conforms is judged for its charstrings as it is.
     match crate::cff::with_charstrings_followed(laid_out.as_deref().unwrap_or(table)) {
         Ok(Some(restated)) => Ok(Some(restated)),
@@ -540,6 +605,10 @@ fn records_held(data: &[u8], departures: &[Departure]) -> Option<usize> {
     };
     let held = records.iter().position(|record| !inside(record))?;
     let (kept, past) = records.split_at(held);
+    let coverage = Coverage::of(
+        kept.iter()
+            .map(|&(_, offset, length)| (offset, offset.saturating_add(length))),
+    );
     let no_record = |index: usize, (tag, _, _): &([u8; 4], u64, u64)| {
         let Some(at) = held
             .checked_add(index)
@@ -551,13 +620,13 @@ fn records_held(data: &[u8], departures: &[Departure]) -> Option<usize> {
             return false;
         };
         tag.iter().any(|byte| !(0x20..=0x7E).contains(byte))
-            && kept.iter().any(|&(_, offset, length)| {
-                offset <= at
-                    && at
-                        .checked_add(16)
-                        .zip(offset.checked_add(length))
-                        .is_some_and(|(record_end, table_end)| record_end <= table_end)
-            })
+            // A table that starts at the record's first byte or before it, and ends at its last or
+            // after it.
+            && at
+                .checked_add(1)
+                .and_then(|after| coverage.reached_from_before(after))
+                .zip(at.checked_add(16))
+                .is_some_and(|(table_end, record_end)| record_end <= table_end)
     };
     (held > 0
         && past
@@ -1318,7 +1387,8 @@ fn first_code_drawn_otherwise(
 /// # Errors
 ///
 /// [`NotFollowed::CmapSearchDraws`] where a restatement reads a code otherwise than the text's
-/// search reads it in the program.
+/// search reads it in the program, and [`NotFollowed::CmapSearchPastBound`] where the subtables
+/// pass the bound one program's `cmap` is given.
 fn searched_sites(
     data: &[u8],
     departures: &[Departure],
@@ -1334,10 +1404,11 @@ fn searched_sites(
     let Some(cmap) = tables_of(data).and_then(|tables| tables.get(b"cmap").copied()) else {
         return Ok(Vec::new());
     };
-    let Some(subtables) = cmap_search::subtables_from_the_end(cmap) else {
+    let Some(subtables) = cmap_search::subtable_offsets(cmap) else {
         return Ok(Vec::new());
     };
     let mut sites = Vec::new();
+    let mut work = Work::new();
     for at in subtables {
         let Some(end) = at
             .checked_add(2)
@@ -1349,13 +1420,12 @@ fn searched_sites(
         if !faults.iter().any(|fault| (at..end).contains(fault)) {
             continue;
         }
-        let Searched::Restated(subtable) = cmap_search::searched_subtable(cmap, at) else {
-            continue;
-        };
-        if let Some(code) = cmap_search::first_code_searched_otherwise(cmap, at, &subtable) {
-            return Err(NotFollowed::CmapSearchDraws(code));
+        match cmap_search::proved(cmap, at, &mut work) {
+            Ok(Proved::Alike(_)) => sites.push((at, end)),
+            Ok(Proved::Otherwise(code)) => return Err(NotFollowed::CmapSearchDraws(code)),
+            Ok(Proved::Unrestated) => {}
+            Err(WorkSpent) => return Err(NotFollowed::CmapSearchPastBound),
         }
-        sites.push((at, end));
     }
     sites.sort_unstable();
     if let Some(&(first, _)) = sites.first()

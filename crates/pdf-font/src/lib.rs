@@ -31,6 +31,8 @@ pub mod cmap;
 mod cmap_search;
 pub mod collection;
 mod composite;
+#[cfg(test)]
+mod cost;
 pub mod embed;
 pub mod embedding;
 pub mod encoding;
@@ -39,6 +41,8 @@ pub mod fitted;
 mod fixture;
 mod glyph_class;
 mod glyph_names;
+#[cfg(test)]
+mod hostile_cost_tests;
 mod loading;
 mod metrics;
 pub mod modified_name;

@@ -16,7 +16,7 @@
 //! the outline starts from and `wx` (and `wy`) where the next glyph starts, so an outline drawn
 //! before and after the rewrite is the same, and [`read_back`] draws both to check it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use super::{
     CHARSTRING_KEY, EEXEC_KEY, ESCAPE, HSBW, MOST_BYTES_WRITTEN, MOST_CHARSTRING_BYTES, SBW, Scan,
@@ -239,6 +239,13 @@ pub fn seac_bases(data: &[u8]) -> Result<BTreeMap<u16, u16>, Type1Error> {
         return Ok(bases);
     };
     let names = program.glyph_names();
+    // Each name's first glyph, which is the one a search of the names finds.
+    let mut first_glyphs: HashMap<&str, usize> = HashMap::with_capacity(names.len());
+    for (glyph, name) in names.iter().enumerate() {
+        #[cfg(test)]
+        crate::cost::add("glyph names compared", 1);
+        first_glyphs.entry(name.as_ref()).or_insert(glyph);
+    }
     // not a repair: `read-fonts` numbers a program's glyphs in 16 bits, so every index fits.
     for glyph in (0..names.len()).filter_map(|glyph| u16::try_from(glyph).ok()) {
         let Some(code) = stored
@@ -250,10 +257,10 @@ pub fn seac_bases(data: &[u8]) -> Result<BTreeMap<u16, u16>, Type1Error> {
         let name = BaseEncoding::Standard.glyph_name(code);
         // not a repair: a base the program does not hold is section 6.4's departure, which the
         // program's judgement names; the pair is not listed.
-        if let Some(base) = names
-            .iter()
-            .position(|held| !name.is_empty() && held == name)
-            .and_then(|at| u16::try_from(at).ok())
+        if let Some(base) = first_glyphs
+            .get(name)
+            .filter(|_| !name.is_empty())
+            .and_then(|at| u16::try_from(*at).ok())
         {
             bases.insert(glyph, base);
         }

@@ -71,14 +71,16 @@
 //!
 //! Every 32-bit word summed, point read, component, encoding record, segment, group and range costs
 //! one, and [`BUDGET`] bounds a program; a program that reaches it is [`Reach::PastBudget`], named
-//! as not judged and never refused, as ADR 6439 asks (ADR 7429 measures the number). The work is
-//! linear in the program's bytes, so the budget bounds a pathological program's size, not a loop.
+//! as not judged and never refused, as ADR 6439 asks (ADR 7429 measures the number). Records may
+//! claim the same bytes over and over, and each claim is spent, so the budget bounds those as it
+//! bounds a program's size; whether another table covers a table's padding is one search of the
+//! records sorted by where they start.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::ops::Range;
 
-use crate::sfnt::{be16, be32};
+use crate::sfnt::{Coverage, be16, be32};
 
 /// The work one program may cost before it is named as not judged.
 ///
@@ -500,8 +502,8 @@ pub fn judge_within(data: &[u8], budget: u64) -> Judged {
 
 /// [`judge`], and where in `glyf` each reserved bit the judge found set stands: the places
 /// [`with_format_followed`] clears it (ADRs 7621 and 8157).
-fn judged_with_reserved(data: &[u8]) -> (Judged, Reserved) {
-    let reading = read_within(data, BUDGET);
+fn judged_with_reserved(data: &[u8], budget: u64) -> (Judged, Reserved) {
+    let reading = read_within(data, budget);
     (reading.judged, reading.reserved)
 }
 
@@ -665,12 +667,17 @@ impl<'d> Reading<'d> {
     fn checksums(&mut self) -> bool {
         let data = self.data;
         let records = std::mem::take(&mut self.records);
+        let coverage = Coverage::of(
+            records
+                .iter()
+                .map(|record| (record.range.start, record.range.end)),
+        );
         for record in &records {
             let range = &record.range;
             let padding_end = range.end.next_multiple_of(4).min(data.len());
-            let covered = records
-                .iter()
-                .any(|other| other.range.start < padding_end && other.range.end > range.end);
+            let covered = coverage
+                .reached_from_before(padding_end)
+                .is_some_and(|reached| reached > range.end);
             // not a repair: where the table ends the program there is no padding to read.
             let padding = data.get(range.end..padding_end).unwrap_or_default();
             if !covered && padding.iter().any(|&byte| byte != 0) {

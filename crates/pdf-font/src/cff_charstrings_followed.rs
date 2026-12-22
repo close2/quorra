@@ -49,7 +49,7 @@ use std::ops::Range;
 use skrifa::outline::OutlinePen;
 
 use super::conformance::charstrings::{self, Departure, Fault, Reach};
-use super::{Layout, OP_CHARSTRINGS, dict_int, index_ranges};
+use super::{Drawer, Layout, OP_CHARSTRINGS, dict_int, index_ranges};
 
 /// Why a program's charstrings are not restated: the first departure this module does not
 /// restate, or the first the restated program still has, or a glyph that would draw otherwise.
@@ -353,11 +353,14 @@ fn draws_alike(source: &[u8], restated: &[u8]) -> bool {
     if super::advances(source, &glyphs).ok() != super::advances(restated, &glyphs).ok() {
         return false;
     }
+    let (Ok(mut source), Ok(mut restated)) = (Drawer::open(source), Drawer::open(restated)) else {
+        return false;
+    };
     glyphs.iter().all(|glyph| {
         let mut before = Segments::default();
         let mut after = Segments::default();
-        let drew_before = super::draw(source, *glyph, &mut before).is_ok();
-        let drew_after = super::draw(restated, *glyph, &mut after).is_ok();
+        let drew_before = source.draw(*glyph, &mut before).is_ok();
+        let drew_after = restated.draw(*glyph, &mut after).is_ok();
         drew_before == drew_after && before.0 == after.0
     })
 }

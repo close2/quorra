@@ -720,6 +720,8 @@ cd fuzz && cargo +nightly fuzz run sfnt          -- -runs=50000   # §9.6.3's tw
   # **seed its corpus with real fonts** — every embedded TrueType program the documents hold, by
   # `fuzz/seeds.sh`. Unseeded it never forms a table directory and tests nothing; seeded it
   # produced two crashers in its first minute (ADR 0175)
+  # It and every other target that reads a font program also take `fuzz/seed_hostile_fonts.py`'s:
+  # programs that cost out of all proportion to their size, which no corpus holds (ADRs 9559 to 9563)
 tools/drive-windows.sh [--out DIR] [--window NAME]... [--step FUNCTION]... [--bin DIR] [--display :N]   # the four
   # windows, driven end to end under Xvfb (ADR 1453). **The drive list**, each step with its observable:
   # open with Table 147's `/DisplayDocTitle` (the title), `/FitWindow` and `/CenterWindow` (the

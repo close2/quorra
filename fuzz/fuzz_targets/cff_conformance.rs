@@ -24,7 +24,7 @@
 
 use libfuzzer_sys::fuzz_target;
 use pdf_font::cff::conformance::charstrings::{Reach, judge_within};
-use pdf_font::cff::conformance::{MOST_DEPARTURES, judge};
+use pdf_font::cff::conformance::{MOST_DEPARTURES, judge, judge_within as layout_within};
 
 /// The charstring run's budget here: enough for any small font, small enough to keep an input
 /// fast.
@@ -46,6 +46,19 @@ fuzz_target!(|data: &[u8]| {
         judged.departures.len().checked_add(judged.beyond),
         "the count is the list and the ones past it"
     );
+    let within = layout_within(program, FUZZ_BUDGET);
+    if within.past_budget {
+        assert!(
+            !within.conforms(),
+            "what was not read is not known to conform"
+        );
+        assert!(
+            within.count() <= judged.count() || judged.past_budget,
+            "a reading stopped short finds no departure the whole one does not"
+        );
+    } else {
+        assert_eq!(within.departures, judged.departures);
+    }
     if judged.beyond > 0 {
         assert_eq!(judged.departures.len(), MOST_DEPARTURES);
     }
@@ -69,8 +82,13 @@ fuzz_target!(|data: &[u8]| {
         "the work stays inside the budget"
     );
     if let Reach::PastBudget { judged, glyphs } = charstrings.reach {
-        assert_eq!(charstrings.work, FUZZ_BUDGET);
-        assert!(judged < glyphs, "a judgement past the budget stopped short");
+        if glyphs == 0 {
+            // Finding the charstrings passed the layout's own budget, before any was run.
+            assert_eq!((judged, charstrings.work), (0, 0));
+        } else {
+            assert_eq!(charstrings.work, FUZZ_BUDGET);
+            assert!(judged < glyphs, "a judgement past the budget stopped short");
+        }
     }
     for departure in &charstrings.departures {
         assert!(

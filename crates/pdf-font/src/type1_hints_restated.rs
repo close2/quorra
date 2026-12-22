@@ -355,27 +355,29 @@ fn returned(text: &[u8]) -> Option<(Vec<u8>, usize)> {
         let parsed = items(plain.get(leading..)?)?;
         opened.push((plain, leading, parsed));
     }
-    // An entry ending with a call of one that finishes the glyph finishes it too: grown until
-    // a pass adds none, at most once for each entry.
+    // An entry ending with a call of one that finishes the glyph finishes it too: followed from
+    // the entries that state `endchar` back along the calls, so that each entry is asked how it
+    // ends once.
     let mut finishing = BTreeSet::new();
-    loop {
-        let before = finishing.len();
-        for (blob, (_, _, parsed)) in found.iter().zip(&opened) {
-            let Some(index) = blob.subr.filter(|_| !blob.glyph) else {
-                continue;
-            };
-            match ending(parsed, true) {
-                Ending::Endchar(_) => {
-                    finishing.insert(index);
-                }
-                Ending::Calls(called, _) if finishing.contains(&called) => {
-                    finishing.insert(index);
-                }
-                Ending::Calls(..) | Ending::Other => {}
-            }
+    let mut found_finishing = Vec::new();
+    let mut callers: HashMap<i64, Vec<i64>> = HashMap::new();
+    for (blob, (_, _, parsed)) in found.iter().zip(&opened) {
+        let Some(index) = blob.subr.filter(|_| !blob.glyph) else {
+            continue;
+        };
+        #[cfg(test)]
+        crate::cost::add("Subrs endings asked", 1);
+        match ending(parsed, true) {
+            Ending::Endchar(_) => found_finishing.push(index),
+            Ending::Calls(called, _) => callers.entry(called).or_default().push(index),
+            Ending::Other => {}
         }
-        if finishing.len() == before {
-            break;
+    }
+    while let Some(index) = found_finishing.pop() {
+        if finishing.insert(index)
+            && let Some(calling) = callers.remove(&index)
+        {
+            found_finishing.extend(calling);
         }
     }
     if finishing.is_empty() {
@@ -624,4 +626,35 @@ fn three_zones(operands: &[(i64, std::ops::Range<usize>)]) -> Option<[std::ops::
         rb.start..pair_end(rc),
         rc.start..rdc.end,
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::glyphs_given::number;
+    use super::{CALLSUBR, ENDCHAR, returned};
+
+    /// Which `Subrs` entries finish a glyph is found along the calls, each entry asked
+    /// once, however long the chain of entries that end by calling the next.
+    #[test]
+    fn a_chain_of_finishing_entries_is_followed_once() {
+        let length = 5000i32;
+        let byte = |command: u16| u8::try_from(command).expect("a one-byte command");
+        // Unencrypted charstrings (section 5.12's negative `lenIV`), entry n calling entry n + 1.
+        let mut text = b"/lenIV -1 def /Subrs 5000 array\n".to_vec();
+        for index in 0..length {
+            let body = if index.saturating_add(1) == length {
+                vec![byte(ENDCHAR)]
+            } else {
+                let mut body = number(index.saturating_add(1));
+                body.push(byte(CALLSUBR));
+                body
+            };
+            text.extend(format!("dup {index} {} RD ", body.len()).into_bytes());
+            text.extend(body);
+            text.extend(b" NP\n");
+        }
+        let (written, asked) = crate::cost::of("Subrs endings asked", || returned(&text));
+        assert_eq!(written.map(|(_, count)| count), Some(5000));
+        assert!(asked <= 10_000, "{asked} endings asked of 5 000 entries");
+    }
 }

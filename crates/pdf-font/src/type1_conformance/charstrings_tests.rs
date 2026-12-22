@@ -544,3 +544,17 @@ fn a_program_without_a_private_dictionary_is_not_located() {
     let judged = judge(&program, portions);
     assert_eq!(judged.reach, Reach::NotLocated);
 }
+
+/// A departure past the number kept is counted without a copy of the glyph's name.
+#[test]
+fn a_departure_past_the_number_kept_copies_no_name() {
+    let name = "n".repeat(100_000);
+    // `hsbw`, then a thousand `rlineto` with no operand each.
+    let mut body = op(&[0, 500], &[13]);
+    body.extend([5].repeat(1000));
+    body.push(14);
+    let (program, portions) = program(&[(&name, body)], &[], "").program();
+    let (judged, copied) = crate::cost::of("glyph names copied", || judge(&program, portions));
+    assert!(judged.count() >= 1000, "{}", judged.count());
+    assert!(copied <= 64, "{copied} names copied");
+}

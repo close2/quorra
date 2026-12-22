@@ -94,14 +94,20 @@ pub(super) fn draws_as_it_did(original: &[u8], restated: &[u8]) -> bool {
     if pdf_font::cff::glyph_count(restated).ok() != Some(glyphs) {
         return false;
     }
+    let (Ok(mut original), Ok(mut restated)) = (
+        pdf_font::cff::Drawer::open(original),
+        pdf_font::cff::Drawer::open(restated),
+    ) else {
+        return false;
+    };
     (0..glyphs).all(|glyph| {
         let Ok(glyph) = u16::try_from(glyph) else {
             return false;
         };
         let mut before = Segments::default();
         let mut after = Segments::default();
-        let drew_before = pdf_font::cff::draw(original, glyph, &mut before).is_ok();
-        let drew_after = pdf_font::cff::draw(restated, glyph, &mut after).is_ok();
+        let drew_before = original.draw(glyph, &mut before).is_ok();
+        let drew_after = restated.draw(glyph, &mut after).is_ok();
         drew_before == drew_after && before.0 == after.0
     })
 }

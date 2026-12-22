@@ -2560,22 +2560,24 @@ pub(crate) fn programs_not_judged(exam: &Examination<'_>, findings: &mut Finding
 
 /// What of an sfnt program [`sfnt_programs_follow_their_format`] did not judge.
 fn sfnt_unjudged(data: &[u8]) -> &'static str {
-    use pdf_font::cff::conformance::charstrings;
+    use pdf_font::cff::conformance::{self as layout, charstrings};
     use pdf_font::sfnt_conformance::{Reach, judge};
     let judged = judge(data);
     if judged.reach == Reach::PastBudget {
         return "an sfnt program, whose tables ran past the judging budget before every one was \
                 read (doc/adr/7429)";
     }
-    let cff_whole = judged
-        .cff
-        .and_then(|range| data.get(range))
-        .is_none_or(|cff| {
-            matches!(
-                charstrings::judge(cff).reach,
-                charstrings::Reach::Whole { .. }
-            )
-        });
+    let cff = judged.cff.and_then(|range| data.get(range));
+    if cff.is_some_and(|cff| layout::judge(cff).past_budget) {
+        return "an sfnt program, whose CFF table's structures overlap and pass the judging budget \
+                before every one was read (doc/adr/9562)";
+    }
+    let cff_whole = cff.is_none_or(|cff| {
+        matches!(
+            charstrings::judge(cff).reach,
+            charstrings::Reach::Whole { .. }
+        )
+    });
     if cff_whole {
         "an sfnt program, judged in its directory and its head, maxp, hhea, hmtx, loca, glyf, \
          cmap and CFF tables, and against no format specification in its TrueType instructions \
@@ -2625,6 +2627,17 @@ fn compact_charstrings_unjudged(document: &Document, at: ObjectId) -> Option<&'s
     let data = document
         .decoded_stream_data(&stream)
         .filter(|data| !data.is_empty())?;
+    if pdf_font::cff::conformance::judge(&data).past_budget
+        || matches!(
+            pdf_font::cff::digitless_reals(&data),
+            Err(pdf_font::cff::CffError::PrivatesOverlap)
+        )
+    {
+        return Some(
+            "a CFF program, whose structures overlap and pass the judging budget before every one \
+             was read (doc/adr/9562)",
+        );
+    }
     match judge(&data).reach {
         Reach::Whole { .. } => None,
         Reach::PastBudget { .. } => Some(

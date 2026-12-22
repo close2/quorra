@@ -12,11 +12,12 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use pdf_syntax::{Damage, Dictionary, Document, StreamRole};
+use pdf_syntax::{Cut, Damage, Dictionary, Document, StreamRole};
 use skrifa::prelude::{LocationRef, Size};
 use skrifa::{FontRef, MetadataProvider};
 
 use crate::cff;
+use crate::cmap_search::MOST_STEPS;
 use crate::collection;
 use crate::loading::FontError;
 use crate::repair::{self, noted};
@@ -309,7 +310,7 @@ fn with_fixed_content(document: &Document, dict: &Dictionary, data: Arc<[u8]>) -
 
 /// An `sfnt` program as it is read: the one face of a collection its descriptor names, with the
 /// `loca` repairs of [`repaired_font_program_noting`] made, each repair recorded at `at`
-/// (ADR 3565).
+/// (ADR 3565), and the cut where the `cmap`'s repairs met their bound (ADR 9559).
 fn one_repaired_face(
     document: &Document,
     descriptor: &Dictionary,
@@ -327,11 +328,19 @@ fn one_repaired_face(
         }
         None => data,
     };
-    let (repaired, made) = repaired_font_program_noting(&data);
-    for class in made {
+    let repaired = repaired_font_program_noting(&data);
+    for class in repaired.made {
         noted(document, class, at);
     }
-    match repaired {
+    if repaired.cmap_past_bound {
+        document.record_cut(Cut {
+            bound: &repair::CMAP_ARRAY_STEPS,
+            at,
+            spent: MOST_STEPS.saturating_add(1),
+            limit: MOST_STEPS,
+        });
+    }
+    match repaired.data {
         Cow::Borrowed(_) => data,
         Cow::Owned(repaired) => Arc::from(repaired),
     }

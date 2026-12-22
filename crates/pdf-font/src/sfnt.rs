@@ -11,10 +11,11 @@
 //! sfnt serve them equally, and one copy of that builder is easier to keep right than two.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use pdf_syntax::RepairClass;
 
+use crate::cmap_search::{Work, WorkSpent, segments_stated};
 use crate::repair;
 
 /// The glyph at which a `glyf` composite reached from `glyph` includes itself, or `None` where
@@ -302,11 +303,96 @@ pub(crate) fn be32(data: &[u8], at: usize) -> Option<u32> {
     ]))
 }
 
-/// An sfnt's table directory: tag to offset and length.
+/// How many times over the tables of one program may hold its bytes, all of them together.
+///
+/// Each table of a font has bytes of its own, so a font's come to once; a directory whose lengths
+/// are misstated may claim some of them again, and the repairs here read such fonts. Sixteen
+/// bytes of a record can claim the whole program, though, and everything that lays a program out
+/// or sums its checksums does so record by record, so past four times the directory is not taken
+/// apart (ADR 9560).
+const MOST_TIMES_OVER: usize = 4;
+
+/// Adds up the bytes of a program its table records claim, each record's as far as the program's
+/// end, up to [`MOST_TIMES_OVER`] of it.
+struct Claimed {
+    program: usize,
+    left: usize,
+}
+
+impl Claimed {
+    const fn of(data: &[u8]) -> Self {
+        Self {
+            program: data.len(),
+            left: data.len().saturating_mul(MOST_TIMES_OVER),
+        }
+    }
+
+    /// Whether the tables may claim `length` bytes from `offset` as well as those before.
+    fn claims(&mut self, offset: usize, length: usize) -> bool {
+        let held = length.min(self.program.saturating_sub(offset));
+        let left = self.left.checked_sub(held);
+        // not a repair: a claim refused leaves nothing for the next, and the caller declines.
+        self.left = left.unwrap_or(0);
+        left.is_some()
+    }
+}
+
+/// Whether the tables `data`'s directory names claim no more than [`MOST_TIMES_OVER`] of the
+/// program between them; `false` as well where the directory does not read.
+pub(crate) fn tables_claimed_within_bound(data: &[u8]) -> bool {
+    let mut claimed = Claimed::of(data);
+    sfnt_records(data).is_some_and(|records| {
+        records.iter().all(|&(_, offset, length)| {
+            // not a repair: a record past `usize` starts past the program and claims none of it.
+            let place = |value: u64| usize::try_from(value).unwrap_or(usize::MAX);
+            claimed.claims(place(offset), place(length))
+        })
+    })
+}
+
+/// Ranges sorted by where they start, each with the furthest end any up to it reaches, so that
+/// whether one of them covers a place is one search and not a look at each.
+pub(crate) struct Coverage<T> {
+    /// Each start, ascending, and the furthest end among the ranges starting no later.
+    furthest: Vec<(T, T)>,
+}
+
+impl<T: Copy + Ord> Coverage<T> {
+    /// The coverage of `ranges`, each a start and an end.
+    pub(crate) fn of(ranges: impl Iterator<Item = (T, T)>) -> Self {
+        let mut furthest: Vec<(T, T)> = ranges.collect();
+        furthest.sort_unstable();
+        let mut reached = None;
+        for (_, end) in &mut furthest {
+            let most = reached.map_or(*end, |before: T| before.max(*end));
+            *end = most;
+            reached = Some(most);
+        }
+        Self { furthest }
+    }
+
+    /// The furthest end among the ranges starting before `place`; `None` where none does.
+    pub(crate) fn reached_from_before(&self, place: T) -> Option<T> {
+        let before = self.furthest.partition_point(|(start, _)| {
+            #[cfg(test)]
+            crate::cost::add("sfnt records compared", 1);
+            *start < place
+        });
+        before
+            .checked_sub(1)
+            .and_then(|last| self.furthest.get(last))
+            .map(|(_, end)| *end)
+    }
+}
+
+/// An sfnt's table directory: tag to offset and length; `None` where it does not read, names a tag
+/// twice, starts a table inside itself, or claims the program's bytes more than
+/// [`MOST_TIMES_OVER`].
 pub(crate) fn sfnt_tables(data: &[u8]) -> Option<BTreeMap<Vec<u8>, (usize, usize)>> {
     let count = be16(data, 4)?;
     let directory = 12usize.checked_add(usize::from(count).checked_mul(16)?)?;
     let mut tables = BTreeMap::new();
+    let mut claimed = Claimed::of(data);
     for index in 0..usize::from(count) {
         let entry = 12usize.checked_add(index.checked_mul(16)?)?;
         let tag = data.get(entry..entry.checked_add(4)?)?.to_vec();
@@ -321,7 +407,7 @@ pub(crate) fn sfnt_tables(data: &[u8]) -> Option<BTreeMap<Vec<u8>, (usize, usize
         // seeded with real fonts. Refusing the whole directory rather than the one entry is
         // deliberate: a font that overlaps itself is not one this can reason about, and
         // `skrifa`'s own answer for it stands.
-        if offset < directory {
+        if offset < directory || !claimed.claims(offset, length) {
             return None;
         }
         // **A tag names one table.** A directory that repeats one leaves this map holding the
@@ -493,8 +579,9 @@ pub(crate) fn repaired_loca_extent(data: &[u8]) -> Option<Vec<u8>> {
 /// the extent as well, because the extent repair reads the stated width: a `head` naming the
 /// wrong one of 0 and 1 over a whole `loca` is a format to correct, not a record to lengthen.
 /// The two `cmap` repairs read no table the others write, and the search runs after the order
-/// repair, whose segments it then finds in order. Returns the input unchanged where none
-/// applies, which is every well-formed font.
+/// repair, whose segments it then finds in order; both are charged to one bound on the steps a
+/// program's `cmap` is given, past which the repair that met it is not made (ADR 9559). Returns
+/// the input unchanged where none applies, which is every well-formed font.
 ///
 /// # Why this is public when `LoadedFont::load` is the only caller in the tree
 ///
@@ -507,16 +594,26 @@ pub(crate) fn repaired_loca_extent(data: &[u8]) -> Option<Vec<u8>> {
 /// all its budget in the parser it already has a target for.
 #[must_use]
 pub fn repaired_font_program(data: &[u8]) -> Cow<'_, [u8]> {
-    repaired_font_program_noting(data).0
+    repaired_font_program_noting(data).data
 }
 
-/// [`repaired_font_program`], and the class of each repair it made, in the order made (ADR 3565).
+/// A program as [`repaired_font_program`] reads it, and what was done to read it so.
 ///
-/// The classes are returned rather than recorded because this is a function of the program's
-/// bytes alone; the loader that knows which stream they came from records them.
-pub(crate) fn repaired_font_program_noting(
-    data: &[u8],
-) -> (Cow<'_, [u8]>, Vec<&'static RepairClass>) {
+/// The classes and the bound are returned rather than recorded because the reading is a function
+/// of the program's bytes alone; the loader that knows which stream they came from records them.
+#[derive(Debug)]
+pub(crate) struct RepairedProgram<'d> {
+    /// The program, borrowed where no repair applied.
+    pub(crate) data: Cow<'d, [u8]>,
+    /// The class of each repair made, in the order made (ADR 3565).
+    pub(crate) made: Vec<&'static RepairClass>,
+    /// Whether the `cmap` repairs met their bound, so that the `cmap` is read as the repairs
+    /// before the one that met it left it (ADR 9559).
+    pub(crate) cmap_past_bound: bool,
+}
+
+/// [`repaired_font_program`], with what it repaired and whether it stopped short.
+pub(crate) fn repaired_font_program_noting(data: &[u8]) -> RepairedProgram<'_> {
     let mut made = Vec::new();
     // A format the two tests contradict is corrected before the extent is measured, because the
     // extent repair reads the stated format: a short `loca` under a `head` that says long looks
@@ -561,21 +658,34 @@ pub(crate) fn repaired_font_program_noting(
         }
         None => formatted,
     };
-    let repaired = match repaired_cmap_order(&repaired) {
+    let mut work = Work::new();
+    let mut cmap_past_bound = false;
+    let mut within = |repair: Result<Option<Vec<u8>>, WorkSpent>| {
+        // not a repair: the font's own table stands past the bound, which the caller records.
+        repair.unwrap_or_else(|WorkSpent| {
+            cmap_past_bound = true;
+            None
+        })
+    };
+    let repaired = match within(repaired_cmap_order(&repaired, &mut work)) {
         Some(ordered) => {
             made.push(&repair::SFNT_CMAP_ORDER);
             Cow::Owned(ordered)
         }
         None => repaired,
     };
-    let repaired = match repaired_cmap_searched(&repaired) {
+    let repaired = match within(repaired_cmap_searched(&repaired, &mut work)) {
         Some(searched) => {
             made.push(&repair::SFNT_CMAP_SEARCH);
             Cow::Owned(searched)
         }
         None => repaired,
     };
-    (repaired, made)
+    RepairedProgram {
+        data: repaired,
+        made,
+        cmap_past_bound,
+    }
 }
 
 /// Writes `loca`'s last entry as `glyf`'s length where it reaches past that length only into the
@@ -978,42 +1088,64 @@ pub(crate) fn repaired_loca_floor(data: &[u8]) -> Option<Vec<u8>> {
 /// font, at one pass over each `endCode` array — and where a segment states a `startCode` above
 /// its `endCode`, where two segments overlap, or where an array runs out of its subtable: there
 /// the order *is* a choice between two statements, and `skrifa`'s own answer stands.
-pub(crate) fn repaired_cmap_order(data: &[u8]) -> Option<Vec<u8>> {
-    let tables = sfnt_tables(data)?;
-    let (cmap_at, cmap_length) = *tables.get(b"cmap".as_slice())?;
-    let mut cmap = data
-        .get(cmap_at..cmap_at.checked_add(cmap_length)?)?
-        .to_vec();
-    let records = usize::from(be16(&cmap, 2)?);
-    let mut subtables: Vec<usize> = Vec::with_capacity(records);
-    for index in 0..records {
-        let record = 4usize.checked_add(index.checked_mul(8)?)?;
-        // not a repair: a width conversion that declines where the value does not fit; nothing
-        // is substituted.
-        let at = usize::try_from(be32(&cmap, record.checked_add(4)?)?).ok()?;
-        // Two records may name one subtable, and it is ordered once.
-        if !subtables.contains(&at) {
-            subtables.push(at);
-        }
-    }
+///
+/// # Errors
+///
+/// [`WorkSpent`] where the subtables' segments are more than `work` has left.
+pub(crate) fn repaired_cmap_order(
+    data: &[u8],
+    work: &mut Work,
+) -> Result<Option<Vec<u8>>, WorkSpent> {
+    let Some((mut cmap, subtables)) = cmap_and_its_subtables(data) else {
+        return Ok(None);
+    };
     let mut changed = false;
     for at in subtables {
         if be16(&cmap, at) != Some(4) {
             continue;
         }
+        work.spend(segments_stated(&cmap, at))?;
         let ordered = match ordered_segments(&cmap, at) {
             SegmentOrder::Stated => continue,
-            SegmentOrder::Ambiguous => return None,
+            SegmentOrder::Ambiguous => return Ok(None),
             SegmentOrder::Reordered(ordered) => ordered,
         };
-        cmap.get_mut(at..at.checked_add(ordered.len())?)?
-            .copy_from_slice(&ordered);
+        let Some(stated) = at
+            .checked_add(ordered.len())
+            .and_then(|end| cmap.get_mut(at..end))
+        else {
+            return Ok(None);
+        };
+        stated.copy_from_slice(&ordered);
         changed = true;
     }
     if !changed {
-        return None;
+        return Ok(None);
     }
-    rewritten_sfnt(data, &tables, &[(b"cmap", cmap)])
+    Ok(sfnt_tables(data).and_then(|tables| rewritten_sfnt(data, &tables, &[(b"cmap", cmap)])))
+}
+
+/// A copy of the `cmap` table and each distinct place its encoding records name as a subtable, in
+/// the order first named: two records may name one subtable, and it is ordered once.
+fn cmap_and_its_subtables(data: &[u8]) -> Option<(Vec<u8>, Vec<usize>)> {
+    let tables = sfnt_tables(data)?;
+    let (cmap_at, cmap_length) = *tables.get(b"cmap".as_slice())?;
+    let cmap = data
+        .get(cmap_at..cmap_at.checked_add(cmap_length)?)?
+        .to_vec();
+    let records = usize::from(be16(&cmap, 2)?);
+    let mut subtables: Vec<usize> = Vec::new();
+    let mut named = BTreeSet::new();
+    for index in 0..records {
+        let record = 4usize.checked_add(index.checked_mul(8)?)?;
+        // not a repair: a width conversion that declines where the value does not fit; nothing
+        // is substituted.
+        let at = usize::try_from(be32(&cmap, record.checked_add(4)?)?).ok()?;
+        if named.insert(at) {
+            subtables.push(at);
+        }
+    }
+    Some((cmap, subtables))
 }
 
 /// Restates every format 4 `cmap` subtable whose segments overlap, or share an `endCode`, by the
@@ -1028,12 +1160,21 @@ pub(crate) fn repaired_cmap_order(data: &[u8]) -> Option<Vec<u8>> {
 /// reads the text's answer. Runs after [`repaired_cmap_order`], whose segments it then finds in
 /// order; a subtable whose `endCode`s still decrease is not restated. Returns `None` where no
 /// subtable is restated, which is every well-formed font.
-pub(crate) fn repaired_cmap_searched(data: &[u8]) -> Option<Vec<u8>> {
-    let tables = sfnt_tables(data)?;
-    let (cmap_at, cmap_length) = *tables.get(b"cmap".as_slice())?;
-    let cmap = data.get(cmap_at..cmap_at.checked_add(cmap_length)?)?;
-    let searched = crate::cmap_search::repaired_cmap_search(cmap)?;
-    rewritten_sfnt(data, &tables, &[(b"cmap", searched)])
+///
+/// # Errors
+///
+/// [`WorkSpent`] where the subtables ask for more than `work` has left.
+pub(crate) fn repaired_cmap_searched(
+    data: &[u8],
+    work: &mut Work,
+) -> Result<Option<Vec<u8>>, WorkSpent> {
+    let Some(cmap) = table(data, *b"cmap") else {
+        return Ok(None);
+    };
+    let Some(searched) = crate::cmap_search::repaired_cmap_search(cmap, work)? else {
+        return Ok(None);
+    };
+    Ok(sfnt_tables(data).and_then(|tables| rewritten_sfnt(data, &tables, &[(b"cmap", searched)])))
 }
 
 /// The arrays of the format 4 subtable at `at` in `cmap`, rewritten with its segments in order.
@@ -1429,11 +1570,15 @@ pub(crate) fn without_tables(data: &[u8], dropped: &[[u8; 4]]) -> Option<Vec<u8>
 /// from (ADR 3569). Every other table's bytes are copied unchanged, a record of no bytes included.
 ///
 /// `None` where the directory names a tag twice or does not read, which leaves which bytes were
-/// read without one answer; the program unchanged where every record is within it.
+/// read without one answer, or claims the program's bytes past [`MOST_TIMES_OVER`]; the program
+/// unchanged where every record is within it.
 pub(crate) fn without_records_past_the_end(data: &[u8]) -> Option<Vec<u8>> {
+    if !tables_claimed_within_bound(data) {
+        return None;
+    }
     let records = sfnt_records(data)?;
     let mut kept: Vec<(&[u8], &[u8])> = Vec::with_capacity(records.len());
-    let mut tags = std::collections::BTreeSet::new();
+    let mut tags = BTreeSet::new();
     for (tag, offset, length) in &records {
         if !tags.insert(*tag) {
             return None;
@@ -1522,6 +1667,8 @@ pub(crate) fn laid_out(data: &[u8], kept: &[(&[u8], &[u8])]) -> Option<Vec<u8>> 
         // declines on overflow.
         out.extend_from_slice(&u32::try_from(at).ok()?.to_be_bytes());
         out.extend_from_slice(&u32::try_from(bytes.len()).ok()?.to_be_bytes());
+        #[cfg(test)]
+        crate::cost::add("sfnt bytes laid out", bytes.len());
         body.extend_from_slice(bytes);
         while !body.len().is_multiple_of(4) {
             body.push(0);
@@ -1547,8 +1694,12 @@ pub(crate) fn with_name_table(data: &[u8], names: Vec<u8>) -> Option<Vec<u8>> {
 /// `checkSumAdjustment` is [`CHECKSUM_MAGIC`] less the same sum taken over the whole file with
 /// that field zero. A program this tree hands to a reader states them rather than leaving a
 /// producer's, because a restated `hmtx` makes both false and a font that lies about itself is
-/// not one to archive.
+/// not one to archive. `None` where a record does not lie in the program, there is no `head`, or
+/// the records claim the program's bytes past [`MOST_TIMES_OVER`], which would each be summed.
 pub(crate) fn checksummed(mut data: Vec<u8>) -> Option<Vec<u8>> {
+    if !tables_claimed_within_bound(&data) {
+        return None;
+    }
     let count = usize::from(be16(&data, 4)?);
     let mut head_at = None;
     for index in 0..count {

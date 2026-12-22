@@ -318,11 +318,12 @@ fn proved(program: &Program, cff: &[u8], glyphs: std::ops::Range<u16>) -> Result
     }
     let indices: Vec<u16> = glyphs.clone().collect();
     let widths = crate::cff::charstring_widths(cff, &indices).map_err(|e| unread(&e))?;
+    let mut written = crate::cff::Drawer::open(cff).map_err(|e| unread(&e))?;
     for (glyph, width) in glyphs.zip(widths) {
         let mut source = Recorded::default();
         program.draw(glyph, &mut source)?;
         let mut drawn = Recorded::default();
-        crate::cff::draw(cff, glyph, &mut drawn).map_err(|e| unread(&e))?;
+        written.draw(glyph, &mut drawn).map_err(|e| unread(&e))?;
         if source.0 != drawn.0 {
             return Err(refused(
                 program,

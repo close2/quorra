@@ -35,9 +35,9 @@ use std::rc::Rc;
 use skrifa::GlyphId;
 use skrifa::outline::OutlinePen;
 use skrifa::raw::FontRead;
-use skrifa::raw::ps::cff::CffFontRef;
 use skrifa::raw::ps::cff::charset::CharsetKind;
 use skrifa::raw::ps::cff::dict;
+use skrifa::raw::ps::cff::{CffFontRef, Subfont};
 use skrifa::raw::ps::cs::{self, CommandSink};
 use std::sync::{Arc, Mutex};
 
@@ -71,6 +71,12 @@ pub enum CffError {
         /// Why not.
         detail: String,
     },
+    /// The program's Font DICTs locate Private DICTs that overlap one another so far that reading
+    /// each would cost many times what the program holds, so what they state is not known.
+    #[error(
+        "the CFF font program was not read whole: its Font DICTs locate Private DICTs that overlap, which come to many times the program's own bytes"
+    )]
+    PrivatesOverlap,
     /// The program parsed, but carries no charset.
     ///
     /// Without one there is no way to reach a glyph from a name or a CID, and the only
@@ -128,6 +134,8 @@ impl CodeToGlyph {
     pub fn read(data: &[u8]) -> Result<Self, CffError> {
         let font = open(data)?;
         let charset = font.charset().ok_or(CffError::NoCharset)?;
+        #[cfg(test)]
+        crate::cost::add("charsets read", 1);
 
         // A CID-keyed font's charset assigns CIDs, not names, and its `Encoding` — which
         // `read-fonts` will still report as the default — is meaningless. Reading names
@@ -266,18 +274,74 @@ pub fn units_per_em(data: &[u8]) -> Result<f32, CffError> {
 ///
 /// See [`CffError`].
 pub fn draw(data: &[u8], glyph: u16, pen: &mut impl OutlinePen) -> Result<(), CffError> {
-    let font = open(data)?;
-    let id = GlyphId::from(glyph);
-    // A CID-keyed font splits its private dictionaries across subfonts selected per glyph,
-    // so the subfont must be resolved before the charstring can be interpreted.
-    let index = selected_font_dict(&font, id).ok_or_else(|| CffError::Malformed {
-        detail: format!("glyph {glyph} selects no subfont"),
-    })?;
-    let subfont = font.subfont(index, &[]).map_err(|e| malformed(&e))?;
-    // No size in pixels per em: the outline stays in font units and the caller normalises
-    // it, because a PDF text matrix scales it afterwards anyway.
-    draw_stated(&font, &subfont, id, pen)?;
-    Ok(())
+    Drawer::open(data)?.draw(glyph, pen)
+}
+
+/// A bare CFF font program opened once to draw many of its glyphs: a proof draws all of them, and
+/// [`draw`] would read the program's DICTs again for each, a Private DICT of any length the
+/// program states among them (ADR 9563).
+pub struct Drawer<'d> {
+    font: CffFontRef<'d>,
+    subfonts: Subfonts,
+}
+
+impl std::fmt::Debug for Drawer<'_> {
+    /// The program's bytes are not a caller's to read in a log; how many subfonts are open is.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Drawer")
+            .field("subfonts", &self.subfonts.0.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'d> Drawer<'d> {
+    /// Opens the program.
+    ///
+    /// # Errors
+    ///
+    /// See [`CffError`].
+    pub fn open(data: &'d [u8]) -> Result<Self, CffError> {
+        Ok(Self {
+            font: open(data)?,
+            subfonts: Subfonts::default(),
+        })
+    }
+
+    /// Draws one glyph, as [`draw`] does.
+    ///
+    /// # Errors
+    ///
+    /// See [`CffError`].
+    pub fn draw(&mut self, glyph: u16, pen: &mut impl OutlinePen) -> Result<(), CffError> {
+        let id = GlyphId::from(glyph);
+        // A CID-keyed font splits its private dictionaries across subfonts selected per glyph,
+        // so the subfont must be resolved before the charstring can be interpreted.
+        let index = selected_font_dict(&self.font, id).ok_or_else(|| CffError::Malformed {
+            detail: format!("glyph {glyph} selects no subfont"),
+        })?;
+        let subfont = self.subfonts.get(&self.font, index)?;
+        // No size in pixels per em: the outline stays in font units and the caller normalises
+        // it, because a PDF text matrix scales it afterwards anyway.
+        draw_stated(&self.font, &subfont, id, pen)
+    }
+}
+
+/// The subfonts of one opened program, each read from its Private DICT once however many glyphs
+/// select it. `FDSelect` names one in a byte, so there are at most 256.
+#[derive(Default)]
+struct Subfonts(BTreeMap<u16, Result<Subfont, CffError>>);
+
+impl Subfonts {
+    fn get(&mut self, font: &CffFontRef<'_>, index: u16) -> Result<Subfont, CffError> {
+        self.0
+            .entry(index)
+            .or_insert_with(|| {
+                #[cfg(test)]
+                crate::cost::add("Private DICTs opened", 1);
+                font.subfont(index, &[]).map_err(|e| malformed(&e))
+            })
+            .clone()
+    }
 }
 
 /// Draws one glyph from a bare CFF font program, unless its charstring reaches a construction the
@@ -350,7 +414,7 @@ pub(crate) fn draw_opentype(
 /// dependency's own `draw`, with [`StatedPoints`] in place of its `TransformSink`.
 pub(crate) fn draw_stated(
     font: &CffFontRef<'_>,
-    subfont: &skrifa::raw::ps::cff::Subfont,
+    subfont: &Subfont,
     id: GlyphId,
     pen: &mut impl OutlinePen,
 ) -> Result<(), CffError> {
@@ -386,7 +450,7 @@ pub(crate) fn upstream_defect(
 /// components of a `seac`-form `endchar` are not walked.
 fn defect_in(
     font: &CffFontRef<'_>,
-    subfont: &skrifa::raw::ps::cff::Subfont,
+    subfont: &Subfont,
     data: &[u8],
     glyph: u16,
     clean: Option<&Mutex<CleanSubrs>>,
@@ -552,6 +616,7 @@ fn evaluated_widths(
     let cid_keyed = font.is_cid();
     // One reading of each Private DICT the asked glyphs use, however many glyphs share it.
     let mut stated: HashMap<u16, Option<StatedWidths>> = HashMap::new();
+    let mut subfonts = Subfonts::default();
     Ok(glyphs
         .iter()
         .map(|glyph| {
@@ -559,7 +624,7 @@ fn evaluated_widths(
             let index = selected_font_dict(&font, id)?;
             // not a repair: a glyph whose Font DICT or charstring does not evaluate has no width
             // here, `None`, which this function's contract hands the caller as unstated.
-            let subfont = font.subfont(index, &[]).ok()?;
+            let subfont = subfonts.get(&font, index).ok()?;
             let widths = *stated
                 .entry(index)
                 .or_insert_with(|| StatedWidths::of(data, cid_keyed, index));
@@ -883,6 +948,15 @@ pub fn readable_font_dicts(data: &[u8]) -> Result<Option<FontDictRepair>, CffErr
         .max()
         .map_or(0, |index| usize::from(*index).saturating_add(1))
         .max(own.len());
+    // A Font DICT no glyph selects is read too, to know whether it may stay: up to 65 535 of them,
+    // each naming a Private DICT of any length, one another's bytes included (ADR 9562).
+    let read = own.iter().fold(0usize, |sum, dict| {
+        let size = private_located(dict).map_or(0, |(size, _)| size.min(data.len()));
+        sum.saturating_add(size)
+    });
+    if read > PROGRAM_BYTES {
+        return Err(CffError::PrivatesOverlap);
+    }
     let font_dicts: Vec<Option<&[u8]>> = (0..count)
         .map(|index| {
             let readable = u16::try_from(index).is_ok_and(|fd| {
@@ -1752,9 +1826,9 @@ pub(crate) enum Misstated {
     /// program: what the calls of a charstring reach would then turn on the bytes after the
     /// program's end, which a rewrite's output may hold where its input did not (ADR 2628).
     SubrsUnread,
-    /// Private DICTs that together hold more bytes than the program, which only overlapping
-    /// ones can: each is a structure of its own (section 15), and reading every one is then
-    /// work no well-formed program asks for.
+    /// Private DICTs, or Local Subr INDEXes, that together hold more bytes than the program,
+    /// which only overlapping ones can: each is a structure of its own (sections 15 and 16), and
+    /// reading every one is then work no well-formed program asks for (ADR 9562).
     Overlapping,
 }
 
@@ -1796,7 +1870,8 @@ impl Misstated {
                                   read inside the program as Adobe Technical Note #5176 section \
                                   5 gives an INDEX"
                 .to_owned(),
-            Self::Overlapping => "the Private DICTs the program names overlap, holding more \
+            Self::Overlapping => "the Private DICTs or Local Subr INDEXes the program names \
+                                  overlap, holding more \
                                   bytes together than the program does"
                 .to_owned(),
         };
@@ -1882,7 +1957,7 @@ fn misstated_entry(data: &[u8], top: &[(Vec<u8>, u16)]) -> Option<Misstated> {
     if held > data.len() {
         return Some(Misstated::Overlapping);
     }
-    let mut subrs_read = HashSet::new();
+    let mut subrs_read = SubrsRead::default();
     privates.iter().find_map(|(at, size)| {
         // `private_of` kept only a range the program holds, so the slice is there.
         let Some(entries) = dict_entries(data.get(*at..at.saturating_add(*size))?) else {
@@ -1898,12 +1973,13 @@ fn misstated_entry(data: &[u8], top: &[(Vec<u8>, u16)]) -> Option<Misstated> {
 /// INDEX the program does not hold whole.
 ///
 /// `read` holds the INDEXes found whole already: many Private DICTs may locate one INDEX, and each
-/// is read once (review 2492's U04, ADR 5654).
+/// is read once (review 2492's U04, ADR 5654). [`Misstated::Overlapping`] where the INDEXes read
+/// together hold more bytes than the program, before the one that passes it is read.
 fn subrs_unread(
     data: &[u8],
     at: usize,
     entries: &[(Vec<u8>, u16)],
-    read: &mut HashSet<usize>,
+    read: &mut SubrsRead,
 ) -> Option<Misstated> {
     let relative = entries
         .iter()
@@ -1912,10 +1988,33 @@ fn subrs_unread(
     let index = usize::try_from(relative)
         .ok()
         .and_then(|relative| at.checked_add(relative));
-    let held = index.is_some_and(|index| {
-        read.contains(&index) || (index_items(data, index).is_some() && read.insert(index))
-    });
-    (!held).then_some(Misstated::SubrsUnread)
+    let Some(index) = index else {
+        return Some(Misstated::SubrsUnread);
+    };
+    if read.whole.contains(&index) {
+        return None;
+    }
+    let Some(extent) = index_extent(data, index) else {
+        return Some(Misstated::SubrsUnread);
+    };
+    read.held = read.held.saturating_add(extent.len());
+    if read.held > data.len() {
+        return Some(Misstated::Overlapping);
+    }
+    if index_items(data, index).is_none() {
+        return Some(Misstated::SubrsUnread);
+    }
+    read.whole.insert(index);
+    None
+}
+
+/// The Local Subr INDEXes a program's Private DICTs locate that were found whole.
+#[derive(Default)]
+struct SubrsRead {
+    /// Where each begins.
+    whole: HashSet<usize>,
+    /// The bytes they hold together, one another's included.
+    held: usize,
 }
 
 /// [`Misstated::Outside`], as [`offset_outside`] names it for every writer.

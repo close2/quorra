@@ -76,7 +76,7 @@ use std::ops::Range;
 
 use skrifa::raw::ps::encoding::PredefinedEncoding;
 
-use super::{Located, MOST_DEPARTURES, locate};
+use super::{Fonts, Located, MOST_DEPARTURES, locate};
 
 /// The numbers and operators one program may run before it is named as not judged.
 ///
@@ -142,7 +142,9 @@ pub enum Reach {
         glyphs: usize,
     },
     /// The work reached [`BUDGET`] before the last glyph: the glyphs from `judged` on are not
-    /// judged, and what was found before them stands.
+    /// judged, and what was found before them stands. Where finding the charstrings reached the
+    /// layout's own budget ([`super::BUDGET`]), both counts are 0: none was run, and how many the
+    /// program holds is not known.
     PastBudget {
         /// How many glyphs were run to their end.
         judged: usize,
@@ -433,8 +435,16 @@ pub fn judge_within(data: &[u8], budget: u64) -> Judged {
         reach: Reach::NotLocated,
         work: 0,
     };
-    let Some((global, fonts)) = locate(data) else {
-        return judged;
+    let (global, fonts) = match locate(data) {
+        Fonts::Located(global, fonts) => (global, fonts),
+        Fonts::Unread => return judged,
+        Fonts::PastBudget => {
+            judged.reach = Reach::PastBudget {
+                judged: 0,
+                glyphs: 0,
+            };
+            return judged;
+        }
     };
     let mut fonts_located = Vec::with_capacity(fonts.len());
     for font in fonts {
@@ -449,13 +459,13 @@ pub fn judge_within(data: &[u8], budget: u64) -> Judged {
     }
     let glyphs = fonts_located
         .iter()
-        .map(|font| font.charstrings.len())
+        .map(|font| font.charstrings().len())
         .sum::<usize>();
     let mut left = budget;
     let mut run = 0usize;
     for font in &fonts_located {
         match judge_font(data, &global, font, &mut left, &mut judged) {
-            Ok(()) => run = run.saturating_add(font.charstrings.len()),
+            Ok(()) => run = run.saturating_add(font.charstrings().len()),
             Err(done) => {
                 judged.reach = Reach::PastBudget {
                     judged: run.saturating_add(done),
@@ -480,17 +490,13 @@ fn judge_font(
     left: &mut u64,
     judged: &mut Judged,
 ) -> Result<(), usize> {
-    let mut seac = Vec::with_capacity(font.charstrings.len());
-    for (glyph, range) in font.charstrings.iter().enumerate() {
-        let local = match &font.font_dict_of {
-            Some(of) => of
-                .get(glyph)
-                .and_then(|fd| font.local_subrs.get(usize::from(*fd))),
-            None => font.local_subrs.first(),
-        }
+    let glyphs = font.charstrings();
+    let mut seac = Vec::with_capacity(glyphs.len());
+    for (glyph, range) in glyphs.iter().enumerate() {
+        let local = font
+            .local_subrs(glyph)
         // not a repair: a glyph whose Font DICT is past the INDEX, or whose Private DICT locates
         // no Local Subr INDEX, has none to call, so a `callsubr` in it names a subroutine outside.
-        .and_then(Option::as_deref)
         .unwrap_or(&[]);
         if range.len() > LONGEST_CHARSTRING {
             judged.record(glyph, range.start, Fault::TooLong(range.len()));

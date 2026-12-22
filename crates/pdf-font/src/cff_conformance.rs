@@ -64,11 +64,19 @@
 //!
 //! A structure that cannot be located stops the checks that would read through it: a `CharStrings`
 //! INDEX that cannot be read leaves the charset and the `FDSelect` unread, since both are sized
-//! by its count. So a single broken offset is one departure, not a cascade of them.
+//! by its count. So a single broken offset is one departure, not a cascade of them. An INDEX many
+//! DICTs locate is read once, and departs once.
+//!
+//! # A budget
+//!
+//! Offsets may make any number of DICTs locate structures that overlap, so what is read counts
+//! against [`BUDGET`]; a program that reaches it is said to be not judged whole
+//! ([`Judged::past_budget`]), never refused, as ADR 6439 asks (ADR 9562).
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::ops::Range;
+use std::rc::Rc;
 
 use super::{DictKind, STANDARD_STRINGS, index_offset, small_operand};
 
@@ -84,21 +92,69 @@ const HIGHEST_SID: i64 = 64_999;
 /// The most operands an operator may follow (section 4).
 const MOST_OPERANDS: usize = 48;
 
+/// The most steps one program's layout is read with: a step for each byte of a DICT, each glyph an
+/// `FDSelect` answers for and each font, and eight for each object of an INDEX and each glyph
+/// a charset names.
+///
+/// Offsets are the file's to state, so any number of DICTs may locate structures that overlap, and
+/// reading each costs the product of the two counts (ADR 9562). A font of 65 535 glyphs under 256
+/// Font DICTs, each with a thousand subroutines of its own, takes some 3 200 000 steps, a
+/// fifteenth of this.
+pub const BUDGET: u64 = 50_000_000;
+
+/// What an INDEX object or a charset's name costs of [`BUDGET`]: each is kept, in some sixteen
+/// bytes or thirty, where a step otherwise keeps nothing.
+const HELD: usize = 8;
+
 /// What judging one program found.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Judged {
     /// The departures, in the order the program's layout reaches them, at most
     /// [`MOST_DEPARTURES`].
     pub departures: Vec<Departure>,
     /// How many more departures were found past [`MOST_DEPARTURES`].
     pub beyond: usize,
+    /// Whether the reading reached [`BUDGET`] before the last structure: what was found before
+    /// stands, and what was not read is not judged.
+    pub past_budget: bool,
+    /// What is left of the budget.
+    left: u64,
+}
+
+impl Default for Judged {
+    /// Nothing found yet, under [`BUDGET`].
+    fn default() -> Self {
+        Self::within(BUDGET)
+    }
 }
 
 impl Judged {
-    /// Whether the program departs from the note nowhere this module looks.
+    /// Nothing found yet, under `budget`.
+    const fn within(budget: u64) -> Self {
+        Self {
+            departures: Vec::new(),
+            beyond: 0,
+            past_budget: false,
+            left: budget,
+        }
+    }
+
+    /// Whether the whole layout was judged and departs from the note nowhere this module looks.
     #[must_use]
     pub fn conforms(&self) -> bool {
-        self.departures.is_empty()
+        self.departures.is_empty() && !self.past_budget
+    }
+
+    /// Takes `steps` of what is left of the budget; `None`, and nothing read or recorded from
+    /// there on, where fewer are left.
+    fn spend(&mut self, steps: usize) -> Option<()> {
+        let left = u64::try_from(steps)
+            // not a repair: a count past `u64` is past any budget, which is what is said.
+            .ok()
+            .and_then(|steps| self.left.checked_sub(steps));
+        self.past_budget |= left.is_none();
+        self.left = left.unwrap_or_default();
+        left.map(|_| ())
     }
 
     /// Every departure found, the counted ones included.
@@ -107,7 +163,12 @@ impl Judged {
         self.departures.len().saturating_add(self.beyond)
     }
 
+    /// Records a departure. One met past the budget is none: a structure left unread is neither
+    /// absent nor broken.
     fn record(&mut self, at: usize, fault: Fault) {
+        if self.past_budget {
+            return;
+        }
         if self.departures.len() < MOST_DEPARTURES {
             self.departures.push(Departure { at, fault });
         } else {
@@ -138,7 +199,7 @@ impl fmt::Display for Departure {
 }
 
 /// A structure of the layout section 2 gives a CFF program.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Structure {
     /// The header (section 6).
     Header,
@@ -715,6 +776,34 @@ struct Index {
     end: usize,
 }
 
+/// The INDEXes the program's DICTs locate, each read once however many DICTs name its offset, so
+/// that a departure in one is named once and its objects are held once.
+#[derive(Default)]
+struct IndexesRead(HashMap<(Structure, usize), Option<Rc<Index>>>);
+
+impl IndexesRead {
+    fn at(
+        &mut self,
+        data: &[u8],
+        at: usize,
+        structure: Structure,
+        judged: &mut Judged,
+    ) -> Option<Rc<Index>> {
+        self.0
+            .entry((structure, at))
+            .or_insert_with(|| index(data, at, structure, judged).map(Rc::new))
+            .clone()
+    }
+}
+
+/// What one reading of the program has read already.
+#[derive(Default)]
+struct Read {
+    indexes: IndexesRead,
+    /// Where each Private DICT judged begins and ends.
+    privates: HashSet<(usize, usize)>,
+}
+
 /// What the whole program offers each font's checks.
 struct Program<'d> {
     data: &'d [u8],
@@ -746,7 +835,13 @@ impl Program<'_> {
 /// font. See the module comment for what is and is not judged.
 #[must_use]
 pub fn judge(data: &[u8]) -> Judged {
-    let mut judged = Judged::default();
+    judge_within(data, BUDGET)
+}
+
+/// [`judge`] under another budget, so a test can reach it.
+#[must_use]
+pub fn judge_within(data: &[u8], budget: u64) -> Judged {
+    let mut judged = Judged::within(budget);
     let Some(after_header) = header(data, &mut judged) else {
         return judged;
     };
@@ -783,14 +878,17 @@ pub fn judge(data: &[u8]) -> Judged {
         .iter()
         .map(|range| dict(data, range.clone(), DictKind::Top, &mut judged))
         .collect();
-    let mut privates_read = HashSet::new();
+    let mut read = Read::default();
     for (at, (top, range)) in dicts.iter().zip(&tops.items).enumerate() {
+        if judged.past_budget {
+            break;
+        }
         font(
             &program,
             top,
             range.start,
             (at, &dicts),
-            &mut privates_read,
+            &mut read,
             &mut judged,
         );
     }
@@ -805,11 +903,12 @@ pub fn judge(data: &[u8]) -> Judged {
 /// Note #5176 sections 16 and 19). A `seac`-form `endchar` names its components by
 /// `StandardEncoding` code, so the charset's names are kept as well.
 pub(super) struct Located {
-    /// Each glyph's charstring, as a byte range of the program.
-    pub(super) charstrings: Vec<Range<usize>>,
+    /// The `CharStrings` INDEX, whose objects are each glyph's charstring, shared by every font
+    /// whose Top DICT locates it.
+    charstrings: Rc<Index>,
     /// Each Font DICT's Local Subr INDEX, one entry for a font not CID-keyed; `None` where its
-    /// Private DICT locates none.
-    pub(super) local_subrs: Vec<Option<Vec<Range<usize>>>>,
+    /// Private DICT locates none; shared by every Private DICT that locates it.
+    local_subrs: Vec<Option<Rc<Index>>>,
     /// The Font DICT each glyph's charstring is read under, in a CID-keyed font.
     pub(super) font_dict_of: Option<Vec<u8>>,
     /// Each name's glyph, where the charset is one this module resolves.
@@ -818,19 +917,67 @@ pub(super) struct Located {
     pub(super) charstring_type: i64,
 }
 
-/// A program's Global Subr INDEX, as object ranges, and each Top DICT's [`Located`].
-pub(super) type Fonts = (Vec<Range<usize>>, Vec<Option<Located>>);
+impl Located {
+    /// Each glyph's charstring, as a byte range of the program.
+    pub(super) fn charstrings(&self) -> &[Range<usize>] {
+        &self.charstrings.items
+    }
+
+    /// The local subroutines glyph `glyph` calls, as byte ranges of the program; `None` where its
+    /// Font DICT is past the INDEX, or its Private DICT locates none.
+    pub(super) fn local_subrs(&self, glyph: usize) -> Option<&[Range<usize>]> {
+        let font_dict = match &self.font_dict_of {
+            Some(of) => usize::from(*of.get(glyph)?),
+            None => 0,
+        };
+        let index = self.local_subrs.get(font_dict)?.as_ref()?;
+        Some(&index.items)
+    }
+
+    /// A font not CID-keyed, of `charstrings`, with no subroutine and no charset.
+    #[cfg(test)]
+    pub(super) fn of_charstrings(charstrings: Vec<Range<usize>>) -> Self {
+        Self {
+            charstrings: Rc::new(Index {
+                items: charstrings,
+                end: 0,
+            }),
+            local_subrs: vec![None],
+            font_dict_of: None,
+            names: None,
+            charstring_type: 2,
+        }
+    }
+}
+
+/// Where a program's charstrings and their subroutines are.
+pub(super) enum Fonts {
+    /// The Global Subr INDEX, as object ranges, and each Top DICT's [`Located`].
+    Located(Vec<Range<usize>>, Vec<Option<Located>>),
+    /// The INDEXes before the fonts cannot be read.
+    Unread,
+    /// Finding them reached [`BUDGET`].
+    PastBudget,
+}
 
 /// The Global Subr INDEX and each font's [`Located`], where the layout lets every one be found.
 ///
-/// `None` where the INDEXes before the fonts cannot be read. A font whose `CharStrings` INDEX, or
+/// A font whose `CharStrings` INDEX, or
 /// whose `FDSelect` or Font DICT INDEX in a CID-keyed font, cannot be read is left out: what was
 /// not found is [`judge`]'s departure, and a glyph's subroutines are not guessed at. A synthetic
 /// font has no charstrings of its own (section 17).
-pub(super) fn locate(data: &[u8]) -> Option<Fonts> {
+pub(super) fn locate(data: &[u8]) -> Fonts {
     // The layout's own departures are `judge`'s to report; these readers only find structures.
     let mut ignored = Judged::default();
-    let ignored = &mut ignored;
+    match located_fonts(data, &mut ignored) {
+        _ if ignored.past_budget => Fonts::PastBudget,
+        Some(fonts) => fonts,
+        None => Fonts::Unread,
+    }
+}
+
+/// [`locate`]'s reading, `None` where an INDEX before the fonts cannot be read.
+fn located_fonts(data: &[u8], ignored: &mut Judged) -> Option<Fonts> {
     let after_header = header(data, ignored)?;
     let names = index(data, after_header, Structure::NameIndex, ignored)?;
     let tops = index(data, names.end, Structure::TopDictIndex, ignored)?;
@@ -840,20 +987,26 @@ pub(super) fn locate(data: &[u8]) -> Option<Fonts> {
         data,
         strings: Some(strings.items.len()),
     };
-    let fonts = tops
-        .items
-        .iter()
-        .map(|range| {
-            let top = dict(data, range.clone(), DictKind::Top, ignored);
-            located(&program, &top, ignored)
-        })
-        .collect();
-    Some((global.items, fonts))
+    let mut read = IndexesRead::default();
+    let mut fonts = Vec::with_capacity(tops.items.len());
+    for range in &tops.items {
+        if ignored.past_budget {
+            break;
+        }
+        let top = dict(data, range.clone(), DictKind::Top, ignored);
+        fonts.push(located(&program, &top, &mut read, ignored));
+    }
+    Some(Fonts::Located(global.items, fonts))
 }
 
 /// One font's [`Located`], or `None` where its charstrings or the subroutines they are read under
 /// cannot all be found.
-fn located(program: &Program<'_>, top: &Dict, ignored: &mut Judged) -> Option<Located> {
+fn located(
+    program: &Program<'_>,
+    top: &Dict,
+    read: &mut IndexesRead,
+    ignored: &mut Judged,
+) -> Option<Located> {
     let data = program.data;
     if top.find(OP_SYNTHETIC_BASE).is_some() {
         return None;
@@ -861,9 +1014,11 @@ fn located(program: &Program<'_>, top: &Dict, ignored: &mut Judged) -> Option<Lo
     let charstrings = top
         .integer(OP_CHARSTRINGS)
         .and_then(|at| program.reads(at))
-        .and_then(|at| index(data, at, Structure::CharStringsIndex, ignored))?
-        .items;
-    let local = |range: Range<usize>, ignored: &mut Judged| -> Option<Vec<Range<usize>>> {
+        .and_then(|at| read.at(data, at, Structure::CharStringsIndex, ignored))?;
+    let glyphs = charstrings.items.len();
+    // Each glyph of each font is run, whoever else runs the same charstring.
+    ignored.spend(glyphs.saturating_add(1))?;
+    let local = |range: Range<usize>, read: &mut IndexesRead, ignored: &mut Judged| {
         let private = dict(data, range.clone(), DictKind::Private, ignored);
         let at = private
             .integer(OP_SUBRS)
@@ -871,31 +1026,34 @@ fn located(program: &Program<'_>, top: &Dict, ignored: &mut Judged) -> Option<Lo
             .and_then(|offset| usize::try_from(offset).ok())
             .and_then(|offset| range.start.checked_add(offset))
             .filter(|at| *at < data.len())?;
-        Some(index(data, at, Structure::LocalSubrIndex, ignored)?.items)
+        read.at(data, at, Structure::LocalSubrIndex, ignored)
     };
     let cid_keyed = top.find(OP_ROS).is_some();
     let (local_subrs, font_dict_of) = if cid_keyed {
         let fd_array = top.integer(OP_FD_ARRAY).and_then(|at| program.reads(at))?;
-        let font_dicts = index(data, fd_array, Structure::FontDictIndex, ignored)?;
+        let font_dicts = read.at(data, fd_array, Structure::FontDictIndex, ignored)?;
         let mut local_subrs = Vec::with_capacity(font_dicts.items.len());
-        for range in font_dicts.items {
-            let font_dict = dict(data, range, DictKind::Font, ignored);
+        for range in &font_dicts.items {
+            let font_dict = dict(data, range.clone(), DictKind::Font, ignored);
             let private = font_dict
                 .private()
                 .filter(|range| range.end <= data.len())?;
-            local_subrs.push(local(private, ignored));
+            local_subrs.push(local(private, read, ignored));
         }
         let fd_select = top.integer(OP_FD_SELECT).and_then(|at| program.reads(at))?;
-        let font_dict_of = font_dict_per_glyph(data, fd_select, charstrings.len())?;
+        let font_dict_of = font_dict_per_glyph(data, fd_select, glyphs, ignored)?;
         (local_subrs, Some(font_dict_of))
     } else {
         // not a repair: a font whose Private DICT cannot be found has no Local Subr INDEX to call,
         // so a `callsubr` in it is the departure the interpreter names.
         let private = top.private().filter(|range| range.end <= data.len());
-        (vec![private.and_then(|range| local(range, ignored))], None)
+        (
+            vec![private.and_then(|range| local(range, read, ignored))],
+            None,
+        )
     };
     let names = (!cid_keyed)
-        .then(|| charset(program, top, false, charstrings.len(), ignored))
+        .then(|| charset(program, top, false, glyphs, ignored))
         .flatten();
     Some(Located {
         charstrings,
@@ -910,7 +1068,13 @@ fn located(program: &Program<'_>, top: &Dict, ignored: &mut Judged) -> Option<Lo
 /// Section 19: the Font DICT `FDSelect` names for each glyph, or `None` where it cannot be read
 /// whole; an index past the Font DICT INDEX is left for the interpreter to find no Private DICT
 /// under.
-fn font_dict_per_glyph(data: &[u8], at: usize, glyphs: usize) -> Option<Vec<u8>> {
+fn font_dict_per_glyph(
+    data: &[u8],
+    at: usize,
+    glyphs: usize,
+    judged: &mut Judged,
+) -> Option<Vec<u8>> {
+    judged.spend(glyphs)?;
     match *data.get(at)? {
         0 => Some(
             data.get(at.checked_add(1)?..at.checked_add(1)?.checked_add(glyphs)?)?
@@ -924,6 +1088,8 @@ fn font_dict_per_glyph(data: &[u8], at: usize, glyphs: usize) -> Option<Vec<u8>>
                 let first = usize::from(card16(data, cursor)?);
                 let font_dict = *data.get(cursor.checked_add(2)?)?;
                 let next = usize::from(card16(data, cursor.checked_add(3)?)?);
+                // Ranges that do not increase may each span every glyph.
+                judged.spend(next.min(glyphs).saturating_sub(first).saturating_add(1))?;
                 for slot in of.get_mut(first..next.min(glyphs)).into_iter().flatten() {
                     *slot = Some(font_dict);
                 }
@@ -999,6 +1165,9 @@ fn index(data: &[u8], at: usize, structure: Structure, judged: &mut Judged) -> O
     else {
         return outside(judged);
     };
+    judged.spend(count.saturating_mul(HELD))?;
+    #[cfg(test)]
+    crate::cost::add("CFF INDEX objects read", count);
     let mut stated = Vec::new();
     for n in 0..=count {
         let Some(offset) = index_offset(data, offsets, off_size, n) else {
@@ -1042,6 +1211,9 @@ fn dict(data: &[u8], range: Range<usize>, kind: DictKind, judged: &mut Judged) -
         judged.record(range.start, Fault::Outside(Structure::Dict(kind)));
         return Dict { kind, entries };
     };
+    if judged.spend(bytes.len().saturating_add(1)).is_none() {
+        return Dict { kind, entries };
+    }
     let table = match kind {
         DictKind::Top | DictKind::Font => top_operands,
         DictKind::Private => private_operands,
@@ -1300,7 +1472,7 @@ fn font(
     top: &Dict,
     top_at: usize,
     (this, set): (usize, &[Dict]),
-    privates_read: &mut HashSet<(usize, usize)>,
+    read: &mut Read,
     judged: &mut Judged,
 ) {
     let data = program.data;
@@ -1359,7 +1531,9 @@ fn font(
         .integer(OP_CHARSTRINGS)
         .and_then(|at| program.reads(at))
         .and_then(|at| {
-            let index = index(data, at, Structure::CharStringsIndex, judged)?;
+            let index = read
+                .indexes
+                .at(data, at, Structure::CharStringsIndex, judged)?;
             if index.items.is_empty() {
                 judged.record(at, Fault::NoGlyphs);
                 return None;
@@ -1372,24 +1546,43 @@ fn font(
     }
     if !cid_keyed {
         if let Some(range) = top.private() {
-            private(program, range, privates_read, judged);
+            private(program, range, read, judged);
         }
         return;
     }
+    font_dicts(program, top, glyphs, read, judged);
+}
+
+/// Section 18: a CID-keyed font's Font DICT INDEX, each Font DICT with the Private DICT it
+/// locates, and the `FDSelect` that names one for each of `glyphs`.
+fn font_dicts(
+    program: &Program<'_>,
+    top: &Dict,
+    glyphs: Option<usize>,
+    read: &mut Read,
+    judged: &mut Judged,
+) {
+    let data = program.data;
     let Some(fd_array_at) = top.integer(OP_FD_ARRAY).and_then(|at| program.reads(at)) else {
         return;
     };
-    let Some(fonts) = index(data, fd_array_at, Structure::FontDictIndex, judged) else {
+    let Some(fonts) = read
+        .indexes
+        .at(data, fd_array_at, Structure::FontDictIndex, judged)
+    else {
         return;
     };
     if fonts.items.is_empty() {
         judged.record(fd_array_at, Fault::NoFontDicts);
     }
     for range in &fonts.items {
+        if judged.past_budget {
+            return;
+        }
         let font_dict = dict(data, range.clone(), DictKind::Font, judged);
         operands_typed(program, &font_dict, 0, judged);
         match font_dict.private() {
-            Some(range) => private(program, range, privates_read, judged),
+            Some(range) => private(program, range, read, judged),
             None if font_dict.find(OP_PRIVATE).is_none() => {
                 judged.record(range.start, Fault::Missing(DictKind::Font, OP_PRIVATE));
             }
@@ -1405,13 +1598,8 @@ fn font(
 }
 
 /// Section 15: a Private DICT, read once however many fonts share it, and its Local Subr INDEX.
-fn private(
-    program: &Program<'_>,
-    range: Range<usize>,
-    privates_read: &mut HashSet<(usize, usize)>,
-    judged: &mut Judged,
-) {
-    if range.end > program.data.len() || !privates_read.insert((range.start, range.end)) {
+fn private(program: &Program<'_>, range: Range<usize>, read: &mut Read, judged: &mut Judged) {
+    if range.end > program.data.len() || !read.privates.insert((range.start, range.end)) {
         return;
     }
     let dict = dict(program.data, range.clone(), DictKind::Private, judged);
@@ -1436,7 +1624,8 @@ fn private(
         .and_then(|offset| range.start.checked_add(offset))
         .filter(|at| *at < program.data.len())
     {
-        index(program.data, subrs, Structure::LocalSubrIndex, judged);
+        read.indexes
+            .at(program.data, subrs, Structure::LocalSubrIndex, judged);
     }
 }
 
@@ -1484,6 +1673,7 @@ fn charset(
         None
     };
     let format = *data.get(at)?;
+    judged.spend(glyphs.saturating_mul(HELD))?;
     let mut names = HashMap::new();
     let mut repeated = false;
     let mut cursor = at.saturating_add(1);
@@ -1634,6 +1824,10 @@ fn fd_select(data: &[u8], at: usize, glyphs: usize, fonts: usize, judged: &mut J
     let Some(&format) = data.get(at) else {
         return;
     };
+    // Format 0 states a Font DICT for each glyph; format 3 at most 65 535 ranges.
+    if judged.spend(glyphs).is_none() {
+        return;
+    }
     let past = |index: u8| usize::from(index) >= fonts;
     match format {
         0 => {
@@ -1655,6 +1849,9 @@ fn fd_select(data: &[u8], at: usize, glyphs: usize, fonts: usize, judged: &mut J
             let Some(ranges) = card16(data, at.saturating_add(1)) else {
                 return outside(judged);
             };
+            if judged.spend(usize::from(ranges)).is_none() {
+                return;
+            }
             let mut cursor = at.saturating_add(3);
             let mut previous: Option<u16> = None;
             for _ in 0..ranges {

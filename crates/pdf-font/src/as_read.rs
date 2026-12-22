@@ -158,8 +158,9 @@ fn cff_as_read(data: &[u8]) -> Result<AsRead, NotAsRead> {
 /// directory laid out again, proved against the bytes the loader drew from.
 fn sfnt_as_read(drawn: &[u8]) -> Result<AsRead, NotAsRead> {
     let written = sfnt::without_records_past_the_end(drawn).ok_or(NotAsRead::DirectoryAmbiguous)?;
-    let (_, still) = sfnt::repaired_font_program_noting(&written);
-    if !still.is_empty()
+    let again = sfnt::repaired_font_program_noting(&written);
+    // A `cmap` whose repairs met their bound was read as it stands, and is written so.
+    if !again.made.is_empty()
         || sfnt::table_past_the_end(&written)
         || crate::collection::extract(&written, None).is_some()
     {

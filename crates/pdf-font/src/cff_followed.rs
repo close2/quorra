@@ -51,17 +51,24 @@ use std::collections::BTreeMap;
 
 use super::conformance::{Departure, Fault, judge};
 use super::{
-    DictKind, ESCAPE, Layout, Moved, OP_FD_SELECT, OP_PRIVATE, OP_SUBRS, dict_entries, dict_int,
-    dict_restated, dict_two_ints, index_extent, index_items, int5, push_index, push_operator,
+    DictKind, ESCAPE, Layout, Moved, OP_FD_SELECT, OP_PRIVATE, OP_SUBRS, PROGRAM_BYTES,
+    dict_entries, dict_int, dict_restated, dict_two_ints, index_extent, index_items, int5,
+    push_index, push_operator,
 };
 
 /// Why a program is not restated: the first departure this module does not restate, or the
 /// first the restated program still has.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{departure}")]
-pub struct NotFollowed {
+pub enum NotFollowed {
     /// The departure.
-    pub departure: Departure,
+    #[error("{0}")]
+    Departs(Departure),
+    /// The program, or what was restated of it, was not judged whole within the judge's budget:
+    /// what the reading did not reach may depart as well.
+    #[error(
+        "the program's layout could not be judged whole within the budget one program is given"
+    )]
+    Unjudged,
 }
 
 /// The six Private DICT operators whose operand is a delta array (Table 23), as
@@ -99,14 +106,16 @@ pub fn with_layout_followed(data: &[u8]) -> Result<Option<Vec<u8>>, NotFollowed>
     if judged.conforms() {
         return Ok(None);
     }
+    if judged.past_budget {
+        return Err(NotFollowed::Unjudged);
+    }
     let fd_selected = judged
         .departures
         .iter()
         .find(|departure| departure.fault == Fault::FirstRangeNotGlyphZero)
         .map(|departure| {
-            first_range_at_glyph_zero(data, departure.at).ok_or_else(|| NotFollowed {
-                departure: departure.clone(),
-            })
+            first_range_at_glyph_zero(data, departure.at)
+                .ok_or_else(|| NotFollowed::Departs(departure.clone()))
         })
         .transpose()?;
     let Some(program) = fd_selected else {
@@ -115,6 +124,9 @@ pub fn with_layout_followed(data: &[u8]) -> Result<Option<Vec<u8>>, NotFollowed>
     let judged = judge(&program);
     if judged.conforms() {
         return Ok(Some(program));
+    }
+    if judged.past_budget {
+        return Err(NotFollowed::Unjudged);
     }
     // Whatever else departs is restated from the program with its `FDSelect` already written,
     // and a decline names the departure as that program still has it.
@@ -167,25 +179,25 @@ fn restated_where_followed(
         .iter()
         .find(|departure| !restated_here(&departure.fault))
     {
-        return Err(NotFollowed {
-            departure: first.clone(),
-        });
+        return Err(NotFollowed::Departs(first.clone()));
     }
     // The departures were all of the two kinds; one past the listed ones is unknown, and its
     // kind is the one the judge stopped listing at, so it is not assumed to be either.
     // not a repair: the departure a decline names, the judge's own; no value of the file's is replaced.
-    let unbuilt = || NotFollowed {
-        departure: judged.departures.first().cloned().unwrap_or(Departure {
+    let unbuilt = || {
+        NotFollowed::Departs(judged.departures.first().cloned().unwrap_or(Departure {
             at: 0,
             fault: Fault::NoFont,
-        }),
+        }))
     };
     if judged.beyond > 0 {
         return Err(unbuilt());
     }
     let restated = restated(data).ok_or_else(unbuilt)?;
-    match judge(&restated).departures.into_iter().next() {
-        Some(departure) => Err(NotFollowed { departure }),
+    let judged = judge(&restated);
+    match judged.departures.into_iter().next() {
+        Some(departure) => Err(NotFollowed::Departs(departure)),
+        None if judged.past_budget => Err(NotFollowed::Unjudged),
         None => Ok(Some(restated)),
     }
 }
@@ -339,6 +351,13 @@ fn restated(data: &[u8]) -> Option<Vec<u8>> {
         moved = moved.private_to(size, at);
     }
     let top_dict = layout.top_dict(moved);
+    // Many Private DICTs may locate one INDEX, and each is written a copy of it.
+    let copies = written
+        .iter()
+        .try_fold(0usize, |sum, private| sum.checked_add(private.subrs.len()))?;
+    if copies > PROGRAM_BYTES {
+        return None;
+    }
     let mut out = Vec::with_capacity(data.len().saturating_add(256));
     out.extend_from_slice(data.get(..layout.top_index.start)?);
     push_index(&mut out, std::slice::from_ref(&top_dict));

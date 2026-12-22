@@ -118,23 +118,32 @@ seed() {
             | python3 "$here/seed_page.py" "$t" "$root/$t" - > /dev/null
         ;;
     # One object out of a document each, in the framing each target reads.
-    xmp | sfnt | cmap | ccitt | crypt | variable_text | cff_write | type1_write)
+    xmp | cmap | ccitt | crypt | variable_text)
         documents | python3 "$here/seed_streams.py" "$t" "$root/$t" -
+        ;;
+    # Every font target takes, beside the programs a corpus holds, the ones written to cost out of
+    # all proportion to their size, which no corpus does (`seed_hostile_fonts.py`).
+    sfnt | cff_write | type1_write)
+        documents | python3 "$here/seed_streams.py" "$t" "$root/$t" -
+        python3 "$here/seed_hostile_fonts.py" "$t" "$root/$t"
         ;;
     # `cff_conformance` skips the three request bytes `cff_write` reads, so it takes that
     # target's seeds: every embedded bare CFF program, one of each header and length.
     cff_conformance)
         documents | python3 "$here/seed_streams.py" cff_write "$root/$t" -
+        python3 "$here/seed_hostile_fonts.py" "$t" "$root/$t"
         ;;
     # `type1_conformance` reads `type1_write`'s two request bytes as the division it judges, so it
     # takes that target's seeds: every embedded Type 1 program, one of each shape.
     type1_conformance)
         documents | python3 "$here/seed_streams.py" type1_write "$root/$t" -
+        python3 "$here/seed_hostile_fonts.py" "$t" "$root/$t"
         ;;
     # `type1_program` skips the two request bytes `type1_write` reads, so it takes that target's
     # seeds: every embedded Type 1 program, one of each shape.
     type1_program)
         documents | python3 "$here/seed_streams.py" type1_write "$root/$t" -
+        python3 "$here/seed_hostile_fonts.py" "$t" "$root/$t"
         ;;
     # §7.4's filters, each one's encoding of a few payloads under each predictor; ISO 19162's Well
     # Known Text; ISO 8601's representations and their near misses. All three are built, not found.
@@ -158,6 +167,7 @@ seed() {
     # what `sfnt`'s seeds are.
     sfnt_conformance)
         documents | python3 "$here/seed_streams.py" sfnt "$root/$t" -
+        python3 "$here/seed_hostile_fonts.py" "$t" "$root/$t"
         ;;
     # §7.4.7 and §7.4.9: the codestreams of the documents naming either filter, in the framing
     # each target reads, written whole into a scratch directory beside the build output and then
@@ -197,6 +207,7 @@ seed() {
     embed)
         find /usr/share/fonts -size -128k \( -name '*.ttf' -o -name '*.otf' \) -print0 2>/dev/null \
             | xargs -0 python3 "$here/seed_embed.py" "$root/$t" > /dev/null
+        python3 "$here/seed_hostile_fonts.py" "$t" "$root/$t"
         ;;
     # Readbacks that fold, decompose and carry marks, with needles typed against them.
     find) python3 "$here/seed_find.py" "$root/$t" > /dev/null ;;
@@ -307,6 +318,7 @@ seed() {
         for recipe in sfnt cff_write type1_write; do
             mkdir -p "$framed/$recipe"
             documents | python3 "$here/seed_streams.py" "$recipe" "$framed/$recipe" -
+            python3 "$here/seed_hostile_fonts.py" "$recipe" "$framed/$recipe"
         done
         python3 -I - "$framed" "$root/$t" <<'PY'
 import hashlib, os, sys

@@ -431,6 +431,7 @@ pub static CUTS: &[&str] = &[
     "colour/icc-curve-points",
     "colour/icc-profile-bytes",
     "colour/icc-tags",
+    "font/cmap-array-steps",
     "font/cmap-chain-depth",
     "font/cmap-chain-entries",
     "font/cmap-codespace-ranges",

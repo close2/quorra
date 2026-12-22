@@ -5,7 +5,7 @@ use super::DictKind;
 use super::conformance::{Fault, judge};
 use super::int5;
 use super::width_tests::{OMITTED, cid_keyed_two_font_dicts, name_keyed_with};
-use super::{draw, with_layout_followed};
+use super::{NotFollowed, draw, with_layout_followed};
 
 /// The segments a pen is given, each point by its bits, so two outlines compare exactly.
 #[derive(Default, Debug, PartialEq)]
@@ -117,6 +117,14 @@ fn a_font_dict_with_no_private_dict_is_given_an_empty_one() {
     assert_eq!(outline(&restated, 3), outline(&program, 3));
 }
 
+/// The fault of the departure a refusal names.
+fn fault(refused: NotFollowed) -> Fault {
+    match refused {
+        NotFollowed::Departs(departure) => departure.fault,
+        NotFollowed::Unjudged => panic!("the fixtures are far inside the budget"),
+    }
+}
+
 /// A header major version the note does not define (section 6) is refused by that departure,
 /// alone and beside one this module restates.
 #[test]
@@ -124,15 +132,12 @@ fn any_other_departure_is_refused_by_name() {
     let mut program = with_local_subr(&[]);
     program[0] = 2;
     let refused = with_layout_followed(&program).expect_err("a major version 2");
-    assert_eq!(refused.departure.fault, Fault::MajorVersion(2));
+    assert_eq!(fault(refused), Fault::MajorVersion(2));
 
     let mut mixed = with_local_subr(&[6]);
     mixed[0] = 2;
     assert_eq!(
-        with_layout_followed(&mixed)
-            .expect_err("refused")
-            .departure
-            .fault,
+        fault(with_layout_followed(&mixed).expect_err("refused")),
         Fault::MajorVersion(2)
     );
 }
@@ -165,10 +170,7 @@ fn the_removed_force_bold_threshold_is_dropped_and_every_glyph_draws_as_it_did()
 fn another_reserved_operator_is_refused_by_name() {
     let program = with_local_subr(&[139, 12, 16]);
     assert_eq!(
-        with_layout_followed(&program)
-            .expect_err("refused")
-            .departure
-            .fault,
+        fault(with_layout_followed(&program).expect_err("refused")),
         Fault::ReservedOperator(DictKind::Private, 0x0c10)
     );
 }
@@ -295,10 +297,7 @@ fn a_first_range_past_glyph_zero_under_one_font_dict_is_written_from_it() {
 fn a_first_range_past_glyph_zero_under_two_font_dicts_is_refused_by_name() {
     let program = cid_keyed_one_range_from(1, 2);
     assert_eq!(
-        with_layout_followed(&program)
-            .expect_err("refused")
-            .departure
-            .fault,
+        fault(with_layout_followed(&program).expect_err("refused")),
         Fault::FirstRangeNotGlyphZero
     );
 }

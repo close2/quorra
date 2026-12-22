@@ -9,8 +9,10 @@
 use skrifa::raw::tables::cmap::Cmap4;
 use skrifa::raw::{FontData, FontRead};
 
-use super::{Searched, first_code_searched_otherwise, repaired_cmap_search, searched_subtable};
-use super::{text_search, with_subtable};
+use super::{
+    Searched, TextSearch, Work, first_code_searched_otherwise, repaired_cmap_search,
+    searched_subtable, with_subtables,
+};
 use crate::sfnt::be16;
 use crate::sfnt_conformance::derived_search;
 
@@ -33,6 +35,11 @@ pub(crate) fn format_4(segments: &[(u16, u16, u16, u16)], glyphs: &[u16]) -> Vec
         .iter()
         .flat_map(|field| field.to_be_bytes())
         .collect()
+}
+
+/// The glyph the text's search gives one code.
+fn text_search(subtable: &[u8], code: u16) -> u16 {
+    TextSearch::new(subtable).glyph(code)
 }
 
 /// `issue3025`'s shape: 0x8D–0x8F by `idDelta` to glyphs 107 to 109; 0x8F–0x90 through
@@ -192,7 +199,9 @@ fn a_subtable_after_a_restated_one_moves_with_its_record() {
     );
     cmap.extend(&first);
     cmap.extend(&second);
-    let written = repaired_cmap_search(&cmap).expect("the first subtable is restated");
+    let written = repaired_cmap_search(&cmap, &mut Work::new())
+        .expect("two subtables are far inside the bound")
+        .expect("the first subtable is restated");
     let moved = 20 + first.len() - 8;
     assert_eq!(
         written.get(16..20),
@@ -206,5 +215,5 @@ fn a_subtable_after_a_restated_one_moves_with_its_record() {
     // A record naming a place inside a subtable is no layout this can move.
     let mut inside = cmap.clone();
     inside.splice(16..20, 24u32.to_be_bytes());
-    assert_eq!(with_subtable(&inside, 20, &first), None);
+    assert_eq!(with_subtables(&inside, &[(20, first)]), None);
 }

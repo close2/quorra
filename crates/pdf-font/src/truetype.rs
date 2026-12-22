@@ -573,6 +573,12 @@ pub(crate) mod truetype_encoding_tests {
     };
     use skrifa::{FontRef, MetadataProvider};
 
+    /// [`repaired_cmap_order`] within the whole of one program's bound.
+    fn order(data: &[u8]) -> Option<Vec<u8>> {
+        repaired_cmap_order(data, &mut crate::cmap_search::Work::new())
+            .expect("a fixture is far inside the bound")
+    }
+
     /// The glyph index every fixture below maps its one covered code to.
     ///
     /// Deliberately not equal to any code used here: a route that quietly fell back to
@@ -820,7 +826,7 @@ pub(crate) mod truetype_encoding_tests {
             assert_eq!(repaired[at], mark, "glyph {glyph} starts at its own header");
         }
         let made: Vec<&str> = crate::sfnt::repaired_font_program_noting(&broken)
-            .1
+            .made
             .iter()
             .map(|class| class.name)
             .collect();
@@ -924,15 +930,15 @@ pub(crate) mod truetype_encoding_tests {
             "the search misses it as written"
         );
 
-        let repaired = repaired_cmap_order(&data).expect("the segments are out of order");
+        let repaired = order(&data).expect("the segments are out of order");
         assert_eq!(unicode(&repaired, 0x41), Some(6));
         assert_eq!(unicode(&repaired, 0x6C), Some(35));
         assert_eq!(unicode(&repaired, 0x6A), Some(33));
         assert_eq!(unicode(&repaired, 0x00), Some(0));
         assert_eq!(unicode(&repaired, 0x6E), None, "no segment states 0x6E");
-        assert_eq!(repaired_cmap_order(&repaired), None, "once is enough");
+        assert_eq!(order(&repaired), None, "once is enough");
         let made: Vec<&str> = crate::sfnt::repaired_font_program_noting(&data)
-            .1
+            .made
             .iter()
             .map(|class| class.name)
             .collect();
@@ -952,7 +958,7 @@ pub(crate) mod truetype_encoding_tests {
                 (0xFFFF, 0xFFFF, 1, None),
             ]),
         )]);
-        assert_eq!(repaired_cmap_order(&data), None);
+        assert_eq!(order(&data), None);
     }
 
     /// An empty glyph stays empty, even where the table around it is scrambled.

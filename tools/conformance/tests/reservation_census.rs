@@ -421,11 +421,6 @@ const READ: &[(&str, &str, &str)] = &[
     ),
     (
         "pdf-font/src/sfnt.rs",
-        "records",
-        "bounded: cmap numTables is a u16 (sfnt.rs:839): at most 65 535 by type",
-    ),
-    (
-        "pdf-font/src/sfnt.rs",
         "count",
         "bounded: count = segCountX2/2, a u16 halved (sfnt.rs:904-905): at most 32 767 by type",
     ),

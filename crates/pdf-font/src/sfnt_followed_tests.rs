@@ -11,6 +11,7 @@
     reason = "a fixture's sizes are a few hundred bytes, written here"
 )]
 
+use super::followed::with_format_followed_within;
 use super::tests::{
     assembled, be16, cmap, composite_of, faults, head, outlines, program, put, tables,
 };
@@ -827,17 +828,18 @@ fn the_reader_draws_a_last_glyph_whose_loca_entry_reaches_into_glyf_padding() {
         sfnt_draws_alike_or_newly(&written, &font),
         Err(Apart::Glyph(2))
     ));
-    let (read, made) = repaired_font_program_noting(&font);
-    assert_eq!(made, [&SFNT_LOCA_PAST_GLYF]);
+    let read = repaired_font_program_noting(&font);
+    assert_eq!(read.made, [&SFNT_LOCA_PAST_GLYF]);
+    let read = read.data;
     assert!(sfnt_draws_alike_or_newly(&written, &read).is_ok());
     assert_eq!(
-        repaired_font_program_noting(&read).1,
+        repaired_font_program_noting(&read).made,
         [] as [&RepairClass; 0]
     );
     for (instructions, stated) in [(3, 66), (4, 64)] {
         let font = program(&with_last_glyph(instructions, stated), |_| {});
         assert_eq!(
-            repaired_font_program_noting(&font).1,
+            repaired_font_program_noting(&font).made,
             [] as [&RepairClass; 0]
         );
     }
@@ -932,10 +934,10 @@ fn the_code_table_reads_overlapping_segments_by_the_texts_search() {
             .map(skrifa::GlyphId::to_u32)
     };
     assert_eq!(glyph(&font), Some(225), "read-fonts' own search");
-    let (repaired, made) = crate::sfnt::repaired_font_program_noting(&font);
-    let made: Vec<&str> = made.iter().map(|class| class.name).collect();
+    let repaired = crate::sfnt::repaired_font_program_noting(&font);
+    let made: Vec<&str> = repaired.made.iter().map(|class| class.name).collect();
     assert_eq!(made, [crate::repair::SFNT_CMAP_SEARCH.name]);
-    assert_eq!(glyph(&repaired), Some(110));
+    assert_eq!(glyph(&repaired.data), Some(110));
 }
 
 /// `maxp` stating `glyphs`, every other byte the fixture's.
@@ -989,4 +991,43 @@ fn a_glyph_count_over_a_loca_short_of_glyf_stays_refused() {
         with_format_followed(&above),
         Err(NotFollowed::Departs(departure)) if departure.table == Some(*b"loca")
     ));
+}
+
+/// A program the judge's budget stops is refused by a name of its own: a restatement of the part
+/// that was read would be written as following the format whole (ADR 9560).
+#[test]
+fn a_program_past_the_judges_budget_is_refused_as_unjudged() {
+    // Departs only in its checksums, which the restatement would sum.
+    let font = assembled(&tables());
+    let spent = judge(&font).work;
+    assert!(matches!(
+        with_format_followed_within(&font, spent),
+        Ok(Some(_))
+    ));
+    assert_eq!(
+        with_format_followed_within(&font, spent - 1),
+        Err(NotFollowed::Unjudged)
+    );
+    // And one that departs nowhere it was read.
+    let whole = conforming();
+    let spent = judge(&whole).work;
+    assert_eq!(with_format_followed_within(&whole, spent), Ok(None));
+    assert_eq!(
+        with_format_followed_within(&whole, spent - 1),
+        Err(NotFollowed::Unjudged)
+    );
+}
+
+/// The records of a directory that claim the program's bytes over and over are refused by that
+/// name, before any table is written once for each (ADR 9560).
+#[test]
+fn a_directory_claiming_the_program_many_times_over_is_refused_by_name() {
+    let mut font = assembled(&tables());
+    let length = u32::try_from(font.len()).expect("small") - 140;
+    // Seven records after the directory: every one claims everything after it.
+    for record in 0..7 {
+        put(&mut font, 12 + record * 16 + 8, &140u32.to_be_bytes());
+        put(&mut font, 12 + record * 16 + 12, &length.to_be_bytes());
+    }
+    assert_eq!(with_format_followed(&font), Err(NotFollowed::TablesOverlap));
 }
