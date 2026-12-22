@@ -8,8 +8,10 @@
 //! code with the range of the readback it produced and the quadrilateral it occupies, both
 //! derived from §9.4.4's text rendering matrix and Table 120's font metrics (ADR 0118).
 
+use std::collections::BTreeSet;
 use std::ops::Range;
 
+use crate::intervals::Intervals;
 use pdf_font::shaping;
 use pdf_model::content::{Placed, Presence};
 
@@ -106,9 +108,14 @@ fn distance_to(entry: &Placed, point: (f32, f32)) -> f32 {
 /// both baseline corners' y — which is what "on the same line, at the same size" means — and the
 /// second begins no further along than the first ends.
 pub(crate) fn quads_for(placed: &[Placed], range: (usize, usize)) -> Vec<[f32; 8]> {
+    merged(placed.iter(), range)
+}
+
+/// [`quads_for`] over the codes a caller has already found, in the order the page drew them.
+fn merged<'p>(entries: impl Iterator<Item = &'p Placed>, range: (usize, usize)) -> Vec<[f32; 8]> {
     let (from, to) = (range.0.min(range.1), range.0.max(range.1));
     let mut runs: Vec<[f32; 8]> = Vec::new();
-    for entry in placed.iter().filter(|entry| reachable(entry)) {
+    for entry in entries.filter(|entry| reachable(entry)) {
         // A code whose readback is entirely outside the selection contributes nothing. A code
         // that reads back as *nothing* — a glyph no `/ToUnicode`, glyph name or `cmap` could
         // name — has an empty span, and it is included when the selection runs across its
@@ -132,62 +139,178 @@ pub(crate) fn quads_for(placed: &[Placed], range: (usize, usize)) -> Vec<[f32; 8
     runs
 }
 
-/// The same range of the readback, **unmerged** and broken into the lines it was drawn on.
+/// A page's character codes, found by the text each reads back as.
 ///
-/// [`quads_for`]'s population, kept one entry per character code instead of one per run, and
-/// grouped by [`continues`] rather than merged by [`joins`]. A highlight wants the merged shapes;
-/// a caret wants the opposite — where each character begins, how wide it is, where one line ends —
-/// which is what AT-SPI's `org.a11y.atspi.Text` and every other platform's text interface ask
-/// for, and what §14.8.2.5's logical order is worth reading in the first place.
-///
-/// **A code that reads back as nothing is left out**, which is where this and [`quads_for`]
-/// deliberately differ. There it is ink a person dragged across and a hole in the highlight would
-/// be a lie; here it would be a character of zero bytes, and a caret cannot stand on one — a
-/// platform's arrays are indexed by character and a zero-length entry is a position that can be
-/// reached and never left. The glyph is still drawn and is still in the selection; what it is not
-/// is somewhere the caret can be.
-///
-/// **A code ISO 32000-2 §8.11 hid is left out too**, as [`reachable`] leaves it out of a drag: a
-/// screen reader's caret and the tree's lines read what the screen shows, which §8.11.3.1 permits
-/// and §14.9.4's "what a person would see when viewing the content" points to (ADR 7149).
-///
-/// Each entry is the code's range of the readback and its quadrilateral in the display list's own
-/// space, in the order the page drew them — which for a line of text is reading order and for a
-/// producer that wrote its glyphs out of order is not. Ordering by position is deliberately not
-/// done here: the readback's own order is what §14.8.2.5 makes the logical one.
-///
-/// **All of the caller's ranges at once, rather than one call each**, and that is not an
-/// optimisation. A structure element's own content items are one range per §14.7.5.2 sequence, and
-/// a producer that opened a new sequence in the middle of a line — which is what a `Span` inside a
-/// paragraph is — would otherwise have that line broken at the sequence boundary, into as many
-/// lines as it has pieces. What decides a line is where the glyphs landed, and that is a question
-/// about the whole element.
-pub(crate) fn lines_for(
-    placed: &[Placed],
-    ranges: &[(usize, usize)],
-) -> Vec<Vec<(Range<usize>, [f32; 8])>> {
-    let mut lines: Vec<Vec<(Range<usize>, [f32; 8])>> = Vec::new();
-    let mut last: Option<[f32; 8]> = None;
-    for entry in placed {
-        let within = ranges.iter().any(|(from, to)| {
-            let (low, high) = (from.min(to), from.max(to));
-            entry.span.start < *high && entry.span.end > *low
-        });
-        if entry.span.is_empty() || !within || !reachable(entry) {
-            continue;
-        }
-        match (last, lines.last_mut()) {
-            (Some(previous), Some(line)) if continues(previous, entry.quad) => {
-                line.push((entry.span.clone(), entry.quad));
-            }
-            _ => lines.push(vec![(entry.span.clone(), entry.quad)]),
-        }
-        last = Some(entry.quad);
-    }
-    lines
+/// **What it buys**: a page's tree asks for the codes of every content item of every element, and
+/// reading the text layer through for each answer cost the page's codes times its items
+/// (ADR 9760). **What it costs** is the index, built once a tree and dropped with it; a drag,
+/// which asks about one range, still reads the layer through.
+#[derive(Debug)]
+pub(crate) struct Glyphs<'p> {
+    placed: &'p [Placed],
+    at: Intervals,
 }
 
-/// Whether a glyph continues the *line* the one before it is on.
+impl<'p> Glyphs<'p> {
+    /// The index of one page's text layer.
+    pub(crate) fn of(placed: &'p [Placed]) -> Self {
+        Self {
+            placed,
+            at: Intervals::of(placed.iter().map(|entry| &entry.span)),
+        }
+    }
+
+    /// The codes whose text shares a byte with `range`, and those of no text strictly inside it, by
+    /// their places in the text layer: the order the page drew them in.
+    fn touching(&self, range: (usize, usize)) -> Vec<usize> {
+        self.at
+            .touching(&(range.0.min(range.1)..range.0.max(range.1)))
+    }
+
+    /// [`quads_for`]'s answer.
+    pub(crate) fn quads(&self, range: (usize, usize)) -> Vec<[f32; 8]> {
+        merged(
+            self.touching(range)
+                .into_iter()
+                .filter_map(|at| self.placed.get(at)),
+            range,
+        )
+    }
+
+    /// The text of `ranges`, **unmerged** and broken into the lines it was drawn on.
+    ///
+    /// [`quads_for`]'s population, kept one entry per character code instead of one per run, and
+    /// grouped by [`continues`] rather than merged by [`joins`]. A highlight wants the merged
+    /// shapes; a caret wants the opposite — where each character begins, how wide it is, where one
+    /// line ends — which is what AT-SPI's `org.a11y.atspi.Text` and every other platform's text
+    /// interface ask for, and what §14.8.2.5's logical order is worth reading in the first place.
+    ///
+    /// **A code that reads back as nothing is left out**, which is where this and [`quads_for`]
+    /// deliberately differ. There it is ink a person dragged across and a hole in the highlight
+    /// would be a lie; here it would be a character of zero bytes, and a caret cannot stand on one
+    /// — a platform's arrays are indexed by character and a zero-length entry is a position that
+    /// can be reached and never left. The glyph is still drawn and is still in the selection; what
+    /// it is not is somewhere the caret can be.
+    ///
+    /// **A code ISO 32000-2 §8.11 hid is left out too**, as [`reachable`] leaves it out of a drag:
+    /// a screen reader's caret and the tree's lines read what the screen shows, which §8.11.3.1
+    /// permits and §14.9.4's "what a person would see when viewing the content" points to
+    /// (ADR 7149).
+    ///
+    /// Each entry is the code's range of the readback and its quadrilateral in the display list's
+    /// own space. **The ranges are read in the order the caller gives them**, which for an element
+    /// is the order its `/K` names its content items in: §14.8.2.5.1 defines logical content order
+    /// "by a depth-first traversal of the document's logical structure" and not by the page
+    /// (ADR 9764). Inside one range the codes are in the order the page drew them, which that
+    /// clause makes the logical one — "\[c]ontent within a single marked-content sequence … shall be
+    /// in logical content order for that item of content" — so nothing here sorts by position. A
+    /// code two ranges share is read once, where the first of them stands.
+    ///
+    /// **All of the caller's ranges at once, rather than one call each**, and that is not an
+    /// optimisation. A structure element's own content items are one range per §14.7.5.2 sequence,
+    /// and a producer that opened a new sequence in the middle of a line — which is what a `Span`
+    /// inside a paragraph is — would otherwise have that line broken at the sequence boundary, into
+    /// as many lines as it has pieces. What decides a line is where the glyphs landed, and that is
+    /// a question about the whole element.
+    pub(crate) fn lines(&self, ranges: &[(usize, usize)]) -> Vec<Vec<(Range<usize>, [f32; 8])>> {
+        let mut lines: Vec<Vec<(Range<usize>, [f32; 8])>> = Vec::new();
+        let mut last: Option<&Placed> = None;
+        let mut taken = None;
+        let mut read = BTreeSet::new();
+        let mut asked: Option<(usize, usize)> = None;
+        for range in ranges {
+            // The codes of one replacement all state its whole range, so a caller naming its codes
+            // one by one names that range once for each of them.
+            if asked.replace(*range) == Some(*range) {
+                continue;
+            }
+            for at in self.touching(*range) {
+                let Some(entry) = self.placed.get(at) else {
+                    continue;
+                };
+                if entry.span.is_empty() || !reachable(entry) || !read.insert(at) {
+                    continue;
+                }
+                match (last, lines.last_mut()) {
+                    (Some(previous), Some(line)) if continues(previous, entry, &mut taken) => {
+                        line.push((entry.span.clone(), entry.quad));
+                    }
+                    _ => {
+                        lines.push(vec![(entry.span.clone(), entry.quad)]);
+                        taken = None;
+                    }
+                }
+                last = Some(entry);
+            }
+        }
+        lines
+    }
+}
+
+/// Which way along its own page a line of text runs, in the terms of its first glyph's box.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Course {
+    /// Each glyph past the end of the one before: left to right, whichever way the line is turned.
+    Onward,
+    /// Each glyph before the start of the one before: right-to-left text in reading order.
+    Back,
+}
+
+/// A glyph's box measured along its own baseline and square to it.
+struct Frame {
+    /// The unit vector the glyph advances along.
+    along: (f32, f32),
+    /// The unit vector its ascent is on the side of, square to [`Self::along`].
+    up: (f32, f32),
+    /// The box's height, along [`Self::up`].
+    height: f32,
+}
+
+impl Frame {
+    /// The frame of one box.
+    ///
+    /// The baseline decides, and not the side the box stands up along: a slant puts the ascent
+    /// off to one side and leaves the baseline where it was. A box of no width has only its side
+    /// to say, and one of neither is read as upright.
+    fn of(quad: [f32; 8]) -> Self {
+        let unit = |(x, y): (f32, f32)| {
+            let length = x.hypot(y);
+            (length > f32::EPSILON).then(|| (x / length, y / length))
+        };
+        let base = (quad[2] - quad[0], quad[3] - quad[1]);
+        let side = (quad[6] - quad[0], quad[7] - quad[1]);
+        let along = unit(base)
+            .or_else(|| unit(side).map(|(x, y)| (y, -x)))
+            // not a repair: this reader's own measure of a box with no extent, not a file's value.
+            .unwrap_or((1.0, 0.0));
+        let square = (-along.1, along.0);
+        let height = side.0 * square.0 + side.1 * square.1;
+        let up = if height < 0.0 {
+            (-square.0, -square.1)
+        } else {
+            square
+        };
+        Self {
+            along,
+            up,
+            height: height.abs().max(f32::EPSILON),
+        }
+    }
+
+    /// Where a box begins and ends along the baseline.
+    fn across(&self, quad: [f32; 8]) -> (f32, f32) {
+        let at = |x: f32, y: f32| x * self.along.0 + y * self.along.1;
+        let (start, end) = (at(quad[0], quad[1]), at(quad[2], quad[3]));
+        (start.min(end), start.max(end))
+    }
+
+    /// Where a box's foot is, square to the baseline.
+    fn foot(&self, quad: [f32; 8]) -> f32 {
+        quad[0] * self.up.0 + quad[1] * self.up.1
+    }
+}
+
+/// Whether a glyph continues the *line* the one before it is on, and which way that line runs.
 ///
 /// [`joins`]'s question with the tolerances a **line** needs rather than the ones a highlight
 /// needs, and the difference was measured rather than assumed. Under `joins`, ISO 32000-2's cover
@@ -197,8 +320,9 @@ pub(crate) fn lines_for(
 /// does not care — the two rectangles abut and a person sees one band — and a caret does: those
 /// are seven lines to move through where a person sees one.
 ///
-/// So the two conditions are stated against the glyph's own height, which is the only length
-/// available that scales with the text:
+/// So the conditions are stated against the glyph's own height, which is the only length
+/// available that scales with the text, and **along the glyph's own baseline**, because a line
+/// turned on the page is one line (ADR 9764):
 ///
 /// - **the same baseline** within a twentieth of the height, rather than exactly. Two glyphs of
 ///   one line set in faces of slightly different metrics do not share a corner to the last bit.
@@ -206,14 +330,51 @@ pub(crate) fn lines_for(
 ///   height is the widest inter-word space that is still a space; an overlap of half a glyph is
 ///   more than tracking and more than kerning, and is text drawn over text.
 ///
+/// **Which side the gap is measured on is the line's own course**, which `taken` carries: the
+/// first step that leaves the glyph before it decides it, and the rest of the line keeps to it —
+/// except that a right-to-left line may step onward too, because the numbers in it are written
+/// left to right. A mark placed over its letter leaves nothing and decides nothing.
+///
+/// **Vertical writing runs down the page** ([`Placed::vertical`], §9.7.4.3), so there the glyphs
+/// are centred on one another and each stands below the one before. How far below is measured from
+/// foot to foot and not between the boxes: a glyph's box is as high as its font's ascent and
+/// descent, the step is what the font's vertical metrics state, and neither is the other's.
+///
 /// It is deliberately not [`joins`] with looser numbers: a selection's merge is a statement about
 /// what a person dragged over, and this is a statement about where a caret may stop. Changing the
 /// first to suit the second would move a feature nobody was measuring.
-fn continues(previous: [f32; 8], quad: [f32; 8]) -> bool {
-    let height = (previous[7] - previous[1]).abs().max(f32::EPSILON);
-    let baseline = (previous[1] - quad[1]).abs() <= height / 20.0;
-    let gap = quad[0] - previous[2];
-    baseline && gap > -height / 2.0 && gap < height
+fn continues(previous: &Placed, entry: &Placed, taken: &mut Option<Course>) -> bool {
+    let frame = Frame::of(previous.quad);
+    let height = frame.height;
+    let (start, end) = frame.across(previous.quad);
+    let (next_start, next_end) = frame.across(entry.quad);
+    let centre = f32::midpoint(next_start, next_end);
+    let below = frame.foot(previous.quad) - frame.foot(entry.quad);
+    if previous.vertical && entry.vertical {
+        let centred = (centre - f32::midpoint(start, end)).abs() <= height / 4.0;
+        return centred && below > height / 20.0 && below < height * 2.0;
+    }
+    if below.abs() > height / 20.0 {
+        return false;
+    }
+    let near = |gap: f32| gap > -height / 2.0 && gap < height;
+    let (onward, back) = (next_start - end, start - next_end);
+    match *taken {
+        Some(Course::Onward) => near(onward),
+        Some(Course::Back) => near(back) || near(onward),
+        None => {
+            let over = (start..=end).contains(&centre);
+            if near(onward) && (over || onward.abs() <= back.abs()) {
+                *taken = (!over).then_some(Course::Onward);
+                true
+            } else if near(back) && !over {
+                *taken = Some(Course::Back);
+                true
+            } else {
+                false
+            }
+        }
+    }
 }
 
 /// Whether a glyph's box continues the run that ends with `run`.
@@ -794,14 +955,24 @@ impl Hidden {
             .is_some_and(|range| range.contains(&at))
     }
 
+    /// The hidden ranges that share a byte with `range`, in order: found by a search, because a
+    /// page's tree asks this of every content item it speaks.
+    fn within(&self, range: &Range<usize>) -> impl Iterator<Item = &Range<usize>> {
+        let first = self
+            .ranges
+            .partition_point(|hidden| hidden.end <= range.start);
+        let end = range.end;
+        self.ranges
+            .iter()
+            .skip(first)
+            .take_while(move |hidden| hidden.start < end)
+    }
+
     /// The pieces of `range` that are not hidden, in order; empty ones left out.
     pub(crate) fn shown(&self, range: Range<usize>) -> Vec<Range<usize>> {
         let mut pieces = Vec::new();
         let mut from = range.start;
-        for hidden in &self.ranges {
-            if hidden.end <= from || hidden.start >= range.end {
-                continue;
-            }
+        for hidden in self.within(&range) {
             if hidden.start > from {
                 pieces.push(from..hidden.start);
             }
@@ -826,11 +997,7 @@ impl Hidden {
     /// `text`'s bytes `range` without the hidden ones: borrowed where nothing in it is hidden,
     /// which is every selection on a page with no hidden code.
     pub(crate) fn text<'t>(&self, text: &'t str, range: Range<usize>) -> std::borrow::Cow<'t, str> {
-        let touched = self
-            .ranges
-            .iter()
-            .any(|hidden| hidden.start < range.end && hidden.end > range.start);
-        if !touched {
+        if self.within(&range).next().is_none() {
             return std::borrow::Cow::Borrowed(text.get(range).unwrap_or_default());
         }
         std::borrow::Cow::Owned(
@@ -1197,7 +1364,7 @@ fn lowered(letter: char, spare: &mut Vec<char>, into: &mut Vec<char>) {
 #[cfg(test)]
 mod tests {
     use super::{
-        Hidden, Order, find as find_ordered, lines_for, logical_copy, over_text, position_at,
+        Glyphs, Hidden, Order, find as find_ordered, logical_copy, over_text, position_at,
         quads_for, rejoined,
     };
     use pdf_model::content::{Placed, Presence};
@@ -1230,6 +1397,7 @@ mod tests {
                         height,
                     ],
                     presence: Presence::Shown,
+                    vertical: false,
                 }
             })
             .collect()
@@ -1430,6 +1598,7 @@ mod tests {
                     span: at..at.saturating_add(character.len_utf8()),
                     quad: [left, 0.0, left + 10.0, 0.0, left + 10.0, 12.0, left, 12.0],
                     presence: Presence::Shown,
+                    vertical: false,
                 }
             })
             .collect()
@@ -1630,6 +1799,7 @@ mod tests {
                         12.0,
                     ],
                     presence: Presence::Shown,
+                    vertical: false,
                 }
             })
             .collect();
@@ -1664,21 +1834,25 @@ mod tests {
                 span: 0..2,
                 quad: quad(0.0, 100.0),
                 presence: Presence::Shown,
+                vertical: false,
             },
             Placed {
                 span: 2..4,
                 quad: quad(10.0, 100.0),
                 presence: Presence::Shown,
+                vertical: false,
             },
             Placed {
                 span: 5..7,
                 quad: quad(10.0, 80.0),
                 presence: Presence::Shown,
+                vertical: false,
             },
             Placed {
                 span: 7..9,
                 quad: quad(0.0, 80.0),
                 presence: Presence::Shown,
+                vertical: false,
             },
         ];
         let order = Order::of(text, &placed, false);
@@ -1711,6 +1885,7 @@ mod tests {
                     } else {
                         Presence::Shown
                     },
+                    vertical: false,
                 }
             })
             .collect();
@@ -1766,7 +1941,7 @@ mod tests {
         // glyphs alone, and where the hidden bytes sat in the readback, `shown_before` counts
         // only what is left.
         let (text, placed) = hidden_middle();
-        let lines = lines_for(&placed, &[(0, text.len())]);
+        let lines = Glyphs::of(&placed).lines(&[(0, text.len())]);
         let spans: Vec<Range<usize>> = lines
             .iter()
             .flatten()
@@ -1782,6 +1957,99 @@ mod tests {
         assert_eq!(hidden.shown_before(0..text.len(), 13), 6);
         assert_eq!(hidden.shown_before(0..text.len(), 14), 7);
         assert_eq!(hidden.shown_before(2..text.len(), 15), 6);
+    }
+
+    /// Three codes, `a`, `b` and `c`, each in the box given.
+    fn three(quads: [[f32; 8]; 3]) -> Vec<Placed> {
+        quads
+            .into_iter()
+            .enumerate()
+            .map(|(at, quad)| Placed {
+                span: at..at.saturating_add(1),
+                quad,
+                presence: Presence::Shown,
+                vertical: false,
+            })
+            .collect()
+    }
+
+    /// An upright box whose lower left corner is at `(x, y)`.
+    fn upright(x: f32, y: f32, width: f32, height: f32) -> [f32; 8] {
+        [x, y, x + width, y, x + width, y + height, x, y + height]
+    }
+
+    /// ADR 9764: a line is one line whichever way it runs, right to left, down a column of
+    /// §9.7.4.3's vertical writing, or along a baseline turned on the page. A caret had one line
+    /// for every character of each.
+    #[test]
+    fn a_line_is_one_line_whichever_way_it_runs() {
+        let turned = |y: f32| [100.0, y, 100.0, y + 6.0, 90.0, y + 6.0, 90.0, y];
+        let halfway = |step: f32| {
+            let along = |a: f32, b: f32| ((a - b) * 0.5_f32.sqrt(), (a + b) * 0.5_f32.sqrt());
+            let corners = [
+                along(step, 0.0),
+                along(step + 6.0, 0.0),
+                along(step + 6.0, 10.0),
+                along(step, 10.0),
+            ];
+            let mut quad = [0.0; 8];
+            for (place, corner) in quad.as_chunks_mut::<2>().0.iter_mut().zip(corners) {
+                *place = [corner.0, corner.1];
+            }
+            quad
+        };
+        for (way, quads) in [
+            (
+                "left to right",
+                [0.0, 6.0, 12.0].map(|x| upright(x, 0.0, 6.0, 10.0)),
+            ),
+            (
+                "right to left",
+                [12.0, 6.0, 0.0].map(|x| upright(x, 0.0, 6.0, 10.0)),
+            ),
+            (
+                "downwards",
+                // A box higher than the step, as a font's ascent and descent make it.
+                [20.0, 10.0, 0.0].map(|y| upright(0.0, y, 10.0, 14.0)),
+            ),
+            ("a quarter turn", [0.0, 6.0, 12.0].map(turned)),
+            ("an eighth of a turn", [0.0, 6.0, 12.0].map(halfway)),
+        ] {
+            let mut placed = three(quads);
+            for code in &mut placed {
+                code.vertical = way == "downwards";
+            }
+            let lines = Glyphs::of(&placed).lines(&[(0, 3)]);
+            assert_eq!(lines.len(), 1, "{way}: {lines:?}");
+        }
+    }
+
+    /// What is not one line stays apart: single characters of horizontal text under one another,
+    /// however tightly they are set, and a line and the one it wraps to (ADR 9764).
+    #[test]
+    fn characters_a_line_apart_are_lines_of_their_own() {
+        let stacked = three([20.0, 10.0, 0.0].map(|y| upright(0.0, y, 6.0, 10.0)));
+        assert_eq!(Glyphs::of(&stacked).lines(&[(0, 3)]).len(), 3);
+        let wrapped = three([
+            upright(0.0, 14.0, 6.0, 10.0),
+            upright(6.0, 14.0, 6.0, 10.0),
+            upright(0.0, 0.0, 6.0, 10.0),
+        ]);
+        assert_eq!(Glyphs::of(&wrapped).lines(&[(0, 3)]).len(), 2);
+    }
+
+    /// ADR 9764: the ranges are read in the order they are given, and a code two of them share
+    /// once.
+    #[test]
+    fn lines_follow_the_order_their_ranges_are_given_in() {
+        let placed = three([0.0, 6.0, 12.0].map(|x| upright(x, 0.0, 6.0, 10.0)));
+        let read: Vec<usize> = Glyphs::of(&placed)
+            .lines(&[(2, 3), (0, 2), (1, 3)])
+            .iter()
+            .flatten()
+            .map(|(span, _)| span.start)
+            .collect();
+        assert_eq!(read, [2, 0, 1]);
     }
 
     #[test]
@@ -1865,11 +2133,13 @@ mod tests {
                 span: lam_alef,
                 quad: [0.0, 0.0, 10.0, 0.0, 10.0, 12.0, 0.0, 12.0],
                 presence: Presence::Shown,
+                vertical: false,
             },
             Placed {
                 span: 4..6,
                 quad: [10.0, 0.0, 20.0, 0.0, 20.0, 12.0, 10.0, 12.0],
                 presence: Presence::Shown,
+                vertical: false,
             },
         ];
         let order = Order::of(text, &placed, false);

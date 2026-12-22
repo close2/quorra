@@ -126,6 +126,8 @@
 //! page. `viewer_core::PageStructure::cut` names the bound, and the group says what it cost; a
 //! disagreement between the parent tree and the `/K` chain is said as the recovery it is.
 
+use std::collections::BTreeSet;
+
 use accesskit::{
     Action, Affine, Color, Node, NodeId, Rect, Role, TextAlign, TextDecorationStyle, TextDirection,
     Toggled, Tree, TreeId, TreeUpdate, VerticalOffset,
@@ -391,6 +393,40 @@ pub fn build_drawn(view: &DocumentView, drawn: &[Option<&viewer_core::DrawnText>
     build_noted(view, &notes)
 }
 
+/// What one page's nodes have taken so far, for the ones below its elements.
+#[derive(Default)]
+struct Allocated {
+    /// How many nodes were built below the elements, which is what numbers the next.
+    nodes: u64,
+    /// How many of them are a choice field's options.
+    options: usize,
+    /// Whether an option was left out because the page had
+    /// [`viewer_core::StructureCut::OPTIONS`] of them already.
+    options_cut: bool,
+}
+
+impl Allocated {
+    /// The number of the next node.
+    fn next(&mut self) -> u64 {
+        let next = self.nodes;
+        self.nodes = next.saturating_add(1);
+        next
+    }
+
+    /// Whether the page may hold one more option. `viewer_core` answers with no more than the
+    /// page's bound of them, and the tree is held to it here too: every widget of a field shows
+    /// all of its options, so what an answer says of a page is not what bounds its nodes (ADR
+    /// 9762).
+    fn option(&mut self) -> bool {
+        if self.options >= viewer_core::StructureCut::OPTIONS {
+            self.options_cut = true;
+            return false;
+        }
+        self.options = self.options.saturating_add(1);
+        true
+    }
+}
+
 /// [`build`], with what each page's structure answer said beside its nodes: an untagged page's
 /// text (ADR 3993) and the bounds that cut a tagged one's (ADR 8974).
 ///
@@ -417,7 +453,7 @@ pub fn build_noted(view: &DocumentView, noted: &[PageNotes<'_>]) -> TreeUpdate {
             y1: f64::from(shown.bounds[3]),
         });
         let before = nodes.len();
-        let mut allocated: u64 = 0;
+        let mut allocated = Allocated::default();
         let note = noted.get(slot).copied().unwrap_or_default();
         let text = note.drawn;
         // §14.9.2.3's default language, on the node an untagged page's runs and widgets stand
@@ -442,6 +478,10 @@ pub fn build_noted(view: &DocumentView, noted: &[PageNotes<'_>]) -> TreeUpdate {
             page.add_action(Action::SetTextSelection);
         }
         page.set_children(roots);
+        let cut = note.cut.with(viewer_core::StructureCut {
+            options: allocated.options_cut,
+            ..viewer_core::StructureCut::default()
+        });
         // Every string this page's nodes carry is made one the bus can carry, and what that
         // replaced is said in the page's status group (ADR 4353).
         let mut replaced: usize = nodes
@@ -460,11 +500,11 @@ pub fn build_noted(view: &DocumentView, noted: &[PageNotes<'_>]) -> TreeUpdate {
         if !shown.reports.is_empty()
             || !shown.readback.is_whole()
             || replaced > 0
-            || !note.cut.is_whole()
+            || !cut.is_whole()
         {
             children.push(band.status());
             let said = nodes.len();
-            let mut status = reports(shown, band, &mut nodes, replaced, note.cut);
+            let mut status = reports(shown, band, &mut nodes, replaced, cut);
             for (_, item) in nodes.iter_mut().skip(said) {
                 bus_safe(item);
             }
@@ -545,7 +585,7 @@ fn elements(
     drawn: Option<&viewer_core::DrawnText>,
     band: Band,
     out: &mut Vec<(NodeId, Node)>,
-    allocated: &mut u64,
+    allocated: &mut Allocated,
 ) -> Vec<NodeId> {
     // What each cell named as a header would be said as, built once for the whole page.
     let spoken = spoken_headers(view);
@@ -576,8 +616,15 @@ fn elements(
             node.header_scope,
             node.control.as_ref(),
         );
-        let mut built = Node::new(mapping.role);
-        if mapping.speaks && !node.name.is_empty() {
+        let printed = printed(node);
+        let mut built = Node::new(printed.map_or(mapping.role, |printed| printed.role));
+        let named = printed_name(node, printed);
+        if let Some(name) = named {
+            say(&mut built, name);
+            if !node.name.trim().is_empty() {
+                built.set_value(node.name.as_str());
+            }
+        } else if mapping.speaks && !node.name.is_empty() {
             say(&mut built, &node.name);
         }
         // §14.8.4.5's `H` states no level of its own; the nesting the clause derives it from is
@@ -595,6 +642,12 @@ fn elements(
         if let Some(on) = mapping.toggled {
             built.set_toggled(if on { Toggled::True } else { Toggled::False });
         }
+        if let Some(printed) = printed {
+            built.set_read_only();
+            if let Some(toggled) = printed.toggled {
+                built.set_toggled(toggled);
+            }
+        }
         // Table 227's bits 1 and 2, which AT-SPI carries as the `read-only` and `required` states: a
         // field a person cannot change says so before they try, and one a submission will ask
         // for says so before it is sent (ADR 7407).
@@ -607,7 +660,7 @@ fn elements(
         let mut description: Vec<String> = Vec::new();
         if let Some((name, reason)) = mapping.unmapped {
             description.push(unmapped(&name, reason));
-        } else if let Some(note) = mapping.note {
+        } else if let Some(note) = mapping.note.filter(|_| printed.is_none()) {
             // What the platform's vocabulary could not carry, in the description rather than in
             // the name: it is about the *reading* of the cell and not what the cell says.
             description.push(note.to_owned());
@@ -621,6 +674,7 @@ fn elements(
         if let Some(summary) = node.summary.as_deref() {
             description.push(format!("summary: {summary}"));
         }
+        description.extend(printed_note(node, named));
         description.extend(artifact(node));
         description.extend(continuation(node));
         description.extend(headers(node, &spoken));
@@ -680,13 +734,50 @@ fn elements(
     roots
 }
 
+/// What ISO 32000-2 §14.8.5.6's attributes say a `Form` with no widget was, before its form was
+/// flattened or printed. A widget says what it is itself. What was a field and is none now cannot
+/// be changed, so the caller makes such a node read-only (ADR 9763).
+fn printed(node: &AccessibilityNode) -> Option<crate::role::Printed> {
+    let field = node.print_field.as_ref()?;
+    if node.control.is_some() {
+        return None;
+    }
+    crate::role::printed(field)
+}
+
+/// The name Table 383's `/Desc`, "\[t]he alternate name of the field", gives such an element.
+///
+/// §14.8.5.6 has the text that is the value of a text field be the content of the element, so where
+/// the element holds that text the name is the attribute's and the text is the node's value. An
+/// element that states a phrase of its own keeps it, and a button with text of its own keeps that.
+fn printed_name(node: &AccessibilityNode, printed: Option<crate::role::Printed>) -> Option<&str> {
+    let printed = printed?;
+    let name = field_name(node)?;
+    let free = printed.holds_text || node.name.trim().is_empty();
+    (free && !node.substituted).then_some(name)
+}
+
+/// Table 383's `/Desc` for the node's description, where it is not the node's name.
+fn printed_note(node: &AccessibilityNode, named: Option<&str>) -> Option<String> {
+    if named.is_some() || node.control.is_some() {
+        return None;
+    }
+    field_name(node).map(|name| format!("field: {name}"))
+}
+
+/// Table 383's `/Desc`, where an element states one that says something.
+fn field_name(node: &AccessibilityNode) -> Option<&str> {
+    let name = node.print_field.as_ref()?.description.as_deref()?;
+    (!name.trim().is_empty()).then_some(name)
+}
+
 /// The page's widgets no element reaches, built by the same walk as a `Form` element in their own
 /// band, and the identifiers of the ones at the top.
 fn widget_nodes(
     view: &PageView,
     band: Band,
     out: &mut Vec<(NodeId, Node)>,
-    allocated: &mut u64,
+    allocated: &mut Allocated,
 ) -> Vec<NodeId> {
     let widgets = PageView {
         nodes: view.widgets,
@@ -705,7 +796,7 @@ fn unstructured(
     band: Band,
     out: &mut Vec<(NodeId, Node)>,
     roots: &mut Vec<NodeId>,
-    allocated: &mut u64,
+    allocated: &mut Allocated,
 ) {
     let id = band.element(0);
     let mut sentence = Node::new(Role::Label);
@@ -864,7 +955,7 @@ fn runs(
     lines: &[viewer_core::TextLine],
     band: Band,
     speaks: bool,
-    allocated: &mut u64,
+    allocated: &mut Allocated,
     out: &mut Vec<(NodeId, Node)>,
 ) -> Vec<NodeId> {
     if !speaks {
@@ -962,7 +1053,7 @@ fn in_k_order(
     built: &mut Node,
     band: Band,
     speaks: bool,
-    allocated: &mut u64,
+    allocated: &mut Allocated,
     out: &mut Vec<(NodeId, Node)>,
 ) -> Vec<NodeId> {
     let (placed, unplaced) = kids.split_at(kids.len().min(node.interleaving.len()));
@@ -992,7 +1083,7 @@ fn in_k_order(
 fn line_runs(
     lines: &[viewer_core::TextLine],
     band: Band,
-    allocated: &mut u64,
+    allocated: &mut Allocated,
     out: &mut Vec<(NodeId, Node)>,
 ) -> Vec<NodeId> {
     let mut ids = Vec::new();
@@ -1028,8 +1119,7 @@ fn line_runs(
             run.set_character_lengths(lengths);
             run.set_character_positions(positions);
             run.set_character_widths(widths);
-            let id = band.run(*allocated);
-            *allocated = allocated.saturating_add(1);
+            let id = band.run(allocated.next());
             out.push((id, run));
             on_line.push(id);
         }
@@ -1667,7 +1757,7 @@ fn held(
     node: &AccessibilityNode,
     built: &mut Node,
     band: Band,
-    allocated: &mut u64,
+    allocated: &mut Allocated,
     out: &mut Vec<(NodeId, Node)>,
 ) -> Vec<NodeId> {
     let mut ids = Vec::new();
@@ -1698,8 +1788,7 @@ fn held(
             if let Some(bounds) = built.bounds() {
                 run.set_bounds(bounds);
             }
-            let id = band.run(*allocated);
-            *allocated = allocated.saturating_add(1);
+            let id = band.run(allocated.next());
             out.push((id, run));
             ids.push(id);
         }
@@ -1708,12 +1797,16 @@ fn held(
         if choice.multi_select {
             built.set_multiselectable();
         }
+        // Table 233 bit 22 lets a field select many of many, so the selected are looked up.
+        let selected: BTreeSet<usize> = choice.selected.iter().copied().collect();
         for (index, option) in choice.options.iter().enumerate() {
+            if !allocated.option() {
+                break;
+            }
             let mut item = Node::new(Role::ListBoxOption);
             item.set_label(option.label.as_str());
-            item.set_selected(choice.selected.contains(&index));
-            let id = band.run(*allocated);
-            *allocated = allocated.saturating_add(1);
+            item.set_selected(selected.contains(&index));
+            let id = band.run(allocated.next());
             out.push((id, item));
             ids.push(id);
         }
@@ -1837,6 +1930,20 @@ fn cut_notes(cut: viewer_core::StructureCut) -> Vec<String> {
              tree and its tree of elements disagree about where this page's elements are"
                 .to_owned(),
         );
+    }
+    if cut.options {
+        notes.push(format!(
+            "the lists and menus on this page hold more than {} choices between them, and the \
+             ones after them are not listed",
+            viewer_core::StructureCut::OPTIONS
+        ));
+    }
+    if cut.table_rows {
+        notes.push(format!(
+            "a table on this page began more than {} parts earlier in the document, so its row \
+             and column numbers are not given",
+            viewer_core::StructureCut::COUNTED
+        ));
     }
     notes
 }

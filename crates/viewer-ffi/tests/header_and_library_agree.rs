@@ -1274,6 +1274,14 @@ fn the_other_half_of_the_queries(expected: &mut BTreeMap<String, i64>) {
             "QUORRA_STRUCTURE_CUT_RECOVERED",
             viewer_ffi::answers::STRUCTURE_CUT_RECOVERED,
         ),
+        (
+            "QUORRA_STRUCTURE_CUT_OPTIONS",
+            viewer_ffi::answers::STRUCTURE_CUT_OPTIONS,
+        ),
+        (
+            "QUORRA_STRUCTURE_CUT_TABLE_ROWS",
+            viewer_ffi::answers::STRUCTURE_CUT_TABLE_ROWS,
+        ),
     ] {
         expected.insert(name.to_owned(), i64::from(bit));
     }

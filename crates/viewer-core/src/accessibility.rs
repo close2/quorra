@@ -66,16 +66,20 @@
 //! [`AccessibilityNode::control`] — which is what turns §14.8.4.7.2's `Form` from a group into a
 //! check box. ADR 0338.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 use pdf_model::accessibility::Described;
-use pdf_model::content::{MarkedSpan, ObjectItem, ObjectSpan, Presence};
+use pdf_model::content::{MarkedSpan, ObjectItem, Presence};
 use pdf_model::structure::{
     Artifact, BlockProgression, Category, CellPlacement, Child, HeaderScope, InlineStatements,
     ListEntry, Nonstandard, StandardType, TableStack, TextAlign, TextDecoration, TextPosition,
     Tree, WritingMode, list_predecessors, table_cell_rectangles,
 };
 use pdf_syntax::{Dictionary, Document, ObjectId};
+
+use crate::page_index::PageIndex;
+use crate::viewer::page_fields::PageFields;
 
 /// How deep a structure tree is walked before the walk is abandoned.
 ///
@@ -89,6 +93,22 @@ pub(crate) const MAX_DEPTH: usize = 64;
 /// A bound on the *answer* rather than on the document: a host asks this question when a screen
 /// reader attaches, and a page that produced a million nodes would stall it.
 pub(crate) const MAX_NODES: usize = 8192;
+
+/// How many options one page's choice fields publish between them.
+///
+/// ISO 32000-2 sets no bound on a field's `/Opt`, and every widget of one field shows the same
+/// options, so what a page would publish is their product: 4096 widgets of one list of 32 768
+/// options is a hundred million, from a file of a megabyte. Two whole lists of that length fit
+/// (ADR 9762).
+pub(crate) const MAX_OPTIONS: usize = 1 << 16;
+
+/// How many elements off the page are looked at to place the cells of tables the page continues.
+///
+/// Each is read and none is kept, so this bounds time rather than the answer. Reading one is about
+/// sixteen thousand instructions, most of them the parsing of its dictionary, and a page turn waits
+/// for all of them: at this bound a turn costs no more than it did when 8192 of them were kept as
+/// nodes (ADR 9761).
+pub(crate) const MAX_COUNTED: usize = 1 << 16;
 
 /// Where a `TH` or `TD` sits in its table, which is what §14.8.5.4.5 adjusts its rectangle by.
 ///
@@ -561,9 +581,10 @@ pub struct AccessibilityNode {
     ///
     /// **The union is deliberately not taken.** [`Self::bounds`] unions the rectangles where an
     /// element names several, because a magnifier wants one place; an *action* needs one object, so
-    /// this is the first annotation of this page the element's own references name — which for
-    /// `Form` is the only one the clause permits, and for `Annot` is one of a set Table 368
-    /// requires to "be of the same annotation type".
+    /// this is the widget [`Self::control`] is, and else the first annotation of this page the
+    /// element's own references name — for `Annot`, one of a set Table 368 requires to "be of the
+    /// same annotation type". An element that names several widgets has a `Form` child for each
+    /// after the first, so every one of them has an action (ADR 9759).
     ///
     /// `None` for every element whose own content items name no annotation of this page, which is
     /// all but a few hundred of the corpus's — and for an `XObject` object reference, which is the
@@ -593,11 +614,10 @@ pub struct AccessibilityNode {
     /// text, its role and its bounds; a copied string would be a second statement of the same
     /// thing that could disagree with the first.
     ///
-    /// **An index is always lower than this node's own.** §14.8.4.8.3's search walks *out* from a
-    /// cell towards its table's first, so what it finds is always earlier in the tree; a
-    /// `/Headers` array naming a cell later than the one that states it has no index in a
-    /// parent-first list and is dropped, which no corpus document does — all 475 stated entries
-    /// name a `TH` earlier in the walk, measured.
+    /// **An index may be higher than this node's own.** §14.8.4.8.3's search walks *out* from a cell
+    /// towards its table's first, so what it finds is earlier in the tree; but Table 384 asks no
+    /// order of the cells a `/Headers` array names, and one that stands later is here too (ADR
+    /// 9759).
     ///
     /// Empty for every element that is not a table cell, and for a cell no header describes —
     /// 4452 of the corpus's 21 883 cells, against 17 431 that end with at least one and 17 152 of
@@ -688,8 +708,9 @@ pub struct AccessibilityNode {
     /// whole element, which is why [`Self::substituted`] also stops a host descending — and for
     /// one whose own content items drew no text, which is most of them.
     ///
-    /// The lines are the element's **own** content items, as [`Self::name`] is, and in the order
-    /// the page drew them within §14.8.2.5's order over the elements.
+    /// The lines are the element's **own** content items, as [`Self::name`] is, in the order its
+    /// `/K` names them, which is §14.8.2.5's, and the characters of one item in the order the page
+    /// drew them (ADR 9764).
     pub lines: Vec<TextLine>,
     /// Where this element's child elements stand among [`Self::lines`]: for each child, in the
     /// order the children stand in the answer, how many of the lines come before it.
@@ -894,7 +915,7 @@ pub struct TextLine {
     /// characters' [`Character::bytes`] is this string's length, so an offset into the string and
     /// an index into the characters convert into each other without either side guessing.
     pub text: String,
-    /// One entry per character code the page drew, in the order it drew them — and one for a
+    /// One entry per character code, in the order they are read — and one for a
     /// §14.9.4 `/ActualText` section, whose replacement stands for all of its codes (ADR 2086).
     pub characters: Vec<Character>,
     /// The languages of [`Self::text`] where they are not all its node's
@@ -950,33 +971,25 @@ impl Sequence {
     /// whose `BDC`s carry it is a stream that does, though nothing of it was interpreted, so where
     /// the recovery found one interpreted stream and a skipped form carries the identifier too,
     /// there are two candidates and the answer is none, as it is for two interpreted ones.
-    fn of<'a>(self, page: &Readback<'a>) -> Vec<&'a MarkedSpan> {
-        let spans = pdf_model::content::named_sequences(page.marked, self.mcid, self.stream);
+    fn of<'a>(self, page: &'a PageIndex<'_>) -> &'a [&'a MarkedSpan] {
+        let spans = page.content.named(self.mcid, self.stream);
         let recovered = self.stream.is_none()
             && spans
                 .first()
                 .is_some_and(|span| !span.stream.named_by(None));
-        if recovered && self.skipped_forms_carrying(page) > 0 {
-            return Vec::new();
+        if recovered && page.skipped_forms_carrying(self.mcid) > 0 {
+            return &[];
         }
         spans
-    }
-
-    /// How many of the forms §8.11 skipped carry this identifier in a `BDC` of their own.
-    fn skipped_forms_carrying(self, page: &Readback<'_>) -> usize {
-        page.hidden_identifiers
-            .values()
-            .filter(|identifiers| identifiers.contains(&self.mcid))
-            .count()
     }
 
     /// Whether the one stream §14.7.5.2's recovery could mean is a form §8.11 skipped: the `/K`
     /// states no `/Stm`, no interpreted stream carries the identifier, and exactly one skipped
     /// form does (ADR 7286).
-    fn only_in_a_skipped_form(self, page: &Readback<'_>) -> bool {
+    fn only_in_a_skipped_form(self, page: &PageIndex<'_>) -> bool {
         self.stream.is_none()
-            && !page.marked.iter().any(|span| span.mcid == self.mcid)
-            && self.skipped_forms_carrying(page) == 1
+            && !page.content.carries(self.mcid)
+            && page.skipped_forms_carrying(self.mcid) == 1
     }
 }
 
@@ -1022,12 +1035,12 @@ impl ContentItem {
     ///
     /// An item the page did not meet is not hidden, because absence is not evidence: its content
     /// may be on another page.
-    fn hidden_on(self, page: &Readback<'_>) -> bool {
+    fn hidden_on(self, page: &PageIndex<'_>) -> bool {
         match self {
             Self::Sequence(sequence) => {
                 if sequence
                     .stream
-                    .is_some_and(|stream| page.hidden_objects.contains(&stream))
+                    .is_some_and(|stream| page.withheld.contains(&stream))
                     || sequence.only_in_a_skipped_form(page)
                 {
                     return true;
@@ -1038,7 +1051,7 @@ impl ContentItem {
                         .iter()
                         .all(|span| span.presence == Presence::HiddenByOptionalContent)
             }
-            Self::Object(object) => page.hidden_objects.contains(&object),
+            Self::Object(object) => page.withheld.contains(&object),
         }
     }
 
@@ -1047,11 +1060,11 @@ impl ContentItem {
     /// An object's text is only the part no marked-content sequence covers, because §14.7.5.3's
     /// NOTE 1 sends a part of an object's stream to §14.7.5.2 — the same division
     /// [`pdf_model::structure::Tree::logical_range`] makes.
-    fn drawn(self, page: &Readback<'_>) -> Vec<Drawn> {
+    fn drawn(self, page: &PageIndex<'_>) -> Vec<Drawn> {
         match self {
             Self::Sequence(sequence) => sequence
                 .of(page)
-                .into_iter()
+                .iter()
                 .map(|span| Drawn {
                     range: span.range.clone(),
                     extent: span.drawn,
@@ -1059,9 +1072,9 @@ impl ContentItem {
                 })
                 .collect(),
             Self::Object(object) => page
-                .objects
+                .content
+                .object(object)
                 .iter()
-                .filter(|span| span.object == Some(object))
                 .filter_map(|span| match span.item {
                     ObjectItem::XObject {
                         drawn,
@@ -1070,15 +1083,16 @@ impl ContentItem {
                     ObjectItem::Annotation => None,
                 })
                 .flat_map(|(span, extent, refused)| {
-                    let mut parts: Vec<Drawn> =
-                        pdf_model::structure::outside_sequences(span.range.clone(), page.marked)
-                            .into_iter()
-                            .map(|range| Drawn {
-                                range,
-                                extent: None,
-                                refused: false,
-                            })
-                            .collect();
+                    let mut parts: Vec<Drawn> = page
+                        .content
+                        .outside(span.range.clone())
+                        .into_iter()
+                        .map(|range| Drawn {
+                            range,
+                            extent: None,
+                            refused: false,
+                        })
+                        .collect();
                     // The extent and the refusal are the object's whole, carried once.
                     parts.push(Drawn {
                         range: span.range.start..span.range.start,
@@ -1178,6 +1192,38 @@ pub(crate) struct Gathered {
     pub(crate) children_after: Vec<usize>,
 }
 
+impl Gathered {
+    /// The element a further widget of this one is, standing after `place` of its own items
+    /// ([`one_widget_each`]).
+    fn widget_below(&self, widget: ObjectId, place: usize) -> Self {
+        Self {
+            role: "Form".to_owned(),
+            standard: Ok(StandardType::Form),
+            items: vec![ContentItem::Object(widget)],
+            own: vec![ContentItem::Object(widget)],
+            on_page: true,
+            objects: vec![widget],
+            phrase: None,
+            title: None,
+            language: self.language.clone(),
+            header_scope: None,
+            cell: None,
+            summary: None,
+            short: None,
+            bounds: None,
+            allocation: None,
+            artifact: None,
+            print_field: None,
+            headers: Vec::new(),
+            continues_a_list: false,
+            continued_from: None,
+            inline: self.inline,
+            after_own: place,
+            children_after: Vec::new(),
+        }
+    }
+}
+
 /// Reads the page's part of §14.7's structure tree.
 ///
 /// `page` is the page object, which is what Table 355's `/Pg` names; an element belonging to
@@ -1208,7 +1254,18 @@ pub(crate) fn nodes(
     let within = owners
         .as_ref()
         .map(|owners| tree.ancestry(document, owners));
-    let gathering = gather(document, &tree, page, default_language, within.as_ref());
+    let mut gathering = gather(document, &tree, page, default_language, within.as_ref());
+    // An element of a table this page continues that holds content of this page and that the
+    // parent tree does not name for it: the page's route left it out, so the page is read again
+    // with it among the page's own (ADR 9761).
+    if let Some(owners) = &owners
+        && !gathering.missed.is_empty()
+    {
+        let mut widened = owners.clone();
+        widened.extend(gathering.missed.iter().copied());
+        let within = tree.ancestry(document, &widened);
+        gathering = gather(document, &tree, page, default_language, Some(&within));
+    }
     let route = crate::StructureCut {
         page_route: route_cut,
         ..crate::StructureCut::default()
@@ -1254,6 +1311,41 @@ struct Gathering {
     /// the bounds, so a walk that gathered 8192 elements of another page's and kept none of them
     /// answers with an empty list that looks exactly like a page with no structure.
     cut: crate::StructureCut,
+    /// The elements counted as off the page that hold a content item on it.
+    missed: Vec<ObjectId>,
+}
+
+/// Which of the tree's elements [`walk`] keeps, where it is.
+#[derive(Clone, Copy)]
+struct Reach<'a> {
+    /// §14.7.5.4's answer to "which elements does this page occupy", or `None` where the page has
+    /// not said and every element is kept.
+    within: Option<&'a BTreeSet<ObjectId>>,
+    /// Whether the walk is inside a table, whose elements off the page are counted rather than
+    /// passed over: §14.8.5.7 assumes a header cell's axis from its place in the table's grid,
+    /// and a table continued from the page before has that place only if the rows before it were
+    /// counted.
+    in_table: bool,
+}
+
+impl Reach<'_> {
+    /// Whether an element of this identity is off the page, and the page says so.
+    fn excludes(self, id: Option<ObjectId>) -> bool {
+        self.within
+            .is_some_and(|within| id.is_none_or(|id| !within.contains(&id)))
+    }
+}
+
+/// What [`count`] has seen of the elements off the page.
+struct Counting {
+    /// How many more may be looked at, of [`MAX_COUNTED`].
+    left: usize,
+    /// Whether one was not, so that every place in a grid after it is unknown.
+    spent: bool,
+    /// Whether a cell of the page's own was met after that, and so states no place.
+    unplaced: bool,
+    /// The ones that hold content of the page after all.
+    missed: Vec<ObjectId>,
 }
 
 /// One walk of the tree, pruned to `within` where the page's own subtree is known.
@@ -1275,6 +1367,12 @@ fn gather(
     // continues is a fact about the walk rather than about the element.
     let mut lists: Vec<ListEntry> = Vec::new();
     let mut cut = crate::StructureCut::default();
+    let mut counting = Counting {
+        left: MAX_COUNTED,
+        spent: false,
+        unplaced: false,
+        missed: Vec::new(),
+    };
     walk(
         document,
         tree,
@@ -1284,13 +1382,18 @@ fn gather(
         default_language,
         Inline::default(),
         0,
-        within,
+        Reach {
+            within,
+            in_table: false,
+        },
         &mut tables,
+        &mut counting,
         &mut lists,
         &mut reached,
         &mut cut,
         &mut out,
     );
+    cut.table_rows |= counting.unplaced;
     // §14.8.4.8.3's headers, once the whole tree has been seen — see `Gathered::headers`.
     for (token, headers) in tables.headers() {
         if let Some((_, entry)) = out.get_mut(token) {
@@ -1307,6 +1410,7 @@ fn gather(
         nodes: prune(out, |entry| !entry.items.is_empty() || entry.on_page),
         reached,
         cut,
+        missed: counting.missed,
     }
 }
 
@@ -1324,27 +1428,10 @@ fn prune(
 ) -> Vec<(Option<usize>, Gathered)> {
     let mut moved: Vec<Option<usize>> = vec![None; gathered.len()];
     let mut out: Vec<(Option<usize>, Gathered)> = Vec::new();
-    for (index, (parent, mut entry)) in gathered.into_iter().enumerate() {
+    for (index, (parent, entry)) in gathered.into_iter().enumerate() {
         if !keep(&entry) {
             continue;
         }
-        // §14.8.4.8.3's search only ever walks *out* to a header, so its new index is already
-        // known here. Two kinds of header are dropped instead of being pointed at, and both are
-        // stated in `AccessibilityNode::headers`: one on another page, which this answer is not
-        // about, and one a `/Headers` array names *later* in the tree, which a parent-first list
-        // has no index for yet. No corpus document states the second.
-        entry.headers = entry
-            .headers
-            .iter()
-            .filter_map(|header| moved.get(*header).copied().flatten())
-            .collect();
-        // §14.8.5.5's predecessor, remapped the same way and dropped on the same condition: a list
-        // on another page is not in this answer, and `AccessibilityNode::continues_a_list` is what
-        // still says the document called this list a continuation. `pdf_model`'s resolution only
-        // ever points backwards, so a kept predecessor's new index is already known here.
-        entry.continued_from = entry
-            .continued_from
-            .and_then(|from| moved.get(from).copied().flatten());
         // A kept element's nearest kept ancestor. The walk pushed every content item to every
         // ancestor, so an ancestor of a kept element is itself kept and this is always the
         // parent — but reading it out of the map rather than assuming it is what makes the
@@ -1355,7 +1442,27 @@ fn prune(
         }
         out.push((above, entry));
     }
+    // Two kinds of cross-reference are dropped here rather than pointed at nothing, and both are
+    // stated on `AccessibilityNode`: a header and a list on another page, which this answer is not
+    // about. `AccessibilityNode::continues_a_list` still says such a list is a continuation.
+    renumber(&mut out, |at| moved.get(at).copied().flatten());
     out
+}
+
+/// Points each element's headers (§14.8.4.8.3) and the list it continues (§14.8.5.5) at where
+/// `now` says those elements stand, and drops the ones it has no place for.
+///
+/// Asked once every element has its place, because a `/Headers` array may name a cell that stands
+/// after the one that states it.
+fn renumber(gathered: &mut [(Option<usize>, Gathered)], now: impl Fn(usize) -> Option<usize>) {
+    for (_, element) in gathered {
+        element.headers = element
+            .headers
+            .iter()
+            .filter_map(|header| now(*header))
+            .collect();
+        element.continued_from = element.continued_from.and_then(&now);
+    }
 }
 
 /// Leaves out the elements whose content ISO 32000-2 §8.11 hides entirely (ADR 7189).
@@ -1371,13 +1478,143 @@ fn prune(
 /// ([`ContentItem::hidden_on`]). Anything the page did not state keeps it: an element with no
 /// content item, a sequence or an object this page did not meet. A sequence that opened shown and
 /// hides part of itself is shown, and `spoken` already leaves its hidden bytes out.
+///
+/// **An element kept for what else it holds keeps nothing of a hidden object** (ADR 9757): the
+/// annotation its object reference names would otherwise answer for it with a control, a value, a
+/// place and a click, and the click would reach nothing.
 pub(crate) fn withhold_hidden(
     gathered: Vec<(Option<usize>, Gathered)>,
-    page: &Readback<'_>,
+    page: &PageIndex<'_>,
 ) -> Vec<(Option<usize>, Gathered)> {
-    prune(gathered, |entry| {
+    let mut kept = prune(gathered, |entry| {
         entry.items.is_empty() || !entry.items.iter().all(|item| item.hidden_on(page))
-    })
+    });
+    for (_, entry) in &mut kept {
+        entry
+            .objects
+            .retain(|object| !page.withheld.contains(object));
+    }
+    kept
+}
+
+/// Gives each widget an element of its own to be, where one element names several.
+///
+/// ISO 32000-2 Table 368 has `Form` "used for each PDF widget annotation that belongs to the real
+/// content of the document", and a file that puts a set of radio buttons under one element breaks
+/// it. A node is one control with one value and one place to press, so the element keeps the first
+/// widget it names and every further one is a `Form` element below it, in the element's language
+/// and where the element's `/K` has it: read, and reached, in the order the producer gave (ADR
+/// 9759). `is_widget` answers whether an object is a widget of a field of the page.
+///
+/// A widget an earlier element already is is not made a second time, and one past
+/// [`MAX_NODES`] is left for the page's list of widgets no element names.
+pub(crate) fn one_widget_each(
+    mut gathered: Vec<(Option<usize>, Gathered)>,
+    is_widget: impl Fn(ObjectId) -> bool,
+) -> Vec<(Option<usize>, Gathered)> {
+    let mut claimed: BTreeSet<ObjectId> = gathered
+        .iter()
+        .filter_map(|(_, element)| {
+            let mut objects = element.objects.iter().copied();
+            objects.find(|object| is_widget(*object))
+        })
+        .collect();
+    // Each further widget, with the element it stands below and its place among that element's own.
+    let mut further: Vec<(usize, usize, Gathered)> = Vec::new();
+    for (at, (_, element)) in gathered.iter_mut().enumerate() {
+        let widgets: BTreeSet<ObjectId> = element
+            .objects
+            .iter()
+            .copied()
+            .filter(|object| is_widget(*object))
+            .collect();
+        if widgets.len() < 2 {
+            continue;
+        }
+        let first = element
+            .objects
+            .iter()
+            .copied()
+            .find(|object| widgets.contains(object));
+        let mut stands: BTreeMap<ObjectId, usize> = BTreeMap::new();
+        for (place, item) in element.own.iter().enumerate() {
+            if let ContentItem::Object(object) = item {
+                stands.entry(*object).or_insert(place);
+            }
+        }
+        for object in &element.objects {
+            if widgets.contains(object) && claimed.insert(*object) {
+                // A widget only Table 357's `/StmOwn` names has no place of its own in `/K`.
+                let place = stands.get(object).copied().unwrap_or(element.own.len());
+                further.push((at, place, element.widget_below(*object, place)));
+            }
+        }
+        element
+            .objects
+            .retain(|object| Some(*object) == first || !widgets.contains(object));
+    }
+    if further.is_empty() {
+        return gathered;
+    }
+    further.truncate(MAX_NODES.saturating_sub(gathered.len()));
+    inserted(gathered, further)
+}
+
+/// `gathered` with each of `further` put below the element it names, before that element's first
+/// child that stands later in its `/K`, or after everything below it.
+fn inserted(
+    gathered: Vec<(Option<usize>, Gathered)>,
+    further: Vec<(usize, usize, Gathered)>,
+) -> Vec<(Option<usize>, Gathered)> {
+    // One past the last element below each, and the children of the elements asked about.
+    let mut ends: Vec<usize> = (1..=gathered.len()).collect();
+    for (at, (parent, _)) in gathered.iter().enumerate().rev() {
+        let end = ends.get(at).copied();
+        if let (Some(end), Some(above)) = (end, parent.and_then(|parent| ends.get_mut(parent))) {
+            *above = (*above).max(end);
+        }
+    }
+    let parents: BTreeSet<usize> = further.iter().map(|(at, _, _)| *at).collect();
+    let mut children: BTreeMap<usize, Vec<(usize, usize)>> = BTreeMap::new();
+    for (at, (parent, element)) in gathered.iter().enumerate() {
+        if let Some(parent) = parent.filter(|parent| parents.contains(parent)) {
+            children
+                .entry(parent)
+                .or_default()
+                .push((element.after_own, at));
+        }
+    }
+    let mut before: Vec<(usize, Reverse<usize>, Gathered)> = further
+        .into_iter()
+        .map(|(parent, place, widget)| {
+            let next = children.get(&parent).and_then(|children| {
+                let earlier = children.partition_point(|(after_own, _)| *after_own <= place);
+                children.get(earlier).map(|(_, at)| *at)
+            });
+            let at = next
+                .or_else(|| ends.get(parent).copied())
+                .unwrap_or(gathered.len());
+            (at, Reverse(parent), widget)
+        })
+        .collect();
+    // Of two that go in at one place, the one below the deeper element first: it is inside.
+    before.sort_by_key(|(at, parent, _)| (*at, *parent));
+    let mut before = before.into_iter().peekable();
+    let mut moved: Vec<usize> = Vec::with_capacity(gathered.len());
+    let mut out = Vec::with_capacity(gathered.len().saturating_add(before.len()));
+    for (at, (parent, element)) in gathered.into_iter().enumerate() {
+        while let Some((_, Reverse(above), widget)) = before.next_if(|(next, _, _)| *next <= at) {
+            out.push((moved.get(above).copied(), widget));
+        }
+        moved.push(out.len());
+        out.push((
+            parent.and_then(|parent| moved.get(parent).copied()),
+            element,
+        ));
+    }
+    out.extend(before.map(|(_, Reverse(above), widget)| (moved.get(above).copied(), widget)));
+    renumber(&mut out, |at| moved.get(at).copied());
+    out
 }
 
 /// What §14.9 says one element's span of the readback should be spoken as.
@@ -1402,24 +1639,30 @@ pub(crate) fn withhold_hidden(
 /// own, which [`pdf_model::accessibility::speech`] takes as the language around the slice, and the
 /// second half of the answer is where the spoken text leaves it, in
 /// [`AccessibilityNode::name_languages`]' shape.
+///
+/// **The items are spoken in the order `spans` gives them**, the order the element's `/K` names
+/// them in, and a page that drew them in another order read back each separator against its
+/// neighbour there. So where an item stands on the page before the one it follows here, and neither
+/// brings whitespace of its own, one space is written between them: two items a page drew apart
+/// are not one word (ADR 9764).
 fn spoken(
-    text: &str,
-    described: &[Described],
-    hidden: &crate::select::Hidden,
+    page: &PageIndex<'_>,
     spans: &[(usize, usize)],
     language: Option<&str>,
 ) -> (String, Vec<(usize, String)>) {
+    let (text, hidden) = (page.text, &page.hidden);
     let mut out = String::new();
     let mut starts: Vec<(usize, Option<String>)> = Vec::new();
+    // Where the item spoken last ends in the page's own text.
+    let mut reached: Option<usize> = None;
     for (start, end) in spans {
         if text.get(*start..*end).is_none() {
             continue;
         }
         let slice = hidden.text(text, *start..*end);
         let rebased = |at: usize| hidden.shown_before(*start..*end, at);
-        let within: Vec<Described> = described
-            .iter()
-            .filter(|item| item.range.start < *end && item.range.end > *start)
+        let within: Vec<Described> = page
+            .described(*start, *end)
             .filter(|item| {
                 if item.range.is_empty() {
                     !hidden.hides(item.range.start)
@@ -1437,7 +1680,19 @@ fn spoken(
                 phrase_languages: item.phrase_languages.clone(),
             })
             .collect();
+        let mut apart = reached
+            .replace(*end)
+            .is_some_and(|reached| *start < reached);
         for run in pdf_model::accessibility::speech(&slice, &within, language) {
+            if apart && !run.text.is_empty() {
+                apart = false;
+                let spaced = out.is_empty()
+                    || out.ends_with(char::is_whitespace)
+                    || run.text.starts_with(char::is_whitespace);
+                if !spaced {
+                    out.push(' ');
+                }
+            }
             starts.push((out.len(), run.language));
             out.push_str(&run.text);
         }
@@ -1449,25 +1704,67 @@ fn spoken(
     (out, changes)
 }
 
-/// The language the innermost marked-content sequence enclosing the page text's byte `at` states,
-/// or `own`, the element's, where no sequence around it states one.
+/// The language ISO 32000-2 §14.9.2.3 puts each byte of a page's text in, as far as the page's
+/// marked-content sequences state one.
 ///
-/// ISO 32000-2 §14.9.2.3 puts a nested sequence's statement over everything around it, and
+/// §14.9.2.3 puts a nested sequence's statement over everything around it, and
 /// [`Described::language`] has already resolved each sequence's own; the sequences nest as their
-/// `BDC` and `EMC` do, so the innermost is the one starting last. `None` is §14.9.2.2's unknown
-/// language: a sequence stating the empty identifier shadows the element's as any other
-/// statement would.
-pub(crate) fn language_at<'a>(
-    described: &'a [Described],
-    at: usize,
-    own: Option<&'a str>,
-) -> Option<&'a str> {
-    described
-        .iter()
-        .filter(|item| item.range.contains(&at))
-        .filter_map(|item| Some((item.range.clone(), item.language.as_deref()?)))
-        .max_by_key(|(range, _)| (range.start, std::cmp::Reverse(range.end)))
-        .map_or(own, |(_, tag)| Some(tag).filter(|tag| !tag.is_empty()))
+/// `BDC` and `EMC` do, so what governs a byte is the innermost sequence around it that states a
+/// language. The answer is worked out once for the page, in order, because a page's tree asks it
+/// of every character it draws: asked of the list instead, a page of n characters in n sequences
+/// would be n times n questions (ADR 9760).
+#[derive(Debug, Default)]
+pub(crate) struct Languages {
+    /// Where the governing statement changes, in order, and to what: `None` where no sequence
+    /// states a language, and the empty tag is §14.9.2.2's unknown language, as stated.
+    changes: Vec<(usize, Option<String>)>,
+}
+
+impl Languages {
+    /// The languages `described` states, which is the interpreter's own list in its own order.
+    pub(crate) fn of(described: &[Described]) -> Self {
+        let mut changes: Vec<(usize, Option<String>)> = Vec::new();
+        // The sequences around the place being read, the innermost last: where each ends and
+        // what it states.
+        let mut around: Vec<(usize, &str)> = Vec::new();
+        let close = |around: &mut Vec<(usize, &str)>, changes: &mut Vec<_>, at: usize| {
+            while let Some((end, _)) = around.pop_if(|(end, _)| *end <= at) {
+                changes.push((end, around.last().map(|(_, tag)| (*tag).to_owned())));
+            }
+        };
+        for item in pdf_model::accessibility::outermost_first(described) {
+            let Some(tag) = item.language.as_deref() else {
+                continue;
+            };
+            if item.range.is_empty() {
+                continue;
+            }
+            close(&mut around, &mut changes, item.range.start);
+            // A sequence ends inside the one around it, as its `EMC` does; one that says
+            // otherwise is held to it, so the changes stay in order.
+            let end = around
+                .last()
+                .map_or(item.range.end, |(outer, _)| item.range.end.min(*outer));
+            changes.push((item.range.start, Some(tag.to_owned())));
+            around.push((end, tag));
+        }
+        close(&mut around, &mut changes, usize::MAX);
+        Self { changes }
+    }
+
+    /// The language of the page text's byte `at`, or `own`, the element's, where no sequence
+    /// around it states one.
+    ///
+    /// `None` is §14.9.2.2's unknown language: a sequence stating the empty identifier shadows the
+    /// element's as any other statement would.
+    pub(crate) fn at<'a>(&'a self, at: usize, own: Option<&'a str>) -> Option<&'a str> {
+        let after = self.changes.partition_point(|(from, _)| *from <= at);
+        after
+            .checked_sub(1)
+            .and_then(|index| self.changes.get(index))
+            .and_then(|(_, tag)| tag.as_deref())
+            .map_or(own, |tag| Some(tag).filter(|tag| !tag.is_empty()))
+    }
 }
 
 /// Where a text's languages leave `own`, as `(offset, tag)` runs.
@@ -1496,12 +1793,9 @@ pub(crate) fn language_changes<'a>(
 
 /// One element and everything below it, appended to `out` parent-first.
 ///
-/// `within` is §14.7.5.4's answer to "which elements does this page occupy", and a child outside
-/// it is stepped over rather than descended into — the page's subtree instead of the document's.
-/// `None` descends into everything, which is what a file that named no elements for this page
-/// gets and what the inside of a **table** gets whatever the page said: §14.8.5.7 assumes a header
-/// cell's axis from its place in the table's grid, and a table continued from the page before has
-/// that place only if the rows before it were counted.
+/// `reach` is what the page said of itself, and a child outside it is stepped over rather than
+/// descended into — the page's subtree instead of the document's — or, inside a **table**, counted
+/// into the table's grid by [`count`] and not kept (ADR 9761).
 #[expect(
     clippy::too_many_arguments,
     reason = "a walk of a tree carries what it is walking, where it is, and what it inherits; \
@@ -1522,8 +1816,9 @@ fn walk(
     language: Option<&str>,
     inline: Inline,
     depth: usize,
-    within: Option<&BTreeSet<ObjectId>>,
+    reach: Reach<'_>,
     tables: &mut TableStack,
+    counting: &mut Counting,
     lists: &mut Vec<ListEntry>,
     reached: &mut BTreeSet<ObjectId>,
     cut: &mut crate::StructureCut,
@@ -1545,10 +1840,19 @@ fn walk(
                 // can name is one this walk reaches through a reference too: an element with no
                 // identity is inside its parent's `/K` and is neither named by §14.7.5.4 nor an
                 // ancestor of anything that is.
-                if let Some(within) = within
-                    && id.is_none_or(|id| !within.contains(&id))
-                {
-                    continue;
+                if reach.excludes(id) {
+                    if !reach.in_table {
+                        continue;
+                    }
+                    // Inside a table an element with no identity is its parent's, whose place on
+                    // the page is known, so it is read with it.
+                    if let Some(id) = id {
+                        count(
+                            document, tree, page, &dict, id, depth, reach, tables, counting,
+                            reached, cut,
+                        );
+                        continue;
+                    }
                 }
                 // An element reached a second time is not entered again: §14.7.2 makes the
                 // hierarchy a tree, and a file that names one element from many parents would
@@ -1612,7 +1916,7 @@ fn walk(
                         tree,
                         &dict,
                         depth.saturating_add(1),
-                        within,
+                        reach.within.filter(|_| !reach.in_table),
                         reached,
                     );
                     continue;
@@ -1646,8 +1950,16 @@ fn walk(
                 // type of TH" for `/Short` — and the type those sentences are about is §14.7.3's
                 // mapped one, which is why the condition is applied here where the role is in
                 // hand rather than inside the reader.
-                let (cell, header_scope) =
-                    header_scope(document, tree, &dict, kind.as_ref(), depth, index, tables);
+                let (cell, header_scope) = header_scope(
+                    document,
+                    tree,
+                    &dict,
+                    kind.as_ref(),
+                    depth,
+                    index,
+                    counting,
+                    tables,
+                );
                 let bounds = tree.bounds(document, &dict);
                 // §14.8.5.4.5's second rectangle, beside the first: the spacing it adds is
                 // "measured in default user space units", which is the space `bounds` is in and
@@ -1676,11 +1988,9 @@ fn walk(
                 let title = text_entry(document, &dict, "T");
                 let continues_a_list =
                     list_entry(document, tree, &dict, kind.as_ref(), depth, index, lists);
-                // Inside a table the pruning stops, for the reason this function's own comment
-                // gives: a grid missing the rows on the page before places every cell wrong.
-                let below = match kind {
-                    Some(StandardType::Table) => None,
-                    _ => within,
+                let below = Reach {
+                    in_table: reach.in_table || kind == Some(StandardType::Table),
+                    ..reach
                 };
                 out.push((
                     parent,
@@ -1721,6 +2031,7 @@ fn walk(
                     depth.saturating_add(1),
                     below,
                     tables,
+                    counting,
                     lists,
                     reached,
                     cut,
@@ -1783,6 +2094,81 @@ fn walk(
                 }
             }
         }
+    }
+}
+
+/// One element of a table that is off the page, and the elements below it that place the table's
+/// cells: given their places in the grid and not kept (ADR 9761).
+///
+/// A cell is not descended into. Nothing inside it moves a cell of the table it is in, and a table
+/// inside it has a grid of its own.
+///
+/// An element that names a content item of this page after all is [`Counting::missed`], as the
+/// page's own route did not name it. One the page's route did name, met below an element that is
+/// not above it by Table 355's `/P`, is left unreached, which is the disagreement [`nodes`]
+/// recovers from.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "[`walk`]'s own, less what only a kept element needs"
+)]
+fn count(
+    document: &Document,
+    tree: &Tree,
+    page: ObjectId,
+    dict: &Dictionary,
+    id: ObjectId,
+    depth: usize,
+    reach: Reach<'_>,
+    tables: &mut TableStack,
+    counting: &mut Counting,
+    reached: &mut BTreeSet<ObjectId>,
+    cut: &mut crate::StructureCut,
+) {
+    if !reached.insert(id) {
+        return;
+    }
+    let Some(left) = counting.left.checked_sub(1) else {
+        counting.spent = true;
+        return;
+    };
+    counting.left = left;
+    let kind = tree.mapped_role(document, dict).standard.ok();
+    if kind == Some(StandardType::Private) {
+        return;
+    }
+    tables.pass(depth, kind.as_ref(), || tree.cell_facts(document, dict));
+    let is_cell = matches!(
+        kind,
+        Some(StandardType::TableHeader | StandardType::TableData)
+    );
+    let children = tree.identified_children_reading(document, Some(dict));
+    let below = depth.saturating_add(1);
+    if below >= MAX_DEPTH {
+        cut.depth |= !is_cell && !children.items.is_empty();
+        return;
+    }
+    cut.children |= children.truncated;
+    let mut here = false;
+    for (child, child_id) in children.items {
+        match child {
+            Child::Element(_) if is_cell => {}
+            Child::Element(dict) => {
+                if let Some(child_id) = child_id
+                    && reach.excludes(Some(child_id))
+                {
+                    count(
+                        document, tree, page, &dict, child_id, below, reach, tables, counting,
+                        reached, cut,
+                    );
+                }
+            }
+            Child::MarkedContent { page: on, .. } | Child::Object { page: on, .. } => {
+                here |= on.is_none_or(|on| on == page);
+            }
+        }
+    }
+    if here {
+        counting.missed.push(id);
     }
 }
 
@@ -1878,6 +2264,13 @@ fn list_entry(
 ///
 /// `index` is the element's place in the answer being built, which the stack keeps so that
 /// [`nodes`] can ask it for §14.8.4.8.3's headers once the whole tree has been walked.
+///
+/// Where rows before this one went uncounted ([`Counting::spent`]) the cell's place in the grid is
+/// unknown, and is not stated: a row number that is wrong is worse to be told than none.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "what the walk holds of one element, each read here once"
+)]
 fn header_scope(
     document: &Document,
     tree: &Tree,
@@ -1885,9 +2278,13 @@ fn header_scope(
     kind: Option<&StandardType>,
     depth: usize,
     index: usize,
+    counting: &mut Counting,
     tables: &mut TableStack,
 ) -> (Option<TableCell>, Option<HeaderScope>) {
-    let placement = tables.enter(depth, kind, index, || tree.cell_facts(document, dict));
+    let mut placement = tables.enter(depth, kind, index, || tree.cell_facts(document, dict));
+    if counting.spent && placement.take().is_some() {
+        counting.unplaced = true;
+    }
     // §14.8.5.4.5's operand, for every cell and not only a header's: the table it is in, the place
     // the grid gave it, and the writing mode that says which pair of its edges a row equalises.
     let cell = placement
@@ -1934,11 +2331,6 @@ fn text_entry(document: &Document, dict: &Dictionary, key: &str) -> Option<Strin
     (!text.is_empty()).then_some(text)
 }
 
-/// Records one content item against the element holding it and against every element above it.
-///
-/// The sequence belongs to the element that contains it *and* to every element above it, because
-/// an ancestor's *extent* is everything it encloses. What it is *spoken* as is only the first of
-/// those, which is what [`Gathered::own`] records and [`AccessibilityNode::name`] explains.
 /// Records that an element's own content item names `object`.
 ///
 /// On the element that *contains* the item, for the reason `Gathered::objects` gives: this is a
@@ -2081,6 +2473,11 @@ fn raised_by(shift: f32) -> TextPosition {
     }
 }
 
+/// Records one content item against the element holding it and against every element above it.
+///
+/// The sequence belongs to the element that contains it *and* to every element above it, because
+/// an ancestor's *extent* is everything it encloses. What it is *spoken* as is only the first of
+/// those, which is what [`Gathered::own`] records and [`AccessibilityNode::name`] explains.
 fn attribute(item: ContentItem, parent: Option<usize>, out: &mut [(Option<usize>, Gathered)]) {
     if let Some(index) = parent
         && let Some((_, entry)) = out.get_mut(index)
@@ -2097,17 +2494,21 @@ fn attribute(item: ContentItem, parent: Option<usize>, out: &mut [(Option<usize>
     }
 }
 
-/// The byte ranges of the readback that a set of content items covers.
+/// The byte ranges of the readback that a set of content items covers, **in the items' order**,
+/// each once.
+///
+/// An element's own items stand in the order its `/K` names them, and that is the order they are
+/// read in: ISO 32000-2 §14.8.2.5.1 has logical content order "defined by a depth-first traversal
+/// of the document's logical structure", whatever order the page drew them in (ADR 9764).
 fn ranges(page: &Readback<'_>, items: &[ContentItem]) -> Vec<(usize, usize)> {
-    let mut out: Vec<(usize, usize)> = items
+    let mut seen = BTreeSet::new();
+    items
         .iter()
-        .flat_map(|item| item.drawn(page))
+        .flat_map(|item| item.drawn(page.indexed))
         .filter(|span| span.range.start < span.range.end)
         .map(|span| (span.range.start, span.range.end))
-        .collect();
-    out.sort_unstable();
-    out.dedup();
-    out
+        .filter(|range| seen.insert(*range))
+        .collect()
 }
 
 /// What one page says, beside each element: the readback, and what its object references name.
@@ -2115,21 +2516,9 @@ fn ranges(page: &Readback<'_>, items: &[ContentItem]) -> Vec<(usize, usize)> {
 /// One value rather than five arguments because it is the *page's* half of the answer and every
 /// element of the page is finished against the same one.
 pub(crate) struct Readback<'a> {
-    /// The page's text, as [`pdf_model::Interpretation::text`] read it back.
-    pub(crate) text: &'a str,
-    /// §14.7.5.2's marked-content sequences, with the range of the readback each covers.
-    pub(crate) marked: &'a [MarkedSpan],
-    /// §14.7.5.3's objects the structure tree claims, with the range of the readback each covers.
-    pub(crate) objects: &'a [ObjectSpan],
-    /// The objects §8.11 hid every time this page met them, which [`withhold_hidden`] reads.
-    pub(crate) hidden_objects: &'a BTreeSet<ObjectId>,
-    /// The identifiers each of those that is a form carries, which [`ContentItem::hidden_on`]
-    /// reads for a sequence whose `/K` states no `/Stm` (ADR 7286).
-    pub(crate) hidden_identifiers: &'a BTreeMap<ObjectId, BTreeSet<i64>>,
-    /// §14.9's substitutions the interpreter recorded inside those sequences.
-    pub(crate) described: &'a [Described],
-    /// The bytes of [`Self::text`] whose codes §8.11 hid, which no element speaks (ADR 7149).
-    pub(crate) hidden: &'a crate::select::Hidden,
+    /// The page's text and what its interpretation recorded over it, looked up by what an
+    /// element's content items name (ADR 9760).
+    pub(crate) indexed: &'a PageIndex<'a>,
     /// §12.5.2's `/Rect` for each annotation this page lists, in **default user space**.
     ///
     /// [`pdf_model::structure::annotation_rectangles`] is what reads it, and the mapping into the
@@ -2145,20 +2534,16 @@ pub(crate) struct Readback<'a> {
     /// [`pdf_model::structure::annotation_languages`] is what reads it, and
     /// [`referenced_language`] is where it wins over §14.9.2.3's hierarchy.
     pub(crate) languages: &'a BTreeMap<ObjectId, String>,
-    /// §12.7's control for each widget annotation of a field with a widget on this page.
-    pub(crate) controls: &'a BTreeMap<ObjectId, pdf_model::form::Control>,
-    /// Table 227's `ReadOnly` and `Required` for each such widget's field (ADR 7407).
-    pub(crate) field_flags: &'a BTreeMap<ObjectId, FieldFlags>,
-    /// The name §14.9.3 says a user interface shows for each such widget's field: Table 226's
-    /// `/TU`, else §12.7.4.2's fully qualified name.
-    pub(crate) fields: &'a BTreeMap<ObjectId, String>,
+    /// §12.7's fields with a widget on this page, by widget: each one's control, Table 227's flags
+    /// (ADR 7407), §12.7.4.3's text, and the name §14.9.3 says a user interface shows — Table
+    /// 226's `/TU`, else §12.7.4.2's fully qualified name.
+    pub(crate) fields: &'a PageFields,
     /// Table 166's `/Contents` for each annotation of this page that states a non-empty one, or
     /// the text a person retyped into it: §14.9.3's source of the annotation's alternate
     /// description.
     pub(crate) contents: &'a BTreeMap<ObjectId, String>,
-    /// §12.7.4.3's text for each such widget whose field is a text field or a combo box.
-    pub(crate) values: &'a BTreeMap<ObjectId, pdf_model::view::ShownValue>,
-    /// Where §12.7.4.3's layout placed each glyph of those values, in default user space.
+    /// Where §12.7.4.3's layout placed each glyph of the value of each widget an element is, in
+    /// default user space.
     pub(crate) glyphs: &'a BTreeMap<ObjectId, Vec<pdf_model::view::FieldGlyph>>,
 }
 
@@ -2173,7 +2558,8 @@ fn named_by_what_it_references(
         .or_else(|| {
             objects
                 .iter()
-                .find_map(|object| page.fields.get(object).cloned())
+                .find_map(|object| page.fields.widget(*object))
+                .map(|(field, _)| field.name.shown().into_owned())
         })
         .or_else(|| {
             objects
@@ -2214,7 +2600,7 @@ fn named(
     let substituted = phrase.is_some();
     let (name, languages) = match phrase {
         Some(phrase) => (phrase, Vec::new()),
-        None => spoken(page.text, page.described, page.hidden, own, language),
+        None => spoken(page.indexed, own, language),
     };
     let unnamed = name.trim().is_empty() && !substituted;
     let titled = unnamed && title.is_some();
@@ -2257,7 +2643,10 @@ pub(crate) fn finish(
         })
     };
     let mut all = Vec::new();
-    for (start, end) in ranges(page, &gathered.items) {
+    // A place has no reading order, so the shapes stand in the order the page drew them.
+    let mut covered = ranges(page, &gathered.items);
+    covered.sort_unstable();
+    for (start, end) in covered {
         all.extend(quads(start, end));
     }
     // Table 379's rectangle first, then §12.5.2's: see `AccessibilityNode::bounds` for why that
@@ -2265,17 +2654,27 @@ pub(crate) fn finish(
     let stated = gathered
         .bounds
         .or_else(|| referenced_rectangle(&gathered.objects, page.places));
-    let valued = gathered
+    // The one widget this element is ([`one_widget_each`]), whose control, flags, value and
+    // action the node states: four facts of one field.
+    let widget = gathered
         .objects
         .iter()
-        .find_map(|object| Some((object, page.values.get(object)?)));
-    // The first of this element's own references that names an annotation this page lists:
-    // see `AccessibilityNode::annotation` for why one rather than the union `bounds` takes.
-    let annotation = gathered
-        .objects
-        .iter()
-        .find(|object| page.places.contains_key(*object))
-        .copied();
+        .copied()
+        .find(|object| page.fields.holds(*object));
+    let field = widget
+        .and_then(|widget| page.fields.widget(widget))
+        .map(|(field, _)| field);
+    let value = field.and_then(|field| field.value.as_ref());
+    // That widget, else the first of this element's own references that names an annotation this
+    // page lists: see `AccessibilityNode::annotation` for why one rather than the union `bounds`
+    // takes.
+    let annotation = widget.or_else(|| {
+        gathered
+            .objects
+            .iter()
+            .find(|object| page.places.contains_key(*object))
+            .copied()
+    });
     AccessibilityNode {
         parent,
         role: gathered.role,
@@ -2296,25 +2695,13 @@ pub(crate) fn finish(
         allocation: gathered.allocation.and_then(&place),
         artifact: gathered.artifact,
         print_field: gathered.print_field,
-        control: gathered
-            .objects
-            .iter()
-            .find_map(|object| page.controls.get(object).cloned()),
-        // The same widget's field, so the flags are the control's own (ADR 7407).
-        field_flags: gathered
-            .objects
-            .iter()
-            .find_map(|object| page.field_flags.get(object).copied())
-            .unwrap_or_default(),
-        // Found as the control is, through the element's own references (ADR 1489).
-        value: valued.map(|(_, value)| value.clone()),
-        // The same widget's glyphs, where its layout placed any (ADR 1501).
-        value_lines: valued
-            .and_then(|(object, value)| {
-                let glyphs = page.glyphs.get(object)?;
-                Some(value_lines(&value.text, glyphs, &place))
-            })
-            .unwrap_or_default(),
+        control: widget.and_then(|widget| page.fields.control(widget)),
+        field_flags: field.map_or_default(|field| page.fields.flags(field)),
+        value: value.cloned(),
+        // Where its layout placed any (ADR 1501).
+        value_lines: value
+            .zip(widget.and_then(|widget| page.glyphs.get(&widget)))
+            .map_or_default(|(value, glyphs)| value_lines(&value.text, glyphs, &place)),
         annotation,
         annotation_place: annotation
             .and_then(|object| {
@@ -2348,7 +2735,7 @@ pub(crate) fn finish(
 /// here, which is the price of a caret reading in the order the file states.
 ///
 /// Where no child stands inside the own sequences — the ordinary case, a `P` of text or a `Sect`
-/// of elements — this is one stretch and the lines are exactly the element's own, in drawing order.
+/// of elements — this is one stretch and the lines are exactly the element's own.
 fn interleaved_lines(
     page: &Readback<'_>,
     own: &[ContentItem],
@@ -2601,7 +2988,7 @@ fn union_into(into: &mut Option<[f32; 4]>, rect: Option<[f32; 4]>) {
 fn enclosed_a_refusal(page: &Readback<'_>, items: &[ContentItem]) -> bool {
     items
         .iter()
-        .flat_map(|item| item.drawn(page))
+        .flat_map(|item| item.drawn(page.indexed))
         .any(|drawn| drawn.refused)
 }
 
@@ -2617,7 +3004,7 @@ fn marked_extent(page: &Readback<'_>, items: &[ContentItem]) -> Option<[f32; 4]>
     let mut union: Option<[f32; 4]> = None;
     for rect in items
         .iter()
-        .flat_map(|item| item.drawn(page))
+        .flat_map(|item| item.drawn(page.indexed))
         .filter_map(|drawn| drawn.extent)
     {
         union = Some(match union {
@@ -2633,15 +3020,6 @@ fn marked_extent(page: &Readback<'_>, items: &[ContentItem]) -> Option<[f32; 4]>
     union
 }
 
-/// The rectangle §12.5.2 gives the annotations an element's own object references name.
-///
-/// The union where there is more than one, because Table 368 permits it — an `Annot` element
-/// referencing several requires only that "they shall be of the same annotation type" — and a
-/// magnifier pointed at one of several would be pointed at the wrong one as often as not.
-///
-/// `None` where the element names no object, and where none of the objects it names is an
-/// annotation of this page: an `XObject` reference is the clause's other case and has no rectangle
-/// of its own, which [`pdf_model::structure::annotation_rectangles`] states.
 /// Table 166's `/Lang` on the annotation an element's own object reference names.
 ///
 /// §14.9.2.3 orders the language specifications *within* the structure hierarchy, and an annotation
@@ -2676,6 +3054,15 @@ fn referenced_language(
         .cloned()
 }
 
+/// The rectangle §12.5.2 gives the annotations an element's own object references name.
+///
+/// The union where there is more than one, because Table 368 permits it — an `Annot` element
+/// referencing several requires only that "they shall be of the same annotation type" — and a
+/// magnifier pointed at one of several would be pointed at the wrong one as often as not.
+///
+/// `None` where the element names no object, and where none of the objects it names is an
+/// annotation of this page: an `XObject` reference is the clause's other case and has no rectangle
+/// of its own, which [`pdf_model::structure::annotation_rectangles`] states.
 fn referenced_rectangle(
     objects: &[ObjectId],
     places: &BTreeMap<ObjectId, [f32; 4]>,

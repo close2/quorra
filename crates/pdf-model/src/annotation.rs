@@ -675,6 +675,38 @@ fn hidden(flags: i64, view: crate::view::AnnotationView<'_>) -> bool {
     view.hidden_by_action.unwrap_or(flags & FLAG_HIDDEN != 0)
 }
 
+/// Whether §12.5.3's `Invisible` keeps this annotation off the page: Table 167 states it for
+/// "annotations which do not belong to one of the standard annotation types" and for no other.
+fn invisible(
+    document: &Document,
+    annotation: &Dictionary,
+    view: crate::view::AnnotationView<'_>,
+) -> bool {
+    stated_flags(document, annotation, view) & FLAG_INVISIBLE != 0
+        && !has_handler(document, annotation)
+}
+
+/// Whether the screen neither shows this annotation nor lets a person reach it.
+///
+/// The question a reading of the page asks of an annotation something else names, and it is
+/// neither [`displayed`] nor [`present`] alone. A read-only stamp and a watermark are refused by
+/// [`present`], because nothing may be done to them, and they are on the page to be read; an
+/// annotation stating `NoView` with `ToggleNoView` is refused by [`displayed`] until the pointer
+/// arrives, and it is there to be reached. What is withheld is what both refuse, whatever refuses
+/// it: Table 167's `Hidden` and `NoView`, §12.6.4.11's hide action, or §8.11.3.3's `/OC`. ADR 9757.
+pub(crate) fn withheld(
+    document: &Document,
+    annotation: &Dictionary,
+    view: crate::view::AnnotationView<'_>,
+) -> bool {
+    if invisible(document, annotation, view) {
+        return true;
+    }
+    let drawn = displayed(document, annotation, view)
+        && !hidden_by_optional_content(document, annotation, view.layers);
+    !drawn && !present(document, annotation, view)
+}
+
 /// Whether Table 167's bit 3 applies to this annotation at all.
 ///
 /// §12.5.3, Table 167, bit 3's third sentence:
@@ -1240,8 +1272,7 @@ fn decided(
     if !displayed(document, annotation, view) {
         return Decision::Nothing;
     }
-    let flags = stated_flags(document, annotation, view);
-    if flags & FLAG_INVISIBLE != 0 && !STANDARD_SUBTYPES.contains(&subtype.as_slice()) {
+    if invisible(document, annotation, view) {
         return Decision::Nothing;
     }
 

@@ -32,7 +32,7 @@ pub mod json;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use pdf_model::content::named_sequences;
+use pdf_model::content::ContentIndex;
 use pdf_model::outline::Outline;
 use pdf_model::page_label::PageLabels;
 use pdf_model::retrieval::{Section, annotations, sections, spans_under, text_under};
@@ -406,8 +406,22 @@ impl Retrieval {
                 index_of.insert(id, index);
             }
         }
-        // Each page interpreted once however many of its sequences the tree reaches.
+        // Each page interpreted once however many of its sequences the tree reaches, and its
+        // sequences put in the order of their keys once (ADR 9760).
         let mut interpreted: BTreeMap<usize, Interpretation> = BTreeMap::new();
+        for (_, child) in &walk.items {
+            if let Child::MarkedContent { page: Some(id), .. } = child
+                && let Some(&index) = index_of.get(id)
+                && !interpreted.contains_key(&index)
+                && let Some(page) = pages.get(index)
+            {
+                interpreted.insert(index, pdf_model::interpret(&self.document, &page));
+            }
+        }
+        let indexed: BTreeMap<usize, ContentIndex<'_>> = interpreted
+            .iter()
+            .map(|(index, read)| (*index, ContentIndex::of(&read.marked, &read.objects)))
+            .collect();
         let mut items = Vec::new();
         for (depth, child) in walk.items {
             match child {
@@ -432,20 +446,16 @@ impl Retrieval {
                     let Some(index) = page.and_then(|id| index_of.get(&id).copied()) else {
                         continue;
                     };
-                    let interpretation = match interpreted.entry(index) {
-                        std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-                        std::collections::btree_map::Entry::Vacant(entry) => {
-                            let Some(page) = pages.get(index) else {
-                                continue;
-                            };
-                            entry.insert(pdf_model::interpret(&self.document, &page))
-                        }
+                    let (Some(interpretation), Some(content)) =
+                        (interpreted.get(&index), indexed.get(&index))
+                    else {
+                        continue;
                     };
                     // Both halves of §14.7.5.2's key, for the reason
                     // `pdf_model::structure::Tree::logical_text` states: an identifier is unique
                     // only within its content stream.
                     let mut text = String::new();
-                    for span in named_sequences(&interpretation.marked, mcid, stream) {
+                    for span in content.named(mcid, stream) {
                         if let Some(read) = interpretation.text.get(span.range.clone()) {
                             text.push_str(read);
                         }

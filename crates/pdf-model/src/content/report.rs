@@ -1302,6 +1302,11 @@ pub struct Placed {
     /// by index and must reach text a reader has switched off), so a consumer that offers a
     /// pointer only what is on the screen tells the two apart here (ADR 7125).
     pub presence: Presence,
+    /// Whether the code was shown in vertical writing, whose glyphs stand one under another:
+    /// ISO 32000-2 §9.7.4.3's writing mode 1, which the font's `CMap` states and no box shows.
+    /// What finds the lines of a page asks it, because two boxes one under the other are one line
+    /// in this mode and two in the other (ADR 9764).
+    pub vertical: bool,
 }
 
 /// Whether a code's content is on the page as far as ISO 32000-2 §8.11's optional content
@@ -1553,22 +1558,14 @@ impl ContentStream {
 /// once gets an attribution this crate inferred rather than one the document stated. Neither is
 /// visible to a caller, which is the honest limit — there is no channel here for a shortfall, for
 /// [`Interpretation::codes_without_a_character`]'s reason (ADR 0152).
+///
+/// A caller asking after more than one content item of a page builds the [`super::ContentIndex`]
+/// this asks, once, and asks it.
 #[must_use]
 pub fn named_sequences(spans: &[MarkedSpan], mcid: i64, stm: Option<ObjectId>) -> Vec<&MarkedSpan> {
-    let exact: Vec<&MarkedSpan> = spans
-        .iter()
-        .filter(|span| span.mcid == mcid && span.stream.named_by(stm))
-        .collect();
-    if !exact.is_empty() || stm.is_some() {
-        return exact;
-    }
-    // The clause's `shall` is broken: nothing in the page's own stream carries this identifier.
-    // One stream carrying it is a reading; two is an ambiguity, and an ambiguity answers nothing.
-    let carried: Vec<&MarkedSpan> = spans.iter().filter(|span| span.mcid == mcid).collect();
-    let one_stream = carried
-        .first()
-        .is_some_and(|first| carried.iter().all(|span| span.stream == first.stream));
-    if one_stream { carried } else { Vec::new() }
+    super::ContentIndex::of(spans, &[])
+        .named(mcid, stm)
+        .to_vec()
 }
 
 /// One §14.7.5.3 object content item's extent in a page's readback: an annotation or an

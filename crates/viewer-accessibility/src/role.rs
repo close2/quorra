@@ -95,6 +95,10 @@
 //! with it that this program does not implement. So the loss is named in the description, the way
 //! every other loss in this module is.
 //!
+//! **A `Form` with no widget may still say what it was.** §14.8.5.6's attributes describe a field
+//! of a form that was flattened or made to be printed, and [`printed`] makes the same roles of
+//! them, always read-only: there is no field left to change (ADR 9763).
+//!
 //! # A header cell's axis, and the one value the platform has no word for
 //!
 //! §14.8.4.8.3's `TH` is a cell "describing one or more rows, columns or rows and columns of the
@@ -122,9 +126,11 @@
 //! reach AccessKit and stop there, which is the shape of capability `doc/habits.md` warns about.
 //! `doc/todo/31` records it as owed to the platform rather than to this crate.
 
-use accesskit::Role;
+use accesskit::{Role, Toggled};
 use pdf_model::form::Control;
-use pdf_model::structure::{HeaderScope, Nonstandard, StandardType};
+use pdf_model::structure::{
+    Checked, FieldRole, HeaderScope, Nonstandard, PrintField, StandardType,
+};
 
 /// What one structure type becomes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -406,6 +412,47 @@ fn form_role(control: Option<&Control>) -> Role {
             (false, _) => Role::ListBox,
         },
     }
+}
+
+/// What a `Form` element that states §14.8.5.6's attributes was, before its form was made one a
+/// person cannot fill in here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Printed {
+    /// The platform's role for Table 383's `/Role`.
+    pub role: Role,
+    /// Table 383's `/Checked` for a radio button and a check box, and `None` for the other three,
+    /// which have no state. A box the file says is `neutral` is neither on nor off.
+    pub toggled: Option<Toggled>,
+    /// Whether the element's own text is the field's value, which Table 383 says of `tv` and which
+    /// a list box shows as its selection.
+    pub holds_text: bool,
+}
+
+/// What Table 383's attributes make of a `Form` element that names no widget (ADR 9763).
+///
+/// `None` where they state no `/Role`: the table's default is "None specified", and a state alone
+/// does not say whether it is a radio button's or a check box's.
+#[must_use]
+pub fn printed(field: &PrintField) -> Option<Printed> {
+    let role = field.role?;
+    let toggled = matches!(role, FieldRole::RadioButton | FieldRole::CheckBox).then_some(
+        match field.checked {
+            Checked::On => Toggled::True,
+            Checked::Off => Toggled::False,
+            Checked::Neutral => Toggled::Mixed,
+        },
+    );
+    Some(Printed {
+        role: match role {
+            FieldRole::RadioButton => Role::RadioButton,
+            FieldRole::CheckBox => Role::CheckBox,
+            FieldRole::PushButton => Role::Button,
+            FieldRole::TextValue => Role::TextInput,
+            FieldRole::ListBox => Role::ListBox,
+        },
+        toggled,
+        holds_text: matches!(role, FieldRole::TextValue | FieldRole::ListBox),
+    })
 }
 
 /// Whether §12.7.5.2's toggling button is on, for the two field types that have a state.

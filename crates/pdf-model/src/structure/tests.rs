@@ -3023,9 +3023,11 @@ fn a_pages_annotations_state_what_language_they_are_in() {
         Some("es-MX")
     );
     assert_eq!(
-        languages.get(&pdf_syntax::ObjectId::new(5, 0)),
-        None,
-        "§14.9.2.2 makes the empty string \"the language is unknown\""
+        languages
+            .get(&pdf_syntax::ObjectId::new(5, 0))
+            .map(String::as_str),
+        Some(""),
+        "§14.9.2.2's empty identifier is a statement, that the language is unknown"
     );
     assert_eq!(languages.get(&pdf_syntax::ObjectId::new(6, 0)), None);
     assert_eq!(
@@ -3040,7 +3042,7 @@ fn a_pages_annotations_state_what_language_they_are_in() {
         None,
         "an annotation this page does not list is not this page's"
     );
-    assert_eq!(languages.len(), 2);
+    assert_eq!(languages.len(), 3);
 }
 
 /// §14.8.5.7's four assumptions, and the grid they are asked about.

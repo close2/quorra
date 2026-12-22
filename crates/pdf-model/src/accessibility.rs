@@ -44,6 +44,11 @@ use std::ops::Range;
 /// Built by the interpreter for every sequence stating any of the three entries, and for no
 /// other — a page whose producer tagged nothing carries an empty list and pays one `Option`
 /// test per `BDC`.
+///
+/// **A list of these is in the order the sequences closed**, so a sequence stands after everything
+/// inside it. That order is the nesting where two ranges are equal, which is what a sequence
+/// covering exactly the text of the one around it gives, and the ranges alone could not say
+/// which of the two is the inner statement §14.9.2.3 has override the outer (ADR 9758).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Described {
     /// Where the sequence's text sits in [`crate::Interpretation::text`], in bytes.
@@ -112,8 +117,8 @@ pub struct Spoken {
 /// §14.9's vocalised form of a page: its text with the descriptions and expansions applied.
 ///
 /// `text` is [`crate::Interpretation::text`], `described` the spans the interpreter recorded
-/// over it, and `default` the document catalog's `/Lang`, which §14.9.2.3 makes "the default
-/// natural language for all text in the document".
+/// over it, in the order it recorded them ([`Described`]), and `default` the document catalog's
+/// `/Lang`, which §14.9.2.3 makes "the default natural language for all text in the document".
 ///
 /// Runs are merged while the language does not change, so a page stating one language is one
 /// run and an untagged page is one run with whatever the catalog said.
@@ -142,19 +147,34 @@ pub struct Spoken {
 ///   rest as replaced by nothing.
 #[must_use]
 pub fn speech(text: &str, described: &[Described], default: Option<&str>) -> Vec<Spoken> {
-    // Outermost first, so that a sequence is met before what it encloses. Equal starts order
-    // the longer span first for the same reason.
-    let mut items: Vec<&Described> = described.iter().collect();
-    items.sort_by(|left, right| {
+    let items = outermost_first(described);
+    let mut runs = Vec::new();
+    emit(text, &items, 0, text.len(), default, 0, &mut runs);
+    runs
+}
+
+/// A page's described sequences with each one before what it encloses.
+///
+/// By where they begin, the longer first; and of two over the same text the one recorded later,
+/// because a sequence closes after everything inside it (see [`Described`]). Two sequences over
+/// no text at one place keep the order they were recorded in: there it says which came first, and
+/// neither speaks for the other's text.
+#[must_use]
+pub fn outermost_first(described: &[Described]) -> Vec<&Described> {
+    let mut items: Vec<(usize, &Described)> = described.iter().enumerate().collect();
+    items.sort_by(|(left_at, left), (right_at, right)| {
+        let closed_later = if left.range.is_empty() {
+            left_at.cmp(right_at)
+        } else {
+            right_at.cmp(left_at)
+        };
         left.range
             .start
             .cmp(&right.range.start)
             .then(right.range.end.cmp(&left.range.end))
+            .then(closed_later)
     });
-
-    let mut runs = Vec::new();
-    emit(text, &items, 0, text.len(), default, 0, &mut runs);
-    runs
+    items.into_iter().map(|(_, item)| item).collect()
 }
 
 /// Deepest nesting of marked-content sequences whose entries are applied.
@@ -430,6 +450,31 @@ mod tests {
                 ("!", Some("es-MX")),
             ]
         );
+    }
+
+    /// ISO 32000-2 §14.9.2.3's nested sequence overrides the outer one where the two cover the same
+    /// text, and of two phrases over one text the outer one is spoken: in both the list's order,
+    /// the inner sequence closing first, is what says which is which (ADR 9758).
+    #[test]
+    fn of_two_sequences_over_one_text_the_one_that_closed_last_is_the_outer() {
+        let stated = |language: Option<&str>, phrase: Option<&str>| Described {
+            range: 0..7,
+            alt: phrase.map(str::to_owned),
+            expansion: None,
+            language: language.map(str::to_owned),
+            phrase_languages: Vec::new(),
+        };
+        let nested = [stated(Some("fr-FR"), None), stated(Some("de-DE"), None)];
+        let spoken = speech("bonjour", &nested, Some("en-GB"));
+        assert_eq!(spoken.len(), 1, "{spoken:?}");
+        assert_eq!(
+            spoken.first().and_then(|run| run.language.as_deref()),
+            Some("fr-FR")
+        );
+        let phrased = [stated(None, Some("inner")), stated(None, Some("outer"))];
+        let spoken = speech("bonjour", &phrased, None);
+        let said: String = spoken.iter().map(|run| run.text.as_str()).collect();
+        assert_eq!(said.trim(), "outer");
     }
 
     /// A page that tags nothing is one run in the document's language.

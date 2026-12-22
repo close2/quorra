@@ -108,6 +108,8 @@ impl Tree {
         if order.truncated {
             return None;
         }
+        let content =
+            crate::content::ContentIndex::of(&interpretation.marked, &interpretation.objects);
         let mut out = String::new();
         let mut placed_objects: BTreeSet<ObjectId> = BTreeSet::new();
         for item in order.items {
@@ -116,22 +118,16 @@ impl Tree {
                 // content stream", so a page whose `/Contents` and whose form `XObject` both
                 // number from zero has two sequences called `/MCID 0` and one of them is not
                 // this element's.
-                Child::MarkedContent { mcid, stream, .. } => {
-                    crate::content::named_sequences(&interpretation.marked, mcid, stream)
-                        .into_iter()
-                        .map(|span| span.range.clone())
-                        .collect()
-                }
-                Child::Object { object, .. } if placed_objects.insert(object) => interpretation
-                    .objects
+                Child::MarkedContent { mcid, stream, .. } => content
+                    .named(mcid, stream)
                     .iter()
-                    .filter(|span| {
-                        span.object == Some(object)
-                            && matches!(span.item, crate::content::ObjectItem::XObject { .. })
-                    })
-                    .flat_map(|span| {
-                        super::outside_sequences(span.range.clone(), &interpretation.marked)
-                    })
+                    .map(|span| span.range.clone())
+                    .collect(),
+                Child::Object { object, .. } if placed_objects.insert(object) => content
+                    .object(object)
+                    .iter()
+                    .filter(|span| matches!(span.item, crate::content::ObjectItem::XObject { .. }))
+                    .flat_map(|span| content.outside(span.range.clone()))
                     .collect(),
                 Child::Object { .. } | Child::Element(_) => continue,
             };

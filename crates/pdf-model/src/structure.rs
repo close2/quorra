@@ -547,6 +547,7 @@ impl Tree {
         if walk.truncated {
             return None;
         }
+        let content = crate::content::ContentIndex::of(marked, objects);
         let mut accounted = Accounted::new(range.clone(), artifacts);
         let mut pieces: Vec<LogicalPiece> = Vec::new();
         let mut open: Vec<Open> = Vec::new();
@@ -589,21 +590,20 @@ impl Tree {
                     stream,
                     page: at,
                     ..
-                } if at.is_none_or(|at| at == page) => {
-                    crate::content::named_sequences(marked, mcid, stream)
-                        .into_iter()
-                        .map(|span| span.range.clone())
-                        .collect()
-                }
+                } if at.is_none_or(|at| at == page) => content
+                    .named(mcid, stream)
+                    .iter()
+                    .map(|span| span.range.clone())
+                    .collect(),
                 // §14.7.5.3's object — §14.8.2.5.2's annotation, or a form or image `XObject` —
                 // at the place the tree names it, once.
                 Child::Object { object, page: at }
                     if at.is_none_or(|at| at == page) && placed_objects.insert(object) =>
                 {
-                    objects
+                    content
+                        .object(object)
                         .iter()
-                        .filter(|span| span.object == Some(object))
-                        .flat_map(|span| outside_sequences(span.range.clone(), marked))
+                        .flat_map(|span| content.outside(span.range.clone()))
                         .collect()
                 }
                 Child::MarkedContent { .. } | Child::Object { .. } => continue,
@@ -1494,6 +1494,34 @@ impl TableStack {
         token: usize,
         facts: impl FnOnce() -> CellFacts,
     ) -> Option<CellPlacement> {
+        let (table, place, facts) = self.placed(depth, kind, facts)?;
+        let header = kind == Some(&StandardType::TableHeader);
+        self.record(table, token, header, place, facts);
+        Some(place)
+    }
+
+    /// Enters one structure element the caller keeps nothing of, so that the ones after it stand
+    /// where they do: a table's rows on the pages before the one a caller asks about.
+    ///
+    /// The element takes its place in the grid as [`Self::enter`]'s does, and that is all. A cell
+    /// passed is a gap to [`Self::headers`], so its own headers are not looked for and it is
+    /// nobody's header (ADR 9761).
+    pub fn pass(
+        &mut self,
+        depth: usize,
+        kind: Option<&StandardType>,
+        facts: impl FnOnce() -> CellFacts,
+    ) {
+        let _ = self.placed(depth, kind, facts);
+    }
+
+    /// The grid's half of [`Self::enter`]: which table a cell is in, where, and what it states.
+    fn placed(
+        &mut self,
+        depth: usize,
+        kind: Option<&StandardType>,
+        facts: impl FnOnce() -> CellFacts,
+    ) -> Option<(usize, CellPlacement, CellFacts)> {
         while self.open.last().is_some_and(|(at, _)| *at >= depth) {
             self.open.pop();
         }
@@ -1512,19 +1540,12 @@ impl TableStack {
                 }
                 None
             }
-            Some(kind @ (StandardType::TableHeader | StandardType::TableData)) => {
+            Some(StandardType::TableHeader | StandardType::TableData) => {
                 let facts = facts();
                 let table = self.open.last().map(|(_, table)| *table)?;
                 let columns = self.tables.get_mut(table)?;
                 let place = columns.grid.place(facts.row_span, facts.column_span)?;
-                self.record(
-                    table,
-                    token,
-                    *kind == StandardType::TableHeader,
-                    place,
-                    facts,
-                );
-                Some(place)
+                Some((table, place, facts))
             }
             _ => None,
         }
@@ -1734,8 +1755,16 @@ impl TableStack {
                 HeaderScope::Column if row > 0 => row = row.saturating_sub(1),
                 _ => return,
             }
-            let Some(found) = self.covering(cell.table, row, column) else {
-                continue;
+            let found = match self.covering(cell.table, row, column) {
+                Ok(found) => found,
+                // A gap down a column is stepped over whole: a table continued from other pages
+                // has one as long as the rows [`Self::pass`] went by.
+                Err(below) => {
+                    if axis == HeaderScope::Column {
+                        row = below;
+                    }
+                    continue;
+                }
             };
             let Some(other) = self.cells.get(found) else {
                 return;
@@ -1774,13 +1803,20 @@ impl TableStack {
     /// Which cell occupies one position of one table's grid.
     ///
     /// A binary search over the column's intervals, which are non-overlapping and in increasing
-    /// row order; `None` for a position no cell reaches, which the search steps over because a gap
-    /// in a table is neither a data cell nor a header cell.
-    fn covering(&self, table: usize, row: usize, column: usize) -> Option<usize> {
-        let intervals = self.tables.get(table)?.occupied.get(column)?;
-        let at = intervals.partition_point(|(start, _, _)| *start <= row);
-        let &(start, end, cell) = intervals.get(at.checked_sub(1)?)?;
-        (start <= row && row < end).then_some(cell)
+    /// row order. For a position no cell reaches, which the search steps over because a gap in a
+    /// table is neither a data cell nor a header cell, the answer is the row the gap begins at.
+    fn covering(&self, table: usize, row: usize, column: usize) -> Result<usize, usize> {
+        let intervals = self
+            .tables
+            .get(table)
+            .and_then(|columns| columns.occupied.get(column))
+            .ok_or(0_usize)?;
+        let before = intervals.partition_point(|(start, _, _)| *start <= row);
+        match before.checked_sub(1).and_then(|at| intervals.get(at)) {
+            Some(&(_, end, cell)) if row < end => Ok(cell),
+            Some(&(_, end, _)) => Err(end),
+            None => Err(0),
+        }
     }
 }
 
@@ -2966,11 +3002,11 @@ pub fn shown_annotation_rectangles(
 /// language, because the annotation is the innermost thing that stated one and "all text in the
 /// annotation" is what such an element carries.
 ///
-/// # Empty, absent, and malformed are three answers and this returns two of them
+/// # Empty, absent, and malformed are three answers
 ///
-/// An empty string is §14.9.2.2's "the language is unknown", which this turns into the
-/// same `None` an absent entry gives — the choice `language` already made for a structure element,
-/// made once and for the same reason. A tag that is not well-formed is carried as the file wrote
+/// An empty string is §14.9.2.2's statement that the language is unknown, and it is in the answer
+/// as an empty string: it stands before the element's language and the document's, which an absent
+/// entry leaves in force (ADR 2976). A tag that is not well-formed is carried as the file wrote
 /// it: Errata Collection 3's Issue #105 states the "invalid means unknown" recovery for Table 29's
 /// catalog entry alone, and inventing it here would cancel a language a reader could still use.
 ///
@@ -2991,7 +3027,8 @@ pub fn annotation_languages(document: &Document, page: &Dictionary) -> BTreeMap<
         let Some(dict) = document.get(object).as_dict().cloned() else {
             continue;
         };
-        if let Some(tag) = text_entry(document, &dict, "Lang") {
+        if let Object::String(bytes) = document.get_key(&dict, "Lang") {
+            let tag = document.text_string(&bytes, pdf_syntax::Site::WholeFile);
             out.insert(object, tag);
         }
     }

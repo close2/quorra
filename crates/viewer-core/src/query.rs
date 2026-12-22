@@ -1039,7 +1039,7 @@ pub struct PageStructure {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "five independent facts about one reading, any of which may hold together; an enum \
+    reason = "seven independent facts about one reading, any of which may hold together; an enum \
               would answer one and a bit set would be this struct with its names taken off"
 )]
 pub struct StructureCut {
@@ -1058,6 +1058,12 @@ pub struct StructureCut {
     /// root did not lead to, so the two statements a document makes about its tree disagree, and
     /// the page was read from the whole tree instead of from its own subtree.
     pub recovered: bool,
+    /// The page's choice fields hold more than [`Self::OPTIONS`] options between them, one count
+    /// for every widget that shows them, and the ones past it were left out (ADR 9762).
+    pub options: bool,
+    /// A table this page continues has more than [`Self::COUNTED`] elements off the page, so the
+    /// rows and columns of the cells counted after them are not stated (ADR 9761).
+    pub table_rows: bool,
 }
 
 impl StructureCut {
@@ -1065,11 +1071,22 @@ impl StructureCut {
     pub const DEPTH: usize = crate::accessibility::MAX_DEPTH;
     /// How many elements one page's answer holds, which [`Self::nodes`] names.
     pub const NODES: usize = crate::accessibility::MAX_NODES;
+    /// How many options one page's choice fields publish, which [`Self::options`] names.
+    pub const OPTIONS: usize = crate::accessibility::MAX_OPTIONS;
+    /// How many elements off the page are counted to place a table's cells, which
+    /// [`Self::table_rows`] names.
+    pub const COUNTED: usize = crate::accessibility::MAX_COUNTED;
 
     /// Whether no bound bit and nothing was recovered: the page was read whole.
     #[must_use]
     pub const fn is_whole(self) -> bool {
-        !(self.depth || self.nodes || self.children || self.page_route || self.recovered)
+        !(self.depth
+            || self.nodes
+            || self.children
+            || self.page_route
+            || self.recovered
+            || self.options
+            || self.table_rows)
     }
 
     /// Both readings' cuts, as one: what either was cut by.
@@ -1081,6 +1098,8 @@ impl StructureCut {
             children: self.children || other.children,
             page_route: self.page_route || other.page_route,
             recovered: self.recovered || other.recovered,
+            options: self.options || other.options,
+            table_rows: self.table_rows || other.table_rows,
         }
     }
 }

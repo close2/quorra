@@ -44,6 +44,7 @@ mod media;
 mod navigation;
 mod opening;
 mod outcomes;
+pub(crate) mod page_fields;
 mod pointer;
 mod printing;
 mod read_ahead;

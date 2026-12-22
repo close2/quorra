@@ -741,3 +741,430 @@ fn a_fields_read_only_and_required_reach_its_widget() {
         "the reader lifted bit 1; bit 2 is about the export and stands"
     );
 }
+
+/// A tagged page whose `P` holds text and whose `Form` elements name a text field and a push
+/// button, the field's annotation stating `field_entries` and the button's `button_entries`.
+///
+/// The text field is object 5 and its element object 9; a second element, object 10, is a `P`
+/// that holds the page's text **and** an object reference to the same kind of field, object 12.
+fn a_form_with_a_hidden_field(field_entries: &str, button_entries: &str) -> Vec<u8> {
+    let content = "/P << /MCID 0 >> BDC BT /F1 12 Tf 20 100 Td (Shown words) Tj ET EMC";
+    let stream = format!(
+        "<< /Length {} >>\nstream\n{content}\nendstream",
+        content.len()
+    );
+    let button = format!(
+        "<< /Type /Annot /Subtype /Widget /FT /Btn /Ff 65536 /T (go) /Rect [10 10 60 30] \
+         /StructParent 3 /P 3 0 R {button_entries} >>"
+    );
+    let field = format!(
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (first) /V (secret) \
+         /Rect [10 150 190 170] /StructParent 1 /P 3 0 R {field_entries} >>"
+    );
+    let beside = format!(
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (second) /V (hush) \
+         /Rect [10 50 190 70] /StructParent 2 /P 3 0 R {field_entries} >>"
+    );
+    assembled(&[
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 5 0 R 12 0 R] >> \
+         /StructTreeRoot 8 0 R /MarkInfo << /Marked true >> >>",
+        "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 6 0 R \
+         /Resources << /Font << /F1 7 0 R >> >> /StructParents 0 /Annots [4 0 R 5 0 R 12 0 R] >>",
+        &button,
+        &field,
+        &stream,
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        "<< /Type /StructTreeRoot /K [9 0 R 10 0 R 11 0 R] \
+         /ParentTree << /Nums [0 [10 0 R] 1 9 0 R 2 10 0 R 3 11 0 R] >> >>",
+        "<< /Type /StructElem /S /Form /P 8 0 R /Pg 3 0 R /T (Your secret) \
+         /K << /Type /OBJR /Obj 5 0 R >> >>",
+        "<< /Type /StructElem /S /P /P 8 0 R /Pg 3 0 R /K [0 << /Type /OBJR /Obj 12 0 R >>] >>",
+        "<< /Type /StructElem /S /Form /P 8 0 R /Pg 3 0 R /K << /Type /OBJR /Obj 4 0 R >> >>",
+        &beside,
+    ])
+}
+
+/// Every annotation and every field value a page's tree states, elements and widgets alike.
+fn stated(page: &PageStructure) -> Vec<(Option<u32>, Option<String>)> {
+    page.nodes
+        .iter()
+        .chain(&page.widgets)
+        .filter(|node| node.annotation.is_some() || node.control.is_some() || node.value.is_some())
+        .map(|node| {
+            (
+                node.annotation.map(|id| id.number),
+                node.value.as_ref().map(|value| value.text.clone()),
+            )
+        })
+        .collect()
+}
+
+/// A widget the screen does not show is not announced because an element names it (ADR 9757).
+///
+/// ISO 32000-2 §12.5.3, Table 167, `Hidden`: "do not render the annotation or allow it to interact
+/// with the user"; `NoView`: "do not render the annotation on the screen or allow it to interact
+/// with the user". The `Form` whose whole content is the widget goes with it, its title included;
+/// the paragraph that holds one beside its text keeps the text and nothing of the widget.
+#[test]
+fn an_elements_widget_the_screen_does_not_show_is_not_announced() {
+    // The control: neither flag set, both fields are elements' and carry their values.
+    let page = answered(a_form_with_a_hidden_field("", ""));
+    assert_eq!(
+        stated(&page),
+        [
+            (Some(5), Some("secret".to_owned())),
+            (Some(12), Some("hush".to_owned())),
+            (Some(4), None),
+        ],
+        "{:?}",
+        page.nodes
+    );
+
+    for flags in ["/F 2", "/F 32"] {
+        let page = answered(a_form_with_a_hidden_field(flags, ""));
+        assert_eq!(
+            stated(&page),
+            [(Some(4), None)],
+            "{flags}: only the button is on the screen: {:?} {:?}",
+            page.nodes,
+            page.widgets
+        );
+        let said: Vec<(&str, &str)> = page
+            .nodes
+            .iter()
+            .map(|node| (node.role.as_str(), node.name.trim()))
+            .collect();
+        assert_eq!(
+            said,
+            [("P", "Shown words"), ("Form", "go")],
+            "{flags}: the hidden field's element is gone and the paragraph keeps its text"
+        );
+        assert!(
+            page.nodes
+                .iter()
+                .filter(|node| node.role == "P")
+                .all(|node| node.annotation_place.is_none()
+                    && node.bounds.is_none()
+                    && node.field_flags == viewer_core::FieldFlags::default()),
+            "{flags}: {:?}",
+            page.nodes
+        );
+    }
+}
+
+/// §12.6.4.11's hide action "hides or shows one or more annotations on the screen by setting or
+/// clearing their Hidden flags", so a field it hid leaves the tree and one it showed enters it.
+#[test]
+fn a_field_a_hide_action_hid_leaves_the_tree_and_one_it_showed_enters_it() {
+    let after_the_press = |field: &str, action: &str| {
+        let mut viewer = Viewer::new(400, 400, 1.0);
+        viewer
+            .handle(Command::Open {
+                id: DOCUMENT,
+                bytes: a_form_with_a_hidden_field(field, action).into(),
+                password: None,
+                fragment: None,
+            })
+            .for_each(drop);
+        viewer
+            .handle(Command::Activate(pdf_syntax::ObjectId::new(4, 0)))
+            .for_each(drop);
+        let Answer::Accessibility(mut pages) = viewer.query(Query::AccessibilityTree) else {
+            panic!("an open document answers the question");
+        };
+        stated(&pages.remove(0))
+    };
+    assert_eq!(
+        after_the_press("/F 0", "/A << /S /Hide /T [5 0 R 12 0 R] >>"),
+        [(Some(4), None)],
+        "hidden by the press"
+    );
+    assert_eq!(
+        after_the_press("/F 2", "/A << /S /Hide /T [5 0 R 12 0 R] /H false >>"),
+        [
+            (Some(5), Some("secret".to_owned())),
+            (Some(12), Some("hush".to_owned())),
+            (Some(4), None),
+        ],
+        "shown by the press"
+    );
+}
+
+/// What takes no part in interaction and is still on the page is still read: Table 167's
+/// `ReadOnly` lets the annotation "be rendered or printed" and refuses only the pointer.
+#[test]
+fn a_read_only_annotation_on_the_screen_keeps_its_description() {
+    let stamped = |flags: u32| {
+        let stamp = format!(
+            "<< /Type /Annot /Subtype /Stamp /Rect [10 10 60 30] /F {flags} \
+             /Contents (Approved by the board) /P 3 0 R >>"
+        );
+        answered(assembled(&[
+            "<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 5 0 R /MarkInfo << /Marked true >> >>",
+            "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [4 0 R] >>",
+            &stamp,
+            "<< /Type /StructTreeRoot /K 6 0 R >>",
+            "<< /Type /StructElem /S /Annot /P 5 0 R /Pg 3 0 R /K << /Type /OBJR /Obj 4 0 R >> >>",
+        ]))
+    };
+    let names = |page: &PageStructure| -> Vec<String> {
+        page.nodes.iter().map(|node| node.name.clone()).collect()
+    };
+    assert_eq!(names(&stamped(64)), ["Approved by the board"]);
+    assert!(names(&stamped(2)).is_empty(), "and a hidden one is not");
+}
+
+/// A set of three radio buttons whose widgets are objects 5 to 7 and stand on, off, off, and a
+/// structure tree whose one element states `element`.
+fn a_radio_set_under_one_element(element: &str) -> Vec<u8> {
+    let button = |x: u32, state: &str, shown: &str| {
+        format!(
+            "<< /Type /Annot /Subtype /Widget /Parent 4 0 R /Rect [{x} 10 {} 30] /P 3 0 R \
+             /AS /{shown} /AP << /N << /{state} 10 0 R /Off 10 0 R >> >> >>",
+            x.saturating_add(20)
+        )
+    };
+    let element = format!("<< /Type /StructElem /P 8 0 R /Pg 3 0 R {element} >>");
+    let content = "/P << /MCID 0 >> BDC BT /F1 12 Tf 20 100 Td (Before) Tj ET EMC \
+                   /P << /MCID 1 >> BDC BT /F1 12 Tf 20 60 Td (After) Tj ET EMC";
+    let stream = format!(
+        "<< /Length {} >>\nstream\n{content}\nendstream",
+        content.len()
+    );
+    assembled(&[
+        "<< /Type /Catalog /Pages 2 0 R /Lang (de-DE) /AcroForm << /Fields [4 0 R] >> \
+         /StructTreeRoot 8 0 R /MarkInfo << /Marked true >> >>",
+        "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 11 0 R \
+         /Resources << /Font << /F1 12 0 R >> >> /Annots [5 0 R 6 0 R 7 0 R] >>",
+        "<< /FT /Btn /Ff 32768 /T (size) /V /small /Kids [5 0 R 6 0 R 7 0 R] >>",
+        &button(10, "small", "small"),
+        &button(40, "middle", "Off"),
+        &button(70, "large", "Off"),
+        "<< /Type /StructTreeRoot /K 9 0 R >>",
+        &element,
+        "<< /Type /XObject /Subtype /Form /BBox [0 0 20 20] /Length 0 >>\nstream\n\nendstream",
+        &stream,
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        "<< /Type /StructElem /S /Span /P 9 0 R /Pg 3 0 R /K 1 >>",
+    ])
+}
+
+/// A node's role, its parent, its annotation and whether its radio button is on.
+type Button<'a> = (&'a str, Option<usize>, Option<u32>, Option<bool>);
+
+/// Each node of a page as [`Button`] has it.
+fn buttons(page: &PageStructure) -> Vec<Button<'_>> {
+    page.nodes
+        .iter()
+        .map(|node| {
+            let on = match node.control {
+                Some(pdf_model::form::Control::RadioButton { on, .. }) => Some(on),
+                _ => None,
+            };
+            (
+                node.role.as_str(),
+                node.parent,
+                node.annotation.map(|id| id.number),
+                on,
+            )
+        })
+        .collect()
+}
+
+/// Every widget an element names is a node, with its own state and its own place to press (ADR
+/// 9759). ISO 32000-2 Table 368 has a `Form` "used for each PDF widget annotation that belongs to
+/// the real content of the document"; a set of radio buttons under one element breaks that, and
+/// each button is still §12.5.1's to click.
+#[test]
+fn every_widget_one_element_names_is_a_node() {
+    let widget = |number: u32| format!("<< /Type /OBJR /Obj {number} 0 R >>");
+    let set = [widget(5), widget(6), widget(7)].join(" ");
+    let page = answered(a_radio_set_under_one_element(&format!(
+        "/S /Form /K [{set}]"
+    )));
+    assert_eq!(
+        buttons(&page),
+        [
+            ("Form", None, Some(5), Some(true)),
+            ("Form", Some(0), Some(6), Some(false)),
+            ("Form", Some(0), Some(7), Some(false)),
+        ]
+    );
+    assert!(page.widgets.is_empty(), "{:?}", page.widgets);
+    let places: Vec<Option<[f32; 4]>> = page
+        .nodes
+        .iter()
+        .map(|node| node.annotation_place)
+        .collect();
+    assert!(
+        places.iter().all(Option::is_some) && places.first() != places.get(1),
+        "{places:?}"
+    );
+
+    // Among text and a child element each stands where the `/K` has it, so what is read before
+    // and after it is what the producer put there.
+    let page = answered(a_radio_set_under_one_element(&format!(
+        "/S /P /K [0 {} {} 13 0 R {}]",
+        widget(5),
+        widget(6),
+        widget(7)
+    )));
+    assert_eq!(
+        buttons(&page),
+        [
+            ("P", None, Some(5), Some(true)),
+            ("Form", Some(0), Some(6), Some(false)),
+            ("Span", Some(0), None, None),
+            ("Form", Some(0), Some(7), Some(false)),
+        ]
+    );
+    let paragraph = page.nodes.first().expect("the paragraph");
+    assert_eq!(paragraph.name.trim(), "Before");
+    assert_eq!(
+        paragraph.interleaving,
+        [1, 1, 1],
+        "the text, then its children"
+    );
+}
+
+/// A cell keeps the header its `/Headers` names where a set of buttons in an earlier cell has put
+/// nodes of its own between them, the header standing after the cell that names it included (ADR
+/// 9759). ISO 32000-2 Table 384 names headers by identifier and asks no order of them.
+#[test]
+fn a_cell_keeps_a_header_that_stands_after_it_past_a_set_of_buttons() {
+    let button = |x: u32| {
+        format!(
+            "<< /Type /Annot /Subtype /Widget /Parent 4 0 R /Rect [{x} 10 {} 30] /P 3 0 R >>",
+            x.saturating_add(20)
+        )
+    };
+    let content = "/P << /MCID 0 >> BDC BT /F1 12 Tf 20 100 Td (12) Tj ET EMC \
+                   /P << /MCID 1 >> BDC BT /F1 12 Tf 20 60 Td (Total) Tj ET EMC";
+    let stream = format!(
+        "<< /Length {} >>\nstream\n{content}\nendstream",
+        content.len()
+    );
+    let page = answered(assembled(&[
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> \
+         /StructTreeRoot 9 0 R /MarkInfo << /Marked true >> >>",
+        "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 7 0 R \
+         /Resources << /Font << /F1 8 0 R >> >> /Annots [5 0 R 6 0 R] >>",
+        "<< /FT /Btn /Ff 32768 /T (size) /Kids [5 0 R 6 0 R] >>",
+        &button(10),
+        &button(40),
+        &stream,
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        "<< /Type /StructTreeRoot /K 10 0 R >>",
+        "<< /Type /StructElem /S /Table /P 9 0 R /Pg 3 0 R /K [11 0 R 14 0 R] >>",
+        "<< /Type /StructElem /S /TR /P 10 0 R /Pg 3 0 R /K [12 0 R 13 0 R] >>",
+        "<< /Type /StructElem /S /TD /P 11 0 R /Pg 3 0 R \
+         /K [<< /Type /OBJR /Obj 5 0 R >> << /Type /OBJR /Obj 6 0 R >>] >>",
+        "<< /Type /StructElem /S /TD /P 11 0 R /Pg 3 0 R /K 0 \
+         /A << /O /Table /Headers [(total)] >> >>",
+        "<< /Type /StructElem /S /TR /P 10 0 R /Pg 3 0 R /K 15 0 R >>",
+        "<< /Type /StructElem /S /TH /P 14 0 R /Pg 3 0 R /K 1 /ID (total) >>",
+    ]));
+    let roles: Vec<&str> = page.nodes.iter().map(|node| node.role.as_str()).collect();
+    assert_eq!(roles, ["Table", "TR", "TD", "Form", "TD", "TR", "TH"]);
+    let cell = page.nodes.get(4).expect("the cell of the number");
+    assert_eq!(cell.name.trim(), "12");
+    assert_eq!(cell.headers, [6], "the row below, where the answer has it");
+}
+
+/// An element's own content is read in the order its `/K` names it, whatever order the page drew
+/// it in: ISO 32000-2 §14.8.2.5.1's logical content order is "defined by a depth-first traversal
+/// of the document's logical structure" (ADR 9764).
+#[test]
+fn an_element_is_read_in_the_order_its_kids_state() {
+    let page = answered(a_radio_set_under_one_element("/S /P /K [1 0]"));
+    let paragraph = page.nodes.first().expect("the paragraph");
+    let words: Vec<&str> = paragraph.name.split_whitespace().collect();
+    assert_eq!(words, ["After", "Before"]);
+    let lines: Vec<&str> = paragraph
+        .lines
+        .iter()
+        .map(|line| line.text.trim())
+        .collect();
+    assert_eq!(lines, ["After", "Before"]);
+}
+
+/// ISO 32000-2 §14.9.2.3: "The Lang entry in the document catalog dictionary shall specify the
+/// default natural language for all text in the document", a field's that no element names
+/// included; and Table 166's `/Lang` on the widget overrides it, the empty identifier too, which
+/// is a statement that the language is unknown.
+#[test]
+fn a_widget_no_element_names_is_in_the_documents_language() {
+    let of = |catalog: &str, widget: &str| {
+        let catalog =
+            format!("<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> {catalog} >>");
+        let field = format!(
+            "<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /Rect [10 150 190 170] \
+             /P 3 0 R {widget} >>"
+        );
+        let page = answered(assembled(&[
+            &catalog,
+            "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [4 0 R] >>",
+            &field,
+        ]));
+        page.widgets
+            .first()
+            .expect("the field is on the page")
+            .language
+            .clone()
+    };
+    assert_eq!(of("/Lang (de-DE)", "").as_deref(), Some("de-DE"));
+    assert_eq!(
+        of("/Lang (de-DE)", "/Lang (fr-FR)").as_deref(),
+        Some("fr-FR")
+    );
+    assert_eq!(of("/Lang (de-DE)", "/Lang ()"), None);
+    assert_eq!(of("", ""), None);
+}
+
+/// A page publishes at most [`viewer_core::StructureCut::OPTIONS`] options, one count for every
+/// widget that shows them, and says that it left some out (ADR 9762).
+#[test]
+fn a_pages_lists_hold_a_bounded_number_of_options_between_them() {
+    let options = "(o)".repeat(1024);
+    let page_of = |widgets: usize| {
+        let kids: Vec<String> = (0..widgets)
+            .map(|at| format!("{} 0 R", at.saturating_add(5)))
+            .collect();
+        let kids = kids.join(" ");
+        let field = format!("<< /FT /Ch /T (list) /Opt [{options}] /V (o) /Kids [{kids}] >>");
+        let page =
+            format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [{kids}] >>");
+        let widget =
+            "<< /Type /Annot /Subtype /Widget /Parent 4 0 R /Rect [10 10 90 90] /P 3 0 R >>";
+        let mut objects = vec![
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>",
+            "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+            &page,
+            &field,
+        ];
+        objects.extend(std::iter::repeat_n(widget, widgets));
+        answered(assembled(&objects))
+    };
+    let published = |page: &PageStructure| -> usize {
+        page.widgets
+            .iter()
+            .map(|widget| match &widget.control {
+                Some(pdf_model::form::Control::Choice(choice)) => choice.options.len(),
+                _ => 0,
+            })
+            .sum()
+    };
+    let within = page_of(64);
+    assert_eq!(within.widgets.len(), 64);
+    assert_eq!(published(&within), 65_536);
+    assert!(within.cut.is_whole(), "{:?}", within.cut);
+    let past = page_of(80);
+    assert_eq!(past.widgets.len(), 80, "every widget is still offered");
+    assert_eq!(published(&past), viewer_core::StructureCut::OPTIONS);
+    assert!(past.cut.options, "{:?}", past.cut);
+}

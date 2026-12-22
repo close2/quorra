@@ -176,7 +176,7 @@ impl Interpreter<'_> {
         {
             self.count_stand_ins(&state.text.font_name, program, &codes);
         }
-        self.append_reversed(&show.pieces, show.reversed_quads);
+        self.append_reversed(&show.pieces, show.reversed_quads, show.vertical);
     }
 
     /// The font a show draws in, with the sentence the page owes about it said, or `None` where
@@ -377,6 +377,7 @@ impl Interpreter<'_> {
                 span,
                 quad,
                 presence,
+                vertical: show.vertical,
             });
         } else {
             show.keep_off_the_page(quad);
@@ -894,7 +895,7 @@ impl Interpreter<'_> {
             self.place_in_text_layer(&mut show, text, advance_em, program_metrics.1, start);
             self.advance_past(&show, text, code, advance_em, program_metrics.0[1]);
         }
-        self.append_reversed(&show.pieces, show.reversed_quads);
+        self.append_reversed(&show.pieces, show.reversed_quads, show.vertical);
     }
 }
 /// A show string's constants and tallies: what §9.4.4's glyph loop carries from one code to the

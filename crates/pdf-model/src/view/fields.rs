@@ -942,30 +942,6 @@ pub(super) fn named_field(document: &Document, widget: ObjectId) -> ObjectId {
     widget
 }
 
-/// Whether Table 227's `ReadOnly` flag reaches this widget, through §12.7.4.1's inheritance.
-///
-/// > If set, an interactive PDF processor shall not allow a user to change the value of the
-/// > field.
-///
-/// The `/Ff` walk is the one §12.7.4.1 describes and the bound is this module's own: a `/Parent`
-/// chain in a hostile file can be a cycle, and a field nobody can reach the root of is refused
-/// rather than followed for ever.
-/// The part of a typed value §12.7.5.3's Table 231 bit 24 leaves room for, over one field's
-/// widgets.
-///
-/// The shortest prefix any of them accepts, and the whole value where none of them constrains
-/// it — `crate::appearance::accepted_prefix` answers `None` for a widget the flag does not bind.
-/// §12.7.5.4's selection, turned into the `/V` and the `/I` the clause says it is.
-///
-/// `None` where the field is not one of §12.7.5.4's — an index into Table 234's `/Opt` names
-/// nothing there, and Table 230's entry of the same name is a *button's* export values, so
-/// resolving against it would write an export value where §12.7.5.2.3 wants an appearance-state
-/// name. A caller that sends [`Entered::Chosen`] to a text field or a check box has made a mistake
-/// this refuses rather than reinterprets.
-///
-/// The widget is any one of the field's: §12.7.4.1 makes `/Opt`, `/Ff` and the value the *field's*,
-/// so every widget of it walks to the same ancestry. `scripted` is what scripts set on it, read so
-/// that an index names an option of the list a script rewrote (ADR 1737).
 /// Whether a field of `widget`'s type can take `value` from a person at all.
 ///
 /// Two of §12.7.5's types refuse what [`Entered`] can carry:
@@ -1097,6 +1073,17 @@ fn answers_alike(document: &Document, one: ObjectId, other: ObjectId) -> bool {
     state(one).is_some_and(|name| state(other) == Some(name))
 }
 
+/// §12.7.5.4's selection, turned into the `/V` and the `/I` the clause says it is.
+///
+/// `None` where the field is not one of §12.7.5.4's — an index into Table 234's `/Opt` names
+/// nothing there, and Table 230's entry of the same name is a *button's* export values, so
+/// resolving against it would write an export value where §12.7.5.2.3 wants an appearance-state
+/// name. A caller that sends [`Entered::Chosen`] to a text field or a check box has made a mistake
+/// this refuses rather than reinterprets.
+///
+/// The widget is any one of the field's: §12.7.4.1 makes `/Opt`, `/Ff` and the value the *field's*,
+/// so every widget of it walks to the same ancestry. `scripted` is what scripts set on it, read so
+/// that an index names an option of the list a script rewrote (ADR 1737).
 pub(super) fn chosen(
     document: &Document,
     widget: Option<ObjectId>,
@@ -1158,6 +1145,11 @@ pub(super) fn chosen(
     })
 }
 
+/// The part of a typed value §12.7.5.3's Table 231 bit 24 leaves room for, over one field's
+/// widgets.
+///
+/// The shortest prefix any of them accepts, and the whole value where none of them constrains
+/// it — `crate::appearance::accepted_prefix` answers `None` for a widget the flag does not bind.
 pub(super) fn accepted(document: &Document, widgets: &[ObjectId], value: &str) -> String {
     let mut limit = value.len();
     for widget in widgets {
@@ -1290,7 +1282,13 @@ pub(super) fn held_to_max_len(
 
 /// Whether Table 227's `ReadOnly` reaches this widget: the file's `/Ff` up the `/Parent` chain,
 /// under `imported`, the change Table 249's entries of an import made to it, which stands over the
-/// file's flags here as it does for the drawing (ADR 3965).
+/// file's flags here as it does for the drawing (ADR 3965). ISO 32000-2 §12.7.4.1, Table 227:
+///
+/// > If set, an interactive PDF processor shall not allow a user to change the value of the
+/// > field.
+///
+/// The bound on the walk is this module's own: a `/Parent` chain in a hostile file can be a
+/// cycle, and a field nobody can reach the root of is refused rather than followed for ever.
 fn is_read_only(
     document: &Document,
     widget: ObjectId,

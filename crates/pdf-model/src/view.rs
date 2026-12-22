@@ -51,7 +51,7 @@ mod writing;
 
 use crate::optional_content::{Audience, OptionalContent, Purpose};
 pub use annotations::{
-    annotation_at, annotation_interacts, annotation_present, arrangeable_on,
+    annotation_at, annotation_interacts, annotation_present, annotation_withheld, arrangeable_on,
     hover_changes_appearance, link_at, press_changes_appearance, rectangle_on,
 };
 pub use comments::{CommentState, Placement, RearrangeRefusal, ReplyRefusal};
@@ -1851,6 +1851,33 @@ mod tests {
         state.perform_all(&doc, &read(&doc, &Object::Reference(id(3))));
         assert_eq!(state.annotation_hidden(id(5)), Some(true));
         assert_eq!(state.annotation_hidden(id(6)), Some(true));
+    }
+
+    /// §12.6.4.11's hide action sets the Hidden flag as well as clearing it, and Table 167 has a
+    /// hidden annotation neither rendered nor allowed to "interact with the user": what the action
+    /// hid is not there to be pressed, focused or announced, and what it showed is (ADR 9757).
+    #[test]
+    fn an_annotation_a_hide_action_hid_is_not_there_to_be_reached() {
+        let doc = document(&[
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R 6 0 R] >> >>",
+            "<< /Type /Pages /Count 0 /Kids [] >>",
+            "<< /S /Hide /T 5 0 R /Next 4 0 R >>",
+            "<< /S /Hide /T 6 0 R /H false >>",
+            "<< /T (shown) /FT /Tx /Subtype /Widget /Rect [0 0 9 9] >>",
+            "<< /T (hidden) /FT /Tx /Subtype /Widget /Rect [0 0 9 9] /F 2 >>",
+        ]);
+        let mut state = ViewState::of(&doc);
+        let reached = |state: &ViewState| {
+            [5, 6].map(|widget| {
+                (
+                    super::annotation_present(&doc, id(widget), state),
+                    super::annotation_withheld(&doc, id(widget), state),
+                )
+            })
+        };
+        assert_eq!(reached(&state), [(true, false), (false, true)]);
+        state.perform_all(&doc, &read(&doc, &Object::Reference(id(3))));
+        assert_eq!(reached(&state), [(false, true), (true, false)]);
     }
 
     /// A `/Fields` entry no `/T` reaches is not a field, so it is in no key of the table.

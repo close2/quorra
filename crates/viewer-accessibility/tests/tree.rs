@@ -13,7 +13,10 @@
 
 use accesskit::{Action, Node, NodeId, Role, TextDirection, Toggled};
 use pdf_model::form::{Choice, ChoiceControl, Control, TextControl};
-use pdf_model::structure::{HeaderScope, Nonstandard, StandardType, TextDecoration, TextPosition};
+use pdf_model::structure::{
+    Checked, FieldRole, HeaderScope, Nonstandard, PrintField, StandardType, TextDecoration,
+    TextPosition,
+};
 use pdf_model::view::ShownValue;
 use viewer_accessibility::{DocumentView, PageView, tree};
 use viewer_core::{AccessibilityNode, Character, LineAlignment, TextLine};
@@ -2394,4 +2397,104 @@ fn a_page_read_in_part_says_where_it_was_cut() {
         &[tree::PageNotes::default()],
     );
     assert!(whole.nodes.iter().all(|(id, _)| *id != NodeId(3)));
+}
+
+/// A form that was flattened or made to be printed is announced as the fields it shows, which
+/// cannot be changed: ISO 32000-2 §14.8.5.6 has "form field roles and values in a non-interactive
+/// form field … defined using a `PrintField` attribute on respective `Form` elements" (ADR 9763).
+#[test]
+fn a_printed_field_is_announced_as_the_field_it_was() {
+    let field = |text: &str, role: Option<FieldRole>, checked: Checked, name: Option<&str>| {
+        let nodes = [AccessibilityNode {
+            print_field: Some(PrintField {
+                role,
+                checked,
+                description: name.map(str::to_owned),
+            }),
+            ..element(None, "Form", text)
+        }];
+        node(&built(view(&nodes, &[])), NodeId(16)).clone()
+    };
+
+    let married = field("", Some(FieldRole::CheckBox), Checked::On, Some("Married"));
+    assert_eq!(married.role(), Role::CheckBox);
+    assert_eq!(married.toggled(), Some(Toggled::True));
+    assert!(married.is_read_only());
+    assert_eq!(married.label(), Some("Married"));
+    assert_eq!(married.description(), None, "nothing of it is unknown");
+    assert!(
+        !married.supports_action(Action::Click),
+        "there is no field to click"
+    );
+
+    // The mark a box is drawn with is not its name's place to be lost.
+    let ticked = field(
+        "X",
+        Some(FieldRole::RadioButton),
+        Checked::Neutral,
+        Some("Single"),
+    );
+    assert_eq!(ticked.role(), Role::RadioButton);
+    assert_eq!(ticked.toggled(), Some(Toggled::Mixed), "neither on nor off");
+    assert_eq!(ticked.label(), Some("X"));
+    assert_eq!(ticked.description(), Some("field: Single"));
+
+    // Table 383: "the text that is the value of the field shall be the content of the Form
+    // structure element".
+    let written = field(
+        "Ada",
+        Some(FieldRole::TextValue),
+        Checked::Off,
+        Some("First name"),
+    );
+    assert_eq!(written.role(), Role::TextInput);
+    assert_eq!(written.label(), Some("First name"));
+    assert_eq!(written.value(), Some("Ada"));
+    assert_eq!(
+        written.toggled(),
+        None,
+        "a text field is neither on nor off"
+    );
+
+    // The table's default role is none, and a state alone does not say whose it is.
+    let unknown = field("", None, Checked::On, Some("Something"));
+    assert_eq!(unknown.role(), Role::Group);
+    assert_eq!(unknown.toggled(), None);
+}
+
+/// A page's widgets that share one long list make no more option nodes than the page's bound, and
+/// the page says that some were left out (ADR 9762).
+#[test]
+fn a_shared_list_makes_a_bounded_number_of_nodes() {
+    let option = Choice {
+        export: None,
+        label: "o".to_owned(),
+    };
+    let list = Control::Choice(ChoiceControl {
+        options: vec![option; 4096],
+        selected: vec![1],
+        ..ChoiceControl::default()
+    });
+    let options = |widgets: usize| {
+        let nodes: Vec<AccessibilityNode> =
+            (0..widgets).map(|_| form(Some(list.clone()))).collect();
+        let update = built(view(&nodes, &[]));
+        let held = update
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.role() == Role::ListBoxOption)
+            .count();
+        let lists = update
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.role() == Role::ListBox)
+            .count();
+        let said = update.nodes.iter().any(|(_, node)| {
+            node.value()
+                .is_some_and(|text| text.contains("65536 choices"))
+        });
+        (lists, held, said)
+    };
+    assert_eq!(options(16), (16, 65_536, false));
+    assert_eq!(options(64), (64, 65_536, true));
 }

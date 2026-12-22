@@ -132,7 +132,12 @@ impl Interpreter<'_> {
         reason = "measured: out of line, the launch rows' first frames cost up to 1.2% more"
     )]
     #[inline(always)]
-    pub(super) fn append_reversed(&mut self, pieces: &[String], quads: Vec<[f32; 8]>) {
+    pub(super) fn append_reversed(
+        &mut self,
+        pieces: &[String],
+        quads: Vec<[f32; 8]>,
+        vertical: bool,
+    ) {
         let presence = Presence::of(self.is_hidden());
         for (piece, quad) in pieces.iter().zip(quads).rev() {
             let start = self.text.len();
@@ -141,6 +146,7 @@ impl Interpreter<'_> {
                 span: start..self.text.len(),
                 quad,
                 presence,
+                vertical,
             });
         }
     }

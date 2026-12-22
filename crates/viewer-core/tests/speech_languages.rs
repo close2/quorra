@@ -1,6 +1,8 @@
 //! A change of language inside a structure element reaches its accessibility node (ADR 8950).
 #![expect(
     clippy::arithmetic_side_effects,
+    clippy::expect_used,
+    clippy::panic,
     reason = "an exact-xref fixture and loud positive controls"
 )]
 use std::fmt::Write as _;
@@ -12,8 +14,15 @@ use viewer_core::{Answer, Command, DocumentId, Event, Query, Rendered, Viewer};
 /// stating `fr-FR`: ISO 32000-2 §14.9.2.3's own case of a nested sequence's language overriding the
 /// element's.
 fn a_paragraph_with_a_french_word() -> Vec<u8> {
-    let content = "BT /F1 12 Tf 10 50 Td /P << /MCID 0 >> BDC (good ) Tj \
-        /Span << /Lang (fr-FR) >> BDC (bonjour) Tj EMC ( day) Tj EMC ET";
+    a_paragraph_of(
+        "BT /F1 12 Tf 10 50 Td /P << /MCID 0 >> BDC (good ) Tj \
+        /Span << /Lang (fr-FR) >> BDC (bonjour) Tj EMC ( day) Tj EMC ET",
+    )
+}
+
+/// The document around `content`: one `P` whose content item is the page's sequence 0, in a
+/// catalog stating `en-GB`.
+fn a_paragraph_of(content: &str) -> Vec<u8> {
     let body = format!(
         "1 0 obj\n<< /Type /Catalog /Pages 2 0 R /Lang (en-GB) \
           /StructTreeRoot 6 0 R /MarkInfo << /Marked true >> >>\nendobj\n\
@@ -47,14 +56,8 @@ fn a_paragraph_with_a_french_word() -> Vec<u8> {
     bytes.into_bytes()
 }
 
-/// The paragraph's node says where its name and its line leave its own language, and for how
-/// long.
-///
-/// Before, `spoken` concatenated the runs `pdf_model::accessibility::speech` answered and kept the
-/// element's language alone, so no node carried `fr-FR` and a voice read `bonjour` as English.
-#[test]
-fn a_french_word_inside_an_english_paragraph_is_carried_to_its_node() {
-    let bytes = a_paragraph_with_a_french_word();
+/// Opens the document, draws its page and answers the node of its `P`.
+fn the_paragraph(bytes: Vec<u8>) -> viewer_core::AccessibilityNode {
     let syntax = pdf_syntax::Document::open(bytes.clone()).expect("the fixture opens");
     assert!(!syntax.was_recovered(), "the fixture's offsets are exact");
 
@@ -87,11 +90,22 @@ fn a_french_word_inside_an_english_paragraph_is_carried_to_its_node() {
     let Answer::Accessibility(pages) = viewer.query(Query::AccessibilityTree) else {
         panic!("an open document answers the accessibility tree");
     };
-    let paragraph = pages
+    pages
         .iter()
         .flat_map(|page| page.nodes.iter())
         .find(|node| node.role == "P")
-        .expect("the paragraph is on the page");
+        .expect("the paragraph is on the page")
+        .clone()
+}
+
+/// The paragraph's node says where its name and its line leave its own language, and for how
+/// long.
+///
+/// Before, `spoken` concatenated the runs `pdf_model::accessibility::speech` answered and kept the
+/// element's language alone, so no node carried `fr-FR` and a voice read `bonjour` as English.
+#[test]
+fn a_french_word_inside_an_english_paragraph_is_carried_to_its_node() {
+    let paragraph = the_paragraph(a_paragraph_with_a_french_word());
     assert_eq!(paragraph.name, "good bonjour day");
     assert_eq!(paragraph.language.as_deref(), Some("en-GB"));
     let french = paragraph
@@ -128,4 +142,40 @@ fn a_french_word_inside_an_english_paragraph_is_carried_to_its_node() {
         "{:?}",
         line.languages
     );
+}
+
+/// ISO 32000-2 §14.9.2.3 has a nested sequence's language override the one around it, and that
+/// holds where the two cover the same text: a `Span` around the whole of a sequence that states
+/// its own language, or a `Span` in it around the whole of its text (ADR 9758).
+#[test]
+fn a_nested_language_wins_where_it_covers_all_of_the_outer_one() {
+    for content in [
+        "BT /F1 12 Tf 10 50 Td /P << /MCID 0 /Lang (de-DE) >> BDC \
+         /Span << /Lang (fr-FR) >> BDC (bonjour) Tj EMC EMC ET",
+        "BT /F1 12 Tf 10 50 Td /Span << /Lang (de-DE) >> BDC \
+         /P << /MCID 0 /Lang (fr-FR) >> BDC (bonjour) Tj EMC EMC ET",
+        "BT /F1 12 Tf 10 50 Td /P << /MCID 0 /Lang (de-DE) >> BDC \
+         /Span << /Lang (it-IT) >> BDC \
+         /Span << /Lang (fr-FR) >> BDC (bonjour) Tj EMC EMC EMC ET",
+    ] {
+        let paragraph = the_paragraph(a_paragraph_of(content));
+        let french = [(0, "fr-FR".to_owned())];
+        assert_eq!(paragraph.name, "bonjour", "{content}");
+        assert_eq!(paragraph.name_languages, french, "{content}");
+        let line = paragraph.lines.first().expect("the paragraph drew a line");
+        assert_eq!(line.languages, french, "{content}");
+    }
+}
+
+/// ISO 32000-2 §14.9.4 makes the `/ActualText` value "a replacement, not a description, for the
+/// content", so a language stated inside the replaced content speaks for none of the replacement
+/// (ADR 9758).
+#[test]
+fn a_language_inside_replaced_content_does_not_reach_the_replacement() {
+    let paragraph = the_paragraph(a_paragraph_of(
+        "BT /F1 12 Tf 10 50 Td /P << /MCID 0 /ActualText (hello) /Lang (en-US) >> BDC \
+         /Span << /Lang (fr-FR) >> BDC (bonjour) Tj EMC EMC ET",
+    ));
+    assert_eq!(paragraph.name, "hello");
+    assert_eq!(paragraph.name_languages, [(0, "en-US".to_owned())]);
 }

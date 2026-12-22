@@ -652,7 +652,6 @@ fn corners(bounds: Rect) -> [f32; 4] {
     ]
 }
 
-/// The middle of a published rectangle, which is where a click on the node lands.
 /// One of `viewer_core`'s `[x0, y0, x1, y1]` rectangles as AccessKit's.
 fn rectangle(place: [f32; 4]) -> Rect {
     Rect {
@@ -663,6 +662,7 @@ fn rectangle(place: [f32; 4]) -> Rect {
     }
 }
 
+/// The middle of a published rectangle, which is where a click on the node lands.
 fn centre(bounds: Rect) -> (f32, f32) {
     (middle(bounds.x0, bounds.x1), middle(bounds.y0, bounds.y1))
 }

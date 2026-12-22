@@ -199,9 +199,10 @@ the font and the paint for the whole string (ADR 8645).
    interpreter skip it whole, and it does, except for a redaction, which asks it to enter such a
    form hidden so its codes are placed like a hidden section's
    (`ViewState::enter_hidden_forms`, ADR 9423;
-   `a_form_on_a_layer_that_is_off_is_cut_rather_than_refused`). Each `Placed` also records its `presence`. A hidden code is
+   `a_form_on_a_layer_that_is_off_is_cut_rather_than_refused`). Each `Placed` also records its `presence`, and whether
+   it was shown in vertical writing. A hidden code is
    `Presence::HiddenByOptionalContent`, and a mode 3 code is `Shown`, because §9.3.6's invisible text
-   is content the page shows. Stage 3 reads that field to keep a pointer off what the screen does not
+   is content the page shows. Stage 3 reads the presence to keep a pointer off what the screen does not
    show (ADR 7125).
 
    Text drawn inside a soft mask's group is read back as nothing as well: §11.6.5.1 takes only the
@@ -452,19 +453,23 @@ its caller (ADRs 8398, 8430) included.
    the toolkits. Interactive chrome crosses as geometry, not pixels, so a drag never redraws the
    page.
 
-**A caret wants the opposite of a highlight**, and `crates/viewer-core/src/select.rs::lines_for`
-is that other answer: the same range kept one entry per code and grouped into lines by
-`crates/viewer-core/src/select.rs::continues`, whose tolerances are a twentieth and a half of the
+**A caret wants the opposite of a highlight**, and `crates/viewer-core/src/select.rs::Glyphs`
+is that other answer: an index of the page's codes by the text each reads back as, whose `lines`
+keeps a range one entry per code and groups the entries into lines by
+`crates/viewer-core/src/select.rs::continues`. Its tolerances are a twentieth and a half of the
 glyph's own height rather than `joins`' hundredth of a unit — under `joins` a tracked display face
 falls into a run per syllable, which a highlight does not show and a caret moving through seven
-"lines" does. `crates/viewer-core/src/viewer/geometry.rs::device_lines` hands those lines to the
+"lines" does — and they are measured along the glyph's own baseline, so a line turned on the page, a
+right-to-left line and, where the text layer says a code was shown in §9.7.4.3's vertical writing, a
+column are each one line. An element's items are read in the order its `/K` names them, which is
+§14.8.2.5.1's, whatever order the page drew them in (ADR 9764). `crates/viewer-core/src/viewer/geometry.rs::device_lines` hands those lines to the
 accessibility tree, for a screen reader's text interface, and speaks the `/ActualText` section once:
 the `k` and the `-` are one character `c` whose box covers both glyphs, so the paragraph's first
 line is `Der Druc` (ADR 2086). Each line also says where its language leaves its element's — for
 each code, the innermost marked-content sequence stating a `/Lang` around it, §14.9.2.3 — and the
 element's name carries the same runs, so a voice reading a French word inside an English paragraph
-is told to read it as French (`accessibility.rs::language_at`, ADR 8950). A screen reader reads what the screen shows, as a pointer does:
-`lines_for` leaves out a code `reachable` refuses, `device_lines` writes the space between two shown
+is told to read it as French (`accessibility.rs::Languages`, ADR 8950). A screen reader reads what the screen shows, as a pointer does:
+`Glyphs::lines` leaves out a code `reachable` refuses, `device_lines` writes the space between two shown
 glyphs from the readback less `Hidden`'s bytes, and the tree's element names leave those bytes out
 too (`crates/viewer-core/src/accessibility.rs::spoken`). A section on a layer that is off is
 therefore neither a caret position nor a word spoken, which §8.11.3.1 permits (ADR 7149). And an
@@ -475,10 +480,13 @@ form, image or annotation it skipped — is not in the tree at all, its descenda
 `/T` or `/Alt` is not announced over content nobody is shown
 (`crates/viewer-core/src/accessibility.rs::withhold_hidden`, ADRs 7189, 7213 and 7286); turning the
 layer on brings it back. An annotation a person deleted is withheld the same way, its object reference
-being what the save takes out of the element (`crates/viewer-core/src/viewer/accessibility.rs`, ADR 8165).
+being what the save takes out of the element (`crates/viewer-core/src/viewer/accessibility.rs`, ADR 8165),
+and so is one the screen neither shows nor lets a person reach, by its §12.5.3 flags or by a hide action
+(ADR 9757).
 The walk is bounded, and §14.7.2 bounds nothing, so a page whose structure was read only up to one of
 this reader's bounds — its depth, its node count, an element's fan-out, a route from the page to its
-elements — or from the whole tree, because the parent tree and the `/K` chain disagree, says which in
+elements, the options its lists show, the rows counted before a continued table's own (ADRs 9761, 9762)
+— or from the whole tree, because the parent tree and the `/K` chain disagree, says which in
 `PageStructure::cut`, and the page's status group tells the person (ADR 8974).
 A page with no structure to walk — untagged, or one its document's structure does not reach — has
 no nodes, and what a screen reader reads there is the text as the page drew it
@@ -498,7 +506,7 @@ flowchart TD
     SPANS["one range per page<br/>viewer-core/src/open/interpretation.rs::spans"]
     SEL["Query::Selection: text and merged runs<br/>viewer-core/src/viewer/geometry.rs::selected, select.rs::quads_for, joins"]
     DRAW["each host draws the runs in its colour<br/>quorra overlays.rs, viewer-gtk/src/host/window.rs, viewer-qt/src/host/input.rs"]
-    CARET["one entry per shown code, a replacement once, grouped into lines<br/>select.rs::lines_for, continues<br/>viewer-core/src/viewer/geometry.rs::device_lines<br/>clause 8.11.3.1, ADR 7149"]
+    CARET["one entry per shown code, a replacement once, grouped into lines<br/>select.rs::Glyphs, continues<br/>viewer-core/src/viewer/geometry.rs::device_lines<br/>clause 8.11.3.1, ADR 7149"]
 
     HOSTS --> POINTER
     POINTER --> AT

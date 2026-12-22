@@ -693,25 +693,6 @@ fn chosen(selection: &gtk4::SelectionModel) -> Vec<usize> {
         .collect()
 }
 
-/// §12.7.5.4's combo box, which Table 233 bit 18 distinguishes from a list.
-///
-/// **Table 233 bit 19 decides which of two controls this is, and it binds both ways** (ISO 32000-2
-/// §12.7.5.4). If the bit is set the combo box "shall include an editable text box as well as a
-/// drop-down list", and if it is clear it shall include only a drop-down list.
-///
-/// So a clear flag is not the absence of a requirement: only a drop-down list is what a
-/// [`gtk4::DropDown`] is, and that is the control below. A set flag asks for two things at once,
-/// and GTK4 has no single widget that is both (ADR 0509 section 3).
-///
-/// **It is not a floor, and ADR 0508's rule is what found that: call the API before writing that
-/// something is blocked on it.** The floor was read off the *widget list* — `GtkDropDown` has no
-/// entry and `GtkComboBoxText` is deprecated in the release this crate binds — and the clause does
-/// not ask for a widget. It asks for an editable text box *and* a drop-down list, which
-/// [`gtk4::Entry`] beside a [`gtk4::MenuButton`] over a [`gtk4::ListBox`] is, in one `linked` box,
-/// with nothing deprecated and the `v4_10` feature floor untouched. The composition is what GTK's
-/// own migration note points at, and it is the same answer ADR 0508 reached one entry further up
-/// this file: a toolkit that will not hand over a *widget* has usually not withheld the
-/// *capability*.
 /// Sends a selection in a choice control, and commits it at once where Table 233 bit 27 says so.
 ///
 /// ISO 32000-2 §12.7.5.4, Table 233 bit 27 (`CommitOnSelChange`):
@@ -740,6 +721,25 @@ fn commits_on_selection(field: &FormField) -> bool {
     matches!(&field.control, pdf_model::form::Control::Choice(choice) if choice.commit_on_selection)
 }
 
+/// §12.7.5.4's combo box, which Table 233 bit 18 distinguishes from a list.
+///
+/// **Table 233 bit 19 decides which of two controls this is, and it binds both ways** (ISO 32000-2
+/// §12.7.5.4). If the bit is set the combo box "shall include an editable text box as well as a
+/// drop-down list", and if it is clear it shall include only a drop-down list.
+///
+/// So a clear flag is not the absence of a requirement: only a drop-down list is what a
+/// [`gtk4::DropDown`] is, and that is the control below. A set flag asks for two things at once,
+/// and GTK4 has no single widget that is both (ADR 0509 section 3).
+///
+/// **It is not a floor, and ADR 0508's rule is what found that: call the API before writing that
+/// something is blocked on it.** The floor was read off the *widget list* — `GtkDropDown` has no
+/// entry and `GtkComboBoxText` is deprecated in the release this crate binds — and the clause does
+/// not ask for a widget. It asks for an editable text box *and* a drop-down list, which
+/// [`gtk4::Entry`] beside a [`gtk4::MenuButton`] over a [`gtk4::ListBox`] is, in one `linked` box,
+/// with nothing deprecated and the `v4_10` feature floor untouched. The composition is what GTK's
+/// own migration note points at, and it is the same answer ADR 0508 reached one entry further up
+/// this file: a toolkit that will not hand over a *widget* has usually not withheld the
+/// *capability*.
 fn combo(
     field: &FormField,
     options: &[String],
@@ -1145,9 +1145,6 @@ fn marks_arrows(widget: &impl IsA<gtk4::Widget>) -> Rc<Cell<bool>> {
     arrow
 }
 
-/// The first `GtkListView` among `widget`'s descendants, depth first: in a `GtkDropDown`, the list
-/// its popover shows. GTK names it in the widget's template and hands no accessor for it, and the
-/// popover is a child of the drop-down like any other, so the tree is where it is found.
 /// A drop-down's list becoming visible is said, as [`FieldChange::ListShown`] (ADR 2791).
 ///
 /// **GTK 4 names no moment before a popover shows**: neither `GtkDropDown` nor `GtkMenuButton`
@@ -1186,6 +1183,9 @@ pub(crate) fn descendant_popover(widget: &gtk4::Widget) -> Option<gtk4::Popover>
     None
 }
 
+/// The first `GtkListView` among `widget`'s descendants, depth first: in a `GtkDropDown`, the list
+/// its popover shows. GTK names it in the widget's template and hands no accessor for it, and the
+/// popover is a child of the drop-down like any other, so the tree is where it is found.
 fn list_view_under(widget: &gtk4::Widget) -> Option<gtk4::ListView> {
     let mut child = widget.first_child();
     while let Some(current) = child {

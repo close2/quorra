@@ -535,6 +535,12 @@ pub const STRUCTURE_CUT_PAGE_ROUTE: u32 = 1 << 3;
 /// `viewer_core::StructureCut::recovered`: the parent tree and the `/K` chain disagree, and the
 /// page was read from the whole tree — a recovery, not a cut.
 pub const STRUCTURE_CUT_RECOVERED: u32 = 1 << 4;
+/// `viewer_core::StructureCut::options`: the page's choice fields hold more options than
+/// `viewer_core::StructureCut::OPTIONS`, and the ones past it were left out (ADR 9762).
+pub const STRUCTURE_CUT_OPTIONS: u32 = 1 << 5;
+/// `viewer_core::StructureCut::table_rows`: a table continued from other pages has more elements
+/// than were counted, so its later cells state no row or column (ADR 9761).
+pub const STRUCTURE_CUT_TABLE_ROWS: u32 = 1 << 6;
 
 /// `viewer_core::DrawnText` is absent: the page's structure reaches it, or it drew no text.
 pub const DRAWN_NONE: i32 = 0;
@@ -615,6 +621,8 @@ impl Structure {
             (cut.children, STRUCTURE_CUT_CHILDREN),
             (cut.page_route, STRUCTURE_CUT_PAGE_ROUTE),
             (cut.recovered, STRUCTURE_CUT_RECOVERED),
+            (cut.options, STRUCTURE_CUT_OPTIONS),
+            (cut.table_rows, STRUCTURE_CUT_TABLE_ROWS),
         ]
         .into_iter()
         .filter(|(set, _)| *set)

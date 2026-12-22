@@ -6,12 +6,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use pdf_syntax::ObjectId;
 
 use super::Viewer;
-use super::geometry::as_displayed;
-#[cfg(doc)]
-use crate::Answer;
+use super::page_fields::PageFields;
 #[cfg(doc)]
 use crate::Query;
 use crate::open::Open;
+use crate::page_index::PageIndex;
 use crate::query::PageStructure;
 
 impl Viewer {
@@ -32,9 +31,12 @@ impl Viewer {
         open.on_screen
             .iter()
             .map(|on_screen| {
-                let (nodes, widgets, tagging, cut) = match self.structure(open, on_screen) {
-                    Some((nodes, named, cut)) => {
-                        let widgets = self.unreached_widgets(open, on_screen, &named);
+                let fields = PageFields::of(open, &on_screen.object);
+                let (nodes, widgets, tagging, cut) = match self.structure(open, on_screen, &fields)
+                {
+                    Some((nodes, named, mut cut)) => {
+                        let widgets = self.unreached_widgets(open, on_screen, &fields, &named);
+                        cut.options |= fields.options_cut();
                         let tagging = if !structured {
                             crate::Tagging::Untagged
                         } else if nodes.is_empty() {
@@ -49,9 +51,12 @@ impl Viewer {
                     // widgets are reached by nothing whatever the interpreter says.
                     None if !structured => (
                         Vec::new(),
-                        self.unreached_widgets(open, on_screen, &BTreeSet::new()),
+                        self.unreached_widgets(open, on_screen, &fields, &BTreeSet::new()),
                         crate::Tagging::Untagged,
-                        crate::StructureCut::default(),
+                        crate::StructureCut {
+                            options: fields.options_cut(),
+                            ..crate::StructureCut::default()
+                        },
                     ),
                     None => (
                         Vec::new(),
@@ -155,10 +160,11 @@ impl Viewer {
         // The catalog's `/Lang`, which §14.9.2.3 makes "the default natural language for all text
         // in the document": what each line's languages are told against (ADR 8950).
         let language = pdf_model::structure::document_language(&open.document);
+        let indexed = PageIndex::of(readback);
         if beads.is_empty() {
             let ranges: Vec<(usize, usize)> =
                 glyphs.iter().map(|&(start, end, _)| (start, end)).collect();
-            let lines = self.device_lines(open, page, &ranges, language.as_deref());
+            let lines = self.device_lines(open, page, &indexed, &ranges, language.as_deref());
             return (!lines.is_empty()).then_some(crate::DrawnText {
                 order: crate::DrawnOrder::PageContent,
                 lines,
@@ -175,7 +181,7 @@ impl Viewer {
                     ranges.push((glyph.0, glyph.1));
                 }
             }
-            lines.extend(self.device_lines(open, page, &ranges, language.as_deref()));
+            lines.extend(self.device_lines(open, page, &indexed, &ranges, language.as_deref()));
         }
         let rest: Vec<(usize, usize)> = glyphs
             .iter()
@@ -183,7 +189,7 @@ impl Viewer {
             .filter(|(_, used)| !**used)
             .map(|(glyph, _)| (glyph.0, glyph.1))
             .collect();
-        lines.extend(self.device_lines(open, page, &rest, language.as_deref()));
+        lines.extend(self.device_lines(open, page, &indexed, &rest, language.as_deref()));
         (!lines.is_empty()).then_some(crate::DrawnText {
             order: crate::DrawnOrder::ArticleThreads,
             lines,
@@ -221,18 +227,20 @@ impl Viewer {
         &self,
         open: &Open,
         on_screen: &crate::open::OnScreen,
+        fields: &PageFields,
         named: &BTreeSet<ObjectId>,
     ) -> Vec<crate::AccessibilityNode> {
         let Some(page_id) = on_screen.object.id else {
             return Vec::new();
         };
-        let mut fields = pdf_model::form::fields(&open.document, &on_screen.object, &open.view);
         if fields.is_empty() {
             return Vec::new();
         }
-        as_displayed(open, &mut fields);
         let languages =
             pdf_model::structure::annotation_languages(&open.document, &on_screen.object.dict);
+        // §14.9.2.3: the catalog's `/Lang` is "the default natural language for all text in the
+        // document", and no element stands between it and these.
+        let default = pdf_model::structure::document_language(&open.document);
         let order =
             pdf_model::tab_order::order(&open.document, &open.view, &on_screen.object, page_id);
         order
@@ -242,13 +250,7 @@ impl Viewer {
                     && pdf_model::view::annotation_present(&open.document, **annotation, &open.view)
             })
             .filter_map(|annotation| {
-                let (field, widget) = fields.iter().find_map(|field| {
-                    field
-                        .widgets
-                        .iter()
-                        .find(|widget| widget.annotation == *annotation)
-                        .map(|widget| (field, widget))
-                })?;
+                let (field, widget) = fields.widget(*annotation)?;
                 // Where §12.7.4.3's layout placed each character, for the platform's text
                 // interface (ADR 1501).
                 let value_lines = field
@@ -269,10 +271,16 @@ impl Viewer {
                     // tagged page's elements are in: no element stated it (ADR 1369).
                     standard: Ok(pdf_model::structure::StandardType::Form),
                     name: field.name.shown().into_owned(),
-                    language: languages.get(annotation).cloned(),
+                    // An empty identifier is §14.9.2.2's statement that the language is unknown,
+                    // so it stands before the default and is carried as none.
+                    language: languages
+                        .get(annotation)
+                        .or(default.as_ref())
+                        .filter(|tag| !tag.is_empty())
+                        .cloned(),
                     bounds: self.device_rect(open, on_screen.page, widget.rect),
-                    control: Some(this_widgets_control(&field.control, widget)),
-                    field_flags: field_flags(open, field),
+                    control: fields.control(*annotation),
+                    field_flags: fields.flags(field),
                     value: field.value.clone(),
                     value_lines,
                     annotation: Some(*annotation),
@@ -304,6 +312,7 @@ impl Viewer {
         &self,
         open: &Open,
         on_screen: &crate::open::OnScreen,
+        fields: &PageFields,
     ) -> Option<(
         Vec<crate::AccessibilityNode>,
         BTreeSet<ObjectId>,
@@ -315,53 +324,59 @@ impl Viewer {
             return Some((Vec::new(), BTreeSet::new(), crate::StructureCut::default()));
         };
         let index = on_screen.page;
-        let (gathered, cut) =
-            crate::accessibility::nodes(&open.document, page, readback.language.as_deref());
-        let named: BTreeSet<ObjectId> = gathered
+        // The catalog's `/Lang` itself where the readback carries none: a page that drew no text
+        // still has fields and pictures to name in a language.
+        let default = readback
+            .language
+            .clone()
+            .or_else(|| pdf_model::structure::document_language(&open.document));
+        let (gathered, cut) = crate::accessibility::nodes(&open.document, page, default.as_deref());
+        let mut indexed = PageIndex::of(readback);
+        // An annotation a person deleted is withheld as one §8.11 hid is: the object reference
+        // that named it is what a save takes out of its element (ADR 8165), and the element is
+        // read now as it will be read then. One §12.5.3's flags or a hide action keep off the
+        // screen is withheld the same way: the interpreter draws nothing of it and records no
+        // meeting, so it is asked here (ADR 9757).
+        if !gathered.is_empty() {
+            indexed
+                .withheld
+                .extend(withheld_annotations(open, &on_screen.object));
+        }
+        indexed
+            .withheld
+            .extend(open.view.removed().map(|(annotation, _)| annotation));
+        let mut gathered = crate::accessibility::one_widget_each(
+            crate::accessibility::withhold_hidden(gathered, &indexed),
+            |object| fields.holds(object),
+        );
+        // What the published elements name, so that a widget none of them is is offered beside
+        // them; one withheld is not on the screen to be offered.
+        let mut named = indexed.withheld.clone();
+        named.extend(
+            gathered
+                .iter()
+                .flat_map(|(_, element)| element.objects.iter().copied()),
+        );
+        // §14.7.5.3's object references, answered once for the page, and not at all where no
+        // element states one, which is nearly every page: `shown_annotation_rectangles` walks the
+        // page as shown, and is not worth paying for an answer nothing will look at.
+        let referenced = if gathered
             .iter()
-            .flat_map(|(_, element)| element.objects.iter().copied())
-            .collect();
-        // §14.7.5.3's object references, answered once for the page. Both readings are skipped
-        // entirely where no element states one, which is nearly every page: `shown_annotation_rectangles`
-        // walks the page as shown and `form::fields` walks §12.7.4.1's field tree, and neither is worth
-        // paying for an answer nothing will look at.
-        let referenced = gathered
-            .iter()
-            .any(|(_, element)| !element.objects.is_empty());
-        let referenced = if referenced {
-            referenced_objects(open, &on_screen.object)
+            .any(|(_, element)| !element.objects.is_empty())
+        {
+            referenced_objects(open, &on_screen.object, fields, &named)
         } else {
             Referenced::default()
         };
-        let hidden = crate::select::Hidden::of(&readback.text, &readback.placed);
-        // An annotation a person deleted is withheld as one §8.11 hid is: the object reference
-        // that named it is what a save takes out of its element (ADR 8165), and the element is
-        // read now as it will be read then.
-        let withheld: BTreeSet<ObjectId> = readback
-            .hidden_objects
-            .iter()
-            .copied()
-            .chain(open.view.removed().map(|(annotation, _)| annotation))
-            .collect();
         let page = crate::accessibility::Readback {
-            text: &readback.text,
-            hidden: &hidden,
-            marked: &readback.marked,
-            objects: &readback.objects,
-            hidden_objects: &withheld,
-            hidden_identifiers: &readback.hidden_identifiers,
-            described: &readback.described,
+            indexed: &indexed,
             places: &referenced.places,
             narrowed: &referenced.narrowed,
             languages: &referenced.languages,
-            controls: &referenced.controls,
-            field_flags: &referenced.field_flags,
-            fields: &referenced.fields,
+            fields,
             contents: &referenced.contents,
-            values: &referenced.values,
             glyphs: &referenced.glyphs,
         };
-        let mut gathered = crate::accessibility::withhold_hidden(gathered, &page);
         // Where each element's children stand among its own content items, collected before the
         // elements are consumed: a child is finished on its own, and its parent needs the answer.
         for at in 0..gathered.len() {
@@ -380,8 +395,10 @@ impl Viewer {
                     gathered,
                     parent,
                     &page,
-                    |start, end| self.device_quads(open, index, (start, end)),
-                    |ranges, own| self.device_lines(open, index, ranges, own),
+                    |start, end| {
+                        self.device_shapes(open, index, indexed.glyphs.quads((start, end)))
+                    },
+                    |ranges, own| self.device_lines(open, index, &indexed, ranges, own),
                     |rect| self.device_rect(open, index, rect),
                     |rect| self.device_marks(open, index, rect),
                 )
@@ -391,59 +408,96 @@ impl Viewer {
     }
 }
 
-/// What §14.7.5.3's object references can name on this page: §12.5.2's rectangles and `/Lang`,
-/// and §12.7's controls.
+/// The annotations of the page the screen neither shows nor lets a person reach, and the
+/// appearance streams only they name.
 ///
-/// Both are keyed by the annotation, which is what an object reference names, and both are the
-/// same readings the rest of this crate uses — `form::fields` with **this view's** state, so a
-/// check box a person has just ticked answers `on` in the accessibility tree exactly as it does
-/// in [`Answer::Fields`].
+/// ISO 32000-2 §12.5.3, Table 167, of `NoView`: the annotation "should be considered hidden for
+/// purposes of on-screen display and user interaction", and of `Hidden`: "do not render the
+/// annotation or allow it to interact with the user". `pdf_model::view::annotation_withheld` is
+/// the question, asked of this view, so an annotation §12.6.4.11's hide action set or cleared
+/// answers as it stands now.
 ///
-/// **Keyed by the annotation means answering for the annotation**, which is what
-/// [`this_widgets_control`] is for: storing the *field's* control under each of a radio set's
-/// widgets would make every button of the set say it was selected.
+/// **The appearance streams too**, because Table 357's `/Stm` lets an element name a sequence
+/// inside one, and nothing of a stream that was not drawn says why. A stream some annotation of
+/// the page still shows is left out: hiding one of its two users hides neither it nor what the
+/// element names in it.
+fn withheld_annotations(open: &Open, shown: &pdf_model::Page) -> BTreeSet<ObjectId> {
+    let mut withheld = BTreeSet::new();
+    let entry = pdf_model::page_annots(&open.document, &shown.dict);
+    let Some(array) = entry.as_array() else {
+        return withheld;
+    };
+    let mut unshown = BTreeSet::new();
+    let mut still_shown = BTreeSet::new();
+    for object in array {
+        let id = object.as_reference();
+        let hidden = id
+            .is_some_and(|id| pdf_model::view::annotation_withheld(&open.document, id, &open.view));
+        let streams = if hidden {
+            withheld.extend(id);
+            &mut unshown
+        } else {
+            &mut still_shown
+        };
+        appearance_streams(open, object, streams);
+    }
+    withheld.extend(unshown.difference(&still_shown).copied());
+    withheld
+}
+
+/// The appearance streams one entry of `/Annots` names, by object: §12.5.5's Table 170, each entry
+/// "a single appearance stream or an appearance subdictionary" of them.
+fn appearance_streams(open: &Open, annotation: &pdf_syntax::Object, out: &mut BTreeSet<ObjectId>) {
+    let annotation = open.document.resolve(annotation);
+    let Some(dict) = annotation.as_dict() else {
+        return;
+    };
+    let appearances = open.document.get_key(dict, "AP");
+    let Some(appearances) = appearances.as_dict() else {
+        return;
+    };
+    for (_, entry) in appearances.iter() {
+        let states = open.document.resolve(entry);
+        if states.as_stream().is_some() {
+            out.extend(entry.as_reference());
+        } else if let Some(states) = states.as_dict() {
+            out.extend(states.iter().filter_map(|(_, state)| state.as_reference()));
+        }
+    }
+}
+
+/// What §14.7.5.3's object references can name on this page beside [`PageFields`]: §12.5.2's
+/// rectangles, `/Lang` and `/Contents`, and where the value of each widget in `named` was laid out.
+/// All are keyed by the annotation, which is what an object reference names.
 ///
 /// Takes the page the arrangement is already holding rather than an index into the page tree:
 /// under a column this is asked once per page on the screen, and `Pages::get` is the walk ADR
 /// 0124 cached `OnScreen::object` to avoid.
-fn referenced_objects(open: &Open, shown: &pdf_model::Page) -> Referenced {
+fn referenced_objects(
+    open: &Open,
+    shown: &pdf_model::Page,
+    fields: &PageFields,
+    named: &BTreeSet<ObjectId>,
+) -> Referenced {
     // The page as shown (ADR 8165): a moved annotation's element is placed where it now is.
     let places =
         pdf_model::structure::shown_annotation_rectangles(&open.document, &open.view, shown);
     let narrowed = narrowed_links(open, shown, &places);
     let languages = pdf_model::structure::annotation_languages(&open.document, &shown.dict);
-    let mut controls = BTreeMap::new();
-    let mut flags = BTreeMap::new();
-    let mut fields = BTreeMap::new();
-    let mut values = BTreeMap::new();
-    let mut glyphs = BTreeMap::new();
-    let mut on_page = pdf_model::form::fields(&open.document, shown, &open.view);
-    as_displayed(open, &mut on_page);
-    for field in on_page {
-        for widget in &field.widgets {
-            if let Some(value) = &field.value {
-                values.insert(widget.annotation, value.clone());
-                if let Some(placed) = open.view.field_glyphs(&open.document, widget.annotation) {
-                    glyphs.insert(widget.annotation, placed);
-                }
-            }
-            controls.insert(
-                widget.annotation,
-                this_widgets_control(&field.control, widget),
-            );
-            flags.insert(widget.annotation, field_flags(open, &field));
-            fields.insert(widget.annotation, field.name.shown().into_owned());
-        }
-    }
+    let glyphs = named
+        .iter()
+        .filter(|object| {
+            fields
+                .widget(**object)
+                .is_some_and(|(field, _)| field.value.is_some())
+        })
+        .filter_map(|widget| Some((*widget, open.view.field_glyphs(&open.document, *widget)?)))
+        .collect();
     Referenced {
         places,
         narrowed,
         languages,
-        controls,
-        field_flags: flags,
-        fields,
         contents: annotation_contents(open, shown),
-        values,
         glyphs,
     }
 }
@@ -538,77 +592,11 @@ struct Referenced {
     narrowed: BTreeMap<ObjectId, [f32; 4]>,
     /// Table 166's `/Lang` for each annotation that states one.
     languages: BTreeMap<ObjectId, String>,
-    /// §12.7's control for each widget annotation of a field with a widget on this page.
-    controls: BTreeMap<ObjectId, pdf_model::form::Control>,
-    /// Table 227's `ReadOnly` and `Required` for each such widget's field (ADR 7407).
-    field_flags: BTreeMap<ObjectId, crate::FieldFlags>,
-    /// The name §14.9.3 says a user interface shows for each such widget's field (ADR 1394).
-    fields: BTreeMap<ObjectId, String>,
     /// §14.9.3's alternate description of each annotation the page lists ([`annotation_contents`]).
     contents: BTreeMap<ObjectId, String>,
-    /// §12.7.4.3's text for each such widget whose field is a text field or a combo box (ADR 1489).
-    values: BTreeMap<ObjectId, pdf_model::view::ShownValue>,
-    /// Where §12.7.4.3's layout placed each glyph of those values, in default user space
-    /// (ADR 1501).
+    /// Where §12.7.4.3's layout placed each glyph of the value of each widget an element names, in
+    /// default user space (ADR 1501).
     glyphs: BTreeMap<ObjectId, Vec<pdf_model::view::FieldGlyph>>,
-}
-
-/// Table 227's two flags of `field` as an assistive technology is owed them (ADR 7407).
-///
-/// `ReadOnly` is published where it still binds: the reader's level for
-/// `pdf_model::restriction::Operation::ChangeReadOnly` lifts it as it lifts the refused fill
-/// (ADR 4007), and a field the reader may fill announced as one they may not is the sentence a
-/// screen reader would get wrong. `Required` restricts the export, not the reader, and stands.
-fn field_flags(open: &Open, field: &pdf_model::form::FormField) -> crate::FieldFlags {
-    crate::FieldFlags {
-        read_only: field.read_only && !open.view.reaches_read_only(),
-        required: field.required,
-    }
-}
-
-/// The field's control with §12.7.5.2's on state replaced by **this widget's**.
-///
-/// **§14.7.5.3's object reference names one widget annotation**, so a node built from it is a
-/// button rather than a field — and `pdf_model::form::Control::RadioButton`'s `on` is "\[w]hether
-/// any widget of the set is on", which is the field's answer and the wrong one here.
-/// `pdf_model::form::Widget::on` is the right one and sits beside it, saying so in its own doc
-/// comment: "[`Control::CheckBox`] carries the same fact for the field as a whole; this is the
-/// per-widget answer a radio set needs."
-///
-/// Without it a clause is broken, and it was measured on a real AT-SPI bus (ADR 0630): a screen
-/// reader is told **every** button of a set is selected as soon as one of them is. ISO 32000-2
-/// §12.7.5.2.4:
-///
-/// > Like check boxes, individual radio buttons have two states, on and off.
-///
-/// and §12.7.5.2.3 makes the exclusion a `shall` where Table 229 bit 26 is clear: "at most one
-/// radio button in a field shall be set at a time". A tree that says three are is the sharpest
-/// form of trap 5 — the person it misleads is the one for whom the picture is no answer.
-///
-/// The fallback is the one both native hosts already apply to their own buttons: a widget whose
-/// `/AP` names no on state at all cannot be on by name, so the field's answer is what is left.
-///
-/// [`Control::CheckBox`]: pdf_model::form::Control::CheckBox
-fn this_widgets_control(
-    control: &pdf_model::form::Control,
-    widget: &pdf_model::form::Widget,
-) -> pdf_model::form::Control {
-    match control {
-        pdf_model::form::Control::CheckBox { on } => pdf_model::form::Control::CheckBox {
-            on: widget.on || (*on && widget.on_state.is_none()),
-        },
-        pdf_model::form::Control::RadioButton {
-            on,
-            no_toggle_to_off,
-            in_unison,
-        } => pdf_model::form::Control::RadioButton {
-            on: widget.on || (*on && widget.on_state.is_none()),
-            no_toggle_to_off: *no_toggle_to_off,
-            in_unison: *in_unison,
-        },
-        // Every other type states one value for the field and no widget of its own has another.
-        other => other.clone(),
-    }
 }
 
 /// The centre of a glyph's quadrilateral, in the display list's space.

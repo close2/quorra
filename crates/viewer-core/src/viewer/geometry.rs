@@ -459,6 +459,21 @@ impl Viewer {
         let Some(readback) = open.readback(page) else {
             return Vec::new();
         };
+        self.device_shapes(
+            open,
+            page,
+            crate::select::quads_for(&readback.placed, range),
+        )
+    }
+
+    /// Shapes in the display list's space, in device pixels of the viewport: [`Self::device_quads`]'
+    /// mapping, for a caller that found the shapes itself.
+    pub(super) fn device_shapes(
+        &self,
+        open: &Open,
+        page: usize,
+        shapes: Vec<[f32; 8]>,
+    ) -> Vec<[f32; 8]> {
         let Some(magnification) = open.magnification(self.viewport, self.scale) else {
             return Vec::new();
         };
@@ -473,7 +488,7 @@ impl Viewer {
         // magnification, the page height and the origin are read once per call rather than once
         // per corner. A selection's shapes are already in the display list's space, so there is no
         // page transform to compose — which is the whole difference from [`Self::device_point`].
-        crate::select::quads_for(&readback.placed, range)
+        shapes
             .into_iter()
             .map(|quad| {
                 // Two paired iterators rather than an index: the corners are (x, y) pairs and a
@@ -506,18 +521,18 @@ impl Viewer {
     /// quadrilaterals are still what [`crate::AccessibilityNode::quads`] answers with, so nothing
     /// that wanted the shape has lost it.
     ///
+    /// `readback` is the page's own, indexed once for every element of its tree (ADR 9760).
+    ///
     /// A §14.9.4 `/ActualText` section is one character however many codes it showed: its text is
     /// the replacement, once, and its box covers every glyph the replacement stands for (ADR 2086).
     pub(super) fn device_lines(
         &self,
         open: &Open,
         page: usize,
+        readback: &crate::page_index::PageIndex<'_>,
         ranges: &[(usize, usize)],
         own: Option<&str>,
     ) -> Vec<crate::accessibility::TextLine> {
-        let Some(readback) = open.readback(page) else {
-            return Vec::new();
-        };
         let Some(magnification) = open.magnification(self.viewport, self.scale) else {
             return Vec::new();
         };
@@ -527,8 +542,9 @@ impl Viewer {
         let Some(origin) = open.on(page).map(|on_screen| on_screen.origin) else {
             return Vec::new();
         };
-        let hidden = crate::select::Hidden::of(&readback.text, &readback.placed);
-        crate::select::lines_for(&readback.placed, ranges)
+        readback
+            .glyphs
+            .lines(ranges)
             .into_iter()
             .filter_map(|line| {
                 let mut text = String::new();
@@ -543,7 +559,7 @@ impl Viewer {
                     // A span that is not on a character boundary of the readback names no slice,
                     // and a character of no bytes is a caret position that cannot be left. Both
                     // are dropped rather than carried as an empty entry — see
-                    // `crate::select::lines_for`.
+                    // `crate::select::Glyphs::lines`.
                     let Some(slice) = readback
                         .text
                         .get(span.clone())
@@ -583,7 +599,7 @@ impl Viewer {
                     // the two is not there to speak, and the space the shown glyph brought is
                     // (ADR 7149).
                     let between = (written <= span.start)
-                        .then(|| hidden.text(&readback.text, written..span.start));
+                        .then(|| readback.hidden.text(readback.text, written..span.start));
                     if let Some(between) = between
                         && !between.is_empty()
                         && between.chars().all(char::is_whitespace)
@@ -592,10 +608,7 @@ impl Viewer {
                         text.push_str(&between);
                         previous.bytes = previous.bytes.saturating_add(between.len());
                     }
-                    starts.push((
-                        text.len(),
-                        crate::accessibility::language_at(&readback.described, span.start, own),
-                    ));
+                    starts.push((text.len(), readback.languages.at(span.start, own)));
                     text.push_str(slice);
                     characters.push(crate::accessibility::Character {
                         bytes: slice.len(),

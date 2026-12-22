@@ -143,3 +143,16 @@ fn a_tagged_documents_unreached_page_publishes_its_text_in_page_content_order() 
         assert_eq!(spoken(&structure), ["Later", "Sooner"]);
     }
 }
+
+/// Vertical writing is one line down the page and not a line for every character: ISO 32000-2
+/// §9.7.4.3's writing mode 1, whose glyphs each stand below the one before (ADR 9764). The document
+/// sets two runs in an embedded font.
+#[test]
+fn vertical_writing_is_read_as_the_lines_it_is_set_in() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../doc/pdf.js/test/pdfs/vertical.pdf");
+    let Ok(bytes) = std::fs::read(path) else {
+        panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
+    };
+    assert_eq!(spoken(&answered(bytes)), ["あいうえお", "日本語"]);
+}

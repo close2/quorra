@@ -395,6 +395,21 @@ pub fn rectangle_on(
     crate::annotation::rectangle(document, &shown, "Rect")
 }
 
+/// Whether an annotation is withheld from a person altogether: not on the screen, and not there to
+/// be reached.
+///
+/// What a reading of the page asks before it says anything about an annotation a structure element
+/// names. It is not [`annotation_present`]'s negation: a read-only stamp and a watermark take part
+/// in no interaction and are still on the page to be read. `false` for an object that is not a
+/// dictionary, which states nothing. ADR 9757.
+#[must_use]
+pub fn annotation_withheld(document: &Document, annotation: ObjectId, view: &ViewState) -> bool {
+    let resolved = document.get(annotation);
+    resolved.as_dict().is_some_and(|dict| {
+        crate::annotation::withheld(document, dict, view.annotation_of(Some(annotation)))
+    })
+}
+
 /// Which of the two questions of Table 167's interaction bits a route asks (ADR 3413).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Gate {

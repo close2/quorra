@@ -47,6 +47,7 @@ pub(crate) use ext_gstate::resources_blend;
 mod annotations;
 mod colour;
 mod colour_marks;
+mod content_index;
 pub mod divide;
 pub(crate) mod document_memo;
 mod ext_gstate;
@@ -73,6 +74,7 @@ mod text;
 mod transparency;
 mod xobject;
 
+pub use content_index::ContentIndex;
 pub use document_memo::{DocumentMemoReport, MEMO_BUDGET};
 pub use font::{FONT_BUDGET, FontCache, FontCacheReport};
 pub use ledger::Ledger;

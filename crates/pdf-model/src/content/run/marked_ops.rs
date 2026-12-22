@@ -215,6 +215,26 @@ impl Interpreter<'_> {
         }
     }
 
+    /// Drops the languages sequences inside a replaced section stated for the text the
+    /// replacement took away.
+    ///
+    /// ISO 32000-2 §14.9.4 makes the `/ActualText` value "a replacement, not a description, for
+    /// the content", so a language stated for that content governs nothing that is left; kept, it
+    /// would be the innermost statement over whatever part of the replacement its range still
+    /// covers. A sequence that also states a phrase keeps it, with the language the phrase is in.
+    /// What the section encloses is the end of the list, because everything recorded before the
+    /// section opened begins before it does.
+    fn forget_replaced_languages(&mut self, starts_at: usize) {
+        let inside = self
+            .described
+            .iter()
+            .rposition(|described| described.range.start < starts_at)
+            .map_or(0, |before| before.saturating_add(1));
+        let mut kept = self.described.split_off(inside);
+        kept.retain(|described| described.alt.is_some() || described.expansion.is_some());
+        self.described.append(&mut kept);
+    }
+
     /// `EMC`: closes the innermost marked-content section, and records what it enclosed over the
     /// range of the readback it covered.
     fn end_marked_content(
@@ -246,6 +266,7 @@ impl Interpreter<'_> {
             {
                 let replacement = if repeated { String::new() } else { replacement };
                 self.cut_replaced(section.starts_at, &replacement);
+                self.forget_replaced_languages(section.starts_at);
                 // "If each of two (or more) consecutive structure or marked-content
                 // sequences has an ActualText entry, they shall be treated as if no
                 // word break is present between them." The space between them is no
@@ -275,6 +296,11 @@ impl Interpreter<'_> {
                 // before is no longer adjacent to whatever comes next.
                 *replaced_ends_at = None;
             }
+            // Before the section's own description, because the list holds the inner statement
+            // first and a run its replacement text states a language for is inside the section:
+            // §7.9.2.2.2's escape overrides "the prevailing Lang entry", the section's included,
+            // even where the run is the whole replacement and the two ranges are equal.
+            self.described.extend(replacement_languages);
             // §14.9.3's and §14.9.5's substitutions are recorded over the range
             // rather than applied to it: they are what the page is *spoken* as,
             // and the text a person copies is unchanged by either.
@@ -305,11 +331,6 @@ impl Interpreter<'_> {
                     phrase_languages,
                 });
             }
-            // After the section's own description, so that a run its replacement text states a
-            // language for is the inner statement — §7.9.2.2.2's escape overrides "the
-            // prevailing Lang entry", the section's included — even where the run is the whole
-            // replacement and the two ranges are equal.
-            self.described.extend(replacement_languages);
             // Last, because the range is over the readback *as it now stands*:
             // an artifact whose section also states an `/ActualText` has had its
             // text replaced by the block above, and a range taken before that
