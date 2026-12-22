@@ -7,9 +7,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
-use pdf_syntax::{Dictionary, Document, ObjectId};
+use pdf_syntax::{Dictionary, Document, ObjectId, Site};
 
-use super::{Child, MAX_DEPTH, MAX_ELEMENTS, Reading, Tree, Walk};
+use super::{Child, MAX_CHILDREN, MAX_DEPTH, MAX_ELEMENTS, Reading, Tree, Walk};
+use crate::repair;
 
 impl Tree {
     /// §14.8.2.5.1's logical content order, for one page.
@@ -160,24 +161,42 @@ impl Tree {
     pub(super) fn descend(
         &self,
         document: &Document,
-        element: Option<&Dictionary>,
+        element: Option<(&Dictionary, Site)>,
         depth: usize,
         out: &mut Walk,
         seen: &mut BTreeSet<ObjectId>,
     ) {
+        let (element, at) = element.unzip();
+        // not a repair: the place a cut is said at. The root is the catalog's, so its place is the
+        // file; an element written inside its parent has its parent's.
+        let at = at.unwrap_or(Site::WholeFile);
         let (children, cut) = self.bounded_children_past(document, element, seen);
-        // Both bounds are this reader's, not §14.7.2's, which sets none: an element at the
-        // depth bound that still has children, or a `/K` array longer than `MAX_CHILDREN`,
-        // leaves a prefix of the tree, and the walk says so.
-        if cut || (depth >= MAX_DEPTH && !children.is_empty()) {
+        // All three bounds are this reader's, not §14.7.2's, which sets none: an element at the
+        // depth bound that still has children, a `/K` array longer than `MAX_CHILDREN`, or a tree
+        // of more than `MAX_ELEMENTS` leaves a prefix of the tree. The walk says so to its caller,
+        // and to the document's channel for a report that judges what the walk yields (ADR 9656).
+        let stop = |out: &mut Walk, bound, spent, limit| {
+            // The first cut of a walk is what every later one follows from.
+            if !out.truncated {
+                document.record_cut(repair::cut(bound, at, spent, limit));
+            }
             out.truncated = true;
+        };
+        if cut {
+            let spent = MAX_CHILDREN.saturating_add(1);
+            stop(out, &repair::STRUCTURE_CHILDREN, spent, MAX_CHILDREN);
         }
         if depth >= MAX_DEPTH {
+            if !children.is_empty() {
+                let spent = depth.saturating_add(1);
+                stop(out, &repair::STRUCTURE_DEPTH, spent, MAX_DEPTH);
+            }
             return;
         }
         for (child, id) in children {
             if out.items.len() >= MAX_ELEMENTS {
-                out.truncated = true;
+                let spent = MAX_ELEMENTS.saturating_add(1);
+                stop(out, &repair::STRUCTURE_ITEMS, spent, MAX_ELEMENTS);
                 return;
             }
             let descend_into = match (&child, id) {
@@ -187,7 +206,8 @@ impl Tree {
             };
             out.items.push((depth, child));
             if let Some(dict) = descend_into {
-                self.descend(document, Some(&dict), depth.saturating_add(1), out, seen);
+                let below = Some((&dict, id.map_or(at, Site::Object)));
+                self.descend(document, below, depth.saturating_add(1), out, seen);
             }
         }
     }

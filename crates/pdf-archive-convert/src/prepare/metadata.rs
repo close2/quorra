@@ -2200,10 +2200,11 @@ pub(super) fn prepare_respellings(
             .and_then(|cleaned| cleaned.packets.get(&at).cloned())
             .or_else(|| headers.and_then(|headers| headers.packet(at).cloned()))
             .unwrap_or(bytes);
-        // A container stated as an ordered array holds the producer's descriptions, so it is
-        // restated as the bag its type is before anything is cut (`doc/adr/5941`), and the
-        // reading is asked again of what the restatement wrote.
-        let (bytes, restated) = match super::super::extension_container::restated_as_bag(&bytes)? {
+        // A container stated as an ordered array holds the producer's descriptions, and so does a
+        // description's list stated as a bag, so each is restated as the array its type is before
+        // anything is cut (`doc/adr/5941`, ADR 9654), and the reading is asked again of what the
+        // restatement wrote.
+        let (bytes, restated) = match super::super::extension_container::restated_arrays(&bytes)? {
             Some(restated) => (restated, true),
             None => (bytes, false),
         };

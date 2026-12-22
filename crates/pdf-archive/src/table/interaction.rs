@@ -1319,7 +1319,8 @@ static THREE_DIMENSIONAL_FORMATS: &[&str] = &["U3D", "PRC"];
 ///
 /// Table 311 makes `/Type` optional and `/Subtype` required, which is why both routes are walked:
 /// the `/3DD` route reaches a stream that states no `/Type`, and the `/Type` route reaches one no
-/// annotation points at.
+/// annotation points at. An annotation's `/3DD` may be a 3D reference dictionary instead, whose
+/// own `/3DD` is the stream (§13.6.3.3, Table 314), so that one step is followed.
 fn three_dimensional_stream_format(exam: &Examination<'_>, findings: &mut Findings) {
     let document = exam.document;
     // Gathered before anything is reported, because the two routes overlap: one stream a 3D
@@ -1332,14 +1333,18 @@ fn three_dimensional_stream_format(exam: &Examination<'_>, findings: &mut Findin
         if name_at(document, annotation, "Subtype").as_deref() != Some(THREE_DIMENSIONAL) {
             return;
         }
-        if let Some(id) = annotation.get("3DD").and_then(Object::as_reference)
+        let shared = document.get_key(annotation, "3DD");
+        let names_it = shared.as_dict().unwrap_or(annotation);
+        let artwork = document.get_key(names_it, "3DD");
+        let Some(stream) = artwork.as_stream() else {
+            return;
+        };
+        if let Some(id) = names_it.get("3DD").and_then(Object::as_reference)
             && !judged.insert(id)
         {
             return;
         }
-        if let Some(stream) = document.get_key(annotation, "3DD").as_stream() {
-            streams.push((place.clone().named("3DD"), stream.dict.clone()));
-        }
+        streams.push((place.clone().named("3DD"), stream.dict.clone()));
     });
 
     for (id, object) in exam.objects() {
@@ -1709,27 +1714,35 @@ fn appearance_dictionary_holds_only_normal(exam: &Examination<'_>, findings: &mu
 fn normal_appearance_shape(exam: &Examination<'_>, findings: &mut Findings) {
     let document = exam.document;
     for_each_annotation(exam, |place, annotation| {
-        let Object::Dictionary(appearance) = document.get_key(annotation, "AP") else {
-            return;
-        };
-        let button = name_at(document, annotation, "Subtype").as_deref() == Some("Widget")
-            && inherited(document, annotation, "FT").as_deref() == Some("Btn");
-        let normal = appearance
-            .get("N")
-            .map_or(Object::Null, |entry| document.resolve(entry));
-        let wrong = match (&normal, button) {
-            (Object::Dictionary(states), true) if names_no_appearance(document, states) => {
-                Some("a button widget's N subdictionary maps no state to an appearance stream")
-            }
-            (Object::Dictionary(_), true) | (Object::Stream(_), false) => None,
-            (Object::Null, _) => Some("an appearance dictionary states no N entry"),
-            (_, true) => Some("a button widget's N entry is not an appearance subdictionary"),
-            (_, false) => Some("an annotation's N entry is not an appearance stream"),
-        };
-        if let Some(wrong) = wrong {
+        if let Some(wrong) = misshapen_normal_appearance(document, annotation) {
             findings.record(place.clone().named("N"), wrong);
         }
     });
+}
+
+/// What is wrong with the form of an annotation's `/N`, for [`normal_appearance_shape`]; `None`
+/// where it is of the form its field type asks for, or there is no appearance dictionary.
+fn misshapen_normal_appearance(
+    document: &Document,
+    annotation: &Dictionary,
+) -> Option<&'static str> {
+    let Object::Dictionary(appearance) = document.get_key(annotation, "AP") else {
+        return None;
+    };
+    let button = name_at(document, annotation, "Subtype").as_deref() == Some("Widget")
+        && inherited(document, annotation, "FT").as_deref() == Some("Btn");
+    let normal = appearance
+        .get("N")
+        .map_or(Object::Null, |entry| document.resolve(entry));
+    match (&normal, button) {
+        (Object::Dictionary(states), true) if names_no_appearance(document, states) => {
+            Some("a button widget's N subdictionary maps no state to an appearance stream")
+        }
+        (Object::Dictionary(_), true) | (Object::Stream(_), false) => None,
+        (Object::Null, _) => Some("an appearance dictionary states no N entry"),
+        (_, true) => Some("a button widget's N entry is not an appearance subdictionary"),
+        (_, false) => Some("an annotation's N entry is not an appearance stream"),
+    }
 }
 
 /// Whether an appearance subdictionary maps no state to an appearance stream, and names something
@@ -1827,7 +1840,10 @@ fn no_needs_rendering(exam: &Examination<'_>, findings: &mut Findings) {
 ///
 /// It is not the annotation rows over again, and the population is why: those walk `/Annots`,
 /// and a signature widget the field tree names but no page lists is invisible to them. What is
-/// checked here is the same two clauses, over the widgets the *form* reaches.
+/// checked here is the same two clauses, over the widgets the *form* reaches: the flags, and for
+/// section 6.3.3 the three questions the page rows ask of an appearance dictionary — that there is
+/// one ([`wants_an_appearance`]), what it may hold, and the form of its `/N`
+/// ([`misshapen_normal_appearance`]).
 fn signature_widgets_meet_the_annotation_rules(exam: &Examination<'_>, findings: &mut Findings) {
     let document = exam.document;
     for_each_field(document, |place, field| {
@@ -1855,6 +1871,20 @@ fn signature_widgets_meet_the_annotation_rules(exam: &Examination<'_>, findings:
                     );
                 }
             }
+        }
+        if wants_an_appearance(
+            document,
+            field,
+            exempt_from_an_appearance(exam.target.part()),
+        ) {
+            findings.record(
+                place.clone().named("AP"),
+                "a signature field's annotation states no appearance dictionary",
+            );
+            return;
+        }
+        if let Some(wrong) = misshapen_normal_appearance(document, field) {
+            findings.record(place.clone().named("N"), wrong);
         }
         let Object::Dictionary(appearance) = document.get_key(field, "AP") else {
             return;

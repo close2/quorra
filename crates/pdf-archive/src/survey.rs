@@ -188,13 +188,14 @@ mod xobjects;
 /// a cut ([`Walk::cut`]).
 const TOKEN_BUDGET: u64 = 20_000_000;
 
-/// How many bytes of a nested stream cost its walk what one token does.
+/// How many bytes of a content stream cost its walk what one token does.
 ///
 /// A stream is walked once in each state it is begun in, and one that is almost all white space
 /// states few tokens however long it is: charged by the token alone, a megabyte of spaces invoked
 /// under twenty thousand marked-content identifiers cost 181 thousand million instructions, nine a
-/// byte, and no bound saw them. Charged for its length as well, the whole budget is at most 640 MB
-/// of any content (ADR 9583).
+/// byte, and no bound saw them. A page's own content is walked once for each page naming it, so it
+/// is charged alike. Charged for its length as well, the whole budget is at most 640 MB of any
+/// content (ADR 9583, ADR 9659).
 const BYTES_PER_TOKEN: usize = 32;
 
 /// How deep a chain of form `XObject`s, patterns and glyph procedures is followed: as deep as

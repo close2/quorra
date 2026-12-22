@@ -1040,11 +1040,16 @@ fn renamed(
     chosen: impl Fn(&ArraySpan) -> bool,
     to: &str,
 ) -> Vec<u8> {
-    let mut renames: Vec<usize> = arrays
+    let renames = arrays
         .iter()
         .filter(|array| chosen(array))
         .flat_map(|array| [array.at.0, array.at.1])
         .collect();
+    renamed_at(text, renames, to)
+}
+
+/// `text` with the array's local name at each of `renames` spelled `to`, on [`renamed`]'s terms.
+fn renamed_at(text: &str, mut renames: Vec<usize>, to: &str) -> Vec<u8> {
     renames.sort_unstable();
     let mut out = String::with_capacity(text.len());
     let mut copied = 0usize;
@@ -1189,7 +1194,7 @@ pub fn restate_field_values(
         return Err(WriteError::TooLarge { bytes: bytes.len() });
     }
     let text = std::str::from_utf8(bytes).map_err(|_| WriteError::NotUtf8)?;
-    let mut values = FieldValues::run(text, name)?;
+    let mut values = FieldValues::run(text, name)?.found;
     values.sort_unstable();
     let mut out = String::with_capacity(text.len());
     let mut copied = 0usize;
@@ -1215,6 +1220,29 @@ pub fn restate_field_values(
     Ok(out.into_bytes())
 }
 
+/// `bytes` with the value of the field `name` written as an ordered array wherever the packet
+/// states it as an unordered one, at any depth, and every other byte of the packet unchanged.
+///
+/// [`seq_as_bag`]'s rename the other way and one structure deeper, for a field whose value type a
+/// clause fixes as an ordered array: ISO 19005-2 section 6.6.2.3.3's Tables 3 and 5 type
+/// `pdfaSchema:property`, `pdfaSchema:valueType` and `pdfaType:field` so. The items stay as and
+/// where they are written, and the order they then state is the order the packet already had them
+/// in. The field is found as [`restate_field_values`] finds one, and only an `rdf:Bag` directly
+/// inside it is renamed: an array of an item's own field is another value (ADR 9654).
+///
+/// # Errors
+///
+/// [`restate_field_values`]'s, every one of which leaves the packet untouched. A field that is
+/// absent, or holds anything but an `rdf:Bag`, comes back unchanged; the caller reads the result
+/// back.
+pub fn field_bag_as_seq(bytes: &[u8], name: &Name) -> Result<Vec<u8>, WriteError> {
+    if bytes.len() > MAX_BYTES {
+        return Err(WriteError::TooLarge { bytes: bytes.len() });
+    }
+    let text = std::str::from_utf8(bytes).map_err(|_| WriteError::NotUtf8)?;
+    Ok(renamed_at(text, FieldValues::run(text, name)?.bags, "Seq"))
+}
+
 /// One element [`FieldValues`] holds open.
 struct OpenElement {
     /// How many bindings its own attributes pushed, taken off again when it closes.
@@ -1223,11 +1251,14 @@ struct OpenElement {
     is_field: bool,
     /// Whether an element has opened inside it, which makes it no simple value.
     holds_elements: bool,
+    /// Whether the element is an `rdf:Bag` directly inside the field.
+    is_its_bag: bool,
     /// The text spans it holds directly.
     texts: Vec<(usize, usize)>,
 }
 
-/// The walk [`restate_field_values`] makes: where each simple value of one field stands.
+/// The walk [`restate_field_values`] and [`field_bag_as_seq`] make: where each simple value of one
+/// field stands, and each unordered array it holds.
 struct FieldValues<'a> {
     /// The field asked for.
     name: &'a Name,
@@ -1237,20 +1268,24 @@ struct FieldValues<'a> {
     stack: Vec<OpenElement>,
     /// The value spans found, attribute values and element texts alike.
     found: Vec<(usize, usize)>,
+    /// Where the local name of each `rdf:Bag` the field holds is written, in a start and in a
+    /// close tag alike.
+    bags: Vec<usize>,
 }
 
 impl<'a> FieldValues<'a> {
-    /// Walks the packet once, returning every value span of the field.
-    fn run(text: &str, name: &'a Name) -> Result<Vec<(usize, usize)>, WriteError> {
+    /// Walks the packet once.
+    fn run(text: &str, name: &'a Name) -> Result<Self, WriteError> {
         let mut walk = Self {
             name,
             bindings: Vec::new(),
             stack: Vec::new(),
             found: Vec::new(),
+            bags: Vec::new(),
         };
         // An element's own prefix may be bound by an attribute of that same element, so nothing
         // is resolved until its attributes have all arrived — [`Reader::run`]'s shape.
-        let mut pending: Option<(String, String)> = None;
+        let mut pending: Option<(String, String, usize)> = None;
         let mut attributes: Vec<(String, String, String, usize, usize)> = Vec::new();
         for token in xmlparser::Tokenizer::from(text) {
             let token = token.map_err(|error| WriteError::Malformed {
@@ -1261,7 +1296,7 @@ impl<'a> FieldValues<'a> {
                     if let Some(parent) = walk.stack.last_mut() {
                         parent.holds_elements = true;
                     }
-                    pending = Some((prefix.to_string(), local.to_string()));
+                    pending = Some((prefix.to_string(), local.to_string(), local.start()));
                     attributes.clear();
                 }
                 xmlparser::Token::Attribute {
@@ -1291,9 +1326,9 @@ impl<'a> FieldValues<'a> {
                     xmlparser::ElementEnd::Empty => {
                         let Some(open) = pending.take() else { continue };
                         walk.open(&open, &attributes)?;
-                        walk.close();
+                        walk.close(None);
                     }
-                    xmlparser::ElementEnd::Close(..) => walk.close(),
+                    xmlparser::ElementEnd::Close(_, local) => walk.close(Some(local.start())),
                 },
                 _ => {}
             }
@@ -1303,14 +1338,14 @@ impl<'a> FieldValues<'a> {
                 detail: "an element is never closed".to_owned(),
             });
         }
-        Ok(walk.found)
+        Ok(walk)
     }
 
     /// Opens an element: installs its bindings, records each attribute stating the field, and
     /// notes whether the element itself is the field.
     fn open(
         &mut self,
-        (prefix, local): &(String, String),
+        (prefix, local, at): &(String, String, usize),
         attributes: &[(String, String, String, usize, usize)],
     ) -> Result<(), WriteError> {
         if self.stack.len() >= MAX_DEPTH {
@@ -1335,21 +1370,31 @@ impl<'a> FieldValues<'a> {
             }
         }
         let is_field = *local == self.name.local && self.namespace(prefix) == self.name.namespace;
+        let is_its_bag = local == "Bag"
+            && self.namespace(prefix) == RDF
+            && self.stack.last().is_some_and(|parent| parent.is_field);
+        if is_its_bag {
+            self.bags.push(*at);
+        }
         self.stack.push(OpenElement {
             bindings,
             is_field,
             holds_elements: false,
+            is_its_bag,
             texts: Vec::new(),
         });
         Ok(())
     }
 
     /// Closes the innermost element, keeping its text as a value where it was the field and held
-    /// no element.
-    fn close(&mut self) {
+    /// no element, and where its close tag names it where it was an array of the field.
+    fn close(&mut self, named_at: Option<usize>) {
         let Some(closed) = self.stack.pop() else {
             return;
         };
+        if closed.is_its_bag {
+            self.bags.extend(named_at);
+        }
         if closed.is_field && !closed.holds_elements {
             self.found.extend(closed.texts);
         }
@@ -4202,7 +4247,7 @@ mod tests {
     use super::{
         DC, Detail, EXTENSION, Event, Form, Name, PDF, PropertyDescription, RDF, RESOURCE_EVENT,
         RequiredPrefix, Schema, SchemaDescription, Supplement, Value, ValueTypeDescription,
-        WriteError, XMP, XMP_MM, Xmp, XmpError, describe, empty_packet, instant,
+        WriteError, XMP, XMP_MM, Xmp, XmpError, describe, empty_packet, field_bag_as_seq, instant,
         one_item_bag_as_seq, packet, record, remove, remove_items, remove_stray_character_data,
         respell, restate, restate_array_items, restate_simple_value, spelled_date, supplement,
     };
@@ -5994,5 +6039,27 @@ mod tests {
             flat.value("http://ns.adobe.com/xap/1.0/mm/", "DerivedFrom"),
             Some(&Value::Structure)
         );
+    }
+
+    /// ISO 16684-1 section 7.7's array forms, one structure down: a bag directly inside the field
+    /// is renamed wherever the field stands and however it is closed, and nothing else is.
+    #[test]
+    fn a_fields_bag_is_renamed_and_a_bag_inside_its_items_is_not() {
+        let packet = |form: &str| {
+            format!(
+                "<rdf:RDF xmlns:rdf=\"{RDF}\" xmlns:a=\"urn:a\" xmlns:b=\"urn:b\"><a:list>\
+                 <rdf:{form}><rdf:li><b:list><rdf:Bag/></b:list><rdf:Bag/></rdf:li></rdf:{form} >\
+                 </a:list><b:list><rdf:Bag></rdf:Bag><a:list><rdf:{form}/></a:list></b:list>\
+                 </rdf:RDF>"
+            )
+        };
+        let name = Name {
+            namespace: "urn:a".to_owned(),
+            local: "list".to_owned(),
+        };
+        let restated = field_bag_as_seq(packet("Bag").as_bytes(), &name).expect("it is edited");
+        assert_eq!(String::from_utf8_lossy(&restated), packet("Seq"));
+        let again = field_bag_as_seq(&restated, &name).expect("it is edited");
+        assert_eq!(again, restated);
     }
 }

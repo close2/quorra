@@ -322,18 +322,35 @@ fn level(
     depth: usize,
     reading: &mut Reading,
 ) -> Vec<Item> {
-    if depth > MAX_DEPTH {
-        return Vec::new();
-    }
     let mut items = Vec::new();
     let mut next = parent.get("First").and_then(Object::as_reference);
+    if depth > MAX_DEPTH {
+        if let Some(id) = next {
+            document.record_cut(crate::repair::cut(
+                &crate::repair::OUTLINE_DEPTH,
+                pdf_syntax::Site::Object(id),
+                depth,
+                MAX_DEPTH,
+            ));
+        }
+        return items;
+    }
     while let Some(id) = next {
-        if reading.budget == 0 || !reading.visited.insert(id.number) {
-            // Either the file is asking for more items than any outline has, or its `/Next`
-            // chain points back at something already read. Both end the level rather than the
-            // whole outline: what was read before is still the document's own list.
+        if reading.visited.contains(&id.number) {
+            // The `/Next` chain points back at something already read. That ends the level rather
+            // than the whole outline: what was read before is still the document's own list.
             break;
         }
+        if reading.budget == 0 {
+            document.record_cut(crate::repair::cut(
+                &crate::repair::OUTLINE_ITEMS,
+                pdf_syntax::Site::Object(id),
+                MAX_ITEMS.saturating_add(1),
+                MAX_ITEMS,
+            ));
+            break;
+        }
+        reading.visited.insert(id.number);
         reading.budget = reading.budget.saturating_sub(1);
         let item = document.get(id);
         let Some(item) = item.as_dict() else {

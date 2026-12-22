@@ -18,8 +18,8 @@ use std::collections::BTreeMap;
 
 use super::begun::{Answer, TextStart, Visit, Visited};
 use super::{
-    BYTES_PER_TOKEN, Context, Leading, MAX_FORM_DEPTH, MAX_OBSERVATIONS, MAX_STREAMS, Reached,
-    Route, State, Walk, jpeg2000_device_family,
+    Context, Leading, MAX_FORM_DEPTH, MAX_OBSERVATIONS, MAX_STREAMS, Reached, Route, State, Walk,
+    jpeg2000_device_family,
 };
 
 impl Walk<'_> {
@@ -237,8 +237,7 @@ impl Walk<'_> {
             origin,
         );
         self.walking.pop();
-        let length = u64::try_from(reader.offset() / BYTES_PER_TOKEN).unwrap_or(u64::MAX);
-        self.budget = self.budget.saturating_sub(length);
+        self.charge_length(&reader);
         if let Some(visited) = key.and_then(|key| self.visited.get_mut(&key)) {
             visited.shows_text = self.survey.running.shows_text;
         }

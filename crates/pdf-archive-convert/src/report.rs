@@ -2234,7 +2234,7 @@ impl Conversion {
             );
             decided.render_where(&mut out);
             for note in &decided.noted {
-                let _ = writeln!(out, "      note on erratum #{}: {}", note.issue, note.says);
+                let _ = writeln!(out, "      {}: {}", note.label(), note.says);
             }
             if let Some(tolerated) = &decided.tolerated {
                 tolerated.render(&mut out);
@@ -3795,7 +3795,11 @@ fn notes_json(noted: &[pdf_archive::Note]) -> Value {
             .iter()
             .map(|note| {
                 Value::Object(vec![
-                    ("issue".to_owned(), Value::count(note.issue as usize)),
+                    (
+                        "issue".to_owned(),
+                        note.issue
+                            .map_or(Value::Null, |issue| Value::count(issue as usize)),
+                    ),
                     ("says".to_owned(), Value::text(note.says)),
                 ])
             })

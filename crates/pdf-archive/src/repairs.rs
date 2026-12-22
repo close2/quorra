@@ -405,6 +405,7 @@ pub(crate) const WIDTHS_AGREE: &str = "fonts/widths-agree-with-the-program";
 /// admit the reading it forbids. The closing gate of ADR 3477 holds this list to every crate's
 /// `bound_classes!` declarations.
 pub static CUTS: &[&str] = &[
+    "archive/embedded-document-depth",
     "archive/field-parent-chain",
     "archive/optional-content-order-depth",
     "archive/optional-content-order-entries",
@@ -464,11 +465,16 @@ pub static CUTS: &[&str] = &[
     "model/moved-coordinates",
     "model/optional-content-order-depth",
     "model/optional-content-order-entries",
+    "model/outline-depth",
+    "model/outline-items",
     "model/page-tree-depth",
     "model/page-tree-nodes",
     "model/resident-bytes",
+    "model/structure-children",
+    "model/structure-depth",
     "model/structure-destination-depth",
     "model/structure-destination-entries",
+    "model/structure-items",
     "model/visibility-expression-depth",
     "model/visibility-expression-entries",
     "syntax/filter-chain-stages",
@@ -486,6 +492,12 @@ pub static CUTS: &[&str] = &[
 // channel when a walk runs out of it, and so read by [`CUTS`] as "not fully read" like every other
 // crate's (ADR 4393, `doc/questions/A1746`). The figures are argued beside each walk (ADR 5613).
 pdf_syntax::bound_classes! {
+    /// Embedded documents nested that ISO 19005-2 section 6.8's row, and ISO 19005-4 section
+    /// 6.9's, judge one inside another (ADR 9657).
+    EMBEDDED_DOCUMENT_DEPTH = "archive/embedded-document-depth",
+        "embedded documents nested, per document judged",
+        "the document nested deeper than the bound is held to its declaration of a part alone, \
+         and what it embeds is not read";
     /// Links of a field's `/Parent` chain climbed for an entry ISO 32000-2 §12.7.4.1 makes
     /// inheritable (ADR 9558).
     FIELD_PARENT_CHAIN = "archive/field-parent-chain",

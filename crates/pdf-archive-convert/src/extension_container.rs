@@ -77,6 +77,49 @@ const NOT_RESTATED: &str = "this packet's extension schema container is an order
      ISO 19005-2 section 6.6.2.3.2 gives it the type of a bag, and the packet could not be read or \
      edited to restate it as one";
 
+/// Why a description's list stated as a bag could not be restated as the ordered array it is.
+const LIST_NOT_RESTATED: &str = "a schema description in this packet states a list as a bag \
+     where ISO 19005-2 section 6.6.2.3.3 gives it an ordered array, and the packet could not be \
+     read or edited to restate it as one";
+
+/// The lists section 6.6.2.3.3's Tables 3 and 5 type as ordered arrays: a schema's properties and
+/// value types, and a value type's fields.
+const LISTS: [(&str, &str); 3] = [
+    ("http://www.aiim.org/pdfa/ns/schema#", "property"),
+    ("http://www.aiim.org/pdfa/ns/schema#", "valueType"),
+    ("http://www.aiim.org/pdfa/ns/type#", "field"),
+];
+
+/// The packet with its container and each list inside its descriptions stated in the array form
+/// its type names ([`restated_as_bag`], [`lists_as_sequences`]); `None` where each already is.
+///
+/// # Errors
+///
+/// [`Because::NotBuiltYet`] where the writer refuses the packet.
+pub(super) fn restated_arrays(bytes: &[u8]) -> Result<Option<Vec<u8>>, Because> {
+    let bagged = restated_as_bag(bytes)?;
+    let ordered = lists_as_sequences(bagged.as_deref().unwrap_or(bytes))?;
+    Ok(ordered.or(bagged))
+}
+
+/// The packet with every list of [`LISTS`] it states as an `rdf:Bag` stated as an `rdf:Seq`;
+/// `None` where it states none.
+///
+/// A restatement for [`restated_as_bag`]'s reason: every item stays, in the order the packet has
+/// them in, and no clause gives that order a meaning a reader could take from it (ADR 9654).
+fn lists_as_sequences(bytes: &[u8]) -> Result<Option<Vec<u8>>, Because> {
+    let mut restated = bytes.to_vec();
+    for (namespace, local) in LISTS {
+        let list = XmpName {
+            namespace: namespace.to_owned(),
+            local: local.to_owned(),
+        };
+        restated = xmp::field_bag_as_seq(&restated, &list)
+            .map_err(|_| Because::NotBuiltYet(LIST_NOT_RESTATED))?;
+    }
+    Ok((restated != bytes).then_some(restated))
+}
+
 /// The packet with its container restated as the bag ISO 19005-2 section 6.6.2.3.2's type
 /// `Bag Schema` names, where the packet states it as an `rdf:Seq`; `None` where it does not.
 ///
@@ -88,7 +131,7 @@ const NOT_RESTATED: &str = "this packet's extension schema container is an order
 /// # Errors
 ///
 /// [`Because::NotBuiltYet`] where the writer refuses the packet.
-pub(super) fn restated_as_bag(bytes: &[u8]) -> Result<Option<Vec<u8>>, Because> {
+fn restated_as_bag(bytes: &[u8]) -> Result<Option<Vec<u8>>, Because> {
     let container = XmpName {
         namespace: CONTAINER.0.to_owned(),
         local: CONTAINER.1.to_owned(),

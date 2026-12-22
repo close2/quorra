@@ -467,6 +467,26 @@ pdf_syntax::bound_classes! {
     PAGE_TREE_NODES = "model/page-tree-nodes",
         "nodes of the page tree entered, per walk of it",
         "the nodes past the allowance are not read, and the pages they hold are not counted";
+    /// Levels of §12.3.3's outline read below its root (ADR 9655).
+    OUTLINE_DEPTH = "model/outline-depth",
+        "levels of outline items nested, per reading of the outline",
+        "the items nested deeper than the bound are not read, nor the actions they state";
+    /// Items of §12.3.3's outline read (ADR 9655).
+    OUTLINE_ITEMS = "model/outline-items",
+        "outline items, per reading of the outline",
+        "the items past the allowance are not read, nor the actions they state";
+    /// Levels of §14.7.2's structure hierarchy walked below its root (ADR 9656).
+    STRUCTURE_DEPTH = "model/structure-depth",
+        "levels of structure elements nested, per walk of the structure tree",
+        "the elements and content items nested deeper than the bound are not read";
+    /// Structure elements and content items one walk of the structure tree yields (ADR 9656).
+    STRUCTURE_ITEMS = "model/structure-items",
+        "structure elements and content items, per walk of the structure tree",
+        "the elements and content items past the allowance are not read";
+    /// Children read out of one structure element's `/K` array (ADR 9656).
+    STRUCTURE_CHILDREN = "model/structure-children",
+        "entries of one /K array, per structure element",
+        "the element's children past the bound are not read";
     /// Bytes one content stream decodes to (§7.8.2), the parts of a page's `/Contents` together
     /// (ADR 9630).
     CONTENT_STREAM_BYTES = "model/content-stream-bytes",

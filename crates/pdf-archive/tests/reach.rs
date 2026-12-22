@@ -427,3 +427,49 @@ fn two_direct_fonts_sharing_one_resources_dictionary_are_both_read() {
         );
     }
 }
+
+/// ISO 19005-2 section 6.2.2 exempts a resource its content stream does not reference, and what a
+/// stream that did not decode references is not known: nothing it owns is exempt, or removable.
+#[test]
+fn a_resource_of_content_that_did_not_decode_is_not_exempt() {
+    let page = |contents: &str, streams: &str| {
+        let body = format!(
+            "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
+             2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
+             3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] \
+             /Contents {contents} /Resources << /ExtGState << /GS0 5 0 R >> \
+             /XObject << /Fm 6 0 R >> >> >>\nendobj\n\
+             4 0 obj\n<< /Length 6 >>\nstream\n/Fm Do\nendstream\nendobj\n\
+             {UNINVOKED_STATE}{streams}"
+        );
+        let document = Document::open(assemble(&body, "")).expect("the fixture is a valid PDF");
+        let exam = Examination::new(&document, Target::Four(Flavour::Plain));
+        let exempt = exam.exempt();
+        let holds = exempt.holds(ObjectId::new(5, 0));
+        assert_eq!(!exempt.removable_entries(&exam).is_empty(), holds);
+        holds
+    };
+    let form = |entries: &str, data: &str| {
+        format!(
+            "6 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] {entries} /Length {} >>\n\
+             stream\n{data}\nendstream\nendobj\n",
+            data.len()
+        )
+    };
+    let refused = "/Filter /NoSuchFilter";
+    // `7801` opens a Flate stream and `4B` begins a block of it that never ends.
+    let cut = "/Filter [/ASCIIHexDecode /FlateDecode]";
+    assert!(page("4 0 R", &form("", "0 g")));
+    for (entries, data) in [(refused, "0 g"), (cut, "78014B>")] {
+        // The page's own content.
+        let own = format!(
+            "{}7 0 obj\n<< {entries} /Length {} >>\nstream\n{data}\nendstream\nendobj\n",
+            form("", "0 g"),
+            data.len()
+        );
+        assert!(!page("7 0 R", &own), "{entries}");
+        assert!(!page("[4 0 R 7 0 R]", &own), "{entries}");
+        // A form drawing with the page's dictionary, for stating none of its own.
+        assert!(!page("4 0 R", &form(entries, data)), "{entries}");
+    }
+}

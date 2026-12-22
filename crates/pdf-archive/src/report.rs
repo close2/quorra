@@ -265,7 +265,7 @@ impl Report {
                     );
                 }
                 for note in &judgement.noted {
-                    let _ = writeln!(out, "      note on erratum #{}: {}", note.issue, note.says);
+                    let _ = writeln!(out, "      {}: {}", note.label(), note.says);
                 }
                 for place in places {
                     let _ = writeln!(out, "      {}: {}", render_place(place), place.what);
@@ -360,7 +360,7 @@ impl Report {
         for judgement in met_with_notes {
             let _ = writeln!(out, "  {} ({})", judgement.id, judgement.citation);
             for note in &judgement.noted {
-                let _ = writeln!(out, "      note on erratum #{}: {}", note.issue, note.says);
+                let _ = writeln!(out, "      {}: {}", note.label(), note.says);
             }
         }
     }

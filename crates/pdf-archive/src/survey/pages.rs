@@ -66,6 +66,7 @@ impl Walk<'_> {
             ledger.enter(Via::Page, page.id);
         }
         self.run(&mut reader, &page.resources, index, 0, &state, origin);
+        self.charge_length(&reader);
         self.survey.keep_lexing(&mut reader, self.document);
         // What reading the stream repaired — lexing it, its inline objects, the grammar of its
         // operators — goes on the document's one channel as the reader is dropped, at the page's

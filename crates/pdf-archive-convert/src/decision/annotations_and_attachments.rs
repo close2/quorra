@@ -379,15 +379,19 @@ pub(super) const CONDITIONAL: &[(&str, Conditional)] = &[
     ),
 ];
 
-/// The three rows ISO 19005-2 section 6.4.3 and ISO 19005-4 section 6.5.1 ask again of a
+/// The rows ISO 19005-2 section 6.4.3 and ISO 19005-4 section 6.5.1 ask again of a
 /// signature field's widget.
 ///
 /// One per sentence of the predicate that judges it: the flags entry it may not omit, the flags
-/// it may not set, and the appearance dictionary that may hold nothing but `/N`.
+/// it may not set, the appearance dictionary it has to state — part 2's own sentence, and part 4's
+/// by way of the base standard — what that dictionary may hold, and the form of its `/N`.
 const ANNOTATION_RULES: &[&str] = &[
     "annotations/flags-entry-present",
     "annotations/printable-and-visible",
+    "annotations/appearance-dictionary-present",
+    "annotations/appearance-dictionary-present-from-base-standard",
     "annotations/appearance-dictionary-holds-only-normal",
+    "annotations/normal-appearance-shape",
 ];
 
 /// This family's rows of [`super::SHAPES`].

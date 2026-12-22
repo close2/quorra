@@ -158,8 +158,8 @@ pub(super) static REQUIREMENTS: &[Requirement] = &[
     },
     Requirement {
         id: "metadata/metadata-streams-state-their-type",
-        asks: "Every metadata stream other than the catalog's shall state /Type /Metadata, which \
-               ISO 32000-2 §14.3.2 makes a required entry of one.",
+        asks: "Every metadata stream other than the catalog's shall state /Type /Metadata and \
+               /Subtype /XML, which ISO 32000-2 §14.3.2 makes required entries of one.",
         clauses: Clauses::both("6.6.2.1", "6.7.2.1"),
         applies: Applies::Always,
         check: Check::Implemented(metadata_streams_state_their_type),
@@ -588,10 +588,10 @@ fn metadata_entries(value: &Object, depth: usize, out: &mut BTreeSet<ObjectId>) 
 /// ISO 19005-2 section 6.6.2.1, ISO 19005-4 section 6.7.2.1, by way of the base standard.
 ///
 /// Both parts hold every metadata stream to what ISO 32000-2 §14.3.2 makes one, and Table 347
-/// makes `/Type` a required entry whose value is `Metadata`; a stream a `/Metadata` entry names
-/// is a metadata stream by its position, so one that omits the entry has not stated what the
-/// table requires of it. The catalog's own is [`catalog_metadata_stream`]'s, which reads its
-/// `/Subtype` as well.
+/// makes `/Type` a required entry whose value is `Metadata` and `/Subtype` one whose value is
+/// `XML`; a stream a `/Metadata` entry names is a metadata stream by its position, so one that
+/// omits either has not stated what the table requires of it (ADR 9653). The catalog's own is
+/// [`catalog_metadata_stream`]'s.
 fn metadata_streams_state_their_type(exam: &Examination<'_>, findings: &mut Findings) {
     let document = exam.document;
     let catalog_stream = document
@@ -602,15 +602,25 @@ fn metadata_streams_state_their_type(exam: &Examination<'_>, findings: &mut Find
         if Some(id) == catalog_stream {
             return;
         }
-        let stated = document.get_key(&stream.dict, "Type");
-        if stated
-            .as_name()
-            .is_none_or(|name| name.as_bytes() != b"Metadata")
-        {
-            findings.record(
-                Where::object(id).named("Type"),
+        for (key, value, complaint) in [
+            (
+                "Type",
+                "Metadata",
                 "a metadata stream does not state /Type /Metadata",
-            );
+            ),
+            (
+                "Subtype",
+                "XML",
+                "a metadata stream does not state /Subtype /XML",
+            ),
+        ] {
+            if document
+                .get_key(&stream.dict, key)
+                .as_name()
+                .is_none_or(|name| name.as_bytes() != value.as_bytes())
+            {
+                findings.record(Where::object(id).named(key), complaint);
+            }
         }
     });
 }
@@ -2670,13 +2680,9 @@ fn spelled(property: &XmpProperty) -> String {
 /// [`extension_schema_structure_fields`] reads it, in the property's own stream and in the
 /// catalog's.
 fn properties_use_known_schemas(exam: &Examination<'_>, findings: &mut Findings) {
-    let mut inherited = Described::default();
-    if let Some(properties) = catalog_detail(exam.document) {
-        describe(&properties, &mut inherited);
-    }
+    let inherited = Described::of(catalog_detail(exam.document).as_deref());
     for_each_packet(exam, |id, properties| {
-        let mut described = inherited.clone();
-        describe(properties, &mut described);
+        let described = Described::by(properties, &inherited);
         for property in properties {
             let complaints = judge_against_schema(property)
                 .into_iter()
@@ -2943,11 +2949,7 @@ pub fn properties_outside_their_description(
     let Ok(properties) = Xmp::parse_detail(packet) else {
         return Vec::new();
     };
-    let mut seen = Described::default();
-    if let Some(inherited) = described.and_then(|bytes| Xmp::parse_detail(bytes).ok()) {
-        describe(&inherited, &mut seen);
-    }
-    describe(&properties, &mut seen);
+    let seen = Described::by_packet(&properties, described);
     properties
         .iter()
         .filter_map(|property| {
@@ -3022,16 +3024,17 @@ const STRUCTURE_TYPES: &[&str] = &[
 /// defines and the definition fixes a form; `None` otherwise.
 ///
 /// A name neither defines is `metadata/extension-property-value-types-are-defined`'s question
-/// rather than this one's. A custom type describing no field fixes no form: ISO 19005-2 section
+/// rather than this one's; `by` is the schema description naming it ([`Described::custom`]). A
+/// custom type describing no field fixes no form: ISO 19005-2 section
 /// 6.6.2.3.3's Table 5 makes a custom type a structure through its `pdfaType:field` items and
 /// nothing else, and `TechNote 0010`'s A029 lets them be absent, so such a type states nothing a
 /// value could contradict (ADR 6559).
-fn item_form(name: &str, described: &Described) -> Option<ItemForm> {
+fn item_form(name: &str, described: &Described, by: usize) -> Option<ItemForm> {
     if SIMPLE_TYPES.contains(&name) {
         Some(ItemForm::Text)
     } else if STRUCTURE_TYPES.contains(&name)
         || described
-            .custom(name)
+            .custom(name, by)
             .is_some_and(|custom| !custom.fields.is_empty())
     {
         Some(ItemForm::Structure)
@@ -3043,14 +3046,20 @@ fn item_form(name: &str, described: &Described) -> Option<ItemForm> {
 /// The shape a described value type gives a value, and what each of its items is.
 ///
 /// `Lang Alt` is the edition's own name for a language alternative of text; any other type is a
-/// container's name and then its item type's, as [`item_type`] reads it, or a single type.
-fn described_shape(value_type: &str, described: &Described) -> Option<(Shape, ItemForm)> {
+/// container's name and then its item type's, as [`item_type`] reads it, or a single type. A
+/// choice is its own type's form, whatever vocabulary its values are drawn from ([`chosen`]).
+fn described_shape(
+    value_type: &str,
+    described: &Described,
+    by: usize,
+) -> Option<(Shape, ItemForm, Lexical)> {
     let value_type = value_type.trim();
     if value_type == "Lang Alt" {
-        return Some((Shape::Language, ItemForm::Text));
+        return Some((Shape::Language, ItemForm::Text, Lexical::Any));
     }
     let item = item_type(value_type);
-    let form = item_form(item, described)?;
+    let named = chosen(item);
+    let form = item_form(named, described, by)?;
     let shape = if item == value_type {
         match form {
             ItemForm::Text => Shape::Simple,
@@ -3063,7 +3072,38 @@ fn described_shape(value_type: &str, described: &Described) -> Option<(Shape, It
     } else {
         Shape::Alternative
     };
-    Some((shape, form))
+    let lexical = match form {
+        ItemForm::Text => described_lexical(named),
+        ItemForm::Structure => Lexical::Any,
+    };
+    Some((shape, form, lexical))
+}
+
+/// The type a choice is of, and any other type's own name: `Open Choice of Integer` is written as
+/// an `Integer` is, and a choice stated bare is the `Choice` type of [`SIMPLE_TYPES`].
+fn chosen(item: &str) -> &str {
+    if matches!(item, "Open Choice" | "Closed Choice") {
+        return "Choice";
+    }
+    ["Open Choice of ", "Closed Choice of "]
+        .iter()
+        .find_map(|choice| item.strip_prefix(choice))
+        .map_or(item, str::trim)
+}
+
+/// The lexical form a value of one of [`SIMPLE_TYPES`] is written in, as [`PREDEFINED`] holds a
+/// predefined property of the type to it: `TechNote 0010` A020 has a value validated on its type
+/// whichever schema gives it the type, and leaves the types not listed here any string.
+fn described_lexical(name: &str) -> Lexical {
+    match name {
+        "Boolean" => Lexical::Boolean,
+        "Integer" => Lexical::Integer,
+        "Real" => Lexical::Real,
+        "Rational" => Lexical::Rational,
+        "Date" => Lexical::Date,
+        "GPSCoordinate" => Lexical::Coordinate,
+        _ => Lexical::Any,
+    }
 }
 
 /// Why one property breaks the form the extension schema describing it fixes, where it does.
@@ -3071,7 +3111,10 @@ fn described_shape(value_type: &str, described: &Described) -> Option<(Shape, It
 /// ISO 19005-2 section 6.6.2.3.1 admits a property no predefined schema defines only as an
 /// extension schema complying with section 6.6.2.3.2 describes it, and a description is held to
 /// by the form its `pdfaProperty:valueType` names: a simple type is one string, a structured one
-/// a structure, and a container's items each its item type's form. A property the predefined
+/// a structure, and a container's items each its item type's form. The value is held to the rest
+/// of its type as [`judge_against_schema`] holds a predefined property's: a language
+/// alternative's items each carry `xml:lang`, and a scalar is written in its type's lexical form
+/// (ADR 9654). A property the predefined
 /// schema does define is [`judge_against_schema`]'s, whatever a description says; one in a
 /// namespace ISO 19005 defines itself is its own rows'.
 fn judge_against_description(property: &XmpProperty, described: &Described) -> Option<String> {
@@ -3082,8 +3125,8 @@ fn judge_against_description(property: &XmpProperty, described: &Described) -> O
     {
         return None;
     }
-    let value_type = described.value_type_of(namespace, &property.name.local)?;
-    let (shape, form) = described_shape(value_type, described)?;
+    let (value_type, by) = described.value_type_of(namespace, &property.name.local)?;
+    let (shape, form, lexical) = described_shape(value_type, described, by)?;
     let refused = |stated: &str| {
         format!(
             "the extension schema describing {} gives it the value type {}, and the packet \
@@ -3098,20 +3141,36 @@ fn judge_against_description(property: &XmpProperty, described: &Described) -> O
     let items: Vec<&Detail> = match unqualified(&property.value) {
         Detail::Alt(items) => items.iter().map(|(_, item)| item).collect(),
         Detail::Seq(items) | Detail::Bag(items) => items.iter().collect(),
-        Detail::Text(_) | Detail::Structure(_) => return None,
+        Detail::Text(_) | Detail::Structure(_) => Vec::new(),
     };
-    let (ordinal, item) = (1usize..).zip(items).find(|(_, item)| {
+    let misformed = (1usize..).zip(items).find(|(_, item)| {
         let stated = match unqualified(item) {
             Detail::Text(_) => ItemForm::Text,
             Detail::Structure(_) => ItemForm::Structure,
             Detail::Alt(_) | Detail::Seq(_) | Detail::Bag(_) => return true,
         };
         stated != form
-    })?;
-    Some(refused(&format!(
-        "{} as item {ordinal} of it",
-        shaped(item)
-    )))
+    });
+    if let Some((ordinal, item)) = misformed {
+        return Some(refused(&format!(
+            "{} as item {ordinal} of it",
+            shaped(item)
+        )));
+    }
+    if shape == Shape::Language && lacks_a_language(&property.value) {
+        return Some(refused("an item of it with no xml:lang qualifier"));
+    }
+    scalars(&property.value).into_iter().find_map(|text| {
+        let because = lexical.refused(text)?;
+        Some(refused(&format!("{}{because}", short(text))))
+    })
+}
+
+/// Whether a language alternative states an item that names no language.
+fn lacks_a_language(value: &Detail) -> bool {
+    unqualified(value)
+        .alternatives()
+        .is_some_and(|items| items.iter().any(|(language, _)| language.is_none()))
 }
 
 /// Every scalar one packet states for a property the XMP Specification types as a `Date`, each
@@ -3197,10 +3256,7 @@ fn judge_against_schema(property: &XmpProperty) -> Vec<String> {
         }
         out.extend(fields.into_iter().take(1));
     }
-    if shape == Shape::Language
-        && let Some(items) = unqualified(&property.value).alternatives()
-        && items.iter().any(|(language, _)| language.is_none())
-    {
+    if shape == Shape::Language && lacks_a_language(&property.value) {
         out.push(format!(
             "{} is a language alternative, whose items are each defined to carry an \
              xml:lang qualifier, and one of them states none",
@@ -3715,52 +3771,109 @@ struct CustomType {
     /// 0010`'s A029 rather than an exception to this: the working group allowed the absence and
     /// read it as an empty array, so the type describes no field and says so.
     complete: bool,
+    /// Which of [`Described::schemas`] defines it, which is where its fields' own types are
+    /// looked up.
+    described_by: usize,
 }
 
-/// Every extension schema description one packet can see, as this rule reads them.
-///
-/// Two lists rather than one map: the property lookup is by the *schema's* namespace, and the
-/// type lookup is across every description the packet and the catalog's between them carry.
-/// Resolving a type name across all of them is deliberately wider than Table 4's sentence, which
-/// confines a property's value type to the schema describing the property — a narrower resolution
-/// would turn a schema this reading has not understood into a finding, and this rule under-reports
-/// wherever the two differ.
-#[derive(Clone, Default)]
-struct Described {
-    /// `(schema namespace URI, property local name, the property's stated value type)`.
-    properties: Vec<(String, String, String)>,
-    /// Every `pdfaType:type` the packet describes, wherever it describes it.
+/// One schema description: the properties and the value types it describes.
+#[derive(Clone)]
+struct DescribedSchema {
+    /// `pdfaSchema:namespaceURI`, the namespace its properties are named in.
+    namespace: String,
+    /// Each described property's local name and stated value type.
+    properties: Vec<(String, String)>,
+    /// Every `pdfaSchema:valueType` item naming a type.
     types: Vec<CustomType>,
 }
 
+/// Every extension schema description one packet can see, as this rule reads them: the packet's
+/// own, then those the catalog's packet passes down.
+///
+/// **The order is ISO 19005-2 section 6.6.2.3.2's.** Every stream inherits the catalog's
+/// descriptions, and one a stream states itself may extend or replace what it inherits of the
+/// same schema, so the first description of a property is the one in force (ADR 9654).
+#[derive(Clone, Default)]
+struct Described {
+    /// The descriptions, the packet's own first.
+    schemas: Vec<DescribedSchema>,
+}
+
 impl Described {
-    /// The value type one schema gives one of its properties, where it describes the property.
-    fn value_type_of(&self, namespace: &str, local: &str) -> Option<&str> {
-        self.properties
-            .iter()
-            .find(|(uri, name, _)| uri == namespace && name == local)
-            .map(|(_, _, value_type)| value_type.as_str())
+    /// What one packet's own properties describe, where there is a packet.
+    fn of(properties: Option<&[XmpProperty]>) -> Self {
+        let mut described = Self::default();
+        if let Some(properties) = properties {
+            describe(properties, &mut described);
+        }
+        described
     }
 
-    /// The custom type that name selects, where a description carries one.
-    fn custom(&self, name: &str) -> Option<&CustomType> {
-        self.types.iter().find(|kind| kind.name == name)
+    /// What a packet of `properties` can see, `inherited` being what the catalog's describes.
+    fn by(properties: &[XmpProperty], inherited: &Self) -> Self {
+        let mut described = Self::of(Some(properties));
+        let own = described.schemas.len();
+        described
+            .schemas
+            .extend(inherited.schemas.iter().cloned().map(|mut schema| {
+                for kind in &mut schema.types {
+                    kind.described_by = kind.described_by.saturating_add(own);
+                }
+                schema
+            }));
+        described
+    }
+
+    /// [`Self::by`], the catalog's packet given as its bytes, where the caller holds one.
+    fn by_packet(properties: &[XmpProperty], catalog: Option<&[u8]>) -> Self {
+        let inherited = catalog.and_then(|bytes| Xmp::parse_detail(bytes).ok());
+        Self::by(properties, &Self::of(inherited.as_deref()))
+    }
+
+    /// The value type one schema gives one of its properties, where a description names the
+    /// property, and which of [`Self::schemas`] does.
+    fn value_type_of(&self, namespace: &str, local: &str) -> Option<(&str, usize)> {
+        self.schemas.iter().enumerate().find_map(|(by, schema)| {
+            if schema.namespace != namespace {
+                return None;
+            }
+            let (_, value_type) = schema.properties.iter().find(|(name, _)| name == local)?;
+            Some((value_type.as_str(), by))
+        })
+    }
+
+    /// The custom type that name selects from the schema description `by`.
+    ///
+    /// Section 6.6.2.3.3's Table 4 has a custom type defined within the extension schema whose
+    /// property names it, so that schema's own is the one meant. Where it defines none of the
+    /// name, [`extension_property_value_types_are_defined`] reports the description, and any
+    /// other description's type is taken here rather than a second fault found in the value.
+    fn custom(&self, name: &str, by: usize) -> Option<&CustomType> {
+        let own = self.schemas.get(by).into_iter();
+        own.chain(&self.schemas)
+            .flat_map(|schema| &schema.types)
+            .find(|kind| kind.name == name)
     }
 }
 
-/// Reads one packet's `pdfaExtension:schemas` into [`Described`], adding to what is there.
+/// Reads one packet's `pdfaExtension:schemas` into [`Described`], after what is there.
 fn describe(properties: &[XmpProperty], into: &mut Described) {
     for property in properties {
         if property.name.namespace != EXTENSION_URI || property.name.local != "schemas" {
             continue;
         }
         for schema in property.value.array().unwrap_or_default() {
-            let namespace = text_field(schema, SCHEMA_URI, "namespaceURI").unwrap_or_default();
+            let described_by = into.schemas.len();
+            let mut read = DescribedSchema {
+                namespace: text_field(schema, SCHEMA_URI, "namespaceURI").unwrap_or_default(),
+                properties: Vec::new(),
+                types: Vec::new(),
+            };
             for described in sequence(schema, SCHEMA_URI, "property") {
                 if let Some(name) = text_field(described, PROPERTY_URI, "name")
                     && let Some(value_type) = text_field(described, PROPERTY_URI, "valueType")
                 {
-                    into.properties.push((namespace.clone(), name, value_type));
+                    read.properties.push((name, value_type));
                 }
             }
             for described in sequence(schema, SCHEMA_URI, "valueType") {
@@ -3778,13 +3891,15 @@ fn describe(properties: &[XmpProperty], into: &mut Described) {
                     })
                     .collect();
                 let namespace = text_field(described, TYPE_URI, "namespaceURI").unwrap_or_default();
-                into.types.push(CustomType {
+                read.types.push(CustomType {
                     complete: !namespace.is_empty() && fields.len() == stated.len(),
                     name,
                     namespace,
                     fields,
+                    described_by,
                 });
             }
+            into.schemas.push(read);
         }
     }
 }
@@ -3856,20 +3971,16 @@ const DESCRIPTION_DEPTH: usize = 8;
 /// comparison's one `missed`.
 fn extension_schema_structure_fields(exam: &Examination<'_>, findings: &mut Findings) {
     let document = exam.document;
-    let mut inherited = Described::default();
-    if let Some(properties) = catalog_detail(document) {
-        describe(&properties, &mut inherited);
-    }
+    let inherited = Described::of(catalog_detail(document).as_deref());
     for_each_packet(exam, |id, properties| {
-        let mut described = inherited.clone();
-        describe(properties, &mut described);
+        let described = Described::by(properties, &inherited);
         for property in properties {
-            let Some(value_type) =
+            let Some((value_type, by)) =
                 described.value_type_of(&property.name.namespace, &property.name.local)
             else {
                 continue;
             };
-            let Some(kind) = described.custom(item_type(value_type)) else {
+            let Some(kind) = described.custom(item_type(value_type), by) else {
                 continue;
             };
             let place = spelled(property);
@@ -3928,7 +4039,7 @@ fn judge_structures(
         };
         // Table 6: a field's own value type may be another custom type of the same description,
         // and a structure stated for such a field is that type's rather than this one's.
-        if let Some(inner) = described.custom(item_type(field_type)) {
+        if let Some(inner) = described.custom(item_type(field_type), kind.described_by) {
             judge_structures(
                 &field.value,
                 inner,
@@ -3973,18 +4084,15 @@ pub fn undescribed_fields(packet: &[u8], described: Option<&[u8]>) -> Vec<Undesc
     let Ok(properties) = Xmp::parse_detail(packet) else {
         return Vec::new();
     };
-    let mut known = Described::default();
-    if let Some(inherited) = described.and_then(|bytes| Xmp::parse_detail(bytes).ok()) {
-        describe(&inherited, &mut known);
-    }
-    describe(&properties, &mut known);
+    let known = Described::by_packet(&properties, described);
     let mut out: Vec<UndescribedField> = Vec::new();
     for property in &properties {
-        let Some(value_type) = known.value_type_of(&property.name.namespace, &property.name.local)
+        let Some((value_type, by)) =
+            known.value_type_of(&property.name.namespace, &property.name.local)
         else {
             continue;
         };
-        let Some(kind) = known.custom(item_type(value_type)) else {
+        let Some(kind) = known.custom(item_type(value_type), by) else {
             continue;
         };
         judge_structures(&property.value, kind, &known, 0, &mut |kind, field| {
@@ -4091,10 +4199,11 @@ fn container_faults(properties: &[XmpProperty]) -> Vec<ContainerField> {
 /// property it describes against Table 4, and every value type against Tables 5 and 6.
 fn check_schema(schema: &Detail, faults: &mut Vec<ContainerField>) {
     check_value_type(schema, &SCHEMA_TYPE, faults);
-    check_sequence(schema, SCHEMA_URI, "property", &PROPERTY_TYPE, faults);
+    check_sequence(schema, &SCHEMA_TYPE, "property", &PROPERTY_TYPE, faults);
+    check_ordered(schema, &SCHEMA_TYPE, "valueType", faults);
     for value_type in sequence(schema, SCHEMA_URI, "valueType") {
         check_value_type(value_type, &TYPE_TYPE, faults);
-        check_sequence(value_type, TYPE_URI, "field", &FIELD_TYPE, faults);
+        check_sequence(value_type, &TYPE_TYPE, "field", &FIELD_TYPE, faults);
     }
 }
 
@@ -4140,15 +4249,43 @@ fn sequence<'a>(structure: &'a Detail, uri: &str, local: &str) -> &'a [Detail] {
         .unwrap_or_default()
 }
 
-/// Every item of one field's array held to a value type's table.
+/// One list of a description held to the ordered array Tables 3 and 5 type it as: a bag states no
+/// order, and any other value describes nothing (ADR 9654). A list left out is
+/// [`check_value_type`]'s question.
+fn check_ordered(
+    structure: &Detail,
+    holder: &ValueType,
+    local: &str,
+    faults: &mut Vec<ContainerField>,
+) {
+    let Some(list) = structure.field(holder.uri, local) else {
+        return;
+    };
+    if !matches!(unqualified(&list.value), Detail::Seq(_)) {
+        faults.push(ContainerField {
+            named: format!("{}:{local}", holder.prefix),
+            complaint: format!(
+                "an {} states {} for {}:{local}, which its table gives as an ordered array",
+                holder.name,
+                shaped(&list.value),
+                holder.prefix
+            ),
+            misspelled: false,
+            restated: None,
+        });
+    }
+}
+
+/// One list of a description held to its form, and every item of it to a value type's table.
 fn check_sequence(
     structure: &Detail,
-    uri: &str,
+    holder: &ValueType,
     local: &str,
     expected: &ValueType,
     faults: &mut Vec<ContainerField>,
 ) {
-    for item in sequence(structure, uri, local) {
+    check_ordered(structure, holder, local, faults);
+    for item in sequence(structure, holder.uri, local) {
         check_value_type(item, expected, faults);
     }
 }
@@ -4646,7 +4783,7 @@ mod tests {
     use super::{
         PacketFault, declared_target, extension_container_fields, identification_schema_prefix,
         incomplete_schema_descriptions, packet_faults, properties_outside_their_description,
-        undescribed_schemas,
+        undescribed_fields, undescribed_schemas,
     };
     use crate::target::{Flavour, Level, Target};
 
@@ -6896,6 +7033,220 @@ mod tests {
             properties_outside_their_description(stated("Bag Machine").as_bytes(), None),
             [] as [crate::table::metadata::MisusedProperty; 0]
         );
+    }
+
+    /// A custom value type: its name, its fields' namespace, and each field's name and type.
+    type Kind<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str)]);
+
+    /// One schema description of `http://example.test/ex/`'s property `p`, typed `value_type`, with
+    /// `types` as its `pdfaSchema:valueType` items.
+    fn describing(value_type: &str, types: &[Kind<'_>]) -> String {
+        let mut kinds = String::new();
+        for (name, uri, fields) in types {
+            let mut items = String::new();
+            for (field, kind) in *fields {
+                let _ = write!(
+                    items,
+                    "<rdf:li rdf:parseType=\"Resource\"><pdfaField:name>{field}</pdfaField:name>\
+                     <pdfaField:valueType>{kind}</pdfaField:valueType>\
+                     <pdfaField:description>f</pdfaField:description></rdf:li>"
+                );
+            }
+            let _ = write!(
+                kinds,
+                "<rdf:li rdf:parseType=\"Resource\"><pdfaType:type>{name}</pdfaType:type>\
+                 <pdfaType:namespaceURI>{uri}</pdfaType:namespaceURI>\
+                 <pdfaType:prefix>t</pdfaType:prefix><pdfaType:description>t</pdfaType:description>\
+                 <pdfaType:field><rdf:Seq>{items}</rdf:Seq></pdfaType:field></rdf:li>"
+            );
+        }
+        let kinds = if kinds.is_empty() {
+            kinds
+        } else {
+            format!("<pdfaSchema:valueType><rdf:Seq>{kinds}</rdf:Seq></pdfaSchema:valueType>")
+        };
+        format!(
+            "<rdf:li rdf:parseType=\"Resource\"><pdfaSchema:schema>Ex</pdfaSchema:schema>\
+             <pdfaSchema:namespaceURI>http://example.test/ex/</pdfaSchema:namespaceURI>\
+             <pdfaSchema:prefix>ex</pdfaSchema:prefix>\
+             <pdfaSchema:property><rdf:Seq><rdf:li rdf:parseType=\"Resource\">\
+             <pdfaProperty:name>p</pdfaProperty:name>\
+             <pdfaProperty:valueType>{value_type}</pdfaProperty:valueType>\
+             <pdfaProperty:category>external</pdfaProperty:category>\
+             <pdfaProperty:description>p</pdfaProperty:description>\
+             </rdf:li></rdf:Seq></pdfaSchema:property>{kinds}</rdf:li>"
+        )
+    }
+
+    /// A packet whose container holds `descriptions` and which states `properties`.
+    fn described_packet(descriptions: &str, properties: &str) -> String {
+        let container = if descriptions.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "<pdfaExtension:schemas><rdf:Bag>{descriptions}</rdf:Bag></pdfaExtension:schemas>"
+            )
+        };
+        schema_packet(
+            "ex",
+            "http://example.test/ex/",
+            &format!("{container}{properties}"),
+        )
+    }
+
+    /// Why each property of `packet` breaks its description, under `catalog`'s packet.
+    fn breaks(packet: &str, catalog: Option<&str>) -> Vec<String> {
+        properties_outside_their_description(packet.as_bytes(), catalog.map(str::as_bytes))
+            .into_iter()
+            .map(|misused| misused.because)
+            .collect()
+    }
+
+    /// ISO 19005-2 section 6.6.2.3.2: a stream's own description of a schema replaces what it
+    /// inherits of it from the catalog, at the property's type and at a value type's fields alike.
+    #[test]
+    fn a_streams_own_description_replaces_the_one_it_inherits() {
+        let stated = "<ex:p>one</ex:p>";
+        let bag = described_packet(&describing("Bag Text", &[]), "");
+        assert_eq!(breaks(&described_packet("", stated), Some(&bag)).len(), 1);
+        let own = described_packet(&describing("Text", &[]), stated);
+        assert_eq!(breaks(&own, Some(&bag)), [] as [String; 0]);
+        // And the other way: what the catalog says is no defence once the stream says otherwise.
+        let text = described_packet(&describing("Text", &[]), "");
+        let own = described_packet(&describing("Bag Text", &[]), stated);
+        assert_eq!(breaks(&own, Some(&text)).len(), 1);
+
+        let uri = "http://example.test/t/";
+        let kind = |field: &'static str| describing("Part", &[("Part", uri, &[(field, "Text")])]);
+        let stated = "<ex:p rdf:parseType=\"Resource\"><t:two \
+                      xmlns:t=\"http://example.test/t/\">x</t:two></ex:p>";
+        let inherited = described_packet(&kind("one"), "");
+        let own = described_packet(&kind("two"), stated);
+        assert_eq!(
+            undescribed_fields(own.as_bytes(), Some(inherited.as_bytes())),
+            []
+        );
+        let alone = described_packet("", stated);
+        assert_eq!(
+            undescribed_fields(alone.as_bytes(), Some(inherited.as_bytes())).len(),
+            1
+        );
+    }
+
+    /// ISO 19005-2 section 6.6.2.3.3's Table 4 takes a property's custom type from the schema that
+    /// describes the property, whatever another schema of the packet calls by the same name.
+    #[test]
+    fn a_custom_type_is_the_one_of_the_schema_describing_the_property() {
+        let other = |fields: &'static [(&'static str, &'static str)]| {
+            describing("Text", &[("Part", "http://example.test/other/", fields)])
+                .replace("http://example.test/ex/", "http://example.test/elsewhere/")
+        };
+        let own = describing(
+            "Part",
+            &[
+                (
+                    "Part",
+                    "http://example.test/t/",
+                    &[("one", "Text"), ("in", "Inner")],
+                ),
+                ("Inner", "http://example.test/t/", &[("deep", "Text")]),
+            ],
+        );
+        let stated = "<ex:p rdf:parseType=\"Resource\" xmlns:t=\"http://example.test/t/\">\
+                      <t:one>x</t:one><t:in rdf:parseType=\"Resource\"><t:deep>y</t:deep></t:in>\
+                      </ex:p>";
+        // `Part` of the first schema names other fields, in another namespace.
+        let packet = described_packet(&(other(&[("else", "Text")]) + &own), stated);
+        assert_eq!(undescribed_fields(packet.as_bytes(), None), []);
+        assert_eq!(breaks(&packet, None), [] as [String; 0]);
+        // `Part` of the first schema describes no field and so fixes no form; this schema's does.
+        let packet = described_packet(&(other(&[]) + &own), "<ex:p>text</ex:p>");
+        assert_eq!(breaks(&packet, None).len(), 1);
+    }
+
+    /// ISO 19005-2 section 6.6.2.3.1 through a description that types the value: the form the type
+    /// is written in, and the qualifier a language alternative's items carry, as a predefined
+    /// schema's property is held to them.
+    #[test]
+    fn a_described_property_is_held_to_its_types_lexical_form() {
+        let bag = |item: &str| format!("<ex:p><rdf:Bag><rdf:li>{item}</rdf:li></rdf:Bag></ex:p>");
+        let one = |text: &str| format!("<ex:p>{text}</ex:p>");
+        let alt = |attribute: &str| {
+            format!("<ex:p><rdf:Alt><rdf:li{attribute}>a</rdf:li></rdf:Alt></ex:p>")
+        };
+        for (value_type, stated, wrong) in [
+            ("Integer", one("12"), false),
+            ("Integer", one("twelve"), true),
+            ("Boolean", one("True"), false),
+            ("Boolean", one("yes"), true),
+            ("Real", one("1.5"), false),
+            ("Real", one("1,5"), true),
+            ("Date", one("2026-12-22"), false),
+            ("Date", one("yesterday"), true),
+            ("GPSCoordinate", one("10,20,30N"), false),
+            ("GPSCoordinate", one("north"), true),
+            // `TechNote 0010` A020 admits any string of these.
+            ("Rational", one("half"), false),
+            ("URI", one("anything"), false),
+            ("Bag Integer", bag("12"), false),
+            ("Bag Integer", bag("twelve"), true),
+            ("Lang Alt", alt(" xml:lang=\"x-default\""), false),
+            ("Lang Alt", alt(""), true),
+            ("Open Choice of Integer", one("12"), false),
+            ("Closed Choice of Integer", one("twelve"), true),
+            ("Closed Choice of Text", bag("a"), true),
+            ("Open Choice", one("a"), false),
+            ("Closed Choice", bag("a"), true),
+            ("Bag Open Choice of Date", bag("yesterday"), true),
+        ] {
+            let packet = described_packet(&describing(value_type, &[]), &stated);
+            assert_eq!(
+                breaks(&packet, None).len(),
+                usize::from(wrong),
+                "{value_type}: {stated}"
+            );
+        }
+    }
+
+    /// ISO 19005-2 section 6.6.2.3.3's Tables 3 and 5 give a schema's properties, its value types
+    /// and a value type's fields each an ordered array: another form describes none of them.
+    #[test]
+    fn a_descriptions_list_is_an_ordered_array() {
+        let whole = described_packet(
+            &describing(
+                "Part",
+                &[("Part", "http://example.test/t/", &[("one", "Text")])],
+            ),
+            "",
+        );
+        assert_eq!(extension_container_fields(whole.as_bytes()), []);
+        for list in [
+            "pdfaSchema:property",
+            "pdfaSchema:valueType",
+            "pdfaType:field",
+        ] {
+            let open = format!("<{list}><rdf:Seq>");
+            let at = whole.find(&open).expect("the list is stated");
+            let close = format!("</rdf:Seq></{list}>");
+            let end = whole.rfind(&close).expect("the list ends");
+            let (before, rest) = whole.split_at(at);
+            let inside = &rest[open.len()..end - at];
+            let after = &rest[end - at + close.len()..];
+            let bag = format!("{before}<{list}><rdf:Bag>{inside}</rdf:Bag></{list}>{after}");
+            let text = format!("{before}<{list}>none</{list}>{after}");
+            for stated in [bag, text] {
+                let faults = extension_container_fields(stated.as_bytes());
+                assert!(
+                    faults.iter().any(|fault| fault.named == list),
+                    "{list}: {faults:?}"
+                );
+                assert_eq!(
+                    incomplete_schema_descriptions(stated.as_bytes()),
+                    Some(vec![0]),
+                    "{list}"
+                );
+            }
+        }
     }
 
     /// A custom value type describing no field fixes no form, so a value stated as text breaks

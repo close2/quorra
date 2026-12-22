@@ -335,8 +335,9 @@ impl Exempt {
     /// owner at all. So every content stream in the file is read for its names, owner or not;
     /// a stream that is not one only adds names, which only keeps entries. Read here and not in
     /// [`Self::of`], because only a converter about to remove something pays for it. Empty where
-    /// a walk stopped at a bound, as [`Self::objects`] is: an entry this crate could not show is
-    /// unreferenced is not handed to anything that removes it.
+    /// a walk stopped at a bound, as [`Self::objects`] is, or a content stream did not decode
+    /// whole: an entry this crate could not show is unreferenced is not handed to anything that
+    /// removes it.
     #[must_use]
     pub fn removable_entries(&self, exam: &Examination<'_>) -> Vec<CutEntry> {
         if self.cut.is_empty() {
@@ -346,7 +347,9 @@ impl Exempt {
             document: exam.document,
             lexed: exam.lexed_streams(),
         };
-        let stated = names_any_content_stream_states(streams, exam.objects());
+        let Some(stated) = names_any_content_stream_states(streams, exam.objects()) else {
+            return Vec::new();
+        };
         self.cut
             .iter()
             .filter(|entry| !stated.contains(entry.name.as_bytes()))
@@ -745,6 +748,11 @@ fn inner_spot<'a>(spot: Spot<'a>, owner: Option<&'a Names>, key: &[u8]) -> Spot<
 ///   and a different sentence from the one the standard states. Where the reading is open the
 ///   direction that withdraws no failure is the one this crate takes, and `doc/todo/62` section 3
 ///   says why.
+///
+/// **An owner whose content did not decode whole states every entry of its dictionary** (ADR
+/// 9658): which of them the unread bytes reference is not known, and the exemption is for a
+/// resource its stream *does not* reference. Every entry rather than no owner at all, because a
+/// dictionary two owners share carries the union of their names.
 fn owners(streams: Streams<'_>, objects: &[(ObjectId, Object)]) -> BTreeMap<ObjectId, Names> {
     let document = streams.document;
     let mut found: BTreeMap<ObjectId, Names> = BTreeMap::new();
@@ -759,18 +767,19 @@ fn owners(streams: Streams<'_>, objects: &[(ObjectId, Object)]) -> BTreeMap<Obje
         }
         let mut names = Names::new();
         let mut has_content = false;
+        let mut whole = true;
         // A stream is associated with its own data: a form XObject, a tiling pattern, an
         // annotation appearance. There is always content, even where it is empty.
         if let Object::Stream(_) = object {
             has_content = true;
-            read_stream_names(streams, Some(*id), object, &mut names);
+            whole &= read_stream_names(streams, Some(*id), object, &mut names);
         }
         // A page is associated with the streams its `/Contents` names, and with every stream
         // drawn on it that states no `/Resources` (`Lender`, below).
         if is_page(document, dict) {
             let contents = document.get_key(dict, "Contents");
             has_content |= holds_a_stream(document, &contents);
-            read_names(
+            whole &= read_names(
                 streams,
                 dict.get("Contents").unwrap_or(&Object::Null),
                 &mut names,
@@ -781,8 +790,11 @@ fn owners(streams: Streams<'_>, objects: &[(ObjectId, Object)]) -> BTreeMap<Obje
             for (_, value) in procedures.iter() {
                 let procedure = document.resolve(value);
                 has_content |= holds_a_stream(document, &procedure);
-                read_names(streams, value, &mut names);
+                whole &= read_names(streams, value, &mut names);
             }
+        }
+        if !whole {
+            every_entry_named(document, dict, &mut names);
         }
         if has_content {
             found.insert(*id, names);
@@ -806,6 +818,19 @@ fn owners(streams: Streams<'_>, objects: &[(ObjectId, Object)]) -> BTreeMap<Obje
         found.entry(id).or_default().extend(names);
     }
     found
+}
+
+/// Adds the name of every entry of every category of the `/Resources` `owner` states.
+fn every_entry_named(document: &Document, owner: &Dictionary, into: &mut Names) {
+    let resources = document.get_key(owner, "Resources");
+    let Some(resources) = resources.as_dict() else {
+        return;
+    };
+    for category in CATEGORIES {
+        if let Some(entries) = document.get_key(resources, category).as_dict() {
+            into.extend(entries.iter().map(|(name, _)| name.as_bytes().to_vec()));
+        }
+    }
 }
 
 /// Whether a dictionary states `/Type /Page`.
@@ -843,6 +868,8 @@ fn is_page(document: &Document, dict: &Dictionary) -> bool {
 /// names only keep entries.
 struct Lender<'d> {
     document: &'d Document,
+    /// The page, whose resources dictionary is the one lent.
+    page: &'d Dictionary,
     /// The document again, with what the content survey lexed (ADR 6221).
     streams: Streams<'d>,
     owners: &'d BTreeMap<ObjectId, Names>,
@@ -913,13 +940,13 @@ impl<'d> Lender<'d> {
     /// The names lent to `page` by everything drawn on it that states no `/Resources`.
     fn names_lent_to(
         streams: Streams<'d>,
-        page: &Dictionary,
+        stating: &'d Dictionary,
         stated: &Names,
         owners: &'d BTreeMap<ObjectId, Names>,
     ) -> Names {
         let document = streams.document;
         let page = Placed {
-            dict: page.clone(),
+            dict: stating.clone(),
             place: Place {
                 object: None,
                 through: Vec::new(),
@@ -930,6 +957,7 @@ impl<'d> Lender<'d> {
         };
         let mut lender = Self {
             document,
+            page: stating,
             streams,
             owners,
             seen: BTreeSet::new(),
@@ -1018,15 +1046,18 @@ impl<'d> Lender<'d> {
             }
             _ => return None,
         };
-        let names = value
-            .as_reference()
-            .and_then(|id| self.owners.get(&id))
-            .cloned()
-            .unwrap_or_else(|| {
-                let mut names = Names::new();
-                read_names(self.streams, &contents, &mut names);
-                names
-            });
+        let known = value.as_reference().and_then(|id| self.owners.get(&id));
+        let names = known.cloned().unwrap_or_else(|| {
+            let mut names = Names::new();
+            if !read_names(self.streams, &contents, &mut names) {
+                // What the unread bytes name is looked up in the stream's own dictionary, or in
+                // the page's where it states none.
+                let states_its_own = self.document.get_key(dict, "Resources").as_dict().is_some();
+                let lookup = if states_its_own { dict } else { self.page };
+                every_entry_named(self.document, lookup, &mut names);
+            }
+            names
+        });
         let drawing = Placed {
             dict: dict.clone(),
             place,
@@ -1044,10 +1075,15 @@ impl<'d> Lender<'d> {
 /// Every name any content stream in the file states as an operand, whatever owns it: each page's
 /// `/Contents`, each Type 3 font's glyph procedures, and every stream that states a `/BBox`, a
 /// form `/Subtype` or a `/PatternType` — the forms, appearance streams and tiling patterns
-/// §7.8.2 lists, with or without `/Resources` of their own.
-fn names_any_content_stream_states(streams: Streams<'_>, objects: &[(ObjectId, Object)]) -> Names {
+/// §7.8.2 lists, with or without `/Resources` of their own. `None` where one of them did not
+/// decode whole, since what it names is then not known (ADR 9658).
+fn names_any_content_stream_states(
+    streams: Streams<'_>,
+    objects: &[(ObjectId, Object)],
+) -> Option<Names> {
     let document = streams.document;
     let mut names = Names::new();
+    let mut whole = true;
     for (id, object) in objects {
         let dict = match object {
             Object::Dictionary(dict) => dict,
@@ -1062,14 +1098,14 @@ fn names_any_content_stream_states(streams: Streams<'_>, objects: &[(ObjectId, O
                     .as_name()
                     .is_some_and(|kind| kind.0.as_ref() == b"Form"))
         {
-            read_stream_names(streams, Some(*id), object, &mut names);
+            whole &= read_stream_names(streams, Some(*id), object, &mut names);
         }
         if document
             .get_key(dict, "Type")
             .as_name()
             .is_some_and(|kind| kind.0.as_ref() == b"Page")
         {
-            read_names(
+            whole &= read_names(
                 streams,
                 dict.get("Contents").unwrap_or(&Object::Null),
                 &mut names,
@@ -1077,11 +1113,11 @@ fn names_any_content_stream_states(streams: Streams<'_>, objects: &[(ObjectId, O
         }
         if let Object::Dictionary(procedures) = document.get_key(dict, "CharProcs") {
             for (_, value) in procedures.iter() {
-                read_names(streams, value, &mut names);
+                whole &= read_names(streams, value, &mut names);
             }
         }
     }
-    names
+    whole.then_some(names)
 }
 
 /// Whether a `/Contents` or glyph procedure value is, or holds, a stream.
@@ -1116,13 +1152,19 @@ fn holds_a_stream(document: &Document, value: &Object) -> bool {
 ///
 /// `stated` is the value as its owner states it, so that a stream named by reference is known by
 /// its object, which is what the content survey keeps its lexing under.
-fn read_names(streams: Streams<'_>, stated: &Object, into: &mut Names) {
+///
+/// Answers whether every stream was read whole, as [`read_stream_names`] does.
+#[must_use]
+fn read_names(streams: Streams<'_>, stated: &Object, into: &mut Names) -> bool {
     let document = streams.document;
     match document.resolve(stated) {
         Object::Array(items) => {
+            let mut whole = true;
             for item in items.iter() {
-                read_stream_names(streams, item.as_reference(), &document.resolve(item), into);
+                let object = document.resolve(item);
+                whole &= read_stream_names(streams, item.as_reference(), &object, into);
             }
+            whole
         }
         object => read_stream_names(streams, stated.as_reference(), &object, into),
     }
@@ -1137,32 +1179,41 @@ fn read_names(streams: Streams<'_>, stated: &Object, into: &mut Names) {
 /// ([`image_dictionary_names`], ADR 6358), because the survey steps over the dictionary with the
 /// data; and where one of its images ends elsewhere than this reading ends it, or the survey never
 /// lexed the stream, the whole stream is lexed.
+///
+/// Answers whether the names are the whole stream's: not where its data was refused, and not where
+/// the decode stopped short of what the stream holds. A stream the survey lexed is one it read to
+/// its end.
+#[must_use]
 fn read_stream_names(
     streams: Streams<'_>,
     id: Option<ObjectId>,
     object: &Object,
     into: &mut Names,
-) {
+) -> bool {
     let Object::Stream(stream) = object else {
-        return;
+        return true;
     };
     let surveyed = id.and_then(|id| streams.lexed?.get(&id));
     if let Some(lexing) = surveyed
         && lexing.stepped_over.is_empty()
     {
         into.extend(lexing.names.iter().cloned());
-        return;
+        return true;
     }
     let document = streams.document;
-    let Some(data) = document.decoded_stream_data(stream) else {
-        return;
+    // not a repair: a decline — the caller is told the names were not read, and takes every entry
+    // the stream could name as named.
+    let Ok(decoded) = document.decoded_stream_data_reported(stream) else {
+        return false;
     };
+    let whole = !decoded.damage.is_some_and(pdf_syntax::Damage::stops_short);
+    let data = decoded.data;
     if let Some(lexing) = surveyed
         && let Some(images) = image_dictionary_names(document, &data, &lexing.stepped_over)
     {
         into.extend(lexing.names.iter().cloned());
         into.extend(images);
-        return;
+        return whole;
     }
     let mut lexer = Lexer::new(&data);
     let mut image_at = None;
@@ -1187,6 +1238,7 @@ fn read_stream_names(
             _ => {}
         }
     }
+    whole
 }
 
 /// The names the dictionaries of a stream's inline images state, where the content survey stepped

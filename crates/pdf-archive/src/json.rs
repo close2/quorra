@@ -26,7 +26,7 @@
 //!   - `tolerated`: [`crate::Judgement::tolerated`];
 //!   - `amended_by`: `null` or `{ "issue", "standard", "change" }`;
 //!   - `clarified_by`: `null` or `{ "note", "item", "parts", "change" }`;
-//!   - `noted`: `[{ "issue", "says" }]`;
+//!   - `noted`: `[{ "issue", "says" }]`, `issue` `null` where the note is about no erratum;
 //!   - `withdrawn`: [`crate::Judgement::withdrawn`].
 //! - `cuts`: where the reading stopped at a bound, each `{ "bound", "at", "spent", "limit",
 //!   "not_read" }`.
@@ -192,7 +192,11 @@ fn judgement(judgement: &Judgement) -> Json {
         .iter()
         .map(|note| {
             Json::Object(vec![
-                ("issue", Json::Count(u64::from(note.issue))),
+                (
+                    "issue",
+                    note.issue
+                        .map_or(Json::Null, |issue| Json::Count(u64::from(issue))),
+                ),
                 ("says", Json::text(note.says)),
             ])
         })

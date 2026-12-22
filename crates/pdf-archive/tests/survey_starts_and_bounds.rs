@@ -661,3 +661,30 @@ fn a_long_stream_of_few_tokens_is_charged_for_its_length() {
     let objects = one_page(page, &content, vec![form(resources, &padded), font]);
     assert_eq!(cuts(&report(&objects, FOUR)), ["archive/survey-tokens"]);
 }
+
+/// A page's own content is charged for its length as a form's is: many pages naming one long stream
+/// of white space are stopped, and said.
+#[test]
+fn a_pages_long_content_of_few_tokens_is_charged_for_its_length() {
+    let pages = 700;
+    let mut kids = String::new();
+    for page in 4..pages + 4 {
+        let _ = write!(kids, "{page} 0 R ");
+    }
+    let content = format!("0 g{}", " ".repeat(1 << 20));
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        format!("<< /Type /Pages /Kids [{kids}] /Count {pages} /MediaBox [0 0 9 9] >>"),
+        format!(
+            "<< /Length {} >>\nstream\n{content}\nendstream",
+            content.len()
+        ),
+    ];
+    for _ in 0..pages {
+        objects.push("<< /Type /Page /Parent 2 0 R /Contents 3 0 R >>".to_owned());
+    }
+    assert_eq!(cuts(&report(&objects, FOUR)), ["archive/survey-tokens"]);
+    // As many pages of short content reach no bound.
+    objects[2] = "<< /Length 3 >>\nstream\n0 g\nendstream".to_owned();
+    assert_eq!(cuts(&report(&objects, FOUR)), [] as [&str; 0]);
+}

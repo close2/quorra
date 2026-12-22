@@ -425,7 +425,7 @@ impl Rewriter<'_> {
         out: &mut Dictionary,
         applied: &mut BTreeMap<Rewrite, usize>,
     ) -> bool {
-        let mut changed = false;
+        let mut changed = self.state_the_metadata_subtype(id, out);
         if self.wants(Rewrite::WidgetAppearance)
             && let Some(stream) = self.field_appearances.and_then(|built| built.at.get(&id))
         {
@@ -448,6 +448,25 @@ impl Rewriter<'_> {
         changed |= self.edit_interactive_form(Site::Object(id), out, applied);
         changed |= self.forget_embedded_files(Some(id), out, applied);
         changed
+    }
+
+    /// States `/Subtype /XML` in a metadata stream that [`Rewrite::MetadataStreamType`] gives its
+    /// `/Type`.
+    ///
+    /// ISO 32000-2 Table 347 requires both entries and gives each its one value, so the two are one
+    /// correction at one population, counted where the `/Type` is written (ADR 9653).
+    fn state_the_metadata_subtype(&self, id: ObjectId, out: &mut Dictionary) -> bool {
+        let owed = self.wants(Rewrite::MetadataStreamType)
+            && self
+                .untyped_metadata
+                .is_some_and(|sites| sites.at.contains(&id));
+        if owed {
+            out.insert(
+                Name::new(&b"Subtype"[..]),
+                Object::Name(Name::new(&b"XML"[..])),
+            );
+        }
+        owed
     }
 
     /// Takes every removed file out of the `/Names` arrays this dictionary reaches directly.

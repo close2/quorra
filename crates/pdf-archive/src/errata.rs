@@ -129,8 +129,9 @@ static ERRATA: &[(&str, Erratum)] = &[
     ),
 ];
 
-/// A sentence a verdict carries because the erratum it applied is still unsettled where it is
-/// decided, printed beside the row a document *exercised* it on.
+/// A sentence a verdict carries because of how it was reached: the erratum it applied is still
+/// unsettled where it is decided, or the row took something on the file's own word. Printed beside
+/// the row a document *exercised* it on.
 ///
 /// Not an [`Erratum`], and not carried in the erratum table [`amending`] reads: that table names
 /// a row once and the report prints it under every failure of the row, whereas a note is owed by
@@ -139,11 +140,31 @@ static ERRATA: &[(&str, Erratum)] = &[
 /// the erratum's verdict as a failure is. A predicate states it through [`crate::Findings::note`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Note {
-    /// The issue number in `pdf-association/pdf-issues` the note is about.
-    pub issue: u32,
+    /// The issue number in `pdf-association/pdf-issues` the note is about, where it is about one.
+    pub issue: Option<u32>,
     /// The note, in one sentence a person reads beside the verdict.
     pub says: &'static str,
 }
+
+impl Note {
+    /// What a report prints before [`Self::says`].
+    #[must_use]
+    pub fn label(&self) -> String {
+        self.issue.map_or_else(
+            || "note".to_owned(),
+            |issue| format!("note on erratum #{issue}"),
+        )
+    }
+}
+
+/// An embedded file's declaration of part 1, said wherever one is met: both lists of admitted
+/// parts include it, and this crate holds no file to it (`doc/questions/A17`), so the row neither
+/// fails such a file nor has judged it (ADR 9657).
+pub const EMBEDDED_PART_ONE: Note = Note {
+    issue: None,
+    says: "an embedded file declares part 1 of ISO 19005, which this row admits and this \
+           validator does not check, so its conformance is taken on its declaration",
+};
 
 /// Erratum #77's direction, said wherever a font's `CIDFont` and `CMap` supplements differ.
 ///
@@ -152,7 +173,7 @@ pub struct Note {
 /// dated revision and parked it for a white paper, so a verdict that turned on the direction says
 /// which direction it applied and that the question is open there (ADR 3605).
 pub const SUPPLEMENT_DIRECTION: Note = Note {
-    issue: 77,
+    issue: Some(77),
     says: "this font's CIDFont and CMap state different supplements, so the comparison's \
            direction decides this row: it applies CIDFontSupplement <= CMapSupplement as the \
            ISO 19005-4 errata page publishes erratum #77 for 6.2.10.3.1 (pdf-association/\

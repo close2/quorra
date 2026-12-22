@@ -2,12 +2,13 @@
 
 use crate::finding::Where;
 use crate::repairs;
+use pdf_model::content::reader::ContentReader;
 use pdf_syntax::{BoundClass, Cut, Name, Object, Site};
 
 use super::{
-    Context, DeviceColour, DeviceFamily, IccProfile, IccSelection, MAX_OBSERVATIONS,
-    MissingInStream, MissingResource, MovingShow, Observation, Route, SpaceKind, Walk, device_uses,
-    icc_uses,
+    BYTES_PER_TOKEN, Context, DeviceColour, DeviceFamily, IccProfile, IccSelection,
+    MAX_OBSERVATIONS, MissingInStream, MissingResource, MovingShow, Observation, Route, SpaceKind,
+    Walk, device_uses, icc_uses,
 };
 
 impl Walk<'_> {
@@ -232,6 +233,13 @@ impl Walk<'_> {
     pub(super) fn stop_short(&mut self, bound: &'static BoundClass, at: Site, limit: usize) {
         self.survey.stopped_short = true;
         self.cut(bound, at, limit);
+    }
+
+    /// Charges the allowance for the length of the content `reader` has just read, a page's own as
+    /// much as a nested stream's: white space and comments are read and hand over no token.
+    pub(super) fn charge_length(&mut self, reader: &ContentReader<'_, true>) {
+        let length = u64::try_from(reader.offset() / BYTES_PER_TOKEN).unwrap_or(u64::MAX);
+        self.budget = self.budget.saturating_sub(length);
     }
 
     /// One named resource as the resources in force define it, with no side effect.

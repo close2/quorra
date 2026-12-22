@@ -58,7 +58,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use pdf_model::Pages;
 use pdf_model::structure::{Child, MarkInfo, StandardNamespace, StandardType, Tree};
 use pdf_syntax::walk::WALK_ENTRIES;
-use pdf_syntax::{Allowance, Depth, Dictionary, Document, Mode, Object, ObjectId, Walk};
+use pdf_syntax::{Allowance, Cut, Depth, Dictionary, Document, Mode, Object, ObjectId, Site, Walk};
 
 use crate::Examination;
 use crate::finding::{Findings, Where};
@@ -928,8 +928,7 @@ pub fn embedded_file_fails(
 }
 
 /// What judging each embedded file stream of one document found, by the stream's object, the
-/// embedding depth it was judged at and the part the enclosing document is held to: the sentence to record against every specification that
-/// names the stream, or `None` where there is nothing to record.
+/// embedding depth it was judged at and the part the enclosing document is held to.
 ///
 /// **Why a memo, and why on the document** (review 2500, W10; ADR 5614): judging a stream decodes
 /// it, opens it and runs the whole table over it, and N specifications naming one stream made N
@@ -941,7 +940,19 @@ pub fn embedded_file_fails(
 /// converter's own question ([`embedded_file_fails`]) and the conversion's second validation all
 /// find it.
 #[derive(Default)]
-struct EmbeddedVerdicts(Mutex<HashMap<(ObjectId, usize, Part), Option<String>>>);
+struct EmbeddedVerdicts(Mutex<HashMap<(ObjectId, usize, Part), EmbeddedVerdict>>);
+
+/// What judging one embedded file stream found.
+#[derive(Clone)]
+enum EmbeddedVerdict {
+    /// Nothing to record.
+    Conforms,
+    /// The file declares part 1, whose requirements this crate does not hold it to
+    /// (`doc/questions/A17`): nothing to record, and the row says so.
+    TakenOnItsDeclaration,
+    /// The sentence to record.
+    Fails(String),
+}
 
 /// [`embedded_file_is_itself_pdfa`] over one specification, found at `place`.
 fn judge_specification(
@@ -951,15 +962,10 @@ fn judge_specification(
     part: Part,
     findings: &mut Findings,
 ) {
-    let files = document.get_key(specification, "EF");
-    let Some(files) = files.as_dict() else {
-        return;
-    };
     let verdicts = document.derived::<EmbeddedVerdicts>();
     let mut seen = BTreeSet::new();
-    for key in EMBEDDED_FILE_STREAM_KEYS {
-        let entry = files.get(key);
-        let id = entry.and_then(Object::as_reference);
+    for (key, entry) in embedded_streams(document, specification) {
+        let id = entry.as_reference();
         // One stream filed under two keys is one embedded file, and reporting it twice would
         // count two faults against a document that has one.
         if let Some(id) = id
@@ -967,7 +973,7 @@ fn judge_specification(
         {
             continue;
         }
-        let object = document.get_key(files, key);
+        let object = document.resolve(&entry);
         let Some(stream) = object.as_stream() else {
             continue;
         };
@@ -981,7 +987,8 @@ fn judge_specification(
                 .cloned()
         });
         let verdict = remembered.unwrap_or_else(|| {
-            let verdict = judge_stream(document, stream, part);
+            let at = id.map_or(Site::WholeFile, Site::Object);
+            let verdict = judge_stream(document, at, stream, part);
             if let Some(id) = id {
                 verdicts
                     .0
@@ -991,10 +998,46 @@ fn judge_specification(
             }
             verdict
         });
-        if let Some(sentence) = verdict {
-            findings.record(place.clone().named((*key).to_owned()), sentence);
+        match verdict {
+            EmbeddedVerdict::Conforms => {}
+            EmbeddedVerdict::TakenOnItsDeclaration => {
+                findings.note(crate::errata::EMBEDDED_PART_ONE);
+            }
+            EmbeddedVerdict::Fails(sentence) => {
+                findings.record(place.clone().named(key.to_owned()), sentence);
+            }
         }
     }
+}
+
+/// Every embedded file stream one file specification names, as it names it, with the entry it is
+/// named under.
+///
+/// The `/EF` dictionary's (ISO 32000-2 §7.11.3, Table 43) and then `/RF`'s, each of whose values is
+/// a related files array of pairs. Of a pair §7.11.4.2 says
+///
+/// > the second element shall be an embedded file stream holding the file's contents.
+///
+/// so a related file is embedded as surely as the file it is related to, and both parts bind an
+/// embedded file however the specification reaches it (ADR 9657).
+fn embedded_streams(
+    document: &Document,
+    specification: &Dictionary,
+) -> Vec<(&'static str, Object)> {
+    let mut out = Vec::new();
+    if let Some(files) = document.get_key(specification, "EF").as_dict() {
+        for key in EMBEDDED_FILE_STREAM_KEYS {
+            out.extend(files.get(key).map(|entry| (*key, entry.clone())));
+        }
+    }
+    if let Some(related) = document.get_key(specification, "RF").as_dict() {
+        for key in EMBEDDED_FILE_STREAM_KEYS {
+            let pairs = document.get_key(related, key);
+            let (pairs, _) = pairs.as_array().unwrap_or_default().as_chunks::<2>();
+            out.extend(pairs.iter().map(|[_, entry]| ("RF", entry.clone())));
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -1004,13 +1047,27 @@ thread_local! {
 }
 
 /// One embedded file stream, decoded and held to whatever part of ISO 19005 its bytes claim, inside
-/// a document held to `part`: the sentence a specification naming it is reported with, or `None`.
-fn judge_stream(document: &Document, stream: &pdf_syntax::Stream, part: Part) -> Option<String> {
+/// a document held to `part`.
+///
+/// What of the embedded file this reader left unread is a cut of the enclosing document's, `at` the
+/// stream: a file read in part has not been shown to conform (ADR 4397, ADR 9657).
+fn judge_stream(
+    document: &Document,
+    at: Site,
+    stream: &pdf_syntax::Stream,
+    part: Part,
+) -> EmbeddedVerdict {
     #[cfg(test)]
     STREAMS_JUDGED.set(STREAMS_JUDGED.get().saturating_add(1));
     match document.decoded_stream_data_reported(stream) {
-        Ok(decoded) => judge_embedded(decoded.data, part),
-        Err(refusal) => Some(undecoded(&refusal)),
+        Ok(decoded) => {
+            let (verdict, cuts) = judge_embedded(decoded.data, part);
+            for cut in cuts {
+                document.record_cut(Cut { at, ..cut });
+            }
+            verdict
+        }
+        Err(refusal) => EmbeddedVerdict::Fails(undecoded(&refusal)),
     }
 }
 
@@ -1058,17 +1115,19 @@ fn undecoded(refusal: &pdf_syntax::StreamRefusal) -> String {
     )
 }
 
-/// One embedded file's bytes, held to whatever part of ISO 19005 they claim.
-fn judge_embedded(bytes: Arc<[u8]>, part: Part) -> Option<String> {
+/// One embedded file's bytes, held to whatever part of ISO 19005 they claim, with the bounds its
+/// own report ran out of.
+fn judge_embedded(bytes: Arc<[u8]>, part: Part) -> (EmbeddedVerdict, Vec<Cut>) {
+    let fails = |sentence: String| (EmbeddedVerdict::Fails(sentence), Vec::new());
     let Ok(embedded) = Document::open(bytes) else {
-        return Some(
+        return fails(
             "an embedded file does not open as a PDF document, so it conforms to no part of \
              ISO 19005"
                 .to_owned(),
         );
     };
     let Some(declared) = super::metadata::declared_part(&embedded) else {
-        return Some(
+        return fails(
             "an embedded PDF document states no part of ISO 19005 in its identification schema, \
              so nothing establishes the conformance the clause makes the condition of embedding \
              it"
@@ -1076,22 +1135,37 @@ fn judge_embedded(bytes: Arc<[u8]>, part: Part) -> Option<String> {
         );
     };
     if !admitted(part).contains(&declared.as_str()) {
-        return Some(format!(
+        return fails(format!(
             "an embedded file declares part {} of ISO 19005, and {}",
             super::metadata::short(&declared),
             admitted_in_words(part)
         ));
     }
     // Part 1, which both lists admit, is not a target this crate holds (`doc/questions/A17`).
-    let target = super::metadata::declared_target(&embedded)?;
-    let _descent = Descent::one_level()?;
+    let Some(target) = super::metadata::declared_target(&embedded) else {
+        return (EmbeddedVerdict::TakenOnItsDeclaration, Vec::new());
+    };
+    let Some(_descent) = Descent::one_level() else {
+        let count = |figure| u64::try_from(figure).unwrap_or(u64::MAX);
+        let cut = Cut {
+            bound: &repairs::EMBEDDED_DOCUMENT_DEPTH,
+            at: Site::WholeFile,
+            spent: count(MAX_EMBEDDING_DEPTH.saturating_add(1)),
+            limit: count(MAX_EMBEDDING_DEPTH),
+        };
+        return (EmbeddedVerdict::Conforms, vec![cut]);
+    };
     let report = crate::check(&embedded, target);
-    report.failures().next().map(|failure| {
-        format!(
-            "an embedded file declares {target} and does not conform to it: {}",
-            failure.id
-        )
-    })
+    let verdict = report
+        .failures()
+        .next()
+        .map_or(EmbeddedVerdict::Conforms, |failure| {
+            EmbeddedVerdict::Fails(format!(
+                "an embedded file declares {target} and does not conform to it: {}",
+                failure.id
+            ))
+        });
+    (verdict, report.cuts)
 }
 
 /// ISO 19005-4 section A.2, which is the one requirement Annex A adds rather than relaxes.
@@ -1245,6 +1319,9 @@ fn order_entries(
 ///
 /// > Every optional content group shall be included in this array.
 ///
+/// An entry of `/OCGs` that resolves to no dictionary is no group of the file (§8.11.2.1), and a
+/// reference to an object the file does not define is null (§7.3.10), so neither is counted.
+///
 /// The `Order` rule is read over that array's population, so a group outside it is a group the
 /// rule could not otherwise count, and the conversion that completes `Order` completes `/OCGs` in
 /// the same step (ADR 3836).
@@ -1261,7 +1338,10 @@ fn order_lists_every_group(exam: &Examination<'_>, findings: &mut Findings) {
         .get_key(properties, "OCGs")
         .as_array()
         .map_or_default(|array| array.iter().filter_map(Object::as_reference).collect());
-    let groups: BTreeSet<ObjectId> = optional_content_groups(document).into_iter().collect();
+    let groups: BTreeSet<ObjectId> = optional_content_groups(document)
+        .into_iter()
+        .filter(|id| document.get(*id).as_dict().is_some())
+        .collect();
     if groups.is_empty() {
         return;
     }
@@ -1483,13 +1563,16 @@ mod tests {
     use pdf_syntax::{Document, Object, ObjectId};
 
     use super::{
+        EmbeddedVerdict, STREAMS_JUDGED, embedded_file_is_itself_pdfa, is_media_type,
+        judge_embedded,
+    };
+    use super::{
         Findings, MAX_ORDER_DEPTH, REQUIREMENTS, configuration_names, file_and_unicode_names,
         no_alternate_presentations, no_automatic_states, no_presentation_steps,
         no_requirements_dictionary, order_entries, order_lists_every_group, order_walk,
         pdfa_4f_carries_embedded_files, relationship_stated,
         role_map_terminates_at_a_standard_type, structure_tree_root,
     };
-    use super::{STREAMS_JUDGED, embedded_file_is_itself_pdfa, is_media_type, judge_embedded};
     use super::{
         associated_file_media_type, catalog_language_identifier, element_language_identifiers,
     };
@@ -2052,8 +2135,14 @@ mod tests {
                  {packet}\nendstream\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF"
             )
         };
-        let verdict = |part: &str, container: Part| {
-            judge_embedded(declaring(part).into_bytes().into(), container)
+        let verdict = |part: &str, container: Part| match judge_embedded(
+            declaring(part).into_bytes().into(),
+            container,
+        )
+        .0
+        {
+            EmbeddedVerdict::Fails(sentence) => Some(sentence),
+            EmbeddedVerdict::Conforms | EmbeddedVerdict::TakenOnItsDeclaration => None,
         };
         let refused = |sentence: Option<String>| {
             sentence.is_some_and(|sentence| sentence.contains("admits an embedded file only"))

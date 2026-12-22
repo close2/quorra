@@ -2799,8 +2799,8 @@ ISO 19005-2 6.4.2, ISO 19005-4 6.4.2 · all six · `forms/no-needs-rendering`
   the resource.
 
 #### `signatures/signature-widgets-meet-the-annotation-rules`
-ISO 19005-2 6.4.3, ISO 19005-4 6.5.1 · all six · **built in session 957** (routed to the three
-annotation rows it names)
+ISO 19005-2 6.4.3, ISO 19005-4 6.5.1 · all six · **built in session 957** (routed to the
+annotation rows its two subclauses state)
 
 - **Mitigation** — none of its own: the requirement asks the annotation flag and appearance rules
   again of a signature field's widget, and the converter already answers those where the annotation
@@ -2810,6 +2810,8 @@ annotation rows it names)
 - **By target** — none.
 - **From a configuration** — nothing, and offering something would be worse than nothing: an
   operator would be configuring a loss to work around a routing bug.
+- **A widget no page lists** is judged by this row alone, for its appearance as for its flags, and
+  no annotation rewrite reaches it, so the file is refused by name (ADR 9655).
 - **Departure** — not applicable; the requirement is a compound of others that have their own
   entries.
 
@@ -2955,7 +2957,8 @@ ISO 19005-2 6.6.2.1, ISO 19005-4 6.7.2.1, by way of ISO 32000-2 §14.3.2 Table 3
   streams that state `/Type /Metadata` and the streams a `/Metadata` entry names; the packet rows
   read the same population.
 - **Mitigation** — `Mechanical`, `Rewrite::MetadataStreamType`: the stream states `/Type
-  /Metadata` and nothing else of it changes. Its holder's entry already says what it is.
+  /Metadata` and `/Subtype /XML`, the one value Table 347 gives each, and nothing else of it
+  changes (ADR 9653). Its holder's entry already says what it is.
 - **By target** — none.
 - **From a configuration** — nothing.
 - **Departure** — **B**, and pointless.
@@ -3109,6 +3112,8 @@ the `discard` for an absent one
   1087 and `pdf_model::xmp::respell` are the writer; `pdf_archive::extension_container_fields`
   separates the two kinds of fault, so the converter cuts exactly what the requirement's own row
   reported.
+  A description's list stated as a bag is restated as the ordered array Tables 3 and 5 give it, its
+  items in the order they stand in (ADR 9654).
   **For a field that is absent there is still none that keeps the description honest.** What is
   missing is a name for the
   schema, a description of what a property means, or the category saying whether a value is derived
@@ -3596,7 +3601,7 @@ and are struck from the list here as they were struck from `decision.rs`'s `REFU
   by the output's own verdict.
 - `signatures/signature-widgets-meet-the-annotation-rules` — **routing**, as the entry said, and it
   needed a fifth kind of answer in the decision table rather than a rewrite: `Answer::AsUnderlying`
-  takes the compound row's decision from the three annotation rows it names.
+  takes the compound row's decision from the annotation rows it names.
 
 **Four more were built in the nine-hundred-and-sixty-second session** (ADR 0965), and are struck
 here as they were struck from `REFUSED_BY_NAME`:
