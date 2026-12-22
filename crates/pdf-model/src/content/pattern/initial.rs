@@ -11,7 +11,7 @@ use crate::icc::Rendering;
 
 use crate::content::GraphicsState;
 use crate::content::colour::{BlackPoint, Intent};
-use crate::content::run::narrow;
+use crate::narrowing::finite;
 
 /// The graphics state a shading pattern's *definition* is evaluated under (ISO 32000-2 §11.6.7).
 ///
@@ -165,8 +165,8 @@ impl PatternInitial {
         if let Object::Name(intent) = document.get_key(&state, "RI") {
             augmented.intent = Intent::read(intent.as_bytes());
         }
-        if let Some(tolerance) = document.get_key(&state, "SM").as_number() {
-            augmented.smoothness = Some(narrow(tolerance));
+        if let Some(tolerance) = document.get_key(&state, "SM").as_number().and_then(finite) {
+            augmented.smoothness = Some(tolerance);
         }
         let read = BlackGeneration::read(document, &state, augmented.black_generation.as_deref());
         augmented.black_generation = read.pair;

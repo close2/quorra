@@ -413,13 +413,9 @@ fn with_the_annotations_opacity(
     );
     state.insert(Name::new(b"CA".to_vec()), Object::Real(f64::from(stroke)));
     state.insert(Name::new(b"ca".to_vec()), Object::Real(f64::from(fill)));
-    // not a repair: the resources of a stream this program built; a construction files at most
-    // its own `Mul` there, so the name is free.
-    let mut states = resources
-        .get("ExtGState")
-        .and_then(Object::as_dict)
-        .cloned()
-        .unwrap_or_default();
+    // A construction files at most its own `Mul` there and `/DR` names no state of this program's,
+    // so the name is free.
+    let mut states = resource_category(document, &resources, "ExtGState");
     states.insert(Name::new(OPACITY_STATE.to_vec()), Object::Dictionary(state));
     resources.insert(Name::new(b"ExtGState".to_vec()), Object::Dictionary(states));
     let mut selected = b"/".to_vec();
@@ -956,7 +952,7 @@ pub(crate) fn construct(
         content,
         report: painted.report.map(|refusal| refusal.detail()),
         stood_in,
-        resources: stream.finish(),
+        resources: stream.finish(document),
         bounded,
     }
 }
@@ -1107,7 +1103,7 @@ pub(crate) fn regenerate(
         // A font the layout invented — a stand-in for a name `/DR` does not define, or the face a
         // person's value is set in (ADR 6093) — is named by the spliced `Tf`, so it goes in
         // under that name, as a constructed stream's does.
-        resources: with_stand_in_font(resources, invented),
+        resources: with_stand_in_font(document, resources, invented),
         report,
         laid_out: true,
     })
@@ -1242,6 +1238,21 @@ fn stream_resources(document: &Document, stream: &pdf_syntax::Stream) -> Diction
     )
 }
 
+/// The dictionary `resources` gives `category`, to be added to; an empty one where it gives none.
+///
+/// Table 34 makes every category a dictionary, and §7.3.10 lets any value be an indirect
+/// reference to it, so the entry is resolved before it is read: a reference taken as written is
+/// no dictionary, and adding to the empty one in its place would lose every resource the category
+/// names. One that resolves to another type is read as empty and logged (ADR 9727).
+fn resource_category(document: &Document, resources: &Dictionary, category: &str) -> Dictionary {
+    dictionary_entry(
+        document,
+        resources,
+        category,
+        &crate::repair::RESOURCE_CATEGORY_NOT_A_DICTIONARY,
+    )
+}
+
 /// Copies `/DR`'s resources into a stream's own, keeping the stream's where both name one.
 ///
 /// §12.7.4.3 states the precedence:
@@ -1251,25 +1262,34 @@ fn stream_resources(document: &Document, stream: &pdf_syntax::Stream) -> Diction
 /// > corresponding value from the DR dictionary.
 ///
 /// "The same name" is the *resource's* name rather than the category's, so the merge is two
-/// levels deep: a stream that names a `/Font` of its own still gains `/DR`'s other fonts.
+/// levels deep: a stream that names a `/Font` of its own still gains `/DR`'s other fonts. Either
+/// side may write a category as a reference (§7.3.10), so both are resolved before they are merged;
+/// a category only `/DR` has is taken as it is written.
 fn with_default_resources(document: &Document, mut resources: Dictionary) -> Dictionary {
     let defaults = default_resources(document);
     for (category, entry) in defaults.iter() {
-        let Some(from_default) = entry.as_dict() else {
-            if resources.get_by_name(category).is_none() {
-                resources.insert(category.clone(), entry.clone());
-            }
+        let own = resources
+            .get_by_name(category)
+            .map(|own| document.resolve(own));
+        let Some(own) = own.filter(|own| !own.is_null()) else {
+            resources.insert(category.clone(), entry.clone());
             continue;
         };
-        let own = resources.get_by_name(category);
-        if own.is_some_and(|own| own.as_dict().is_none()) {
-            // Table 34 gives every category a dictionary; one of another type is read as empty.
+        let from_default = document.resolve(entry);
+        // §14.2's `/ProcSet` is an array, and the stream's own stands.
+        let Some(from_default) = from_default.as_dict() else {
+            continue;
+        };
+        let mut merged = if let Object::Dictionary(own) = own {
+            own
+        } else {
+            // Table 34 gives the category a dictionary; one of another type is read as empty.
             document.record_repair(
                 &crate::repair::RESOURCE_CATEGORY_NOT_A_DICTIONARY,
                 pdf_syntax::Site::WholeFile,
             );
-        }
-        let mut merged = own.and_then(Object::as_dict).cloned().unwrap_or_default();
+            Dictionary::new()
+        };
         for (name, resource) in from_default.iter() {
             if merged.get_by_name(name).is_none() {
                 merged.insert(name.clone(), resource.clone());
@@ -3281,7 +3301,7 @@ fn line(document: &Document, annotation: &Dictionary, stream: &mut Stream) -> Ou
     // ending still points along the line.
     draw_endings(stream, endings, [start, end], border.width, interior);
     if let Some(mark) = caption.drawn {
-        mark.write(stream);
+        mark.write(document, stream);
     }
     Ok(Painted {
         drawn: true,
@@ -3570,7 +3590,7 @@ impl CaptionMark {
     /// A `cm` rather than a `/Matrix`: a constructed appearance is written in the page's own
     /// space, so §12.5.5's placement reduces to the identity and there is nowhere else to put the
     /// turn — the same reason [`Rotation::begin`] writes one for Table 192's `/R`.
-    fn write(self, stream: &mut Stream) {
+    fn write(self, document: &Document, stream: &mut Stream) {
         let [a, b, c, d] = self.axes;
         stream.rotate([a, b, c, d], self.origin);
         stream.set_colour(self.colour, false);
@@ -3579,7 +3599,7 @@ impl CaptionMark {
         // not a repair: the resources of a stream this program is building, not a value the file
         // states.
         let resources = stream.resources.take().unwrap_or_default();
-        stream.resources = Some(with_stand_in_font(resources, self.fonts));
+        stream.resources = Some(with_stand_in_font(document, resources, self.fonts));
     }
 }
 
@@ -4012,6 +4032,7 @@ fn widget(
 
     stream.text.push_str(&laid_out.content);
     stream.resources = Some(with_stand_in_font(
+        document,
         default_resources(document),
         laid_out.fonts,
     ));
@@ -5026,7 +5047,11 @@ fn one_style_laid_out(
     reason: &'static str,
 ) -> Result<variable_text::LaidOut, Owed> {
     let one = crate::rich_text::one_style(document, request)?;
-    let resources = with_stand_in_font(route.resources.clone(), one.font.iter().cloned().collect());
+    let resources = with_stand_in_font(
+        document,
+        route.resources.clone(),
+        one.font.iter().cloned().collect(),
+    );
     let plain = Request {
         text,
         box_: route.box_,
@@ -5612,6 +5637,16 @@ fn text_field_text(document: &Document, field: &Field, value: &Object) -> Option
     Some(text)
 }
 
+/// A value a person types, as the edit's own statement of it.
+fn typed(value: Option<&Object>) -> FieldValue<'_> {
+    FieldValue::Edited {
+        value,
+        indices: None,
+        on: None,
+        flags: crate::forms_data::FlagChange::Unchanged,
+    }
+}
+
 /// How much of a value one widget will take, where §12.7.5.3's Table 231 bit 24 binds.
 ///
 /// > If set, the field shall not scroll (horizontally for single-line fields, vertically for
@@ -5638,75 +5673,47 @@ pub(crate) fn accepted_prefix(
     annotation: &Dictionary,
     value: &str,
 ) -> Option<usize> {
-    let field = Field::read(
-        document,
-        annotation,
-        FieldValue::Edited {
-            value: None,
-            indices: None,
-            on: None,
-            flags: crate::forms_data::FlagChange::Unchanged,
-        },
-    );
+    let field = Field::read(document, annotation, typed(None));
     if field.cyclic || field.kind != Some(FieldKind::Text) || field.flags & FLAG_DO_NOT_SCROLL == 0
     {
         return None;
     }
 
-    // The same box the appearance is laid out in, arrived at the same way: `/Rect` turned into
-    // the widget's own axes and inset by the border that would otherwise strike the text
-    // through. A different box here would accept text the appearance then clips.
-    // not a repair: an absent or malformed `/Rect` is refused as `Refusal::Missing("/Rect")` where
-    // the appearance is built, and this query has no frame to answer with.
-    let rect = rectangle(document, annotation).ok()?;
+    // The box and the layout are the ones the value is drawn in: [`frame`]'s, which the caret is
+    // answered from too, and [`field_text`]'s, which echoes a password, takes a rich text string's
+    // default style and falls back to this program's own face as the appearance does. A box or a
+    // size of this function's own would accept text the appearance then clips (ADR 9729).
+    let view = crate::view::AnnotationView {
+        value: typed(None),
+        ..crate::view::AnnotationView::default()
+    };
+    let (box_, _) = frame(document, annotation, view)?;
     let characteristics = document.get_key(annotation, "MK").as_dict().cloned();
     // not a repair: which dictionary the entries are read from, not a value the file states.
     let source = characteristics.as_ref().unwrap_or(annotation);
-    let border = Border::read(document, annotation, source, "BC").ok()?;
-    let rect = Rotation::read(document, source)?.content_box(rect);
-    let box_ = inset(rect, border.width);
-
-    let form = interactive_form_or_empty(document);
-    let sources: Vec<&Dictionary> = field
-        .chain()
-        .into_iter()
-        .chain(std::iter::once(&form))
-        .collect();
-    // What a person types is measured as it is drawn: in `variable_text::FALLBACK_FONT` where no
-    // `/DA` names a face for it (ADR 6093).
-    // not a repair: the empty string is how a person's value with no `/DA` reaches the fallback
-    // face this program chose, the same route `field_text` draws it by, not a value the file states.
-    let default_appearance = variable_text::bytes(document, &sources, "DA").unwrap_or_default();
-    let resources = default_resources(document);
-    let quadding = Quadding::read(document, &sources);
-    let shape = field.text_shape(document, annotation);
-    // Table 231 bit 14 has a password field's characters "echoed in some unreadable form", and
-    // `field_text` echoes them as bullets — so the width that decides whether the field is full
-    // is the bullets' and not the characters'.
-    let password = field.flags & FLAG_PASSWORD != 0;
     // Every prefix the search below tries is set in the same face.
     let fonts = LayoutFonts::new(document);
     let fits = |prefix: &str| {
-        let shown = if password {
-            "\u{2022}".repeat(prefix.chars().count())
-        } else {
-            prefix.to_owned()
-        };
-        let request = Request {
-            text: &shown,
+        let entered = Object::String(pdf_syntax::text_string::encode_text_string(prefix).into());
+        let laid_out = field_text(
+            document,
+            annotation,
+            source,
             box_,
-            default_appearance: &default_appearance,
-            resources: &resources,
-            quadding,
-            shape,
-            asked: Asked::default(),
-            selected: &[],
-            fonts: &fonts,
-            persons: true,
-        };
-        // A layout this crate cannot build says nothing about how much text the box holds, so
-        // it constrains nothing — the report `field_text` raises is the honest answer there.
-        variable_text::lay_out(document, &request).is_ok_and(|laid_out| !laid_out.overflows)
+            typed(Some(&entered)),
+            crate::view::Appearance::Normal,
+            Asked::default(),
+            Format::RAW,
+            &fonts,
+            None,
+        );
+        match laid_out {
+            Ok(Some(laid_out)) => !laid_out.overflows,
+            // not a repair: a layout this crate cannot build says nothing about how much text the
+            // box holds, so it constrains nothing; the report the drawing raises is the honest
+            // answer there. An empty value is laid out as nothing, and fits.
+            Ok(None) | Err(_) => true,
+        }
     };
 
     if fits(value) {
@@ -5817,6 +5824,7 @@ fn free_text(
     };
     stream.text.push_str(&laid_out.content);
     stream.resources = Some(with_stand_in_font(
+        document,
         default_resources(document),
         laid_out.fonts,
     ));
@@ -6176,17 +6184,15 @@ fn is_free_text(document: &Document, annotation: &Dictionary) -> bool {
 /// answers, so the stand-in has to arrive with it or the interpreter would report a missing
 /// resource instead of the missing definition. `/DR`'s own entry always wins, because there is
 /// only a stand-in where `/DR` had none.
-fn with_stand_in_font(mut resources: Dictionary, invented: Vec<(Name, Dictionary)>) -> Dictionary {
+fn with_stand_in_font(
+    document: &Document,
+    mut resources: Dictionary,
+    invented: Vec<(Name, Dictionary)>,
+) -> Dictionary {
     if invented.is_empty() {
         return resources;
     }
-    // not a repair: the resources of a stream this program is building, not a value the file
-    //   states.
-    let mut fonts = resources
-        .get("Font")
-        .and_then(Object::as_dict)
-        .cloned()
-        .unwrap_or_default();
+    let mut fonts = resource_category(document, &resources, "Font");
     for (name, dict) in invented {
         fonts.insert(name, Object::Dictionary(dict));
     }
@@ -7290,22 +7296,16 @@ impl Stream {
     }
 
     /// The resource dictionary this stream needs, with any icon added to its `/XObject`.
-    fn finish(mut self) -> Dictionary {
+    fn finish(mut self, document: &Document) -> Dictionary {
         // not a repair: the resources of a stream this program is building, not a value the file
         // states.
         let mut resources = self.resources.take().unwrap_or_default();
         let Some((name, reference)) = self.icon else {
             return resources;
         };
-        // not a repair: the resources this reader is building, not a value the file states.
-        let key = Name::new(b"XObject".to_vec());
-        let mut forms = resources
-            .get_by_name(&key)
-            .and_then(Object::as_dict)
-            .cloned()
-            .unwrap_or_default();
+        let mut forms = resource_category(document, &resources, "XObject");
         forms.insert(name, reference);
-        resources.insert(key, Object::Dictionary(forms));
+        resources.insert(Name::new(b"XObject".to_vec()), Object::Dictionary(forms));
         resources
     }
 
@@ -7315,13 +7315,7 @@ impl Stream {
     /// constructed appearance's resources and a collision would draw the document's form instead
     /// of the icon.
     fn form(&mut self, document: &Document, reference: Object, placement: Transform) {
-        let taken = default_resources(document);
-        // not a repair: the names to avoid; no `/XObject` category in `/DR` leaves none to avoid.
-        let taken = taken
-            .get_by_name(&Name::new(b"XObject".to_vec()))
-            .and_then(Object::as_dict)
-            .cloned()
-            .unwrap_or_default();
+        let taken = resource_category(document, &default_resources(document), "XObject");
         let mut name = Name::new(b"Icon".to_vec());
         for suffix in 0..=u8::MAX {
             if taken.get_by_name(&name).is_none() {

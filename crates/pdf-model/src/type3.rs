@@ -49,6 +49,8 @@ use std::sync::Arc;
 use pdf_render::{Point, Transform};
 use pdf_syntax::{Dictionary, Document, Name, Object, ObjectId, Stream};
 
+use crate::narrowing::finite;
+
 /// What is known about a `/CharProcs` dictionary the file states only in part.
 ///
 /// ISO 32000-2 §7.3.7 states no extent for a dictionary beyond its closing `>>`, so the entries
@@ -789,7 +791,7 @@ fn matrix(document: &Document, dict: &Dictionary) -> Option<Transform> {
         return None;
     }
     for (value, item) in values.iter_mut().zip(items.iter()) {
-        *value = narrow(document.resolve(item).as_number()?);
+        *value = finite(document.resolve(item).as_number()?)?;
     }
     if items.len() > values.len() {
         noted(

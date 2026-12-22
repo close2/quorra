@@ -2,7 +2,7 @@
 //! method for the group the table puts each in.
 
 use super::machine::Machine;
-use super::operands::{FlatArray, integer_at, matrix_from, name_at, narrow, number_at, string_at};
+use super::operands::{FlatArray, integer_at, matrix_from, name_at, number_at, string_at};
 
 use pdf_render::Transform;
 use pdf_syntax::{Dictionary, Object};
@@ -17,6 +17,7 @@ use crate::content::report::{
 };
 use crate::content::text::TextObject;
 use crate::content::{GraphicsState, Interpreter};
+use crate::narrowing::finite;
 
 impl Interpreter<'_> {
     /// The text object, text state and text positioning operators of Table 50 (ISO 32000-2 §9.3
@@ -349,12 +350,12 @@ impl Interpreter<'_> {
                 for element in elements {
                     if let Object::String(bytes) = element {
                         self.show_text(bytes, state, text_object);
-                    } else if let Some(adjust) = element.as_number() {
+                    } else if let Some(adjust) = element.as_number().and_then(finite) {
                         // §9.4.3: the amount "shall be subtracted from the current horizontal
                         // or vertical coordinate, depending on the writing mode", in thousandths
                         // of an em scaled by the size — and by the horizontal scaling only in
                         // the horizontal mode, which is where §9.4.4's `Th` sits.
-                        let shift = -narrow(adjust) / 1000.0 * state.text.size;
+                        let shift = -adjust / 1000.0 * state.text.size;
                         let vertical = state.text.font.as_ref().is_some_and(Font::is_vertical);
                         let step = if vertical {
                             Transform::translate(0.0, shift)

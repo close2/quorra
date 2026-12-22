@@ -34,7 +34,7 @@ mod text_ops;
 mod xobject_ops;
 
 pub(super) use machine::{Composed, Leftover};
-pub(super) use operands::{FlatArray, name_at, narrow, number_at};
+pub(super) use operands::{FlatArray, integer_at, name_at, number_at};
 pub(super) use steps::{Step, next_step};
 
 use std::sync::Arc;
@@ -717,6 +717,9 @@ impl Interpreter<'_> {
                 operator: "BDC without EMC".to_owned(),
             });
         }
+        // Nor its §14.8.2.5.3 `ReversedChars` reading the next stream's strings backwards.
+        let reversed = marked.iter().filter(|section| section.reversed).count();
+        self.reversed_chars = self.reversed_chars.saturating_sub(reversed);
         // And it must not leave the *extent* of an unclosed sequence collecting the marks of
         // whatever runs next. A form `XObject` may hold sequences of its own (§14.7.5.2), so
         // this stream's leaked entries are dropped rather than the whole stack: what the

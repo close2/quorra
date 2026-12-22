@@ -694,7 +694,9 @@ cd fuzz && cargo +nightly fuzz run page -- -runs=50000 -fork=6 -rss_limit_mb=409
   #   §9.7.4.3 ranges 65 536 CIDs wide, overlapping, backward, or one dense list — a size a reader
   #   that expands ranges pays for and no document on this disk writes (ADR 1596).
   # `fuzz/seed_self_containing.py` builds a function tree of 20^8 leaves in nine objects, a profile
-  #   one byte past the largest, and a field value that is an array holding itself (review 3170).
+  #   one byte past the largest, a field value that is an array holding itself (review 3170), two
+  #   shadings whose `/Coords` hold something that is no number (review 3223), and a property list of
+  #   dictionaries and arrays nested in turn (review 3211).
   # `doc/todo/02` §2 carries the warning: libFuzzer's fork mode merges the corpus before it fuzzes,
   # and on the seeds `seed_page.py` produces that merge had become most of the wall clock; `cargo
   # fuzz cmin page` writes the reduced set back. `seed_page.py` prints what its seeds *state* — how

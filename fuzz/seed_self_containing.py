@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Seed a target with small files whose objects contain or repeat themselves (review 3170).
+"""Seed a target with small files whose objects contain, repeat or miscount themselves.
 
     python3 fuzz/seed_self_containing.py page fuzz/corpus/page
 
 **Why a generator and not a corpus.** A PDF is a graph (ISO 32000-2 section 7.3.10), and no document
 on this disk writes an array that holds itself, a function tree of 20^8 leaves in nine objects, or a
-name of a hundred thousand parts. Each file here is one of review 3170's findings, whole and small,
-and each is a permanent regression test beside the code it reached; as a seed it is where a mutation
+name of a hundred thousand parts, nor a shading's `/Coords` with something other than a number in it.
+Each file here is one finding of reviews 3170, 3211 and 3223, whole and small, and each is a permanent regression test beside the code it reached; as a seed it is where a mutation
 starts from.
 
 **Which target takes which.** The file goes to the target that reaches its reading: `page` draws,
@@ -209,8 +209,46 @@ def kids_naming_the_next_thirty_times():
     return signed_then_updated(b"", [], list(enumerate([*kids, b"<< >>"], 6)))
 
 
+def shading(kind, coords):
+    """A page painting one shading of type `kind` whose `/Coords` hold `coords`."""
+    return page_of(
+        b"/Resources << /Shading << /Sh 5 0 R >> >> /Contents 4 0 R",
+        [
+            stream(b"", b"/Sh sh"),
+            b"<< /ShadingType %d /ColorSpace /DeviceRGB /Coords [%s] /Function "
+            b"<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0] /C1 [1 1 1] /N 1 >> >>"
+            % (kind, coords),
+        ],
+    )
+
+
+def axial_coords_without_a_number():
+    """3223-T01: four elements of which three are numbers (Table 79)."""
+    return shading(2, b"0 0 null 1")
+
+
+def radial_coords_without_a_number():
+    """3223-T01: six elements of which five are numbers (Table 80)."""
+    return shading(3, b"0 0 1 0 0 /x")
+
+
+def alternating_property_list():
+    """3211-I01: dictionaries and arrays nested in turn in a property list (section 14.6.2)."""
+    return page_of(
+        b"/Contents 4 0 R",
+        [stream(b"/Filter /FlateDecode", zlib.compress(b"/P " + b"<</A[" * 200_000, 9))],
+    )
+
+
 SEEDS = {
-    "page": [function_tree, inflating_profile, value_holding_itself],
+    "page": [
+        function_tree,
+        inflating_profile,
+        value_holding_itself,
+        axial_coords_without_a_number,
+        radial_coords_without_a_number,
+        alternating_property_list,
+    ],
     "document": [free_records],
     "signed_document": [templates_holding_itself, kids_naming_the_next_thirty_times],
     "edits": [value_holding_itself, deep_name, ink_holding_itself, thread_last_reply_first],

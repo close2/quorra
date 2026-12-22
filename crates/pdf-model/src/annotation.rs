@@ -653,10 +653,7 @@ pub(crate) fn displayed(
     // it or cleared it beats what the file wrote, wherever the page is going. Both halves are
     // here, so a caller asking whether a widget is on the page — the print check above all —
     // has the drawing pass's answer and not the file's alone (ADR 4791).
-    if view.hidden_by_action == Some(true) {
-        return false;
-    }
-    if flags & FLAG_HIDDEN != 0 && view.hidden_by_action != Some(false) {
+    if hidden(flags, view) {
         return false;
     }
     match view.purpose {
@@ -665,6 +662,17 @@ pub(crate) fn displayed(
         }
         Purpose::View | Purpose::Export => !no_view(flags, view.appearance),
     }
+}
+
+/// Table 167's bit 2, `Hidden`, as it stands: a hide action's setting of it (§12.6.4.11) where one
+/// has run, and the bit `flags` states otherwise.
+///
+/// The row withdraws the annotation from the page and from the person alike — "do not render the
+/// annotation or allow it to interact with the user" — so [`displayed`] and [`present`] both ask
+/// here.
+fn hidden(flags: i64, view: crate::view::AnnotationView<'_>) -> bool {
+    // not a repair: with no action run the bit is the file's own, read as Table 167 states it.
+    view.hidden_by_action.unwrap_or(flags & FLAG_HIDDEN != 0)
 }
 
 /// Whether Table 167's bit 3 applies to this annotation at all.
@@ -977,9 +985,7 @@ pub(crate) fn present(
     let flags = view
         .flags
         .map_or(stated, |change| change.applied_to(stated));
-    // §12.6.4.11's hide action clears the Hidden bit for the session, exactly as it does for
-    // rendering; `decide` states the argument.
-    if flags & FLAG_HIDDEN != 0 && view.hidden_by_action != Some(false) {
+    if hidden(flags, view) {
         return false;
     }
     // **`NoView` and `ToggleNoView` together do not suppress interaction**, and that is a

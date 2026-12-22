@@ -444,6 +444,78 @@ fn a_multiline_value_wraps_into_lines_that_run_down_the_box() {
     );
 }
 
+/// One shown code of a page: what it reads as, and its box as `[left, bottom, right, top]`.
+type ShownCode = (String, [f32; 4]);
+
+/// The codes a page shows, in the order they are shown, gathered into lines by their boxes' feet.
+fn shown_lines(bytes: Vec<u8>) -> Vec<Vec<ShownCode>> {
+    let document = Document::open(bytes).expect("the fixture is a valid PDF");
+    let page = pdf_model::Pages::new(&document).get(0).expect("page one");
+    let interpretation = pdf_model::interpret(&document, &page);
+    assert!(
+        interpretation.is_complete(),
+        "{:?}",
+        interpretation.unsupported
+    );
+    let mut lines: Vec<Vec<ShownCode>> = Vec::new();
+    for placed in &interpretation.text_layer {
+        let text = interpretation
+            .text
+            .get(placed.span.clone())
+            .expect("a span of the text")
+            .to_owned();
+        let [x0, y0, x1, _, _, y2, ..] = placed.quad;
+        let code = (text, [x0, y0, x1, y2]);
+        match lines.last_mut() {
+            Some(line)
+                if line
+                    .last()
+                    .is_some_and(|(_, last)| (last[1] - y0).abs() < 0.01) =>
+            {
+                line.push(code);
+            }
+            _ => lines.push(vec![code]),
+        }
+    }
+    lines
+}
+
+/// A size this processor chooses fits the lines at the leading the `/DA` states.
+///
+/// §12.7.4.3 leaves a size of zero to "an implementation dependent function"; the lines it is
+/// chosen for are then laid §9.3.5's leading apart, which `TL` states whatever the size. At 18
+/// points the value would wrap to three lines, whose last lies below a box 60 high at 30 apart.
+#[test]
+fn an_automatic_size_is_chosen_at_the_leading_the_lines_are_laid_at() {
+    let field = |value: &str| {
+        shown_lines(pdf_with(
+            "",
+            &format!(
+                "<< /Type /Annot /Subtype /Widget /Rect [20 20 120 80] /F 4 /FT /Tx /Ff 4096 \
+                 /T (field) /V ({value}) /DA (/Helv 0 Tf 30 TL 0 g) >>"
+            ),
+        ))
+    };
+    let lines = field("alpha beta gamma delta");
+    assert_eq!(
+        lines.len(),
+        2,
+        "two lines are what 30 apart leaves room for"
+    );
+    for (text, [_, bottom, ..]) in lines.iter().flatten() {
+        assert!(*bottom >= 20.0, "{text:?} stands in the box: {bottom}");
+    }
+
+    // Four lines of the value's own are 90 apart at any size, so no size brings them in: the
+    // text keeps the size it has with no leading stated rather than the smallest there is.
+    let broken = field("a\\nb\\nc\\nd");
+    let (_, [_, bottom, _, top]) = broken
+        .first()
+        .and_then(|line| line.first())
+        .expect("the first line is shown");
+    assert!(top - bottom > 8.0, "the type is legible: {bottom}..{top}");
+}
+
 /// §12.7.5.3's Table 231 bit 25: a comb field puts one character in each `/MaxLen` cell.
 ///
 /// > If set, the field shall be automatically divided into as many equally spaced positions,
@@ -2011,6 +2083,81 @@ fn a_field_that_may_not_scroll_takes_only_what_fits() {
     assert!(
         (10..40).contains(&kept),
         "roughly a box's worth of characters, not {kept}"
+    );
+}
+
+/// The right edge of the last code shown on page one after `value` is typed into its field.
+fn right_edge_of_typed(bytes: Vec<u8>, value: &str) -> f32 {
+    let document = Document::open(bytes).expect("the fixture is a valid PDF");
+    let mut view = pdf_model::view::ViewState::of(&document);
+    assert_eq!(
+        view.set_field(&document, "field", &Entered::Text(value.to_owned())),
+        1
+    );
+    let page = pdf_model::Pages::new(&document).get(0).expect("page one");
+    pdf_model::content::interpret_with(&document, &page, &view)
+        .text_layer
+        .iter()
+        .map(|placed| placed.quad[2])
+        .fold(f32::MIN, f32::max)
+}
+
+/// What a field that may not scroll accepts is measured in the box, and the style, it is drawn in.
+///
+/// §12.7.5.3's Table 231 bit 24, "no further text shall be accepted" once the field is full, and
+/// "full" is the rectangle the text is laid out in. Three things make that another width than
+/// `/Rect`'s less the border's: a bevelled border, whose relief is part of the border (§12.5.4 draws it
+/// "completely inside the annotation rectangle"); a stored appearance, whose `/BBox` §12.5.5 maps
+/// onto the rectangle; and a rich text field's `/DS`, whose size the `/DA` does not state.
+#[test]
+fn a_field_that_may_not_scroll_is_full_where_its_text_reaches_its_box() {
+    let long = "the quick brown fox jumps over the lazy dog";
+    let field = |entries: &str| {
+        format!(
+            "<< /Type /Annot /Subtype /Widget /Rect [20 40 120 70] /F 4 /FT /Tx /T (field) \
+             /V () {entries} >>"
+        )
+    };
+
+    // Four points of border and four of relief at each side leave 28 to 112.
+    let relief = right_edge_of_typed(
+        pdf_with(
+            "",
+            &field("/Ff 8388608 /BS << /S /B /W 4 >> /MK << /BC [0 0 0] >> /DA (/Helv 12 Tf 0 g)"),
+        ),
+        long,
+    );
+    assert!(
+        relief > 95.0 && relief <= 112.01,
+        "the text ends inside the relief: {relief}"
+    );
+
+    // The stored stream's box is 160 wide and drawn at half its size, from 20 to 100.
+    let stored = right_edge_of_typed(
+        pdf_with_appearance(
+            "",
+            "<< /Type /Annot /Subtype /Widget /Rect [20 40 100 55] /F 4 /FT /Tx /T (field) \
+             /V () /Ff 8388608 /DA (/Helv 12 Tf 0 g) /AP << /N 6 0 R >> >>",
+            "/Tx BMC EMC",
+        ),
+        long,
+    );
+    assert!(
+        stored > 90.0 && stored <= 100.01,
+        "the text fills the stream's box and ends inside it: {stored}"
+    );
+
+    // Bits 24 and 26: 1 << 23 and 1 << 25.
+    let styled = right_edge_of_typed(
+        pdf_with(
+            "",
+            &field("/Ff 41943040 /DS (font: 20pt Helvetica) /DA (/Helv 6 Tf 0 g)"),
+        ),
+        long,
+    );
+    assert!(
+        styled > 90.0 && styled <= 120.01,
+        "the text ends inside the box at the size it is drawn in: {styled}"
     );
 }
 

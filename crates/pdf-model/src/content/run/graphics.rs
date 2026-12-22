@@ -224,6 +224,11 @@ impl Interpreter<'_> {
             Operator::Rectangle => {
                 if let Some(values) = numbers_from::<4>(operands) {
                     let (x, y, w, h) = (values[0], values[1], values[2], values[3]);
+                    // Two numbers an `f32` holds may add to one it does not, which is no more a
+                    // corner than an operand past the range is (`number_at`).
+                    if !(x + w).is_finite() || !(y + h).is_finite() {
+                        return;
+                    }
                     // Table 58 states `re` as `x y m` and three `l`s and an `h`, so the
                     // `m` it begins with overrides a preceding one exactly as a written
                     // `m` would: 60 paths on `issue12810.pdf`'s first page pair the two.

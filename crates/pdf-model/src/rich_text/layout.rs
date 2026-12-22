@@ -941,12 +941,16 @@ fn encode(request: &Request, styles: &Styles, faces: &mut Faces, shaping: &Shapi
                     if style.kerning == Kerning::Pair && request.comb.is_none() {
                         kern(&mut atoms, faces, shaping, &mut out.unkerned);
                     }
-                    total = total.saturating_add(atoms.len());
-                    if total > variable_text::MAX_CODES {
+                    if let Some(first_cut) = cut_at_the_bound(&mut atoms, &mut total) {
                         out.truncated = true;
-                        break;
+                        // not a repair: where this program stops laying out, not a value the file
+                        //   states.
+                        cursor = first_cut.byte.unwrap_or(cursor);
                     }
                     items.extend(atoms.into_iter().map(Item::Glyph));
+                    if out.truncated {
+                        break;
+                    }
                 }
             }
         }
@@ -1014,6 +1018,16 @@ fn encode_tag(
         .filter_map(|index| atoms.get(*index).copied())
         .map(|atom| Atom { byte: None, ..atom })
         .collect()
+}
+
+/// Adds a run's glyphs to `total`, the paragraphs' count so far, leaving out the ones that would
+/// take it past the layout's bound; the first of those is what is answered.
+fn cut_at_the_bound(atoms: &mut Vec<Atom>, total: &mut usize) -> Option<Atom> {
+    let room = variable_text::MAX_CODES.saturating_sub(*total);
+    let first_cut = atoms.get(room).copied();
+    atoms.truncate(room);
+    *total = total.saturating_add(atoms.len());
+    first_cut
 }
 
 /// Shaped characters of one run, each from the first face of its style's path that has a code
@@ -1446,6 +1460,9 @@ fn break_lines(
             line.push(*atom);
             if atom.space {
                 last_space = Some(line.len());
+                // A space past the edge stays on the line it ends, where [`trimmed`] leaves it out,
+                // rather than beginning the next one: CSS2 section 16.6.1 keeps none there either.
+                continue;
             }
             // Whether the line fits ending here, where this glyph would keep no pair kerning.
             if reached - measure.kerning(*atom, root) <= limit || line.len() <= 1 {

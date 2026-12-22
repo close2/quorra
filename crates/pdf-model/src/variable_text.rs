@@ -3111,8 +3111,14 @@ fn auto_size(measure: &Measure, codes: &[Placed], stack: Stack) -> f32 {
 /// The largest size, found by halving, at which `codes` fit the box: every line's width within
 /// its room, and the height of `rows` lines — every line where `rows` is `None` — within the
 /// box's height.
+///
+/// The height is counted at the distance the lines will be laid apart: a `TL` the `/DA` states
+/// (§9.3.5), whatever the size, so that a size which wraps the value to more lines than the box
+/// holds at that leading is not one that fits. A value no size makes fit at it — more lines of its
+/// own than the leading leaves room for — is sized as one with no leading stated, since type
+/// shrunk to the smallest size would bring none of the lines back into the box.
 fn largest_fit(measure: &Measure, codes: &[Placed], stack: Stack, rows: Option<usize>) -> f32 {
-    let fits = |size: f32| {
+    let fits_at = |size: f32, leading: Option<f32>| {
         let lines = match stack.shape {
             Shape::Multiline => wrap(measure, codes, size, stack),
             Shape::ListBox => hard_lines(codes),
@@ -3126,8 +3132,16 @@ fn largest_fit(measure: &Measure, codes: &[Placed], stack: Stack, rows: Option<u
             measure.width(line_codes(codes, line), size) <= stack.at(size, lines.len(), index).1
         });
         let tall = rows.map_or(lines.len(), |rows| rows.min(lines.len()));
-        held && size * LINE_HEIGHT * count(tall) <= stack.room.height()
+        let height = leading.map_or_else(
+            || size * LINE_HEIGHT * count(tall),
+            |leading| leading.mul_add(count(tall.saturating_sub(1)), size * LINE_HEIGHT),
+        );
+        held && height <= stack.room.height()
     };
+    let leading = stack
+        .leading
+        .filter(|leading| fits_at(MIN_AUTO_SIZE, Some(*leading)));
+    let fits = |size: f32| fits_at(size, leading);
 
     // The box's height is an upper bound on any size that can fit in it, whatever the text.
     let mut low = MIN_AUTO_SIZE;

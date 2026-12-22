@@ -423,6 +423,55 @@ fn a_mesh_painted_by_later_pieces_is_held_once_as_the_whole_reading_holds_it() {
     }
 }
 
+/// §8.4.2's `Q` restores the state "to its former value", and a piece is begun in the value the
+/// statements before it left. A statement whose operands its operator does not take leaves the
+/// value before it in force, so that earlier one is what a later piece has to be given.
+#[test]
+fn a_statement_its_operator_cannot_read_does_not_replace_the_one_before_it() {
+    let fills = "q 0 0 5 5 re f Q\n".repeat(600);
+    let strokes = "q 0 0 m 10 10 l S Q\n".repeat(600);
+    for (spine, marks) in [
+        ("5 w w\n", &strokes),
+        ("5 w (x) w\n", &strokes),
+        ("1 J /Round J\n", &strokes),
+        ("[3 1] 0 d [(x)] 0 d\n", &strokes),
+        ("1 0 0 RG 0 1 RG\n", &strokes),
+        ("1 0 0 rg (x) g\n", &fills),
+        ("1 0 0 rg (x) cs\n", &fills),
+        // §8.6.8: two components fit neither `DeviceRGB` nor any device space.
+        ("/DeviceRGB cs 1 0 0 sc 0 1 sc\n", &fills),
+    ] {
+        let content = format!("{spine}{marks}");
+        let document = Document::open(page_with(200, "<< >>", &content)).expect("a fixture opens");
+        let (declined, same) = divided_against_whole(&document, 2).expect("page one reads");
+        assert_eq!(declined, None, "{spine:?}: the page divides");
+        assert!(
+            same,
+            "{spine:?}: the later piece begins in the state the whole reading has"
+        );
+    }
+}
+
+/// §8.5.4's clip is stated by its whole path object. A `cm` inside that object is stated once
+/// with it, and a `q` inside it leaves a stack no one level's statements describe.
+#[test]
+fn a_state_operator_inside_a_clips_path_is_stated_once() {
+    let marks = "q 0 0 5 5 re f Q\n".repeat(600);
+    for (spine, divides) in [
+        ("0 0 100 100 re 1 0 0 1 20 0 cm W n\n", true),
+        ("0 0 100 100 re q 1 0 0 1 20 0 cm W n\n", false),
+    ] {
+        let content = format!("{spine}{marks}");
+        let document = Document::open(page_with(200, "<< >>", &content)).expect("a fixture opens");
+        let (declined, same) = divided_against_whole(&document, 2).expect("page one reads");
+        assert_eq!(declined.is_none(), divides, "{spine:?}: {declined:?}");
+        assert!(
+            same,
+            "{spine:?}: the page read in pieces is the page read whole"
+        );
+    }
+}
+
 #[test]
 fn a_page_whose_state_the_join_does_not_carry_is_read_whole_and_says_why() {
     // §11.6.4.3's alpha source changed part-way down the page: the record of which reading the

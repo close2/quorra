@@ -916,20 +916,23 @@ fn background_of(
     Some(colouring.into.paint(space, &components))
 }
 
-/// Reads `/Coords` as a fixed number of values.
-fn coords(document: &Document, dict: &Dictionary, expected: usize) -> Option<Vec<f32>> {
+/// Reads `/Coords` as its first `N` values, or `None` where one of them is not a number an `f32`
+/// holds.
+///
+/// Each value's meaning is its place, so one that is no number leaves no array of `N`: read
+/// without it, every later value would stand for the one before.
+fn coords<const N: usize>(document: &Document, dict: &Dictionary) -> Option<[f32; N]> {
     let array = document.get_key(dict, "Coords");
-    let items = array.as_array()?;
-    if items.len() < expected {
-        return None;
+    let items = array.as_array()?.get(..N)?;
+    let mut values = [0.0_f32; N];
+    for (value, item) in values.iter_mut().zip(items) {
+        *value = document
+            .resolve(item)
+            .as_number()
+            .map(narrow)
+            .filter(|value| value.is_finite())?;
     }
-    Some(
-        items
-            .iter()
-            .take(expected)
-            .filter_map(|item| document.resolve(item).as_number().map(narrow))
-            .collect(),
-    )
+    Some(values)
 }
 
 /// Reads `/Extend`, which defaults to no extension at either end.
@@ -1107,12 +1110,12 @@ fn axial(
     colouring: Colouring<'_>,
     parsed: &mut Parsed,
 ) -> Result<ShadingKind, ShadingError> {
-    let coords = coords(document, dict, 4).ok_or_else(|| ShadingError::Malformed {
+    let [x0, y0, x1, y1] = coords::<4>(document, dict).ok_or_else(|| ShadingError::Malformed {
         detail: "an axial shading needs four /Coords".to_owned(),
     })?;
     Ok(ShadingKind::Axial {
-        start: Point::new(coords[0], coords[1]),
-        end: Point::new(coords[2], coords[3]),
+        start: Point::new(x0, y0),
+        end: Point::new(x1, y1),
         ramp: ramp(document, dict, space, colouring, parsed)?,
         extend: extend(document, dict),
     })
@@ -1125,20 +1128,21 @@ fn radial(
     colouring: Colouring<'_>,
     parsed: &mut Parsed,
 ) -> Result<ShadingKind, ShadingError> {
-    let coords = coords(document, dict, 6).ok_or_else(|| ShadingError::Malformed {
-        detail: "a radial shading needs six /Coords".to_owned(),
-    })?;
+    let [x0, y0, r0, x1, y1, r1] =
+        coords::<6>(document, dict).ok_or_else(|| ShadingError::Malformed {
+            detail: "a radial shading needs six /Coords".to_owned(),
+        })?;
     // A negative radius is not a circle. Refusing beats drawing a mirrored gradient.
-    if coords[2] < 0.0 || coords[5] < 0.0 {
+    if r0 < 0.0 || r1 < 0.0 {
         return Err(ShadingError::Malformed {
             detail: "a radial shading has a negative radius".to_owned(),
         });
     }
     Ok(ShadingKind::Radial {
-        start: Point::new(coords[0], coords[1]),
-        start_radius: coords[2],
-        end: Point::new(coords[3], coords[4]),
-        end_radius: coords[5],
+        start: Point::new(x0, y0),
+        start_radius: r0,
+        end: Point::new(x1, y1),
+        end_radius: r1,
         ramp: ramp(document, dict, space, colouring, parsed)?,
         extend: extend(document, dict),
     })
@@ -1963,6 +1967,48 @@ mod tests {
         assert_eq!(shaded.shading, fresh.shading);
         assert!(cache.functions.groups.is_empty());
         assert_eq!(cache.functions.held, 0);
+    }
+
+    /// Table 79's `/Coords` is "An array of four numbers" and Table 80's "An array of six numbers":
+    /// an array of that length with an element that is no number states no axis and no circles, and
+    /// is refused as a short one is.
+    #[test]
+    fn coords_with_an_element_that_is_no_number_are_malformed() {
+        let shading = |kind: u8, coords: &str| {
+            format!(
+                "<< /ShadingType {kind} /ColorSpace /DeviceRGB /Coords [{coords}] \
+                 /Function << /FunctionType 2 /Domain [0 1] /C0 [0 0 0] /C1 [1 1 1] /N 1 >> >>"
+            )
+        };
+        let stated = [
+            shading(2, "0 0 null 1"),
+            shading(2, "/x 0 0 1"),
+            shading(2, "0 0 1"),
+            shading(3, "0 0 1 0 0 /x"),
+            shading(3, "0 (x) 1 0 0 2"),
+            shading(2, "0 0 1 1"),
+            shading(3, "0 0 1 0 0 2"),
+        ];
+        let mut bytes = b"%PDF-1.7\n".to_vec();
+        for (number, body) in stated.iter().enumerate() {
+            bytes.extend_from_slice(format!("{} 0 obj\n{body}\nendobj\n", number + 1).as_bytes());
+        }
+        bytes.extend_from_slice(b"trailer\n<< /Root 9 0 R >>\n");
+        let document = Document::open(bytes).expect("the fixture opens");
+        for (number, body) in (1_u32..).zip(&stated) {
+            let built = super::build(
+                &document,
+                &reference(number),
+                &Dictionary::new(),
+                Transform::IDENTITY,
+            );
+            assert_eq!(
+                matches!(built, Err(super::ShadingError::Malformed { .. })),
+                number <= 5,
+                "{body}"
+            );
+            assert_eq!(built.is_ok(), number > 5, "{body}");
+        }
     }
 
     /// ISO 32000-2 §8.7.4.3 Table 77's `/AntiAlias` asks to "filter the shading function", so

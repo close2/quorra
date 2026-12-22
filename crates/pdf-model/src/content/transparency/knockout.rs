@@ -1,13 +1,14 @@
 //! §11.4.6: a form `XObject`'s knockout group, built from its elements' shapes by one of three
 //! constructions, tried in order, and the decision whether the rule can change a pixel (ADR 2080).
 
-use pdf_render::{BlendMode, Command, Rect};
+use pdf_render::{BlendMode, Command};
 use pdf_syntax::{Document, Object};
 
 use crate::image::ShapeMasks;
 use crate::page::Page;
 
 use crate::content::KnockoutKind;
+use crate::content::overlap::PaintedBoxes;
 
 use super::commands::{any_command, command_blends, command_bounds, command_composites};
 use super::implicit_knockout::{
@@ -178,20 +179,10 @@ pub(super) fn unstatable_shape(
 /// An element whose ink cannot be bounded is taken to overlap everything, which is the same
 /// direction [`crate::content::text::TextObject::note_knockout`] errs in and for the same reason.
 pub(super) fn knockout_can_show(commands: &[Command]) -> bool {
-    let mut painted: Vec<Option<Rect>> = Vec::with_capacity(commands.len());
+    let mut painted = PaintedBoxes::default();
     for command in commands {
         let bounds = command_bounds(command);
-        if command_composites(command)
-            && painted.iter().any(|below| match (below, bounds) {
-                (Some(first), Some(second)) => {
-                    first.min.x < second.max.x
-                        && second.min.x < first.max.x
-                        && first.min.y < second.max.y
-                        && second.min.y < first.max.y
-                }
-                _ => true,
-            })
-        {
+        if command_composites(command) && painted.meets(bounds) {
             return true;
         }
         painted.push(bounds);

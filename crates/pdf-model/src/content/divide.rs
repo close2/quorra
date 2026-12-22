@@ -44,12 +44,12 @@ use std::cell::Cell;
 use std::ops::Range;
 
 use pdf_render::{ClipId, Command};
-use pdf_syntax::{Dictionary, Document, Token};
+use pdf_syntax::{Dictionary, Document, Object, Token};
 
 mod pipeline;
 
 use super::reader::{CEILING, ContentReader, Operator};
-use super::run::Composed;
+use super::run::{Composed, integer_at, number_at};
 use super::{GraphicsState, Interpreter, MAX_OPERANDS, MAX_STATE_DEPTH};
 use crate::colour::Compositing;
 use crate::page::Page;
@@ -391,20 +391,129 @@ struct Kept {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     /// A statement whose effect composes with what came before — `cm`, a clip's path object,
-    /// `ri` — and which is therefore kept in order and never replaced.
+    /// `ri` — or whose operands its operator does not take, so that the interpreter leaves the
+    /// state as it was: kept in order, replaced by nothing and replacing nothing.
     Ordered,
     /// A line parameter, replaced by the next statement of the same operator.
     Line(u8),
     /// The stroking colour space, which also resets the stroking colour (§8.6.8).
     StrokeSpace,
-    /// The stroking colour, in the space in force.
-    StrokeColour,
+    /// The stroking colour, in the space in force, replaced by the next of the same form.
+    StrokeColour(ColourForm),
     /// The same two for the other painting operations.
     FillSpace,
     /// See [`Kind::FillSpace`].
-    FillColour,
+    FillColour(ColourForm),
     /// A text state parameter (§9.3.1), replaced by the next statement of the same operator.
     Text(u8),
+}
+
+/// What the operands of an `sc`, `scn`, `SC` or `SCN` are.
+///
+/// Whether the current space takes them is known only where the space is resolved, and §8.6.8's
+/// operands that do not fit it leave the colour in force. Two statements of one form with no
+/// space selected between them are both taken or both refused, so the later stands for both; two
+/// of different forms are kept, because the later may be the one refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ColourForm {
+    /// A name among them: a pattern, laid over the colour in force rather than in its place.
+    Pattern,
+    /// This many numbers.
+    Components(usize),
+}
+
+/// The operands read since the last operator, as far as deciding what a statement does needs them.
+#[derive(Debug, Clone, Copy, Default)]
+struct Operands {
+    count: usize,
+    /// How many of all of them are numbers the interpreter reads.
+    numbers: usize,
+    /// How many numbers stand last, one after another.
+    numbers_last: usize,
+    /// The last, where it is an integer as `J`, `j` and `Tr` read one.
+    integer_last: Option<i64>,
+    /// Whether the last is a name, and whether any is.
+    name_last: bool,
+    named: bool,
+    /// Whether the first opens an array.
+    array_first: bool,
+}
+
+/// One operand, as [`Operands`] counts it.
+#[derive(Debug, Clone, Copy)]
+enum Operand {
+    /// A number the interpreter reads, and the integer it is one of.
+    Number(Option<i64>),
+    Name,
+    ArrayOpen,
+    Other,
+}
+
+impl Operand {
+    /// The operand `token` is.
+    fn of(token: &Token<'_>) -> Self {
+        match token {
+            Token::Integer(value) => Self::Number(Some(*value)),
+            Token::Real(value) => {
+                let object = [Object::Real(*value)];
+                if number_at(&object, 0).is_some() {
+                    Self::Number(integer_at(&object, 0))
+                } else {
+                    Self::Other
+                }
+            }
+            Token::Name(_) => Self::Name,
+            Token::ArrayOpen => Self::ArrayOpen,
+            _ => Self::Other,
+        }
+    }
+}
+
+impl Operands {
+    /// Counts one more.
+    fn push(&mut self, operand: Operand) {
+        self.array_first |= self.count == 0 && matches!(operand, Operand::ArrayOpen);
+        self.count = self.count.saturating_add(1);
+        self.name_last = matches!(operand, Operand::Name);
+        self.named |= self.name_last;
+        if let Operand::Number(integer) = operand {
+            self.numbers = self.numbers.saturating_add(1);
+            self.numbers_last = self.numbers_last.saturating_add(1);
+            self.integer_last = integer;
+        } else {
+            self.numbers_last = 0;
+            self.integer_last = None;
+        }
+    }
+
+    /// `kind` where `taken`, and otherwise [`Kind::Ordered`]: a statement the interpreter does not
+    /// take leaves the earlier one of its operator in force, so it may not stand in its place.
+    fn kind(taken: bool, kind: Kind) -> Kind {
+        if taken { kind } else { Kind::Ordered }
+    }
+
+    /// `kind`, for an operator whose operands are the last `wanted` numbers.
+    fn numbers(&self, wanted: usize, kind: Kind) -> Kind {
+        Self::kind(self.numbers_last >= wanted, kind)
+    }
+
+    /// `kind`, for `d`: one array of numbers and the phase after it, and nothing else.
+    fn dash(&self, kind: Kind) -> Kind {
+        let brackets_apart = self.count.checked_sub(2) == Some(self.numbers);
+        Self::kind(
+            self.array_first && brackets_apart && self.numbers_last == 1,
+            kind,
+        )
+    }
+
+    /// What a colour operator's operands are.
+    fn colour(&self) -> ColourForm {
+        if self.named {
+            ColourForm::Pattern
+        } else {
+            ColourForm::Components(self.numbers)
+        }
+    }
 }
 
 /// The statements one level of the stack keeps — what a `Q` back to it does not undo.
@@ -419,9 +528,11 @@ impl Level {
     fn keep(&mut self, kind: Kind, bytes: Range<usize>) -> Result<(), Refusal> {
         let replaces = |held: Kind| match kind {
             Kind::Ordered => false,
-            Kind::Line(_) | Kind::Text(_) | Kind::StrokeColour | Kind::FillColour => held == kind,
-            Kind::StrokeSpace => matches!(held, Kind::StrokeSpace | Kind::StrokeColour),
-            Kind::FillSpace => matches!(held, Kind::FillSpace | Kind::FillColour),
+            Kind::Line(_) | Kind::Text(_) | Kind::StrokeColour(_) | Kind::FillColour(_) => {
+                held == kind
+            }
+            Kind::StrokeSpace => matches!(held, Kind::StrokeSpace | Kind::StrokeColour(_)),
+            Kind::FillSpace => matches!(held, Kind::FillSpace | Kind::FillColour(_)),
         };
         if kind != Kind::Ordered {
             self.kept.retain(|held| !replaces(held.kind));
@@ -433,6 +544,13 @@ impl Level {
         }
         self.kept.push(Kept { kind, bytes });
         Ok(())
+    }
+
+    /// Keeps a clip's whole path object, `bytes`, in place of the statements made inside it: its
+    /// bytes state those again, and a `cm` stated twice moves everything after it twice.
+    fn keep_clip(&mut self, bytes: Range<usize>) -> Result<(), Refusal> {
+        self.kept.retain(|held| held.bytes.start < bytes.start);
+        self.keep(Kind::Ordered, bytes)
     }
 }
 
@@ -756,7 +874,7 @@ fn sync_point(bytes: &[u8], target: usize) -> Result<Option<usize>, Refusal> {
 /// What a token is, for the plan.
 enum Lexed {
     End,
-    Operand,
+    Operand(Operand),
     ArrayOpen,
     ArrayClose,
     Dictionary,
@@ -776,9 +894,11 @@ fn lex_chunk(bytes: &[u8], start: usize, stop: usize, targets: &[usize]) -> Resu
     let mut deepest = 0usize;
     let mut path = PathState::Closed;
     let mut clip_pending = false;
+    // Whether a level or a marked-content section was opened or closed inside the open path.
+    let mut nested_in_path = false;
     let mut candidates: Vec<Candidate> = Vec::new();
     let mut statement: Option<usize> = None;
-    let mut operands = 0usize;
+    let mut operands = Operands::default();
     let mut arrays = 0usize;
     let mut ended = (start, true);
     let mut target = targets
@@ -799,7 +919,7 @@ fn lex_chunk(bytes: &[u8], start: usize, stop: usize, targets: &[usize]) -> Resu
             Some(Token::ArrayClose) => Lexed::ArrayClose,
             Some(Token::DictOpen) => Lexed::Dictionary,
             Some(Token::Keyword(word)) => Lexed::Keyword(Operator::of(word)),
-            Some(_) => Lexed::Operand,
+            Some(other) => Lexed::Operand(Operand::of(&other)),
         });
         // not a repair: the lexer's byte position, not a value the file states.
         let ends = reader.position().unwrap_or(begins);
@@ -817,7 +937,7 @@ fn lex_chunk(bytes: &[u8], start: usize, stop: usize, targets: &[usize]) -> Resu
                 let after = step_over_dictionary(&mut reader, 0)?;
                 statement.get_or_insert(begins);
                 closed_on_a_q = false;
-                operands = operands.saturating_add(1);
+                operands.push(Operand::Other);
                 ended = (after, false);
                 continue;
             }
@@ -826,16 +946,21 @@ fn lex_chunk(bytes: &[u8], start: usize, stop: usize, targets: &[usize]) -> Resu
                     "a dictionary inside an array outside a property list",
                 )));
             }
-            Lexed::Operand | Lexed::ArrayOpen | Lexed::ArrayClose => {
-                match lexed {
-                    Lexed::ArrayOpen => arrays = arrays.saturating_add(1),
-                    Lexed::ArrayClose => arrays = arrays.saturating_sub(1),
-                    _ => {}
-                }
+            Lexed::Operand(_) | Lexed::ArrayOpen | Lexed::ArrayClose => {
+                operands.push(match lexed {
+                    Lexed::ArrayOpen => {
+                        arrays = arrays.saturating_add(1);
+                        Operand::ArrayOpen
+                    }
+                    Lexed::Operand(operand) => operand,
+                    _ => {
+                        arrays = arrays.saturating_sub(1);
+                        Operand::Other
+                    }
+                });
                 statement.get_or_insert(begins);
                 closed_on_a_q = false;
-                operands = operands.saturating_add(1);
-                if operands >= MAX_OPERANDS {
+                if operands.count >= MAX_OPERANDS {
                     return Err(Refusal::Joining(Declined(
                         "more operands before one operator than MAX_OPERANDS",
                     )));
@@ -858,12 +983,21 @@ fn lex_chunk(bytes: &[u8], start: usize, stop: usize, targets: &[usize]) -> Resu
             && !clip_pending;
         // not a repair: the lexer's byte position, not a value the file states.
         let range = statement.take().unwrap_or(begins)..ends;
-        operands = 0;
+        let stated = std::mem::take(&mut operands);
         let Some(operator) = operator else {
             // A keyword Table 50 does not list: the interpreter reports it and clears the
             // operands, which is all the plan needs to know of it.
             continue;
         };
+        nested_in_path |= path != PathState::Closed
+            && matches!(
+                operator,
+                Operator::Save
+                    | Operator::Restore
+                    | Operator::BeginMarked
+                    | Operator::BeginMarkedProperties
+                    | Operator::EndMarked
+            );
         let top = effect
             .levels
             .last_mut()
@@ -902,26 +1036,42 @@ fn lex_chunk(bytes: &[u8], start: usize, stop: usize, targets: &[usize]) -> Resu
             Operator::Concatenate | Operator::RenderingIntent | Operator::ExtGState => {
                 top.keep(Kind::Ordered, range)?;
             }
-            Operator::LineWidth => top.keep(Kind::Line(0), range)?,
-            Operator::LineCap => top.keep(Kind::Line(1), range)?,
-            Operator::LineJoin => top.keep(Kind::Line(2), range)?,
-            Operator::MiterLimit => top.keep(Kind::Line(3), range)?,
-            Operator::Dash => top.keep(Kind::Line(4), range)?,
+            Operator::LineWidth => top.keep(stated.numbers(1, Kind::Line(0)), range)?,
+            Operator::LineCap => {
+                top.keep(
+                    Operands::kind(stated.integer_last.is_some(), Kind::Line(1)),
+                    range,
+                )?;
+            }
+            Operator::LineJoin => {
+                top.keep(
+                    Operands::kind(stated.integer_last.is_some(), Kind::Line(2)),
+                    range,
+                )?;
+            }
+            Operator::MiterLimit => top.keep(stated.numbers(1, Kind::Line(3)), range)?,
+            Operator::Dash => top.keep(stated.dash(Kind::Line(4)), range)?,
+            // The interpreter keeps no flatness, so no operand of `i` changes what follows.
             Operator::Flatness => top.keep(Kind::Line(5), range)?,
-            Operator::StrokeColourSpace
-            | Operator::StrokeGray
-            | Operator::StrokeRgb
-            | Operator::StrokeCmyk => top.keep(Kind::StrokeSpace, range)?,
+            // A name always selects a space: one that resolves to none selects `DeviceGray`.
+            Operator::StrokeColourSpace => {
+                top.keep(Operands::kind(stated.name_last, Kind::StrokeSpace), range)?;
+            }
+            Operator::StrokeGray => top.keep(stated.numbers(1, Kind::StrokeSpace), range)?,
+            Operator::StrokeRgb => top.keep(stated.numbers(3, Kind::StrokeSpace), range)?,
+            Operator::StrokeCmyk => top.keep(stated.numbers(4, Kind::StrokeSpace), range)?,
             Operator::StrokeColour | Operator::StrokeColourN => {
-                top.keep(Kind::StrokeColour, range)?;
+                top.keep(Kind::StrokeColour(stated.colour()), range)?;
             }
-            Operator::FillColourSpace
-            | Operator::FillGray
-            | Operator::FillRgb
-            | Operator::FillCmyk => {
-                top.keep(Kind::FillSpace, range)?;
+            Operator::FillColourSpace => {
+                top.keep(Operands::kind(stated.name_last, Kind::FillSpace), range)?;
             }
-            Operator::FillColour | Operator::FillColourN => top.keep(Kind::FillColour, range)?,
+            Operator::FillGray => top.keep(stated.numbers(1, Kind::FillSpace), range)?,
+            Operator::FillRgb => top.keep(stated.numbers(3, Kind::FillSpace), range)?,
+            Operator::FillCmyk => top.keep(stated.numbers(4, Kind::FillSpace), range)?,
+            Operator::FillColour | Operator::FillColourN => {
+                top.keep(Kind::FillColour(stated.colour()), range)?;
+            }
             Operator::MoveTo
             | Operator::LineTo
             | Operator::CurveTo
@@ -956,19 +1106,31 @@ fn lex_chunk(bytes: &[u8], start: usize, stop: usize, targets: &[usize]) -> Resu
                         PathState::Open(from) => from,
                         PathState::Closed => range.start,
                     };
-                    top.keep(Kind::Ordered, from..ends)?;
+                    if nested_in_path {
+                        return Err(Refusal::Joining(Declined(
+                            "a level or a marked-content section begun or ended inside a clip's path",
+                        )));
+                    }
+                    top.keep_clip(from..ends)?;
                 }
                 clip_pending = false;
+                nested_in_path = false;
                 path = PathState::Closed;
             }
             // §9.3.1's text state parameters, which a text object leaves in force after it.
-            Operator::CharSpacing => top.keep(Kind::Text(0), range)?,
-            Operator::WordSpacing => top.keep(Kind::Text(1), range)?,
-            Operator::HorizontalScaling => top.keep(Kind::Text(2), range)?,
-            Operator::Leading => top.keep(Kind::Text(3), range)?,
+            Operator::CharSpacing => top.keep(stated.numbers(1, Kind::Text(0)), range)?,
+            Operator::WordSpacing => top.keep(stated.numbers(1, Kind::Text(1)), range)?,
+            Operator::HorizontalScaling => top.keep(stated.numbers(1, Kind::Text(2)), range)?,
+            Operator::Leading => top.keep(stated.numbers(1, Kind::Text(3)), range)?,
+            // `Tf` sets both its parameters whatever it is given, unset where it states neither.
             Operator::Font => top.keep(Kind::Text(4), range)?,
-            Operator::RenderMode => top.keep(Kind::Text(5), range)?,
-            Operator::Rise => top.keep(Kind::Text(6), range)?,
+            Operator::RenderMode => {
+                let mode = stated
+                    .integer_last
+                    .is_some_and(|mode| (0..=7).contains(&mode));
+                top.keep(Operands::kind(mode, Kind::Text(5)), range)?;
+            }
+            Operator::Rise => top.keep(stated.numbers(1, Kind::Text(6)), range)?,
             // A text object is the last piece's (ADR 1880 §2): no cut follows the first one, so
             // what the object's own operators leave behind never reaches a spine.
             Operator::BeginText => {
@@ -1050,7 +1212,7 @@ fn step_over_dictionary(reader: &mut ContentReader<'_>, depth: usize) -> Result<
     }
 
     /// `inline_dictionary`'s own bounds: past them it reads a shape this walk does not follow.
-    const MAX_DEPTH: usize = 8;
+    const MAX_DEPTH: usize = super::reader::INLINE_OBJECT_DEPTH;
     const MAX_ELEMENTS: usize = 65_536;
     /// One token, for the walk.
     enum Step {

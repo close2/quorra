@@ -1031,6 +1031,36 @@ fn reports(bytes: Vec<u8>) -> Vec<String> {
         .collect()
 }
 
+/// A mask group whose `/CS` yields no space is said, as one that states none is.
+///
+/// §11.6.5.1: a luminosity mask's group "shall contain a CS entry defining the colour space in
+/// which the compositing computation is to be performed", and Table 142 counts `/BC`'s numbers by
+/// that space. A name no family and no resource gives is neither, so the group is composited in a
+/// space the file did not choose and its backdrop is lost: both belong on the page's report.
+#[test]
+fn a_luminosity_groups_unreadable_colour_space_is_reported_with_its_backdrop() {
+    let reported = |space: &str, backdrop: &str| {
+        reports(page_blending_in(
+            space,
+            &format!("/SMask << /Type /Mask /S /Luminosity /G 6 0 R {backdrop} >>"),
+            "/GS gs 0 g 0 0 40 40 re f",
+            "1 g 0 0 10 40 re f",
+        ))
+        .concat()
+    };
+    let both = reported("/NoSuchSpace", "/BC [1]");
+    assert!(
+        both.contains("a /CS that gives no colour space") && both.contains("its /BC is not read"),
+        "{both}"
+    );
+    let space_alone = reported("/NoSuchSpace", "");
+    assert!(
+        space_alone.contains("a /CS that gives no colour space") && !space_alone.contains("/BC"),
+        "{space_alone}"
+    );
+    assert_eq!(reported("/DeviceGray", "/BC [1]"), "", "the control");
+}
+
 /// A mask group that states no `/Resources` is read against the **page's** dictionary.
 ///
 /// §7.8.3's page fallback, quoted as ISO 32000-2:2020 printed it — a fourth bullet that Errata

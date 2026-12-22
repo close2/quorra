@@ -273,9 +273,10 @@ impl Interpreter<'_> {
     ///
     /// A display list fills paths, so one has to stand in for "wherever the shading marks".
     /// [`pdf_render::Shading::painting_bounds`] is §11.6.4.2's answer to where that is, and it
-    /// is used wherever the shading has one; the page rectangle is the fallback for the
-    /// shadings whose geometry is unbounded — axial and radial — where nothing smaller is
-    /// true.
+    /// is used wherever the shading has one. The shadings whose geometry is unbounded — axial and
+    /// radial, and a function-based one but for the clip its domain is — are bounded by what they
+    /// are painted on: Table 74's box inside a tiling pattern's cell, which clips everything the
+    /// cell paints, and the page everywhere else.
     ///
     /// # Why the page is not good enough on its own
     ///
@@ -296,17 +297,22 @@ impl Interpreter<'_> {
     /// the arithmetic [`Interpreter::unclip_redundant`] documents for a cell's box. The margin
     /// only has to be non-zero, since it is the shading's own alpha and the current clip that
     /// bound the mark; a sixteenth of the geometry's own extent is that in whatever units the
-    /// shading states, and costs nothing because it paints nothing.
+    /// shading states, and costs nothing because it paints nothing. A cell's box is grown for the
+    /// same reason, since it is also the cell's clip.
     fn shading_surface(&self, shading: &Shading) -> (Path, Transform) {
-        /// The share of a mesh's own extent the outline is grown by on each side.
+        /// The share of the bounds' own extent the outline is grown by on each side.
         const MARGIN: f32 = 1.0 / 16.0;
 
-        let (corners, transform) = match shading.painting_bounds() {
-            Some([x0, y0, x1, y1]) => {
+        let bounds = shading
+            .painting_bounds()
+            .map(|bounds| (bounds, shading.transform))
+            .or(self.cell_box);
+        let (corners, transform) = match bounds {
+            Some(([x0, y0, x1, y1], transform)) => {
                 let margin = (x1 - x0).abs().max((y1 - y0).abs()) * MARGIN;
                 (
                     [x0 - margin, y0 - margin, x1 + margin, y1 + margin],
-                    shading.transform,
+                    transform,
                 )
             }
             None => (

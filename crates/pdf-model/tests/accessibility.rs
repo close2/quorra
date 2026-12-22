@@ -38,7 +38,8 @@ fn fixture(content: &str, catalog: &str, structure: &str, page_extra: &str) -> V
          /AcroForm << /Fields [22 0 R] /DR << /Font << /Helv 20 0 R >> >> >> >>\nendobj\n\
          2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
          3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] \
-         /Resources << /Font << /F1 5 0 R >> /Properties << /AFile 30 0 R >> >> \
+         /Resources << /Font << /F1 5 0 R >> /Properties << /AFile 30 0 R >> \
+         /XObject << /Fm 40 0 R >> >> \
          /Contents 4 0 R {page_extra} >>\nendobj\n\
          4 0 obj\n<< /Length {} >>\nstream\n{content}\nendstream\nendobj\n\
          5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n\
@@ -495,6 +496,26 @@ fn a_reversed_chars_sequence_is_read_back_forwards() {
         "",
     );
     assert_eq!(drawn.text.trim(), "Hello world.");
+}
+
+/// A `ReversedChars` sequence is its own stream's (§14.6.1), so one a form leaves open ends with the
+/// form: what the page shows after the `Do` is in the order its string states.
+#[test]
+fn a_reversed_chars_sequence_a_form_leaves_open_ends_with_the_form() {
+    let form = "BT /F1 12 Tf 10 50 Td /ReversedChars BMC (cba) Tj ET";
+    let drawn = interpret(
+        "/Fm Do BT /F1 12 Tf 100 50 Td (def) Tj ET",
+        "",
+        &format!(
+            "40 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 200 100] \
+             /Resources << /Font << /F1 5 0 R >> >> /Length {} >>\nstream\n{form}\nendstream\n\
+             endobj\n",
+            form.len() + 1
+        ),
+        "",
+    );
+    assert!(drawn.text.contains("abc"), "{:?}", drawn.text);
+    assert!(drawn.text.contains("def"), "{:?}", drawn.text);
 }
 
 /// A code §9.10.2 cannot name is counted the same inside the tag and outside it.

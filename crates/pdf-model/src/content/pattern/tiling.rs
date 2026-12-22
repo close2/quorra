@@ -9,8 +9,8 @@ use pdf_syntax::{Dictionary, Object, ObjectId};
 use crate::colour::ColourSpace;
 
 use crate::content::report::Unsupported;
-use crate::content::run::narrow;
 use crate::content::{GraphicsState, Interpreter};
+use crate::narrowing::finite;
 
 use super::lattice::non_zero;
 
@@ -138,19 +138,19 @@ impl Interpreter<'_> {
             .document
             .get_key(dict, "XStep")
             .as_number()
-            .map(narrow)
+            .and_then(finite)
             .and_then(non_zero);
         let step_y = self
             .document
             .get_key(dict, "YStep")
             .as_number()
-            .map(narrow)
+            .and_then(finite)
             .and_then(non_zero);
         let bbox = self.document.get_key(dict, "BBox");
         let bbox: Vec<f32> = bbox.as_array().map_or_default(|items| {
             items
                 .iter()
-                .filter_map(|item| self.document.resolve(item).as_number().map(narrow))
+                .filter_map(|item| self.document.resolve(item).as_number().and_then(finite))
                 .collect()
         });
         // **A pattern that states no nonzero spacing is refused, and said** (ADR 3451). The
@@ -181,9 +181,7 @@ impl Interpreter<'_> {
         // (`pdf_render::clip_region`), so the cell keeps its line and loses what lies beyond it
         // (ADR 3009).
         let cell_box = match bbox.as_slice() {
-            [x0, y0, x1, y1] if [x0, y0, x1, y1].iter().all(|edge| edge.is_finite()) => {
-                Some([x0.min(*x1), y0.min(*y1), x0.max(*x1), y0.max(*y1)])
-            }
+            [x0, y0, x1, y1] => Some([x0.min(*x1), y0.min(*y1), x0.max(*x1), y0.max(*y1)]),
             _ => None,
         };
 

@@ -74,6 +74,7 @@ pub use pdf_colour::mesh;
 pub use pdf_colour::refusal;
 pub mod metadata;
 pub mod named_page;
+mod narrowing;
 pub use pdf_colour::print_conversion;
 pub mod navigation;
 pub mod optional_content;

@@ -11,11 +11,12 @@ use pdf_syntax::{Dictionary, Document, Object, RepairClass};
 
 use super::colour::{BlackPoint, Intent};
 use super::report::{DASH_NOT_NUMBERS, Unsupported};
-use super::run::{name_at, narrow};
+use super::run::name_at;
 use super::{
     DashPhase, GraphicsState, Interpreter, apply_dash, line_cap, line_join, miter_limit, read_dash,
 };
 use crate::black_generation::BlackGeneration;
+use crate::narrowing::finite;
 use crate::resource_walk::ResourceWalk;
 
 pub(crate) use crate::transfer::{Stated, Transfer};
@@ -371,6 +372,11 @@ impl Interpreter<'_> {
     }
 }
 
+/// An entry's number, where it is one an `f32` holds.
+fn finite_number(entry: &Object) -> Option<f32> {
+    entry.as_number().and_then(finite)
+}
+
 /// Applies an `/ExtGState` resource.
 impl Interpreter<'_> {
     /// Table 57's entry `key` of `dict`, read by `read`.
@@ -497,21 +503,15 @@ impl Interpreter<'_> {
         if let Some(code) = self.typed_entry(dict, "LJ", Object::as_integer) {
             state.stroke.join = line_join(code);
         }
-        if let Some(limit) = self.typed_entry(dict, "ML", Object::as_number) {
-            state.stroke.miter_limit = miter_limit(narrow(limit));
+        if let Some(limit) = self.typed_entry(dict, "ML", finite_number) {
+            state.stroke.miter_limit = miter_limit(limit);
         }
         self.apply_ext_gstate_font(dict, state);
         // Table 57's `/LW`, which §8.4.1's NOTE 1 makes the second route to the same
         // parameter the `w` operator sets — so it is clipped into range by §8.4.1's own
         // sentence, exactly as `run.rs`'s `w` is, and for the reason written there.
-        if let Some(width) = self.typed_entry(dict, "LW", Object::as_number) {
-            #[expect(
-                clippy::cast_possible_truncation,
-                reason = "a line width outside f32's range is not a line width"
-            )]
-            {
-                state.stroke.width = (width as f32).max(0.0);
-            }
+        if let Some(width) = self.typed_entry(dict, "LW", finite_number) {
+            state.stroke.width = width.max(0.0);
         }
         // Table 57's `/SA`: §10.7.5's automatic stroke adjustment. What it changes here is
         // the one rule of that clause a display can state exactly — a line under half a
@@ -600,8 +600,8 @@ impl Interpreter<'_> {
         // upwards — see `Ramp::resolution_for`, where the clause's own "each output device
         // may have internal limits" is what keeps this device's 1/256 for the coarser
         // requests. 23 corpus documents state one; most say 0.02 and five say 0.002.
-        if let Some(tolerance) = self.typed_entry(dict, "SM", Object::as_number) {
-            state.smoothness = Some(narrow(tolerance));
+        if let Some(tolerance) = self.typed_entry(dict, "SM", finite_number) {
+            state.smoothness = Some(tolerance);
         }
         // Table 57's `/OP`, `/op` and `/OPM`: §8.6.7's two overprint parameters and the
         // overprint mode. `/OP` sets both "unless there is also an op entry in the same

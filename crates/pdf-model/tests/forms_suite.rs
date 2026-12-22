@@ -75,6 +75,7 @@ mod usage_rights_annotation_save_spec_audit;
 mod value_statements;
 mod variable_text;
 mod variable_text_da_tm_audit;
+mod variable_text_resource_categories;
 mod variable_text_resource_merge_audit;
 mod variable_text_resource_metric_audit;
 mod variable_text_tx_splice_audit;

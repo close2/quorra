@@ -200,6 +200,50 @@ fn a_show_action_clears_the_flag_the_file_set() {
     );
 }
 
+/// Table 167's `Hidden` is one flag for the page and the person: "do not render the annotation or
+/// allow it to interact with the user". So what §12.6.4.11's action hides, the pointer no longer
+/// lands on and the keyboard no longer stops at, and what it shows again answers again.
+#[test]
+fn what_a_hide_action_hides_answers_no_pointer_until_it_is_shown_again() {
+    let doc = document(&[
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R \
+         /Annots [7 0 R 8 0 R] >>",
+        &stream("0 0 10 10 re f"),
+        "<< /S /Hide /T [7 0 R 8 0 R] >>",
+        "<< /S /Hide /T [7 0 R 8 0 R] /H false >>",
+        "<< /Type /Annot /Subtype /Link /Rect [20 20 40 40] /A << /S /URI /URI (a:b) >> >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Btn /Ff 65536 /T (target) /Rect [60 60 80 80] >>",
+    ]);
+    let page = pdf_model::Pages::new(&doc).get(0).expect("page one");
+    let mut state = ViewState::of(&doc);
+    let asked = |state: &ViewState, answers: bool| {
+        for (annotation, at) in [(id(7), 30.0), (id(8), 70.0)] {
+            assert_eq!(
+                pdf_model::view::annotation_at(&doc, &page, state, at, at),
+                answers.then_some(annotation)
+            );
+            assert_eq!(
+                pdf_model::view::annotation_interacts(&doc, annotation, state),
+                answers
+            );
+            assert_eq!(
+                pdf_model::view::annotation_present(&doc, annotation, state),
+                answers
+            );
+        }
+    };
+    asked(&state, true);
+    for (action, answers) in [(id(5), false), (id(6), true)] {
+        state.perform_all(
+            &doc,
+            &pdf_model::action::read(&doc, &Object::Reference(action)),
+        );
+        asked(&state, answers);
+    }
+}
+
 /// `interpret` and `interpret_with` at the opening state are the same interpretation.
 ///
 /// The one property that keeps every existing caller — both gates, every other test, the

@@ -22,6 +22,7 @@ use std::sync::{Arc, OnceLock};
 
 use pdf_syntax::{Damage, Dictionary, Document, Object, ObjectId, Site};
 
+use crate::narrowing::finite;
 use crate::repair;
 
 /// Deepest page-tree nesting that will be followed.
@@ -445,18 +446,7 @@ fn rectangle(document: &Document, array: &Object) -> Option<[f32; 4]> {
 
     let mut values = [0f32; 4];
     for (slot, item) in values.iter_mut().zip(items) {
-        let number = document.resolve(item).as_number()?;
-        if !number.is_finite() {
-            return None;
-        }
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "page coordinates are bounded by the format at 14 400 units, far \
-                      inside f32's exact integer range"
-        )]
-        {
-            *slot = number as f32;
-        }
+        *slot = finite(document.resolve(item).as_number()?)?;
     }
 
     Some([

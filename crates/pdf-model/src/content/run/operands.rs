@@ -5,6 +5,7 @@ use pdf_render::{Point, Transform};
 use pdf_syntax::{Name, Object};
 
 use crate::content::reader::Operator;
+use crate::narrowing::finite;
 
 /// The operands one operator is given, out of everything the stream has stated since the
 /// last one.
@@ -215,7 +216,7 @@ impl Operator {
 ///
 /// Accepts a real that happens to be integral, since producers write `1.0` where `1` is
 /// meant.
-pub(super) fn integer_at(operands: &[Object], index: usize) -> Option<i64> {
+pub(in crate::content) fn integer_at(operands: &[Object], index: usize) -> Option<i64> {
     let value = operands.get(index)?;
     value.as_integer().or_else(|| {
         let number = value.as_number()?;
@@ -230,21 +231,11 @@ pub(super) fn integer_at(operands: &[Object], index: usize) -> Option<i64> {
 
 /// Reads operand `index` as a number.
 pub(in crate::content) fn number_at(operands: &[Object], index: usize) -> Option<f32> {
-    let value = operands.get(index)?.as_number()?;
-    if !value.is_finite() {
-        return None;
-    }
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "content-stream coordinates are page-scale; a value outside f32's range \
-                  cannot describe a position on a page"
-    )]
-    let narrowed = value as f32;
-    // A number past f32's range narrows to an infinity, which is no more a position than the
-    // infinity refused above; Annex C's Table C.1 bounds a conforming real inside it. Read as no
-    // number, it is declined where its operator reads it, rather than reaching the display list
-    // as a coordinate on which the backend refuses the whole page (ADR 2759).
-    narrowed.is_finite().then_some(narrowed)
+    // A number past f32's range narrows to an infinity, which is no position; Annex C's Table C.1
+    // bounds a conforming real inside it. Read as no number, it is declined where its operator
+    // reads it, rather than reaching the display list as a coordinate on which the backend refuses
+    // the whole page (ADR 2759).
+    finite(operands.get(index)?.as_number()?)
 }
 
 /// Reads the first `N` operands as numbers, requiring all of them.
@@ -295,17 +286,6 @@ pub(super) fn matrix_from(operands: &[Object]) -> Option<Transform> {
 /// Reads operand `index` as a string.
 pub(super) fn string_at(operands: &[Object], index: usize) -> Option<Vec<u8>> {
     operands.get(index)?.as_string().map(<[u8]>::to_vec)
-}
-
-/// Narrows a PDF number to `f32`.
-pub(in crate::content) fn narrow(value: f64) -> f32 {
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "a text adjustment outside f32's range is not a position on a page"
-    )]
-    {
-        value as f32
-    }
 }
 
 /// Reads operand `index` as a name, keeping the bytes §7.3.5 says a name is.

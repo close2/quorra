@@ -49,8 +49,10 @@
 //! no `/ID` therefore imports nothing. That is a deliberate refusal and it is said out loud
 //! wherever a host actually supplied files ([`Outcome::NotIdentified`]) — trap 5's rule, since the
 //! alternative is a reader that silently picks one of the files it was given. Where several
-//! supplied files carry the permanent identifier, the first supplied is taken; the standard states
-//! no priority among candidates.
+//! supplied files carry the permanent identifier, one that carries the changing identifier too is
+//! taken before one that does not, because §14.4 has the pair name "the correct and unchanged PDF
+//! file" and the first alone "a different version"; among files that match alike the standard
+//! states no priority, and the first supplied is taken.
 
 use pdf_syntax::{Dictionary, Document, Object};
 
@@ -276,8 +278,8 @@ impl Supply {
 
     /// Which supplied file, if any, Table 95's `/ID` names — and which page of it.
     ///
-    /// The match is §14.4's pair and nothing else, in the order that clause states the two
-    /// strings in. See this module's header for why a path is not consulted.
+    /// The match is §14.4's pair and nothing else: a file both strings name, and failing one, a file
+    /// the permanent string names. See this module's header for why a path is not consulted.
     #[must_use]
     pub fn find(&self, reference: &Reference) -> Outcome<'_> {
         if self.documents.is_empty() {
@@ -286,10 +288,14 @@ impl Supply {
         let Some([permanent, changing]) = reference.id.as_ref() else {
             return Outcome::NotIdentified;
         };
-        let Some(found) = self
-            .documents
-            .iter()
-            .find(|supplied| &supplied.identifier[0] == permanent)
+        let versions = || {
+            self.documents
+                .iter()
+                .filter(move |supplied| &supplied.identifier[0] == permanent)
+        };
+        let Some(found) = versions()
+            .find(|supplied| !changed(supplied, changing))
+            .or_else(|| versions().next())
         else {
             return Outcome::Unavailable;
         };
@@ -364,4 +370,59 @@ pub enum Outcome<'a> {
         /// Whether §14.4's changing identifier differs as well.
         changed: bool,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Designation, Outcome, Reference, Supply};
+    use crate::file_spec::FileSpec;
+
+    /// A one-page file whose trailer states `id` as §14.4's pair.
+    fn version(id: [&str; 2]) -> Vec<u8> {
+        let [permanent, changing] = id;
+        format!(
+            "%PDF-1.7\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
+             2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
+             3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] >>\nendobj\n\
+             trailer\n<< /Root 1 0 R /Size 4 /ID [({permanent}) ({changing})] >>\n"
+        )
+        .into_bytes()
+    }
+
+    /// §14.4: a file both identifiers name is "the correct and unchanged PDF file", and one only the
+    /// first names is "a different version of the correct PDF file". Whatever order they are
+    /// supplied in, the first is the one imported, and the second only where the first is not there.
+    #[test]
+    fn the_unchanged_file_is_found_before_another_version_of_it() {
+        let reference = Reference {
+            file: FileSpec::default(),
+            page: Designation::Index(0),
+            id: Some([b"A".to_vec(), b"B".to_vec()]),
+        };
+        for (supplied, expected) in [
+            (
+                vec![("other", ["A", "C"]), ("exact", ["A", "B"])],
+                ("exact", false),
+            ),
+            (
+                vec![("exact", ["A", "B"]), ("other", ["A", "C"])],
+                ("exact", false),
+            ),
+            (
+                vec![("stranger", ["B", "B"]), ("other", ["A", "C"])],
+                ("other", true),
+            ),
+        ] {
+            let files = supplied.into_iter().map(|(name, id)| (name, version(id)));
+            let (supply, refused) = Supply::read(files, "the test");
+            assert!(refused.is_empty(), "{refused:?}");
+            let Outcome::Found {
+                supplied, changed, ..
+            } = supply.find(&reference)
+            else {
+                unreachable!("a file with the permanent identifier was supplied")
+            };
+            assert_eq!((supplied.name(), changed), expected);
+        }
+    }
 }

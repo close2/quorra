@@ -1251,6 +1251,48 @@ fn a_caret_offset_is_the_values_where_the_string_compresses_its_spaces() {
     );
 }
 
+/// CSS2 section 16.6.1 keeps no space at a line's beginning, so a space that does not fit ends the
+/// line before it: Courier's every advance is 600 units, 14.4 points at 24, and the 69-point field
+/// holds four of them and not five.
+#[test]
+fn a_space_past_the_edge_does_not_begin_the_next_line() {
+    let bytes = pdf(
+        &format!(
+            "<< /Type /Annot /Subtype /Widget /Rect [10 10 79 190] /F 4 /FT /Tx \
+             /Ff {RICH_MULTILINE} /T (f) /V (aaaa bbbb) /DA (/Helv 12 Tf 0 g) \
+             /RV (<body><p style=\"font-family:Courier;font-size:24pt\">aaaa bbbb</p></body>) >>"
+        ),
+        "",
+    );
+    let placed = glyphs(&bytes);
+    let begins = |line: usize| {
+        let glyph = placed
+            .iter()
+            .find(|glyph| glyph.line == line)
+            .expect("two lines");
+        (glyph.bytes.start, glyph.quad[0])
+    };
+    let ((first, left), (second, under)) = (begins(0), begins(1));
+    assert_eq!((first, second), (0, 5), "{placed:?}");
+    assert!((left - under).abs() < 0.01, "{left} {under}");
+}
+
+/// A run longer than the layout's bound is laid out as far as the bound, and the rest is said.
+#[test]
+fn a_run_past_the_character_bound_is_drawn_up_to_it() {
+    let value = "a".repeat(20_000);
+    let bytes = rich(&value, &value);
+    let placed = glyphs(&bytes);
+    assert_eq!(placed.first().map(|glyph| glyph.bytes.start), Some(0));
+    assert!(placed.len() <= 16_384, "{}", placed.len());
+    let (reports, raster) = draw(bytes);
+    assert!(
+        reports.iter().any(|report| report.contains("16384")),
+        "{reports:?}"
+    );
+    assert_ne!(inked(&raster).len(), 0);
+}
+
 /// Table 231 bit 25 over the runs: the field is divided into `/MaxLen` equally spaced positions
 /// and the text laid out into them, and each character a run states is set in its cell in that
 /// run's face — the bold one here — with nothing laid out in one style.

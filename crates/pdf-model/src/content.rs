@@ -29,6 +29,7 @@ use pdf_syntax::{Dictionary, Document, Object, ObjectId};
 use crate::black_generation::BlackGeneration;
 use crate::colour::{ColourSpace, Compositing};
 use crate::icc::Rendering;
+use crate::narrowing::finite;
 use crate::page::Page;
 use crate::reference::Supply;
 
@@ -38,7 +39,6 @@ use ext_gstate::TransferState;
 use font::{Font, FontKey};
 use overprint::ProcessTints;
 use pattern::{PatternInitial, PatternPaint};
-use run::narrow;
 use text::Coverage;
 use transparency::{PagePress, Readings, page_blending_space, page_cmyk_group, page_press};
 
@@ -58,6 +58,7 @@ pub mod ledger;
 mod list_budget;
 mod marked;
 mod markless;
+mod overlap;
 mod overprint;
 mod path;
 mod pattern;
@@ -1787,6 +1788,7 @@ impl<'a> Interpreter<'a> {
             recorded_tiling: None,
             recorded_shape: None,
             tiling_cells_running: 0,
+            cell_box: None,
             image_marks: Vec::new(),
             tiled_fills: Vec::new(),
             unmarked_glyphs: pdf_render::UnmarkedGlyphs::default(),
@@ -1947,6 +1949,7 @@ impl<'a> Interpreter<'a> {
             recorded_tiling: _,
             recorded_shape: _,
             tiling_cells_running: _,
+            cell_box: _,
             descriptions_running: _,
             // Accumulated: the tail of every one of these is what the annotation pass appends.
             list,
@@ -3558,6 +3561,11 @@ struct Interpreter<'a> {
     /// since the commands it would name are the cell's, which the tiling copies and folds after
     /// the record is taken (ADR 5031).
     tiling_cells_running: usize,
+    /// Table 74's `/BBox` of the tiling cell being interpreted and the transform that places it:
+    /// what a `sh` with no bounds of its own paints on inside the cell
+    /// ([`Interpreter::shading_surface`]). `None` outside a cell, and in one whose pattern states
+    /// no usable box.
+    cell_box: Option<([f32; 4], Transform)>,
     /// See [`Interpretation::image_marks`]: pushed under `Purpose::Print` alone.
     image_marks: Vec<pdf_render::ImageMark>,
     /// See [`Interpretation::tiled_fills`]: pushed under `Purpose::Print` alone.
@@ -3937,11 +3945,11 @@ fn read_dash(
 ) -> Option<(Vec<f32>, f32)> {
     let array = elements
         .into_iter()
-        .map(|element| element.map(narrow))
+        .map(|element| element.and_then(finite))
         .collect::<Option<Vec<f32>>>()?;
     let phase = match phase {
         DashPhase::Absent => 0.0,
-        DashPhase::Number(phase) => narrow(phase),
+        DashPhase::Number(phase) => finite(phase)?,
         DashPhase::NotANumber => return None,
     };
     Some((array, phase))

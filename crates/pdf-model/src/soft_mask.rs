@@ -593,8 +593,8 @@ fn backdrop_values(
 ///
 /// Table 142's `/G`: "If the subtype S is Luminosity , the group attributes dictionary shall
 /// contain a CS entry defining the colour space in which the compositing computation is to be
-/// performed". A group without one is composited on device RGB, which is a choice the file did
-/// not make.
+/// performed". A group without one, or with one that yields no space, is composited on device RGB,
+/// which is a choice the file did not make.
 ///
 /// Table 142's `/BC`: "The array shall consist of n numbers, where n is the number of components
 /// in the colour space specified by the CS entry in the group attributes dictionary". One that is
@@ -615,6 +615,18 @@ fn table_142_faults(
         );
     }
     let entry = document.get_key(mask, "BC");
+    if !stated.is_null() && space.is_none() {
+        // Without a space there is no count of components to read `/BC` by, so it goes unread too.
+        let backdrop = if entry.is_null() {
+            ""
+        } else {
+            " and its /BC is not read"
+        };
+        faults.push(format!(
+            "a /Luminosity soft mask's group states a /CS that gives no colour space, which Table \
+             142's /G requires, so it is composited on device RGB{backdrop}"
+        ));
+    }
     if let Some(space) = space
         && !entry.is_null()
     {

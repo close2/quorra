@@ -10,8 +10,8 @@ use pdf_font::Code;
 use pdf_syntax::{Dictionary, Document, Name, Object, ObjectId};
 
 use super::report::Unsupported;
-use super::run::narrow;
 use super::{GraphicsState, Interpreter};
+use crate::narrowing::finite;
 
 /// The current font, which is one of the two kinds PDF has.
 ///
@@ -767,7 +767,8 @@ impl Interpreter<'_> {
         let size = entry
             .get(1)
             .map(|item| self.document.resolve(item))
-            .and_then(|item| item.as_number());
+            .and_then(|item| item.as_number())
+            .and_then(finite);
         if let (Some(Object::Reference(id)), Some(size)) = (reference, size) {
             let target = self.document.get(id);
             let font_dict = target.as_dict().cloned();
@@ -795,7 +796,7 @@ impl Interpreter<'_> {
             if let Some(font) = state.text.font.clone() {
                 let _refused = self.charge_font(&font);
             }
-            state.text.size = narrow(size);
+            state.text.size = size;
         } else {
             // A `/Font` this crate cannot read as the clause states it is reported rather
             // than half-applied: a size without a font would move every glyph the page

@@ -2447,6 +2447,35 @@ fn marked_content_nested_inside_the_bound_is_read() {
     );
 }
 
+/// A property list whose dictionaries and arrays nest in turn is bounded by one count of both.
+///
+/// §14.6.2 writes a property list as an inline dictionary, and §7.3.6's arrays and §7.3.7's
+/// dictionaries may each hold the other. Read by recursion, 200 000 of each pair opened and never
+/// closed overflow the stack, which ends the process and which no error handling can answer; so
+/// the run is a child's, and what it owes is the bound's name in the document's record of cuts.
+#[test]
+fn dictionaries_and_arrays_nested_in_turn_are_cut_by_name() {
+    let bounds = crate::hostile_shapes::Bounds::new(std::time::Duration::from_secs(60), 1 << 30)
+        .counted_by(
+            crate::counting_allocator::count_from_here,
+            crate::counting_allocator::peak,
+        );
+    let outcome = crate::hostile_shapes::in_a_child(bounds, || {
+        let content = format!("/P {}", "<</A[".repeat(200_000));
+        let document = page(&content, "<< >>", "");
+        let _ = reported(&document);
+        assert!(
+            document
+                .cuts()
+                .iter()
+                .any(|cut| cut.bound.name == "model/content-object-depth"),
+            "the nesting is cut by name: {:?}",
+            document.cuts()
+        );
+    });
+    outcome.assert_within_bounds();
+}
+
 /// An image `XObject` numbered `number` of `side` x `side` zeros, deflated and carried as
 /// hexadecimal so the body stays text. The zeros index a palette of black and red, which is not
 /// grey, so the raster is held four bytes a sample (ADR 6605) as the account's arithmetic in the

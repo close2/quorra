@@ -372,6 +372,14 @@ impl Interpreter<'_> {
         // Ink 2.87 against `mupdf`'s 7.63 and `hayro`'s 8.11 (ADR 0173).
         let saved_uncoloured = std::mem::replace(&mut self.uncoloured, false);
         let saved_shape_only = std::mem::replace(&mut self.shape_only_glyph, false);
+        // Nor does the hiding of an optional-content section the `gs` stands in. §8.11.3.1 stops
+        // a hidden section's marks and keeps its state operations, so that "graphics state
+        // parameters that persist past the end of a marked-content section shall be the same
+        // whether the optional content is visible or not". The mask is such a parameter and its
+        // group is what gives it its values, not a mark of the section; run hidden, the group
+        // paints nothing and the empty mask erases what the page paints after the section. The
+        // group's own sections count from zero, and hide what they hide. ADR 9726.
+        let saved_hidden = std::mem::take(&mut self.hidden);
         // §11.6.5.1 makes the group's `/CS` "the colour space in which the compositing
         // computation is to be performed", and `crate::soft_mask` has already decided which of
         // this tree's two routes answers that space. A mask group nested inside another one
@@ -482,8 +490,8 @@ impl Interpreter<'_> {
         self.blending_changed = saved_change;
         self.blending = saved_blending;
         self.leave_mask_compositing(saved_compositing);
-        self.uncoloured = saved_uncoloured;
-        self.shape_only_glyph = saved_shape_only;
+        (self.uncoloured, self.shape_only_glyph) = (saved_uncoloured, saved_shape_only);
+        self.hidden = saved_hidden;
         self.soft_mask_depth = self.soft_mask_depth.saturating_sub(1);
 
         self.note_mask_group_structure(

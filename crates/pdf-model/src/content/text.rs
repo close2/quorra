@@ -7,6 +7,7 @@
 
 use pdf_render::{Path, Rect, Transform};
 
+use super::overlap::PaintedBoxes;
 use super::transparency::AlphaSourcesSeen;
 
 mod end_object;
@@ -54,7 +55,7 @@ pub(super) struct TextObject {
     /// find out. Accumulated rather than reported per glyph because knockout is a property
     /// of the *text object*: one glyph cannot overlap itself, so the difference §9.3.8
     /// describes needs two — see [`Interpreter::end_text_object`](crate::content::Interpreter::end_text_object).
-    pub(super) composited: Vec<Option<Rect>>,
+    pub(super) composited: PaintedBoxes,
     /// Whether two of those glyphs were found to overlap, which is what `Tk` would change.
     pub(super) knockout_owed: bool,
     /// Command ranges holding one glyph's fill and stroke, for §11.7.4.4's implicit group.
@@ -90,16 +91,7 @@ impl TextObject {
     /// taken to overlap everything, which is the safe direction for a *report*: it may say a
     /// text object could differ where it does not, and never the reverse.
     fn note_knockout(&mut self, bounds: Option<Rect>) {
-        let overlaps = self.composited.iter().any(|other| match (other, bounds) {
-            (Some(first), Some(second)) => {
-                first.min.x < second.max.x
-                    && second.min.x < first.max.x
-                    && first.min.y < second.max.y
-                    && second.min.y < first.max.y
-            }
-            _ => true,
-        });
-        self.knockout_owed |= overlaps;
+        self.knockout_owed = self.knockout_owed || self.composited.meets(bounds);
         self.composited.push(bounds);
     }
 }

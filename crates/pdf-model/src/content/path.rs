@@ -490,6 +490,9 @@ impl Interpreter<'_> {
 
     /// Registers a clip shaped like a rectangle, nested inside `parent`.
     ///
+    /// A corner farther out than [`CLIP_REACH`] is brought in to there, which takes nothing off a
+    /// page and leaves a box whose size, and whose place on a target, are numbers.
+    ///
     /// `None` only when the display list is full of clips, which the caller reports.
     pub(super) fn rect_clip(
         &mut self,
@@ -497,7 +500,8 @@ impl Interpreter<'_> {
         transform: Transform,
         parent: Option<ClipId>,
     ) -> Option<ClipId> {
-        let [x0, y0, x1, y1] = corners;
+        // not a repair: past the reach there is no page to clip, so the clip stated is the clip made.
+        let [x0, y0, x1, y1] = corners.map(|corner| corner.clamp(-CLIP_REACH, CLIP_REACH));
         let mut path = Path::new();
         path.push(PathCommand::MoveTo(Point::new(x0, y0)));
         path.push(PathCommand::LineTo(Point::new(x1, y0)));
@@ -516,6 +520,13 @@ impl Interpreter<'_> {
             .ok()
     }
 }
+
+/// How far from the origin of its own space a rectangle's clip reaches.
+///
+/// 2 to the 48th. A page is at most 14 400 units on a side, so a clip that far out reaches past it
+/// under any scale down to one in ten thousand million; and there is room for a scale up, and for
+/// the products a rasteriser makes of two corners, before an `f32` runs out.
+const CLIP_REACH: f32 = 281_474_976_710_656.0;
 
 /// Begins a subpath at `at`, ISO 32000-2 §8.5.2.1 Table 58's `m`.
 ///

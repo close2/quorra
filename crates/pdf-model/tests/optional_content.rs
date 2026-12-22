@@ -253,6 +253,71 @@ fn a_hidden_section_still_changes_the_graphics_state_it_leaves_behind() {
     );
 }
 
+/// A soft mask a hidden section establishes has the values it has when the section is seen.
+///
+/// §8.11.3.1 keeps a hidden section's graphics state operations and says what persists past its
+/// end "shall be the same whether the optional content is visible or not"; §11.6.5.1 takes the
+/// mask's values from a transparency group, whose painting is therefore part of the state and no
+/// mark of the section. The square after `EMC` is in no layer, and a mask built with nothing in it
+/// would hide it whole, by its luminosity or by its alpha.
+#[test]
+fn a_soft_mask_set_inside_a_hidden_section_is_built_whole() {
+    for subtype in ["Luminosity", "Alpha"] {
+        let masked = |configuration: &str| {
+            render(pdf(
+                configuration,
+                "/Properties << /oc 5 0 R >> /ExtGState << /GS1 6 0 R >>",
+                "/OC /oc BDC /GS1 gs EMC 1 0 0 rg 20 20 60 60 re f",
+                "",
+                &format!("{GROUP}{}", mask_objects(subtype, "1 g 0 0 200 200 re f")),
+            ))
+        };
+        let hidden = masked(ONE_GROUP_OFF);
+        assert_eq!(
+            pixel(&hidden, 50, 50),
+            [255, 0, 0, 255],
+            "{subtype}: the group's paint reaches the mask"
+        );
+        assert!(
+            hidden.data == masked(ONE_GROUP_ON).data,
+            "{subtype}: the page is the same whether the section is seen or not"
+        );
+    }
+}
+
+/// …and a hidden section of the mask's own group still hides what it holds: the count starts at
+/// zero inside the group, and is not switched off there.
+#[test]
+fn a_hidden_section_inside_a_soft_masks_group_hides_its_own_content() {
+    let raster = render(pdf(
+        ONE_GROUP_OFF,
+        "/Properties << /oc 5 0 R >> /ExtGState << /GS1 6 0 R >>",
+        "/OC /oc BDC /GS1 gs EMC 1 0 0 rg 20 20 60 60 re f",
+        "",
+        &format!(
+            "{GROUP}{}",
+            mask_objects("Alpha", "/OC /oc BDC 1 g 0 0 200 200 re f EMC")
+        ),
+    ));
+    assert!(
+        !drew(&raster),
+        "the group paints nothing, so its alpha is 0"
+    );
+}
+
+/// Objects 6 and 7: an `/ExtGState` whose `/SMask` is `subtype`, and the mask's group, which runs
+/// `content` with the layer of [`GROUP`] to name.
+fn mask_objects(subtype: &str, content: &str) -> String {
+    format!(
+        "6 0 obj\n<< /Type /ExtGState /SMask << /Type /Mask /S /{subtype} /G 7 0 R >> >>\nendobj\n\
+         7 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 100 100] \
+         /Resources << /Properties << /oc 5 0 R >> >> \
+         /Group << /Type /Group /S /Transparency /CS /DeviceGray >> /Length {} >>\n\
+         stream\n{content}\nendstream\nendobj\n",
+        content.len().saturating_add(1)
+    )
+}
+
 /// A membership dictionary can make content visible *because* a group is off.
 ///
 /// §8.11.2.2 Table 97: `/P /AllOff` means "visible only if all of the entries in OCGs are

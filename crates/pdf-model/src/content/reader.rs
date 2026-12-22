@@ -2747,20 +2747,51 @@ pub fn inline_dictionary<const KEEPS_LEXING: bool>(
     dictionary_at(reader, 0)
 }
 
+/// How deep dictionaries and arrays nest inside one property list of a content stream, counted
+/// together.
+///
+/// A property list is one level in every use the standard defines, with arrays of numbers or names
+/// inside; this bounds a hostile stream that opens constructions and never closes them. One count
+/// serves both kinds because each may hold the other, and a count that began again at either would
+/// bound neither.
+pub(super) const INLINE_OBJECT_DEPTH: usize = 8;
+
+/// Steps past a construction nested deeper than [`INLINE_OBJECT_DEPTH`], after its `opener`, to
+/// the `closer` that is its own.
+///
+/// Its bytes are nothing this reader will use, and the tokens after it still have to be read where
+/// they stand: stopping short would hand what is left of it to the construction around it, and then
+/// to the operator loop. Counted rather than recursed, since the depth is what was refused.
+fn step_past<const KEEPS_LEXING: bool>(
+    reader: &mut ContentReader<'_, KEEPS_LEXING>,
+    opener: &Token<'_>,
+    closer: &Token<'_>,
+) {
+    let mut open = 1_usize;
+    while open > 0 {
+        open = reader.with_token(|token| match token {
+            // The stream ends inside the construction, which closes all of it.
+            None => 0,
+            Some(token) if token == *opener => open.saturating_add(1),
+            Some(token) if token == *closer => open.saturating_sub(1),
+            Some(_) => open,
+        });
+    }
+}
+
 /// [`inline_dictionary`] at a stated nesting depth, which is how it bounds itself.
 fn dictionary_at<const KEEPS_LEXING: bool>(
     reader: &mut ContentReader<'_, KEEPS_LEXING>,
     depth: usize,
 ) -> Dictionary {
-    /// How deep a dictionary may nest inside a content stream.
-    ///
-    /// A property list is one level in every use the standard defines; this bounds a hostile
-    /// stream that opens dictionaries and never closes them.
-    const MAX_DEPTH: usize = 8;
-
     let mut dict = Dictionary::new();
-    if depth > MAX_DEPTH {
-        reader.note_cut(&crate::repair::CONTENT_OBJECT_DEPTH, depth, MAX_DEPTH);
+    if depth > INLINE_OBJECT_DEPTH {
+        reader.note_cut(
+            &crate::repair::CONTENT_OBJECT_DEPTH,
+            depth,
+            INLINE_OBJECT_DEPTH,
+        );
+        step_past(reader, &Token::DictOpen, &Token::DictClose);
         return dict;
     }
     loop {
@@ -2791,7 +2822,7 @@ fn dictionary_at<const KEEPS_LEXING: bool>(
         let value = match value {
             Value::End => break,
             Value::Dictionary => Object::Dictionary(dictionary_at(reader, depth.saturating_add(1))),
-            Value::Array => Object::Array(inline_array(reader, 0).into()),
+            Value::Array => Object::Array(inline_array(reader, depth.saturating_add(1)).into()),
             Value::Object(object) => object,
             Value::NoObject => {
                 reader.note_repair(&crate::repair::INLINE_OBJECT_MALFORMED);
@@ -2805,27 +2836,24 @@ fn dictionary_at<const KEEPS_LEXING: bool>(
 
 /// Assembles an array from a content stream's tokens, after its `[`.
 ///
-/// Bounded in both directions a hostile stream can grow: the nesting, by the same constant
-/// [`dictionary_at`] uses, and the number of elements — a property list is a handful of
+/// Bounded in both directions a hostile stream can grow: the nesting, by the count it shares with
+/// [`dictionary_at`], and the number of elements — a property list is a handful of
 /// numbers or names, and an array of a million of them is a file making a reader work.
 fn inline_array<const KEEPS_LEXING: bool>(
     reader: &mut ContentReader<'_, KEEPS_LEXING>,
     depth: usize,
 ) -> Vec<Object> {
-    /// The same bound as [`dictionary_at`]'s, and for the same reason.
-    const MAX_DEPTH: usize = 8;
     /// Most elements read from one array written inside a content stream.
     const MAX_ELEMENTS: usize = 65_536;
 
     let mut out = Vec::new();
-    if depth > MAX_DEPTH {
-        reader.note_cut(&crate::repair::CONTENT_OBJECT_DEPTH, depth, MAX_DEPTH);
-        // Consumed rather than left, so the caller resumes at the right token: an array this
-        // deep is nothing this reader will use, and the stream after it still has to parse.
-        while reader.with_token(|token| match token {
-            None | Some(Token::ArrayClose) => false,
-            Some(_) => true,
-        }) {}
+    if depth > INLINE_OBJECT_DEPTH {
+        reader.note_cut(
+            &crate::repair::CONTENT_OBJECT_DEPTH,
+            depth,
+            INLINE_OBJECT_DEPTH,
+        );
+        step_past(reader, &Token::ArrayOpen, &Token::ArrayClose);
         return out;
     }
     loop {
@@ -2902,6 +2930,38 @@ mod tests {
             out.push(token);
         }
         out
+    }
+
+    /// What is nested past [`super::INLINE_OBJECT_DEPTH`] is stepped over to its own closer, so
+    /// the token after the property list is the operator that takes it (§14.6.2), whichever of the
+    /// two constructions is the deep one and whichever holds it.
+    #[test]
+    fn a_property_list_nested_past_the_bound_ends_at_its_own_closer() {
+        for (opens, closes) in [("<< /K ", " >>"), ("[ ", " ]"), ("<< /K [ ", " ] >>")] {
+            let content = format!(
+                "<< /First {}7{} /Last 1 >> BDC",
+                opens.repeat(12),
+                closes.repeat(12)
+            );
+            let mut reader = ContentReader::over(content.as_bytes());
+            assert!(reader.with_token(|token| token == Some(Token::DictOpen)));
+            let dict = super::inline_dictionary(&mut reader);
+            assert!(
+                matches!(dict.get("Last"), Some(pdf_syntax::Object::Integer(1))),
+                "the entry after the deep one is read: {dict:?}"
+            );
+            assert!(
+                reader.with_token(|token| token == Some(Token::Keyword(b"BDC"))),
+                "the operator follows the property list written with {opens:?}"
+            );
+            assert_eq!(
+                reader
+                    .cuts(pdf_syntax::Site::WholeFile)
+                    .map(|cut| cut.bound.name)
+                    .collect::<Vec<_>>(),
+                [crate::repair::CONTENT_OBJECT_DEPTH.name]
+            );
+        }
     }
 
     /// **A string stepped over ends where the lexer's reading of it ends**, which is the whole of

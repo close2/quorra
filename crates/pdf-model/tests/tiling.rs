@@ -1735,6 +1735,73 @@ fn type_one_keeps_constant_pixel_spacing_when_matrix_distortion_would_exceed_one
     }
 }
 
+/// A shading with no bounds of its own, painted by `sh` inside a cell, marks every site.
+///
+/// ISO 32000-2 §8.7.4.2 has the operator paint "the shape and colour shading described by a shading
+/// dictionary, subject to the current clipping path", which inside a cell is Table 74's box, and
+/// §8.7.3.1 replicates what the cell paints. An axial and a radial shading extended both ways and a
+/// function-based one over the whole box have nothing smaller to be drawn on than that box, and a
+/// surface that is not the cell's leaves the lattice after one step. The probes are the same place
+/// of four cells, so they are one colour; the gradient is read at a second place of a cell to say
+/// that it is the gradient and not its first colour.
+#[test]
+fn a_shading_without_bounds_painted_by_sh_inside_a_cell_marks_every_site() {
+    let ramp = "/Function << /FunctionType 2 /Domain [0 1] /C0 [1 0 0] /C1 [0 0 1] /N 1 >>";
+    let shadings = [
+        format!(
+            "<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 1 0] /Extend [true true] \
+             {ramp} >>"
+        ),
+        format!(
+            "<< /ShadingType 3 /ColorSpace /DeviceRGB /Coords [0 0 0 0 0 1.5] \
+             /Extend [true true] {ramp} >>"
+        ),
+        "<< /ShadingType 1 /ColorSpace /DeviceRGB /Function 8 0 R >>".to_owned(),
+    ];
+    // Red falling and blue rising along x, for the function-based shading's two inputs.
+    let program = "{ pop dup 1 exch sub exch 0 exch }";
+    let cell = "50 0 0 50 0 0 cm /Sh0 sh";
+    let pattern = format!(
+        "<< /PatternType 1 /PaintType 1 /TilingType 2 /BBox [0 0 50 50] /XStep 50 /YStep 50 \
+         /Resources << /Shading << /Sh0 7 0 R >> >> /Length {} >>\nstream\n{cell}\nendstream",
+        cell.len()
+    );
+    for shading in shadings {
+        let extra = format!(
+            "6 0 obj\n/DeviceRGB\nendobj\n7 0 obj\n{shading}\nendobj\n\
+             8 0 obj\n<< /FunctionType 4 /Domain [0 1 0 1] /Range [0 1 0 1 0 1] /Length {} >>\n\
+             stream\n{program}\nendstream\nendobj\n",
+            program.len()
+        );
+        let raster = render(with_extra_object(
+            &pattern,
+            "/Pattern cs /P0 scn 0 0 100 100 re f",
+            &extra,
+        ));
+        let first = pixel(&raster, 5, 99 - 5);
+        assert!(
+            first.3 == 255 && first.0 > first.2.saturating_add(100),
+            "the cell's near corner is the ramp's red end: {first:?} of {shading}"
+        );
+        for (x, y) in [(55, 5), (5, 55), (55, 55)] {
+            let (red, green, blue, alpha) = pixel(&raster, x, 99 - y);
+            assert!(
+                red.abs_diff(first.0) <= 1
+                    && green.abs_diff(first.1) <= 1
+                    && blue.abs_diff(first.2) <= 1
+                    && alpha == 255,
+                "the site holding ({x}, {y}) is the first one again: {red},{green},{blue},{alpha} \
+                 for {first:?} of {shading}"
+            );
+        }
+        let far = pixel(&raster, 95, 99 - 5);
+        assert!(
+            far.3 == 255 && far.2 > first.2.saturating_add(50),
+            "and the ramp runs across a cell: {far:?} of {shading}"
+        );
+    }
+}
+
 /// A mesh shading painted by `sh` inside a cell marks every site, not only the first.
 ///
 /// ISO 32000-2 §8.7.4.2 gives `sh` no path — "This operator does not require the creation of a

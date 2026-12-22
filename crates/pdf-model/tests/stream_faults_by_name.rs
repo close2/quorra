@@ -19,16 +19,22 @@ use std::fmt::Write as _;
 
 use pdf_model::Unsupported;
 use pdf_model::content::StreamSyntaxFault;
+use pdf_render::Rasterizer as _;
 use pdf_syntax::Document;
 
 /// A one-page document whose page states `resources` and draws `content`.
 fn fixture(content: &str, resources: &str) -> Vec<u8> {
+    fixture_stating(content, resources, "[0 0 100 100]", "")
+}
+
+/// [`fixture`], its page's `/MediaBox` being `media_box` and `extra` holding the objects from 5 on.
+fn fixture_stating(content: &str, resources: &str, media_box: &str, extra: &str) -> Vec<u8> {
     let body = format!(
         "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
          2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
-         3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] \
+         3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox {media_box} \
          /Resources << {resources} >> /Contents 4 0 R >>\nendobj\n\
-         4 0 obj\n<< /Length {} >>\nstream\n{content}\nendstream\nendobj\n",
+         4 0 obj\n<< /Length {} >>\nstream\n{content}\nendstream\nendobj\n{extra}",
         content.len() + 1
     );
     let mut out = String::from("%PDF-1.7\n");
@@ -209,6 +215,148 @@ fn a_coordinate_past_the_range_of_a_real_is_declined_and_the_page_still_draws() 
     let text = format!("{:?}", list.commands());
     assert!(text.contains("Fill"), "{text}");
     assert!(!text.contains("inf"), "{text}");
+}
+
+/// Table 93's `/BBox` is where a form is clipped, and a box written past an `f32`'s range is one that
+/// takes nothing off: the form's mark is drawn, and still where the page doubles the form, which would
+/// make an infinity of the largest number there is.
+#[test]
+fn a_form_whose_box_is_past_the_range_of_a_real_is_drawn_unclipped() {
+    let far = format!("1{}", "0".repeat(39));
+    // The second is a box an `f32` holds and no count of pixels does.
+    for corner in [far.as_str(), "10000000000"] {
+        let mark = "1 0 0 rg 10 10 20 20 re f";
+        let form = format!(
+            "5 0 obj\n<< /Type /XObject /Subtype /Form /BBox [-{corner} -{corner} {corner} {corner}] \
+             /Length {} >>\nstream\n{mark}\nendstream\nendobj\n",
+            mark.len() + 1
+        );
+        let document = Document::open(fixture_stating(
+            "2 0 0 2 0 0 cm /Fm Do",
+            "/XObject << /Fm 5 0 R >>",
+            "[0 0 100 100]",
+            &form,
+        ))
+        .expect("the fixture is a valid PDF");
+        let page = pdf_model::Pages::new(&document).get(0).expect("page one");
+        assert_eq!(
+            pdf_model::interpret(&document, &page).unsupported,
+            vec![],
+            "{corner}"
+        );
+        assert_eq!(
+            red_at_the_middle_of_the_square(&document),
+            Ok(true),
+            "{corner}: the square is red"
+        );
+    }
+}
+
+/// §12.5.5 fits an appearance's `/BBox`, carried by its `/Matrix`, to the annotation's `/Rect`. A
+/// number of either past an `f32`'s range, or two inside it whose difference is not, places the
+/// appearance nowhere anyone can say; the page under it is drawn all the same.
+#[test]
+fn an_appearance_past_the_range_of_a_real_leaves_the_page_drawn() {
+    let far = format!("1{}", "0".repeat(39));
+    let near = format!("3{}", "0".repeat(38));
+    let mark = "0 0 1 rg 0 0 10 10 re f";
+    for entries in [
+        format!("/BBox [-{far} -{far} {far} {far}]"),
+        format!("/BBox [-{near} -{near} {near} {near}]"),
+        "/BBox [-10000000000 -10000000000 10000000000 10000000000]".to_owned(),
+        format!("/BBox [0 0 10 10] /Matrix [{far} 0 0 {far} 0 0]"),
+        format!("/BBox [0 0 10 10] /Matrix [{near} 0 0 {near} 0 0]"),
+        format!("/BBox [0 0 10 10] /Matrix [1 0 0 1 {near} {near}]"),
+    ] {
+        let annotation = format!(
+            "5 0 obj\n<< /Type /Annot /Subtype /Stamp /Rect [70 70 90 90] /F 4 \
+             /AP << /N 6 0 R >> >>\nendobj\n\
+             6 0 obj\n<< /Type /XObject /Subtype /Form {entries} /Length {} >>\nstream\n{mark}\n\
+             endstream\nendobj\n",
+            mark.len() + 1
+        );
+        let document = Document::open(fixture_stating(
+            "1 0 0 rg 20 20 40 40 re f",
+            "",
+            "[0 0 100 100] /Annots [5 0 R]",
+            &annotation,
+        ))
+        .expect("the fixture is a valid PDF");
+        assert_eq!(
+            red_at_the_middle_of_the_square(&document),
+            Ok(true),
+            "{entries}"
+        );
+    }
+}
+
+/// Whether the page's square from (20, 20) to (60, 60) is red where the CPU backend draws it, or
+/// why that backend refused the page.
+fn red_at_the_middle_of_the_square(document: &Document) -> Result<bool, String> {
+    let page = pdf_model::Pages::new(document).get(0).expect("page one");
+    let list = pdf_model::interpret(document, &page).display_list;
+    let target = pdf_render::TargetSpec::for_page(&list, 1.0, 1 << 20).expect("a target");
+    let raster = render_cpu::CpuRasterizer::new()
+        .rasterize(&list, target)
+        .map_err(|refusal| refusal.to_string())?;
+    let at = (60 * raster.width as usize + 40) * 4;
+    Ok(raster.data.get(at..at + 4) == Some(&[255, 0, 0, 255][..]))
+}
+
+/// §7.9.5's rectangle is four numbers, and one past an `f32`'s range is none: the page is given the
+/// media box a missing one is given, and says so.
+#[test]
+fn a_media_box_past_the_range_of_a_real_is_substituted_and_said() {
+    let far = format!("1{}", "0".repeat(39));
+    let media_box = format!("[0 0 {far} {far}]");
+    let document = Document::open(fixture_stating("", "", &media_box, ""))
+        .expect("the fixture is a valid PDF");
+    let page = pdf_model::Pages::new(&document).get(0).expect("page one");
+    assert_eq!(page.media_box, pdf_model::Page::DEFAULT_MEDIA_BOX);
+    assert_eq!(
+        page.substituted_media_box,
+        Some(pdf_model::MediaBoxSubstitution::NotARectangle)
+    );
+    assert!(
+        pdf_model::interpret(&document, &page)
+            .unsupported
+            .iter()
+            .any(|report| matches!(report, Unsupported::MediaBox { .. }))
+    );
+}
+
+/// The entries and sums that narrow to an infinity one way or another: each is declined where it is
+/// read, and the list the page makes holds none.
+#[test]
+fn no_number_past_the_range_of_a_real_reaches_the_display_list() {
+    let far = format!("1{}", "0".repeat(39));
+    // Within the range, and twice it is not.
+    let near = format!("3{}", "0".repeat(38));
+    for (content, resources) in [
+        ("/G gs 0 0 m 10 0 l S".to_owned(), format!("/LW {far}")),
+        ("/G gs 0 0 m 10 0 l S".to_owned(), format!("/ML {far}")),
+        (
+            "/G gs 0 0 m 10 0 l S".to_owned(),
+            format!("/D [[3 1] {far}]"),
+        ),
+        (
+            "/G gs 0 0 m 10 0 l S".to_owned(),
+            format!("/D [[{far} 1] 0]"),
+        ),
+        (
+            format!("{near} 0 {near} 10 re f 0 0 5 5 re f"),
+            String::new(),
+        ),
+    ] {
+        let resources = format!("/ExtGState << /G << {resources} >> >>");
+        let document =
+            Document::open(fixture(&content, &resources)).expect("the fixture is a valid PDF");
+        let page = pdf_model::Pages::new(&document).get(0).expect("page one");
+        let list = pdf_model::interpret(&document, &page).display_list;
+        let text = format!("{:?}", list.commands());
+        assert!(!list.commands().is_empty(), "{content} {resources}");
+        assert!(!text.contains("inf"), "{content} {resources}: {text}");
+    }
 }
 
 /// A dash pattern past `pdf_render::MAX_DASHES` is drawn as its coverage rather than cut (ADR

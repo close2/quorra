@@ -7,9 +7,10 @@ use pdf_render::Transform;
 use pdf_syntax::{Dictionary, Object};
 
 use super::report::{ContentStream, ObjectItem, ObjectSpan, Presence, Unsupported};
-use super::run::{name_at, narrow};
+use super::run::name_at;
 use super::transparency::GroupBody;
 use super::{GraphicsState, Interpreter};
+use crate::narrowing::{finite, saturated};
 
 impl Interpreter<'_> {
     /// Draws an `XObject`: a form is interpreted inline, an image is reported.
@@ -425,8 +426,7 @@ impl Interpreter<'_> {
         let values: Vec<f32> = items
             .iter()
             .map(|item| self.document.resolve(item))
-            .filter_map(|item| item.as_number())
-            .map(narrow)
+            .filter_map(|item| item.as_number().and_then(finite))
             .collect();
         if items.len() != 6 || values.len() != 6 {
             self.say_repair(&crate::repair::FORM_MATRIX_MALFORMED);
@@ -468,7 +468,9 @@ impl Interpreter<'_> {
     /// Reads a rectangle entry as four numbers, in the order the file wrote them.
     ///
     /// Every caller reads a form's `/BBox`, which Table 93 makes required: one absent, or not four
-    /// numbers, is drawn as far as it goes, and the page says so.
+    /// numbers, is drawn as far as it goes, and the page says so. A corner past `f32`'s range is
+    /// the farthest one that type holds: `[-1e39 -1e39 1e39 1e39]` is how a producer writes a box
+    /// that takes nothing off.
     pub(super) fn rectangle(&mut self, dict: &Dictionary, key: &str) -> Option<[f32; 4]> {
         let entry = self.document.get_key(dict, key);
         let Some(items) = entry.as_array() else {
@@ -478,8 +480,7 @@ impl Interpreter<'_> {
         let values: Vec<f32> = items
             .iter()
             .map(|item| self.document.resolve(item))
-            .filter_map(|item| item.as_number())
-            .map(narrow)
+            .filter_map(|item| item.as_number().map(saturated))
             .collect();
         if items.len() != 4 || values.len() != 4 {
             self.say_repair(&crate::repair::FORM_BBOX_UNUSABLE);
