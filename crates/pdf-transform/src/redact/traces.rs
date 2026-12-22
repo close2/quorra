@@ -51,6 +51,7 @@ use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
 
 use super::marked::Reached;
 use super::{MAX_DEPTH, numbers, overlaps};
+use crate::Refusal;
 
 mod split;
 
@@ -296,28 +297,36 @@ fn undescribe(
 /// answering each one taken as `/A /Summary` or `/A /Desc`.
 ///
 /// Table 355's `/A` is one attribute object or an array of them, each optionally followed by a
-/// revision number, and each may be indirect. An object holding a describing entry is written
-/// back into `/A` directly, without it: the indirect object may be shared with an element the
-/// removal did not reach, which keeps its own reference to it. Attribute objects reached through
-/// `/C`'s class map are shared by every element of the class and are not changed here.
+/// revision number, and the array and each object may be indirect. An object holding a describing
+/// entry is written back into `/A` directly, without it: the indirect object may be shared with
+/// an element the removal did not reach, which keeps its own reference to it. An attribute object
+/// that is a stream is written back as the dictionary it states, since a stream is never direct
+/// (§7.3.8.1), and its data, which no clause gives a meaning, goes with the description
+/// (ADR 9623). Attribute objects reached through `/C`'s class map are shared by every element of
+/// the class: they are named ([`class_descriptions`]) and not changed here.
 fn without_describing_attributes(document: &Document, element: &mut Dictionary) -> Vec<String> {
     let mut dropped = Vec::new();
     let mut stripped = |entry: &Object| -> Option<Object> {
-        let resolved = match entry {
-            Object::Reference(id) => document.get(*id),
-            other => other.clone(),
-        };
+        let resolved = document.resolve(entry);
         let attributes = resolved.as_dict()?;
-        let owner = attributes.get("O").and_then(Object::as_name)?;
-        let mut written = attributes.clone();
-        for (key, excluded) in ATTRIBUTE_DESCRIBING {
-            if !excluded.contains(&owner.as_bytes()) && written.remove(key).is_some() {
-                dropped.push(format!("/A /{key}"));
-            }
+        let describing = describing_entries(document, attributes);
+        if describing.is_empty() {
+            return None;
         }
-        (written.len() < attributes.len()).then_some(Object::Dictionary(written))
+        let mut written = attributes.clone();
+        for key in describing {
+            written.remove(key);
+            dropped.push(format!("/A /{key}"));
+        }
+        if resolved.as_stream().is_some() {
+            for key in STREAM_ENTRIES {
+                written.remove(key);
+            }
+            dropped.push("/A stream data".to_owned());
+        }
+        Some(Object::Dictionary(written))
     };
-    let replaced = match element.get("A") {
+    let replaced = match element.get("A").map(|stated| document.resolve(stated)) {
         Some(Object::Array(entries)) => {
             let mut changed = false;
             let entries: Vec<Object> = entries
@@ -334,13 +343,76 @@ fn without_describing_attributes(document: &Document, element: &mut Dictionary) 
                 .collect();
             changed.then(|| Object::Array(entries.into()))
         }
-        Some(single) => stripped(single),
+        Some(single) => stripped(&single),
         None => None,
     };
     if let Some(replaced) = replaced {
         element.insert(Name::new(&b"A"[..]), replaced);
     }
     dropped
+}
+
+/// The entries of Table 5 that are a stream's own rather than the dictionary's it extends.
+const STREAM_ENTRIES: [&str; 7] = [
+    "Length",
+    "Filter",
+    "DecodeParms",
+    "F",
+    "FFilter",
+    "FDecodeParms",
+    "DL",
+];
+
+/// The [`ATTRIBUTE_DESCRIBING`] entries the attribute object `attributes` states for its owner.
+fn describing_entries(document: &Document, attributes: &Dictionary) -> Vec<&'static str> {
+    let owner = document.get_key(attributes, "O");
+    let Some(owner) = owner.as_name() else {
+        return Vec::new();
+    };
+    ATTRIBUTE_DESCRIBING
+        .iter()
+        .filter(|(key, excluded)| {
+            !excluded.contains(&owner.as_bytes()) && attributes.get(key).is_some()
+        })
+        .map(|(key, _)| *key)
+        .collect()
+}
+
+/// The describing entries `element` takes from the class map of the structure tree root `tree`
+/// (§14.7.6.2: `/C` names one class or an array of them, and `/ClassMap` gives each an attribute
+/// object or an array of them), each as the class and the entry.
+fn class_descriptions(document: &Document, tree: &Dictionary, element: &Dictionary) -> Vec<String> {
+    let map = document.get_key(tree, "ClassMap");
+    let Some(map) = map.as_dict() else {
+        return Vec::new();
+    };
+    let as_list = |object: Object| match object {
+        Object::Array(items) => items.to_vec(),
+        other => vec![other],
+    };
+    let mut out = Vec::new();
+    for class in as_list(document.get_key(element, "C")) {
+        let class = document.resolve(&class);
+        let Some(class) = class.as_name() else {
+            continue;
+        };
+        let Some(stated) = map.get_by_name(class) else {
+            continue;
+        };
+        for attributes in as_list(document.resolve(stated)) {
+            let attributes = document.resolve(&attributes);
+            let Some(attributes) = attributes.as_dict() else {
+                continue;
+            };
+            out.extend(describing_entries(document, attributes).iter().map(|key| {
+                format!(
+                    "the /{key} of the class /{}",
+                    String::from_utf8_lossy(class.as_bytes())
+                )
+            }));
+        }
+    }
+    out
 }
 
 /// The entry under which an annotation of each subtype holds a payload of its own, beside its
@@ -390,8 +462,10 @@ pub(super) fn carried_payloads(
         else {
             continue;
         };
-        let Some(payload) = dict.get(key) else {
-            continue;
+        let payload = match dict.get(key) {
+            Some(action) if *named == b"Screen" => renditions(document, action),
+            Some(payload) => vec![payload.clone()],
+            None => continue,
         };
         let carried: Vec<String> = reached(document, payload)
             .into_iter()
@@ -412,11 +486,50 @@ pub(super) fn carried_payloads(
     out
 }
 
-/// The indirect objects `from` reaches, itself included where it is a reference, breadth first
-/// and at most [`MAX_PAYLOAD_OBJECTS`] of them.
-fn reached(document: &Document, from: &Object) -> Vec<ObjectId> {
+/// The renditions the `Screen` annotation's action `from` plays: §12.6.4.14's `/R` of it and of
+/// every rendition action its `/Next` leads to (§12.6.2), at most [`MAX_PAYLOAD_OBJECTS`] actions.
+///
+/// The action is not the payload. Its `/AN` names the annotation, whose `/P` names the page, and
+/// a go-to action's destination names a page too, so a walk from the action reaches the whole
+/// document and calls every page and font the clip (ADR 9623).
+fn renditions(document: &Document, from: &Object) -> Vec<Object> {
+    let mut found = Vec::new();
+    let mut waiting = VecDeque::from([from.clone()]);
+    let mut seen: HashSet<ObjectId> = HashSet::new();
+    let mut read = 0usize;
+    while let Some(value) = waiting.pop_front() {
+        if value.as_reference().is_some_and(|id| !seen.insert(id)) {
+            continue;
+        }
+        match document.resolve(&value) {
+            Object::Array(actions) => {
+                waiting.extend(actions.iter().take(MAX_PAYLOAD_OBJECTS).cloned());
+            }
+            Object::Dictionary(action) => {
+                read = read.saturating_add(1);
+                if read > MAX_PAYLOAD_OBJECTS {
+                    break;
+                }
+                let plays = document
+                    .get_key(&action, "S")
+                    .as_name()
+                    .is_some_and(|kind| kind.as_bytes() == b"Rendition");
+                if plays {
+                    found.extend(action.get("R").cloned());
+                }
+                waiting.extend(action.get("Next").cloned());
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+/// The indirect objects `from` reaches, those it names included, breadth first and at most
+/// [`MAX_PAYLOAD_OBJECTS`] of them.
+fn reached(document: &Document, from: Vec<Object>) -> Vec<ObjectId> {
     let mut found: Vec<ObjectId> = Vec::new();
-    let mut queue: VecDeque<Object> = VecDeque::from([from.clone()]);
+    let mut queue: VecDeque<Object> = from.into();
     while let Some(object) = queue.pop_front() {
         match object {
             Object::Reference(id) => {
@@ -1181,6 +1294,8 @@ pub(super) struct Elements {
     /// Each element ISO 14289 requires a description of that the output keeps without the one
     /// the producer wrote, because that description covered what the removal took (A1767).
     pub(super) undescribed: Vec<String>,
+    /// Each description of what the removal reached that the class map still gives an element.
+    pub(super) kept: Vec<String>,
 }
 
 /// One element the walk found, with what it needs once every element has been read.
@@ -1209,19 +1324,23 @@ struct Found {
 /// An element the removal reached only in copies that `keyed` gives a parent-tree entry of their
 /// own, while the producer's form stays for what else draws it, is split instead ([`split`]):
 /// the new elements are numbered from `stand_in`, a number the source does not use.
+///
+/// # Errors
+///
+/// [`Refusal::Assembly`] where the tree is past what [`walk`] follows.
 pub(super) fn elements(
     document: &Document,
     (catalog_id, catalog): (ObjectId, &Dictionary),
     (items, placements): (&[Item], &[(ObjectId, usize, ObjectId)]),
     removed: &HashSet<ObjectId>,
     (keyed, stand_in): (&HashSet<(ObjectId, usize)>, u32),
-) -> Elements {
+) -> Result<Elements, Refusal> {
     let Some(root) = catalog.get("StructTreeRoot") else {
-        return Elements::default();
+        return Ok(Elements::default());
     };
     let tree = document.resolve(root);
     let Some(tree) = tree.as_dict() else {
-        return Elements::default();
+        return Ok(Elements::default());
     };
     let Walked {
         parents,
@@ -1232,7 +1351,7 @@ pub(super) fn elements(
         (tree, root.as_reference().ok_or(catalog_id)),
         (items, placements),
         removed,
-    );
+    )?;
 
     let pruned = emptied(&found);
     let mut wanted: Vec<Restatement> = Vec::new();
@@ -1320,12 +1439,12 @@ pub(super) fn elements(
             new_elements.push(element);
         }
     }
-    written(
+    Ok(written(
         document,
         tree,
         (wanted, &found, &pruned),
         (new_elements, moved),
-    )
+    ))
 }
 
 /// Where `pruned` says the walk's element `at` was emptied, marks it at `place` to be taken out
@@ -1364,6 +1483,20 @@ fn written(
         .map(|(element, _)| &element.place)
         .collect();
     wanted.retain(|item| !emptied_places.contains(&item.place));
+    let undescribing: HashSet<&Place> = wanted
+        .iter()
+        .filter(|item| item.keys.contains(&&b"Alt"[..]))
+        .map(|item| &item.place)
+        .collect();
+    let kept = found
+        .iter()
+        .filter(|element| undescribing.contains(&element.place))
+        .flat_map(|element| {
+            class_descriptions(document, tree, &element.dict)
+                .into_iter()
+                .map(|entry| format!("{entry}, which {} names in its /C", element.place.named()))
+        })
+        .collect();
     let mut undescribed = Vec::new();
     let mut restated = restate(document, &wanted, tree, &mut undescribed);
     for element in &new_elements {
@@ -1385,6 +1518,7 @@ fn written(
         moved,
         pruned,
         undescribed,
+        kept,
     }
 }
 
@@ -1422,18 +1556,34 @@ struct Walked {
     found: Vec<Found>,
 }
 
+/// The most elements written directly in a `/K` one tree is read for.
+///
+/// An element that is an object of its own is read once. One written directly is known by its
+/// place, and an array two elements name as their `/K` gives each of its direct elements a place
+/// under both, so a few such arrays naming one another hold more places than a file has bytes. A
+/// producer writes the elements that mark content as objects, because the parent tree names each
+/// by reference (§14.7.5.4).
+const MOST_DIRECT_ELEMENTS: usize = 1 << 18;
+
 /// Every element of the structure tree `tree` (the root `Ok` names, or written in the catalog `Err`
 /// names), breadth first, with what its content items amount to against `items` ([`marks_of`]).
+///
+/// # Errors
+///
+/// [`Refusal::Assembly`] past [`MOST_DIRECT_ELEMENTS`], or [`MAX_DEPTH`] elements written directly
+/// in one another: a description left unread would be written over what the removal took
+/// (ADR 9622).
 fn walk(
     document: &Document,
     (tree, root): (&Dictionary, Result<ObjectId, ObjectId>),
     (items, placements): (&[Item], &[(ObjectId, usize, ObjectId)]),
     removed: &HashSet<ObjectId>,
-) -> Walked {
+) -> Result<Walked, Refusal> {
     // Breadth first from the root, each element with its place, the page it inherits, its
     // parent's place, and the element whose `/K` holds it (the root's for the root's kids) with
     // its position there.
     let (root_place, mut queue) = root_kids(document, tree, root);
+    let mut direct = 0usize;
     let mut seen: HashSet<Place> = HashSet::new();
     let mut parents: HashMap<Place, Place> = HashMap::new();
     let mut within: HashMap<Place, (Place, usize)> = HashMap::new();
@@ -1448,7 +1598,7 @@ fn walk(
         position,
     }) = queue.pop_front()
     {
-        if place.path.len() > MAX_DEPTH || !seen.insert(place.clone()) {
+        if !seen.insert(place.clone()) {
             continue;
         }
         within.insert(
@@ -1471,6 +1621,20 @@ fn walk(
             removed,
             &mut children,
         );
+        direct = direct.saturating_add(
+            children
+                .iter()
+                .filter(|(child, ..)| !child.path.is_empty())
+                .count(),
+        );
+        if direct > MOST_DIRECT_ELEMENTS || place.path.len() > MAX_DEPTH {
+            return Err(Refusal::Assembly(format!(
+                "§14.7.2: the structure tree writes more than {MOST_DIRECT_ELEMENTS} elements \
+                 directly in their parents' /K, or more than {MAX_DEPTH} in one another, counting \
+                 one again for each element whose /K leads to it; the redaction does not write a \
+                 tree whose descriptions it has not read"
+            )));
+        }
         queue.extend(children.into_iter().map(|(child, dict, position)| Queued {
             place: child,
             dict,
@@ -1496,11 +1660,11 @@ fn walk(
             element.kids.push(at);
         }
     }
-    Walked {
+    Ok(Walked {
         parents,
         within,
         found,
-    }
+    })
 }
 
 /// One element waiting in [`walk`].
@@ -1900,7 +2064,11 @@ impl Path {
     /// The path one key further on.
     fn key(&self, key: &str) -> Self {
         Self {
-            text: shown(format!("{} /{key}", self.text)),
+            text: shown(if self.text.is_empty() {
+                format!("/{key}")
+            } else {
+                format!("{} /{key}", self.text)
+            }),
             draws: self.draws || DRAWING_KEYS.contains(&key),
         }
     }

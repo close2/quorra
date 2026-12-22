@@ -65,7 +65,7 @@ use super::{
 // (ADR 5117); this module keeps what only a conversion asks: the proof, the losses, the shared
 // program stream and the restatement of a descriptor the file wrote.
 pub(super) use pdf_font::shipped_program::{Measured, restated_encoding, state_widths};
-use pdf_font::shipped_program::{postscript_name, truetype_encoding};
+use pdf_font::shipped_program::{ResolvedCopy, postscript_name, truetype_encoding};
 
 mod from_pack;
 mod undrawn;
@@ -602,10 +602,8 @@ fn held_descriptor(
     program: &[u8],
 ) -> Result<Dictionary, Because> {
     let descriptor = document.get_key(&used.dict, "FontDescriptor");
-    let Object::Dictionary(mut descriptor) = resolved(
-        document,
+    let Some(Object::Dictionary(mut descriptor)) = ResolvedCopy::of(document).value(
         &Object::Dictionary(descriptor.as_dict().cloned().unwrap_or_default()),
-        4,
     ) else {
         return Err(Because::NotBuiltYet(NOT_PROVED));
     };
@@ -1483,11 +1481,13 @@ pub(super) fn loaded_as_written(
     held.insert(Name::new(row.key.as_bytes()), Object::Reference(program_at));
     let descriptor_at = assembly.add(Object::Dictionary(held)).map_err(unproved)?;
     let mut font = Dictionary::new();
+    let mut copy = ResolvedCopy::of(document);
     for (key, value) in used.dict.iter() {
         // The source's own references name objects of the source; every value the reader needs
         // is resolved into the copy, and `/ToUnicode` — which selects no glyph — is left out.
         if key.as_bytes() != b"ToUnicode" {
-            font.insert(key.clone(), resolved(document, value, 4));
+            let copied = copy.value(value).ok_or(Because::NotBuiltYet(NOT_PROVED))?;
+            font.insert(key.clone(), copied);
         }
     }
     for (key, value) in entries.iter() {
@@ -1713,36 +1713,6 @@ fn same_once_fitted(
 
 /// The rounding two orders of one quadratic-to-cubic elevation can differ by, in ems.
 const ELEVATION_ROUNDING: f32 = pdf_font::fitted::ELEVATION_ROUNDING;
-
-/// A value with every reference in it replaced by what it names, to a depth.
-///
-/// Deep enough for what a font dictionary holds — an encoding dictionary whose `/Differences` is
-/// itself an object, a `/Widths` array of indirect numbers — and bounded, because a reference
-/// cycle is a malformed file and not a reason to recurse forever. A stream is left out: the only
-/// one a simple font dictionary names that selects a glyph is the program, which [`proved`] writes
-/// itself.
-pub(super) fn resolved(document: &Document, value: &Object, depth: u8) -> Object {
-    let Some(deeper) = depth.checked_sub(1) else {
-        return Object::Null;
-    };
-    match document.resolve(value) {
-        Object::Array(items) => Object::Array(
-            items
-                .iter()
-                .map(|item| resolved(document, item, deeper))
-                .collect(),
-        ),
-        Object::Dictionary(dict) => {
-            let mut out = Dictionary::new();
-            for (key, item) in dict.iter() {
-                out.insert(key.clone(), resolved(document, item, deeper));
-            }
-            Object::Dictionary(out)
-        }
-        Object::Stream(_) | Object::Reference(_) => Object::Null,
-        other => other,
-    }
-}
 
 // ----------------------------------------------------------------------------------------------
 // The refusals, each naming what stopped it.

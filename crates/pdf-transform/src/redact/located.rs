@@ -605,39 +605,76 @@ impl Walk<'_> {
         used: &Intervals,
         kept: &Intervals,
     ) -> Result<Option<Built>, String> {
-        let mut nodes = 0;
-        self.count_function_nodes(function, 0, &mut nodes);
+        let members = match self.document.resolve(function) {
+            Object::Array(items) => Some(items),
+            _ => None,
+        };
+        let nodes =
+            self.count_functions(members.as_deref().unwrap_or(std::slice::from_ref(function)))?;
         let room = Cell::new(pdf_model::function::MAX_FUNCTIONS.saturating_sub(nodes));
-        self.build_function(function, used, kept, &room)
+        let Some(members) = members else {
+            return self.build_function(function, used, kept, &room);
+        };
+        let mut any = false;
+        let mut out = Vec::with_capacity(members.len());
+        for member in members.iter() {
+            let one = self.build_function(member, used, kept, &room)?;
+            any |= one.is_some();
+            out.push(one.unwrap_or_else(|| Built::Source(member.clone())));
+        }
+        Ok(any.then_some(Built::Array(out)))
     }
 
-    /// The functions the reader would build for `entry`: one for each dictionary or stream, each
-    /// time it is named, with a stitching function's pieces beneath it. The count stops once it
-    /// passes the reader's budget, and at the depth the reader refuses.
-    fn count_function_nodes(&self, entry: &Object, depth: usize, nodes: &mut usize) {
-        if *nodes > pdf_model::function::MAX_FUNCTIONS || depth > MAX_FUNCTION_DEPTH {
-            return;
-        }
-        let object = self.document.resolve(entry);
-        if let Object::Array(items) = &object {
-            for item in items.iter() {
-                self.count_function_nodes(item, depth, nodes);
+    /// The functions the reader would build for `members`, a shading's one function or its array
+    /// of them: one for each dictionary or stream, each time it is named, with a stitching
+    /// function's pieces beneath it.
+    ///
+    /// A tree past the reader's budget or its depth is refused by name, a stitching function that
+    /// names itself among them: this viewer draws no such tree, and [`Self::build_function`] walks
+    /// no more than is counted here, so its recursion has the same bounds (ADR 9621). An array is no function (§7.10.2 gives each a function dictionary),
+    /// and what it holds would be written as the producer wrote it, so one where a function is
+    /// asked for is refused too.
+    fn count_functions(&self, members: &[Object]) -> Result<usize, String> {
+        let most = pdf_model::function::MAX_FUNCTIONS;
+        let mut nodes = 0usize;
+        let mut waiting: Vec<(Object, usize)> =
+            members.iter().map(|member| (member.clone(), 0)).collect();
+        while let Some((entry, depth)) = waiting.pop() {
+            if nodes.saturating_add(waiting.len()) >= most {
+                return Err(format!(
+                    "§7.10: a shading meeting the region names more than {most} functions, one \
+                     named again counted again; the page is refused"
+                ));
             }
-            return;
-        }
-        let dict = match &object {
-            Object::Stream(stream) => &stream.dict,
-            Object::Dictionary(dict) => dict,
-            _ => return,
-        };
-        *nodes = nodes.saturating_add(1);
-        if self.document.get_key(dict, "FunctionType").as_integer() == Some(3)
-            && let Some(pieces) = self.document.get_key(dict, "Functions").as_array()
-        {
-            for piece in pieces {
-                self.count_function_nodes(piece, depth.saturating_add(1), nodes);
+            let object = self.document.resolve(&entry);
+            let dict = match &object {
+                Object::Stream(stream) => &stream.dict,
+                Object::Dictionary(dict) => dict,
+                Object::Array(_) => {
+                    return Err(
+                        "§7.10.2: a shading meeting the region names an array where a function is \
+                         asked for; the page is refused"
+                            .to_owned(),
+                    );
+                }
+                _ => continue,
+            };
+            nodes = nodes.saturating_add(1);
+            if self.document.get_key(dict, "FunctionType").as_integer() != Some(3) {
+                continue;
+            }
+            if depth >= MAX_FUNCTION_DEPTH {
+                return Err(format!(
+                    "§7.10.4: a shading meeting the region nests stitching functions deeper than \
+                     {MAX_FUNCTION_DEPTH}; the page is refused"
+                ));
+            }
+            if let Some(pieces) = self.document.get_key(dict, "Functions").as_array() {
+                let below = depth.saturating_add(1);
+                waiting.extend(pieces.iter().map(|piece| (piece.clone(), below)));
             }
         }
+        Ok(nodes)
     }
 
     /// A 1-in function's values that `kept` does not reach, destroyed where every parameter a
@@ -650,16 +687,6 @@ impl Walk<'_> {
         room: &Cell<usize>,
     ) -> Result<Option<Built>, String> {
         let object = self.document.resolve(entry);
-        if let Object::Array(items) = &object {
-            let mut any = false;
-            let mut out = Vec::with_capacity(items.len());
-            for item in items.iter() {
-                let one = self.build_function(item, used, kept, room)?;
-                any |= one.is_some();
-                out.push(one.unwrap_or_else(|| Built::Source(item.clone())));
-            }
-            return Ok(any.then_some(Built::Array(out)));
-        }
         let dict = match &object {
             Object::Stream(stream) => stream.dict.clone(),
             Object::Dictionary(dict) => dict.clone(),
@@ -1202,7 +1229,7 @@ fn fresh_stream(dict: &Dictionary, data: &[u8]) -> Built {
 const MAX_CALCULATOR_PIECES: usize = 1024;
 
 /// How deep a stitching function nests before the viewer's function reader refuses it
-/// (`pdf-colour`'s `MAX_STITCH_DEPTH`): the count of a tree stops there.
+/// (`pdf-colour`'s `MAX_STITCH_DEPTH`): a tree nested deeper is refused here too.
 const MAX_FUNCTION_DEPTH: usize = 8;
 
 /// The most outputs a calculator function's `/Range` may state for its constant to be written:

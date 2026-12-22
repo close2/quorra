@@ -68,6 +68,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use pdf_archive::survey::SelectedFont;
 use pdf_font::LoadedFont;
+use pdf_font::shipped_program::ResolvedCopy;
 use pdf_font::substitute::{Family, Format, Request};
 use pdf_syntax::object::{Dictionary, Name, Object};
 use pdf_syntax::serialize::{Assembly, Form, Options, serialize};
@@ -801,8 +802,9 @@ fn proved(
         ),
         None => None,
     };
-    let Object::Dictionary(mut descriptor) =
-        super::described::resolved(document, &Object::Dictionary(home.entries(document)?), 4)
+    let mut copy = ResolvedCopy::of(document);
+    let Some(Object::Dictionary(mut descriptor)) =
+        copy.value(&Object::Dictionary(home.entries(document)?))
     else {
         return Err(Because::NotBuiltYet(NOT_PROVED));
     };
@@ -815,7 +817,8 @@ fn proved(
         .map_err(unproved)?;
     let mut cid_font = Dictionary::new();
     for (key, value) in descendant.iter() {
-        cid_font.insert(key.clone(), super::described::resolved(document, value, 4));
+        let copied = copy.value(value).ok_or(Because::NotBuiltYet(NOT_PROVED))?;
+        cid_font.insert(key.clone(), copied);
     }
     for (key, value) in gains.iter() {
         cid_font.insert(key.clone(), value.clone());
@@ -835,7 +838,8 @@ fn proved(
         // `/ToUnicode` selects no glyph of an embedded program, and the `CMap` is a predefined
         // name, which the copy carries as it is.
         if key.as_bytes() != b"ToUnicode" {
-            font.insert(key.clone(), super::described::resolved(document, value, 4));
+            let copied = copy.value(value).ok_or(Because::NotBuiltYet(NOT_PROVED))?;
+            font.insert(key.clone(), copied);
         }
     }
     font.insert(

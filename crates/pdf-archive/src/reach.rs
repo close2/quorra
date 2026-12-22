@@ -60,7 +60,7 @@ use crate::target::{Part, Target};
 ///
 /// A [`Reach::path`] is a sequence of these, root first, so that a report can say *how* a
 /// requirement's subject is reached and not merely that it is.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Entry {
     /// A dictionary key — `/Root`, `/Kids`, `/Font`.
     Key(Name),
@@ -836,19 +836,77 @@ fn is_page(document: &Document, dict: &Dictionary) -> bool {
 ///
 /// The descent follows every name a stream states through the `/XObject`, `/Pattern`, `/Font`
 /// and `/ExtGState` entries of the dictionary that stream draws with — a form, a tiling pattern,
-/// a Type 3 font's glyph procedures, a soft mask's group — and visits each indirect object once
-/// per page, so it ends on any graph. Reading every name as a reference is the module's one
-/// approximation and runs the same way here: a name the descent should not have followed only
-/// adds names, and names only keep entries.
+/// a Type 3 font's glyph procedures, a soft mask's group — and visits each value once per page,
+/// an indirect object by its number and a direct one by where it is written ([`Place`]), so it
+/// ends on any graph. Reading every name as a reference is the module's one approximation and
+/// runs the same way here: a name the descent should not have followed only adds names, and
+/// names only keep entries.
 struct Lender<'d> {
     document: &'d Document,
     /// The document again, with what the content survey lexed (ADR 6221).
     streams: Streams<'d>,
     owners: &'d BTreeMap<ObjectId, Names>,
-    seen: BTreeSet<ObjectId>,
+    seen: BTreeSet<Place>,
     lent: Names,
     /// Streams' names still to follow, with the dictionary each draws with: `None` is the page's.
-    queue: VecDeque<(Names, Option<Dictionary>)>,
+    queue: VecDeque<(Names, Option<Placed>)>,
+}
+
+/// Where a value is written: the indirect object holding it, and the entries that lead from that
+/// object down to it, none for the object itself (ADR 9621).
+///
+/// A direct value has no number to be remembered by, and one it reaches through a reference may
+/// lead back to it (ISO 32000-2 §7.3.10 lets any object be labelled as an indirect one). Its place
+/// is the same each time it is met, and a file writes only so many places, so a walk that
+/// remembers places ends where one that remembers numbers alone does not.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Place {
+    /// The object holding the value; `None` is the page the walk is for.
+    object: Option<ObjectId>,
+    /// The entries within it, outermost first.
+    through: Vec<Entry>,
+}
+
+/// A dictionary, with where it is written.
+#[derive(Debug, Clone)]
+struct Placed {
+    dict: Dictionary,
+    place: Place,
+}
+
+impl Placed {
+    /// The value under `entry` of this dictionary, as it is written there, and its place.
+    fn value(&self, key: &Name) -> Option<(&Object, Place)> {
+        let value = self.dict.get_by_name(key)?;
+        Some((value, self.place.of(Entry::Key(key.clone()), value)))
+    }
+
+    /// The dictionary `key` names, followed through a reference; `None` where it names none.
+    fn dictionary(&self, document: &Document, key: &'static str) -> Option<Self> {
+        let (value, place) = self.value(&Name::new(key.as_bytes()))?;
+        match document.resolve(value) {
+            Object::Dictionary(dict) => Some(Self { dict, place }),
+            _ => None,
+        }
+    }
+}
+
+impl Place {
+    /// The place of `value`, written under `entry` of the value at this place.
+    fn of(&self, entry: Entry, value: &Object) -> Self {
+        if let Object::Reference(id) = value {
+            return Self {
+                object: Some(*id),
+                through: Vec::new(),
+            };
+        }
+        let mut through = self.through.clone();
+        through.push(entry);
+        Self {
+            object: self.object,
+            through,
+        }
+    }
 }
 
 impl<'d> Lender<'d> {
@@ -860,7 +918,14 @@ impl<'d> Lender<'d> {
         owners: &'d BTreeMap<ObjectId, Names>,
     ) -> Names {
         let document = streams.document;
-        let Object::Dictionary(resources) = document.get_key(page, "Resources") else {
+        let page = Placed {
+            dict: page.clone(),
+            place: Place {
+                object: None,
+                through: Vec::new(),
+            },
+        };
+        let Some(resources) = page.dictionary(document, "Resources") else {
             return Names::new();
         };
         let mut lender = Self {
@@ -871,21 +936,26 @@ impl<'d> Lender<'d> {
             lent: Names::new(),
             queue: VecDeque::from([(stated.clone(), None)]),
         };
-        if let Object::Array(annotations) = pdf_model::page_annots(document, page) {
-            for annotation in annotations.iter() {
-                let Object::Dictionary(annotation) = document.resolve(annotation) else {
+        if let Object::Array(annotations) = pdf_model::page_annots(document, &page.dict) {
+            for (at, stated) in annotations.iter().enumerate() {
+                let Object::Dictionary(dict) = document.resolve(stated) else {
                     continue;
                 };
-                let Object::Dictionary(appearances) = document.get_key(&annotation, "AP") else {
+                let annotation = Placed {
+                    dict,
+                    place: page.place.of(Entry::Index(at), stated),
+                };
+                let Some(appearances) = annotation.dictionary(document, "AP") else {
                     continue;
                 };
-                for (_, appearance) in appearances.iter() {
+                for (kind, appearance) in appearances.dict.iter() {
+                    let place = appearances.place.of(Entry::Key(kind.clone()), appearance);
                     if let Object::Dictionary(by_state) = document.resolve(appearance) {
-                        for (_, state) in by_state.iter() {
-                            lender.visit(state);
+                        for (name, state) in by_state.iter() {
+                            lender.visit(state, place.of(Entry::Key(name.clone()), state));
                         }
                     } else {
-                        lender.visit(appearance);
+                        lender.visit(appearance, place);
                     }
                 }
             }
@@ -893,12 +963,12 @@ impl<'d> Lender<'d> {
         while let Some((names, own)) = lender.queue.pop_front() {
             let drawn_with = own.as_ref().unwrap_or(&resources);
             for category in ["XObject", "Pattern", "Font", "ExtGState"] {
-                let Object::Dictionary(entries) = document.get_key(drawn_with, category) else {
+                let Some(entries) = drawn_with.dictionary(document, category) else {
                     continue;
                 };
-                for (name, value) in entries.iter() {
+                for (name, value) in entries.dict.iter() {
                     if names.contains(name.0.as_ref()) {
-                        lender.visit(value);
+                        lender.visit(value, entries.place.of(Entry::Key(name.clone()), value));
                     }
                 }
             }
@@ -906,15 +976,22 @@ impl<'d> Lender<'d> {
         lender.lent
     }
 
-    /// Follows one resource value to the content streams it draws, if any.
-    fn visit(&mut self, value: &Object) {
-        let id = match value {
-            Object::Reference(id) => Some(*id),
-            _ => None,
-        };
-        if id.is_some_and(|id| !self.seen.insert(id)) {
-            return;
+    /// Follows one resource value, written at `place`, to the content streams it draws, if any.
+    fn visit(&mut self, value: &Object, place: Place) {
+        // A graphics state leads to its soft mask's group and to nothing else, so the descent is
+        // one value at a time and needs no stack; the places remembered end it.
+        let mut next = Some((value.clone(), place));
+        while let Some((value, place)) = next.take() {
+            if !self.seen.insert(place.clone()) {
+                return;
+            }
+            next = self.follow(&value, place);
         }
+    }
+
+    /// Queues the names of the content streams `value` draws, or answers the group its soft mask
+    /// draws (Table 142's `/G`) where it is a graphics state.
+    fn follow(&mut self, value: &Object, place: Place) -> Option<(Object, Place)> {
         let target = self.document.resolve(value);
         let (dict, contents) = match &target {
             Object::Stream(stream)
@@ -930,17 +1007,19 @@ impl<'d> Lender<'d> {
                         Object::Array(procedures.iter().map(|(_, proc)| proc.clone()).collect()),
                     )
                 } else {
-                    // An `ExtGState`'s soft mask draws its group, Table 142's `/G`.
-                    if let Object::Dictionary(mask) = self.document.get_key(dict, "SMask") {
-                        let group = mask.get("G").cloned().unwrap_or(Object::Null);
-                        self.visit(&group);
-                    }
-                    return;
+                    let state = Placed {
+                        dict: dict.clone(),
+                        place,
+                    };
+                    let mask = state.dictionary(self.document, "SMask")?;
+                    let (group, place) = mask.value(&Name::new(&b"G"[..]))?;
+                    return Some((group.clone(), place));
                 }
             }
-            _ => return,
+            _ => return None,
         };
-        let names = id
+        let names = value
+            .as_reference()
             .and_then(|id| self.owners.get(&id))
             .cloned()
             .unwrap_or_else(|| {
@@ -948,12 +1027,17 @@ impl<'d> Lender<'d> {
                 read_names(self.streams, &contents, &mut names);
                 names
             });
-        if let Object::Dictionary(own) = self.document.get_key(dict, "Resources") {
+        let drawing = Placed {
+            dict: dict.clone(),
+            place,
+        };
+        if let Some(own) = drawing.dictionary(self.document, "Resources") {
             self.queue.push_back((names, Some(own)));
         } else {
             self.lent.extend(names.iter().cloned());
             self.queue.push_back((names, None));
         }
+        None
     }
 }
 

@@ -361,3 +361,69 @@ fn a_contents_array_that_names_itself_ends_the_exemptions_reading() {
         "the page's one stream states no /GS0, so the only route to object 5 is that entry"
     );
 }
+
+/// ISO 32000-2 §7.3.10 lets any object be labelled as an indirect one, so a dictionary written
+/// directly may be led back to by an object it names. Two such graphs through a page's resources:
+/// a graphics state whose soft mask's `/G` (Table 142) is again a dictionary stating that mask,
+/// and a Type 3 font (§9.6.4) whose `/Resources` state the same font. Neither direct dictionary
+/// has a number to be remembered by, and the reading of what the page lends ends all the same.
+#[test]
+fn a_direct_resource_its_own_objects_lead_back_to_ends_the_exemptions_reading() {
+    let mask = page_with(
+        "<< /ExtGState << /G << /SMask 5 0 R >> /Unused 6 0 R >> >>",
+        "/G gs",
+        "5 0 obj\n<< /S /Luminosity /G << /SMask 5 0 R >> >>\nendobj\n\
+         6 0 obj\n<< /Type /ExtGState >>\nendobj\n",
+    );
+    let font = page_with(
+        "<< /Font << /F << /CharProcs << /a 4 0 R >> /Resources 5 0 R >> /Unused 6 0 R >> >>",
+        "/F 1 Tf",
+        "5 0 obj\n<< /Font << /F << /CharProcs << /a 4 0 R >> /Resources 5 0 R >> >> >>\nendobj\n\
+         6 0 obj\n<< /Type /Font >>\nendobj\n",
+    );
+    for document in [mask, font] {
+        let exam = Examination::new(&document, Target::Two(Level::B));
+        let exempt = exam.exempt();
+        assert_eq!(exempt.stopped_at(), None);
+        assert!(
+            exempt.holds(ObjectId::new(6, 0)),
+            "the one entry nothing names is read as it is beside the graph that ends"
+        );
+    }
+}
+
+/// Two fonts written directly, sharing one `/Resources` object and stating no name in common, are
+/// two places: what is remembered is the font and not the dictionary it draws with, so the
+/// second font's glyph procedures are read as the first's are (ISO 32000-2 §7.8.3).
+#[test]
+fn two_direct_fonts_sharing_one_resources_dictionary_are_both_read() {
+    let form = |name: &str| {
+        format!(
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 9 9] /Length 7 >>\nstream\n/{name} gs\nendstream"
+        )
+    };
+    let glyph = |name: &str| format!("<< /Length 6 >>\nstream\n/{name} Do\nendstream");
+    let extra = format!(
+        "5 0 obj\n<< /XObject << /X1 8 0 R /X2 9 0 R >> >>\nendobj\n\
+         6 0 obj\n{}\nendobj\n7 0 obj\n{}\nendobj\n8 0 obj\n{}\nendobj\n9 0 obj\n{}\nendobj\n\
+         10 0 obj\n<< /Type /ExtGState >>\nendobj\n11 0 obj\n<< /Type /ExtGState >>\nendobj\n",
+        glyph("X1"),
+        glyph("X2"),
+        form("GS1"),
+        form("GS2"),
+    );
+    let document = page_with(
+        "<< /Font << /F1 << /CharProcs << /a 6 0 R >> /Resources 5 0 R >> \
+         /F2 << /CharProcs << /a 7 0 R >> /Resources 5 0 R >> >> \
+         /ExtGState << /GS1 10 0 R /GS2 11 0 R >> >>",
+        "/F1 1 Tf /F2 1 Tf",
+        &extra,
+    );
+    let exam = Examination::new(&document, Target::Two(Level::B));
+    for state in [10, 11] {
+        assert!(
+            !exam.exempt().holds(ObjectId::new(state, 0)),
+            "a form a glyph draws names object {state} out of the page's resources"
+        );
+    }
+}

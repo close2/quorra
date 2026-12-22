@@ -3213,13 +3213,12 @@ pub(super) fn prepare_information(
     let mut entries = Vec::new();
     let mut kept_modification_date = None;
     let mut restated_modification = None;
-    let keys: Vec<Vec<u8>> = info
-        .iter()
-        .map(|(name, _)| name.as_bytes().to_vec())
-        .collect();
-    for spelled in keys {
-        let key = String::from_utf8_lossy(&spelled).into_owned();
-        let value = document.get_key(&info, &key);
+    for (name, stated_value) in info.iter() {
+        // §7.3.5 makes a name a sequence of bytes, so an entry is read as it is met and never
+        // looked up by its key's text, which a name that is not UTF-8 has none of (ADR 9625).
+        let spelled = name.as_bytes();
+        let key = String::from_utf8_lossy(spelled).into_owned();
+        let value = document.resolve(stated_value);
         if matches!(value, Object::Null) {
             continue;
         }
@@ -3227,7 +3226,7 @@ pub(super) fn prepare_information(
             TABLE_349.iter().find(|(name, ..)| *name == key)
         else {
             unmapped_entry(
-                (key, &spelled, &value),
+                (key, spelled, &value),
                 (unmapped, not_carried),
                 stated.as_ref(),
                 (&mut entries, &mut supplements),
@@ -3271,7 +3270,7 @@ pub(super) fn prepare_information(
         // A character XML 1.0 excludes leaves no packet well-formed, so the value has no home in
         // any packet and is answered as a carried key's value is (`doc/adr/3238`).
         if !xmp::xml_admits(&text) {
-            entries.push(not_admitted((key, &spelled, &value), not_carried)?);
+            entries.push(not_admitted((key, spelled, &value), not_carried)?);
             continue;
         }
         let already = stated
@@ -3416,7 +3415,9 @@ fn carried(
 ///
 /// Three shapes, and each is Table 349's. A date becomes ISO 16684-1's spelling of the same
 /// instant; `/Trapped` is a name, whose three values Table 349 fixes; everything else is a
-/// §7.9.2.2 text string. Anything else is [`Unreadable`], and nothing guesses at a spelling.
+/// §7.9.2.2 text string. Anything else is [`Unreadable`], and nothing guesses at a spelling: a
+/// name under a text key, a string under `/Trapped`, and a string holding a byte or a sequence
+/// its encoding does not define, which would reach the packet as a replacement character.
 ///
 /// **A date is read as a text string first.** §7.9.4 makes it "a text string value", and its
 /// NOTE 1 says where the grammar applies: "\[t]he description above relates to the text string
@@ -3426,10 +3427,14 @@ fn information_value(value: &Object, key: &str) -> Result<String, Unreadable> {
     if DATE_KEYS.contains(&key) {
         return information_date(value).map(|date| xmp::spelled_date(&date));
     }
-    if let Some(name) = value.as_name() {
-        return Ok(String::from_utf8_lossy(name.as_bytes()).into_owned());
+    if key == "Trapped" {
+        let name = value.as_name().and_then(Name::as_str);
+        return name.map(str::to_owned).ok_or(Unreadable::NotText);
     }
     let text = value.as_string().ok_or(Unreadable::NotText)?;
+    if !pdf_syntax::text_string::is_text_string(text) {
+        return Err(Unreadable::NotText);
+    }
     Ok(pdf_syntax::text_string::text_string(text))
 }
 
@@ -3605,11 +3610,12 @@ pub(crate) fn xmp_date(text: &str) -> Option<pdf_syntax::Date> {
 ///
 /// The packet is written uncompressed, which is what §14.3.2's own EXAMPLE shows and what leaves
 /// a document's metadata legible to a reader that is not a PDF parser. Any filter the source's
-/// stream stated goes with the bytes it decoded.
+/// stream stated goes with the bytes it decoded, and so does Table 5's `/DL`, their length.
 pub(crate) fn metadata_stream(from: &Dictionary, packet: &[u8]) -> Object {
     let mut dict = from.clone();
-    dict.remove("Filter");
-    dict.remove("DecodeParms");
+    for key in ["Filter", "DecodeParms", "DL"] {
+        dict.remove(key);
+    }
     dict.insert(
         Name::new(&b"Type"[..]),
         Object::Name(Name::new(&b"Metadata"[..])),
@@ -4039,6 +4045,22 @@ mod tests {
     use pdf_model::xmp::SchemaDescription;
 
     use crate::decision::Cause;
+
+    /// Table 5's `/DL` is "[a] non-negative integer representing the number of bytes in the decoded
+    /// (defiltered) stream", so the length of the packet the source held is not the new one's.
+    #[test]
+    fn a_restated_packet_drops_the_length_of_the_one_before_it() {
+        let mut from = pdf_syntax::object::Dictionary::new();
+        let length = pdf_syntax::Object::Integer(4096);
+        from.insert(pdf_syntax::Name::new(&b"DL"[..]), length);
+        let written = super::metadata_stream(&from, b"<x/>");
+        let dict = written.as_dict().expect("a stream");
+        assert!(dict.get("DL").is_none());
+        assert_eq!(
+            dict.get("Length").and_then(pdf_syntax::Object::as_integer),
+            Some(4)
+        );
+    }
 
     /// ADR 6653: bytes the XMP writer cannot describe a schema in are refused with the writer's
     /// error, so the report says it was the packet that would not take the edit, and how.

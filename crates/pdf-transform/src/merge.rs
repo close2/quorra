@@ -2487,7 +2487,13 @@ fn plan_intents(documents: &[Document], contributing: &[usize]) -> Intents {
 /// How deep two field values are compared.
 const MAX_VALUE_DEPTH: usize = 32;
 
+/// Pairs of objects, one of each document, already shown to be the same value.
+type Shown = BTreeSet<(ObjectId, ObjectId)>;
+
 /// Whether two field values out of two documents are the same value.
+///
+/// `shown` holds what this comparison has already shown of two objects, so that an array naming one
+/// array many times is compared with its counterpart once and not once a path to it (ADR 9622).
 ///
 /// `None` where they cannot be shown to be — a cycle, or a nesting past [`MAX_VALUE_DEPTH`] —
 /// which the caller treats as a difference, because §12.7.4.2's `shall` is a claim the merge has
@@ -2497,14 +2503,19 @@ fn same_value(
     left: &Object,
     right_document: &Document,
     right: &Object,
-    depth: usize,
+    (depth, shown): (usize, &mut Shown),
 ) -> Option<bool> {
     if depth >= MAX_VALUE_DEPTH {
         return None;
     }
+    let pair = left.as_reference().zip(right.as_reference());
+    if pair.is_some_and(|pair| shown.contains(&pair)) {
+        return Some(true);
+    }
+    let next = depth.saturating_add(1);
     let left = left_document.resolve(left);
     let right = right_document.resolve(right);
-    match (&left, &right) {
+    let same = match (&left, &right) {
         (Object::Null, Object::Null) => Some(true),
         (Object::Boolean(a), Object::Boolean(b)) => Some(a == b),
         (Object::Integer(a), Object::Integer(b)) => Some(a == b),
@@ -2516,7 +2527,7 @@ fn same_value(
                 return Some(false);
             }
             for (a, b) in a.iter().zip(b.iter()) {
-                if !same_value(left_document, a, right_document, b, depth.saturating_add(1))? {
+                if !same_value(left_document, a, right_document, b, (next, shown))? {
                     return Some(false);
                 }
             }
@@ -2530,7 +2541,7 @@ fn same_value(
                 if left_key.as_bytes() != right_key.as_bytes() {
                     return Some(false);
                 }
-                if !same_value(left_document, a, right_document, b, depth.saturating_add(1))? {
+                if !same_value(left_document, a, right_document, b, (next, shown))? {
                     return Some(false);
                 }
             }
@@ -2540,7 +2551,13 @@ fn same_value(
         (Object::Stream(_) | Object::Reference(_), _)
         | (_, Object::Stream(_) | Object::Reference(_)) => None,
         _ => Some(false),
+    };
+    if same == Some(true)
+        && let Some(pair) = pair
+    {
+        shown.insert(pair);
     }
+    same
 }
 
 /// §7.9.2.2's text string, in the encoding that carries the characters this label holds.
@@ -3138,9 +3155,22 @@ fn claim_field_names(
             continue;
         };
         let same = first.kind == field.kind
-            && same_value(first_document, &first.value, document, &field.value, 0).unwrap_or(false)
-            && same_value(first_document, &first.default, document, &field.default, 0)
-                .unwrap_or(false);
+            && same_value(
+                first_document,
+                &first.value,
+                document,
+                &field.value,
+                (0, &mut Shown::new()),
+            )
+            .unwrap_or(false)
+            && same_value(
+                first_document,
+                &first.default,
+                document,
+                &field.default,
+                (0, &mut Shown::new()),
+            )
+            .unwrap_or(false);
         if same {
             warnings.push(Warning {
                 source,
@@ -3485,7 +3515,7 @@ fn carry_first_wins(
             };
             let same = match (documents.get(*first_at), documents.get(*at)) {
                 (Some(left), Some(right)) => {
-                    same_value(left, kept, right, &value, 0).unwrap_or(false)
+                    same_value(left, kept, right, &value, (0, &mut Shown::new())).unwrap_or(false)
                 }
                 _ => false,
             };

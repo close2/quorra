@@ -342,6 +342,7 @@ fn drawn(
         drawn: HashSet::new(),
         drawn_directs: HashSet::new(),
         entered: HashSet::new(),
+        appearances: HashSet::new(),
         tokens: 0,
     };
     let everything = || (candidates.clone(), (0..directs.len()).collect());
@@ -399,7 +400,7 @@ fn drawn(
             for key in ["AP", "RO"] {
                 if let Some(value) = annotation.get(key) {
                     let target = (root.saturating_add(1), &none);
-                    search.appearance(value, &page_resources, target, 0);
+                    search.appearance(value, &page_resources, target);
                 }
             }
         }
@@ -440,6 +441,8 @@ struct Search<'a> {
     drawn_directs: HashSet<usize>,
     /// Each form already entered with resources of its own, by the root that entered it.
     entered: HashSet<(usize, ObjectId)>,
+    /// Each appearance entry already drawn or read for its states, by the root that names it.
+    appearances: HashSet<(usize, ObjectId)>,
     /// Content-stream tokens read so far.
     tokens: usize,
 }
@@ -512,27 +515,23 @@ impl Search<'_> {
 
     /// An annotation's `/AP` (Table 170): a stream, or a dictionary of appearance states each
     /// of which is one; or a redaction's `/RO` form (Table 195).
-    fn appearance(
-        &mut self,
-        value: &Object,
-        fallback: &[Dictionary],
-        root: (usize, &Own),
-        depth: usize,
-    ) {
-        if depth >= MAX_DEPTH {
-            return;
-        }
-        if value.as_reference().is_some() {
-            self.draw(value, fallback, root, depth);
-            let resolved = self.document.resolve(value);
-            if let Some(dict) = resolved.as_dict() {
-                for (_key, entry) in dict.iter() {
-                    self.appearance(entry, fallback, root, depth.saturating_add(1));
+    ///
+    /// Two dictionaries stand above a stream at most, the `/AP` and its states, and any nested
+    /// deeper are read all the same, which errs toward *drawn*. Every annotation of a page draws under
+    /// one root and one `fallback`, so an object one of them read says the same to the next: each
+    /// is read once, and a dictionary naming itself, or one naming another many times, ends
+    /// (ADR 9622).
+    fn appearance(&mut self, value: &Object, fallback: &[Dictionary], root: (usize, &Own)) {
+        let mut waiting = vec![value.clone()];
+        while let Some(value) = waiting.pop() {
+            if let Some(id) = value.as_reference() {
+                if !self.appearances.insert((root.0, id)) {
+                    continue;
                 }
+                self.draw(&value, fallback, root, 0);
             }
-        } else if let Some(dict) = value.as_dict() {
-            for (_key, entry) in dict.iter() {
-                self.appearance(entry, fallback, root, depth.saturating_add(1));
+            if let Object::Dictionary(dict) = self.document.resolve(&value) {
+                waiting.extend(dict.iter().map(|(_, entry)| entry.clone()));
             }
         }
     }

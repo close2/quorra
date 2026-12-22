@@ -49,6 +49,11 @@ fn a_plain_pdf_of(count: usize) -> Vec<u8> {
     objects.extend((0..count).map(|_| {
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 3 0 R /Resources << >> >>".to_owned()
     }));
+    written(&objects)
+}
+
+/// The file whose objects, numbered from one, are `objects`, the first its catalog.
+fn written(objects: &[String]) -> Vec<u8> {
     let mut out = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n".to_vec();
     let mut offsets = Vec::new();
     for (index, object) in objects.iter().enumerate() {
@@ -263,4 +268,95 @@ fn drawn_files_whose_pages_cannot_be_composed_take_the_rows_discard() {
         // The source's one page, and no page of either file.
         assert_eq!(pages_of(&output), 1, "{target}");
     }
+}
+
+/// A one-page PDF painting blue, with optional content group 5 turned off by the catalog's default
+/// configuration (ISO 32000-2 §8.11.4.3), the page's `page` entries and `extra` objects from six.
+fn a_pdf_hiding_a_group(content: &str, page: &str, extra: &[&str]) -> Vec<u8> {
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [5 0 R] /D << /Name (Default) \
+         /Order [5 0 R] /OFF [5 0 R] >> >> >>"
+            .to_owned(),
+        "<< /Type /Pages /Kids [4 0 R] /Count 1 >>".to_owned(),
+        format!(
+            "<< /Length {} >>\nstream\n{content}\nendstream",
+            content.len()
+        ),
+        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 3 0 R {page} >>"),
+        "<< /Type /OCG /Name (Hidden) >>".to_owned(),
+    ];
+    objects.extend(extra.iter().map(|object| (*object).to_owned()));
+    written(&objects)
+}
+
+#[test]
+fn a_page_whose_file_hides_part_of_it_is_not_appended_with_that_part_shown() {
+    // §8.11.4.3: the file's /D /OFF turns the group off, so no reader of the file shows the red.
+    // The appended page would state the group and no configuration, and show it.
+    let pdf = a_pdf_hiding_a_group(
+        "0 0 1 rg 10 10 80 40 re f /OC /Off BDC 1 0 0 rg 100 10 80 40 re f EMC",
+        "/Resources << /Properties << /Off 5 0 R >> >>",
+        &[],
+    );
+    let source = a_document_holding(&[("layers.pdf", &pdf)]);
+    let target = Target::Two(Level::B);
+    let (report, output) = convert_with_plan(&source, &plan_from(&appended(target), target));
+    let output = output.expect("the row's discard answers the file");
+    assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+    assert_eq!(pages_of(&output), 1, "no page is appended");
+    let outcomes = &conversion(&report).attachments;
+    assert!(
+        matches!(
+            outcomes.as_slice(),
+            [one] if matches!(&one.answer, AttachmentAnswer::Removed(because)
+                if because.contains("optional content"))
+        ),
+        "the file is removed and says why: {outcomes:?}"
+    );
+}
+
+#[test]
+fn an_annotation_a_file_hides_is_left_off_its_appended_page() {
+    // §8.11.3.3: an annotation with an /OC "shall be visible for screen or print only if … the
+    // group or membership dictionary indicates it shall be visible". The first is hidden by its
+    // group; the second states none, and its marks are the page's.
+    let form = |colour: &str| {
+        let content = format!("{colour} rg 0 0 50 50 re f");
+        format!(
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 50 50] /Resources << >> /Length {} >>\n\
+             stream\n{content}\nendstream",
+            content.len()
+        )
+    };
+    let pdf = a_pdf_hiding_a_group(
+        "0 0 1 rg 10 10 80 40 re f",
+        "/Resources << >> /Annots [6 0 R 7 0 R]",
+        &[
+            "<< /Type /Annot /Subtype /Square /Rect [100 10 150 60] /F 4 /OC 5 0 R /AP << /N 8 0 R \
+             >> >>",
+            "<< /Type /Annot /Subtype /Square /Rect [150 10 200 60] /F 4 /AP << /N 9 0 R >> >>",
+            &form("0.5 0 0.5"),
+            &form("0 1 0"),
+        ],
+    );
+    let source = a_document_holding(&[("layers.pdf", &pdf)]);
+    let target = Target::Two(Level::B);
+    let (_, output) = convert_with_plan(&source, &plan_from(&appended(target), target));
+    let output = output.expect("the file's page is appended");
+    assert_eq!(pages_of(&output), 2);
+    let document = Document::open(output).expect("the output opens");
+    let paints = |colour: &str| {
+        document.xref().object_numbers().any(|number| {
+            document
+                .get(document.defined_id(number))
+                .as_stream()
+                .and_then(|stream| document.decoded_stream_data(stream))
+                .is_some_and(|data| String::from_utf8_lossy(&data).contains(colour))
+        })
+    };
+    assert!(paints("0 1 0 rg"), "the shown annotation's marks came");
+    assert!(
+        !paints("0.5 0 0.5 rg"),
+        "the hidden annotation's marks did not"
+    );
 }

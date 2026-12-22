@@ -256,6 +256,11 @@ fn redact(bytes: Vec<u8>) -> (Report, Vec<u8>) {
         &Budget::default(),
     )
     .expect("the redaction applies");
+    // A sentence joined from two source lines without its continuation carries the indentation.
+    let said = report.warnings.iter().map(|warning| &warning.detail);
+    for sentence in said.chain(report.departures.iter().map(|departure| &departure.detail)) {
+        assert!(!sentence.contains("  "), "a run of spaces in {sentence:?}");
+    }
     let mut outputs = sinks.into_outputs();
     assert_eq!(outputs.len(), 1, "one source, one output");
     (report, outputs.remove(0).1)
@@ -917,4 +922,122 @@ fn a_removed_attachment_s_file_reached_elsewhere_is_named() {
         report.warnings
     );
     assert!(named.iter().all(|detail| !detail.contains(SECRET)));
+}
+
+/// The warnings naming what annotation 33 keeps.
+fn payload_warnings(report: &Report) -> Vec<&str> {
+    report
+        .warnings
+        .iter()
+        .map(|warning| warning.detail.as_str())
+        .filter(|detail| detail.contains("annotation 33 0 R"))
+        .collect()
+}
+
+/// [`fixture_objects`] with a `Screen` annotation 33 in the region, whose rendition action plays
+/// the media file 34 (§12.6.4.14; Table 218's `/AN` names the annotation back, and Table 166's
+/// `/P` its page) and leads to a destination on the page by `/Next`.
+fn with_a_screen_annotation() -> Vec<String> {
+    let mut objects = fixture_objects("name");
+    objects[2] = objects[2].replace("22 0 R]", "22 0 R 33 0 R]");
+    objects.push(
+        "<< /Type /Annot /Subtype /Screen /Rect [30 95 40 105] /P 3 0 R /A << /S /Rendition /OP 0 \
+         /AN 33 0 R /R << /S /MR /C << /S /MCD /D 34 0 R >> >> \
+         /Next << /S /GoTo /D [3 0 R /Fit] >> >> >>"
+            .to_owned(),
+    );
+    objects.push("<< /Type /Filespec /F (clip) /EF << /F 35 0 R >> >>".to_owned());
+    objects.push(stream("/Type /EmbeddedFile", "clip"));
+    objects
+}
+
+/// A `Screen` annotation's payload is the clip its rendition plays and not what its action names
+/// besides: the annotation, its page and the page's fonts are written, and none of them is the
+/// clip, which nothing else reaches and so is not (ADR 9386).
+#[test]
+fn a_screen_annotation_whose_clip_is_gone_is_not_named() {
+    let (report, _) = redact(assemble(&with_a_screen_annotation(), "/Info 27 0 R"));
+    assert_eq!(payload_warnings(&report), Vec::<&str>::new());
+}
+
+/// The same clip attached to the document too: the warning names the clip's objects and no other.
+#[test]
+fn a_screen_annotation_s_clip_reached_elsewhere_is_named_alone() {
+    let mut objects = with_a_screen_annotation();
+    objects[15] = "<< /Names [(clip) 34 0 R (file.txt) 17 0 R] >>".to_owned();
+    let (report, _) = redact(assemble(&objects, "/Info 27 0 R"));
+    let named = payload_warnings(&report);
+    assert!(
+        matches!(named[..], [one] if one.contains("written in 34 0 R, 35 0 R,")),
+        "{named:#?}"
+    );
+}
+
+/// Table 355's `/A`: "A single attribute object or array of attribute objects associated with
+/// this element", each "either a dictionary or a stream". The array written as an object of its
+/// own, and an attribute object that is a stream, lose what describes the removed content as
+/// direct ones do.
+#[test]
+fn describing_attributes_reached_by_reference_or_in_a_stream_are_taken() {
+    let array = {
+        let mut objects = fixture_objects("name");
+        let at = objects[23].find("/A [").expect("the element's /A");
+        let attributes = objects[23].split_off(at);
+        objects[23].push_str("/A 33 0 R >>");
+        let attributes = attributes
+            .trim_start_matches("/A ")
+            .trim_end_matches(">>")
+            .to_owned();
+        objects.push(attributes);
+        objects
+    };
+    let in_a_stream = {
+        let mut objects = fixture_objects("name");
+        let at = objects[23].find("/A [").expect("the element's /A");
+        objects[23].truncate(at);
+        objects[23].push_str("/A 33 0 R >>");
+        objects.push(stream(
+            &format!("/O /Table /Summary (doc-summary {SECRET})"),
+            &format!("doc-attribute-data {SECRET}"),
+        ));
+        objects
+    };
+    for objects in [array, in_a_stream] {
+        let (report, out) = redact(assemble(&objects, "/Info 27 0 R"));
+        for label in ["doc-summary", "doc-desc", "doc-attribute-data"] {
+            assert!(
+                !out.windows(label.len())
+                    .any(|held| held == label.as_bytes()),
+                "the output holds {label}"
+            );
+        }
+        assert!(
+            report
+                .departures
+                .iter()
+                .any(|departure| departure.detail.contains("/A /Summary")),
+            "{:#?}",
+            report.departures
+        );
+    }
+}
+
+/// §14.7.6.2's class map gives its attribute objects to every element naming the class, so one a
+/// redacted element names is kept and its description named for the reader.
+#[test]
+fn a_description_the_class_map_gives_is_named() {
+    let mut objects = fixture_objects("name");
+    objects[8] = objects[8].replace(
+        "/K [24 0 R]",
+        "/K [24 0 R] /ClassMap << /Wide [<< /O /Layout /Summary (no) >> << /O /Table /Summary \
+         (the table) >>] >>",
+    );
+    objects[23] = objects[23].replace("/S /Document", "/S /Document /C [/Wide 0]");
+    let (report, _) = redact(assemble(&objects, "/Info 27 0 R"));
+    let named = report
+        .warnings
+        .iter()
+        .filter(|warning| warning.detail.contains("the /Summary of the class /Wide"))
+        .count();
+    assert_eq!(named, 1, "{:#?}", report.warnings);
 }

@@ -12282,13 +12282,19 @@ fn a_date_that_is_not_one_stops_the_run_unless_the_operator_said() {
     // guessing one is `doc/questions/A48`'s forbidden repair. `unreadable = "discard"` is the
     // operator's answer, and a configuration saying nothing stops by name (`doc/adr/2358`). The
     // values are corpus producers': a year with three digits too many, a date with no `D:`, an
-    // English sentence, an empty string, and a boolean where Table 349 asks for a name.
+    // English sentence, an empty string, and a boolean where Table 349 asks for a name. A string
+    // is no name and a name no text, whichever the key asks for, and a UTF-16BE string with half
+    // a surrogate pair is no §7.9.2.2 text string: carried, it would hold a character the file
+    // does not.
     for entries in [
         "/Title (A title) /CreationDate (D:191000712121135)",
         "/Title (A title) /CreationDate (20120219204058Z)",
         "/Title (A title) /CreationDate (Fri, Jan 20, 1995)",
         "/Title (A title) /CreationDate ()",
         "/Title (A title) /Trapped false",
+        "/Title (A title) /Trapped (True)",
+        "/Title (A title) /Subject /Turnover",
+        "/Title (A title) /Subject <FEFFD8000041>",
     ] {
         let source = a_document_stating_information(entries);
         let target = Target::Four(Flavour::Plain);
@@ -12328,7 +12334,7 @@ fn a_date_that_is_not_one_stops_the_run_unless_the_operator_said() {
         assert!(
             moved.iter().any(|entry| entry.property.is_none()
                 && entry.fate.contains("unreadable = \"discard\"")
-                && (entry.key == "CreationDate" || entry.key == "Trapped")),
+                && ["CreationDate", "Trapped", "Subject"].contains(&entry.key.as_str())),
             "and the report names the key whose value left: {moved:?}"
         );
     }

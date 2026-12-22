@@ -577,3 +577,20 @@ fn an_info_entry_that_is_not_a_dictionary_is_refused_for_what_it_is() {
         );
     }
 }
+
+#[test]
+fn an_information_key_that_is_not_utf_8_is_carried_by_its_bytes() {
+    // §7.3.5 makes a name "an atomic symbol uniquely defined by a sequence of any characters", so
+    // a key whose bytes are no UTF-8 is an entry like another, and none is dropped unsaid.
+    let source = a_document_stating_information("/Title (A title) /Caf#E9 (kept)");
+    let (report, output) = convert_with_plan(&source, &planned(NO_DATA_LOSS));
+    let output = output.expect("a text string is carried");
+    let packet = document_packet(&output);
+    let xmp = pdf_model::xmp::Xmp::parse(&packet).expect("the packet parses");
+    let local = carried_local_name(b"Caf\xe9").expect("a local name");
+    assert_eq!(
+        xmp.text(CARRIED_INFORMATION_NAMESPACE, &local),
+        Some("kept")
+    );
+    assert_eq!(conversion(&report).moved_information.len(), 2);
+}

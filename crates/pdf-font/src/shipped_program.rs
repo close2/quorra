@@ -244,7 +244,7 @@ pub fn for_an_unembedded_font(
         _ => return Err(NotEmbedded::NotDescribed),
     };
     let descriptor = if described {
-        held_descriptor(document, dict, kind)
+        held_descriptor(document, dict, kind)?
     } else {
         // A fitted copy is measured as written: its box is the narrowed outlines'.
         let measured = match &bytes {
@@ -412,12 +412,19 @@ fn name_keyed_cff(program: &[u8]) -> bool {
 /// it reaches is in Annex D.2's Latin set; Table 121 requires exactly one of the two flags. So
 /// Symbolic (bit 3) is cleared and Nonsymbolic (bit 6) set, every other bit the file's — the
 /// archive's reading (ADR 2278), and the read-back proof holds the result to the viewer's drawing.
-fn held_descriptor(document: &Document, dict: &Dictionary, kind: &str) -> Dictionary {
+fn held_descriptor(
+    document: &Document,
+    dict: &Dictionary,
+    kind: &str,
+) -> Result<Dictionary, NotEmbedded> {
     const SYMBOLIC: i64 = 1 << 2;
     const NONSYMBOLIC: i64 = 1 << 5;
     let stated = document.get_key(dict, "FontDescriptor");
-    let Object::Dictionary(mut descriptor) = resolved(document, &stated, 4) else {
-        return Dictionary::new();
+    let copied = ResolvedCopy::of(document)
+        .value(&stated)
+        .ok_or(NotEmbedded::NotDescribed)?;
+    let Object::Dictionary(mut descriptor) = copied else {
+        return Ok(Dictionary::new());
     };
     for key in ["FontFile", "FontFile2", "FontFile3", "CharSet", "CIDSet"] {
         descriptor.remove(key);
@@ -434,36 +441,72 @@ fn held_descriptor(document: &Document, dict: &Dictionary, kind: &str) -> Dictio
             Object::Integer((flags & !SYMBOLIC) | NONSYMBOLIC),
         );
     }
-    descriptor
+    Ok(descriptor)
 }
 
-/// `value` with its references followed into a copy, `depth` levels deep.
+/// How deep a font dictionary's entry is copied: an encoding dictionary whose `/Differences` is
+/// itself an object, a `/Widths` array of indirect numbers. A reference cycle ends there.
+const COPIED_DEPTH: u8 = 4;
+
+/// The most values one font's copy holds.
 ///
-/// Deep enough for what a font dictionary holds — an encoding dictionary whose `/Differences` is
-/// itself an object, a `/Widths` array of indirect numbers — and bounded, because a reference
-/// cycle is a malformed file and not a reason to recurse forever. A stream is left out: the only
-/// one a simple font dictionary or its descriptor names that selects a glyph is the program,
-/// which the caller writes itself.
-fn resolved(document: &Document, value: &Object, depth: u8) -> Object {
-    let Some(deeper) = depth.checked_sub(1) else {
-        return Object::Null;
-    };
-    match document.resolve(value) {
-        Object::Array(items) => Object::Array(
-            items
-                .iter()
-                .map(|item| resolved(document, item, deeper))
-                .collect(),
-        ),
-        Object::Dictionary(dict) => {
-            let mut out = Dictionary::new();
-            for (key, item) in dict.iter() {
-                out.insert(key.clone(), resolved(document, item, deeper));
-            }
-            Object::Dictionary(out)
+/// A copy holds an array once for every place that names it, so within [`COPIED_DEPTH`] levels a
+/// file of a few arrays, each naming the next a thousand times, asks for a copy of a million
+/// million values. A composite font's `/W` and `/W2` state a few values for each of at most
+/// 65 536 glyphs, and everything else a font dictionary holds is far smaller.
+const COPIED_VALUES: usize = 1 << 20;
+
+/// One font's entries copied out of its document, each reference replaced by what it names
+/// (ADR 9622).
+///
+/// A stream is left out as null: the only one a simple font dictionary or its descriptor names
+/// that selects a glyph is the program, which the caller writes itself.
+#[derive(Debug)]
+pub struct ResolvedCopy<'d> {
+    document: &'d Document,
+    /// The values this copy may still take, of [`COPIED_VALUES`].
+    left: usize,
+}
+
+impl<'d> ResolvedCopy<'d> {
+    /// A copy of one font of `document`, holding nothing yet.
+    #[must_use]
+    pub const fn of(document: &'d Document) -> Self {
+        Self {
+            document,
+            left: COPIED_VALUES,
         }
-        Object::Stream(_) | Object::Reference(_) => Object::Null,
-        other => other,
+    }
+
+    /// `value` with its references followed, or `None` where the font's copy would hold more
+    /// than a font has use for: a copy cut short is not the font, so the caller refuses it.
+    pub fn value(&mut self, value: &Object) -> Option<Object> {
+        self.within(value, COPIED_DEPTH)
+    }
+
+    /// [`Self::value`], `depth` levels deep, null below them.
+    fn within(&mut self, value: &Object, depth: u8) -> Option<Object> {
+        let Some(deeper) = depth.checked_sub(1) else {
+            return Some(Object::Null);
+        };
+        Some(match self.document.resolve(value) {
+            Object::Array(items) => {
+                self.left = self.left.checked_sub(items.len())?;
+                let copied: Option<Vec<Object>> =
+                    items.iter().map(|item| self.within(item, deeper)).collect();
+                Object::Array(copied?.into())
+            }
+            Object::Dictionary(dict) => {
+                self.left = self.left.checked_sub(dict.len())?;
+                let mut out = Dictionary::new();
+                for (key, item) in dict.iter() {
+                    out.insert(key.clone(), self.within(item, deeper)?);
+                }
+                Object::Dictionary(out)
+            }
+            Object::Stream(_) | Object::Reference(_) => Object::Null,
+            other => other,
+        })
     }
 }
 
@@ -514,10 +557,12 @@ fn loaded_as_written(
         .add(Object::Dictionary(descriptor))
         .map_err(unheld)?;
     let mut font = Dictionary::new();
+    let mut copy = ResolvedCopy::of(document);
     for (key, value) in dict.iter() {
         // `/ToUnicode` selects no glyph, and the descriptor is the one written above.
         if !matches!(key.as_bytes(), b"ToUnicode" | b"FontDescriptor") {
-            font.insert(key.clone(), resolved(document, value, 4));
+            let copied = copy.value(value).ok_or(NotEmbedded::DrawnDifferently)?;
+            font.insert(key.clone(), copied);
         }
     }
     for (key, value) in program.entries.iter() {
@@ -1158,8 +1203,27 @@ mod tests {
 
     use pdf_syntax::object::Object;
 
-    use super::for_an_unembedded_font;
+    use super::{ResolvedCopy, for_an_unembedded_font};
     use crate::fixture::font_dictionary;
+
+    /// A font whose `/Encoding` names the font a thousand times asks for a copy of a million
+    /// copies of it within four levels, which is refused and not cut short; an entry of a
+    /// font's own size is copied whole.
+    #[test]
+    fn a_copy_of_a_graph_is_refused_past_what_a_font_holds() {
+        let itself = "1 0 R ".repeat(1500);
+        let (document, dict) = font_dictionary(&format!("/Widths [600 700] /Encoding [{itself}]"));
+        let mut copy = ResolvedCopy::of(&document);
+        let widths = copy.value(dict.get("Widths").expect("stated"));
+        assert_eq!(
+            widths
+                .as_ref()
+                .and_then(Object::as_array)
+                .map(<[Object]>::len),
+            Some(2)
+        );
+        assert_eq!(copy.value(dict.get("Encoding").expect("stated")), None);
+    }
 
     /// Table 124's two rows for the shapes the fourteen ship in: Helvetica's `glyf` face under a
     /// `TrueType` dictionary and `/FontFile2` with `/Length1`, Times' bare Compact Font Format

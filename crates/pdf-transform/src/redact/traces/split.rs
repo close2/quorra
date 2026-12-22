@@ -141,6 +141,14 @@ impl Subject<'_> {
         if depth > MAX_DEPTH {
             return false;
         }
+        // An array two elements name as their `/K` holds elements reached twice, and one written
+        // directly in it has no number to be known by, so the array is remembered (ADR 9622).
+        if let Some(Object::Reference(id)) = element.get("K")
+            && matches!(self.document.get(*id), Object::Array(_))
+            && !seen.insert(*id)
+        {
+            return false;
+        }
         kids(self.document, element).iter().all(|kid| {
             if let Some(id) = kid.as_reference()
                 && !seen.insert(id)
@@ -272,6 +280,9 @@ impl Subject<'_> {
                 continue;
             }
             dict.insert(key.clone(), value.clone());
+        }
+        if touched {
+            super::without_describing_attributes(self.document, &mut dict);
         }
         dict.insert(Name::new(&b"P"[..]), parent);
         dict.insert(Name::new(&b"K"[..]), Object::Array(list.into()));

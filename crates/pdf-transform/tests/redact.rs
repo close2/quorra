@@ -11384,3 +11384,117 @@ fn text_in_a_filling_mode_under_the_region_is_cut() {
     assert!(report.refused.is_empty(), "{:?}", report.refused);
     assert!(!contains(&out, b"SECRETX"), "the text is gone");
 }
+
+/// A shading whose `/Function` is a graph and no tree: a stitching function (§7.10.4) that names
+/// itself among its pieces, one whose pieces branch past the 4096 functions the viewer's reader
+/// builds, and an array of functions that names itself. Each ends, and each page is refused by
+/// name, because the function's values serve parameters inside the region and are not destroyed.
+#[test]
+fn a_function_that_leads_back_to_itself_ends_and_is_refused() {
+    let stitching = |pieces: &str| {
+        format!(
+            "<< /FunctionType 3 /Domain [0 1] /Functions [{pieces}] /Bounds [0.5] \
+             /Encode [0 1 0 1] >>"
+        )
+        .into_bytes()
+    };
+    let shading = b"<< /ShadingType 3 /ColorSpace /DeviceGray /Coords [100 100 0 100 100 80] \
+        /Function 7 0 R >>"
+        .to_vec();
+    let refusal = |functions: Vec<Vec<u8>>| {
+        let mut extras = vec![shading.clone()];
+        extras.extend(functions);
+        let bytes = page_with(
+            "<< /Shading << /Sh0 6 0 R >> >>",
+            "/Sh0 sh",
+            [10.0, 10.0, 190.0, 190.0],
+            &extras,
+        );
+        let (report, _) = redact(&bytes);
+        report
+            .refused
+            .first()
+            .expect("the page is refused")
+            .detail
+            .clone()
+    };
+    let itself = refusal(vec![stitching("7 0 R 7 0 R")]);
+    assert!(itself.contains("deeper"), "{itself}");
+    let wide = vec!["8 0 R"; 4097].join(" ");
+    let many = refusal(vec![
+        format!("[{wide}]").into_bytes(),
+        b"<< /FunctionType 2 /Domain [0 1] /N 1 >>".to_vec(),
+    ]);
+    assert!(many.contains("more than 4096"), "{many}");
+    let array = refusal(vec![b"[7 0 R]".to_vec()]);
+    assert!(array.contains("array"), "{array}");
+}
+
+/// Table 170 makes an appearance entry a stream or a dictionary of streams. One naming itself
+/// twice is read once: the search of what the second page draws ends, and still finds the form
+/// the other entry's stream draws, which is kept for that page.
+#[test]
+fn an_appearance_dictionary_that_names_itself_ends_the_search() {
+    let bytes = inherited_fixture_with(
+        "/Fm1 Do",
+        "",
+        "inherited",
+        (
+            " /Annots [12 0 R]",
+            &[
+                "<< /Type /Annot /Subtype /Square /Rect [0 0 200 200] /AP 14 0 R >>",
+                "<< /Type /XObject /Subtype /Form /BBox [0 0 200 200] /Length 8 >>\nstream\n\
+                 /Fm1 Do\nendstream",
+                "<< /D 14 0 R /N 13 0 R /R 14 0 R >>",
+            ],
+        ),
+    );
+    let (report, out) = redact(&bytes);
+    assert!(report.refused.is_empty(), "{:?}", report.refused);
+    assert_eq!(page_text(&out).trim(), "KEEP");
+    assert!(any_stream_holds(&out, b"SECRET"), "the original is kept");
+}
+
+/// §14.7.2's Table 355 gives an element one parent, and `/K` may be an array written as an object.
+/// Elements written directly in such an array, each naming that array as its own `/K`, have no
+/// last one, so the redaction refuses by name rather than write a tree whose descriptions it has
+/// not read; a chain of arrays each naming the next twice is past the bound on them the same way.
+#[test]
+fn elements_an_array_of_their_own_holds_end_and_are_refused() {
+    let page = |arrays: &[String]| {
+        let mut objects = vec![
+            b"<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 6 0 R >>".to_vec(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Annots \
+              [5 0 R] >>"
+                .to_vec(),
+            stream_object("", b"10 10 20 20 re f"),
+            b"<< /Type /Annot /Subtype /Redact /Rect [0 0 50 50] >>".to_vec(),
+            b"<< /Type /StructTreeRoot /K 7 0 R >>".to_vec(),
+        ];
+        objects.extend(arrays.iter().map(|array| array.clone().into_bytes()));
+        assemble_bytes(&objects)
+    };
+    let twice = |at: usize| format!("[<< /S /P /K {at} 0 R >> << /S /P /K {at} 0 R >>]");
+    let chain: Vec<String> = (8..38).map(twice).chain(["[]".to_owned()]).collect();
+    for arrays in [
+        vec![twice(7)],
+        vec!["[<< /S /P /K 7 0 R >>]".to_owned()],
+        chain,
+    ] {
+        let refused = apply(
+            &Plan::Redact(RedactPlan {
+                source: 0,
+                names: "out.pdf".parse().expect("a pattern"),
+                image_samples: None,
+                on_refusal: OnRefusal::WriteNothing,
+            }),
+            &[Source::new(page(&arrays))],
+            &MemorySinks::new(),
+            &Policy::default(),
+            &Budget::default(),
+        )
+        .expect_err("the tree is refused");
+        assert!(refused.to_string().contains("structure tree"), "{refused}");
+    }
+}

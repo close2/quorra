@@ -439,43 +439,33 @@ pub(super) fn device_families(
     alternates: &BTreeMap<ObjectId, Object>,
 ) -> BTreeSet<DeviceFamily> {
     let mut out = BTreeSet::new();
-    for alternate in alternates.values() {
-        families_in(document, alternate, 0, &mut out);
+    // A device name, or one inside an array such as an `Indexed` space's base. Each object is read
+    // once: an array naming one array many times names no more families than that array does, and
+    // the values waiting are then no more than the file writes, whatever its arrays name (ADR 9622).
+    let mut read: BTreeSet<ObjectId> = BTreeSet::new();
+    let mut waiting: Vec<Object> = alternates.values().cloned().collect();
+    while let Some(value) = waiting.pop() {
+        if value.as_reference().is_some_and(|id| !read.insert(id)) {
+            continue;
+        }
+        match document.resolve(&value) {
+            Object::Name(name) => match name.as_bytes() {
+                b"DeviceGray" => {
+                    out.insert(DeviceFamily::Gray);
+                }
+                b"DeviceRGB" => {
+                    out.insert(DeviceFamily::Rgb);
+                }
+                b"DeviceCMYK" => {
+                    out.insert(DeviceFamily::Cmyk);
+                }
+                _ => {}
+            },
+            Object::Array(items) => waiting.extend(items.iter().cloned()),
+            _ => {}
+        }
     }
     out
-}
-
-/// One value's contribution to [`device_families`]: a device name, or one inside an array such
-/// as an `Indexed` space's base.
-fn families_in(
-    document: &Document,
-    value: &Object,
-    depth: usize,
-    out: &mut BTreeSet<DeviceFamily>,
-) {
-    if depth >= MAX_ENTRY_DEPTH {
-        return;
-    }
-    match &document.resolve(value) {
-        Object::Name(name) => match name.as_bytes() {
-            b"DeviceGray" => {
-                out.insert(DeviceFamily::Gray);
-            }
-            b"DeviceRGB" => {
-                out.insert(DeviceFamily::Rgb);
-            }
-            b"DeviceCMYK" => {
-                out.insert(DeviceFamily::Cmyk);
-            }
-            _ => {}
-        },
-        Object::Array(items) => {
-            for item in items.iter() {
-                families_in(document, item, depth.saturating_add(1), out);
-            }
-        }
-        _ => {}
-    }
 }
 
 /// The value with every `ICCBased` array naming an unreadable profile written as its alternate.
@@ -732,8 +722,48 @@ fn be32(data: &[u8], at: usize) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{multi_localized_unicode_type, text_description_type, text_type, with_tags};
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::fmt::Write as _;
+
+    use pdf_archive::survey::DeviceFamily;
+    use pdf_syntax::{Document, Object, ObjectId};
+
+    use super::{
+        device_families, multi_localized_unicode_type, text_description_type, text_type, with_tags,
+    };
     use pdf_model::icc::Identification;
+
+    /// An alternate whose arrays name one another, each the next twice and the last the first, is
+    /// read once an object, and the family beside the graph is found.
+    #[test]
+    fn an_alternate_that_leads_back_to_itself_is_read_once() {
+        let mut file = String::from("%PDF-1.7\n");
+        let mut at = Vec::new();
+        for id in 1..41 {
+            let next = id % 40 + 1;
+            at.push(file.len());
+            let _ = write!(
+                file,
+                "{id} 0 obj\n[/Indexed {next} 0 R {next} 0 R /DeviceRGB]\nendobj\n"
+            );
+        }
+        let table = file.len();
+        file.push_str("xref\n0 41\n0000000000 65535 f \n");
+        for offset in &at {
+            let _ = writeln!(file, "{offset:010} 00000 n ");
+        }
+        let _ = write!(
+            file,
+            "trailer\n<< /Size 41 /Root 1 0 R >>\nstartxref\n{table}\n%%EOF\n"
+        );
+        let document = Document::open(file.into_bytes()).expect("the fixture opens");
+        let first = ObjectId::new(1, 0);
+        let alternates = BTreeMap::from([(first, Object::Reference(first))]);
+        assert_eq!(
+            device_families(&document, &alternates),
+            BTreeSet::from([DeviceFamily::Rgb])
+        );
+    }
 
     /// A version 2 display profile's header and a tag table of one `wtpt` entry, built here
     /// rather than shipped, since this crate redistributes no profile.

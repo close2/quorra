@@ -781,7 +781,8 @@ fn report_traces(
             source,
             page: None,
             detail: format!(
-                "§12.5.6.23: {payload}, reached from elsewhere in the document; it was written                  as the producer wrote it, and redacting it there is the reader's own choice"
+                "§12.5.6.23: {payload}, reached from elsewhere in the document; it was written \
+                 as the producer wrote it, and redacting it there is the reader's own choice"
             ),
         });
     }
@@ -4144,7 +4145,7 @@ fn write_document(
             .replace(0, page.page_id)
             .map_err(|error| Refusal::Assembly(error.to_string()))?;
     }
-    let (mut replaced, mut restated_slots, restated_tree, copy_keys, kept_appearances, unshown) =
+    let (mut replaced, mut restated_slots, restated_tree, copy_keys, kept, unshown) =
         cut_traces(&mut assembly, document, (root, &catalog), applied)?;
     // A structure tree root the catalog states directly, restated, is written into the catalog,
     // which is then replaced rather than copied (ADR 3845).
@@ -4343,7 +4344,7 @@ fn write_document(
     }
 
     let mut survivors = look_outside(&assembly, document, root, (applied, &values), &replaced);
-    survivors.extend(kept_appearances);
+    survivors.extend(kept);
     let payloads = traces::carried_payloads(document, &gone, &|id| {
         assembly.copied(0, id).is_some() && !replaced.contains(&id)
     });
@@ -4790,7 +4791,7 @@ fn cut_traces(
             })
         })
         .collect();
-    let (mut restated, kept_appearances) = traces::field_values(document, &gone_set);
+    let (mut restated, mut kept) = traces::field_values(document, &gone_set);
     let placements: Vec<(ObjectId, usize, ObjectId)> = applied
         .iter()
         .flat_map(|page| {
@@ -4814,7 +4815,8 @@ fn cut_traces(
         (&items, &placements),
         &gone_set,
         (&keyed_copies, document.xref().next_object_number()),
-    );
+    )?;
+    kept.extend(elements.kept);
     restated.extend(elements.restated);
     written_null(assembly, &elements.pruned, &mut replaced)?;
     // A described element kept without its description, and an element split for a form's
@@ -4847,23 +4849,9 @@ fn cut_traces(
         restated_slots.push((slot, item));
     }
     if !place_leaf(assembly, &mut keyed, node, (&mut restated_slots, &mut tree))? {
-        return Ok((
-            replaced,
-            restated_slots,
-            tree,
-            Vec::new(),
-            kept_appearances,
-            unshown,
-        ));
+        return Ok((replaced, restated_slots, tree, Vec::new(), kept, unshown));
     }
-    Ok((
-        replaced,
-        restated_slots,
-        tree,
-        keyed.keys,
-        kept_appearances,
-        unshown,
-    ))
+    Ok((replaced, restated_slots, tree, keyed.keys, kept, unshown))
 }
 
 /// Writes each of `ids` as the null object, where no other replacement or copy took it first.

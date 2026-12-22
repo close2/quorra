@@ -1333,7 +1333,8 @@ fn build_page(
 fn refuse_an_undecrypted_stream(source: ObjectId, resolved: &Object) -> Result<(), Refusal> {
     match resolved {
         Object::Stream(stream) if stream.decryption_failed => Err(Refusal::Assembly(format!(
-            "object {} {} of the document carried in is a stream §7.6's decryption                          refused, so its data cannot be written into this one",
+            "object {} {} of the document carried in is a stream §7.6's decryption \
+             refused, so its data cannot be written into this one",
             source.number, source.generation
         ))),
         _ => Ok(()),

@@ -37,6 +37,7 @@ use std::sync::Arc;
 use pdf_archive::survey::DeviceFamily;
 use pdf_archive::{Flavour, Level, Target};
 use pdf_model::Pages;
+use pdf_model::optional_content::{OptionalContent, Visibility};
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId, Stream};
 use pdf_syntax::serialize::flate_encode;
 use pdf_syntax::{Document, Limits};
@@ -244,6 +245,17 @@ const DERIVED_RESOURCE_NAMES_A_PAGE: &str = "a resource of the derived PDF's pag
 const DERIVED_PAGES_TOO_LARGE: &str = "the derived PDF's pages reach more objects than one \
      derived file may bring into the archive (MOST_IMPORTED_OBJECTS)";
 
+/// Why a derived file's pages are not laid out because they hold content the file hides
+/// (ISO 32000-2 §8.11.4.3's default configuration).
+///
+/// A form carries the groups its resources name and no configuration, which only a catalog states,
+/// and content of a group the catalog lists nowhere is shown (§8.11.3.2): appended, the page would
+/// show what its own file hides.
+const DERIVED_CONTENT_HIDDEN: &str = "a page of the derived PDF names an optional content group \
+     that file's own default configuration turns off (ISO 32000-2 §8.11.4.3), and an appended page \
+     carries the group without the configuration, so content the file hides would be drawn; \
+     importing a derived file's optional content configuration is not built";
+
 /// Why a derived file's pages are not laid out because no object number is free.
 const DERIVED_NO_NUMBER: &str = "no free object number was found for a derived page's objects";
 
@@ -266,13 +278,15 @@ const NO_VIEW: i64 = 1 << 5;
 /// order, the normal appearance of each annotation §12.5.3's flags show on a screen, under
 /// §12.5.5's matrix — the marks the derived page showed, its annotations' appearances included.
 /// What does not come across is the annotations as annotations: a link or a widget of the derived
-/// file is the program's, and the archive's pages state none of their own.
+/// file is the program's, and the archive's pages state none of their own. Nor is a mark the
+/// derived file's optional content hides: an annotation's appearance is left out, and content
+/// that names a group turned off refuses the import (ADR 9624).
 ///
 /// # Errors
 ///
 /// A [`Because`] naming the reason: the file does not open, it has more pages than
-/// `most_pages`, a page does not read, a resource refers to a page, the pages reach more than
-/// [`MOST_IMPORTED_OBJECTS`], or no object number is free.
+/// `most_pages`, a page does not read, a resource refers to a page, the pages reach a group the
+/// file turns off, or more than [`MOST_IMPORTED_OBJECTS`] objects, or no object number is free.
 pub(super) fn import_pages(
     source: &Document,
     bytes: &[u8],
@@ -289,6 +303,7 @@ pub(super) fn import_pages(
     }
     let mut importer = Importer {
         derived: &derived,
+        optional: OptionalContent::read(&derived),
         source,
         spare,
         numbers: BTreeMap::new(),
@@ -310,6 +325,9 @@ pub(super) fn import_pages(
         });
     }
     importer.drain()?;
+    if importer.reaches_a_hidden_group() {
+        return Err(Because::NotBuiltYet(DERIVED_CONTENT_HIDDEN));
+    }
     Ok(ImportedPages {
         written: importer.written,
         pages,
@@ -357,6 +375,8 @@ const IDENTITY: [f32; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
 struct Importer<'a> {
     /// The derived file.
     derived: &'a Document,
+    /// Its optional content under its default configuration, where it states any.
+    optional: Option<OptionalContent>,
     /// The source, whose numbering the copies take.
     source: &'a Document,
     /// The numbers the source resolves to nothing.
@@ -442,6 +462,27 @@ impl Importer<'_> {
         Ok(())
     }
 
+    /// Whether the `/OC` of an annotation or a form of the derived file keeps it off the page
+    /// (§8.11.3.3).
+    fn hides(&self, dict: &Dictionary) -> bool {
+        self.optional.as_ref().is_some_and(|optional| {
+            dict.get("OC")
+                .is_some_and(|oc| optional.visibility(self.derived, oc) == Visibility::Hidden)
+        })
+    }
+
+    /// Whether a group the derived file turns off, or a membership dictionary that hides what
+    /// names it, is among the objects copied.
+    fn reaches_a_hidden_group(&self) -> bool {
+        self.optional.as_ref().is_some_and(|optional| {
+            self.numbers.keys().any(|at| {
+                let named = Object::Reference(*at);
+                optional.state(*at) == Some(false)
+                    || optional.visibility(self.derived, &named) == Visibility::Hidden
+            })
+        })
+    }
+
     /// The derived page's content and resources as one form `XObject`, in the source's numbering.
     fn page_form(&mut self, page: &pdf_model::Page) -> Result<ObjectId, Because> {
         let content = page.content(self.derived);
@@ -469,9 +510,21 @@ impl Importer<'_> {
             let Some(annotation) = annotation.as_dict() else {
                 continue;
             };
+            if self.hides(annotation) {
+                continue;
+            }
             let Some((at, matrix)) = shown_appearance(self.derived, annotation) else {
                 continue;
             };
+            // §8.11.3.3: a form its own `/OC` hides is skipped whole.
+            if self
+                .derived
+                .get(at)
+                .as_dict()
+                .is_some_and(|form| self.hides(form))
+            {
+                continue;
+            }
             let name = format!("DerivedAnnotation{index}");
             xobjects.insert(
                 Name::new(name.as_bytes()),

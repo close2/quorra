@@ -1791,3 +1791,39 @@ fn a_label_past_this_reader_s_bound_is_merged_as_its_producer_stated_it() {
         );
     }
 }
+
+/// Two sources whose one field states the same value, an array of thirty objects each naming the
+/// next twice (ISO 32000-2 §7.3.10): the comparison §12.7.4.2 asks for reads each pair of objects
+/// once and not once for each of the 2^30 paths to the last, and finds them the same.
+#[test]
+fn a_value_whose_arrays_name_one_another_is_compared_once() {
+    let document = |last: &str| {
+        let mut body = String::from(
+            "1 0 obj\n<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] /DA (/Helv 0 Tf 0 g) >> >>\nendobj\n\
+             2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
+             3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << >> /Contents 4 0 R /Annots [5 0 R] >>\nendobj\n\
+             4 0 obj\n<< /Length 0 >>\nstream\n\nendstream\nendobj\n\
+             5 0 obj\n<< /Type /Annot /Subtype /Widget /FT /Ch /T (Name) /V 6 0 R /Rect [10 10 190 40] /F 4 /P 3 0 R >>\nendobj\n",
+        );
+        for id in 6..35 {
+            let next = id + 1;
+            let _ = write!(body, "{id} 0 obj\n[{next} 0 R {next} 0 R]\nendobj\n");
+        }
+        let _ = write!(body, "35 0 obj\n{last}\nendobj\n");
+        with_cross_reference(&body)
+    };
+    let (report, _) = merge(&[(&document("(a)"), "1"), (&document("(a)"), "1")], false)
+        .expect("one value in two sources is one field");
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|warning| warning.detail.contains("§12.7.4.2")),
+        "{:?}",
+        report.warnings
+    );
+    assert!(matches!(
+        merge(&[(&document("(a)"), "1"), (&document("(b)"), "1")], false),
+        Err(Refusal::FieldCollision { .. })
+    ));
+}
