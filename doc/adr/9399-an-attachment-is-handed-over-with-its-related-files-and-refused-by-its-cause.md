@@ -1,5 +1,7 @@
 # 9399 — An attachment is handed over with its related files, its size checked, and refused by its cause
 
+> **Amended by ADR 9600**: the set has one byte budget, and `/RF` is the whole set, the named file its first pair, which is not handed over again.
+
 Status: accepted. Answers review 2378's A08, A09 and A10.
 
 ## Context

@@ -1,5 +1,7 @@
 # 9407 — A widget's action goes and the form's values are kept as XFDF
 
+> **Amended by ADR 9601**: the file has one byte budget, a value may be a text stream, and what could not be read is counted.
+
 Status: accepted. Session 3151. A follow-on to ADR 9391 and ADR 1270. Clauses: ISO 19005-4 section 6.4.1
 (paraphrased: a widget annotation or field dictionary holds no `A` key; a processor that removes the actions and
 still keeps a form's values or logic keeps them as an XFDF embedded file whose specification states the

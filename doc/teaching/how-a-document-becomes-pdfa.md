@@ -559,7 +559,9 @@ The remedies come in five shapes, and they differ by what happens to the documen
    filed by the attachment machinery with ISO 19005-4 section 6.4.1's relationship `FormData`. The
    file holds the values only: the held XFDF text has no element for an action on a widget or a
    field, so the actions are still the loss, and the decision's sentence says so
-   (`crates/pdf-archive-convert/src/xfdf.rs`, ADR 9407).
+   (`crates/pdf-archive-convert/src/xfdf.rs`, ADR 9407). One inherited value is written under every
+   field below it, so the file is held to one byte budget and refused by name past it, and a value
+   that cannot be read as text is counted in the file's description (ADR 9601).
    A transfer function leaves by `transfer.rs` the same way where a profile answers its row at
    PDF/A-4f or PDF/A-4e with `preserve` and `keep = "attach"`: the function's own objects, in
    clause 7's syntax, go beside it into `transfer-functions.txt` (or `second-transfer-functions.txt`
@@ -704,7 +706,7 @@ flowchart TD
 `crates/pdf-model/src/appearance.rs`, `crates/pdf-archive-convert/src/inline_filters.rs`,
 `crates/pdf-archive-convert/src/prepare/history_entries.rs`, `crates/pdf-archive-convert/src/xfdf.rs`, ADR 0927, ADR 1014, ADR
 1123, ADR 1285, ADR 2130, ADR 2306, ADR 2394, ADR 2516, ADR 2518, ADR 2562, ADR 2600, ADR 2747, ADR 3358, ADR 4065, ADR 6629,
-ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197, ADR 7229, ADR 7382, ADR 8453, ADR 8501, ADR 8621, ADR 8677, ADR 8701, ADR 8733, ADR 8773, ADR 8878, ADR 9102, ADR 9134, ADR 9166, ADR 9167, ADR 9278, ADR 9407 and ADR 9431, `crates/pdf-archive-convert/src/attach.rs`, ADR 1270. Redraw it when a page stating a loss may carry text that
+ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197, ADR 7229, ADR 7382, ADR 8453, ADR 8501, ADR 8621, ADR 8677, ADR 8701, ADR 8733, ADR 8773, ADR 8878, ADR 9102, ADR 9134, ADR 9166, ADR 9167, ADR 9278, ADR 9407, ADR 9431 and ADR 9601, `crates/pdf-archive-convert/src/attach.rs`, ADR 1270. Redraw it when a page stating a loss may carry text that
 is neither a fact computed from the file nor the fixed vocabulary, when a remedy is carried out
 without an `xmpMM:History` entry, or when `rewrite.rs` starts deciding.
 

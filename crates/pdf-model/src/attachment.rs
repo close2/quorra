@@ -172,11 +172,14 @@ pub struct Attachment {
     pub payload: Option<crate::file_spec::EncryptedPayload>,
     /// The stream the bytes are in, for a caller that has decided to extract them.
     pub stream: Arc<Stream>,
-    /// §7.11.4.2's related files, read by [`related`]: the other files of a set this file is one
+    /// §7.11.4.2's related files array, read by [`related`]: the files of a set this file is one
     /// of, each named and with its own embedded file stream. Empty where `/RF` states none.
     ///
     /// Carried here because the clause makes them one file with this one — a DCS 1.0 image is
     /// "the set of five files" — so a caller that extracts this file extracts them beside it.
+    /// The array may be the whole set: the clause's EXAMPLE lists the file the specification
+    /// itself names as its first pair, so a caller passes over the pair under this file's name.
+    /// Many pairs may name one stream, so a caller that decodes them bounds their total.
     pub related: Vec<(String, Arc<Stream>)>,
 }
 
@@ -673,7 +676,8 @@ pub fn of_annotation(document: &Document, annotation: &Dictionary) -> Option<Att
     Some(attachment)
 }
 
-/// §7.11.4.2's related files: the other files of a set the specification names one of.
+/// §7.11.4.2's related files: the pairs of the set the specification names one file of, that
+/// file's own pair among them where the array states it, as the clause's EXAMPLE does.
 ///
 /// > In some circumstances, a PDF file can refer to a group of related files, such as the set of
 /// > five files that make up a DCS 1.0 colour-separated image. The file specification explicitly

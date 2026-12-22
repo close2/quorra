@@ -1,6 +1,9 @@
 //! A rendition's clip, a movie's file and a sound's file, asked of the reader's level and handed to
 //! the host.
 
+use std::collections::HashMap;
+use std::sync::Arc;
+
 use super::editing::ask;
 use super::{DocumentId, Viewer};
 #[cfg(doc)]
@@ -556,53 +559,102 @@ pub(super) fn hand_over(
         // §O.2.1's remaining parameters, for the one caller that has a URI behind it.
         fragment,
     });
-    hand_over_related(id, asked, document, &name, file, events);
+    hand_over_related(id, asked, document, (&name, bytes.len()), file, events);
     Handed::Done
 }
 
-/// Hands over §7.11.4.2's related files beside the file they belong to, each under its own name.
+/// Hands over §7.11.4.2's related files beside `named` — the file they belong to, by its name and
+/// the length it was handed over at — each under its own name.
 ///
 /// > In some circumstances, a PDF file can refer to a group of related files, such as the set of
 /// > five files that make up a DCS 1.0 colour-separated image.
 ///
 /// The set is one file to the clause, so the file named alone would be a fifth of the image; each
 /// related file goes to the host as the named one did, and one that will not decode is said by
-/// its name and its cause.
+/// its name and its cause. The array is the whole set — the clause's EXAMPLE lists `Sunset.eps`,
+/// the file the specification names, as its first pair — so a pair under the named file's own name
+/// is the file already handed over, and is passed over.
+///
+/// **The set has one byte budget, the document's own
+/// [`max_stream_len`](pdf_syntax::Limits::max_stream_len)**, the named file included. The clause lets
+/// thousands of pairs name one stream, so a bound on each stream bounds nothing the set does (ADR
+/// 9600). Each stream is decoded within what is left, and once however many names share it, so the
+/// events and the decodes behind them cost no more together than one stream decoded to the bound.
+/// The first file past the budget ends the set, and what was left out is said with its count.
 fn hand_over_related(
     id: DocumentId,
     asked: Extraction,
     document: &pdf_syntax::Document,
-    name: &str,
+    named: (&str, usize),
     file: &pdf_model::attachment::Attachment,
     events: &mut Vec<Event>,
 ) {
-    for (related, stream) in &file.related {
-        match document.decoded_stream_data_reported(stream) {
-            Ok(decoded) => {
-                if let Some(damage) = decoded.damage {
-                    events.push(Event::Reported {
-                        document: id,
-                        page: None,
-                        notes: vec![damaged_attachment(related, damage, decoded.data.len())],
-                    });
+    use pdf_syntax::{FilterRefusal, StreamRefusal};
+    let (name, length) = named;
+    let report = |note: String, events: &mut Vec<Event>| {
+        events.push(Event::Reported {
+            document: id,
+            page: None,
+            notes: vec![note],
+        });
+    };
+    let beside: Vec<_> = file
+        .related
+        .iter()
+        .filter(|(related, _)| related != name)
+        .collect();
+    let budget = document.limits().max_stream_len;
+    let mut left = budget.saturating_sub(length);
+    // By the stream's allocation, which is one for each object of the file and which
+    // `file.related` holds for as long as this map does.
+    let mut decoded = HashMap::new();
+    for (index, (related, stream)) in beside.iter().enumerate() {
+        let answer = decoded
+            .entry(Arc::as_ptr(stream))
+            .or_insert_with(|| document.decoded_within(stream, left));
+        match answer {
+            Ok(whole) if whole.data.len() <= left => {
+                left = left.saturating_sub(whole.data.len());
+                if let Some(damage) = whole.damage {
+                    report(
+                        damaged_attachment(related, damage, whole.data.len()),
+                        events,
+                    );
                 }
                 events.push(Event::Extracted {
                     document: id,
                     asked,
                     name: related.clone(),
-                    bytes: decoded.data.to_vec(),
+                    bytes: whole.data.to_vec(),
                     fragment: None,
                 });
             }
-            Err(refusal) => events.push(Event::Reported {
-                document: id,
-                page: None,
-                notes: vec![format!(
+            Ok(_)
+            | Err(StreamRefusal::Filter {
+                why: FilterRefusal::TooLarge { .. },
+                ..
+            }) => {
+                report(
+                    format!(
+                        "{} of the {} files related to the embedded file {name:?} (§7.11.4.2) were \
+                         not handed over beside it, from {related:?} on: one extraction hands over \
+                         at most {budget} byte(s) of decoded data, this program's stream budget, \
+                         and that file would pass it",
+                        beside.len().saturating_sub(index),
+                        beside.len(),
+                    ),
+                    events,
+                );
+                return;
+            }
+            Err(refusal) => report(
+                format!(
                     "the file {related:?}, related to the embedded file {name:?} (§7.11.4.2), {}, \
                      so it was not handed over beside it",
-                    refused(&refusal)
-                )],
-            }),
+                    refused(refusal)
+                ),
+                events,
+            ),
         }
     }
 }
@@ -676,7 +728,15 @@ fn refused(refusal: &pdf_syntax::StreamRefusal) -> String {
 
 #[cfg(test)]
 mod tests {
-    use pdf_syntax::{FilterRefusal, StreamRefusal};
+    use std::io::Write as _;
+
+    use flate2::Compression;
+    use flate2::write::ZlibEncoder;
+    use pdf_model::attachment::Attachment;
+    use pdf_syntax::{Document, FilterRefusal, Limits, ObjectId, StreamRefusal};
+
+    use crate::DocumentId;
+    use crate::event::{Event, Extraction};
 
     /// Review 2378's A08: a stream declined at this program's budget is said as that budget, and
     /// not as a filter or an encryption this program lacks — `FilterRefusal::TooLarge` is a stream
@@ -696,5 +756,128 @@ mod tests {
             super::refused(&StreamRefusal::DecryptionFailed).contains("decryption"),
             "the encryption is its own cause"
         );
+    }
+
+    /// A plain file whose `/RF` array is `pairs`, over `streams` as `FlateDecode` streams from
+    /// object 5 on, opened under a stream budget of [`BUDGET`]; and the attachment that has it.
+    fn with_related(pairs: &str, streams: &[&[u8]]) -> (Document, Attachment) {
+        let mut out = b"%PDF-2.0\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R /AF [3 0 R] >>\nendobj\n\
+            2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n\
+            4 0 obj\n<< /Type /EmbeddedFile /Length 4 >>\nstream\nmain\nendstream\nendobj\n"
+            .to_vec();
+        write!(
+            out,
+            "3 0 obj\n<< /Type /Filespec /F (a.eps) /UF (a.eps) /EF << /F 4 0 R >> \
+             /RF << /F [{pairs}] >> >>\nendobj\n"
+        )
+        .expect("a vector takes every byte");
+        for (number, data) in (5..).zip(streams) {
+            let mut encoder = ZlibEncoder::new(Vec::new(), Compression::best());
+            encoder.write_all(data).expect("a vector takes every byte");
+            let packed = encoder.finish().expect("a vector takes every byte");
+            write!(
+                out,
+                "{number} 0 obj\n<< /Type /EmbeddedFile /Filter /FlateDecode /Length {} >>\nstream\n",
+                packed.len()
+            )
+            .expect("a vector takes every byte");
+            out.extend_from_slice(&packed);
+            out.extend_from_slice(b"\nendstream\nendobj\n");
+        }
+        out.extend_from_slice(b"trailer\n<< /Root 1 0 R >>\n");
+        let limits = Limits {
+            max_stream_len: BUDGET,
+            ..Limits::DEFAULT
+        };
+        let document = Document::open_with_limits(out, limits).expect("the fixture opens");
+        let specification = document.get(ObjectId::new(3, 0));
+        let specification = specification.as_dict().expect("object 3 is a dictionary");
+        let file = pdf_model::attachment::read(&document, specification, "a.eps".to_owned())
+            .expect("object 3 names an embedded file");
+        (document, file)
+    }
+
+    /// What one extraction of `file` sends: each file's name and length, and every sentence.
+    fn extracted(document: &Document, file: &Attachment) -> (Vec<(String, usize)>, Vec<String>) {
+        let mut events = Vec::new();
+        let handed = super::hand_over(
+            DocumentId(1),
+            Extraction::Asked,
+            document,
+            file,
+            None,
+            &mut events,
+        );
+        assert_eq!(handed, super::Handed::Done);
+        let mut files = Vec::new();
+        let mut said = Vec::new();
+        for event in events {
+            match event {
+                Event::Extracted { name, bytes, .. } => files.push((name, bytes.len())),
+                Event::Reported { notes, .. } => said.extend(notes),
+                other => panic!("an extraction hands over and reports, and sent {other:?}"),
+            }
+        }
+        (files, said)
+    }
+
+    /// The stream budget the documents below are opened under.
+    const BUDGET: usize = 1 << 20;
+
+    /// Review 3185's K09: sixty-four names of one stream ask for sixteen times the budget. The
+    /// set is handed over up to the budget and what was left out is said once, with its count.
+    #[test]
+    fn a_related_set_is_handed_over_up_to_one_budget_and_the_cut_is_said() {
+        let quarter = vec![0u8; BUDGET / 4];
+        let pairs: Vec<String> = (0..64).map(|at| format!("(p{at}) 5 0 R")).collect();
+        let (document, file) = with_related(&pairs.join(" "), &[&quarter]);
+        let (files, said) = extracted(&document, &file);
+        let total: usize = files.iter().map(|(_, length)| length).sum();
+        assert!(total <= BUDGET, "{total} byte(s) crossed for one choice");
+        // The named file's four bytes are part of the set, so three quarters fit and not four.
+        assert_eq!(files.len(), 4, "{files:?}");
+        assert_eq!(said.len(), 1, "{said:?}");
+        for part in ["61 of the 64", "\"a.eps\"", "\"p3\"", "1048576 byte(s)"] {
+            assert!(said[0].contains(part), "{part} in {said:?}");
+        }
+    }
+
+    /// §7.11.4.2 pairs a name with a stream and says nothing against two names of one stream: a
+    /// set within the budget is handed over whole, each file under its own name, and its shared
+    /// stream is decoded once.
+    #[test]
+    fn a_shared_stream_is_handed_over_under_each_name_and_decoded_once() {
+        let (document, file) = with_related("(a) 5 0 R (b) 6 0 R (c) 5 0 R", &[b"one", b"other"]);
+        let (files, said) = extracted(&document, &file);
+        let expected = [("a.eps", 4), ("a", 3), ("b", 5), ("c", 3)];
+        assert_eq!(
+            files,
+            expected.map(|(name, length)| (name.to_owned(), length))
+        );
+        assert!(said.is_empty(), "{said:?}");
+        let asked = document.decoded_streams();
+        assert_eq!((asked.hits, asked.misses), (0, 3), "{asked:?}");
+    }
+
+    /// The first stream past the budget is the last one decoded: the names after it are counted
+    /// in the sentence, and their streams are not touched.
+    #[test]
+    fn nothing_is_decoded_after_the_stream_that_passes_the_budget() {
+        let most = vec![0u8; BUDGET - 8];
+        let (document, file) = with_related(
+            "(a) 5 0 R (b) 6 0 R (c) 7 0 R (d) 8 0 R",
+            &[&most, b"past it", b"c", b"d"],
+        );
+        let (files, said) = extracted(&document, &file);
+        assert_eq!(files.len(), 2, "{files:?}");
+        assert!(
+            said.iter().any(|note| note.contains("3 of the 4")),
+            "{said:?}"
+        );
+        let before = document.decoded_streams().misses;
+        let last = document.get(ObjectId::new(8, 0));
+        let last = last.as_stream().expect("object 8 is a stream");
+        assert!(document.decoded_stream_data(last).is_some());
+        assert_eq!(document.decoded_streams().misses, before + 1);
     }
 }

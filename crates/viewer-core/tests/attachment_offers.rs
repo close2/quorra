@@ -611,9 +611,9 @@ fn an_attachment_shorter_than_its_stated_size_is_said() {
     );
 }
 
-/// Review 2378's A10, from §7.11.4.2's own EXAMPLE: a DCS 1.0 image is "the set of five files",
-/// and `/RF` names the four the specification does not. Each is handed over beside the one asked
-/// for, under its own name.
+/// Review 2378's A10 and review 3185's K08, from §7.11.4.2's own EXAMPLE: the related files array
+/// of a DCS 1.0 image is the whole "set of five files", its first pair the file the specification
+/// itself names, under a stream of its own. Each of the five is handed over once, under its name.
 #[test]
 fn a_file_with_related_files_hands_them_over_beside_it() {
     let mut bodies = vec![
@@ -621,11 +621,13 @@ fn a_file_with_related_files_hands_them_over_beside_it() {
          /RF << /F 6 0 R >> >>"
             .to_owned(),
         "<< /Type /EmbeddedFile /Length 4 >>\nstream\nmain\nendstream".to_owned(),
-        "[(Sunset.cyn) 7 0 R (Sunset.mgn) 8 0 R (Sunset.yel) 9 0 R (Sunset.blk) 10 0 R]".to_owned(),
+        "[(Sunset.eps) 7 0 R (Sunset.C) 8 0 R (Sunset.M) 9 0 R (Sunset.Y) 10 0 R \
+         (Sunset.K) 11 0 R]"
+            .to_owned(),
     ];
-    for plate in ["cyan", "mage", "yell", "blak"] {
+    for file in ["unix", "cyan", "mage", "yell", "blak"] {
         bodies.push(format!(
-            "<< /Type /EmbeddedFile /Length 4 >>\nstream\n{plate}\nendstream"
+            "<< /Type /EmbeddedFile /Length 4 >>\nstream\n{file}\nendstream"
         ));
     }
     let mut viewer = open_bytes(one_page_carrying(&bodies));
@@ -634,19 +636,20 @@ fn a_file_with_related_files_hands_them_over_beside_it() {
             name: "Sunset.eps".to_owned(),
         })
         .collect();
-    let names: Vec<String> = extracted(&events)
+    let files: Vec<(String, Vec<u8>)> = extracted(&events)
         .into_iter()
-        .map(|(name, _, _)| name)
+        .map(|(name, _, bytes)| (name, bytes))
         .collect();
+    let expected = [
+        ("Sunset.eps", b"main"),
+        ("Sunset.C", b"cyan"),
+        ("Sunset.M", b"mage"),
+        ("Sunset.Y", b"yell"),
+        ("Sunset.K", b"blak"),
+    ];
     assert_eq!(
-        names,
-        [
-            "Sunset.eps",
-            "Sunset.cyn",
-            "Sunset.mgn",
-            "Sunset.yel",
-            "Sunset.blk"
-        ],
+        files,
+        expected.map(|(name, bytes)| (name.to_owned(), bytes.to_vec())),
         "{events:?}"
     );
 }

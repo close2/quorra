@@ -13760,7 +13760,7 @@ fn a_widgets_action_goes_and_the_forms_values_are_kept_as_xfdf_at_four_f() {
     // *String encoding conventions* and with the newline its `value` element makes a line feed.
     let source = Conforming {
         page: "/Annots [8 0 R 9 0 R]".to_owned(),
-        catalog: "/AcroForm << /Fields [7 0 R] >>".to_owned(),
+        catalog: "/AcroForm << /Fields [7 0 R 11 0 R 13 0 R] >>".to_owned(),
         objects: vec![
             "<< /Type /Action /S /Named /N /NextPage >>".to_owned(),
             "<< /T (person) /Kids [8 0 R 9 0 R] >>".to_owned(),
@@ -13773,6 +13773,10 @@ fn a_widgets_action_goes_and_the_forms_values_are_kept_as_xfdf_at_four_f() {
             "<< /Type /XObject /Subtype /Form /BBox [0 0 10 10] /Resources << >> /Length 0 >>\n\
              stream\n\nendstream"
                 .to_owned(),
+            // §7.9.3's text stream as a text field's value, and a value that is no text at all.
+            "<< /FT /Tx /T (long) /V 12 0 R >>".to_owned(),
+            "<< /Length 13 >>\nstream\nstreamed text\nendstream".to_owned(),
+            "<< /FT /Tx /T (odd) /V 7 >>".to_owned(),
         ],
         // Table 45 requires the associated file's stream to carry the document's own date.
         info: Some("/ModDate (D:20260101000000Z)".to_owned()),
@@ -13844,6 +13848,8 @@ fn a_widgets_action_goes_and_the_forms_values_are_kept_as_xfdf_at_four_f() {
          <field name=\"name\"><value>A &amp; B &lt;c&gt;&#xA;line</value></field>\n\
          <field name=\"agreed\"><value>Yes</value></field>\n\
          </field>\n\
+         <field name=\"long\"><value>streamed text</value></field>\n\
+         <field name=\"odd\"></field>\n\
          </fields>\n\
          </xfdf>\n",
         "the fields as their /Kids nest them, each with the value it states"
@@ -13865,8 +13871,11 @@ fn a_widgets_action_goes_and_the_forms_values_are_kept_as_xfdf_at_four_f() {
     assert_eq!(row.site, "forms/no-action-on-widget-or-field");
     assert_eq!(row.relationship, "FormData");
     assert!(
-        row.description.contains("3 fields and the 2 values"),
-        "the report names what moved: {}",
+        row.description.contains("5 fields and the 3 values")
+            && row
+                .description
+                .contains("nor 1 value(s) that could not be read as text"),
+        "the report names what moved, and the value that did not: {}",
         row.description
     );
     let removed = &conversion(&report).removed_actions;

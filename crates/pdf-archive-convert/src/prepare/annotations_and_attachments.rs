@@ -1252,6 +1252,18 @@ fn form_data_description(values: &super::super::xfdf::FormData) -> String {
         description.push_str(&values.unnamed.to_string());
         description.push_str(" field dictionaries stating no partial name");
     }
+    if values.unread > 0 {
+        description.push_str(", nor ");
+        description.push_str(&values.unread.to_string());
+        description.push_str(" value(s) that could not be read as text");
+    }
+    if values.cut_short > 0 {
+        description.push_str("; ");
+        description.push_str(&values.cut_short.to_string());
+        description.push_str(
+            " of the values are in damaged streams and are kept as far as their data goes",
+        );
+    }
     description
 }
 
