@@ -13,21 +13,25 @@
 //! would leave. Anything found refuses the output instead of reporting it written (2324-D09,
 //! ADR 3945).
 //!
-//! **Text and image data are what is read back; a cut is not.** A painted path's cut and a
-//! shading's destroyed located data are geometry the walk writes anew each time it meets them, so
-//! walking them again proves nothing about the file; ADR 1195's margin proof is their check.
+//! **A painted path is read back by the interpreter.** The walk's own verdict on a path would be
+//! the one it gave the source, so each path it finds painted in the written file is run again
+//! through the program's other reader of §8.5.2, and no fill or stroke that reader makes of it may
+//! reach the region ([`super::paths_again`], ADR 9661). A shading's destroyed located data is not
+//! read back: it is written anew each time the walk meets it, so walking it again proves nothing
+//! about the file.
 //!
-//! **What this check cannot see is the same as what the removal cannot see**, because it is the
-//! removal's own walk: a carrier the walk does not enter is unread by both. What it adds is that
-//! the walk's verdict is taken from the written file rather than assumed to have reached it.
+//! **What this check cannot see** is a carrier the walk does not enter, which is unread by both.
+//! What it adds is that the walk's verdict is taken from the written file rather than assumed to
+//! have reached it.
 
 use std::collections::HashMap;
 
 use pdf_model::Pages;
+use pdf_model::content::base_transform;
 use pdf_syntax::object::ObjectId;
 use pdf_syntax::{Document, Limits};
 
-use super::{ImageClear, reference_counts, region_still_held, walk_page};
+use super::{ImageClear, map_box, paths_again, reference_counts, region_still_held, walk_page};
 use crate::Protect;
 
 /// One redacted page of the written file and the region it was redacted under.
@@ -89,6 +93,19 @@ pub(super) fn written(
             return Err(format!(
                 "page {shown} still holds {} inline image(s) with samples the region covered",
                 again.inline_held
+            ));
+        }
+        let base = base_transform(&page);
+        let regions: Vec<[f64; 4]> = check
+            .boxes
+            .iter()
+            .map(|user| map_box(base, *user).map(f64::from))
+            .collect();
+        let marks = paths_again::marks_under(&document, &page, &again.painted_again, &regions);
+        if marks > 0 {
+            return Err(format!(
+                "page {shown} still paints {marks} path(s) in the region, read by the content \
+                 interpreter rather than by the removal's own walk"
             ));
         }
         let mut grouped: HashMap<ObjectId, Vec<ImageClear>> = HashMap::new();

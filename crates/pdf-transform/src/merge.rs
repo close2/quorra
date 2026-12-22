@@ -89,7 +89,8 @@
 //! unioned per category with the first source winning a colliding resource name, warned by name:
 //! §12.7.4.3 makes `/DR` matter only where an appearance is *constructed* rather than read, and
 //! every appearance stream the sources hold crosses byte for byte. `/DA` and `/Q` are
-//! "document-wide default value"s and take the first source that states one. `/XFA` is dropped
+//! "document-wide default value"s and are the first form's; a later form whose own differ has
+//! them written onto its root fields, which its fields inherit them from (ADR 9668). `/XFA` is dropped
 //! and warned: `CLAUDE.md` excludes Annex K, and §K.1 makes the `AcroForm` the consistent copy —
 //! "\[t]he other entries in the interactive form dictionary shall be consistent with the
 //! information in the XFA resource" — so a document without the packet is the document the
@@ -335,7 +336,9 @@ const INHERITABLE: [&str; 4] = ["Resources", "MediaBox", "CropBox", "Rotate"];
 /// input did. `/URI`'s `/Base` and §7.12's `/Extensions` are here too, because each states
 /// something about content that crosses and a merged catalog has room for one. A later source
 /// that states a different value is named in a warning, since its pages then read under the first
-/// one's (ADR 3970). §7.7.2's `/Version` is deliberately absent — the header states the highest
+/// one's (ADR 3970). So is any source that states no `/URI` where another's is kept, because its
+/// relative links then resolve against that `/Base` and not against the document's own address
+/// (§12.6.4.8, ADR 9668). §7.7.2's `/Version` is deliberately absent — the header states the highest
 /// version any source claims, header and catalog alike, and a catalog entry naming a lower one
 /// would say the output conforms to less than it does.
 const FIRST_WINS: [&str; 6] = [
@@ -472,6 +475,8 @@ struct Merge<'a> {
     /// Per document, the form fields and widgets the merge's pages show (`doc/questions/A1227`,
     /// ADR 4023); empty until the pages are numbered.
     forms: Vec<FormSubset>,
+    /// Table 224's `/DA` and `/Q`: the merged form's, and what each other source's fields are given.
+    field_defaults: FormDefaults,
     /// Per document, the appearances its `/NeedAppearances` asked for, constructed
     /// ([`appearances`], ADR 7470); empty until the pages are numbered.
     appearances: Vec<appearances::Constructed>,
@@ -561,9 +566,17 @@ impl Merge<'_> {
         {
             return true;
         }
-        self.renames
+        if self
+            .field_defaults
+            .by_source
             .get(from)
-            .is_some_and(|renames| !renames.is_empty() && states_a_destination(&value, renames, 0))
+            .is_some_and(|defaults| defaults.roots.contains(&id))
+        {
+            return true;
+        }
+        self.renames.get(from).is_some_and(|renames| {
+            !renames.is_empty() && states_a_destination(document, &value, renames, 0)
+        })
     }
 
     /// Whether this object is an annotation whose destination names a page of its document the
@@ -705,7 +718,9 @@ impl Merge<'_> {
                 let renamed = self
                     .renames
                     .get(from)
-                    .map(|renames| rename_destinations(dict, renames));
+                    .filter(|renames| !renames.is_empty())
+                    .zip(self.documents.get(from))
+                    .map(|(renames, document)| rename_destinations(document, dict, renames));
                 let dict = renamed.as_ref().unwrap_or(dict);
                 let mut out = Dictionary::new();
                 for (key, entry) in dict.iter() {
@@ -785,6 +800,11 @@ impl Merge<'_> {
                     .is_some_and(|set| set.fields().contains(&id))
                 {
                     out.remove("V");
+                }
+                if let Some(defaults) = self.field_defaults.by_source.get(from)
+                    && defaults.roots.contains(&id)
+                {
+                    defaults.write(self.documents.get(from), &mut out);
                 }
                 if let Some(kids) = self.forms.get(from).and_then(|form| form.kids_of(id)) {
                     out.insert(Name::new(&b"Kids"[..]), Object::Array(kids.to_vec().into()));
@@ -981,8 +1001,10 @@ pub(crate) fn remove_destination(annotation: &mut Dictionary) {
 /// Whether this value states a named destination among the ones renamed.
 ///
 /// The two places §12.3.2.3 and §12.6.4.2 put one: a `/Dest` entry, and a `/GoTo` action's
-/// `/D`. Direct values only — an indirect one is its own object and is asked about separately.
+/// `/D`. A dictionary the value names by reference is an object of its own and is asked about
+/// separately; the destination's own name may be one too (§7.3.10) and is read through.
 fn states_a_destination(
+    document: &Document,
     value: &Object,
     renames: &BTreeMap<Vec<u8>, Vec<u8>>,
     depth: usize,
@@ -993,30 +1015,34 @@ fn states_a_destination(
     match value {
         Object::Array(items) => items
             .iter()
-            .any(|item| states_a_destination(item, renames, depth.saturating_add(1))),
+            .any(|item| states_a_destination(document, item, renames, depth.saturating_add(1))),
         Object::Dictionary(dict) => {
-            if destination_key(dict).is_some_and(|key| renames.contains_key(&key)) {
+            if destination_key(document, dict).is_some_and(|key| renames.contains_key(&key)) {
                 return true;
             }
-            dict.iter()
-                .any(|(_, entry)| states_a_destination(entry, renames, depth.saturating_add(1)))
+            dict.iter().any(|(_, entry)| {
+                states_a_destination(document, entry, renames, depth.saturating_add(1))
+            })
         }
         _ => false,
     }
 }
 
+/// The entry of this dictionary that states a destination: a go-to action's `/D` (§12.6.4.2), or
+/// `/Dest`.
+fn destination_entry(document: &Document, dict: &Dictionary) -> &'static str {
+    let go_to = document
+        .get_key(dict, "S")
+        .as_name()
+        .is_some_and(|name| name.as_bytes() == b"GoTo");
+    if go_to { "D" } else { "Dest" }
+}
+
 /// The destination name this dictionary states, where it states one as a name or a string.
-fn destination_key(dict: &Dictionary) -> Option<Vec<u8>> {
-    let entry = if dict
-        .get("S")
-        .and_then(Object::as_name)
-        .is_some_and(|name| name.as_bytes() == b"GoTo")
-    {
-        dict.get("D")
-    } else {
-        dict.get("Dest")
-    }?;
-    name_or_string(entry)
+fn destination_key(document: &Document, dict: &Dictionary) -> Option<Vec<u8>> {
+    let entry = destination_entry(document, dict);
+    dict.get(entry)?;
+    name_or_string(&document.get_key(dict, entry))
 }
 
 /// A name object's or a string object's bytes, which §12.3.2.4 looks a destination up by.
@@ -1029,24 +1055,23 @@ fn name_or_string(value: &Object) -> Option<Vec<u8>> {
 }
 
 /// This dictionary with its stated destination renamed, where it states a renamed one.
-fn rename_destinations(dict: &Dictionary, renames: &BTreeMap<Vec<u8>, Vec<u8>>) -> Dictionary {
-    let Some(key) = destination_key(dict) else {
+///
+/// The new name is written in the entry itself: a string the entry named by reference may be one
+/// something else names too, for something that is no destination.
+fn rename_destinations(
+    document: &Document,
+    dict: &Dictionary,
+    renames: &BTreeMap<Vec<u8>, Vec<u8>>,
+) -> Dictionary {
+    let Some(key) = destination_key(document, dict) else {
         return dict.clone();
     };
     let Some(to) = renames.get(&key) else {
         return dict.clone();
     };
-    let entry = if dict
-        .get("S")
-        .and_then(Object::as_name)
-        .is_some_and(|name| name.as_bytes() == b"GoTo")
-    {
-        "D"
-    } else {
-        "Dest"
-    };
-    let replacement = match dict.get(entry) {
-        Some(Object::Name(_)) => Object::Name(Name::new(to.clone())),
+    let entry = destination_entry(document, dict);
+    let replacement = match document.get_key(dict, entry) {
+        Object::Name(_) => Object::Name(Name::new(to.clone())),
         _ => Object::String(to.as_slice().into()),
     };
     let mut out = dict.clone();
@@ -1445,6 +1470,7 @@ fn assemble<'a>(
         indices,
         cut_links: BTreeSet::new(),
         renames,
+        field_defaults: plan_field_defaults(documents, &contributing),
         unsigned,
         redirect: BTreeMap::new(),
         pending: VecDeque::new(),
@@ -2457,6 +2483,141 @@ fn plan_forms(
         .collect()
 }
 
+/// Table 224's `/DA` and `/Q` in the merged form, whose fields came under several.
+#[derive(Default)]
+struct FormDefaults {
+    /// The first form's two entries, those it states, which are the merged form's.
+    of_form: Option<Dictionary>,
+    /// Per document, what its own fields are given.
+    by_source: Vec<FieldDefaults>,
+}
+
+/// The document-wide defaults one source's fields had that the merged form does not give them.
+///
+/// §12.7.4.3's Table 228 makes both inheritable, so an entry on a root field is what every field
+/// under it that states none inherits, as it inherited the form's.
+#[derive(Default)]
+struct FieldDefaults {
+    /// The entries to write on a root field that states none of its own.
+    entries: Dictionary,
+    /// The root fields that are objects and are given one.
+    roots: BTreeSet<ObjectId>,
+    /// Whether this source states no `/DA` where the merged form has another's.
+    gains_appearance: bool,
+}
+
+impl FieldDefaults {
+    /// Writes on a root field each entry it does not state.
+    fn write(&self, document: Option<&Document>, field: &mut Dictionary) {
+        let Some(document) = document else {
+            return;
+        };
+        for (key, value) in self.entries.iter() {
+            if document
+                .get_key(field, &String::from_utf8_lossy(key.as_bytes()))
+                .is_null()
+            {
+                field.insert(key.clone(), value.clone());
+            }
+        }
+    }
+
+    /// The report's sentence on what changed, where anything did.
+    fn said(&self) -> Option<String> {
+        let keys: Vec<String> = self
+            .entries
+            .iter()
+            .map(|(key, value)| format!("/{} {}", printable(key.as_bytes()), stated_as(value)))
+            .collect();
+        let written = (!keys.is_empty()).then(|| {
+            format!(
+                "Table 224: a form has one document-wide default and the merged form keeps the \
+                 first source's, so this source's {} was written on each of its root fields that \
+                 states none",
+                keys.join(" and ")
+            )
+        });
+        let gained = self.gains_appearance.then(|| {
+            "Table 224: this source's form states no /DA and the merged form keeps another \
+             source's, which a field of this source that states none now inherits"
+                .to_owned()
+        });
+        match (written, gained) {
+            (Some(written), Some(gained)) => Some(format!("{written}; {gained}")),
+            (one, other) => one.or(other),
+        }
+    }
+}
+
+/// Which source's `/DA` and `/Q` are the merged form's, and what the others' fields are given.
+///
+/// The first contributing form that has fields or states either decides, and a form that states no
+/// `/Q` has stated Table 224's default of 0 (ADR 9668).
+fn plan_field_defaults(documents: &[Document], contributing: &[usize]) -> FormDefaults {
+    let mut planned = FormDefaults {
+        of_form: None,
+        by_source: documents.iter().map(|_| FieldDefaults::default()).collect(),
+    };
+    let mut first: Option<(Object, i64)> = None;
+    for at in contributing {
+        let document = documents.get(*at);
+        let form = catalog_entry(document, "AcroForm");
+        let (Some(document), Some(form)) = (document, form.as_ref().and_then(Object::as_dict))
+        else {
+            continue;
+        };
+        let (appearance, alignment) = (document.get_key(form, "DA"), document.get_key(form, "Q"));
+        let fields = array_at(Some(document), form, "Fields");
+        if fields.is_empty() && appearance.is_null() && alignment.is_null() {
+            continue;
+        }
+        let quadding = alignment.as_integer().unwrap_or(0);
+        let Some((kept_appearance, kept_quadding)) = &first else {
+            let mut stated = Dictionary::new();
+            for (key, value) in [("DA", &appearance), ("Q", &alignment)] {
+                if !value.is_null() {
+                    stated.insert(Name::new(key.as_bytes()), value.clone());
+                }
+            }
+            planned.of_form = Some(stated);
+            first = Some((appearance, quadding));
+            continue;
+        };
+        let Some(given) = planned.by_source.get_mut(*at) else {
+            continue;
+        };
+        if quadding != *kept_quadding {
+            given
+                .entries
+                .insert(Name::new(&b"Q"[..]), Object::Integer(quadding));
+        }
+        if appearance.is_null() {
+            given.gains_appearance = !kept_appearance.is_null();
+        } else if appearance != *kept_appearance {
+            given.entries.insert(Name::new(&b"DA"[..]), appearance);
+        }
+        if given.entries.is_empty() {
+            continue;
+        }
+        let lacks = |id: &ObjectId| {
+            let field = document.get(*id);
+            field.as_dict().is_some_and(|field| {
+                given.entries.iter().any(|(key, _)| {
+                    document
+                        .get_key(field, &String::from_utf8_lossy(key.as_bytes()))
+                        .is_null()
+                })
+            })
+        };
+        given.roots = fields
+            .iter()
+            .filter_map(Object::as_reference)
+            .filter(lacks)
+            .collect();
+    }
+    planned
+}
+
 /// The signature fields whose `/V` does not cross, per document ([`crate::signatures`]).
 fn plan_unsigned(documents: &[Document]) -> Vec<Unsigning> {
     documents.iter().map(Unsigning::of).collect()
@@ -2487,15 +2648,30 @@ fn plan_intents(documents: &[Document], contributing: &[usize]) -> Intents {
 /// How deep two field values are compared.
 const MAX_VALUE_DEPTH: usize = 32;
 
-/// Pairs of objects, one of each document, already shown to be the same value.
-type Shown = BTreeSet<(ObjectId, ObjectId)>;
+/// The most values two field values are compared by before they count as not shown to be one.
+///
+/// A pair of references is compared once ([`Comparison::shown`]), but two documents can write
+/// equal arrays with the references on different levels, so that no two of them ever meet, and
+/// each path through the arrays is then walked. The figure is far above a field's value: the
+/// longest are a choice field's selection and a stated text, and neither is nested.
+const MAX_COMPARED: usize = 1 << 16;
+
+/// What one comparison of two values has done so far.
+#[derive(Default)]
+struct Comparison {
+    /// Pairs of objects, one of each document, already shown to be the same value.
+    shown: BTreeSet<(ObjectId, ObjectId)>,
+    /// How many pairs of values it has compared.
+    compared: usize,
+}
 
 /// Whether two field values out of two documents are the same value.
 ///
-/// `shown` holds what this comparison has already shown of two objects, so that an array naming one
+/// `so_far` holds what this comparison has already shown of two objects, so that an array naming one
 /// array many times is compared with its counterpart once and not once a path to it (ADR 9622).
 ///
-/// `None` where they cannot be shown to be — a cycle, or a nesting past [`MAX_VALUE_DEPTH`] —
+/// `None` where they cannot be shown to be — a cycle, a nesting past [`MAX_VALUE_DEPTH`], or more
+/// than [`MAX_COMPARED`] values —
 /// which the caller treats as a difference, because §12.7.4.2's `shall` is a claim the merge has
 /// to be able to make rather than one it may assume.
 fn same_value(
@@ -2503,13 +2679,14 @@ fn same_value(
     left: &Object,
     right_document: &Document,
     right: &Object,
-    (depth, shown): (usize, &mut Shown),
+    (depth, so_far): (usize, &mut Comparison),
 ) -> Option<bool> {
-    if depth >= MAX_VALUE_DEPTH {
+    if depth >= MAX_VALUE_DEPTH || so_far.compared >= MAX_COMPARED {
         return None;
     }
+    so_far.compared = so_far.compared.saturating_add(1);
     let pair = left.as_reference().zip(right.as_reference());
-    if pair.is_some_and(|pair| shown.contains(&pair)) {
+    if pair.is_some_and(|pair| so_far.shown.contains(&pair)) {
         return Some(true);
     }
     let next = depth.saturating_add(1);
@@ -2527,7 +2704,7 @@ fn same_value(
                 return Some(false);
             }
             for (a, b) in a.iter().zip(b.iter()) {
-                if !same_value(left_document, a, right_document, b, (next, shown))? {
+                if !same_value(left_document, a, right_document, b, (next, so_far))? {
                     return Some(false);
                 }
             }
@@ -2541,7 +2718,7 @@ fn same_value(
                 if left_key.as_bytes() != right_key.as_bytes() {
                     return Some(false);
                 }
-                if !same_value(left_document, a, right_document, b, (next, shown))? {
+                if !same_value(left_document, a, right_document, b, (next, so_far))? {
                     return Some(false);
                 }
             }
@@ -2555,7 +2732,7 @@ fn same_value(
     if same == Some(true)
         && let Some(pair) = pair
     {
-        shown.insert(pair);
+        so_far.shown.insert(pair);
     }
     same
 }
@@ -2648,9 +2825,19 @@ struct Layers {
 /// Table 99's entries that are one value rather than a list.
 ///
 /// `/Intent` and `/ListMode` decide what a processor consults and shows; `/Name` and `/Creator`
-/// are strings for a user interface. None of them can be concatenated, so the first source that
-/// states one wins and a later disagreement is a warning.
-const ONE_VALUED_CONFIGURATION: [&str; 4] = ["ListMode", "Intent", "Name", "Creator"];
+/// are strings for a user interface. None of them can be concatenated, so the first source's wins
+/// and a later disagreement is a warning.
+///
+/// Beside each is the value Table 99 gives a configuration that does not state it. A source with
+/// layers and no `/Intent` has said `View` as surely as one that writes it, so it decides, and
+/// disagrees, as if it had (ADR 9668). Table 99 states no default for the others, and a source
+/// without one says nothing.
+const ONE_VALUED_CONFIGURATION: [(&str, Option<&[u8]>); 4] = [
+    ("ListMode", None),
+    ("Intent", Some(b"View")),
+    ("Name", None),
+    ("Creator", None),
+];
 
 /// §8.11.4.2's optional content properties, merged.
 fn merge_optional_content(
@@ -2741,9 +2928,8 @@ fn read_layers(
     }
 
     let default = document.get_key(properties, "D");
-    let Some(default) = default.as_dict() else {
-        return;
-    };
+    let nothing = Dictionary::new();
+    let default = default.as_dict().unwrap_or(&nothing);
     read_initial_states(merge, at, source, default, &stated, layers, warnings);
     let Some(document) = documents.get(at) else {
         return;
@@ -2761,12 +2947,14 @@ fn read_layers(
     for item in &array_at(documents.get(at), properties, "Configs") {
         layers.configs.push(merge.carry(at, item, 0));
     }
-    for key in ONE_VALUED_CONFIGURATION {
-        let value = document.get_key(default, key);
-        if value.is_null() {
-            continue;
-        }
+    for (key, unstated) in ONE_VALUED_CONFIGURATION {
+        let value = match (document.get_key(default, key), unstated) {
+            (Object::Null, Some(unstated)) => Object::Name(Name::new(unstated)),
+            (Object::Null, None) => continue,
+            (value, _) => value,
+        };
         let carried = merge.carry(at, &value, 0);
+        let stated = stated_as(&value);
         keep_first(
             &mut layers.singles,
             key,
@@ -2775,8 +2963,9 @@ fn read_layers(
             warnings,
             |first| {
                 format!(
-                    "§8.11.4.3: /{key} is one value for a configuration and source {first} states a \
-                 different one; the merged /D keeps source {first}'s"
+                    "§8.11.4.3: /{key} is one value for a configuration and source {first}'s is \
+                     another than this source's {stated}; the merged /D keeps source {first}'s, \
+                     under which this source's optional content may show or be listed otherwise"
                 )
             },
         );
@@ -2890,8 +3079,6 @@ struct Gathered {
     signature_flags: i64,
     /// Table 224's `/DR`, unioned per §7.8.3 category.
     default_resources: Vec<(Name, Dictionary)>,
-    /// Table 224's `/DA` and `/Q`, and the source each was taken from.
-    singles: BTreeMap<&'static str, (usize, Object)>,
     /// Every fully qualified field name already claimed, and the document that claimed it.
     claimed: BTreeMap<String, (usize, FormField)>,
     /// §12.7.4.2's collisions, worded.
@@ -2937,8 +3124,10 @@ fn merge_form(
     let mut out = Dictionary::new();
     // "( Required ) An array of references to the document's root fields".
     out.insert(Name::new(&b"Fields"[..]), Object::Array(form.roots.into()));
-    for (key, (_, value)) in &form.singles {
-        out.insert(Name::new(key.as_bytes()), value.clone());
+    if let Some(first) = merge.field_defaults.of_form.clone() {
+        for (key, value) in first.iter() {
+            out.insert(key.clone(), value.clone());
+        }
     }
     if form.need_appearances {
         out.insert(Name::new(&b"NeedAppearances"[..]), Object::Boolean(true));
@@ -3056,6 +3245,15 @@ fn read_form(
         (&calculation, &mut form.calculation),
     ] {
         for item in items {
+            let defaults = merge.field_defaults.by_source.get(at);
+            let item = match (item, defaults) {
+                (Object::Dictionary(field), Some(defaults)) => {
+                    let mut field = field.clone();
+                    defaults.write(documents.get(at), &mut field);
+                    &Object::Dictionary(field)
+                }
+                _ => item,
+            };
             let carried = merge.carry(at, item, 0);
             if !carried.is_null() {
                 into.push(carried);
@@ -3109,17 +3307,16 @@ fn read_form(
         &mut form.default_resources,
         warnings,
     );
-    for key in ["DA", "Q"] {
-        let value = document.get_key(stated, key);
-        if value.is_null() {
-            continue;
-        }
-        let carried = merge.carry(at, &value, 0);
-        keep_first(&mut form.singles, key, source, carried, warnings, |first| {
-            format!(
-                "Table 224: /{key} is a document-wide default and source {first} states a \
-                 different one; the merged form keeps source {first}'s"
-            )
+    if let Some(said) = merge
+        .field_defaults
+        .by_source
+        .get(at)
+        .and_then(FieldDefaults::said)
+    {
+        warnings.push(Warning {
+            source,
+            page: None,
+            detail: said,
         });
     }
     claim_field_names(documents, merge.forms.get(at), at, scope, form, warnings);
@@ -3160,7 +3357,7 @@ fn claim_field_names(
                 &first.value,
                 document,
                 &field.value,
-                (0, &mut Shown::new()),
+                (0, &mut Comparison::default()),
             )
             .unwrap_or(false)
             && same_value(
@@ -3168,7 +3365,7 @@ fn claim_field_names(
                 &first.default,
                 document,
                 &field.default,
-                (0, &mut Shown::new()),
+                (0, &mut Comparison::default()),
             )
             .unwrap_or(false);
         if same {
@@ -3503,8 +3700,10 @@ fn carry_first_wins(
     let documents = merge.documents;
     for key in FIRST_WINS {
         let mut first: Option<(usize, Object)> = None;
+        let mut silent: Vec<usize> = Vec::new();
         for at in scope.contributing {
             let Some(value) = catalog_entry(documents.get(*at), key) else {
+                silent.push(*at);
                 continue;
             };
             let Some((first_at, kept)) = &first else {
@@ -3515,7 +3714,8 @@ fn carry_first_wins(
             };
             let same = match (documents.get(*first_at), documents.get(*at)) {
                 (Some(left), Some(right)) => {
-                    same_value(left, kept, right, &value, (0, &mut Shown::new())).unwrap_or(false)
+                    same_value(left, kept, right, &value, (0, &mut Comparison::default()))
+                        .unwrap_or(false)
                 }
                 _ => false,
             };
@@ -3533,6 +3733,20 @@ fn carry_first_wins(
                     ),
                 });
             }
+        }
+        if key == "URI"
+            && let Some((first_at, _)) = &first
+        {
+            warnings.extend(silent.iter().map(|at| Warning {
+                source: scope.source(*at),
+                page: None,
+                detail: format!(
+                    "§12.6.4.8: this source states no /URI, and the merged document keeps source \
+                     {}'s, whose /Base the relative links of this source's pages now resolve \
+                     against",
+                    scope.source(*first_at)
+                ),
+            }));
         }
     }
 }

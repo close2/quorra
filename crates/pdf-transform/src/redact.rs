@@ -272,6 +272,7 @@ mod overlay;
 mod painting;
 mod parent_tree;
 mod paths;
+mod paths_again;
 mod regions;
 mod shading;
 mod text;
@@ -315,9 +316,10 @@ const MAX_DEPTH: usize = 64;
 const STALE_PAGE_ENTRIES: [&[u8]; 4] = [b"PieceInfo", b"LastModified", b"Thumb", b"Metadata"];
 
 /// The entries of an edited form `XObject` that describe its content before the removal:
-/// §14.5's `/PieceInfo` and Table 93's `/LastModified` (ADR 3717), and its §14.3.2 `/Metadata`
-/// packet (ADR 3725).
-const STALE_FORM_ENTRIES: [&[u8]; 3] = [b"PieceInfo", b"LastModified", b"Metadata"];
+/// §14.5's `/PieceInfo` and Table 93's `/LastModified` (ADR 3717), its §14.3.2 `/Metadata`
+/// packet (ADR 3725), and §14.13.7's `/AF`, the files the producer associated with it, which may
+/// be the data or the drawing its marks were made from (ADR 9665).
+const STALE_FORM_ENTRIES: [&[u8]; 4] = [b"PieceInfo", b"LastModified", b"Metadata", b"AF"];
 
 /// The entries of an image `XObject` whose samples the removal destroyed that describe the
 /// samples before it: its §14.3.2 `/Metadata` packet, which may hold a thumbnail of the picture
@@ -325,8 +327,9 @@ const STALE_FORM_ENTRIES: [&[u8]; 3] = [b"PieceInfo", b"LastModified", b"Metadat
 /// (2324-D05, ADR 3948), and Table 87's `/PtData`, §12.10.5's extended data attached to points of
 /// the picture, those under the region among them (2387-Y18). Table 87's `/Measure` is kept: its
 /// scale and units describe the image's coordinates, which the removal does not move, not its
-/// samples.
-const STALE_IMAGE_ENTRIES: [&[u8]; 3] = [b"Metadata", b"OPI", b"PtData"];
+/// samples. §14.13.7's `/AF` goes too: the files the producer associated with the image, its source
+/// picture among what they may be (ADR 9665).
+const STALE_IMAGE_ENTRIES: [&[u8]; 4] = [b"Metadata", b"OPI", b"PtData", b"AF"];
 
 /// One document's `/Redact` annotations applied, and the result written as a new file.
 #[derive(Debug, Clone, PartialEq)]
@@ -439,7 +442,7 @@ pub(crate) fn run(
         ));
     }
 
-    // The single-referrer guard on image clearing (see `exclusively_owned`) reads how many
+    // The single-referrer guard on image clearing (see `owns`) reads how many
     // times each object is referenced across the whole document. It is counted once here rather
     // than per placement; `redact` is an offline verb, so the one walk of every in-use object is
     // affordable where it would not be on the launch path.
@@ -463,7 +466,22 @@ pub(crate) fn run(
         let Some(page) = pages.get(index) else {
             continue;
         };
-        let regions = redactions(document, &page);
+        // A `/Redact` whose region cannot be read asks for content this verb cannot find, so its
+        // page is refused by name; passing it over would write the content without the annotation
+        // that asked for it to go (ADR 9664).
+        let regions = match redactions(document, &page) {
+            Ok(regions) => regions,
+            Err(why) => {
+                refused_pages.push(index.saturating_add(1));
+                report.refused.push(Declined {
+                    source: plan.source,
+                    page: Some(index.saturating_add(1)),
+                    subject: "§12.5.6.23 redaction".to_owned(),
+                    detail: why,
+                });
+                continue;
+            }
+        };
         if regions.is_empty() {
             continue;
         }
@@ -567,6 +585,23 @@ pub(crate) fn run(
                              of the file could not be searched for copies of them",
                             edit.removed
                         ),
+                    });
+                }
+                let page_files = page.dict.get("AF").filter(|value| **value != Object::Null);
+                let kept_files = page_files
+                    .map(|value| {
+                        let names = traces::file_names(document, value);
+                        format!(
+                            "the page, part of which the removal took, names {names} in its /AF"
+                        )
+                    })
+                    .into_iter()
+                    .chain(edit.associated);
+                for kept in kept_files {
+                    report.warnings.push(Warning {
+                        source: plan.source,
+                        page: Some(index.saturating_add(1)),
+                        detail: kept_files_phrase(&kept),
                     });
                 }
                 if edit.described > 0 {
@@ -699,6 +734,13 @@ pub(crate) fn run(
                 "§14.3.2 and §12.5.6.23: {what} not written; each described the samples the \
                  removal destroyed"
             ),
+        });
+    }
+    for kept in &written.associated {
+        report.warnings.push(Warning {
+            source: plan.source,
+            page: None,
+            detail: kept_files_phrase(kept),
         });
     }
     removals.extend(written.restated.into_iter().map(|detail| (None, detail)));
@@ -1046,6 +1088,16 @@ fn shared_originals(applied: &[AppliedPage]) -> Vec<(usize, String)> {
     out
 }
 
+/// The warning for an associated file (§14.13) kept because what it is associated with was removed
+/// only in part: the file is the producer's word on the whole, and which of it stands for the part
+/// removed is not stated (ADR 9665).
+fn kept_files_phrase(kept: &str) -> String {
+    format!(
+        "§12.5.6.23 and §14.13: {kept}; each was written as the producer wrote it, and may restate \
+         what the removal took"
+    )
+}
+
 /// The report's phrase for the property lists the walk restated (`marked`).
 fn described(count: usize) -> String {
     format!(
@@ -1097,15 +1149,7 @@ fn stale_entries<'a>(
     page: &'a Dictionary,
     forms: &'a [FormEdit],
 ) -> impl Iterator<Item = String> + 'a {
-    let stated = |dict: &Dictionary, keys: &[&[u8]]| -> Vec<String> {
-        keys.iter()
-            .filter(|key| {
-                dict.iter()
-                    .any(|(name, value)| name.as_bytes() == **key && *value != Object::Null)
-            })
-            .map(|key| format!("/{}", String::from_utf8_lossy(key)))
-            .collect()
-    };
+    let stated = |dict: &Dictionary, keys: &[&[u8]]| stated_entries(document, dict, keys);
     let on_page = stated(page, &STALE_PAGE_ENTRIES);
     let page_phrase =
         (!on_page.is_empty()).then(|| format!("the page's {}", on_page.join(" and ")));
@@ -1140,6 +1184,22 @@ fn stale_entries<'a>(
     page_phrase.into_iter().chain(form_phrases)
 }
 
+/// Which of `keys` a dictionary states, each by its name and an `/AF` with the files it names.
+fn stated_entries(document: &Document, dict: &Dictionary, keys: &[&[u8]]) -> Vec<String> {
+    keys.iter()
+        .filter_map(|key| {
+            let (_, value) = dict
+                .iter()
+                .find(|(name, value)| name.as_bytes() == *key && **value != Object::Null)?;
+            Some(if *key == b"AF" {
+                format!("/AF ({})", traces::file_names(document, value))
+            } else {
+                format!("/{}", String::from_utf8_lossy(key))
+            })
+        })
+        .collect()
+}
+
 /// What each image whose samples the removal destroyed stated of them before it, and is written
 /// without ([`STALE_IMAGE_ENTRIES`]), one phrase per image.
 fn stale_image_entries(document: &Document, images: &[ClearedImage]) -> Vec<String> {
@@ -1150,16 +1210,7 @@ fn stale_image_entries(document: &Document, images: &[ClearedImage]) -> Vec<Stri
         .filter_map(|id| {
             let object = document.get(id);
             let stream = object.as_stream()?;
-            let stated: Vec<String> = STALE_IMAGE_ENTRIES
-                .iter()
-                .filter(|key| {
-                    stream
-                        .dict
-                        .iter()
-                        .any(|(name, value)| name.as_bytes() == **key && *value != Object::Null)
-                })
-                .map(|key| format!("/{}", String::from_utf8_lossy(key)))
-                .collect();
+            let stated = stated_entries(document, &stream.dict, &STALE_IMAGE_ENTRIES);
             (!stated.is_empty())
                 .then(|| format!("image XObject {}'s {}", id.number, stated.join(" and ")))
         })
@@ -1172,7 +1223,7 @@ struct ClearedImage {
     /// The object whose stream is replaced, or copied where it is shared.
     id: ObjectId,
     /// Whether the replacement is a copy this page alone draws (§12.5.6.23 and the sharing rule
-    /// in [`Walk::exclusively_owned`]).
+    /// in [`Walk::owns`]).
     private: bool,
     /// Whether this is a picture the page draws or the §8.9.6.3 / §11.6.5.2 mask of one, so the
     /// report counts the pictures and not the masks that travel with them.
@@ -1417,11 +1468,12 @@ struct Redaction {
     overlay: overlay::Stated,
 }
 
-/// Every `/Redact` annotation on a page, with its region read from `/QuadPoints` or `/Rect`.
-fn redactions(document: &Document, page: &Page) -> Vec<Redaction> {
+/// Every `/Redact` annotation on a page, with its region read from `/QuadPoints` or `/Rect`, or
+/// which of them states neither as numbers.
+fn redactions(document: &Document, page: &Page) -> Result<Vec<Redaction>, String> {
     let annots = document.get_key(&page.dict, "Annots");
     let Some(items) = annots.as_array() else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     let is_redaction = |dict: &Dictionary| {
         document
@@ -1448,7 +1500,7 @@ fn redactions(document: &Document, page: &Page) -> Vec<Redaction> {
         }
     }
     let mut out = Vec::new();
-    for item in items {
+    for (index, item) in items.iter().enumerate() {
         let resolved = document.resolve(item);
         let Some(dict) = resolved.as_dict() else {
             continue;
@@ -1458,12 +1510,21 @@ fn redactions(document: &Document, page: &Page) -> Vec<Redaction> {
         }
         let boxes = region_boxes(document, dict);
         if boxes.is_empty() {
-            continue;
+            let named = item.as_reference().map_or_else(
+                || format!("/Annots entry {}, a direct object", index.saturating_add(1)),
+                |id| format!("object {}", id.number),
+            );
+            return Err(format!(
+                "Table 195: the /Redact annotation ({named}) states no region this removal can \
+                 read, neither eight numbers a quadrilateral in /QuadPoints nor four in /Rect, so \
+                 what it asks to have removed is not known; the page is refused rather than \
+                 written without the annotation and with the content"
+            ));
         }
         let overlay = overlay::stated(document, dict, &removed);
         out.push(Redaction { boxes, overlay });
     }
-    out
+    Ok(out)
 }
 
 /// Table 195's region: `/QuadPoints`' `8×n` quadrilaterals as bounding boxes, else `/Rect`.
@@ -1490,16 +1551,22 @@ fn region_boxes(document: &Document, dict: &Dictionary) -> Vec<[f32; 4]> {
     }
 }
 
-/// An array of numbers, each resolved and finite; `None` where the entry is not such an array.
+/// An array of numbers, each resolved and finite; `None` where the entry is not such an array. One
+/// item that is no number makes it none: read without that item, every number after it would stand
+/// for its neighbour.
 fn numbers(document: &Document, dict: &Dictionary, key: &str) -> Option<Vec<f32>> {
-    let values: Vec<f32> = document
+    document
         .get_key(dict, key)
         .as_array()?
         .iter()
-        .filter_map(|item| document.resolve(item).as_number().map(narrow))
-        .filter(|value| value.is_finite())
-        .collect();
-    Some(values)
+        .map(|item| {
+            document
+                .resolve(item)
+                .as_number()
+                .map(narrow)
+                .filter(|value| value.is_finite())
+        })
+        .collect()
 }
 
 #[expect(
@@ -1549,6 +1616,8 @@ struct PageEdit {
     /// How many of those a read-back walk found spliced differently from the written file
     /// (`verify`).
     inline_held: usize,
+    /// The painted paths a read-back walk saw (`verify`), empty on the walk that removes.
+    painted_again: Vec<u8>,
     /// How many painted paths (§8.5) this page cut to the region's complement.
     paths: usize,
     /// The form `XObject`s whose own content streams the removal edited (§8.10).
@@ -1561,6 +1630,8 @@ struct PageEdit {
     reached: Vec<marked::Reached>,
     /// How many inline property lists lost their describing entries.
     described: usize,
+    /// Each marked-content sequence tagged `/AF` the removal reached, with its files (§14.13.5).
+    associated: Vec<String>,
     /// The text-layer index of each code the removal took.
     removed_codes: Vec<usize>,
     /// The fonts the removal took codes in and that show no code outside the region on this
@@ -1578,6 +1649,8 @@ struct Names {
     overrides: Overrides,
     /// Every destruction of located shading data the page's streams name, by what it replaces.
     located: HashMap<located::Key, located::Built>,
+    /// The entries the page also draws as the producer wrote them, whose objects therefore stay.
+    still_shown: HashSet<located::Key>,
     /// Graphics states the page content names that establish a soft mask on a group's copy.
     masks: AddedMasks,
 }
@@ -1650,7 +1723,7 @@ struct StatedMask {
 /// A form's marks are described inside its own stream, so removing the marks it draws under the
 /// region is an edit of *that* stream rather than of the page's. Whether the edited stream
 /// replaces the form or becomes a copy this page alone draws is decided by whether the form is
-/// the page's own: see [`Walk::exclusively_owned`].
+/// the page's own: see [`Walk::owns`].
 #[derive(Clone)]
 struct FormEdit {
     /// The form object the page's resources name.
@@ -1969,8 +2042,12 @@ struct PathObject {
     current: kurbo::BezPath,
     /// What state the subpath under construction is in.
     building: Building,
-    /// §8.5.2's current point, which `v` uses as its first control point.
-    current_point: kurbo::Point,
+    /// §8.5.2's current point: the end of the last segment, which `v` uses as its first control
+    /// point, or the closed subpath's own start after an `h` or an `re`, which is where a segment
+    /// appended then begins the next subpath (§8.5.2.1). `None` before the path has one.
+    current_point: Option<kurbo::Point>,
+    /// Where the subpath last begun starts, which `h` makes the current point.
+    subpath_start: kurbo::Point,
     /// Every point named so far, in the display list's space — the box the region is tested
     /// against. A curve contributes its control points, which contain the curve, so the box
     /// over-approximates and never misses a region.
@@ -1979,10 +2056,11 @@ struct PathObject {
     clips: bool,
     /// The producer's own bytes for the whole path object, up to its painting operator.
     ///
-    /// What the boundary is re-stated from when the marks are cut away from under it, so that not
-    /// one coordinate of it is re-derived (§8.5.4, ADR 1248). Taken at the painting operator
-    /// because that is where the path is whole, and only for a path [`Self::clips`] is set on.
-    clip_bytes: Option<Vec<u8>>,
+    /// What the boundary is re-stated from when the marks are cut away from under it, so that
+    /// not one coordinate of it is re-derived (§8.5.4, ADR 1248), and what a read-back walk hands
+    /// to the second reading of the path (`paths_again`). Taken at the painting operator because
+    /// that is where the path is whole, and only for a path one of the two asks for.
+    bytes: Option<Vec<u8>>,
     /// Whether an operator that is not path construction ran while the path was open, so the
     /// byte range between the first operand and the painting operator is not the path's alone.
     interrupted: bool,
@@ -1999,10 +2077,11 @@ impl PathObject {
             subpaths: Vec::new(),
             current: kurbo::BezPath::new(),
             building: Building::Nothing,
-            current_point: kurbo::Point::ZERO,
+            current_point: None,
+            subpath_start: kurbo::Point::ZERO,
             bbox: None,
             clips: false,
-            clip_bytes: None,
+            bytes: None,
             interrupted: false,
             start,
             ctm,
@@ -2030,19 +2109,38 @@ impl PathObject {
         self.finish();
         self.current.move_to(kurbo::Point::new(x, y));
         self.building = Building::Open;
-        self.current_point = kurbo::Point::new(x, y);
+        self.current_point = Some(kurbo::Point::new(x, y));
+        self.subpath_start = kurbo::Point::new(x, y);
         self.mark(x, y);
     }
 
-    /// Appends a straight segment. A file stating one with no current point has begun the
-    /// subpath there, which is the reading that loses nothing.
-    fn line(&mut self, x: f64, y: f64) {
-        if self.building == Building::Nothing {
-            self.begin(x, y);
-            return;
+    /// Readies the path for a segment, and says whether it has the current point one starts at.
+    ///
+    /// §8.5.2.1's Table 58 says of `h`: "Appending another segment to the current path shall begin
+    /// a new subpath, even if the new segment begins at the endpoint reached by the h operation."
+    /// So after an `h` or an `re` the next subpath begins where the closed one did.
+    fn continues(&mut self) -> bool {
+        if self.building != Building::Nothing {
+            return true;
         }
-        self.current.line_to(kurbo::Point::new(x, y));
-        self.current_point = kurbo::Point::new(x, y);
+        match self.current_point {
+            Some(point) => {
+                self.begin(point.x, point.y);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Appends a straight segment.
+    ///
+    /// One stated before the path has a current point has nowhere to start and paints nothing
+    /// (§8.5.2.1); its point is still noted, so that a region over it takes its operands.
+    fn line(&mut self, x: f64, y: f64) {
+        if self.continues() {
+            self.current.line_to(kurbo::Point::new(x, y));
+            self.current_point = Some(kurbo::Point::new(x, y));
+        }
         self.mark(x, y);
     }
 
@@ -2050,12 +2148,12 @@ impl PathObject {
     ///
     /// Every control point is marked as well as drawn, so the device-space box covers the curve's
     /// control polygon — which contains the curve — and a curve near the region is never missed.
+    /// One with no current point is noted and not drawn, as [`Self::line`]'s is.
     fn curve(&mut self, one: kurbo::Point, two: kurbo::Point, three: kurbo::Point) {
-        if self.building == Building::Nothing {
-            return;
+        if self.continues() {
+            self.current.curve_to(one, two, three);
+            self.current_point = Some(three);
         }
-        self.current.curve_to(one, two, three);
-        self.current_point = three;
         for point in [one, two, three] {
             self.mark(point.x, point.y);
         }
@@ -2079,14 +2177,18 @@ impl PathObject {
         ] {
             self.mark(corner.0, corner.1);
         }
+        self.subpath_start = kurbo::Point::new(x, y);
+        self.current_point = Some(self.subpath_start);
         self.finish();
     }
 
-    /// `h` (§8.5.2.1): closes the subpath under construction.
+    /// `h` (§8.5.2.1): closes the subpath under construction, whose start is the current point
+    /// the next segment begins at.
     fn close(&mut self) {
         if self.building != Building::Nothing {
             self.current.close_path();
             self.building = Building::Closed;
+            self.current_point = Some(self.subpath_start);
             self.finish();
         }
     }
@@ -2135,26 +2237,64 @@ impl PathObject {
 
 /// The per-stream state [`Walk::run_form`] sets aside while it walks a form's own content.
 ///
-/// The graphics state a form inherits is everything but its own transform and its own resources
-/// (§8.10.1), so the text state and the region are not here: they carry into the form unchanged.
-/// The edits are here because each belongs to the byte string it indexes, and a form's stream is
-/// not the page's.
+/// A form inherits the graphics state, the text state in it, and `Do` puts the caller's back
+/// after it (§8.10.1), so both are held here for that. The edits are here because each belongs to
+/// the byte string it indexes, and a form's stream is not the page's.
 struct Frame {
     edits: Vec<(usize, usize, Vec<u8>)>,
-    resources: Dictionary,
-    ctm: Transform,
-    ctm_stack: Vec<Transform>,
+    resources: InForce,
     path: Option<PathObject>,
-    graphics: GraphicsState,
-    graphics_stack: Vec<GraphicsState>,
-    text: TextState,
+    /// The enclosing stream's state at the operator that entered the form.
+    state: Saved,
+    /// What the enclosing stream's own `q`s had saved.
+    saved: Vec<Saved>,
+    /// The `/ExtGState` entry the enclosing stream's last `gs` named ([`Walk::current_state`]):
+    /// a mask group's own `gs` is not the one that established the mask.
+    current_state: Option<Object>,
     added_states: Vec<(Vec<u8>, Dictionary)>,
     added_forms: AddedForms,
     added_overrides: Overrides,
     added_masks: AddedMasks,
+    /// The enclosing stream's own draws outside every region ([`Walk::drawn_outside`]).
+    drawn_outside: located::DrawnOutside,
+    /// The enclosing stream's `sh` operands to rename ([`Walk::shading_operands`]).
+    shading_operands: Vec<located::Operand>,
     stream_base: Transform,
+    /// The enclosing stream's own starting state ([`Walk::stream_graphics`]).
+    stream_graphics: GraphicsState,
     /// The enclosing stream's resource scope ([`Walk::scope`]).
     scope: u64,
+}
+
+/// The resource dictionary a stream's names resolve in (§7.8.3), and whose it is.
+#[derive(Clone)]
+struct InForce {
+    /// The dictionary.
+    names: Dictionary,
+    /// Whose it is.
+    held: Held,
+}
+
+/// Whose a resource dictionary is, which decides what may be replaced through it.
+#[derive(Clone, Copy)]
+struct Held {
+    /// Whether it is the page's: the page's own content, or a form that states none.
+    of_page: bool,
+    /// Whether only the stream now running names it: written directly in the page or the form, or
+    /// an object referred to once. A dictionary the page inherits is an ancestor's (§7.7.3.4), and
+    /// one two streams name is both's, so what it holds is not the redacted page's to replace.
+    private: bool,
+}
+
+/// What a `q` saves and its `Q` restores (§8.4.2): the transform, the line, colour and clip
+/// parameters, and the text state, which Table 51 counts among the graphics state's.
+struct Saved {
+    ctm: Transform,
+    graphics: GraphicsState,
+    text: TextState,
+    /// Which text object the `q` ran in, if any. §9.4.1's two matrices do not outlive a text
+    /// object, so a `Q` puts the text matrix back only inside the one whose `q` saved it.
+    text_object: Option<u64>,
 }
 
 /// Byte-range edits to one content stream: start, end, and the bytes that replace the range.
@@ -2275,6 +2415,10 @@ struct GraphicsState {
     /// The same for every other painting operation, set by `/op` — or by `/OP` where the same
     /// dictionary states no `/op`.
     fill_overprint: bool,
+    /// Table 51's current blend mode, as Table 58's `/BM` stated it; `None` is `Normal`.
+    blend: Option<Object>,
+    /// Whether a soft mask is in force (§11.6.4.3).
+    soft_masked: bool,
     /// The pattern the non-stroking colour names, where `scn` named one (§8.7.2).
     fill_pattern: Option<Vec<u8>>,
     /// The pattern the stroking colour names, where `SCN` named one.
@@ -2304,6 +2448,8 @@ impl Default for GraphicsState {
             fill_alpha: 1.0,
             stroke_overprint: false,
             fill_overprint: false,
+            blend: None,
+            soft_masked: false,
             fill_pattern: None,
             stroke_pattern: None,
             clip: None,
@@ -2313,14 +2459,32 @@ impl Default for GraphicsState {
 
 impl GraphicsState {
     /// How far past a path's own control points its marks reach when it is stroked in this
-    /// state.
+    /// state: the furthest of a mitred join, a projecting cap's corner and half the width.
     ///
     /// Half the line width by §8.4.3.2, and a miter join reaches further: §8.4.3.5 makes the limit
     /// "the maximum length of a miter as a ratio of the line width", so the limit times half the
-    /// width bounds every join. Used to widen the box the region is tested against, so that a
-    /// centre line outside the region whose *stroke* reaches in is not missed.
+    /// width bounds every join. §8.4.3.3's projecting square cap goes on past the endpoint for half
+    /// the width and is squared off, so its corners lie half the width times the square root of two
+    /// from the endpoint. Used to widen the box the region is tested against, so that a centre line
+    /// outside the region whose *stroke* reaches in is not missed.
     fn stroke_reach(&self) -> f64 {
-        self.width / 2.0 * self.miter_limit.max(1.0)
+        let cap: f64 = if self.cap == 2 {
+            std::f64::consts::SQRT_2
+        } else {
+            1.0
+        };
+        self.width / 2.0 * self.miter_limit.max(cap)
+    }
+
+    /// One of §8.4.3's line parameters, which decide the outline a stroke marks.
+    fn set_line_parameter(&mut self, keyword: &[u8], value: f64) {
+        match keyword {
+            b"w" => self.width = value,
+            b"J" => self.cap = style_code(value),
+            b"j" => self.join = style_code(value),
+            b"M" => self.miter_limit = value,
+            _ => {}
+        }
     }
 
     /// The `kurbo` style that expands this state's stroke into the outline §8.5.3.2 marks.
@@ -2590,13 +2754,18 @@ struct Walk<'a> {
     /// The resource dictionary the stream now running resolves its names in — the page's, or a
     /// form's own where it states one (§7.8.3, §8.10.1, ADR 0255).
     resources: Dictionary,
+    /// Whose [`Self::resources`] are.
+    resources_held: Held,
     /// One quadrilateral per code the interpreter placed, in content order — copied out of the
     /// interpretation because the walk indexes them and nothing else keeps them alive.
     quads: Vec<[f32; 8]>,
     regions: Vec<[f32; 4]>,
     ctm: Transform,
-    ctm_stack: Vec<Transform>,
     text_linear: Transform,
+    /// The text object now open, by its number in [`Self::text_objects`]'s count (§9.4.1).
+    text_object: Option<u64>,
+    /// How many text objects the walk has begun.
+    text_objects: u64,
     font_size: f32,
     horizontal: f32,
     char_spacing: f32,
@@ -2619,12 +2788,12 @@ struct Walk<'a> {
     /// §8.4's graphics state, as far as cutting a §8.5.3.2 stroke needs it.
     graphics: GraphicsState,
     /// What `q` saved and `Q` restores (§8.4.2).
-    graphics_stack: Vec<GraphicsState>,
+    saved: Vec<Saved>,
     code_index: usize,
     removed: usize,
     edits: Vec<(usize, usize, Vec<u8>)>,
     /// How many times each object number is referenced across the document — the single-referrer
-    /// guard on clearing a shared image (`exclusively_owned`).
+    /// guard on clearing a shared image (`owns`).
     counts: &'a HashMap<u32, usize>,
     /// The image `XObject` placements this page asks the removal to clear.
     clears: Vec<ImageClear>,
@@ -2655,6 +2824,12 @@ struct Walk<'a> {
     /// How many inline images meeting the region a read-back walk would splice differently from
     /// how the written file holds them.
     inline_held: usize,
+    /// The painted paths a read-back walk saw, for the interpreter to read again
+    /// ([`paths_again::record`]).
+    painted_again: Vec<u8>,
+    /// Whether the stream now running is a tiling pattern's cell, whose own paths may stay under
+    /// the region where a tile outside it shows them (`tiling`).
+    in_cell: bool,
     /// Every placement of a form `XObject` that is an object, in the order the walk reached it,
     /// with the edited stream it asked for or `None` where the region left it alone — what the
     /// first walk of a page learns, and a form whose placements disagree is split by (ADR 1363).
@@ -2675,6 +2850,15 @@ struct Walk<'a> {
     /// The direct entries of the page's own resources a draw outside every region painted
     /// ([`Walk::drawn_unasked`]), which keep the producer's entry there.
     unasked_draws: Vec<(located::Category, Vec<u8>)>,
+    /// The shading and pattern entries this stream drew outside every region, with the placement.
+    drawn_outside: located::DrawnOutside,
+    /// Where this stream's edits write back an `sh` whose shading's data were asked destroyed.
+    shading_operands: Vec<located::Operand>,
+    /// The entries some stream of the page still names as the producer wrote them, a draw outside
+    /// every region showing them.
+    still_shown: HashSet<located::Key>,
+    /// The transparency groups the edits draw, each once ([`located::Key::Group`]).
+    groups: Vec<located::Built>,
     /// Graphics states naming a copy of a soft mask's group, which this stream's resources gain.
     added_masks: AddedMasks,
     /// The `/ExtGState` entry the last `gs` named, which a soft mask's group copy is restated from.
@@ -2682,6 +2866,9 @@ struct Walk<'a> {
     /// The transform the stream now running began under — the page's base transform, or a form's
     /// matrix at its `Do` — which a pattern's `/Matrix` is stated against (§8.7.3.1).
     stream_base: Transform,
+    /// The line, colour and clip parameters the stream now running began with, which are what a
+    /// tiling pattern's cell it paints with starts from (§8.7.3.1).
+    stream_graphics: GraphicsState,
     /// The marked-content sequences open now, innermost last (`marked`, §14.6).
     sequences: Vec<marked::Open>,
     /// How many of [`Self::sequences`] the stream now running did not open.
@@ -2690,6 +2877,8 @@ struct Walk<'a> {
     reached: Vec<marked::Reached>,
     /// How many inline property lists lost their describing entries (§14.9).
     described: usize,
+    /// Each sequence tagged `/AF` the removal reached, with the files it names (§14.13.5).
+    associated: Vec<String>,
     /// The index in the interpreter's text layer of each code the removal took.
     removed_codes: Vec<usize>,
     /// How many marks other than glyphs the content painted: each path painted, each shading,
@@ -2738,10 +2927,12 @@ impl<'a> Walk<'a> {
         regions: Vec<[f32; 4]>,
         counts: &'a HashMap<u32, usize>,
     ) -> Self {
+        let in_force = page_resources(document, page, counts);
         Self {
             document,
             page,
-            resources: (*page.resources).clone(),
+            resources: in_force.names,
+            resources_held: in_force.held,
             quads: interpretation
                 .text_layer
                 .iter()
@@ -2749,8 +2940,9 @@ impl<'a> Walk<'a> {
                 .collect(),
             regions,
             ctm: base_transform(page),
-            ctm_stack: Vec::new(),
             text_linear: Transform::IDENTITY,
+            text_object: None,
+            text_objects: 0,
             font_size: 0.0,
             horizontal: 1.0,
             char_spacing: 0.0,
@@ -2763,7 +2955,7 @@ impl<'a> Walk<'a> {
             added_states: Vec::new(),
             path: None,
             graphics: GraphicsState::default(),
-            graphics_stack: Vec::new(),
+            saved: Vec::new(),
             code_index: 0,
             removed: 0,
             edits: Vec::new(),
@@ -2778,6 +2970,8 @@ impl<'a> Walk<'a> {
             form_entries: None,
             reading_back: false,
             inline_held: 0,
+            painted_again: Vec::new(),
+            in_cell: false,
             form_outcomes: Vec::new(),
             split: HashMap::new(),
             placements: HashMap::new(),
@@ -2786,13 +2980,19 @@ impl<'a> Walk<'a> {
             located: Vec::new(),
             added_overrides: Vec::new(),
             unasked_draws: Vec::new(),
+            drawn_outside: HashMap::new(),
+            shading_operands: Vec::new(),
+            still_shown: HashSet::new(),
+            groups: Vec::new(),
             added_masks: Vec::new(),
             current_state: None,
             stream_base: base_transform(page),
+            stream_graphics: GraphicsState::default(),
             sequences: Vec::new(),
             sequence_floor: 0,
             reached: Vec::new(),
             described: 0,
+            associated: Vec::new(),
             removed_codes: Vec::new(),
             painted: 0,
             painted_gone: 0,
@@ -2821,6 +3021,7 @@ impl<'a> Walk<'a> {
                 self.quads.len()
             ));
         }
+        self.settle_shadings();
         let located = self.finish_located()?;
         self.override_fallen_back();
         Ok((
@@ -2830,11 +3031,13 @@ impl<'a> Walk<'a> {
                 clears: self.clears,
                 inline_images: self.inline_cleared,
                 inline_held: self.inline_held,
+                painted_again: self.painted_again,
                 paths: self.paths_cut,
                 forms: self.form_edits,
                 states: self.added_states,
                 reached: self.reached,
                 described: self.described,
+                associated: self.associated,
                 removed_codes: self.removed_codes,
                 fonts_only_in_region: self
                     .fonts_inside
@@ -2846,6 +3049,7 @@ impl<'a> Walk<'a> {
                     forms: self.added_forms,
                     overrides: self.added_overrides,
                     located,
+                    still_shown: self.still_shown,
                     masks: self.added_masks,
                 },
             },
@@ -2923,10 +3127,10 @@ impl<'a> Walk<'a> {
                         // path", which is whole only here.
                         if is_painting_operator(keyword)
                             && let Some(path) = self.path.as_mut()
-                            && path.clips
+                            && (path.clips || self.reading_back)
                             && let Some(bytes) = content.get(path.start..start)
                         {
-                            path.clip_bytes = Some(bytes.to_vec());
+                            path.bytes = Some(bytes.to_vec());
                         }
                         if is_stroking_colour_operator(keyword)
                             && let Some((_, from)) = operands.first()
@@ -2947,7 +3151,7 @@ impl<'a> Walk<'a> {
                             if let Some(path) = self.path.as_mut() {
                                 path.interrupted = true;
                             }
-                            self.shade(content, &operands, start)?;
+                            self.shade(content, own_operands(keyword, &operands), start)?;
                         } else {
                             self.operator(keyword, start, &operands)?;
                         }
@@ -2971,17 +3175,19 @@ impl<'a> Walk<'a> {
         {
             path.interrupted = true;
         }
+        let operands = own_operands(keyword, operands);
         match keyword {
             b"q" => {
-                self.ctm_stack.push(self.ctm);
-                self.graphics_stack.push(self.graphics.clone());
+                let state = self.state();
+                self.saved.push(state);
             }
             b"Q" => {
-                if let Some(previous) = self.ctm_stack.pop() {
-                    self.ctm = previous;
-                }
-                if let Some(previous) = self.graphics_stack.pop() {
-                    self.graphics = previous;
+                if let Some(mut saved) = self.saved.pop() {
+                    if saved.text_object.is_none() || saved.text_object != self.text_object {
+                        saved.text.linear = self.text_linear;
+                    }
+                    saved.text_object = self.text_object;
+                    self.restore(saved);
                 }
             }
             b"cm" => {
@@ -2989,7 +3195,12 @@ impl<'a> Walk<'a> {
                     self.ctm = matrix.then(self.ctm);
                 }
             }
-            b"BT" => self.text_linear = Transform::IDENTITY,
+            b"BT" => {
+                self.text_linear = Transform::IDENTITY;
+                self.text_objects = self.text_objects.saturating_add(1);
+                self.text_object = Some(self.text_objects);
+            }
+            b"ET" => self.text_object = None,
             b"Tm" => {
                 if let Some(matrix) = matrix(&plain_numbers(operands)) {
                     self.text_linear = linear(matrix);
@@ -3019,25 +3230,9 @@ impl<'a> Walk<'a> {
             b"Tj" | b"'" => self.show_one(operands, keyword, keyword_start)?,
             b"\"" => self.show_quote(operands)?,
             b"TJ" => self.show_array(operands, keyword_start)?,
-            // §8.4.3's line parameters, which decide the outline a stroke marks.
-            b"w" => {
-                if let Some(width) = plain_numbers(operands).first() {
-                    self.graphics.width = *width;
-                }
-            }
-            b"J" => {
-                if let Some(cap) = plain_numbers(operands).first() {
-                    self.graphics.cap = style_code(*cap);
-                }
-            }
-            b"j" => {
-                if let Some(join) = plain_numbers(operands).first() {
-                    self.graphics.join = style_code(*join);
-                }
-            }
-            b"M" => {
-                if let Some(limit) = plain_numbers(operands).first() {
-                    self.graphics.miter_limit = *limit;
+            b"w" | b"J" | b"j" | b"M" => {
+                if let Some(value) = plain_numbers(operands).first() {
+                    self.graphics.set_line_parameter(keyword, *value);
                 }
             }
             b"d" => self.set_dash(operands),
@@ -3065,6 +3260,66 @@ impl<'a> Walk<'a> {
         }
         Ok(())
     }
+}
+
+/// The operands an operator is given: the last of those before it, as many as Annex A gives it.
+///
+/// §7.8.2 has an operator's operands "immediately precede that operator", so of more than it takes
+/// the first are left over and are none of its own, which is how the interpreter reads them. An
+/// operator this walk reads whole, whatever stands before it, is answered with every operand.
+fn own_operands<'o>(keyword: &[u8], operands: &'o [(Operand, usize)]) -> &'o [(Operand, usize)] {
+    let takes = match keyword {
+        b"cm" | b"Tm" | b"c" => 6,
+        b"re" | b"v" | b"y" => 4,
+        b"\"" => 3,
+        b"m" | b"l" | b"Tf" => 2,
+        b"w" | b"J" | b"j" | b"M" | b"Tc" | b"Tw" | b"Tz" | b"Tr" | b"Tj" | b"'" | b"Do"
+        | b"gs" | b"sh" => 1,
+        _ => return operands,
+    };
+    operands
+        .get(operands.len().saturating_sub(takes)..)
+        .unwrap_or(operands)
+}
+
+/// The page's resources and whose they are: its own where its dictionary states them, an
+/// ancestor's where it does not (§7.7.3.4), a reference to an object the file does not hold being
+/// no statement (§7.3.10).
+fn page_resources(document: &Document, page: &Page, counts: &HashMap<u32, usize>) -> InForce {
+    let private =
+        stated_resources(document, &page.dict, counts).is_some_and(|own| own.held.private);
+    InForce {
+        names: (*page.resources).clone(),
+        held: Held {
+            of_page: true,
+            private,
+        },
+    }
+}
+
+/// The `/Resources` a page's or a form's dictionary states itself, or `None` where it states none.
+fn stated_resources(
+    document: &Document,
+    dict: &Dictionary,
+    counts: &HashMap<u32, usize>,
+) -> Option<InForce> {
+    let entry = dict.get("Resources")?;
+    let names = document.resolve(entry).as_dict()?.clone();
+    Some(InForce {
+        names,
+        held: Held {
+            of_page: false,
+            private: held_once(entry, counts),
+        },
+    })
+}
+
+/// Whether a dictionary's entry is held by that dictionary alone: written directly in it, or an
+/// object the whole document refers to once.
+fn held_once(entry: &Object, counts: &HashMap<u32, usize>) -> bool {
+    entry
+        .as_reference()
+        .is_none_or(|id| counts.get(&id.number) == Some(&1))
 }
 
 /// The plain numeric operands, in order (the geometry operators take only numbers).
@@ -3213,7 +3468,7 @@ fn apply_edits(content: &[u8], mut edits: Vec<(usize, usize, Vec<u8>)>) -> Vec<u
 
 /// How many times each object number is referenced across the whole document.
 ///
-/// The single-referrer guard on clearing a shared image ([`Walk::exclusively_owned`]) reads this:
+/// The single-referrer guard on clearing a shared image ([`Walk::owns`]) reads this:
 /// an image referenced exactly once, from a resource path the redacted page does not share, is
 /// the redacted page's alone, so overwriting its samples cannot destroy another placement's
 /// picture. Counted over the trailer and every in-use object; [`Document::get`] keys its cache by
@@ -4015,6 +4270,8 @@ struct Written {
     survivors: Vec<String>,
     /// Each removed annotation's payload the output still carries (`traces::carried_payloads`).
     payloads: Vec<String>,
+    /// Each structure element the removal reached that keeps its associated files (§14.13.6).
+    associated: Vec<String>,
     /// What became of the document's PDF/UA claim.
     settlement: pdfua::Settlement,
 }
@@ -4344,10 +4601,19 @@ fn write_document(
     }
 
     let mut survivors = look_outside(&assembly, document, root, (applied, &values), &replaced);
-    survivors.extend(kept);
-    let payloads = traces::carried_payloads(document, &gone, &|id| {
-        assembly.copied(0, id).is_some() && !replaced.contains(&id)
-    });
+    survivors.extend(kept.descriptions);
+    let still_written = |id: ObjectId| assembly.copied(0, id).is_some() && !replaced.contains(&id);
+    let mut payloads = traces::carried_payloads(document, &gone, &still_written);
+    let mut dropped: Vec<ObjectId> = applied
+        .iter()
+        .flat_map(|page| {
+            let forms = page.forms.iter().map(|form| form.id);
+            forms.chain(page.images.iter().map(|image| image.id))
+        })
+        .collect();
+    dropped.sort_by_key(|id| (id.number, id.generation));
+    dropped.dedup();
+    payloads.extend(traces::carried_files(document, &dropped, &still_written));
 
     let version = document
         .version()
@@ -4415,6 +4681,7 @@ fn write_document(
             .collect(),
         survivors,
         payloads,
+        associated: kept.files,
     })
 }
 
@@ -4548,7 +4815,7 @@ type Cut = (
     Vec<(ObjectId, traces::Restated)>,
     Option<traces::Restated>,
     Vec<((usize, usize), i64)>,
-    Vec<String>,
+    traces::Kept,
     Vec<pdfua::Unshown>,
 );
 
@@ -4791,7 +5058,11 @@ fn cut_traces(
             })
         })
         .collect();
-    let (mut restated, mut kept) = traces::field_values(document, &gone_set);
+    let (mut restated, descriptions) = traces::field_values(document, &gone_set);
+    let mut kept = traces::Kept {
+        descriptions,
+        files: Vec::new(),
+    };
     let placements: Vec<(ObjectId, usize, ObjectId)> = applied
         .iter()
         .flat_map(|page| {
@@ -4816,7 +5087,8 @@ fn cut_traces(
         &gone_set,
         (&keyed_copies, document.xref().next_object_number()),
     )?;
-    kept.extend(elements.kept);
+    kept.descriptions.extend(elements.kept.descriptions);
+    kept.files.extend(elements.kept.files);
     restated.extend(elements.restated);
     written_null(assembly, &elements.pruned, &mut replaced)?;
     // A described element kept without its description, and an element split for a form's
@@ -5435,7 +5707,11 @@ fn without_overridden(
     overrides: &[(located::Category, Vec<u8>, Object)],
 ) -> Dictionary {
     let mut out = resources.clone();
-    for category in [located::Category::Shading, located::Category::Pattern] {
+    for category in [
+        located::Category::Shading,
+        located::Category::Pattern,
+        located::Category::Group,
+    ] {
         let names: Vec<&[u8]> = overrides
             .iter()
             .filter(|(known, _, _)| *known == category)

@@ -1827,3 +1827,224 @@ fn a_value_whose_arrays_name_one_another_is_compared_once() {
         Err(Refusal::FieldCollision { .. })
     ));
 }
+
+/// Two forms whose equal values are nested arrays with the references on alternate levels, so
+/// that no two of them meet: the comparison is held to a count and the values are then not shown
+/// to be the same, which §12.7.4.2's `shall` refuses.
+#[test]
+fn a_value_whose_references_never_meet_is_compared_to_a_bound() {
+    let document = |offset: usize| {
+        let mut body = String::from(
+            "1 0 obj\n<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] >> >>\nendobj\n\
+             2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
+             3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << >> /Contents 4 0 R /Annots [5 0 R] >>\nendobj\n\
+             4 0 obj\n<< /Length 0 >>\nstream\n\nendstream\nendobj\n",
+        );
+        let value = if offset == 0 {
+            "6 0 R"
+        } else {
+            "[6 0 R 6 0 R]"
+        };
+        let _ = write!(
+            body,
+            "5 0 obj\n<< /Type /Annot /Subtype /Widget /FT /Ch /T (Name) /V {value} /Rect [10 10 190 40] /F 4 /P 3 0 R >>\nendobj\n"
+        );
+        // Each object is two levels of the thirty, less the one the second document wrote above.
+        for id in 6..20 {
+            let next = id + 1;
+            let _ = write!(
+                body,
+                "{id} 0 obj\n[[{next} 0 R {next} 0 R] [{next} 0 R {next} 0 R]]\nendobj\n"
+            );
+        }
+        let last = if offset == 0 {
+            "[[(a) (a)] [(a) (a)]]"
+        } else {
+            "[(a) (a)]"
+        };
+        let _ = write!(body, "20 0 obj\n{last}\nendobj\n");
+        with_cross_reference(&body)
+    };
+    assert!(matches!(
+        merge(&[(&document(0), "1"), (&document(1), "1")], false),
+        Err(Refusal::FieldCollision { .. })
+    ));
+}
+
+/// A one-page document whose catalog states `catalog` and whose page has one link annotation
+/// stating `link`, with `more` the objects from number 6 on.
+fn linking_document(catalog: &str, link: &str, more: &[&str]) -> Vec<u8> {
+    let mut body = format!(
+        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R {catalog} >>\nendobj\n\
+         2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
+         3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << >> /Contents 4 0 R /Annots [5 0 R] >>\nendobj\n\
+         4 0 obj\n<< /Length 0 >>\nstream\n\nendstream\nendobj\n\
+         5 0 obj\n<< /Type /Annot /Subtype /Link /Rect [10 10 190 40] {link} >>\nendobj\n"
+    );
+    for (index, object) in more.iter().enumerate() {
+        let _ = write!(
+            body,
+            "{} 0 obj\n{object}\nendobj\n",
+            index.saturating_add(6)
+        );
+    }
+    with_cross_reference(&body)
+}
+
+/// §7.3.10 lets any value be an indirect reference, a destination's name and an action's type
+/// among them, so the second source's link still lands on its own page after its name was given
+/// up to the first's; the string's own object is left as it was for whatever else names it.
+#[test]
+fn a_destination_named_through_a_reference_is_renamed_with_the_rest() {
+    let catalog = "/Names << /Dests << /Names [(chap1) [3 0 R /Fit]] >> >>";
+    let direct = linking_document(catalog, "/Dest (chap1)", &[]);
+    for link in [
+        "/Dest 6 0 R",
+        "/A << /S /GoTo /D 6 0 R >>",
+        "/A << /S 7 0 R /D (chap1) >>",
+    ] {
+        let through = linking_document(catalog, link, &["(chap1)", "/GoTo"]);
+        let (_, merged) = merge(&[(&direct, "1"), (&through, "1")], false).expect("it merges");
+        let read = Document::open_with_limits(merged, Limits::DEFAULT).expect("it opens");
+        let pages = Pages::new(&read);
+        for index in 0..2 {
+            let page = pages.get(index).expect("a page");
+            let annotations = read.get_key(&page.dict, "Annots");
+            let link = read.resolve(&annotations.as_array().expect("annotations")[0]);
+            let link = link.as_dict().expect("a link");
+            let target = if link.get("Dest").is_some() {
+                pdf_model::destination::Destination::read(
+                    &read,
+                    link.get("Dest").expect("just asked"),
+                )
+            } else {
+                let action = read.get_key(link, "A");
+                pdf_model::destination::Destination::of_go_to(
+                    &read,
+                    action.as_dict().expect("an action"),
+                )
+            };
+            assert_eq!(
+                target.and_then(|target| target.page_index(&read, &pages)),
+                Some(index),
+                "page {index}'s link"
+            );
+        }
+    }
+}
+
+/// §8.11.4.3's Table 99 gives an absent `/Intent` the value `View`. Under the first source's
+/// `/Design` the second's hidden `View` layer has "no effect on visibility" (§8.11.2.3), so a
+/// source that said nothing is told; and one that says nothing first has decided `View`.
+#[test]
+fn a_source_silent_on_an_intent_has_said_view() {
+    let layers = |intent: &str| {
+        linking_document(
+            &format!("/OCProperties << /OCGs [6 0 R] /D << /OFF [6 0 R] {intent} >> >>"),
+            "",
+            &[&format!("<< /Type /OCG /Name (layer {intent}) >>")],
+        )
+    };
+    let (silent, view, design) = (
+        layers(""),
+        layers("/Intent /View"),
+        layers("/Intent /Design"),
+    );
+    let told = |inputs: [&[u8]; 2]| {
+        let (report, _) = merge(&[(inputs[0], "1"), (inputs[1], "1")], false).expect("it merges");
+        report
+            .warnings
+            .iter()
+            .filter(|warning| warning.detail.contains("/Intent is one value"))
+            .map(|warning| warning.source)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(told([&design, &silent]), [1]);
+    assert_eq!(told([&silent, &design]), [1]);
+    assert_eq!(told([&silent, &view]), [] as [usize; 0]);
+}
+
+/// §12.6.4.8: without a `/Base` a partial URI is relative "to the location of the document
+/// itself", so a source that states no `/URI` is told that another's `/Base` now answers for it,
+/// whichever of the two comes first.
+#[test]
+fn a_source_with_no_base_uri_is_told_of_the_one_kept() {
+    let link = "/A << /S /URI /URI (a.html) >>";
+    let based = linking_document("/URI << /Base (http://example.com/) >>", link, &[]);
+    let silent = linking_document("", link, &[]);
+    for (inputs, told) in [([&based, &silent], 1), ([&silent, &based], 0)] {
+        let (report, _) = merge(&[(inputs[0], "1"), (inputs[1], "1")], false).expect("it merges");
+        let said: Vec<usize> = report
+            .warnings
+            .iter()
+            .filter(|warning| warning.detail.contains("§12.6.4.8"))
+            .map(|warning| warning.source)
+            .collect();
+        assert_eq!(said, [told]);
+    }
+}
+
+/// Table 224's `/DA` and `/Q` are each document's default for its own fields, and Table 228 has a
+/// field inherit them. After a merge each field still comes under the values it came under: the
+/// second form's own are on its root fields, an unstated `/Q` being 0, and a field that states
+/// one keeps it.
+#[test]
+fn each_source_s_fields_keep_the_defaults_they_inherited() {
+    let form = |name: &str, defaults: &str, own: &str| {
+        linking_document(
+            &format!("/AcroForm << /Fields [6 0 R] {defaults} >>"),
+            "",
+            &[
+                &format!("<< /FT /Tx /T ({name}) {own} /Kids [7 0 R] >>"),
+                "<< /Type /Annot /Subtype /Widget /Rect [10 50 190 80] /P 3 0 R /Parent 6 0 R >>",
+            ],
+        )
+    };
+    let shown = |bytes: Vec<u8>| {
+        String::from_utf8(bytes)
+            .expect("text")
+            .replace("/Annots [5 0 R]", "/Annots [7 0 R]")
+            .into_bytes()
+    };
+    let first = shown(form("one", "/Q 2 /DA (/F 9 Tf)", ""));
+    for (defaults, own, alignment, appearance) in [
+        ("/DA (/G 7 Tf)", "", 0, "/G 7 Tf"),
+        ("/Q 1 /DA (/F 9 Tf)", "", 1, "/F 9 Tf"),
+        ("/DA (/G 7 Tf)", "/Q 1", 1, "/G 7 Tf"),
+        ("/Q 2 /DA (/G 7 Tf)", "/DA (/H 5 Tf)", 2, "/H 5 Tf"),
+    ] {
+        let second = shown(form("two", defaults, own));
+        let (report, merged) = merge(&[(&first, "1"), (&second, "1")], false).expect("it merges");
+        let read = Document::open_with_limits(merged, Limits::DEFAULT).expect("it opens");
+        let catalog = read.catalog().expect("a catalog");
+        let form = read.get_key(&catalog, "AcroForm");
+        let form = form.as_dict().expect("a form");
+        let fields = read.get_key(form, "Fields");
+        let under = |index: usize, key: &str| {
+            let field = read.resolve(&fields.as_array().expect("fields")[index]);
+            let own = read.get_key(field.as_dict().expect("a field"), key);
+            if own.is_null() {
+                read.get_key(form, key)
+            } else {
+                own
+            }
+        };
+        let text = |value: Object| value.as_string().map(<[u8]>::to_vec);
+        assert_eq!(under(0, "Q").as_integer(), Some(2));
+        assert_eq!(text(under(0, "DA")), Some(b"/F 9 Tf".to_vec()));
+        assert_eq!(
+            under(1, "Q").as_integer(),
+            Some(alignment),
+            "{defaults} {own}"
+        );
+        assert_eq!(text(under(1, "DA")), Some(appearance.as_bytes().to_vec()));
+        assert!(
+            report
+                .warnings
+                .iter()
+                .any(|warning| warning.source == 1 && warning.detail.contains("Table 224")),
+            "{:?}",
+            report.warnings
+        );
+    }
+}

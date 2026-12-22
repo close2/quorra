@@ -120,6 +120,15 @@ impl Mapping {
     pub(super) fn norm(self) -> f64 {
         (self.a.abs() + self.c.abs()).max(self.b.abs() + self.d.abs())
     }
+
+    /// The furthest apart in user space two points can be whose images are `distance` apart: the
+    /// inverse's [`Self::norm`] times it. The mapping is one a path is cut under, so it has an
+    /// inverse ([`super::admits_a_cut`]).
+    pub(super) fn reach_of(self, distance: f64) -> f64 {
+        let determinant = self.a.mul_add(self.d, -(self.b * self.c)).abs();
+        let widest = (self.d.abs() + self.c.abs()).max(self.b.abs() + self.a.abs());
+        distance * widest / determinant
+    }
 }
 
 /// Which of the two display-space axes a half-plane cuts across.
@@ -575,10 +584,61 @@ fn solve_linear(c0: f64, c1: f64) -> Vec<f64> {
     vec![-c0 / c1]
 }
 
-/// Whether a subpath encloses any area at all — the signed area of the closed curve, which is
-/// zero for one the clip degenerated to a line and for one with no segment.
+/// Whether a subpath encloses any area at all, which one the clip degenerated to a line and one
+/// with no segment do not.
+///
+/// The signed area answers for every ring where it is not zero. Where it is, the ring may still
+/// paint: §8.5.3.3.2 paints a point whose winding number is not zero, and the two lobes of a
+/// figure of eight wind opposite ways and cancel in the sum while each is painted. So a sum of
+/// zero is asked further, whether the ring runs back along itself and encloses nothing.
 fn encloses_area(path: &SubPath) -> bool {
-    path.elements().len() >= 3 && path.area().abs() > 0.0
+    path.elements().len() >= 3 && (path.area().abs() > 0.0 || !retraces_itself(path))
+}
+
+/// Whether a closed ring only runs out and back along lines, enclosing no point.
+///
+/// Each vertex whose two edges lie along one line, or that repeats its neighbour, is taken out;
+/// a ring that comes down to fewer than three vertices enclosed nothing. A curve whose control
+/// points are not in line with its ends bounds area with its chord, so it answers no.
+fn retraces_itself(path: &SubPath) -> bool {
+    let in_line =
+        |a: Point, b: Point, c: Point| (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x) == 0.0;
+    let mut ring: std::collections::VecDeque<Point> = std::collections::VecDeque::new();
+    for segment in path.segments() {
+        let (start, end) = (segment.start(), segment.end());
+        let straight = match segment {
+            PathSeg::Line(_) => true,
+            PathSeg::Quad(quad) => in_line(start, quad.p1, end),
+            PathSeg::Cubic(cubic) => {
+                in_line(start, cubic.p1, end)
+                    && in_line(start, cubic.p2, end)
+                    && in_line(start, cubic.p1, cubic.p2)
+            }
+        };
+        if !straight {
+            return false;
+        }
+        // A vertex between two edges along one line leaves the ring's shape without it.
+        while let [.., a, b] = ring.make_contiguous()
+            && in_line(*a, *b, end)
+        {
+            ring.pop_back();
+        }
+        ring.push_back(end);
+    }
+    // The ring closes, so its first and last vertices are neighbours too.
+    loop {
+        match ring.make_contiguous() {
+            [first, .., before, last] if in_line(*before, *last, *first) => {
+                ring.pop_back();
+            }
+            [first, second, .., last] if in_line(*last, *first, *second) => {
+                ring.pop_front();
+            }
+            [_, _, _, ..] => return false,
+            _ => return true,
+        }
+    }
 }
 
 /// Writes the surviving subpaths as §8.5.2 path construction operators — `m`, `l`, `c` and `h` —
@@ -734,6 +794,18 @@ mod tests {
             total(&cut.polygons)
         );
         assert!(cut.margin_holds());
+    }
+
+    /// A ring that runs out and back encloses nothing, by however many corners it does so; the
+    /// two lobes of a figure of eight are painted though their areas cancel (§8.5.3.3.2).
+    #[test]
+    fn a_ring_of_no_signed_area_is_kept_only_where_it_paints() {
+        let there_and_back = ring(&[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (10.0, 0.0)]);
+        let line = ring(&[(3.0, 0.0), (0.0, 0.0), (10.0, 0.0), (5.0, 0.0)]);
+        let eight = ring(&[(0.0, 0.0), (10.0, 10.0), (10.0, 0.0), (0.0, 10.0)]);
+        assert!(!encloses_area(&there_and_back));
+        assert!(!encloses_area(&line));
+        assert!(eight.area().abs() <= 0.0 && encloses_area(&eight));
     }
 
     /// A square wholly inside the region survives as nothing at all.

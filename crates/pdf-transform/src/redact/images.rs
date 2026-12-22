@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use super::{
     Decoded, ImageClear, ImageLayout, OwnRaster, Role, Source, StatedMask, StatedMasks, Walk,
-    decode_pairs, deep, matte_samples, narrow, positive_dim, row_stride, widened_decode,
+    decode_pairs, deep, held_once, matte_samples, narrow, positive_dim, row_stride, widened_decode,
 };
 
 impl Walk<'_> {
@@ -45,7 +45,7 @@ impl Walk<'_> {
                 "the image /{shown} is not a stream; the page is refused"
             ));
         };
-        let private = !self.owns(image_id);
+        let private = !self.owns(image_id, "XObject");
         let image = self.document.image_stream(stream).ok_or_else(|| {
             format!("the image /{shown} did not decode to samples; the page is refused")
         })?;
@@ -227,7 +227,7 @@ impl Walk<'_> {
         } else {
             self.plan_packed_clear(&shown, mask.id, stream, &image.data, mask.role)?
         };
-        clear.private = picture_private || !self.owns(mask.id);
+        clear.private = picture_private || !self.owns(mask.id, "XObject");
         Ok(clear)
     }
 
@@ -258,7 +258,7 @@ impl Walk<'_> {
             ctm: self.ctm,
             regions: self.regions.clone(),
             layout,
-            private: !self.owns(image_id),
+            private: !self.owns(image_id, "XObject"),
             role,
             source: Source::Packed,
             fill: None,
@@ -371,7 +371,7 @@ impl Walk<'_> {
             ctm: self.ctm,
             regions: self.regions.clone(),
             layout,
-            private: !self.owns(image_id),
+            private: !self.owns(image_id, "XObject"),
             role,
             source: Source::Filtered(data),
             fill: None,
@@ -678,7 +678,7 @@ impl Walk<'_> {
             ctm: self.ctm,
             regions: self.regions.clone(),
             layout,
-            private: !self.owns(image_id),
+            private: !self.owns(image_id, "XObject"),
             role,
             source: Source::Own(Decoded {
                 samples: Arc::from(samples.colour.as_slice()),
@@ -986,32 +986,21 @@ impl Walk<'_> {
         })
     }
 
-    /// Whether the redacted page owns an object outright, so the removal may replace it rather
-    /// than copy it: the reference test below, **and** no shared form between the page and it —
-    /// an object reached only through a form another page draws is that page's too, however few
-    /// references name it (ADR 1196).
-    pub(super) fn owns(&self, id: ObjectId) -> bool {
-        self.inside_shared == 0 && self.exclusively_owned(id)
-    }
-
-    /// Whether an object is safe to overwrite in place: referenced exactly once in the
-    /// document, and reached by a resource path this page does not share, so its marks are the
-    /// redacted page's alone, so the removal may replace it. An object this cannot prove is the
-    /// page's is copied for the page instead (ADR 1196).
-    fn exclusively_owned(&self, image_id: ObjectId) -> bool {
-        if self.counts.get(&image_id.number).copied() != Some(1) {
-            return false;
-        }
-        // The page's own /Resources must be private: a direct dictionary on the page dict, or an
-        // indirect object referenced once. Inherited resources (no /Resources on the page dict)
-        // are an ancestor's, shared by construction.
-        match self.page.dict.get("Resources") {
-            Some(Object::Dictionary(_)) => self.xobject_private(),
-            Some(Object::Reference(id)) => {
-                self.counts.get(&id.number).copied() == Some(1) && self.xobject_private()
-            }
-            _ => false,
-        }
+    /// Whether the redacted page owns an object its stream names in the resource table `category`
+    /// outright, so the removal may replace it rather than copy it: the whole document refers to
+    /// it once, no form between the page and it is shared, and neither is the resource dictionary
+    /// the stream resolves its names in nor the table that names it. An object this cannot prove
+    /// is the page's is copied for the page instead (ADR 1196): any one of those dictionaries
+    /// reached from another page or another form makes the object that one's too, however few
+    /// references name the object itself.
+    pub(super) fn owns(&self, id: ObjectId, category: &str) -> bool {
+        self.inside_shared == 0
+            && self.counts.get(&id.number) == Some(&1)
+            && self.resources_held.private
+            && self
+                .resources
+                .get(category)
+                .is_none_or(|table| held_once(table, self.counts))
     }
 }
 

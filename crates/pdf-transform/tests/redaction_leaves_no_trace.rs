@@ -1041,3 +1041,43 @@ fn a_description_the_class_map_gives_is_named() {
         .count();
     assert_eq!(named, 1, "{:#?}", report.warnings);
 }
+
+/// A class is a set of attributes (§14.7.6.2), which an element belongs to once however often its
+/// `/C` repeats the name, and which describes it once however many attribute objects state the
+/// entry: 64 elements sharing one array of 64 names of a class of 64 objects are 64 sentences.
+#[test]
+fn a_shared_class_is_named_once_an_element_and_a_long_list_is_counted() {
+    for (elements, expected, past) in [(64usize, 64usize, 0usize), (300, 256, 44)] {
+        let mut objects = fixture_objects("name");
+        let first = objects.len().saturating_add(1);
+        let last = first.saturating_add(elements).saturating_sub(1);
+        let (names, attributes) = (last.saturating_add(1), last.saturating_add(2));
+        objects[8] = objects[8].replace(
+            "/K [24 0 R]",
+            &format!(
+                "/K [{}] /ClassMap << /Wide {attributes} 0 R >>",
+                (first..=last).fold(String::new(), |list, id| list + &format!("{id} 0 R "))
+            ),
+        );
+        // Each holds the sequence the region takes and the one it leaves, so it stays undescribed.
+        objects.extend((first..=last).map(|_| {
+            format!(
+                "<< /Type /StructElem /S /Div /P 9 0 R /Pg 3 0 R /K [0 1] /Alt (x) /C {names} 0 R >>"
+            )
+        }));
+        objects.push(format!("[{}]", "/Wide ".repeat(64)));
+        objects.push(format!("[{}]", "<< /O /Table /Summary (s) >> ".repeat(64)));
+        let (report, _) = redact(assemble(&objects, "/Info 27 0 R"));
+        let said = |what: &str| {
+            let warnings = report.warnings.iter();
+            warnings
+                .filter(|warning| warning.detail.contains(what))
+                .count()
+        };
+        assert_eq!(said("the /Summary of the class /Wide"), expected);
+        assert_eq!(
+            said(&format!("{past} more description(s) the class map gives")),
+            usize::from(past > 0)
+        );
+    }
+}

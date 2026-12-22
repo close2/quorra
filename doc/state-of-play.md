@@ -1329,6 +1329,12 @@ compose (A65's fence), said as a departure in the report; §12.5.6.23 is `depart
 refusals, the overlay being a choice its own `should` leaves (ADRs 1622, 1124, 1126, 1132, 1133,
 1143, 1195, 1196, 1236, 1248, 1277).
 
+The written page is read back twice: by the removal's own walk, and its painted paths by the content
+interpreter (ADR 9661). A region that does not read refuses its page (ADR 9664); the files a page, a form
+or an image is associated with go with what was cut from it (ADR 9665); and what the region does not
+cover keeps its own look, a shading painted again elsewhere (ADR 9666) and a translucent outline over
+its fill (ADR 9667) among it.
+
 ### Files derived from a document
 
 **And a program can ask it for a *file* derived from a document.** `pdf-transform` renders pages

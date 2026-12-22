@@ -158,7 +158,7 @@ const READERS: [Reference; 2] = [Reference::Poppler, Reference::MuPdf];
 /// with the reading of why the difference is not a defect — the document's own, or a decision
 /// this suite has already recorded.
 ///
-/// An undiagnosed difference fails the run. The entries are two readings.
+/// An undiagnosed difference fails the run. The entries are three readings.
 ///
 /// **The first three are one**: ADR 0821 section 2 drops §12.8.1's `/V` from a signature field
 /// that crosses into a merged document, because a signature is over bytes the new file does not
@@ -166,7 +166,7 @@ const READERS: [Reference; 2] = [Reference::Poppler, Reference::MuPdf];
 /// `/AP /N`. poppler draws all three identically, which is what says the difference is in one
 /// reader's treatment of an unsigned field and not in the marks the page carries.
 ///
-/// **The last two are mupdf 1.28.5's recovery of a stream whose `/Length` cannot be used**, and
+/// **Another two are mupdf 1.28.5's recovery of a stream whose `/Length` cannot be used**, and
 /// the evidence is an A/B of 1.28.4 against 1.28.5 on the same files with nothing else moved:
 /// 1.28.4 draws each source page and each derived page identically, 1.28.5 warns "premature end
 /// of data in flate filter" and draws less than the stream holds. **mupdf 1.25.1**, Debian's,
@@ -179,13 +179,11 @@ const READERS: [Reference; 2] = [Reference::Poppler, Reference::MuPdf];
 /// mupdf repairs the whole file, it reads all of them, which is why the source and the derived
 /// page differ only to this one reader.
 ///
-/// **`checkbox_no_appearance.pdf` is poppler 25.03 building a check box's appearance from a
-/// variable-text default** (ADR 4266). The source's two `/Btn` widgets state no `/AP` under
-/// `/NeedAppearances true` and its `/AcroForm` no `/DA`; `merge` carries the second source's
-/// `/DA (/Helv 0 Tf 0 g )` as the merged form's, which Table 224 makes "\[a] document-wide default
-/// value for the DA attribute of variable text fields" — §12.7.4.3's fields, whose text is not
-/// known until viewing time, which a check box is not — so the check boxes mean what they meant. Deleting that one entry from the merged file
-/// makes poppler's page identical to the source's; nothing else in the file moves it.
+/// **`bug1796741.pdf` is an appearance the merge constructs.** The source states Table 224's
+/// `/NeedAppearances true`, so the merge constructs its text field's appearance by §12.7.4.3 and
+/// does not carry the producer's stream. Both hold the same words in the same font and size; the
+/// producer's begin two units from the field's edge and this suite's one, and the clause fixes no
+/// inset.
 const HELD: &[(&str, &str)] = &[
     (
         "bug854315.pdf",
@@ -193,10 +191,10 @@ const HELD: &[(&str, &str)] = &[
          unsigned widget as a grey placeholder over its /Rect; poppler draws it identically",
     ),
     (
-        "checkbox_no_appearance.pdf",
-        "Table 224: the merged /AcroForm's /DA is a default for variable text fields, and poppler \
-         25.03 constructs the source's two unappearanced check boxes from it under \
-         /NeedAppearances; without that entry it draws the merged page as it draws the source's",
+        "bug1796741.pdf",
+        "Table 224: /NeedAppearances true, so the merge constructs the text field's appearance by \
+         §12.7.4.3; its text begins one unit from the edge where the producer's begins two, and \
+         both readers draw the same words there",
     ),
     (
         "issue16553.pdf",

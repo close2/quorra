@@ -929,7 +929,7 @@ impl Walk<'_> {
                         .as_ref()
                         .and_then(Object::as_dict)
                         .cloned()
-                        .unwrap_or_else(|| resources.clone());
+                        .unwrap_or_else(|| (*page.resources).clone());
                     reached.push((Arc::clone(stream), inner.clone()));
                     self.collect(page, &inner, index, reached, depth.saturating_add(1));
                 }
@@ -1089,5 +1089,62 @@ mod tests {
             };
             assert_eq!(extracted(&one_byte), extracted(&twin), "{layout:?}");
         }
+    }
+
+    /// A form that states no `/Resources` is read against the page's, as the interpreter reads it,
+    /// and not against those of the form that draws it: here the two name one colour space
+    /// differently, and the inline image's is `DeviceRGB`.
+    #[test]
+    fn a_nested_form_with_no_resources_is_read_against_the_page_s() {
+        let stream = |entries: &str, data: &str| {
+            format!(
+                "<< /Type /XObject /Subtype /Form /BBox [0 0 9 9] {entries} /Length {} >>\n\
+                 stream\n{data}\nendstream",
+                data.len()
+            )
+        };
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] /Resources << /ColorSpace \
+             << /P /DeviceRGB >> /XObject << /A 4 0 R >> >> >>"
+                .to_owned(),
+            stream(
+                "/Resources << /ColorSpace << /P /DeviceGray >> /XObject << /B 5 0 R >> >>",
+                "/B Do",
+            ),
+            stream("", "BI /W 1 /H 1 /BPC 8 /CS /P ID abc EI"),
+        ];
+        let mut bytes = b"%PDF-1.7\n".to_vec();
+        for (index, object) in objects.iter().enumerate() {
+            bytes.extend_from_slice(
+                format!("{} 0 obj\n{object}\nendobj\n", index.saturating_add(1)).as_bytes(),
+            );
+        }
+        bytes.extend_from_slice(b"trailer\n<< /Root 1 0 R /Size 6 >>\n");
+        let document = pdf_syntax::Document::open(bytes).expect("it opens by its objects");
+        let pages = pdf_model::Pages::new(&document);
+        let plan = super::ImagesPlan {
+            source: 0,
+            pages: "1".parse().expect("a selection"),
+            min_pixels: 0,
+            list_only: true,
+            native: false,
+            no_mask: false,
+            format: super::ImageFormat::Png,
+            names: "{n}.png".parse().expect("a pattern"),
+        };
+        let labels = pdf_model::page_label::PageLabels::read(&document);
+        let mut warnings = Vec::new();
+        let found = super::enumerate(&document, &pages, &labels, &[0], &plan, &mut warnings);
+        assert_eq!(warnings, []);
+        assert_eq!(found.len(), 1);
+        let spaces = document.get_key(&found[0].resources, "ColorSpace");
+        let space = spaces.as_dict().and_then(|spaces| spaces.get("P"));
+        let family = space.and_then(pdf_syntax::object::Object::as_name);
+        assert_eq!(
+            family.map(pdf_syntax::object::Name::as_bytes),
+            Some(&b"DeviceRGB"[..])
+        );
     }
 }

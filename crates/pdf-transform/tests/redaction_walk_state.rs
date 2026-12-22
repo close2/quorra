@@ -1,0 +1,864 @@
+//! The state the redaction's walk reads a content stream in is the state the standard gives it.
+//!
+//! The walk decides what lies under a region from the current point, the text state and the
+//! resources in force. Each test here states a stream in which one of the three is set by
+//! something other than the operator directly before, redacts one mark, and asks two things of
+//! the written page: that the mark is gone, and that every other mark stands where it stood. The
+//! expected values are the clauses', named at each test.
+
+#![expect(
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    clippy::panic,
+    reason = "test code: a fixture that cannot be read must fail loudly, and every index is into a \
+              list the fixture itself states"
+)]
+
+use std::fmt::Write as _;
+
+use pdf_syntax::{Document, Limits};
+use pdf_transform::redact::RedactPlan;
+use pdf_transform::{Budget, MemorySinks, Origin, Plan, Policy, Report, Source, apply};
+
+mod support;
+
+/// Writes `objects` (numbered from one) into a §7.5.4 cross-referenced file.
+fn assemble(objects: &[String]) -> Vec<u8> {
+    let mut out = String::from("%PDF-1.7\n");
+    let mut offsets = Vec::new();
+    for (index, object) in objects.iter().enumerate() {
+        offsets.push(out.len());
+        let _ = writeln!(out, "{} 0 obj\n{object}\nendobj", index + 1);
+    }
+    let at = out.len();
+    let size = objects.len() + 1;
+    let _ = writeln!(out, "xref\n0 {size}\n0000000000 65535 f ");
+    for offset in &offsets {
+        let _ = writeln!(out, "{offset:010} 00000 n ");
+    }
+    let _ = write!(
+        out,
+        "trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{at}\n%%EOF\n"
+    );
+    out.into_bytes()
+}
+
+/// A stream object's text with its `/Length` stated.
+fn stream(entries: &str, data: &str) -> String {
+    format!(
+        "<< {entries} /Length {} >>\nstream\n{data}\nendstream",
+        data.len()
+    )
+}
+
+/// A one-page document 200 points square: `resources` is the text of the page's own `/Resources`,
+/// `region` the `/Rect` of its one `/Redact` annotation, and `more` the objects from number 6 on.
+fn page(content: &str, resources: &str, region: &str, more: &[&str]) -> Vec<u8> {
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << {resources} >> \
+             /Contents 4 0 R /Annots [5 0 R] >>"
+        ),
+        stream("", content),
+        format!("<< /Type /Annot /Subtype /Redact /Rect [{region}] >>"),
+    ];
+    objects.extend(more.iter().map(|object| (*object).to_owned()));
+    assemble(&objects)
+}
+
+/// Two pages 200 points square, the first redacted over `region`: `tree` is what the `/Pages` node
+/// adds, `pages` what each page adds beside its content, and `more` the objects from number 8 on.
+fn two_pages(
+    tree: &str,
+    pages: [&str; 2],
+    content: [&str; 2],
+    region: &str,
+    more: &[String],
+) -> Vec<u8> {
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        format!("<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 {tree} >>"),
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] {} /Contents 5 0 R \
+             /Annots [7 0 R] >>",
+            pages[0]
+        ),
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] {} /Contents 6 0 R >>",
+            pages[1]
+        ),
+        stream("", content[0]),
+        stream("", content[1]),
+        format!("<< /Type /Annot /Subtype /Redact /Rect [{region}] >>"),
+    ];
+    objects.extend(more.iter().cloned());
+    assemble(&objects)
+}
+
+/// Applies the document's redactions under the default policy, and the file written, if one was.
+fn redact(bytes: &[u8]) -> (Report, Option<Vec<u8>>) {
+    let sinks = MemorySinks::new();
+    let report = apply(
+        &Plan::Redact(RedactPlan {
+            source: 0,
+            names: "out.pdf".parse().expect("a pattern"),
+            image_samples: None,
+            on_refusal: pdf_transform::redact::OnRefusal::WriteNothing,
+        }),
+        &[Source::new(bytes.to_vec())],
+        &sinks,
+        &Policy::default(),
+        &Budget::default(),
+    )
+    .expect("the redaction runs");
+    let out = sinks.into_outputs().pop().map(|(_, bytes)| bytes);
+    (report, out)
+}
+
+/// [`redact`] where a file must be written.
+fn redacted(bytes: &[u8]) -> (Report, Vec<u8>) {
+    let (report, out) = redact(bytes);
+    let out = out.unwrap_or_else(|| panic!("no file was written: {:?}", report.refused));
+    (report, out)
+}
+
+fn open(bytes: &[u8]) -> Document {
+    Document::open_with_limits(bytes.to_vec(), Limits::DEFAULT).expect("it opens")
+}
+
+/// Whether the reference backend leaves page one's paper white at a page point.
+fn blank_at(bytes: &[u8], x: u32, y: u32) -> bool {
+    let raster = support::oracle(bytes, 0);
+    let column = x * raster.width / 200;
+    let row = raster.height - 1 - y * raster.height / 200;
+    let at = usize::try_from((row * raster.width + column) * 4).expect("a raster index");
+    raster.data[at..at + 3] == [255, 255, 255]
+}
+
+/// Where each code page one shows is placed, by its text.
+fn placed(bytes: &[u8]) -> Vec<(String, [f32; 8])> {
+    let document = open(bytes);
+    let page = pdf_model::Pages::new(&document).get(0).expect("page one");
+    let shown = pdf_model::interpret(&document, &page);
+    shown
+        .text_layer
+        .iter()
+        .map(|glyph| (shown.text[glyph.span.clone()].to_owned(), glyph.quad))
+        .collect()
+}
+
+/// Asserts that `B` stands in the written file where it stood in the source, and that no `A` does.
+fn b_stands_and_a_is_gone(source: &[u8], out: &[u8]) {
+    let find = |bytes: &[u8]| {
+        placed(bytes)
+            .into_iter()
+            .find(|(text, _)| text == "B")
+            .expect("B is shown")
+            .1
+    };
+    for (was, is) in find(source).iter().zip(find(out)) {
+        assert!(
+            (was - is).abs() < 0.01,
+            "B moved: {:?} then {:?}",
+            find(source),
+            find(out)
+        );
+    }
+    assert!(placed(out).iter().all(|(text, _)| text != "A"));
+}
+
+const HELVETICA: &str =
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>";
+const COURIER: &str =
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>";
+
+/// §8.5.2.1's Table 58 has `h` leave a current point: "Appending another segment to the current
+/// path shall begin a new subpath, even if the new segment begins at the endpoint reached by the
+/// h operation." The curve and the lines below start at the closed subpath's first point, (20, 20).
+#[test]
+fn a_segment_after_a_closed_subpath_is_walked_from_that_subpath_s_start() {
+    // The curve from (20, 20) to (180, 20) rises to y = 140 at x = 100, clear of the subpath
+    // closed before it, which is what makes the region meet the curve alone.
+    let curves = [
+        "20 20 m 40 20 l 40 40 l h 20 180 180 180 180 20 c f",
+        "20 20 20 20 re 20 180 180 180 180 20 c f",
+        "20 20 m 40 20 l 40 40 l h 180 180 180 20 v f",
+        "20 20 m 40 20 l 40 40 l h 20 180 180 20 y f",
+    ];
+    for content in curves {
+        let source = page(content, "", "90 60 110 70", &[]);
+        assert!(
+            !blank_at(&source, 100, 65),
+            "{content}: the curve covers the region"
+        );
+        let (report, out) = redacted(&source);
+        let Origin::Redacted { paths, .. } = report.outputs[0].origin else {
+            panic!("a redacted origin");
+        };
+        assert_eq!(paths, 1, "{content}: the path is cut");
+        assert!(blank_at(&out, 100, 65), "{content}: the region is clear");
+        assert!(!blank_at(&out, 100, 40), "{content}: the rest is painted");
+    }
+    // The triangle (20, 20), (20, 180), (180, 180): its first corner is the closed subpath's.
+    let source = page(
+        "20 20 m 40 20 l 40 40 l h 20 180 l 180 180 l f",
+        "",
+        "100 160 110 170",
+        &[],
+    );
+    let (_, out) = redacted(&source);
+    assert!(blank_at(&out, 105, 165));
+    assert!(
+        !blank_at(&out, 30, 60),
+        "the triangle's lower half is painted"
+    );
+}
+
+/// §7.8.2 has an operator's operands "immediately precede that operator", so of one more than it
+/// takes the first is left over and the segment is the one the last two state.
+#[test]
+fn a_segment_with_an_operand_to_spare_is_walked() {
+    let source = page("20 20 m 180 20 l 9 180 180 l f", "", "150 60 160 70", &[]);
+    assert!(!blank_at(&source, 155, 65));
+    let (_, out) = redacted(&source);
+    assert!(blank_at(&out, 155, 65), "the region is clear");
+    assert!(!blank_at(&out, 120, 65), "the rest is painted");
+}
+
+/// §8.4.2: "The Q operator shall restore the entire graphics state to its former value", the text
+/// state's parameters among it (Table 51), and §8.10.1 has `Do` restore what a form set.
+#[test]
+fn the_text_state_a_nested_level_set_ends_with_the_level() {
+    let fonts = "/Font << /F1 6 0 R /F2 7 0 R >> /XObject << /Fm 8 0 R >>";
+    let inner = "BT /F2 24 Tf 2 Tc 3 Tw 50 Tz 1 Tr 20 20 Td (x) Tj ET";
+    let form = stream(
+        &format!("/Type /XObject /Subtype /Form /BBox [0 0 200 200] /Resources << {fonts} >>"),
+        inner,
+    );
+    let shown = "BT 72 150 Td (AB) Tj ET";
+    for nested in [format!("q {inner} Q"), "/Fm Do".to_owned()] {
+        let source = page(
+            &format!("/F1 12 Tf {nested} {shown}"),
+            fonts,
+            "72 148 78 160",
+            &[HELVETICA, COURIER, &form],
+        );
+        let (_, out) = redacted(&source);
+        b_stands_and_a_is_gone(&source, &out);
+    }
+}
+
+/// The font a `Q` brings back is the one a kept code is counted under, so what describes its
+/// glyphs is kept with it (§8.4.2, §9.9).
+#[test]
+fn a_font_still_shown_after_a_restore_keeps_what_describes_it() {
+    let source = page(
+        "BT /F1 12 Tf 72 150 Td (A) Tj ET q /F2 24 Tf Q BT 72 50 Td (B) Tj ET",
+        "/Font << /F1 6 0 R /F2 7 0 R >>",
+        "70 145 90 165",
+        &[HELVETICA, COURIER],
+    );
+    let (_, out) = redacted(&source);
+    b_stands_and_a_is_gone(&source, &out);
+    let document = open(&out);
+    let page = pdf_model::Pages::new(&document).get(0).expect("page one");
+    let fonts = document.get_key(&page.resources, "Font");
+    let font = document.get_key(fonts.as_dict().expect("fonts"), "F1");
+    assert!(
+        font.as_dict()
+            .is_some_and(|font| font.get("Encoding").is_some()),
+        "F1 still shows B, and was written without its /Encoding: {font:?}"
+    );
+}
+
+/// §9.4.3's `"` sets the word and character spacing it is given, which stay in force after it:
+/// a removal under them is refused as it is after `Tc` and `Tw`.
+#[test]
+fn the_spacing_a_quote_operator_set_is_in_force_after_it() {
+    let source = page(
+        "BT /F1 12 Tf 14 TL 20 164 Td 0 5 (x) \" 0 -14 Td (AB) Tj ET",
+        "/Font << /F1 6 0 R >>",
+        "18 130 26 145",
+        &[HELVETICA],
+    );
+    let (report, out) = redact(&source);
+    assert!(out.is_none(), "{:?}", report.outputs);
+    assert!(
+        report.refused[0].detail.contains("spacing is in force"),
+        "{:?}",
+        report.refused
+    );
+}
+
+/// §8.4.5's Table 57 gives a graphics state dictionary's `/Font` the font and size: "These two
+/// objects correspond to the operands of the Tf operator".
+#[test]
+fn a_graphics_state_s_font_is_the_font_in_force() {
+    let source = page(
+        "/F1 12 Tf /G1 gs BT 72 150 Td (AB) Tj ET",
+        "/Font << /F1 6 0 R >> /ExtGState << /G1 << /Font [7 0 R 24] >> >>",
+        "72 148 82 170",
+        &[HELVETICA, COURIER],
+    );
+    let (_, out) = redacted(&source);
+    b_stands_and_a_is_gone(&source, &out);
+}
+
+/// A two by two grey image, so that a cleared sample (0) is told from a kept one.
+fn picture() -> String {
+    stream(
+        "/Type /XObject /Subtype /Image /Width 2 /Height 2 /BitsPerComponent 8 \
+         /ColorSpace /DeviceGray /Filter /ASCIIHexDecode",
+        "80808080>",
+    )
+}
+
+/// Asserts that the second page draws what it drew, and that the first page's region holds no
+/// sample it held (a cleared sample is black).
+fn only_the_first_page_changed(source: &[u8]) {
+    let (_, out) = redacted(source);
+    let (before, after) = (support::oracle(source, 1), support::oracle(&out, 1));
+    assert!(before.data.contains(&0x80), "page two shows it");
+    assert!(
+        before.data == after.data,
+        "the redaction of page one changed page two"
+    );
+    let cleared = support::oracle(&out, 0);
+    assert!(
+        cleared.data.iter().all(|byte| *byte != 0x80),
+        "page one still shows the image's samples"
+    );
+}
+
+/// An image is one page's to overwrite only where every dictionary between the page and it is that
+/// page's alone. §7.7.3.4 gives a page that states no `/Resources` its ancestor's, and a reference
+/// to an object that is not there states none (§7.3.10); §7.8.3 lets two pages, or two forms, name
+/// one resource dictionary or one table of it.
+#[test]
+fn an_image_reached_through_a_shared_dictionary_is_cleared_for_one_page_only() {
+    let draw = "q 100 0 0 100 50 50 cm /Im Do Q";
+    let whole = "40 40 160 160";
+    // A page whose /Resources names an object the file does not hold inherits the tree's.
+    only_the_first_page_changed(&two_pages(
+        "/Resources << /XObject << /Im 8 0 R >> >>",
+        ["/Resources 99 0 R", ""],
+        [draw, draw],
+        whole,
+        &[picture()],
+    ));
+    // Two forms, one a page, share a resource dictionary.
+    let form = stream(
+        "/Type /XObject /Subtype /Form /BBox [0 0 200 200] /Resources 10 0 R",
+        draw,
+    );
+    only_the_first_page_changed(&two_pages(
+        "",
+        [
+            "/Resources << /XObject << /Fm 8 0 R >> >>",
+            "/Resources << /XObject << /Fm 9 0 R >> >>",
+        ],
+        ["/Fm Do", "/Fm Do"],
+        whole,
+        &[
+            form.clone(),
+            form,
+            "<< /XObject << /Im 11 0 R >> >>".to_owned(),
+            picture(),
+        ],
+    ));
+    // Two pages share a /Pattern table, whose one cell draws the image.
+    let cell = stream(
+        "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 200 200] \
+         /XStep 200 /YStep 200 /Resources << /XObject << /Im 10 0 R >> >>",
+        draw,
+    );
+    let painted = "/Pattern cs /P1 scn 0 0 200 200 re f";
+    only_the_first_page_changed(&two_pages(
+        "",
+        ["/Resources << /Pattern 8 0 R >>"; 2],
+        [painted, painted],
+        whole,
+        &["<< /P1 9 0 R >>".to_owned(), cell, picture()],
+    ));
+}
+
+/// The same through a soft mask's group (§11.6.5.1): the mask of a graphics state two pages share
+/// is both pages', and so is an image its group draws.
+#[test]
+fn an_image_in_a_shared_soft_mask_is_cleared_for_one_page_only() {
+    let group = stream(
+        "/Type /XObject /Subtype /Form /BBox [0 0 200 200] \
+         /Group << /S /Transparency /CS /DeviceGray >> /Resources << /XObject << /Im 10 0 R >> >>",
+        "q 100 0 0 100 50 50 cm /Im Do Q",
+    );
+    let painted = "/G1 gs 0 0 200 200 re f";
+    let source = two_pages(
+        "",
+        ["/Resources << /ExtGState 8 0 R >>"; 2],
+        [painted, painted],
+        "40 40 160 160",
+        &[
+            "<< /G1 << /SMask << /S /Luminosity /G 9 0 R >> >> >>".to_owned(),
+            group,
+            picture(),
+        ],
+    );
+    let (_, out) = redacted(&source);
+    assert!(
+        support::oracle(&source, 1).data == support::oracle(&out, 1).data,
+        "the redaction of page one changed page two"
+    );
+}
+
+/// Every warning and departure of a report, one to a line.
+fn said(report: &Report) -> String {
+    let warnings = report.warnings.iter().map(|warning| &warning.detail);
+    let departures = report.departures.iter().map(|departure| &departure.detail);
+    warnings
+        .chain(departures)
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// §8.4.3.3's Table 53 squares a projecting cap off half the line width past the endpoint, so the
+/// cap's corners of a diagonal line lie half the width times √2 from its end: here at (164.1, 150)
+/// for a line 20 wide ending at (150, 150). §8.4.3.5's limit of 1 leaves the cap the furthest mark.
+#[test]
+fn the_corner_of_a_projecting_cap_is_a_mark_the_region_can_meet() {
+    let source = page(
+        "1 M 2 J 20 w 50 50 m 150 150 l S",
+        "",
+        "163 149 166 151",
+        &[],
+    );
+    let (report, _) = redacted(&source);
+    let Origin::Redacted { paths, .. } = report.outputs[0].origin else {
+        panic!("a redacted origin");
+    };
+    assert_eq!(paths, 1, "the stroke is cut");
+}
+
+/// A page tiled 10 by 10 shows its cell in every tile alike (§8.7.3.1), so the answer does not
+/// depend on which of them the region covers.
+#[test]
+fn a_tile_past_the_first_ones_is_read_as_the_first_is() {
+    let paints = "/Pattern cs /P1 scn 0 0 200 200 re f";
+    let resources = "/Pattern << /P1 6 0 R >>";
+    let entries = "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 10 10] \
+                   /XStep 10 /YStep 10";
+    let text = stream(
+        &format!("{entries} /Resources << /Font << /F1 7 0 R >> >>"),
+        "BT /F1 8 Tf 1 1 Td (S) Tj ET",
+    );
+    for region in ["1 1 9 9", "181 181 199 199"] {
+        let source = page(paints, resources, region, &[&text, HELVETICA]);
+        let (report, out) = redact(&source);
+        assert!(out.is_none(), "{region}: a cell's text is not edited");
+        assert!(
+            report.refused[0].detail.contains("its cell shows text"),
+            "{region}: {:?}",
+            report.refused
+        );
+    }
+    // A cell of paths is the pattern itself, shown by the tiles outside the region, and is kept
+    // whether the region covers four of them or a hundred.
+    let dot = stream(&format!("{entries} /Resources << >>"), "2 2 4 4 re f");
+    for region in ["181 181 199 199", "0 0 100 100"] {
+        let (_, out) = redacted(&page(paints, resources, region, &[&dot]));
+        assert!(!blank_at(&out, 154, 154), "{region}: the rest is painted");
+    }
+    // An image is samples of its own, which a hundred tiles are not read for.
+    let image = stream(
+        &format!("{entries} /Resources << /XObject << /Im 7 0 R >> >>"),
+        "q 4 0 0 4 2 2 cm /Im Do Q",
+    );
+    let (_, out) = redact(&page(
+        paints,
+        resources,
+        "0 0 100 100",
+        &[&image, &picture()],
+    ));
+    assert!(out.is_none());
+}
+
+/// §11.6.5.1's soft mask in force is the one the outer `gs` set, whatever state its group's own
+/// content sets: a copy of it made for one placement still states a mask.
+#[test]
+fn a_mask_whose_group_sets_a_state_of_its_own_is_copied_as_the_mask() {
+    let group = stream(
+        "/Type /XObject /Subtype /Form /BBox [0 0 200 200] \
+         /Group << /S /Transparency /CS /DeviceGray >> \
+         /Resources << /ExtGState << /G2 << /LW 3 >> >> >>",
+        "/G2 gs 1 g 10 10 30 30 re f",
+    );
+    let source = page(
+        "q /G1 gs 0 0 200 200 re f Q q 1 0 0 1 100 100 cm /G1 gs 0 0 90 90 re f Q",
+        "/ExtGState << /G1 << /SMask << /S /Luminosity /G 6 0 R >> >> >>",
+        "15 15 20 20",
+        &[&group],
+    );
+    assert!(blank_at(&source, 170, 170), "the mask hides this");
+    let (_, out) = redacted(&source);
+    assert!(blank_at(&out, 17, 17), "the region is clear");
+    for (x, y) in [(170, 170), (60, 60)] {
+        assert!(
+            blank_at(&out, x, y),
+            "({x}, {y}) is still hidden by the mask"
+        );
+    }
+    for (x, y) in [(30, 30), (115, 115)] {
+        assert!(
+            !blank_at(&out, x, y),
+            "({x}, {y}) is still shown through it"
+        );
+    }
+}
+
+/// §12.5.6.23 has the removal take "all content identified by the redaction annotation"; one whose
+/// region is not eight numbers a quadrilateral nor a rectangle (Table 195) identifies content this
+/// reader cannot find, and its page is refused beside a readable one as it is alone.
+#[test]
+fn a_redaction_whose_region_cannot_be_read_refuses_its_page() {
+    let broken = "/QuadPoints [1 2 3 4 5 6 7]";
+    let stray = "/QuadPoints [10 (x) 10 50 10 50 50 10 50]";
+    for region in [broken, stray] {
+        for others in ["", "5 0 R "] {
+            let source = page(
+                "0 0 200 200 re f",
+                "",
+                "20 20 40 40",
+                &[&format!("<< /Type /Annot /Subtype /Redact {region} >>")],
+            );
+            let source = String::from_utf8(source)
+                .expect("the fixture is ASCII")
+                .replace("/Annots [5 0 R]", &format!("/Annots [{others}6 0 R]"));
+            let (report, out) = redact(source.as_bytes());
+            assert!(out.is_none(), "{region}, {others:?}: a file was written");
+            assert_eq!(report.refused[0].page, Some(1));
+            assert!(
+                report.refused[0].detail.contains("(object 6)"),
+                "{:?}",
+                report.refused
+            );
+        }
+    }
+}
+
+/// §14.13 associates files with an image, a form, a page, a structure element and a marked-content
+/// sequence. The first two are written again by the removal and lose theirs; the others are reached
+/// in part, keep theirs, and the report names each.
+#[test]
+fn an_associated_file_goes_with_what_was_removed_or_is_named() {
+    let file = "<< /Type /Filespec /F (source.csv) /AFRelationship /Source /EF << /F 9 0 R >> >>";
+    let embedded = stream("/Type /EmbeddedFile", "SECRETDATA");
+    let resources = "/XObject << /X 6 0 R >> /Properties << /Files 7 0 R >>";
+    let with = |object: &str| object.replacen("<<", "<< /AF [8 0 R]", 1);
+    let list = "<< >>";
+    let holds = |bytes: &[u8]| {
+        bytes
+            .windows(b"SECRETDATA".len())
+            .any(|window| window == b"SECRETDATA")
+    };
+    // The image, wholly in the region; and the form, met in part.
+    let form = stream(
+        "/Type /XObject /Subtype /Form /BBox [0 0 200 200]",
+        "10 10 100 100 re f",
+    );
+    for (content, object) in [
+        ("q 100 0 0 100 50 50 cm /X Do Q", with(&picture())),
+        ("/X Do", with(&form)),
+    ] {
+        let source = page(
+            content,
+            resources,
+            "60 60 80 80",
+            &[&object, list, file, &embedded],
+        );
+        let (report, out) = redacted(&source);
+        assert!(
+            !holds(&out),
+            "{content}: the associated file is still written"
+        );
+        assert!(said(&report).contains("source.csv"), "{}", said(&report));
+    }
+    // The page, and a sequence of its content: kept, and named.
+    let bar = "10 10 100 100 re f";
+    let on_page = String::from_utf8(page(
+        bar,
+        resources,
+        "60 60 80 80",
+        &[&picture(), list, file, &embedded],
+    ))
+    .expect("the fixture is ASCII")
+    .replace("/Type /Page /Parent", "/Type /Page /AF [8 0 R] /Parent");
+    let in_content = page(
+        &format!("/AF /Files BDC {bar} EMC"),
+        resources,
+        "60 60 80 80",
+        &[&picture(), "[8 0 R]", file, &embedded],
+    );
+    for (source, owner) in [
+        (on_page.into_bytes(), "the page"),
+        (in_content, "a marked-content sequence tagged /AF"),
+    ] {
+        let (report, out) = redacted(&source);
+        assert!(holds(&out), "{owner}: it is kept");
+        assert!(
+            report.warnings.iter().any(|warning| {
+                warning.detail.contains(owner) && warning.detail.contains("source.csv")
+            }),
+            "{owner}: {}",
+            said(&report)
+        );
+    }
+}
+
+/// The same for a structure element (§14.13.6): the one whose sequence the region meets in part.
+#[test]
+fn a_structure_elements_associated_file_is_named() {
+    let source = String::from_utf8(page(
+        "/P << /MCID 0 >> BDC 10 10 100 100 re f EMC",
+        "",
+        "60 60 80 80",
+        &[
+            "<< /Type /StructTreeRoot /K 7 0 R /ParentTree << /Nums [0 [7 0 R]] >> >>",
+            "<< /Type /StructElem /S /P /P 6 0 R /Pg 3 0 R /K 0 /AF [8 0 R] >>",
+            "<< /Type /Filespec /F (source.csv) /EF << /F 9 0 R >> >>",
+            &stream("/Type /EmbeddedFile", "SECRETDATA"),
+        ],
+    ))
+    .expect("the fixture is ASCII")
+    .replace("/Type /Catalog", "/Type /Catalog /StructTreeRoot 6 0 R")
+    .replace(
+        "/Type /Page /Parent",
+        "/Type /Page /StructParents 0 /Parent",
+    );
+    let (report, _) = redacted(source.as_bytes());
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|warning| warning.detail.contains("source.csv")),
+        "{}",
+        said(&report)
+    );
+}
+
+/// §12.7.5.3 lets a text field's value be a text stream, and §12.7.4.3 restates it as rich text in
+/// `/RV`: a script that spells either is found as one that spells a string is.
+#[test]
+fn a_field_value_held_as_a_stream_is_looked_for_in_scripts() {
+    let answer = |value: &str| {
+        let source = String::from_utf8(page(
+            "0 0 1 1 re f",
+            "",
+            "20 20 80 40",
+            &[
+                &format!(
+                    "<< /Type /Annot /Subtype /Widget /FT /Tx /T (n) {value} /Rect [30 25 70 35] >>"
+                ),
+                "<< /S /JavaScript /JS (this.getField\\(\"n\"\\).value = \"SECRET\";) >>",
+                &stream("", "SECRET"),
+            ],
+        ))
+        .expect("the fixture is ASCII")
+        .replace(
+            "/Type /Catalog",
+            "/Type /Catalog /OpenAction 7 0 R /AcroForm << /Fields [6 0 R] >>",
+        )
+        .replace("/Annots [5 0 R]", "/Annots [5 0 R 6 0 R]");
+        let sinks = MemorySinks::new();
+        let refusal = apply(
+            &Plan::Redact(RedactPlan {
+                source: 0,
+                names: "out.pdf".parse().expect("a pattern"),
+                image_samples: None,
+                on_refusal: pdf_transform::redact::OnRefusal::WriteNothing,
+            }),
+            &[Source::new(source.into_bytes())],
+            &sinks,
+            &Policy::default(),
+            &Budget::default(),
+        )
+        .err()
+        .map(|refusal| refusal.to_string());
+        (refusal, sinks.into_outputs().len())
+    };
+    let string = answer("/V (SECRET)");
+    assert!(
+        string
+            .0
+            .as_deref()
+            .is_some_and(|why| why.contains("script")),
+        "a string's value is found: {string:?}"
+    );
+    assert_eq!(answer("/V 8 0 R"), string, "a stream's value");
+    let rich = "/RV (<body><p>SEC<b>RET</b></p></body>)";
+    assert_eq!(answer(rich), string, "a rich text value");
+}
+
+/// Asserts that every pixel of page one a point or more clear of `region` has the colour it had.
+fn unchanged_outside(source: &[u8], out: &[u8], region: [u32; 4]) {
+    let (was, is) = (support::oracle(source, 0), support::oracle(out, 0));
+    assert_eq!((was.width, was.height), (is.width, is.height));
+    let [x0, y0, x1, y1] = region;
+    for y in 0..200 {
+        for x in 0..200 {
+            if (x0.saturating_sub(1)..=x1).contains(&x) && (y0.saturating_sub(1)..=y1).contains(&y)
+            {
+                continue;
+            }
+            let at = |raster: &pdf_render::Raster| {
+                let column = x * raster.width / 200;
+                let row = raster.height - 1 - y * raster.height / 200;
+                let at = usize::try_from((row * raster.width + column) * 4).expect("an index");
+                [raster.data[at], raster.data[at + 1], raster.data[at + 2]]
+            };
+            let (before, after) = (at(&was), at(&is));
+            assert!(
+                before.iter().zip(after).all(|(a, b)| a.abs_diff(b) <= 1),
+                "({x}, {y}) was {before:?} and is {after:?}"
+            );
+        }
+    }
+}
+
+/// §8.5.3.3.2's rule paints a point whose winding number is not zero. The two lobes of this figure
+/// of eight wind opposite ways, so their areas cancel in the sum and both are painted; the region
+/// is over one corner of the lower one.
+#[test]
+fn a_figure_of_eight_keeps_what_the_region_does_not_cover() {
+    let source = page(
+        "20 20 m 180 180 l 20 180 l 180 20 l h f",
+        "",
+        "20 20 60 60",
+        &[],
+    );
+    let (_, out) = redacted(&source);
+    assert!(blank_at(&out, 50, 40), "the covered corner is gone");
+    assert!(!blank_at(&out, 100, 150), "the other lobe is painted");
+    assert!(
+        !blank_at(&out, 100, 70),
+        "the rest of the covered lobe is painted"
+    );
+    assert!(blank_at(&out, 40, 100), "between the lobes is paper");
+}
+
+/// §12.5.6.23 identifies the content in the region: the first of two placements of one shading.
+/// The second, by the same name under another transform, paints as the producer wrote it, whether
+/// the resources state the shading directly or name an object.
+#[test]
+fn a_shading_painted_again_outside_the_region_is_the_producer_s_there() {
+    let shading = "<< /ShadingType 1 /ColorSpace /DeviceGray /Function 6 0 R >>";
+    let function = stream(
+        "/FunctionType 0 /Domain [0 1 0 1] /Range [0 1] /Size [4 4] /BitsPerSample 8",
+        "PPPPPPPPPPPPPPPP",
+    );
+    let content = "q 20 60 60 60 re W n 60 0 0 60 20 60 cm /Sh1 sh Q \
+                   q 120 60 60 60 re W n 60 0 0 60 120 60 cm /Sh1 sh Q";
+    for (entry, more) in [
+        (shading, vec![function.as_str()]),
+        ("7 0 R", vec![function.as_str(), shading]),
+    ] {
+        let source = page(
+            content,
+            &format!("/Shading << /Sh1 {entry} >>"),
+            "15 55 60 125",
+            &more,
+        );
+        let (_, out) = redacted(&source);
+        assert!(blank_at(&out, 40, 90), "{entry}: the covered part is gone");
+        assert!(!blank_at(&out, 70, 90), "{entry}: the rest of it stands");
+        unchanged_outside(&source, &out, [15, 55, 60, 125]);
+        // The draw the region cut names data the region's share of is gone from.
+        let document = open(&out);
+        let page = pdf_model::Pages::new(&document).get(0).expect("page one");
+        let shadings = document.get_key(&page.resources, "Shading");
+        let names = shadings.as_dict().expect("a table").iter().count();
+        assert_eq!(
+            names, 2,
+            "{entry}: the producer's entry and the replacement"
+        );
+    }
+}
+
+/// §11.7.4.4: "the combined fill and stroke shall be treated as a single graphics object, as if
+/// they were enclosed in a transparency group". What the region leaves of a path painted by `B` is
+/// still one object, so the inner half of its outline has the colour it had, whichever of the
+/// states that show a fill through a stroke is in force.
+#[test]
+fn a_translucent_fill_and_stroke_are_one_object_after_the_cut() {
+    let mask = stream(
+        "/Type /XObject /Subtype /Form /BBox [0 0 200 200] \
+         /Group << /S /Transparency /CS /DeviceGray >>",
+        "0.5 g 0 0 200 200 re f",
+    );
+    let soft = "/SMask << /S /Luminosity /G 6 0 R >>";
+    for (state, colours, width) in [
+        ("/ca 0.5 /CA 0.5", "0 0 1 rg 1 0 0 RG", 20),
+        ("/ca 0.3 /CA 0.8", "0 0 1 rg /CS0 CS 1 0 0 SC", 20),
+        ("/BM /Multiply", "0 1 1 rg 1 1 0 RG", 20),
+        ("/BM [/Screen /Normal] /ca 0.6", "0 0 1 rg 1 0 0 RG", 20),
+        ("/ca 0.5 /CA 0.5 /OP true", "0.5 0 0 0 k 0 0.5 0 0 K", 20),
+        (soft, "0 0 1 rg 1 0 0 RG", 20),
+        ("/ca 0.5 /CA 0.5", "0 0 1 rg 1 0 0 RG", 0),
+        ("/CA 0.5", "0 0 1 rg 1 0 0 RG", 20),
+    ] {
+        let source = page(
+            &format!("0.9 1 0.9 rg 0 0 200 200 re f {colours} /G1 gs {width} w 40 40 120 120 re B"),
+            &format!("/ExtGState << /G1 << {state} >> >> /ColorSpace << /CS0 /DeviceRGB >>"),
+            "20 20 60 60",
+            &[&mask],
+        );
+        let (report, out) = redacted(&source);
+        let Origin::Redacted { paths, .. } = report.outputs[0].origin else {
+            panic!("a redacted origin");
+        };
+        // The soft mask's own rectangle is a third.
+        let cut = if state == soft { 3 } else { 2 };
+        assert_eq!(paths, cut, "{state}: the paper and the path are cut");
+        if state != soft {
+            unchanged_outside(&source, &out, [20, 20, 60, 60]);
+            continue;
+        }
+        // Half red over the paper's (0.9, 1, 0.9), with no blue of the fill under it.
+        let raster = support::oracle(&out, 0);
+        let at = usize::try_from(
+            (99 * raster.height / 200 * raster.width + 155 * raster.width / 200) * 4,
+        )
+        .expect("an index");
+        let shown = &raster.data[at..at + 3];
+        assert!(
+            shown
+                .iter()
+                .zip([242u8, 127, 115])
+                .all(|(a, b)| a.abs_diff(b) <= 1),
+            "{shown:?}"
+        );
+    }
+}
+
+/// The group the two cuts are painted in would move a pattern (§8.7.3.1), so a path painted in one
+/// is refused by name; an opaque one needs no group and is cut.
+#[test]
+fn a_translucent_fill_and_stroke_in_a_pattern_are_refused_by_name() {
+    let resources = |alpha: &str| {
+        format!(
+            "/ExtGState << /G1 << /CA {alpha} >> >> /Pattern << /P1 << /PatternType 2 /Shading \
+             << /ShadingType 2 /ColorSpace /DeviceGray /Coords [0 0 200 0] /Function \
+             << /FunctionType 2 /Domain [0 1] /N 1 /C0 [0] /C1 [0.5] >> >> >> >>"
+        )
+    };
+    let content = "/Pattern cs /P1 scn /G1 gs 20 w 40 40 120 120 re B";
+    let (report, out) = redact(&page(content, &resources("0.5"), "20 20 60 60", &[]));
+    assert!(out.is_none());
+    let refused = report.refused.iter().map(|declined| &declined.detail);
+    assert!(refused.clone().any(|why| why.contains("§11.7.4.4")));
+    let opaque = page(content, &resources("1"), "20 20 60 60", &[]);
+    let (_, out) = redacted(&opaque);
+    unchanged_outside(&opaque, &out, [20, 20, 60, 60]);
+}

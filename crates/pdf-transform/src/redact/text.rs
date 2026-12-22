@@ -143,13 +143,46 @@ impl Walk<'_> {
             return Ok(codes.clone());
         }
         self.font_readings = self.font_readings.saturating_add(1);
-        let codes = self.font_codes(name)?;
+        let codes = self.named_font_codes(name)?;
         self.fonts_read.insert(key, codes.clone());
         Ok(codes)
     }
 
-    /// How the named font's codes are read, or a refusal for a font the walk will not cut.
-    fn font_codes(&self, name: &[u8]) -> Result<Codes, String> {
+    /// §8.4.5's Table 57 `/Font` in a graphics state dictionary, `[font size]`: "These two objects
+    /// correspond to the operands of the Tf operator", so it selects a font as [`Self::select_font`]
+    /// does, by its object rather than a name. An entry that is not that array leaves the font in
+    /// force, as the interpreter leaves it.
+    pub(super) fn select_state_font(&mut self, state: &Dictionary) -> Result<(), String> {
+        let entry = self.document.get_key(state, "Font");
+        let Some([Object::Reference(id), size, ..]) = entry.as_array() else {
+            return Ok(());
+        };
+        let Some(size) = self.document.resolve(size).as_number() else {
+            return Ok(());
+        };
+        self.font_size = narrow(size);
+        self.font = Some(*id);
+        let shown = format!("object {}", id.number).into_bytes();
+        let key = FontKey::Object(*id, shown.clone());
+        self.codes = if let Some(codes) = self.fonts_read.get(&key) {
+            Some(codes.clone())
+        } else {
+            self.font_readings = self.font_readings.saturating_add(1);
+            // Text shown in an object that is no font is refused where it is shown.
+            let codes = match self.document.get(*id).as_dict() {
+                Some(font) => Some(self.font_codes(font, &shown)?),
+                None => None,
+            };
+            if let Some(codes) = &codes {
+                self.fonts_read.insert(key, codes.clone());
+            }
+            codes
+        };
+        Ok(())
+    }
+
+    /// [`Self::font_codes`] of the font the stream's resources name `name`.
+    fn named_font_codes(&self, name: &[u8]) -> Result<Codes, String> {
         let fonts = self.document.get_key(&self.resources, "Font");
         let font = fonts
             .as_dict()
@@ -162,6 +195,12 @@ impl Walk<'_> {
                 String::from_utf8_lossy(name)
             ));
         };
+        self.font_codes(font, name)
+    }
+
+    /// How a font's codes are read, or a refusal for a font the walk will not cut; `name` is how
+    /// the content selected it.
+    fn font_codes(&self, font: &Dictionary, name: &[u8]) -> Result<Codes, String> {
         let subtype = self
             .document
             .get_key(font, "Subtype")
@@ -274,6 +313,11 @@ impl Walk<'_> {
         }) else {
             return Ok(());
         };
+        // The two spacings are `Tw`'s and `Tc`'s and outlast the string (Table 107).
+        if let [word, character, ..] = plain_numbers(operands).as_slice() {
+            self.word_spacing = narrow(*word);
+            self.char_spacing = narrow(*character);
+        }
         if self.string_meets_region(&bytes)? {
             return Err(
                 "§9.4.3: the \" operator sets word and character spacing as it shows; a \

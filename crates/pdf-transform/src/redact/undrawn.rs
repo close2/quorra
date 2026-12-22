@@ -102,7 +102,8 @@ pub(super) fn adopt(
     let mut own_directs: Vec<HashSet<usize>> = Vec::with_capacity(applied.len());
     for page in applied.iter() {
         let mut own = HashSet::new();
-        for key in page.names.located.keys() {
+        let replaced = page.names.located.keys();
+        for key in replaced.filter(|key| !page.names.still_shown.contains(key)) {
             if let Some(found) = direct_entry(document, page, key, counts) {
                 let index = directs
                     .iter()
@@ -316,13 +317,14 @@ fn copied(page: &AppliedPage) -> Vec<ObjectId> {
         .collect()
 }
 
-/// The shadings and patterns a page's streams name a replacement of by reference.
+/// The shadings and patterns a page's streams name a replacement of by reference, and draw as the
+/// producer wrote them nowhere: one the page also draws outside its regions keeps its object.
 fn located(page: &AppliedPage) -> impl Iterator<Item = ObjectId> + '_ {
     page.names
         .located
         .iter()
         .filter_map(|(key, built)| match (key, built) {
-            (Key::Object(id), Built::New(_)) => Some(*id),
+            (Key::Object(id), Built::New(_)) if !page.names.still_shown.contains(key) => Some(*id),
             _ => None,
         })
 }

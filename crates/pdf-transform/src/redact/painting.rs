@@ -6,11 +6,68 @@
 
 use pdf_syntax::object::{Dictionary, Name, Object};
 
-use super::located::Category;
+use super::located::{Built, Category, Key};
 use super::{
-    ARC_TOLERANCE, ArrayElement, Operand, PathObject, Walk, admits_a_cut, cut_to_complement,
-    mapping, overlaps, paths, plain_numbers, split_open, split_subpaths,
+    ARC_TOLERANCE, ArrayElement, GraphicsState, Operand, PathObject, Walk, admits_a_cut,
+    cut_to_complement, mapping, overlaps, paths, paths_again, plain_numbers, split_open,
+    split_subpaths,
 };
+
+/// Which transparency group §11.7.4.4 encloses a combined fill and stroke in.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Group {
+    /// "In all other cases, a non-isolated knockout group shall be established."
+    Knockout,
+    /// Where both overprint parameters are true and the two alpha constants equal: "a
+    /// non-isolated, non-knockout transparency group".
+    Overprinting,
+}
+
+impl GraphicsState {
+    /// The group a fill and a stroke painted in this state have to be written in to composite as
+    /// one object, or `None` where painting one after the other marks the same.
+    ///
+    /// An opaque stroke under the Normal blend mode replaces the fill it covers, with or without
+    /// a group; any other shows it, and so does one a soft mask thins.
+    fn fill_and_stroke_group(&self) -> Option<Group> {
+        let opaque = self.fill_alpha >= 1.0 && self.stroking_alpha >= 1.0;
+        if opaque && self.blend.is_none() && !self.soft_masked {
+            return None;
+        }
+        let equal = (self.fill_alpha - self.stroking_alpha).abs() <= 0.0;
+        Some(if self.fill_overprint && self.stroke_overprint && equal {
+            Group::Overprinting
+        } else {
+            Group::Knockout
+        })
+    }
+}
+
+/// A box around every piece, or `None` where there is none.
+fn bounds(pieces: &[paths::SubPath]) -> Option<kurbo::Rect> {
+    pieces
+        .iter()
+        .map(kurbo::Shape::bounding_box)
+        .reduce(|whole, piece| whole.union(piece))
+}
+
+/// A box around both, where either is stated.
+fn union(one: Option<kurbo::Rect>, other: Option<kurbo::Rect>) -> Option<kurbo::Rect> {
+    match (one, other) {
+        (Some(one), Some(other)) => Some(one.union(other)),
+        (one, other) => one.or(other),
+    }
+}
+
+/// One operator whose operand is a resource name.
+fn named_operator(name: &[u8], keyword: &str) -> Vec<u8> {
+    let mut out = b"/".to_vec();
+    out.extend_from_slice(name);
+    out.push(b' ');
+    out.extend_from_slice(keyword.as_bytes());
+    out.push(b'\n');
+    out
+}
 
 impl Walk<'_> {
     /// `m` (§8.5.2.1): begins a new subpath at the given point.
@@ -56,7 +113,10 @@ impl Walk<'_> {
                 kurbo::Point::new(*x3, *y3),
             ),
             (b"v", [x2, y2, x3, y3]) => {
-                let current = path.current_point;
+                // With no current point the curve is not drawn, so its first control point is any.
+                let current = path
+                    .current_point
+                    .unwrap_or_else(|| kurbo::Point::new(*x2, *y2));
                 path.curve(
                     current,
                     kurbo::Point::new(*x2, *y2),
@@ -154,6 +214,17 @@ impl Walk<'_> {
             return Ok(());
         };
         self.painted = self.painted.saturating_add(1);
+        if self.reading_back
+            && !self.in_cell
+            && let Some(bytes) = path.bytes.as_deref()
+        {
+            paths_again::record(
+                &mut self.painted_again,
+                (bytes, keyword),
+                path.ctm,
+                &self.graphics,
+            );
+        }
         // §8.5.3.1 and §8.5.3.2: which of the two marks this operator makes, and whether it
         // closes the current subpath first ("s … the same effect as the sequence h S").
         let (fill, stroked, closes) = match keyword {
@@ -208,12 +279,45 @@ impl Walk<'_> {
         if stroked && let Some(name) = self.graphics.stroke_pattern.clone() {
             self.pattern_admits_a_cut(&name, widened)?;
         }
+        let mut replacement = self.cut_marks(&path, fill, stroked.then_some(closes))?;
+        self.took_whole(replacement.is_empty());
+        // §8.5.4's boundary, re-stated after the marks it used to accompany. The producer's own
+        // bytes for the whole path object, then `n`: the marks above were painted under the clip
+        // already in force, and this sets the clip to its intersection with the path the producer
+        // constructed — which is the order the clause states and the same clip every later mark
+        // on the page is held to (ADR 1248).
+        if path.clips
+            && let Some(bytes) = path.bytes.as_ref()
+        {
+            replacement.extend_from_slice(bytes);
+            replacement.extend_from_slice(b"\nn\n");
+        }
+        self.paths_cut = self.paths_cut.saturating_add(1);
+        self.edits.push((
+            path.start,
+            keyword_start.saturating_add(keyword.len()),
+            replacement,
+        ));
+        Ok(())
+    }
+
+    /// What the regions leave of a path's marks, as the operators that paint it: the interior by
+    /// the operator `fill`, and the outline where `stroke` says it is stroked, whether its current
+    /// subpath is closed first.
+    fn cut_marks(
+        &mut self,
+        path: &PathObject,
+        fill: Option<&str>,
+        stroke: Option<bool>,
+    ) -> Result<Vec<u8>, String> {
         let regions = self.region_bounds();
         let to_display = mapping(path.ctm);
         let mut replacement: Vec<u8> = Vec::new();
+        let mut marked: Option<kurbo::Rect> = None;
         if let Some(fill) = fill {
             let cut = cut_to_complement(&path.filled_rings(), &regions, to_display)?;
             if !cut.is_empty() {
+                marked = bounds(&cut);
                 let mut text = String::new();
                 paths::write_polygons(&mut text, &cut);
                 text.push_str(fill);
@@ -221,12 +325,24 @@ impl Walk<'_> {
                 replacement.extend_from_slice(text.as_bytes());
             }
         }
-        if stroked && self.graphics.width <= 0.0 {
-            replacement.extend_from_slice(&self.cut_hairline(&path, closes, &regions, to_display)?);
-        } else if stroked {
-            let outline = self.stroke_outline(&path, closes);
+        // What is left of the fill, and whether the stroke over it composites with it as one object.
+        let filled = (!replacement.is_empty() && stroke.is_some())
+            .then(|| self.graphics.fill_and_stroke_group())
+            .flatten()
+            .map(|group| (group, replacement.len()));
+        // The states the stroke is restated with belong to the group's own resources then.
+        let outer = filled.map(|_| std::mem::take(&mut self.added_states));
+        if let Some(closes) = stroke
+            && self.graphics.width <= 0.0
+        {
+            let (bytes, along) = self.cut_hairline(path, closes, &regions, to_display)?;
+            replacement.extend_from_slice(&bytes);
+            marked = union(marked, along);
+        } else if let Some(closes) = stroke {
+            let outline = self.stroke_outline(path, closes);
             let cut = cut_to_complement(&outline, &regions, to_display)?;
             if !cut.is_empty() {
+                marked = union(marked, bounds(&cut));
                 let colour = self.graphics.non_stroking_colour();
                 let restated = self.restate_stroke();
                 let mut text = String::new();
@@ -243,23 +359,21 @@ impl Walk<'_> {
                 replacement.extend_from_slice(b"f\nQ\n");
             }
         }
-        self.took_whole(replacement.is_empty());
-        // §8.5.4's boundary, re-stated after the marks it used to accompany. The producer's own
-        // bytes for the whole path object, then `n`: the marks above were painted under the clip
-        // already in force, and this sets the clip to its intersection with the path the producer
-        // constructed — which is the order the clause states and the same clip every later mark
-        // on the page is held to (ADR 1248).
-        if let Some(bytes) = path.clip_bytes.as_ref() {
-            replacement.extend_from_slice(bytes);
-            replacement.extend_from_slice(b"\nn\n");
+        if let Some(outer) = outer {
+            let inner = std::mem::replace(&mut self.added_states, outer);
+            if let Some((group, fill_ends)) = filled
+                && replacement.len() > fill_ends
+                && let Some(marked) = marked
+            {
+                // The group's box clips (§8.10.2), so it stands an inch of the page clear of the
+                // marks: a zero-width line is a device pixel wide whatever the device, and an edge
+                // the box fell on would be covered in part twice over.
+                let inch = to_display.reach_of(72.0);
+                let clear = marked.inflate(inch, inch);
+                replacement = self.as_one_object(group, &replacement, clear, inner)?;
+            }
         }
-        self.paths_cut = self.paths_cut.saturating_add(1);
-        self.edits.push((
-            path.start,
-            keyword_start.saturating_add(keyword.len()),
-            replacement,
-        ));
-        Ok(())
+        Ok(replacement)
     }
 
     /// The `gs` that gives a fill of a surviving outline the stroke's own alpha and overprint, or
@@ -294,38 +408,167 @@ impl Walk<'_> {
             Name::new(&b"Type"[..]),
             Object::Name(Name::new(&b"ExtGState"[..])),
         );
-        let name = if let Some((name, _)) = self
+        self.named_state("RedactStroke", state)
+    }
+
+    /// The `gs` that sets a graphics state parameter dictionary this stream's resources gain,
+    /// under the name it already has there or a new one of `stem`.
+    fn named_state(&mut self, stem: &str, state: Dictionary) -> Vec<u8> {
+        let earlier = self
             .added_states
             .iter()
-            .find(|(_, earlier)| *earlier == state)
-        {
+            .find(|(_, earlier)| *earlier == state);
+        let name = if let Some((name, _)) = earlier {
             name.clone()
         } else {
-            let taken = self.document.get_key(&self.resources, "ExtGState");
-            let taken = taken.as_dict();
-            let mut ordinal = self.added_states.len().saturating_add(1);
-            loop {
-                let candidate = format!("RedactStroke{ordinal}").into_bytes();
-                let used = taken.is_some_and(|dict| {
-                    dict.get_by_name(&Name::new(candidate.as_slice())).is_some()
-                }) || self.added_states.iter().any(|(name, _)| *name == candidate);
-                if !used {
-                    break candidate;
-                }
-                ordinal = ordinal.saturating_add(1);
-            }
-        };
-        if !self
-            .added_states
-            .iter()
-            .any(|(earlier, _)| *earlier == name)
-        {
+            let name = self.free_name("ExtGState", stem, |candidate| {
+                self.added_states.iter().any(|(name, _)| name == candidate)
+            });
             self.added_states.push((name.clone(), state));
+            name
+        };
+        named_operator(&name, "gs")
+    }
+
+    /// The name this stream's resources give a transparency group an edit draws, which the page
+    /// holds once however many edits build it.
+    fn group_named(&mut self, built: Built) -> Vec<u8> {
+        let index = self
+            .groups
+            .iter()
+            .position(|earlier| *earlier == built)
+            .unwrap_or_else(|| {
+                self.groups.push(built);
+                self.groups.len().saturating_sub(1)
+            });
+        let key = Key::Group(index);
+        let named = self
+            .added_overrides
+            .iter()
+            .find(|(_, _, known)| *known == key)
+            .map(|(_, name, _)| name.clone());
+        named.unwrap_or_else(|| {
+            let fresh = self.free_name("XObject", "RedactGroup", |candidate| {
+                let mut overrides = self.added_overrides.iter();
+                overrides.any(|(_, name, _)| name == candidate)
+            });
+            self.added_overrides
+                .push((Category::Group, fresh.clone(), key));
+            fresh
+        })
+    }
+
+    /// What is left of a fill and of the stroke over it, painted as the one object they were.
+    ///
+    /// §11.7.4.4, of the operators that fill and stroke in one:
+    ///
+    /// > For transparency compositing purposes, the combined fill and stroke shall be treated as a
+    /// > single graphics object, as if they were enclosed in a transparency group.
+    ///
+    /// Written back as two painting operators they are two objects, and a stroke that is not opaque
+    /// shows the fill under its inner half. The clause's own note names the way to state the
+    /// effect with separate path objects, "an explicit transparency group", so `marks`, the two
+    /// cuts and the states between them, becomes the content of one, whose kind `group` says:
+    ///
+    /// - The knockout group's elements are painted with the alpha constants and blend mode in
+    ///   force, which Table 51 resets on entry and the group's content therefore restates, and the
+    ///   group itself with an alpha of 1.0 and the Normal blend mode.
+    /// - The overprinting one's elements are painted at the 1.0 the reset gives, and the group with
+    ///   the alpha and blend mode in force, which the `Do` finds as they were.
+    ///
+    /// A soft mask is reset inside either and applied to the group (§11.6.4.3). The colours are the
+    /// ones in force at the `Do`. A pattern is the exception: §8.7.3.1 places it against its
+    /// parent content stream, which the group's would be, so a path painted in one is refused by
+    /// name rather than have its pattern move (ADR 9667).
+    fn as_one_object(
+        &mut self,
+        group: Group,
+        marks: &[u8],
+        marked: kurbo::Rect,
+        inner: Vec<(Vec<u8>, Dictionary)>,
+    ) -> Result<Vec<u8>, String> {
+        if self.graphics.fill_pattern.is_some() || self.graphics.stroke_pattern.is_some() {
+            return Err(
+                "§11.7.4.4: a path filled and stroked in one operator meets the region, is not \
+                 opaque and is painted in a pattern, and the transparency group the two cuts are \
+                 one object in would move the pattern; the page is refused"
+                    .to_owned(),
+            );
         }
-        let mut out = b"/".to_vec();
-        out.extend_from_slice(&name);
-        out.extend_from_slice(b" gs\n");
-        out
+        let real = |value: f64| Object::Real(value);
+        let mut content = Vec::new();
+        let mut inside: Vec<(Name, Built)> = inner
+            .into_iter()
+            .map(|(name, state)| {
+                (
+                    Name::new(name.as_slice()),
+                    Built::Source(Object::Dictionary(state)),
+                )
+            })
+            .collect();
+        let mut around = Vec::new();
+        if group == Group::Knockout {
+            let (fill, stroke) = (self.graphics.fill_alpha, self.graphics.stroking_alpha);
+            let normal = Object::Name(Name::new(&b"Normal"[..]));
+            let mode = self
+                .graphics
+                .blend
+                .clone()
+                .unwrap_or_else(|| normal.clone());
+            let state = |fill: f64, stroke: f64, mode: Object| {
+                let mut state = Dictionary::new();
+                state.insert(
+                    Name::new(&b"Type"[..]),
+                    Object::Name(Name::new(&b"ExtGState"[..])),
+                );
+                state.insert(Name::new(&b"ca"[..]), real(fill));
+                state.insert(Name::new(&b"CA"[..]), real(stroke));
+                state.insert(Name::new(&b"BM"[..]), mode);
+                state
+            };
+            inside.push((
+                Name::new(&b"RedactFill"[..]),
+                Built::Source(Object::Dictionary(state(fill, stroke, mode))),
+            ));
+            content = named_operator(b"RedactFill", "gs");
+            around = self.named_state("RedactWhole", state(1.0, 1.0, normal));
+        }
+        content.extend_from_slice(marks);
+        let mut resources = vec![(Name::new(&b"ExtGState"[..]), Built::Dict(inside))];
+        // The stroke's colour is set again inside, in the colour space the stream's resources
+        // name or, for a device space, the default one they give it (§8.6.5.6).
+        if let Some(spaces) = self.resources.get("ColorSpace") {
+            resources.push((Name::new(&b"ColorSpace"[..]), Built::Source(spaces.clone())));
+        }
+        let name = |value: &'static [u8]| Built::Source(Object::Name(Name::new(value)));
+        let flag = |value: bool| Built::Source(Object::Boolean(value));
+        let entries = vec![
+            (Name::new(&b"Type"[..]), name(b"XObject")),
+            (Name::new(&b"Subtype"[..]), name(b"Form")),
+            (
+                Name::new(&b"BBox"[..]),
+                Built::Array(
+                    [marked.x0, marked.y0, marked.x1, marked.y1]
+                        .map(|value| Built::Source(real(value)))
+                        .to_vec(),
+                ),
+            ),
+            (
+                Name::new(&b"Group"[..]),
+                Built::Dict(vec![
+                    (Name::new(&b"S"[..]), name(b"Transparency")),
+                    (Name::new(&b"I"[..]), flag(false)),
+                    (Name::new(&b"K"[..]), flag(group == Group::Knockout)),
+                ]),
+            ),
+            (Name::new(&b"Resources"[..]), Built::Dict(resources)),
+        ];
+        let named = self.group_named(Built::New(Box::new(Built::Stream(entries, content))));
+        let mut out = b"q\n".to_vec();
+        out.extend_from_slice(&around);
+        out.extend_from_slice(&named_operator(&named, "Do"));
+        out.extend_from_slice(b"Q\n");
+        Ok(out)
     }
 
     /// A zero-width stroke cut as the path it is drawn along, and restroked at the same width
@@ -346,7 +589,7 @@ impl Walk<'_> {
         closes: bool,
         regions: &[[f64; 4]],
         to_display: paths::Mapping,
-    ) -> Result<Vec<u8>, String> {
+    ) -> Result<(Vec<u8>, Option<kurbo::Rect>), String> {
         let source = path.stroked_path(closes);
         let subpaths = if self.graphics.dashes.is_empty() {
             split_open(&source)
@@ -373,8 +616,9 @@ impl Walk<'_> {
             );
         }
         if cut.polygons.is_empty() {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), None));
         }
+        let along = bounds(&cut.polygons);
         let mut text = String::new();
         let dashed = !self.graphics.dashes.is_empty();
         if dashed {
@@ -385,7 +629,7 @@ impl Walk<'_> {
         if dashed {
             text.push_str("Q\n");
         }
-        Ok(text.into_bytes())
+        Ok((text.into_bytes(), along))
     }
 
     /// The outline §8.5.3.2's stroke marks, as the subpaths a fill of it would paint.

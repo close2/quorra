@@ -43,7 +43,8 @@
 //! catalog, never by quoting the text, which would be one more copy of it — so that redacting it
 //! there is the reader's decision rather than an accident.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::rc::Rc;
 
 use pdf_model::content::Interpretation;
 use pdf_syntax::Document;
@@ -105,7 +106,7 @@ pub(super) fn redactions(document: &Document, page: &Dictionary) -> Vec<ObjectId
 
 /// Whether an annotation's `/Rect` (§12.5.2, default user space) meets one of `boxes`.
 pub(super) fn meets(document: &Document, annotation: &Dictionary, boxes: &[[f32; 4]]) -> bool {
-    let Some(rect) = numbers(document, annotation, "Rect").filter(|rect| rect.len() == 4) else {
+    let Some(rect) = numbers(document, annotation, "Rect").filter(|rect| rect.len() >= 4) else {
         return false;
     };
     let rect = [
@@ -378,39 +379,134 @@ fn describing_entries(document: &Document, attributes: &Dictionary) -> Vec<&'sta
         .collect()
 }
 
-/// The describing entries `element` takes from the class map of the structure tree root `tree`
-/// (§14.7.6.2: `/C` names one class or an array of them, and `/ClassMap` gives each an attribute
-/// object or an array of them), each as the class and the entry.
-fn class_descriptions(document: &Document, tree: &Dictionary, element: &Dictionary) -> Vec<String> {
-    let map = document.get_key(tree, "ClassMap");
-    let Some(map) = map.as_dict() else {
-        return Vec::new();
-    };
-    let as_list = |object: Object| match object {
-        Object::Array(items) => items.to_vec(),
-        other => vec![other],
-    };
-    let mut out = Vec::new();
-    for class in as_list(document.get_key(element, "C")) {
-        let class = document.resolve(&class);
-        let Some(class) = class.as_name() else {
-            continue;
+/// The most descriptions of the class map the report names one by one; the rest are counted.
+///
+/// The elements that name one class can be as many as the file has, and each is a sentence of the
+/// report, so the figure bounds what a report holds and what a reader is asked to read.
+const MAX_NAMED_DESCRIPTIONS: usize = 256;
+
+/// Describing entries classes give, each as the class and the key.
+type Described = Vec<(Vec<u8>, &'static str)>;
+
+/// What the class map of a structure tree gives the elements naming its classes (§14.7.6.2: `/C`
+/// names one class or an array of them, and `/ClassMap` gives each an attribute object or an array
+/// of them), of the entries that describe content.
+///
+/// A class is a set of attributes and an element belongs to it once however often `/C` repeats
+/// it, so each class is counted once an element and each key once a class. The arrays may be
+/// objects that any number of elements and classes name, so each is read once for the document:
+/// the reading is linear in the file, not in the paths through it (ADR 9668).
+struct ClassMap<'a> {
+    document: &'a Document,
+    map: Option<Dictionary>,
+    /// The describing keys of each `/ClassMap` value that is an object.
+    attributes: HashMap<ObjectId, Rc<BTreeSet<&'static str>>>,
+    /// The describing keys of each class read.
+    classes: HashMap<Vec<u8>, Rc<BTreeSet<&'static str>>>,
+    /// The entries each `/C` that is an object gives, as the class and the key.
+    named: HashMap<ObjectId, Rc<Described>>,
+}
+
+impl<'a> ClassMap<'a> {
+    fn new(document: &'a Document, tree: &Dictionary) -> Self {
+        Self {
+            document,
+            map: document.get_key(tree, "ClassMap").as_dict().cloned(),
+            attributes: HashMap::new(),
+            classes: HashMap::new(),
+            named: HashMap::new(),
+        }
+    }
+
+    /// The describing entries the classes `element` names give it, each once.
+    fn describing(&mut self, element: &Dictionary) -> Rc<Described> {
+        let Some(stated) = element.get("C").filter(|_| self.map.is_some()) else {
+            return Rc::default();
         };
-        let Some(stated) = map.get_by_name(class) else {
-            continue;
-        };
-        for attributes in as_list(document.resolve(stated)) {
-            let attributes = document.resolve(&attributes);
-            let Some(attributes) = attributes.as_dict() else {
+        let shared = stated.as_reference();
+        if let Some(known) = shared.and_then(|id| self.named.get(&id)) {
+            return Rc::clone(known);
+        }
+        let mut seen: HashSet<Vec<u8>> = HashSet::new();
+        let mut out = Vec::new();
+        for class in as_list(self.document.resolve(stated)) {
+            let class = self.document.resolve(&class);
+            let Some(class) = class.as_name() else {
                 continue;
             };
-            out.extend(describing_entries(document, attributes).iter().map(|key| {
-                format!(
-                    "the /{key} of the class /{}",
-                    String::from_utf8_lossy(class.as_bytes())
-                )
-            }));
+            if seen.insert(class.as_bytes().to_vec()) {
+                let keys = self.of_class(class);
+                out.extend(keys.iter().map(|key| (class.as_bytes().to_vec(), *key)));
+            }
         }
+        let out = Rc::new(out);
+        if let Some(id) = shared {
+            self.named.insert(id, Rc::clone(&out));
+        }
+        out
+    }
+
+    /// The describing entries of one class's attribute objects.
+    fn of_class(&mut self, class: &Name) -> Rc<BTreeSet<&'static str>> {
+        if let Some(known) = self.classes.get(class.as_bytes()) {
+            return Rc::clone(known);
+        }
+        let stated = self.map.as_ref().and_then(|map| map.get_by_name(class));
+        let shared = stated.and_then(Object::as_reference);
+        let read = shared.and_then(|id| self.attributes.get(&id)).cloned();
+        let keys = read.unwrap_or_else(|| {
+            let mut keys = BTreeSet::new();
+            let stated = stated.map_or(Object::Null, |stated| self.document.resolve(stated));
+            for attributes in as_list(stated) {
+                if let Some(attributes) = self.document.resolve(&attributes).as_dict() {
+                    keys.extend(describing_entries(self.document, attributes));
+                }
+            }
+            Rc::new(keys)
+        });
+        if let Some(id) = shared {
+            self.attributes.insert(id, Rc::clone(&keys));
+        }
+        self.classes
+            .insert(class.as_bytes().to_vec(), Rc::clone(&keys));
+        keys
+    }
+}
+
+/// An entry that is one value or an array of them, as the values.
+fn as_list(object: Object) -> Vec<Object> {
+    match object {
+        Object::Array(items) => items.to_vec(),
+        other => vec![other],
+    }
+}
+
+/// The sentences naming what the class map still says of the elements at `places`, held to
+/// [`MAX_NAMED_DESCRIPTIONS`] with the count of the rest.
+fn class_descriptions<'f>(
+    document: &Document,
+    tree: &Dictionary,
+    elements: impl Iterator<Item = &'f Found>,
+) -> Vec<String> {
+    let mut classes = ClassMap::new(document, tree);
+    let mut out = Vec::new();
+    let mut past = 0usize;
+    for element in elements {
+        let given = classes.describing(&element.dict);
+        let room = MAX_NAMED_DESCRIPTIONS.saturating_sub(out.len());
+        past = past.saturating_add(given.len().saturating_sub(room));
+        out.extend(given.iter().take(room).map(|(class, key)| {
+            format!(
+                "the /{key} of the class /{}, which {} names in its /C",
+                String::from_utf8_lossy(class),
+                element.place.named()
+            )
+        }));
+    }
+    if past > 0 {
+        out.push(format!(
+            "{past} more description(s) the class map gives elements the removal reached"
+        ));
     }
     out
 }
@@ -484,6 +580,74 @@ pub(super) fn carried_payloads(
         }
     }
     out
+}
+
+/// The most files one `/AF` is named by in the report; the rest are counted.
+const MAX_NAMED_FILES: usize = 8;
+
+/// The files an `/AF` entry names (§14.13.1: an array of file specification dictionaries, or one),
+/// for the report: each by its `/UF`, else its `/F` (§7.11.3), else its object.
+pub(super) fn file_names(document: &Document, stated: &Object) -> String {
+    let resolved = document.resolve(stated);
+    let files = match &resolved {
+        Object::Array(items) => &items[..],
+        _ => std::slice::from_ref(stated),
+    };
+    let named: Vec<String> = files
+        .iter()
+        .take(MAX_NAMED_FILES)
+        .map(|file| {
+            let specification = document.resolve(file);
+            let name = specification.as_dict().and_then(|dict| {
+                ["UF", "F"].iter().find_map(|key| {
+                    let Object::String(bytes) = document.get_key(dict, key) else {
+                        return None;
+                    };
+                    Some(shown(pdf_syntax::text_string(&bytes)))
+                })
+            });
+            match (name, file.as_reference()) {
+                (Some(name), _) => format!("the associated file \"{name}\""),
+                (None, Some(id)) => format!("the associated file of object {}", id.number),
+                (None, None) => "an associated file with no name".to_owned(),
+            }
+        })
+        .collect();
+    let named = named.join(", ");
+    match files.len().saturating_sub(MAX_NAMED_FILES) {
+        0 => named,
+        more => format!("{named} and {more} more"),
+    }
+}
+
+/// Each image and form written without its `/AF` whose associated files the output still writes,
+/// because something else names them — the `/EmbeddedFiles` name tree most often (ADR 9665).
+pub(super) fn carried_files(
+    document: &Document,
+    owners: &[ObjectId],
+    written: &dyn Fn(ObjectId) -> bool,
+) -> Vec<String> {
+    owners
+        .iter()
+        .filter_map(|owner| {
+            let object = document.get(*owner);
+            let files = object.as_stream()?.dict.get("AF")?;
+            let carried: Vec<String> = reached(document, vec![files.clone()])
+                .into_iter()
+                .filter(|id| written(*id))
+                .map(|id| format!("{} {} R", id.number, id.generation))
+                .collect();
+            (!carried.is_empty()).then(|| {
+                format!(
+                    "{}, which object {} was written without because the removal reached it, is \
+                     still written in {}",
+                    file_names(document, files),
+                    owner.number,
+                    carried.join(", ")
+                )
+            })
+        })
+        .collect()
 }
 
 /// The renditions the `Screen` annotation's action `from` plays: §12.6.4.14's `/R` of it and of
@@ -706,23 +870,19 @@ pub(super) fn removed_values(document: &Document, removed: &HashSet<ObjectId>) -
                     .as_name()
                     .is_some_and(|name| name.as_bytes() == b"Widget")
             {
-                for key in ["V", "DV"] {
-                    let value = document.get_key(&dict, key);
-                    let strings: Vec<&[u8]> = match &value {
-                        Object::String(bytes) => vec![bytes.as_ref()],
+                for key in ["V", "DV", "RV"] {
+                    let stated = document.get_key(&dict, key);
+                    let texts: Vec<String> = match &stated {
                         Object::Array(items) => items
                             .iter()
-                            .filter_map(|item| match item {
-                                Object::String(bytes) => Some(bytes.as_ref()),
-                                _ => None,
-                            })
+                            .filter_map(|item| value_text(document, &document.resolve(item)))
                             .collect(),
-                        _ => Vec::new(),
+                        value => value_text(document, value).into_iter().collect(),
                     };
-                    for bytes in strings {
+                    for text in texts {
+                        let text = if key == "RV" { unmarked(&text) } else { text };
                         out.extend(
-                            pdf_syntax::text_string(bytes)
-                                .lines()
+                            text.lines()
                                 .map(str::trim)
                                 .filter(|line| line.chars().any(char::is_alphanumeric))
                                 .map(str::to_owned),
@@ -738,6 +898,46 @@ pub(super) fn removed_values(document: &Document, removed: &HashSet<ObjectId>) -
     out.sort();
     out.dedup();
     out
+}
+
+/// A field value as text: Table 226's text string, or the text stream §12.7.5.3 lets a text field's
+/// value be. `None` for a value that is neither, and for a stream that does not decode.
+fn value_text(document: &Document, value: &Object) -> Option<String> {
+    match value {
+        Object::String(bytes) => Some(pdf_syntax::text_string(bytes)),
+        Object::Stream(stream) => Some(pdf_syntax::text_string(
+            &document.decoded_stream_data(stream)?,
+        )),
+        _ => None,
+    }
+}
+
+/// The words of a rich text value (§12.7.4.3's `/RV`, an XHTML body): the markup taken out, a line
+/// ended at each paragraph and break, and XML's five named character references read.
+fn unmarked(rich: &str) -> String {
+    let mut out = String::new();
+    let mut rest = rich;
+    while let Some((text, tagged)) = rest.split_once('<') {
+        out.push_str(text);
+        let (tag, after) = tagged.split_once('>').unwrap_or((tagged, ""));
+        let name = tag.trim_start_matches('/').trim_end_matches('/');
+        if matches!(name.split_whitespace().next(), Some("p" | "br" | "body")) {
+            out.push('\n');
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    [
+        ("&lt;", "<"),
+        ("&gt;", ">"),
+        ("&quot;", "\""),
+        ("&apos;", "'"),
+        ("&amp;", "&"),
+    ]
+    .iter()
+    .fold(out, |text, (named, stands_for)| {
+        text.replace(named, stands_for)
+    })
 }
 
 /// Each script the output would carry that spells one of `values`, the values of the fields the
@@ -1294,8 +1494,17 @@ pub(super) struct Elements {
     /// Each element ISO 14289 requires a description of that the output keeps without the one
     /// the producer wrote, because that description covered what the removal took (A1767).
     pub(super) undescribed: Vec<String>,
-    /// Each description of what the removal reached that the class map still gives an element.
-    pub(super) kept: Vec<String>,
+    /// What the output keeps of the elements the removal reached.
+    pub(super) kept: Kept,
+}
+
+/// What the output keeps that an element the removal reached states of its content, for the report.
+#[derive(Default)]
+pub(super) struct Kept {
+    /// Each description the class map still gives an element, or a field's other widget still shows.
+    pub(super) descriptions: Vec<String>,
+    /// Each element's associated files (§14.13.6).
+    pub(super) files: Vec<String>,
 }
 
 /// One element the walk found, with what it needs once every element has been read.
@@ -1488,15 +1697,28 @@ fn written(
         .filter(|item| item.keys.contains(&&b"Alt"[..]))
         .map(|item| &item.place)
         .collect();
-    let kept = found
+    let files = found
         .iter()
         .filter(|element| undescribing.contains(&element.place))
-        .flat_map(|element| {
-            class_descriptions(document, tree, &element.dict)
-                .into_iter()
-                .map(|entry| format!("{entry}, which {} names in its /C", element.place.named()))
+        .filter_map(|element| {
+            let files = element
+                .dict
+                .get("AF")
+                .filter(|value| **value != Object::Null)?;
+            Some(format!(
+                "{}, part of whose content the removal took, names {} in its /AF",
+                element.place.named(),
+                file_names(document, files)
+            ))
         })
         .collect();
+    let descriptions = class_descriptions(
+        document,
+        tree,
+        found
+            .iter()
+            .filter(|element| undescribing.contains(&element.place)),
+    );
     let mut undescribed = Vec::new();
     let mut restated = restate(document, &wanted, tree, &mut undescribed);
     for element in &new_elements {
@@ -1518,7 +1740,10 @@ fn written(
         moved,
         pruned,
         undescribed,
-        kept,
+        kept: Kept {
+            descriptions,
+            files,
+        },
     }
 }
 

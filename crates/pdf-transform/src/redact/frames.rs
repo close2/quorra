@@ -9,8 +9,9 @@ use pdf_render::Transform;
 use pdf_syntax::object::{Dictionary, Name, Object};
 
 use super::{
-    AddedForms, AddedMasks, AddedStates, Edits, Entered, FormEdit, Frame, GraphicsState, MAX_DEPTH,
-    Operand, Overrides, TextState, Walk, apply_edits, holds, overlaps, stated_matrix,
+    AddedForms, AddedMasks, AddedStates, Edits, Entered, FormEdit, Frame, GraphicsState, InForce,
+    MAX_DEPTH, Operand, Overrides, Saved, TextState, Walk, apply_edits, holds, overlaps,
+    page_resources, stated_matrix, stated_resources,
 };
 
 impl Walk<'_> {
@@ -106,7 +107,8 @@ impl Walk<'_> {
     /// and Table 93's `/Resources` is what its names resolve in — the page's dictionary where it
     /// states none, which is the direction §7.8.3's NOTE 3 gives and the reading ADR 0255 fixed.
     /// The graphics state is otherwise inherited, so the text state a `Tf` outside the form set
-    /// is still in force inside it.
+    /// is still in force inside it, and `Do` puts back the state it found: the same clause has it
+    /// restore "the saved graphics state, as if by invoking the Q operator".
     ///
     /// Refused by name: a form whose content does not decode, and a form that draws itself
     /// (§8.10.1 states no recursion, and a walk that followed one would not end).
@@ -146,13 +148,7 @@ impl Walk<'_> {
         };
 
         let matrix = stated_matrix(self.document, &stream.dict);
-        let resources = self
-            .document
-            .get_key(&stream.dict, "Resources")
-            .as_dict()
-            .cloned()
-            .unwrap_or_else(|| (*self.page.resources).clone());
-
+        let resources = self.resources_of(&stream.dict);
         let group = self
             .document
             .get_key(&stream.dict, "Group")
@@ -163,8 +159,12 @@ impl Walk<'_> {
                     .as_name()
                     .is_some_and(|name| name.as_bytes() == b"Transparency")
             });
-        let saved = self.enter_frame(resources, matrix.then(self.ctm), entered, group);
-        let shared = !form_id.is_some_and(|id| self.owns(id));
+        let saved = self.enter_frame(resources, matrix.then(self.ctm), Some(entered), group);
+        // A mask's group is reached through an `/ExtGState` table, a graphics state dictionary and
+        // a soft-mask dictionary, any of which another page may share, so what the group draws is
+        // copied for this page as the group itself is.
+        let shared = matches!(entered, Entered::MaskGroup { .. })
+            || !form_id.is_some_and(|id| self.owns(id, "XObject"));
         let reached_from = self.reached.len();
         if let Some(id) = form_id {
             self.forms_open.push(id);
@@ -179,8 +179,7 @@ impl Walk<'_> {
         if form_id.is_some() {
             self.forms_open.pop();
         }
-        let (edits, states, (named, overrides, masks), resources) =
-            self.leave_frame(saved, entered);
+        let (edits, states, (named, overrides, masks), resources) = self.leave_frame(saved);
         walked?;
 
         let edited = (!edits.is_empty()).then(|| apply_edits(&data, edits));
@@ -203,11 +202,9 @@ impl Walk<'_> {
                  object this removal cannot replace; the page is refused"
             ));
         };
-        // A mask's group is reached through an `/ExtGState` entry, a graphics state dictionary
-        // and a soft-mask dictionary, any of which another page may share; a copy for this page
-        // is correct whichever of them is shared, because the original is carried into the
-        // output only where something else still reaches it.
-        let private = matches!(entered, Entered::MaskGroup { .. }) || !self.owns(id);
+        // A copy for this page is correct whether or not something shares the original, because
+        // the original is carried into the output only where something else still reaches it.
+        let private = shared;
         let edit = FormEdit {
             id,
             content,
@@ -229,43 +226,57 @@ impl Walk<'_> {
     ///
     /// §8.10.1: a form inherits the graphics state, and its own `q`/`Q` nesting is its own — so
     /// the state carries in and the stack is set aside. Two things differ from inheritance: a
-    /// transparency group starts from Table 51's initial alpha constants, which the table says a
-    /// reader resets at the beginning of such a group's execution, and a soft mask's group is evaluated from the initial graphics state,
+    /// transparency group starts from Table 51's initial alpha constants, blend mode and soft mask,
+    /// which the table says a reader resets at the beginning of such a group's execution, and a soft mask's group is evaluated from the initial graphics state,
     /// text state included, under its own coordinate system (§11.6.5.1), which is what the
-    /// interpreter runs it under.
+    /// interpreter runs it under. A tiling pattern's cell is a third: it starts from the state its
+    /// parent content stream began with rather than the one its pattern is painted in (§8.7.3.1). It is entered by no operator of
+    /// its own, and `entered` is `None`.
     pub(super) fn enter_frame(
         &mut self,
-        resources: Dictionary,
+        resources: InForce,
         ctm: Transform,
-        entered: Entered,
+        entered: Option<Entered>,
         group: bool,
     ) -> Frame {
         let saved = Frame {
             edits: std::mem::take(&mut self.edits),
-            resources: std::mem::replace(&mut self.resources, resources),
-            ctm: std::mem::replace(&mut self.ctm, ctm),
-            ctm_stack: std::mem::take(&mut self.ctm_stack),
+            resources: InForce {
+                names: std::mem::replace(&mut self.resources, resources.names),
+                held: std::mem::replace(&mut self.resources_held, resources.held),
+            },
             path: self.path.take(),
-            graphics: self.graphics.clone(),
-            graphics_stack: std::mem::take(&mut self.graphics_stack),
-            text: self.text_state(),
+            state: self.state(),
+            saved: std::mem::take(&mut self.saved),
+            current_state: self.current_state.clone(),
             added_states: std::mem::take(&mut self.added_states),
             added_forms: std::mem::take(&mut self.added_forms),
             added_overrides: std::mem::take(&mut self.added_overrides),
             added_masks: std::mem::take(&mut self.added_masks),
+            drawn_outside: std::mem::take(&mut self.drawn_outside),
+            shading_operands: std::mem::take(&mut self.shading_operands),
             stream_base: std::mem::replace(&mut self.stream_base, ctm),
+            stream_graphics: self.stream_graphics.clone(),
             scope: self.scope,
         };
+        self.ctm = ctm;
+        self.text_object = None;
         self.scopes_entered = self.scopes_entered.saturating_add(1);
         self.scope = self.scopes_entered;
         if group {
             self.graphics.stroking_alpha = 1.0;
             self.graphics.fill_alpha = 1.0;
+            self.graphics.blend = None;
+            self.graphics.soft_masked = false;
         }
-        if matches!(entered, Entered::MaskGroup { .. }) {
+        if matches!(entered, Some(Entered::MaskGroup { .. })) {
             self.graphics = GraphicsState::default();
             self.set_text_state(TextState::default());
         }
+        if entered.is_none() {
+            self.graphics = self.stream_graphics.clone();
+        }
+        self.stream_graphics = self.graphics.clone();
         saved
     }
 
@@ -274,29 +285,29 @@ impl Walk<'_> {
     pub(super) fn leave_frame(
         &mut self,
         saved: Frame,
-        entered: Entered,
     ) -> (
         Edits,
         AddedStates,
         (AddedForms, Overrides, AddedMasks),
         Dictionary,
     ) {
+        self.settle_shadings();
+        self.drawn_outside = saved.drawn_outside;
+        self.shading_operands = saved.shading_operands;
         let edits = std::mem::replace(&mut self.edits, saved.edits);
         let states = std::mem::replace(&mut self.added_states, saved.added_states);
         let named = std::mem::replace(&mut self.added_forms, saved.added_forms);
         let overrides = std::mem::replace(&mut self.added_overrides, saved.added_overrides);
         let masks = std::mem::replace(&mut self.added_masks, saved.added_masks);
         self.stream_base = saved.stream_base;
+        self.stream_graphics = saved.stream_graphics;
         self.scope = saved.scope;
-        let resources = std::mem::replace(&mut self.resources, saved.resources);
-        self.ctm = saved.ctm;
-        self.ctm_stack = saved.ctm_stack;
+        let resources = std::mem::replace(&mut self.resources, saved.resources.names);
+        self.resources_held = saved.resources.held;
         self.path = saved.path;
-        self.graphics = saved.graphics;
-        self.graphics_stack = saved.graphics_stack;
-        if matches!(entered, Entered::MaskGroup { .. }) {
-            self.set_text_state(saved.text);
-        }
+        self.saved = saved.saved;
+        self.current_state = saved.current_state;
+        self.restore(saved.state);
         (edits, states, (named, overrides, masks), resources)
     }
 
@@ -346,6 +357,31 @@ impl Walk<'_> {
             }
         }
         Ok(())
+    }
+
+    /// The resources a form's or a cell's stream resolves its names in: the ones its dictionary
+    /// states, or the page's where it states none (§7.8.3, ADR 0255).
+    pub(super) fn resources_of(&self, dict: &Dictionary) -> InForce {
+        stated_resources(self.document, dict, self.counts)
+            .unwrap_or_else(|| page_resources(self.document, self.page, self.counts))
+    }
+
+    /// The graphics state now in force, as one value: what a `q` saves and `Do` puts back.
+    pub(super) fn state(&self) -> Saved {
+        Saved {
+            ctm: self.ctm,
+            graphics: self.graphics.clone(),
+            text: self.text_state(),
+            text_object: self.text_object,
+        }
+    }
+
+    /// Puts a saved graphics state in force.
+    pub(super) fn restore(&mut self, saved: Saved) {
+        self.ctm = saved.ctm;
+        self.graphics = saved.graphics;
+        self.set_text_state(saved.text);
+        self.text_object = saved.text_object;
     }
 
     /// The text state the walk tracks, as one value, for a stream that starts from its own.

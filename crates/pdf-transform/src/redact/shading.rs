@@ -103,6 +103,12 @@ impl Walk<'_> {
             paths::write_polygons(&mut replacement, &cut);
             replacement.push_str("W n\n");
             bytes.extend_from_slice(replacement.as_bytes());
+            self.shading_operands.push(super::located::Operand {
+                edit: self.edits.len(),
+                at: bytes.len(),
+                name: name.clone(),
+                placement: self.ctm,
+            });
             bytes.extend_from_slice(own);
             bytes.extend_from_slice(b"\nQ\n");
         }

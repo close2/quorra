@@ -49,16 +49,17 @@ impl Walk<'_> {
         )
     }
 
-    /// Whether the page's `/XObject` resource subdictionary is not itself a shared object.
-    pub(super) fn xobject_private(&self) -> bool {
-        let resources = self.document.get_key(&self.page.dict, "Resources");
-        match resources.as_dict().and_then(|dict| dict.get("XObject")) {
-            Some(Object::Reference(id)) => self.counts.get(&id.number).copied() == Some(1),
-            _ => true,
-        }
+    /// Whether a `/BM` value is `Normal`, or `Compatible`, which §11.3.5.2 gives the same effect.
+    /// In an array the first name decides, since every processor recognises these two.
+    fn is_normal(&self, mode: &Object) -> bool {
+        let first = mode.as_array().and_then(<[Object]>::first);
+        let mode = first.map_or_else(|| mode.clone(), |first| self.document.resolve(first));
+        mode.as_name()
+            .is_some_and(|name| matches!(name.as_bytes(), b"Normal" | b"Compatible"))
     }
 
-    /// `gs`: the named graphics state's line parameters and alphas, and its soft mask entered.
+    /// `gs`: the named graphics state's font, line parameters and alphas, and its soft mask
+    /// entered.
     pub(super) fn ext_gstate(
         &mut self,
         operands: &[(Operand, usize)],
@@ -81,6 +82,7 @@ impl Walk<'_> {
         };
         self.current_state = entry;
         self.enter_soft_mask(dict, (name_start, keyword_start.saturating_add(2)))?;
+        self.select_state_font(dict)?;
         // Table 58 states these in §8.4.3's own terms — `/LW` "[t]he line width", `/LC` "[t]he
         // line cap style", `/LJ` "[t]he line join style", `/ML` "[t]he miter limit", `/D` "[t]he
         // line dash pattern" — so they set exactly what the operators beside them set and are
@@ -117,6 +119,14 @@ impl Walk<'_> {
         }
         if let Some(value) = other.or(stroking) {
             self.graphics.fill_overprint = value;
+        }
+        match self.document.get_key(dict, "BM") {
+            Object::Null => {}
+            mode => self.graphics.blend = (!self.is_normal(&mode)).then_some(mode),
+        }
+        match self.document.get_key(dict, "SMask") {
+            Object::Null => {}
+            mask => self.graphics.soft_masked = mask.as_dict().is_some(),
         }
         let dash = self.document.get_key(dict, "D");
         if let Some([array, phase]) = dash.as_array() {

@@ -26,8 +26,9 @@
 //! named it.
 
 use pdf_syntax::lexer::{Lexer, Token};
-use pdf_syntax::object::{Object, ObjectId};
+use pdf_syntax::object::{Name, Object, ObjectId};
 
+use super::traces::file_names;
 use super::{Operand, Walk, collect_array, skip_dictionary};
 
 /// The property-list entries that describe a sequence's content (§14.9.3, §14.9.4, §14.9.5).
@@ -52,6 +53,8 @@ pub(super) struct Open {
     mcid: Option<i64>,
     /// Whether a named property list states a describing entry.
     named_describes: bool,
+    /// The files a sequence tagged `/AF` names in `/Properties`, where it is one (§14.13.5).
+    files: Option<String>,
     /// The bytes of the operator that opened it, its operands with it, as a range of the stream.
     operator: (usize, usize),
     before: Tally,
@@ -142,6 +145,7 @@ impl Walk<'_> {
             describing: Vec::new(),
             mcid: None,
             named_describes: false,
+            files: None,
             operator: (
                 operands.first().map_or(keyword_start, |(_, start)| *start),
                 keyword_start.saturating_add(3),
@@ -161,6 +165,12 @@ impl Walk<'_> {
             }
             Some((Operand::Name(name), _)) => {
                 let properties = self.document.get_key(&self.resources, "Properties");
+                if matches!(operands.first(), Some((Operand::Name(tag), _)) if tag == b"AF") {
+                    open.files = properties
+                        .as_dict()
+                        .and_then(|table| table.get_by_name(&Name::new(name.as_slice())))
+                        .map(|files| file_names(self.document, files));
+                }
                 let list = properties
                     .as_dict()
                     .map(|table| self.document.get_key(table, &String::from_utf8_lossy(name)));
@@ -196,6 +206,15 @@ impl Walk<'_> {
                  sequence; the page is refused rather than written with that text"
                     .to_owned(),
             );
+        }
+        if let Some(files) = open.files {
+            let sequence = format!(
+                "a marked-content sequence tagged /AF, part or all of which the removal took, names \
+                 {files}"
+            );
+            if !self.associated.contains(&sequence) {
+                self.associated.push(sequence);
+            }
         }
         if !open.describing.is_empty() {
             self.described = self.described.saturating_add(1);
