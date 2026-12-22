@@ -12,7 +12,7 @@
 mod tokens;
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::ops::Range;
 use std::sync::Arc;
@@ -265,34 +265,71 @@ pub struct Tree {
     /// Whether a reference no entity defines was kept as the characters it is written in
     /// ([`unescape_noting`]), for the reader holding the document to log (ADR 3795).
     pub kept_reference: bool,
-    /// The prefix of every attribute that is spelled with one, as its element's index, its
-    /// position among that element's attributes and the prefix, in document order. Kept here
-    /// rather than on each element because almost no attribute has one, and an element's size is
+    /// Every attribute that is spelled with a prefix, in document order. Kept here rather than
+    /// on each element because almost no attribute has one, and an element's size is
     /// a template read's memory (ADR 4107); what reads it is the data loader's document range,
     /// which a namespace decides (XFA 3.3 pages 134–135, ADR 7437).
-    pub(crate) prefixed: Vec<(usize, usize, Name)>,
-    /// The content of every `exData` element as its packet writes it, markup and references
-    /// unread — or, where it holds no element, its character data (`markup_of`) — by the
-    /// element's index in document order. Rich text is read from the original
-    /// XML and not from the tree, which keeps only an element's direct character data (XFA 3.3
-    /// pages 218 and 220), and kept here rather than on each element for [`Self::prefixed`]'s
-    /// reason: almost no element is one.
-    pub(crate) markup: Vec<(usize, String)>,
+    pub(crate) prefixed: Vec<Prefixed>,
+    /// The content of every `exData` element that holds elements, as its packet writes it, markup
+    /// and references unread: where in [`Self::foreign`] it lies, by the element's index. Rich
+    /// text is read from the original XML and not from the tree, which keeps only an element's
+    /// direct character data (XFA 3.3 pages 218 and 220), and kept here rather than on each
+    /// element for [`Self::prefixed`]'s reason: almost no element is one.
+    pub(crate) markup: HashMap<usize, Range<usize>>,
+    /// The content of each `exData` that holds elements and is inside no other, one after
+    /// another. An `exData` inside one is a range of its text and no copy, so that nesting them
+    /// asks for no more than the packet's own bytes (ADR 9613).
+    foreign: String,
+}
+
+/// An attribute spelled with a prefix, and the namespace the prefix names where it stands.
+#[derive(Debug, Clone)]
+pub(crate) struct Prefixed {
+    /// Its element's index.
+    element: usize,
+    /// Its position among that element's attributes.
+    at: usize,
+    prefix: Name,
+    /// The name of the nearest declaration of the prefix on the element or an ancestor
+    /// (Namespaces in XML 1.0 section 6.1), looked up once as the element is read (ADR 9613);
+    /// `None` where nothing declares it.
+    namespace: Option<Name>,
+}
+
+/// Counts one declaration kept or looked at, in a test build.
+fn look_up() {
+    #[cfg(test)]
+    LOOKED_UP.with(|count| count.set(count.get().saturating_add(1)));
 }
 
 impl Tree {
+    /// The tree of `elements`, read from the packet `text`.
+    fn of(
+        elements: Vec<Element>,
+        text: &str,
+        prefixed: Vec<Prefixed>,
+        kept_reference: bool,
+    ) -> Self {
+        let (markup, foreign) = markup_of(&elements, text);
+        Self {
+            elements,
+            kept_reference,
+            prefixed,
+            markup,
+            foreign,
+        }
+    }
+
     /// The content of the `exData` element at `at` as its packet writes it, markup included, or
     /// its character data where it holds no element (page 708); `None` where `at` is no `exData`
     /// element of this tree or is empty.
     #[must_use]
     pub fn markup(&self, at: usize) -> Option<&str> {
-        // not a repair: an element not in the list is no `exData` or an empty one, which holds
-        //   no markup; nothing stands in its place.
-        let found = self
-            .markup
-            .binary_search_by(|(element, _)| element.cmp(&at))
-            .ok()?;
-        self.markup.get(found).map(|(_, written)| written.as_str())
+        if let Some(range) = self.markup.get(&at) {
+            return self.foreign.get(range.clone());
+        }
+        let element = self.get(at).filter(|element| element.local == "exData")?;
+        (element.content.is_some() || !element.text.is_empty()).then_some(element.text.as_str())
     }
 
     /// The element at an index this tree handed out.
@@ -359,38 +396,27 @@ impl Tree {
     /// The prefix the attribute at position `at` of element `element` is spelled with, if any.
     #[must_use]
     pub(crate) fn attribute_prefix(&self, element: usize, at: usize) -> Option<&str> {
+        self.prefixed(element, at)
+            .map(|found| found.prefix.as_str())
+    }
+
+    /// The namespace name the prefix of the attribute at position `at` of element `element` is
+    /// bound to there (Namespaces in XML 1.0 section 6.1); `None` where it has no prefix, or
+    /// one nothing declares.
+    #[must_use]
+    pub(crate) fn attribute_namespace(&self, element: usize, at: usize) -> Option<&str> {
+        self.prefixed(element, at)?.namespace.as_deref()
+    }
+
+    /// What is kept of an attribute that is spelled with a prefix.
+    fn prefixed(&self, element: usize, at: usize) -> Option<&Prefixed> {
         // not a repair: an attribute missing from the list was spelled without a prefix, which is
         //   the answer `None` gives; nothing is put in place of a value.
         let found = self
             .prefixed
-            .binary_search_by(|(e, a, _)| (*e, *a).cmp(&(element, at)))
+            .binary_search_by(|kept| (kept.element, kept.at).cmp(&(element, at)))
             .ok()?;
-        self.prefixed.get(found).map(|(_, _, prefix)| &**prefix)
-    }
-
-    /// The namespace name `prefix` is bound to at the element `element`: the nearest declaration
-    /// on it or an ancestor (Namespaces in XML 1.0 section 6.1). `parents` is each element's
-    /// parent, by index.
-    #[must_use]
-    pub(crate) fn namespace(
-        &self,
-        element: usize,
-        prefix: &str,
-        parents: &[Option<usize>],
-    ) -> Option<&str> {
-        let mut at = Some(element);
-        while let Some(index) = at {
-            let declared = self
-                .get(index)?
-                .declarations
-                .iter()
-                .find(|(declared, _)| declared.as_str() == prefix);
-            if let Some((_, name)) = declared {
-                return Some(name);
-            }
-            at = parents.get(index).copied().flatten();
-        }
-        None
+        self.prefixed.get(found)
     }
 
     /// Each element's parent, by index; `None` for the root.
@@ -429,18 +455,16 @@ impl Tree {
         // encloses this one's, and the outermost comes first.
         for ancestor in self.elements.get(..at)? {
             if ancestor.start <= element.start && element.end <= ancestor.end {
-                for (prefix, name) in &ancestor.declarations {
-                    inherited.retain(|(kept, _)| kept != prefix);
-                    inherited.push((prefix, name));
-                }
+                let declared = ancestor.declarations.iter();
+                inherited.extend(declared.map(|(prefix, name)| (prefix.as_str(), name.as_str())));
             }
         }
-        inherited.retain(|(prefix, _)| {
-            !element
-                .declarations
-                .iter()
-                .any(|(own, _)| own.as_str() == *prefix)
-        });
+        // The nearest declaration of a prefix is the last, and the element's own nearer still.
+        let own = element.declarations.iter();
+        let mut nearer: HashSet<&str> = own.map(|(prefix, _)| prefix.as_str()).collect();
+        inherited.reverse();
+        inherited.retain(|(prefix, _)| nearer.insert(prefix));
+        inherited.reverse();
         let name_end = element
             .start
             .checked_add(1)?
@@ -527,7 +551,7 @@ pub fn parse(bytes: &[u8]) -> Result<Tree, XmlError> {
                 let mut expanded = String::with_capacity(value.len());
                 kept_reference |= expand(&attribute_spaces(value), references, &mut expanded);
                 if let Some(declared) = declared(prefix, local) {
-                    element.declarations.push((declared, expanded.clone()));
+                    tag.scopes.declare(element, open.len(), declared, &expanded);
                 }
                 unique(&mut tag.spelled, prefix, local)?;
                 attributes.push((names.get(local), expanded));
@@ -546,6 +570,8 @@ pub fn parse(bytes: &[u8]) -> Result<Tree, XmlError> {
                 content_from.pop();
                 let element = elements.get_mut(index).ok_or_else(unbalanced)?;
                 element.attributes = tag.moved(index, &mut attributes, &mut names);
+                // `open` no longer holds the element, whose declarations were made inside it.
+                tag.scopes.leave(open.len());
                 element.end = span.end;
                 element.start_end = span;
             }
@@ -556,13 +582,9 @@ pub fn parse(bytes: &[u8]) -> Result<Tree, XmlError> {
             } => {
                 let index = open.pop().ok_or_else(unbalanced)?;
                 let from = content_from.pop().ok_or_else(unbalanced)?;
+                tag.scopes.leave(open.len());
                 let element = elements.get_mut(index).ok_or_else(unbalanced)?;
-                // The tokenizer does not pair end tags with start tags; a mismatch is a packet
-                // whose structure is not the one its text claims, and a splice into it would
-                // land somewhere nobody meant.
-                if !closes(&element.qualified, prefix, local) {
-                    return Err(mismatched(&element.qualified, prefix, local));
-                }
+                closed_by(&element.qualified, prefix, local)?;
                 // Nothing is added to an element's text once it is closed, and its text
                 // grew by doubling as its pieces were met: a script's or an image's text
                 // held up to twice its length (ADR 4107).
@@ -583,36 +605,44 @@ pub fn parse(bytes: &[u8]) -> Result<Tree, XmlError> {
     if !open.is_empty() {
         return Err(XmlError::Malformed("an element is left open".to_owned()));
     }
-    Ok(Tree {
-        markup: markup_of(&elements, text),
-        elements,
-        kept_reference,
-        prefixed: tag.prefixed,
-    })
+    Ok(Tree::of(elements, text, tag.prefixed, kept_reference))
 }
 
-/// What becomes [`Tree::markup`]: the content of each `exData` of `elements`, in document order,
-/// out of the packet `text` they were read from.
+/// What becomes [`Tree::markup`] and [`Tree::foreign`]: the content of each `exData` of
+/// `elements` that holds elements, out of the packet `text` they were read from.
 ///
 /// Page 708: the element "may enclose foreign data which is PCDATA that represents the actual
 /// data content of the specified content type". Content that holds no element is such character
 /// data, and its characters — a CDATA section taken as written, references expanded — are the
-/// document of that type, markup and all (ADR 8521); content that holds elements is the markup as
-/// the packet writes it.
-fn markup_of(elements: &[Element], text: &str) -> Vec<(usize, String)> {
-    elements
+/// document of that type, markup and all (ADR 8521), which the element's own text is; content
+/// that holds elements is the markup as the packet writes it.
+fn markup_of(elements: &[Element], text: &str) -> (HashMap<usize, Range<usize>>, String) {
+    let mut markup = HashMap::new();
+    let mut foreign = String::new();
+    // The outermost `exData` last met: its content's range in the packet, and where it is held.
+    let mut outermost = (0..0, 0);
+    let holding = elements
         .iter()
         .enumerate()
-        .filter(|(_, element)| element.local == "exData")
-        .filter_map(|(at, element)| {
-            let written = text.get(element.content.clone()?)?;
-            if element.children.is_empty() {
-                Some((at, element.text.clone()))
-            } else {
-                Some((at, written.to_owned()))
-            }
-        })
-        .collect()
+        .filter(|(_, element)| element.local == "exData" && !element.children.is_empty());
+    for (at, element) in holding {
+        let Some(content) = element.content.clone() else {
+            continue;
+        };
+        // Elements are in document order and nest, so one that ends inside the last outermost
+        // one's content is inside it.
+        if content.end > outermost.0.end {
+            let Some(written) = text.get(content.clone()) else {
+                continue;
+            };
+            outermost = (content.clone(), foreign.len());
+            foreign.push_str(written);
+        }
+        let from = content.start.saturating_sub(outermost.0.start);
+        let from = outermost.1.saturating_add(from);
+        markup.insert(at, from..from.saturating_add(content.len()));
+    }
+    (markup, foreign)
 }
 
 /// Whether an end tag of `prefix` and `local` closes the element whose start tag spelled
@@ -629,14 +659,61 @@ fn closes(qualified: &str, prefix: &str, local: &str) -> bool {
     }
 }
 
-/// The refusal of an end tag of `prefix` and `local` that does not close `qualified`.
-fn mismatched(qualified: &Name, prefix: &str, local: &str) -> XmlError {
+/// Refuses an end tag of `prefix` and `local` that does not close `qualified`.
+///
+/// The tokenizer does not pair end tags with start tags; a mismatch is a packet whose structure
+/// is not the one its text claims, and a splice into it would land somewhere nobody meant.
+fn closed_by(qualified: &Name, prefix: &str, local: &str) -> Result<(), XmlError> {
+    if closes(qualified, prefix, local) {
+        return Ok(());
+    }
     let closing = if prefix.is_empty() {
         local.to_owned()
     } else {
         format!("{prefix}:{local}")
     };
-    XmlError::Malformed(format!("<{qualified}> is closed by </{closing}>"))
+    Err(XmlError::Malformed(format!(
+        "<{qualified}> is closed by </{closing}>"
+    )))
+}
+
+/// The namespace declarations in scope as [`parse`] reads: each prefix with its declarations on
+/// the open elements, the nearest last, so that a prefix is resolved by one lookup whatever the
+/// elements above declare (ADR 9613).
+#[derive(Default)]
+struct Scopes<'text> {
+    by_prefix: HashMap<&'text str, Vec<Name>>,
+    /// Every declaration in scope, in document order: how many elements were open where it was
+    /// made, its own among them, and its prefix.
+    made: Vec<(usize, &'text str)>,
+}
+
+impl<'text> Scopes<'text> {
+    /// Adds the declaration of `prefix` as `namespace` that `element`, the innermost of `open`
+    /// elements, makes.
+    fn declare(&mut self, element: &mut Element, open: usize, prefix: &'text str, namespace: &str) {
+        look_up();
+        let declaration = (prefix.to_owned(), namespace.to_owned());
+        element.declarations.push(declaration);
+        let names = self.by_prefix.entry(prefix).or_default();
+        names.push(Name(Arc::from(namespace)));
+        self.made.push((open, prefix));
+    }
+
+    /// Forgets the declarations of an element just closed, `open` being left open.
+    fn leave(&mut self, open: usize) {
+        while let Some((_, prefix)) = self.made.pop_if(|(made, _)| *made > open) {
+            if let Some(names) = self.by_prefix.get_mut(prefix) {
+                names.pop();
+            }
+        }
+    }
+
+    /// The namespace name `prefix` is bound to.
+    fn namespace(&self, prefix: &str) -> Option<Name> {
+        look_up();
+        self.by_prefix.get(prefix)?.last().cloned()
+    }
 }
 
 /// The names of the start tag being read, and the prefixes of every tag's attributes so far.
@@ -645,7 +722,8 @@ struct Tag<'text> {
     /// Each attribute's prefix and local name as spelled, which [`unique`] compares with.
     spelled: Vec<(&'text str, &'text str)>,
     /// What becomes [`Tree::prefixed`].
-    prefixed: Vec<(usize, usize, Name)>,
+    prefixed: Vec<Prefixed>,
+    scopes: Scopes<'text>,
 }
 
 impl<'text> Tag<'text> {
@@ -661,7 +739,12 @@ impl<'text> Tag<'text> {
     ) -> Vec<(Name, String)> {
         for (at, &(prefix, _)) in self.spelled.iter().enumerate() {
             if !prefix.is_empty() {
-                self.prefixed.push((index, at, names.get(prefix)));
+                self.prefixed.push(Prefixed {
+                    element: index,
+                    at,
+                    prefix: names.get(prefix),
+                    namespace: self.scopes.namespace(prefix),
+                });
             }
         }
         self.spelled.clear();
@@ -673,11 +756,11 @@ impl<'text> Tag<'text> {
 
 /// The prefix an attribute declares a namespace for — empty for `xmlns` itself, the default — or
 /// `None` where it declares none (Namespaces in XML 1.0 section 3).
-fn declared(prefix: &str, local: &str) -> Option<String> {
+fn declared<'text>(prefix: &str, local: &'text str) -> Option<&'text str> {
     if prefix == "xmlns" {
-        Some(local.to_owned())
+        Some(local)
     } else if prefix.is_empty() && local == "xmlns" {
-        Some(String::new())
+        Some("")
     } else {
         None
     }
@@ -940,6 +1023,13 @@ pub(crate) fn is_name(name: &str) -> bool {
 }
 
 #[cfg(test)]
+thread_local! {
+    /// How many namespace declarations [`parse`] has kept or looked at on this thread: what the
+    /// test of a prefix's cost counts.
+    static LOOKED_UP: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
 mod tests {
     use super::{XmlError, escape, parse};
     use std::sync::Arc;
@@ -966,18 +1056,20 @@ mod tests {
     fn an_attributes_prefix_resolves_to_its_namespace() {
         let tree = parse(
             b"<a xmlns:q=\"urn:outer\"><b plain=\"1\" q:x=\"2\"/>\
-                           <c xmlns:q=\"urn:inner\" q:y=\"3\"/></a>",
+                           <c xmlns:q=\"urn:inner\" q:y=\"3\"/>\
+                           <d undeclared:z=\"4\" q:x=\"5\"/></a>",
         )
         .expect("XML");
-        let parents = tree.parents();
         assert_eq!(tree.attribute_prefix(1, 0), None);
         assert_eq!(tree.attribute_prefix(1, 1), Some("q"));
-        assert_eq!(tree.namespace(1, "q", &parents), Some("urn:outer"));
+        assert_eq!(tree.attribute_namespace(1, 1), Some("urn:outer"));
         // `c`'s own declaration is its attribute 0, prefixed `xmlns`; its `q:y` is attribute 1.
         assert_eq!(tree.attribute_prefix(2, 0), Some("xmlns"));
         assert_eq!(tree.attribute_prefix(2, 1), Some("q"));
-        assert_eq!(tree.namespace(2, "q", &parents), Some("urn:inner"));
-        assert_eq!(tree.namespace(1, "undeclared", &parents), None);
+        assert_eq!(tree.attribute_namespace(2, 1), Some("urn:inner"));
+        assert_eq!(tree.attribute_namespace(3, 0), None);
+        // `c`'s declaration ended with it.
+        assert_eq!(tree.attribute_namespace(3, 1), Some("urn:outer"));
     }
 
     /// A start tag's end and an element's content are the ranges a splice needs, and an
@@ -1194,5 +1286,63 @@ mod tests {
         let tree = parse(b"<a>&#65;&#x41;&#x9;&#x10FFFF;</a>").expect("well formed");
         assert_eq!(tree.get(0).expect("a").text, "AA\t\u{10FFFF}");
         assert!(!tree.kept_reference);
+    }
+
+    /// An `exData` inside another adds no copy of its content: what the tree holds of the nested
+    /// ones is at most what the packet writes.
+    #[test]
+    fn nested_ex_data_is_held_once() {
+        let mut text = "x".repeat(1000);
+        for _ in 0..10 {
+            text = format!("<exData>{text}</exData>");
+        }
+        let tree = parse(text.as_bytes()).expect("well formed");
+        assert!(
+            tree.foreign.len() < 2 * text.len(),
+            "{} bytes held of a packet of {}",
+            tree.foreign.len(),
+            text.len()
+        );
+        // The outermost holds markup, and each holds what lies between its own tags.
+        let inner = format!("{}</exData>", "x".repeat(1000));
+        assert!(tree.markup(0).expect("markup").ends_with("</exData>"));
+        assert!(tree.markup(8).expect("markup").ends_with(&inner));
+        assert_eq!(tree.markup(9), Some("x".repeat(1000).as_str()));
+    }
+
+    /// An attribute's prefix is resolved once an element and not once an attribute: the
+    /// declarations looked at do not grow with the attributes that share a prefix.
+    #[test]
+    fn a_prefix_is_resolved_without_a_scan_of_every_declaration() {
+        use std::fmt::Write as _;
+        let mut text = String::new();
+        for level in 0..100 {
+            let _ = write!(text, "<a{level}");
+            for at in 0..100 {
+                let _ = write!(text, " xmlns:p{level}q{at}=\"urn:{level}:{at}\"");
+            }
+            text.push('>');
+        }
+        for _ in 0..100 {
+            text.push_str("<e");
+            for at in 0..100 {
+                let _ = write!(text, " p0q0:a{at}=\"\"");
+            }
+            text.push_str("/>");
+        }
+        for level in (0..100).rev() {
+            let _ = write!(text, "</a{level}>");
+        }
+        let before = super::LOOKED_UP.with(std::cell::Cell::get);
+        let tree = parse(text.as_bytes()).expect("well formed");
+        for element in 100..200 {
+            for at in 0..100 {
+                assert_eq!(tree.attribute_namespace(element, at), Some("urn:0:0"));
+            }
+        }
+        let looked = super::LOOKED_UP.with(std::cell::Cell::get) - before;
+        // One declaration for each of the 10 000 made, and one lookup for each of the 10 000
+        // attributes; a scan is a hundred times the second.
+        assert!(looked <= 30_000, "{looked} declarations looked at");
     }
 }

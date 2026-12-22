@@ -198,6 +198,7 @@ fn build(template: &Template, subform: usize, nodes: &mut Vec<FormNode>, offset:
             children: Vec::new(),
             instance,
             data: None,
+            binds_a_group: false,
             matched: None,
             presence: container.presence,
             value: container.default.clone(),

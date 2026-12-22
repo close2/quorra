@@ -85,6 +85,8 @@ mod barcode;
 mod check;
 mod picture;
 
+pub(super) use picture::Pictures;
+
 /// The quarter circle's control-point distance for a cubic Bézier, as a fraction of the radius:
 /// `4/3 · tan(π/8)`.
 const KAPPA: f64 = 0.552_284_749_830_793_4;
@@ -107,16 +109,17 @@ const SELECTED: Rgb = [204, 204, 204];
 /// Draws `node`'s border, its widget's border and check box, an open list's selected rows, its image, its barcode and its
 /// figure into `list`, on a page `height` points tall, under `place`, the node's turn in user
 /// space (pages 55 and 732), and returns why its image or its barcode was not drawn where it was
-/// not, and the repairs decoding its images made.
+/// not, and the repairs decoding its images made. `pictures` holds what the page's images decode to.
 ///
 /// # Errors
 ///
 /// [`DisplayListError`]: the list would hold more clips than it can number.
-pub(super) fn node(
+pub(super) fn node<'page>(
     list: &mut DisplayList,
-    node: &Node,
+    node: &'page Node,
     height: f64,
     place: Transform,
+    pictures: &mut Pictures<'page>,
 ) -> Result<Painted, DisplayListError> {
     let mut painter = Painter {
         list,
@@ -142,7 +145,7 @@ pub(super) fn node(
     let mut refused = node
         .image
         .as_ref()
-        .and_then(|image| painter.image(image, height).err());
+        .and_then(|image| painter.image(image, height, pictures).err());
     // Chapter 12: a barcode's symbol is its widget's content, drawn on top of the widget's
     // border; a symbol not drawn is said by name.
     if let Some(barcode) = &node.barcode {
@@ -156,7 +159,7 @@ pub(super) fn node(
     match &node.caption_graphic {
         None => {}
         Some(CaptionGraphic::Image(image)) => {
-            if let Err(refusal) = painter.image(image, height) {
+            if let Err(refusal) = painter.image(image, height, pictures) {
                 refused.get_or_insert(refusal);
             }
         }
@@ -223,14 +226,20 @@ impl Painter<'_> {
         Ok(())
     }
 
-    /// Decodes `image` and draws it where its `aspect` places it in its region (pages 750–751).
-    fn image(&mut self, image: &PlacedImage, height: f64) -> Result<(), String> {
-        let decoded = picture::decoded(&image.content)?;
+    /// Draws `image`, decoded once a page, where its `aspect` places it in its region (pages
+    /// 750–751).
+    fn image<'page>(
+        &mut self,
+        image: &'page PlacedImage,
+        height: f64,
+        pictures: &mut Pictures<'page>,
+    ) -> Result<(), String> {
+        let decoded = pictures.of(&image.content)?;
         self.repaired.extend(decoded.repaired);
         let at = picture::placed(image.content.aspect, decoded.actual, image.region);
         // The unit square, its top row at y = 1, onto the placed rectangle in user space.
         self.list.push(Command::Image {
-            image: ImageSource::Decoded(decoded.image),
+            image: ImageSource::Decoded(decoded.image.clone()),
             transform: Transform::new(
                 narrow(at.w),
                 0.0,

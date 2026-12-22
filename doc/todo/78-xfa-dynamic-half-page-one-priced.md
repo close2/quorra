@@ -216,6 +216,12 @@ inside, an inactive node's `initialize` not counted among the scripts withheld (
   names the rest. A relative `setProperty` `ref` (a Form DOM SOM resolver) and `..` in `valueRef` are
   declined by name.
 
+**Built (ADRs 9613–9618)**, reviews 3169's and 3173's findings on the merge: every lookup over data nodes linear, the
+merge's steps, its values' text and inheritance's bytes bounded and said; a data group named as an exclusion group its
+long format, read and written (page 197); a value read through its `bind` picture or its `transform`'s (pages 176 and
+527); a page background's field bound by `dataRef` or `global` alone, after the foreground (page 271). Left: `bindItems`
+compares stored text as written with a converted value.
+
 ## 4b. The layout, slice by slice
 
 **The shape (A1607, ADR 4277).** `xfa-form` takes the packets' XML and gives back a layout tree of
@@ -316,11 +322,12 @@ a text widget in a border, its own `border` drawn about that region under the va
 53–54); a check box its `size` square by `shape`, its `mark` drawn where the value is the on value
 (pages 650–651, 759); a choice list displayed open drawn closed and said to be (page 653); an `inline`
 caption of one line before the content's first line, on its baseline (pages 643–644); a `draw`'s
-`image` and an `imageEdit` field's value decoded — JPEG in the confined worker, PNG under a budget —
+`image` and an `imageEdit` field's value decoded — JPEG in the confined worker, PNG under a budget,
+each picture once and a page's together under one bound (ADR 9619) —
 and placed by `aspect` (pages 750–751), an unsized image 0 as page 54 allows; a BMP by this tree's
 own decoder (`BITMAPINFOHEADER`, uncompressed, 1 to 24 bits a pixel, page 1234's [BMP]; ADR 8637),
 a stated pixel offset of 0 read as a packed bitmap and recorded as a repair (ADR 8638); a TIFF's
-first image in strips, uncompressed, LZW, Deflate or PackBits (ADR 8813); a GIF as the picture its
+first image in strips, uncompressed, LZW, Deflate or PackBits (ADR 8813), turned by its `Orientation`; a GIF as the picture its
 stream shows before any wait (ADR 8814). An external
 `href` is never fetched, and it, a `package` encoding, a CMYK JPEG and every other kind are refused
 by name.

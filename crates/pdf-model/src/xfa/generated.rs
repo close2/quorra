@@ -123,6 +123,7 @@ pub fn display_list(page: &layout::Page, fonts: &FormFonts<'_>) -> Result<Conver
     let mut unsupplied: Vec<Unsupplied> = Vec::new();
     let mut unpainted: Vec<Unpainted> = Vec::new();
     let mut repaired: Vec<&'static RepairClass> = Vec::new();
+    let mut pictures = drawing::Pictures::new();
     for (at, node) in page
         .nodes
         .iter()
@@ -132,7 +133,7 @@ pub fn display_list(page: &layout::Page, fonts: &FormFonts<'_>) -> Result<Conver
         let place = page
             .matrix(at)
             .map_or(Transform::IDENTITY, |matrix| turned(matrix, height));
-        let painted = drawing::node(&mut list, node, height, place)?;
+        let painted = drawing::node(&mut list, node, height, place, &mut pictures)?;
         if let Some(refusal) = painted.refused {
             unpainted.push(Unpainted {
                 source: node.source,

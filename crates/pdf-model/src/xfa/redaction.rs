@@ -593,8 +593,8 @@ fn splices_of(by_stream: &mut Vec<(ObjectId, Splices)>, stream: ObjectId) -> &mu
 /// it binds cannot be told, so neither can whether it shares a value the splice empties, and the
 /// answer that cannot leave a kept field showing removed data is the one that sends the resource
 /// whole (ADR 6400). A name that resolves to a node displaying no data value — one that is no
-/// field or exclusion group, or one of the page background, which takes no part in data binding —
-/// shares none, and is passed over as `bound` itself says.
+/// field or exclusion group, or one of the page background that states no data reference (XFA 3.3
+/// page 271) — shares none, and is passed over as `bound` itself says.
 fn shared_elsewhere(
     document: &Document,
     template: &Template,
@@ -614,11 +614,7 @@ fn shared_elsewhere(
         let Some(target) = template.resolve(&other) else {
             continue;
         };
-        let displays_data = template
-            .get(target)
-            .is_some_and(|node| matches!(node.class, Class::Field | Class::ExclGroup))
-            && !template.in_page_background(target);
-        if !displays_data {
+        if !template.displays_data(target) {
             continue;
         }
         match bindings.bound(target) {
@@ -1020,6 +1016,40 @@ mod tests {
         assert_eq!(
             emptied("<v>1</v><w>2</w>", vec![11..12, 3..4]),
             "<v></v><w></w>"
+        );
+    }
+
+    /// XFA 3.3 page 271: a page background's field displays the data an explicit reference names, so
+    /// one that names the emptied value would show what was removed, and one that names none shows
+    /// no data and leaves the splice as it is.
+    #[test]
+    fn a_kept_page_background_field_shares_the_value_its_reference_names() {
+        let redacting_f_under = |binding: &str| {
+            let template = format!(
+                "<template xmlns=\"http://www.xfa.org/schema/xfa-template/3.3/\">\
+                 <subform name=\"form1\"><pageSet name=\"S\"><pageArea name=\"P\">\
+                 <field name=\"G\"><ui><textEdit/></ui>{binding}</field></pageArea></pageSet>\
+                 <field name=\"F\"><ui><textEdit/></ui></field></subform></template>"
+            );
+            let data = "<xfa:datasets xmlns:xfa=\"http://www.xfa.org/schema/xfa-data/1.0/\">\
+                        <xfa:data><form1><F>secret</F></form1></xfa:data></xfa:datasets>";
+            let document = hybrid_with_widgets(
+                "[(template) 5 0 R (datasets) 6 0 R]",
+                &[&template, data],
+                &["F[0]", "S[0].P[0].G[0]"],
+            );
+            redacting_f(&document)
+        };
+        let shared = redacting_f_under("<bind match=\"dataRef\" ref=\"$record.F\"/>");
+        assert!(
+            matches!(&shared, Some(Redacted::Whole(super::Unclearable::SharedData { other }))
+                if other == "form1[0].S[0].P[0].G[0]"),
+            "{shared:?}"
+        );
+        let named_alike = redacting_f_under("");
+        assert!(
+            matches!(&named_alike, Some(Redacted::Spliced(rewritten)) if !rewritten.is_empty()),
+            "{named_alike:?}"
         );
     }
 

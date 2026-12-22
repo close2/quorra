@@ -49,9 +49,7 @@
 
 use std::collections::HashMap;
 
-use super::{
-    AdjustData, Bind, Class, Container, Data, DataNode, FormNode, Matched, Merge, binds_a_group,
-};
+use super::{AdjustData, Bind, Class, Container, Data, DataNode, FormNode, Matched, Merge, wanted};
 
 /// A move that would take a data node out of the record being merged.
 const OUT_OF_THE_RECORD: &str = "re-normalisation would move a data node bound by name from \
@@ -181,7 +179,7 @@ impl Merge<'_, '_> {
         if self.in_page_set(parent) || self.in_short_format_group(parent) {
             return None;
         }
-        Some((name, parent, c.class == Class::Subform || binds_a_group(c)))
+        Some((name, parent, wanted(c).makes_a_group()))
     }
 
     /// Step 4 for one form node: its data node made, moved, or left.

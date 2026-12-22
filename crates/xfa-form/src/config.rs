@@ -99,12 +99,51 @@ pub enum AdjustData {
     Unlisted(String),
 }
 
+/// The default bind pictures a `config` packet gives data elements by name: each `transform`'s
+/// `ref` and its `picture`, in document order (page 527).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BindPictures(Vec<(String, String)>);
+
+impl BindPictures {
+    /// Whether the packet gives any.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The default bind picture page 527 gives a data element named `name`; `None` where no
+    /// `transform` names it.
+    ///
+    /// # Errors
+    ///
+    /// Two `transform`s naming it with different pictures: the element's reference says that
+    /// overlapping transforms are order-sensitive and recommends against them, and states nothing
+    /// that orders two pictures, so this program names the field rather than choosing one.
+    pub(crate) fn of(&self, name: &str) -> Result<Option<&str>, String> {
+        let mut named = self
+            .0
+            .iter()
+            .filter(|(reference, _)| reference == name)
+            .map(|(_, picture)| picture.as_str());
+        let Some(first) = named.next() else {
+            return Ok(None);
+        };
+        if named.any(|other| other != first) {
+            return Err(format!(
+                "its XFA config packet gives the data element {name:?} more than one default \
+                 bind picture (XFA 3.3 page 527), and nothing there orders them"
+            ));
+        }
+        Ok(Some(first))
+    }
+}
+
 /// What a form's `config` packet states about its data and its validations.
 #[derive(Debug, Clone)]
 pub struct Config {
     /// Each `transform`'s `ref` and the default bind picture its `picture` gives, in document
     /// order (page 527).
-    pictures: Vec<(String, String)>,
+    pictures: BindPictures,
     /// The extended mapping rules the `data` elements state that this program does not carry
     /// out, by element name (pages 508–509).
     unfollowed: Vec<String>,
@@ -138,7 +177,7 @@ impl Default for Config {
     /// nothing else.
     fn default() -> Self {
         Self {
-            pictures: Vec::new(),
+            pictures: BindPictures::default(),
             unfollowed: Vec::new(),
             record_rules: Vec::new(),
             ranges: Vec::new(),
@@ -280,6 +319,7 @@ impl Config {
                                 (rule.attribute("ref"), picture.is_empty())
                             {
                                 self.pictures
+                                    .0
                                     .push((reference.to_owned(), picture.to_owned()));
                             }
                         } else {
@@ -299,7 +339,7 @@ impl Config {
 
     /// Reduces the `record` and `range` elements every `common`'s `data` states to one rule
     /// each. Two that differ are named as a rule not followed, as two pictures for one element
-    /// are ([`Config::bind_picture`]): nothing in XFA 3.3 orders the `common` elements.
+    /// are ([`BindPictures::of`]): nothing in XFA 3.3 orders the `common` elements.
     fn settle_records(&mut self) {
         let mut rules = std::mem::take(&mut self.record_rules).into_iter();
         if let Some(first) = rules.next() {
@@ -366,30 +406,10 @@ impl Config {
         })
     }
 
-    /// The default bind picture page 527 gives a data element named `name`; `None` where no
-    /// `transform` names it.
-    ///
-    /// # Errors
-    ///
-    /// Two `transform`s naming it with different pictures: the element's reference says that
-    /// overlapping transforms are order-sensitive and recommends against them, and states nothing
-    /// that orders two pictures, so this program names the field rather than choosing one.
-    pub(crate) fn bind_picture(&self, name: &str) -> Result<Option<&str>, String> {
-        let mut named = self
-            .pictures
-            .iter()
-            .filter(|(reference, _)| reference == name)
-            .map(|(_, picture)| picture.as_str());
-        let Some(first) = named.next() else {
-            return Ok(None);
-        };
-        if named.any(|other| other != first) {
-            return Err(format!(
-                "its XFA config packet gives the data element {name:?} more than one default \
-                 bind picture (XFA 3.3 page 527), and nothing there orders them"
-            ));
-        }
-        Ok(Some(first))
+    /// The default bind pictures the packet gives data elements (page 527).
+    #[must_use]
+    pub fn bind_pictures(&self) -> &BindPictures {
+        &self.pictures
     }
 
     /// Whether the form asks for its validations before a save (page 1340's `preSave`).
@@ -492,7 +512,7 @@ mod tests {
         assert!(!read.validates_on_save());
         assert!(read.validates_on_submit());
         assert!(!read.validates_on_print());
-        assert_eq!(read.bind_picture("prix"), Ok(None));
+        assert_eq!(read.bind_pictures().of("prix"), Ok(None));
         assert_eq!(read.messaging(), Messaging::Individually);
     }
 
@@ -504,8 +524,8 @@ mod tests {
              </transform></data><validationMessaging>allMessagesTogether</validationMessaging>\
              </common><validate>preSubmit preSave</validate></present></config>",
         );
-        assert_eq!(read.bind_picture("prix"), Ok(Some("$999.99")));
-        assert_eq!(read.bind_picture("price"), Ok(None));
+        assert_eq!(read.bind_pictures().of("prix"), Ok(Some("$999.99")));
+        assert_eq!(read.bind_pictures().of("price"), Ok(None));
         assert!(read.validates_on_save());
         assert_eq!(read.messaging(), Messaging::Together);
     }
@@ -589,7 +609,7 @@ mod tests {
             said.contains("startNode, xsl, transform's rename"),
             "{said}"
         );
-        assert!(read.bind_picture("a").is_err());
+        assert!(read.bind_pictures().of("a").is_err());
     }
 
     /// Pages 530–531: a `record` element is a node level or an element type, and a `range` a

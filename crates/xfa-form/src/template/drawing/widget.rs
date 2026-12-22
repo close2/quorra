@@ -217,7 +217,7 @@ pub enum Aspect {
 }
 
 /// How an image's content is encoded: its `transferEncoding` (page 751).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Transfer {
     /// `base64`, the default: RFC 2045's base64.
     #[default]

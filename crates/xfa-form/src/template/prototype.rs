@@ -50,8 +50,9 @@ mod by_som;
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::ops::Range;
 
-use crate::xml::{Element, Tree};
+use crate::xml::{Element, Name, Tree};
 use by_som::{Context, Packet};
 
 /// The longest chain of prototypes resolved one inside another.
@@ -68,6 +69,15 @@ pub(crate) const MAX_CHAIN: usize = 64;
 /// merge's own node bound ([`crate::merge::MAX_FORM_NODES`]), which a form made of so many
 /// containers would pass anyway (principle 3).
 pub(crate) const MAX_COPIED: usize = crate::merge::MAX_FORM_NODES;
+
+/// The most bytes inheritance may add to one template: the text, the attributes and the markup
+/// elements take from their prototypes, and what an element made by copying is itself.
+///
+/// XFA 3.3 states no limit. [`MAX_COPIED`] bounds how many elements are made and not what each
+/// holds: one text of a megabyte that every element of a packet names is a terabyte asked for by
+/// a few kilobytes of references. Four times the largest packet read holds every copy a template
+/// that is one makes of ordinary elements, and is memory a machine has (principle 3, ADR 9614).
+pub(crate) const MAX_INHERITED_BYTES: usize = 4 * crate::packet::MAX_PACKET_BYTES;
 
 /// A prototype reference the template's reading did not follow, and why (pages 226–229).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -154,6 +164,8 @@ pub(crate) fn resolve(tree: &Tree, root: usize) -> Resolved<'_> {
         unfollowed_shape: false,
         followed: false,
         copied: 0,
+        inherited: 0,
+        exhausted: None,
         depth: 0,
     };
     // The template outside its `proto` elements: what a `proto` holds plays no part in the form
@@ -220,6 +232,7 @@ enum Stop {
     Loop,
     Deep,
     Copies,
+    Bytes,
 }
 
 impl Stop {
@@ -231,6 +244,9 @@ impl Stop {
             }
             Self::Deep => "the chain of prototypes is longer than this reader follows",
             Self::Copies => "inheriting it would copy more elements than this reader makes",
+            Self::Bytes => {
+                "inheriting it would add more bytes to the template than this reader holds"
+            }
         }
     }
 }
@@ -253,6 +269,11 @@ struct Run<'t> {
     followed: bool,
     /// How many elements inheritance has copied.
     copied: usize,
+    /// How many bytes inheritance has added.
+    inherited: usize,
+    /// The bound a copy did not fit, once one did not: nothing is inherited from there on, so
+    /// that a prototype past the bound is measured once and not once for each element naming it.
+    exhausted: Option<Stop>,
     /// How many resolutions are nested inside one another.
     depth: usize,
 }
@@ -415,60 +436,101 @@ impl Run<'_> {
         walked
     }
 
-    /// Page 229's inheritance: `at` takes from the ready `prototype` what it does not state.
+    /// Page 229's inheritance: `at` takes from the ready `prototype` what it does not state. Past
+    /// a bound it takes no more, which is recorded.
     fn inherit(&mut self, at: usize, prototype: usize) {
-        let Some(source) = self.out.get(prototype) else {
-            return;
+        let taken = match self.exhausted {
+            Some(stop) => Err(stop),
+            None => self
+                .take_content(at, prototype)
+                .and_then(|()| self.take_children(at, prototype)),
+        };
+        if let Err(stop) = taken {
+            self.exhausted = Some(stop);
+            let element = self
+                .out
+                .get(at)
+                .map_or_else(String::new, |element| element.local.to_string());
+            self.unfollowed_shape |= SHAPING.contains(&element.as_str());
+            self.unfollowed.push(Unfollowed {
+                element,
+                reference: String::new(),
+                reason: stop.reason(),
+                names_nothing: false,
+            });
+        }
+    }
+
+    /// The attributes of `prototype` that `at` does not state, and its content where `at` holds
+    /// none (pages 229–230).
+    fn take_content(&mut self, at: usize, prototype: usize) -> Result<(), Stop> {
+        let (Some(source), Some(element)) = (self.out.get(prototype), self.out.get(at)) else {
+            return Ok(());
         };
         let attributes: Vec<_> = source
             .attributes
             .iter()
             .filter(|(name, _)| !matches!(name.as_str(), "id" | "name" | "use" | "usehref"))
-            .cloned()
+            .filter(|(name, _)| element.attribute(name).is_none())
             .collect();
-        let text = source.text.clone();
-        let inherited_children = source.children.clone();
-        let Some(element) = self.out.elements.get_mut(at) else {
-            return;
-        };
-        for (name, value) in attributes {
-            if element.attribute(&name).is_none() {
-                element.attributes.push((name, value));
+        // Page 230: content overrides, and empty content does not. An `exData`'s content is its
+        // markup where it holds elements.
+        let empty = element.text.trim().is_empty() && !self.out.markup.contains_key(&at);
+        let text = Some(&source.text).filter(|text| empty && !text.trim().is_empty());
+        let markup = self
+            .out
+            .markup
+            .get(&prototype)
+            .filter(|_| empty && element.local == "exData");
+        let bytes = attributes
+            .iter()
+            .map(|(_, value)| attribute_bytes(value))
+            .chain(text.map(String::len))
+            .chain(markup.map(Range::len))
+            .fold(0, usize::saturating_add);
+        self.inherited = within(self.inherited, bytes)?;
+        let attributes: Vec<_> = attributes.into_iter().cloned().collect();
+        let (text, markup) = (text.cloned(), markup.cloned());
+        if let Some(element) = self.out.elements.get_mut(at) {
+            element.attributes.extend(attributes);
+            if let Some(text) = text {
+                element.text = text;
             }
         }
-        // Page 230: content overrides, and empty content does not.
-        if element.text.trim().is_empty() && !text.trim().is_empty() {
-            element.text = text;
+        if let Some(markup) = markup {
+            self.out.markup.insert(at, markup);
         }
-        let own = element.children.clone();
-        let own_keys: HashMap<_, _> = self.keys(&own).into_iter().collect();
-        let mut children = own;
-        for (key, prototype_child) in self.keys(&inherited_children) {
-            match own_keys.get(&key) {
-                Some(&own_child) => {
-                    self.implicit.insert(own_child, prototype_child);
+        Ok(())
+    }
+
+    /// The children of `prototype` that `at` does not override (pages 230–231), copied after its
+    /// own.
+    fn take_children(&mut self, at: usize, prototype: usize) -> Result<(), Stop> {
+        let children = |at: usize| {
+            self.out
+                .get(at)
+                .map_or_default(|element| element.children.clone())
+        };
+        let mut children_of_both = (children(at), children(prototype));
+        let own_keys: HashMap<_, _> = self.keys(&children_of_both.0).into_iter().collect();
+        let mut taken = Ok(());
+        for (key, prototype_child) in self.keys(&children_of_both.1) {
+            if let Some(&own_child) = own_keys.get(&key) {
+                self.implicit.insert(own_child, prototype_child);
+                continue;
+            }
+            match self.copy(prototype_child) {
+                Ok(copy) => children_of_both.0.push(copy),
+                Err(stop) => {
+                    taken = Err(stop);
+                    break;
                 }
-                None => match self.copy(prototype_child) {
-                    Ok(copy) => children.push(copy),
-                    Err(stop) => {
-                        let local = self
-                            .out
-                            .get(prototype_child)
-                            .map_or_else(String::new, |child| child.local.to_string());
-                        self.unfollowed.push(Unfollowed {
-                            element: local,
-                            reference: String::new(),
-                            reason: stop.reason(),
-                            names_nothing: false,
-                        });
-                        break;
-                    }
-                },
             }
         }
         if let Some(element) = self.out.elements.get_mut(at) {
-            element.children = children;
+            element.children = children_of_both.0;
         }
+        taken
     }
 
     /// Page 230's key of each of `children`: its type, its `operation` for a `traverse` (page
@@ -497,25 +559,33 @@ impl Run<'_> {
 
     /// Copies the resolved subtree under `at` past the tree's elements; the copy's root.
     fn copy(&mut self, at: usize) -> Result<usize, Stop> {
-        let size = subtree(&self.out, at).len();
-        if self.copied.saturating_add(size) > MAX_COPIED {
+        let sources = subtree(&self.out, at);
+        let copied = self.copied.saturating_add(sources.len());
+        if copied > MAX_COPIED {
             return Err(Stop::Copies);
         }
-        self.copied = self.copied.saturating_add(size);
+        let bytes = sources
+            .iter()
+            .map(|&source| self.element_bytes(source))
+            .fold(0, usize::saturating_add);
+        self.inherited = within(self.inherited, bytes)?;
+        self.copied = copied;
         let root = self.out.elements.len();
         // Each element is pushed with its source's children; a second pass points them at the
         // copies, which are pushed in the same order the first pass visits them.
-        let mut pending = vec![at];
         let mut map: HashMap<usize, usize> = HashMap::new();
-        while let Some(source) = pending.pop() {
+        for source in sources {
             let Some(element) = self.out.get(source).cloned() else {
                 continue;
             };
-            map.insert(source, self.out.elements.len());
-            pending.extend(element.children.iter().rev());
+            let copy = self.out.elements.len();
+            map.insert(source, copy);
+            if let Some(markup) = self.out.markup.get(&source).cloned() {
+                self.out.markup.insert(copy, markup);
+            }
             self.out.elements.push(element);
         }
-        for copy in &mut self.out.elements[root..] {
+        for copy in self.out.elements.get_mut(root..).into_iter().flatten() {
             for child in &mut copy.children {
                 // Every child of a copied element was copied in the same pass.
                 if let Some(&copied) = map.get(child) {
@@ -525,6 +595,47 @@ impl Run<'_> {
         }
         Ok(root)
     }
+
+    /// What a copy of the element at `at` adds, its children apart: its own size, its strings,
+    /// and the markup of an `exData`, which a copy shares and each reader of one takes whole.
+    fn element_bytes(&self, at: usize) -> usize {
+        let Some(element) = self.out.get(at) else {
+            return 0;
+        };
+        let pairs = |pairs: &[(String, String)]| {
+            pairs
+                .iter()
+                .map(|(name, value)| attribute_bytes(value).saturating_add(name.len()))
+                .fold(0, usize::saturating_add)
+        };
+        element
+            .attributes
+            .iter()
+            .map(|(_, value)| attribute_bytes(value))
+            .chain([
+                size_of::<Element>(),
+                element.text.len(),
+                pairs(&element.declarations),
+                pairs(&element.instructions),
+                element.children.len().saturating_mul(size_of::<usize>()),
+                self.out.markup.get(&at).map_or(0, Range::len),
+            ])
+            .fold(0, usize::saturating_add)
+    }
+}
+
+/// What an attribute of `value` holds besides its name, which every element shares.
+fn attribute_bytes(value: &str) -> usize {
+    size_of::<(Name, String)>().saturating_add(value.len())
+}
+
+/// `held` with `added` more, where that is within [`MAX_INHERITED_BYTES`].
+fn within(held: usize, added: usize) -> Result<usize, Stop> {
+    let held = held.saturating_add(added);
+    if held > MAX_INHERITED_BYTES {
+        return Err(Stop::Bytes);
+    }
+    Ok(held)
 }
 
 #[cfg(test)]
@@ -713,5 +824,68 @@ mod tests {
             resolve(&tree, 0).tree,
             std::borrow::Cow::Borrowed(_)
         ));
+    }
+
+    /// Inherited text and attributes are bytes the template did not write, and they are charged:
+    /// past the bound an element inherits nothing and says so (principle 3).
+    #[test]
+    fn what_is_inherited_is_bounded_in_bytes() {
+        let long = "x".repeat(1 << 20);
+        for prototype in [
+            format!("<text id=\"T\">{long}</text>"),
+            format!("<text id=\"T\" rid=\"{long}\"/>"),
+            // The bytes of a copied subtree, and of the markup an `exData` holds, count alike.
+            format!("<value id=\"T\"><text>{long}</text></value>"),
+            format!("<value id=\"T\"><exData><b>{long}</b></exData></value>"),
+        ] {
+            let local = &prototype[1..prototype.find(' ').expect("a name")];
+            let uses = format!("<{local} use=\"#T\"/>").repeat(150);
+            let (tree, unfollowed) = resolved(&format!(
+                "<template><subform name=\"r\"><proto>{prototype}</proto><draw>{uses}</draw>\
+                 </subform></template>"
+            ));
+            let held: usize = tree
+                .elements
+                .iter()
+                .enumerate()
+                .map(|(at, e)| {
+                    let attributes: usize = e.attributes.iter().map(|(_, v)| v.len()).sum();
+                    let markup = tree.markup(at).map_or(0, str::len);
+                    attributes + e.text.len().max(markup)
+                })
+                .sum();
+            assert!(
+                held <= super::MAX_INHERITED_BYTES + (2 << 20),
+                "{local}: {held} bytes held"
+            );
+            assert!(
+                unfollowed.iter().any(|u| u.reason.contains("bytes")),
+                "{local}: {:?}",
+                unfollowed.first()
+            );
+        }
+    }
+
+    /// Page 229: a copied `exData` holds its prototype's content, markup and all, and page 230:
+    /// one with no content of its own inherits its prototype's.
+    #[test]
+    fn an_inherited_ex_data_keeps_its_markup() {
+        let (tree, unfollowed) = resolved(
+            "<template><subform name=\"r\"><proto>\
+             <value id=\"V\"><exData contentType=\"text/html\"><p>one <b>two</b></p></exData></value>\
+             <exData id=\"E\"><p>three</p></exData></proto>\
+             <draw name=\"a\"><value use=\"#V\"/></draw>\
+             <draw name=\"b\"><value><exData use=\"#E\"/></value></draw>\
+             </subform></template>",
+        );
+        assert!(unfollowed.is_empty(), "{unfollowed:?}");
+        let markup = |name: &str| {
+            let draw = named(&tree, "draw", name);
+            let value = draw.children.first().copied().expect("a value");
+            let data = tree.child(value, "exData").expect("an exData");
+            tree.markup(data).map(str::to_owned)
+        };
+        assert_eq!(markup("a").as_deref(), Some("<p>one <b>two</b></p>"));
+        assert_eq!(markup("b").as_deref(), Some("<p>three</p>"));
     }
 }

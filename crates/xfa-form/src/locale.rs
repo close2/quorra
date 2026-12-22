@@ -20,7 +20,7 @@
 use super::xml::Tree;
 
 /// One `locale` element of the packet, as far as reading a picture clause needs.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Locale {
     /// Its `name`, `-` read as `_` and compared without regard to case (page 155).
     name: String,
@@ -41,7 +41,7 @@ pub(crate) struct Locale {
 }
 
 /// The `localeSet` packet's locales, and the configuration's default locale.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LocaleSet {
     locales: Vec<Locale>,
     /// The `config` packet's `common` `locale`, where it states one.

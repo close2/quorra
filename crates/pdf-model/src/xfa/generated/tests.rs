@@ -17,7 +17,7 @@ const IN: f32 = 72.0;
 
 /// A document whose XFA stream holds a template with `page_area`'s medium and `body` in its root
 /// subform, and whose `/DR` holds Helvetica as `/Helv`.
-fn form(medium: &str, body: &str) -> pdf_syntax::Document {
+pub(super) fn form(medium: &str, body: &str) -> pdf_syntax::Document {
     let xdp = format!(
         "<xdp:xdp xmlns:xdp=\"http://ns.adobe.com/xdp/\"><template><subform name=\"A\">\
          <pageSet><pageArea name=\"P\">{medium}<contentArea w=\"8in\" h=\"10in\"/></pageArea>\

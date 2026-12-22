@@ -29,6 +29,7 @@
 //! none; the page names the dimensions without saying where an image that stores no resolution
 //! keeps them.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use pdf_render::{Image, SampleAlpha, SampleLayout};
@@ -36,8 +37,75 @@ use pdf_syntax::RepairClass;
 use xfa_form::layout::Rect;
 use xfa_form::template::{Aspect, ImageContent, Transfer};
 
-/// The most samples an image is decoded to: the bound a PDF image is held to.
+use crate::xfa::bmp::{self, BmpError};
+use crate::xfa::gif::{self, GifError};
+use crate::xfa::tiff::{self, TiffError};
+
+/// The most samples an image is decoded to: the bound a PDF image is held to. One page's
+/// pictures, each counted once however often it is placed, are held to it together (ADR 9619):
+/// a raster is four bytes a sample for as long as its page's list is, and the layout places a
+/// picture as often as an `occur` asks.
 const MAX_SAMPLES: u64 = 1 << 28;
+
+/// What one page's images decode to: each distinct picture decoded once, its raster shared by
+/// every place it is drawn at, and the samples all of them may still take.
+pub(in crate::xfa::generated) struct Pictures<'page> {
+    /// Each picture asked for, or why it is not drawn.
+    decoded: HashMap<Key<'page>, Result<Decoded, String>>,
+    /// The samples the page may still decode to.
+    left: u64,
+}
+
+/// What decides a picture's raster or its refusal: every field of its content but `aspect`, which
+/// only places it.
+#[derive(PartialEq, Eq, Hash)]
+struct Key<'page> {
+    href: Option<&'page str>,
+    content_type: Option<&'page str>,
+    transfer: Transfer,
+    data: &'page str,
+}
+
+impl<'page> Pictures<'page> {
+    /// A page's pictures, none decoded yet.
+    pub(in crate::xfa::generated) fn new() -> Self {
+        Self::within(MAX_SAMPLES)
+    }
+
+    /// Pictures held to `left` samples together.
+    pub(super) fn within(left: u64) -> Self {
+        Self {
+            decoded: HashMap::new(),
+            left,
+        }
+    }
+
+    /// `content` decoded, once a page.
+    ///
+    /// # Errors
+    ///
+    /// [`decoded`]'s refusal, one that names the page's budget where that is what was passed.
+    pub(super) fn of(&mut self, content: &'page ImageContent) -> Result<&Decoded, &str> {
+        let key = Key {
+            href: content.href.as_deref(),
+            content_type: content.content_type.as_deref(),
+            transfer: content.transfer,
+            data: &content.data,
+        };
+        let left = &mut self.left;
+        self.decoded
+            .entry(key)
+            .or_insert_with(|| {
+                let decoded = decoded(content, *left)?;
+                let taken =
+                    u64::from(decoded.image.width).saturating_mul(u64::from(decoded.image.height));
+                *left = left.saturating_sub(taken);
+                Ok(decoded)
+            })
+            .as_ref()
+            .map_err(String::as_str)
+    }
+}
 
 /// A decoded image and its size in points by `actual`'s reading.
 #[derive(Debug, Clone)]
@@ -50,13 +118,13 @@ pub(super) struct Decoded {
     pub(super) repaired: Option<&'static RepairClass>,
 }
 
-/// Decodes `content`'s image data, or says why not.
+/// Decodes `content`'s image data to no more than `samples` samples, or says why not.
 ///
 /// # Errors
 ///
-/// The refusal, worded for a reader: an external image, a packaging, a kind not decoded, or the
-/// decoder's words.
-pub(super) fn decoded(content: &ImageContent) -> Result<Decoded, String> {
+/// The refusal, worded for a reader: an external image, a packaging, a kind not decoded, a grid
+/// past `samples`, or the decoder's words.
+pub(super) fn decoded(content: &ImageContent, samples: u64) -> Result<Decoded, String> {
     if let Some(href) = &content.href {
         return Err(format!(
             "names an external image ({href}), which is never fetched: the renderer opens no path \
@@ -77,15 +145,15 @@ pub(super) fn decoded(content: &ImageContent) -> Result<Decoded, String> {
         return Err("holds no image data".to_owned());
     }
     if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        jpeg(&bytes)
+        jpeg(&bytes, samples)
     } else if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        png(&bytes)
+        png(&bytes, samples)
     } else if bytes.starts_with(b"BM") {
-        bmp(&bytes)
+        bmp(&bytes, samples)
     } else if bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*") {
-        tiff(&bytes)
+        tiff(&bytes, samples)
     } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-        gif(&bytes)
+        gif(&bytes, samples)
     } else {
         Err(format!(
             "holds an image of type {}, which this program does not decode",
@@ -146,14 +214,28 @@ fn base64(text: &str) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+/// Why a picture of `width` by `height` samples is not decoded where `samples` are left: past the
+/// bound every image is held to, or past what the page's other pictures leave of it.
+fn past(width: u32, height: u32, samples: u64) -> Option<String> {
+    let needed = u64::from(width).saturating_mul(u64::from(height));
+    (needed > samples).then(|| {
+        if needed > MAX_SAMPLES {
+            format!("holds an image of {width} by {height} samples, past the bound of {MAX_SAMPLES}")
+        } else {
+            format!(
+                "holds an image of {width} by {height} samples, where the page's other images leave \
+                 {samples} of the {MAX_SAMPLES} a page's images are held to together"
+            )
+        }
+    })
+}
+
 /// A JPEG decoded by the confined worker.
-fn jpeg(bytes: &[u8]) -> Result<Decoded, String> {
+fn jpeg(bytes: &[u8], samples: u64) -> Result<Decoded, String> {
     if let Some((width, lines)) = pdf_sandbox::jpeg::frame_header(bytes)
-        && u64::from(width).saturating_mul(u64::from(lines)) > MAX_SAMPLES
+        && let Some(refusal) = past(width, lines, samples)
     {
-        return Err(format!(
-            "holds a JPEG of {width} by {lines} samples, past the bound"
-        ));
+        return Err(refusal);
     }
     let request = pdf_sandbox::Request::Jpeg {
         data: bytes,
@@ -182,8 +264,10 @@ fn jpeg(bytes: &[u8]) -> Result<Decoded, String> {
     })
 }
 
-/// A PNG decoded into straight RGBA, no more than [`MAX_SAMPLES`] four bytes each.
-fn png(bytes: &[u8]) -> Result<Decoded, String> {
+/// A PNG decoded into straight RGBA, no more than `samples` pixels: its header's grid is judged
+/// before a row is read, since a grey pixel is one byte where it is decoded and four where it is
+/// kept.
+fn png(bytes: &[u8], samples: u64) -> Result<Decoded, String> {
     // not a repair: a bound wider than the address space is no bound the address space can pass.
     let budget = usize::try_from(MAX_SAMPLES.saturating_mul(4)).unwrap_or(usize::MAX);
     let mut decoder =
@@ -191,6 +275,9 @@ fn png(bytes: &[u8]) -> Result<Decoded, String> {
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let undecoded = |error: png::DecodingError| format!("holds a PNG that did not decode: {error}");
     let mut reader = decoder.read_info().map_err(undecoded)?;
+    if let Some(refusal) = past(reader.info().width, reader.info().height, samples) {
+        return Err(refusal);
+    }
     // not a repair: the module's choice, one sample a point where the image states no `pHYs`.
     let resolution = reader
         .info()
@@ -246,10 +333,12 @@ fn png(bytes: &[u8]) -> Result<Decoded, String> {
     })
 }
 
-/// A BMP decoded into RGBA, no more than [`MAX_SAMPLES`] pixels.
-fn bmp(bytes: &[u8]) -> Result<Decoded, String> {
-    let bitmap =
-        crate::xfa::bmp::decode(bytes, MAX_SAMPLES).map_err(|error| format!("holds {error}"))?;
+/// A BMP decoded into RGBA, no more than `samples` pixels.
+fn bmp(bytes: &[u8], samples: u64) -> Result<Decoded, String> {
+    let bitmap = bmp::decode(bytes, samples).map_err(|error| match error {
+        BmpError::TooLarge(width, height) => refused(width, height, samples, &error),
+        _ => format!("holds {error}"),
+    })?;
     // not a repair: the module's choice, one sample a point where the image states no resolution.
     let resolution = bitmap.resolution.unwrap_or((72.0, 72.0));
     Ok(Decoded {
@@ -261,10 +350,12 @@ fn bmp(bytes: &[u8]) -> Result<Decoded, String> {
     })
 }
 
-/// A TIFF decoded into RGBA, no more than [`MAX_SAMPLES`] pixels (ADR 8813).
-fn tiff(bytes: &[u8]) -> Result<Decoded, String> {
-    let tiff =
-        crate::xfa::tiff::decode(bytes, MAX_SAMPLES).map_err(|error| format!("holds {error}"))?;
+/// A TIFF decoded into RGBA, no more than `samples` pixels (ADR 8813).
+fn tiff(bytes: &[u8], samples: u64) -> Result<Decoded, String> {
+    let tiff = tiff::decode(bytes, samples).map_err(|error| match error {
+        TiffError::TooLarge(width, height) => refused(width, height, samples, &error),
+        _ => format!("holds {error}"),
+    })?;
     // not a repair: the module's choice, one sample a point where the image states no resolution.
     let resolution = tiff.resolution.unwrap_or((72.0, 72.0));
     Ok(Decoded {
@@ -274,11 +365,13 @@ fn tiff(bytes: &[u8]) -> Result<Decoded, String> {
     })
 }
 
-/// A GIF decoded into RGBA, no more than [`MAX_SAMPLES`] pixels (ADR 8814): the picture its
+/// A GIF decoded into RGBA, no more than `samples` pixels (ADR 8814): the picture its
 /// stream shows before any wait, its transparent pixels an opacity of zero.
-fn gif(bytes: &[u8]) -> Result<Decoded, String> {
-    let gif =
-        crate::xfa::gif::decode(bytes, MAX_SAMPLES).map_err(|error| format!("holds {error}"))?;
+fn gif(bytes: &[u8], samples: u64) -> Result<Decoded, String> {
+    let gif = gif::decode(bytes, samples).map_err(|error| match error {
+        GifError::TooLarge(width, height) => refused(width, height, samples, &error),
+        _ => format!("holds {error}"),
+    })?;
     // A GIF states no resolution: one sample a point down, as for every image that states none,
     // and the pixel aspect ratio's width across where the screen descriptor gives one.
     // not a repair: the module's choice, one sample a point where the image states no resolution.
@@ -293,6 +386,13 @@ fn gif(bytes: &[u8]) -> Result<Decoded, String> {
         repaired: None,
         image: raster(gif.width, gif.height, gif.rgba, sample_alpha),
     })
+}
+
+/// [`past`]'s refusal of a grid a decoder found too large, or the decoder's words where its own
+/// arithmetic refused a grid inside `samples`.
+fn refused(width: u32, height: u32, samples: u64, error: &dyn std::error::Error) -> String {
+    // not a repair: a refusal's wording, and nothing is drawn either way.
+    past(width, height, samples).unwrap_or_else(|| format!("holds {error}"))
 }
 
 /// The raster the display list draws.

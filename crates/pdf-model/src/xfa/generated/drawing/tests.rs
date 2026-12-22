@@ -45,7 +45,14 @@ fn drawn(border: Option<Border>, figure: Option<Figure>, cut: Cut) -> DisplayLis
         barcode: None,
         turn: None,
     };
-    super::node(&mut list, &node, HEIGHT, Transform::IDENTITY).expect("drawn");
+    super::node(
+        &mut list,
+        &node,
+        HEIGHT,
+        Transform::IDENTITY,
+        &mut super::Pictures::new(),
+    )
+    .expect("drawn");
     list
 }
 
@@ -509,7 +516,14 @@ fn a_caption_s_line_runs_across_the_caption_s_region() {
         barcode: None,
         turn: None,
     };
-    super::node(&mut list, &node, HEIGHT, Transform::IDENTITY).expect("drawn");
+    super::node(
+        &mut list,
+        &node,
+        HEIGHT,
+        Transform::IDENTITY,
+        &mut super::Pictures::new(),
+    )
+    .expect("drawn");
     let drawn = strokes(&list);
     assert_eq!(drawn.len(), 1);
     let line = drawn.first().expect("one stroke");
@@ -598,9 +612,15 @@ fn field(widget: Option<WidgetFrame>, image: Option<PlacedImage>) -> (DisplayLis
         barcode: None,
         turn: None,
     };
-    let refused = super::node(&mut list, &node, HEIGHT, Transform::IDENTITY)
-        .expect("drawn")
-        .refused;
+    let refused = super::node(
+        &mut list,
+        &node,
+        HEIGHT,
+        Transform::IDENTITY,
+        &mut super::Pictures::new(),
+    )
+    .expect("drawn")
+    .refused;
     (list, refused)
 }
 
@@ -854,9 +874,15 @@ fn barcode(symbol: Result<Vec<Rect>, BarcodeRefusal>) -> (DisplayList, Option<St
         }),
         turn: None,
     };
-    let refused = super::node(&mut list, &node, HEIGHT, Transform::IDENTITY)
-        .expect("drawn")
-        .refused;
+    let refused = super::node(
+        &mut list,
+        &node,
+        HEIGHT,
+        Transform::IDENTITY,
+        &mut super::Pictures::new(),
+    )
+    .expect("drawn")
+    .refused;
     (list, refused)
 }
 
@@ -943,7 +969,7 @@ fn a_bmp_is_drawn_and_an_offset_of_zero_is_a_repair_said() {
     for (offset, repaired) in [(54, None), (0, Some("model/xfa-bmp-offset-zero"))] {
         let mut content = image(Aspect::Actual, bmp(offset)).content;
         content.content_type = Some("image/bmp".to_owned());
-        let decoded = super::picture::decoded(&content).expect("decoded");
+        let decoded = super::picture::decoded(&content, 1 << 28).expect("decoded");
         assert_eq!(decoded.actual, (2.0, 1.0));
         assert_eq!(
             *decoded.image.data,
@@ -1003,7 +1029,7 @@ fn a_tiff_and_a_gif_are_drawn_through_the_layout() {
     ] {
         let mut placed = image(Aspect::Actual, data);
         placed.content.content_type = Some(content_type.to_owned());
-        let decoded = super::picture::decoded(&placed.content).expect("decoded");
+        let decoded = super::picture::decoded(&placed.content, 1 << 28).expect("decoded");
         assert_eq!(decoded.actual, (2.0, 1.0), "{content_type}");
         assert_eq!(*decoded.image.data, expected, "{content_type}");
         let (list, refused) = field(None, Some(placed));
@@ -1015,4 +1041,51 @@ fn a_tiff_and_a_gif_are_drawn_through_the_layout() {
             "{content_type} is drawn"
         );
     }
+}
+
+/// A page's images take one budget together (ADR 9619): a picture placed a hundred times is
+/// decoded once and its raster shared, and one past what the others left is refused by name before
+/// it is decoded.
+#[test]
+fn a_page_decodes_a_picture_once_and_holds_all_of_them_to_one_budget() {
+    let page: Vec<PlacedImage> = (0..100).map(|_| image(Aspect::Fit, gif())).collect();
+    let other = image(Aspect::Fit, tiff());
+    let mut pictures = super::Pictures::within(3);
+    let rasters: Vec<_> = page
+        .iter()
+        .map(|placed| {
+            let decoded = pictures.of(&placed.content).expect("decoded");
+            std::sync::Arc::clone(&decoded.image.data)
+        })
+        .collect();
+    for raster in &rasters {
+        assert!(std::sync::Arc::ptr_eq(raster, &rasters[0]), "one raster");
+    }
+    let refusal = pictures.of(&other.content).expect_err("one sample is left");
+    assert!(
+        refusal.contains("2 by 1 samples") && refusal.contains("leave 1 of"),
+        "{refusal}"
+    );
+}
+
+/// A grey PNG is held to the samples every image is held to by its header's grid, though each of
+/// its pixels is one byte where it is decoded: 16385 by 16385 is past 2^28.
+#[test]
+fn a_grey_png_past_the_bound_is_refused_by_its_header() {
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, 16385, 16385);
+    encoder.set_color(png::ColorType::Grayscale);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().expect("header");
+    // One byte of image data: the reader reaches it after the header, and nothing more is needed.
+    writer
+        .write_chunk(png::chunk::IDAT, &[0x78])
+        .expect("a chunk");
+    drop(writer);
+    let refusal = super::picture::decoded(&image(Aspect::Fit, encoded(&bytes)).content, 1 << 28)
+        .expect_err("past the bound");
+    assert!(
+        refusal.contains("16385 by 16385 samples, past the bound"),
+        "{refusal}"
+    );
 }

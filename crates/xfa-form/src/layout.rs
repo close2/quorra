@@ -1041,7 +1041,8 @@ impl<'a> Run<'a> {
         }
         let parent = node.parent?;
         let group = self.node(parent)?;
-        if self.class_of(parent) != Some(Class::ExclGroup) || group.data.is_none() {
+        let short = group.data.is_some() && !group.binds_a_group;
+        if self.class_of(parent) != Some(Class::ExclGroup) || !short {
             return None;
         }
         // not a repair: a data value of no characters names no button, so every one is off.

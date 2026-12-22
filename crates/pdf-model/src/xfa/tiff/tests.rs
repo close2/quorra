@@ -345,3 +345,48 @@ fn a_colour_map_value_past_65535_is_refused() {
         Err(TiffError::ColorMap)
     );
 }
+
+/// Section 8's `Orientation`: the side of the picture the first stored row and column lie on. The
+/// image is stored as two rows of three, `1 2 3` and `4 5 6`, and each expectation is the picture
+/// those words lay out: for 6, the first row down the right side and the first column along the top.
+#[test]
+fn an_orientation_turns_the_picture() {
+    let expected: [(u32, u32, [u8; 6]); 8] = [
+        (3, 2, [1, 2, 3, 4, 5, 6]),
+        (3, 2, [3, 2, 1, 6, 5, 4]),
+        (3, 2, [6, 5, 4, 3, 2, 1]),
+        (3, 2, [4, 5, 6, 1, 2, 3]),
+        (2, 3, [1, 4, 2, 5, 3, 6]),
+        (2, 3, [4, 1, 5, 2, 6, 3]),
+        (2, 3, [6, 3, 5, 2, 4, 1]),
+        (2, 3, [3, 6, 2, 5, 1, 4]),
+    ];
+    for (orientation, (width, height, picture)) in (1..).zip(expected) {
+        let mut fields = grey(3, 2, 8, 1);
+        fields.push(Field(274, 3, vec![orientation]));
+        // 72 samples an inch along the rows and 144 down them, which turn with the picture.
+        fields.push(Field(282, 5, vec![72, 1]));
+        fields.push(Field(283, 5, vec![144, 1]));
+        let decoded =
+            decode(&tiff(*b"II", fields, &[&[1, 2, 3, 4, 5, 6]]), BOUND).expect("decoded");
+        assert_eq!(
+            (decoded.width, decoded.height),
+            (width, height),
+            "{orientation}"
+        );
+        let red: Vec<u8> = decoded.rgba.iter().step_by(4).copied().collect();
+        assert_eq!(red, picture, "{orientation}");
+        let resolution = if orientation < 5 {
+            (72.0, 144.0)
+        } else {
+            (144.0, 72.0)
+        };
+        assert_eq!(decoded.resolution, Some(resolution), "{orientation}");
+    }
+    let mut fields = grey(1, 1, 8, 1);
+    fields.push(Field(274, 3, vec![9]));
+    assert_eq!(
+        decode(&tiff(*b"II", fields, &[&[1]]), BOUND),
+        Err(TiffError::Orientation(9))
+    );
+}

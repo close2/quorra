@@ -37,9 +37,20 @@
 //! path of names (`var u = Utils`, page 1065's `var` in `FormCalc`) stands for the object the
 //! path ends at (`bindings`). A `resolveNode` given anything but a literal names its object only
 //! when the script runs, which is what the level forbids, so it is followed nowhere.
+//!
+//! **Each text is read once** (ADR 9620): a container's script however many instances the Form DOM
+//! holds of it, a script object's comments and declarations however many functions are called in
+//! it, a function however many scripts reach it. The calls make a graph, and what sets a presence
+//! is carried back along it to the scripts. The reading is held to `MAX_READ` bytes; a script whose
+//! calls lead past it is one whose effect is not known, so it holds the generated page back as one
+//! that sets a presence does, and is said to for that reason.
+
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use xfa_form::merge::FormDom;
-use xfa_form::template::{Language, Performs, Script, ScriptObject, Template};
+use xfa_form::template::{Language, Performs, Script, Template};
 
 /// A container whose `initialize` or `docReady` script sets a presence, which the reader's level
 /// did not let run.
@@ -49,12 +60,23 @@ pub struct Scripted {
     pub container: String,
     /// The event the script belongs to: `initialize` or `docReady`.
     pub activity: &'static str,
+    /// Whether the script is known to set a presence; `false` where its calls led past
+    /// what is read of a form's scripts before one was found.
+    pub known: bool,
 }
 
 impl Scripted {
     /// The sentence the window says of it.
     #[must_use]
     pub fn reason(&self) -> String {
+        if !self.known {
+            return format!(
+                "{}'s {} script calls more than this program reads of a form's scripts \
+                 ({MAX_READ} bytes) to learn whether one sets a presence (XFA 3.3 page 408), and \
+                 the reader's level does not run them, so the page its producer wrote is shown",
+                self.container, self.activity
+            );
+        }
         format!(
             "{}'s {} script sets a presence (XFA 3.3 page 408), and the reader's level does not \
              run the form's scripts, so the page the form generates without them is not the page \
@@ -67,157 +89,326 @@ impl Scripted {
 /// The two events that fire before page one is shown, pages 390 and 388.
 const BEFORE_SHOWN: [&str; 2] = ["initialize", "docReady"];
 
+/// The most script text read, in bytes, a call followed to a script object counted as one: four
+/// times the most a packet holds, so that a form whose every text is read once is inside it and
+/// one whose functions nest their bodies in each other is not read without end.
+const MAX_READ: usize = 1 << 27;
+
 /// Every container in `form` whose `initialize` or `docReady` script sets a presence, each
 /// container and event once, in the Form DOM's order.
 #[must_use]
 pub fn presence_scripts(template: &Template, form: &FormDom) -> Vec<Scripted> {
+    let mut seen = HashSet::new();
     let mut found: Vec<(usize, &'static str)> = Vec::new();
-    for at in 0..form.len() {
-        let Some(node) = form.node(at) else {
+    let mut reading = Reading::new(template, MAX_READ);
+    for node in (0..form.len()).filter_map(|at| form.node(at)) {
+        if !seen.insert(node.template) {
             continue;
-        };
+        }
         let Some(container) = template.get(node.template) else {
             continue;
         };
         for event in &container.events {
-            let Some(&activity) = BEFORE_SHOWN
+            let activity = BEFORE_SHOWN
                 .iter()
-                .find(|&&activity| activity == event.activity)
-            else {
-                continue;
-            };
-            let Performs::Script(script) = &event.performs else {
-                continue;
-            };
-            if reaches_presence(template, node.template, script)
-                && !found.contains(&(node.template, activity))
-            {
+                .find(|&&activity| activity == event.activity);
+            if let (Some(&activity), Performs::Script(script)) = (activity, &event.performs) {
                 found.push((node.template, activity));
+                reading.texts.push(Text::Script(node.template, script));
             }
         }
     }
-    found
-        .into_iter()
-        .filter_map(|(at, activity)| {
-            let container = template.get(at)?;
-            Some(Scripted {
-                // not a repair: a container the template names nothing is said by its class.
-                container: container
-                    .name
-                    .clone()
-                    .unwrap_or_else(|| format!("unnamed {}", container.class.name())),
-                activity,
-            })
-        })
-        .collect()
-}
-
-/// Whether `script`'s text, its comments removed, assigns to a property named `presence`.
-#[cfg(test)]
-fn sets_presence(script: &Script) -> bool {
-    assigns_presence(&uncommented(&script.text, &script.language))
-}
-
-/// Whether `script`, a script of the container at `holder`, assigns to a presence, itself or
-/// through a function of a named script object it calls, followed by name as the module says.
-fn reaches_presence(template: &Template, holder: usize, script: &Script) -> bool {
-    let code = uncommented(&script.text, &script.language);
-    let mut followed = Vec::new();
-    reaches(
-        template,
-        holder,
-        &script.language,
-        &code,
-        None,
-        &mut followed,
-    )
-}
-
-/// A function of a script object, by the container holding the object, the object's place among
-/// its script objects, and the function's name: each is followed once.
-type Followed = (usize, usize, String);
-
-/// Whether `code`, uncommented text in `language` read in the scope of the container at
-/// `holder`, assigns to a presence or calls a function that does. `own` is the script object
-/// `code` belongs to, by its holder and place, where it belongs to one: its functions may be called
-/// by their bare names, or through `this`.
-fn reaches(
-    template: &Template,
-    holder: usize,
-    language: &Language,
-    code: &str,
-    own: Option<(usize, usize)>,
-    followed: &mut Vec<Followed>,
-) -> bool {
-    let code = nodes_resolved(code);
-    if assigns_presence(&code) {
-        return true;
-    }
-    let bound = bindings(&code);
-    for call in calls(&code) {
-        let targets: Vec<(usize, usize)> = match call.object {
-            None | Some("this") => own.into_iter().collect(),
-            Some(name) => {
-                let through: Vec<(&str, bool)> = bound
-                    .iter()
-                    .filter(|binding| binding.name == name)
-                    .map(|binding| (binding.object, binding.qualified))
-                    .collect();
-                let named = if through.is_empty() {
-                    vec![(name, call.qualified)]
-                } else {
-                    through
-                };
-                named
-                    .into_iter()
-                    .filter_map(|(object, qualified)| {
-                        object_in_scope(template, holder, object, language, qualified)
-                    })
-                    .collect()
-            }
+    let mut scripted: Vec<Scripted> = Vec::new();
+    let mut said: HashMap<(usize, &'static str), usize> = HashMap::new();
+    for ((at, activity), effect) in found.into_iter().zip(reading.effects()) {
+        let known = match effect {
+            Effect::None => continue,
+            Effect::SetsPresence => true,
+            Effect::Unread => false,
         };
-        for (at, place) in targets {
-            if follows(template, (at, place), language, &call, followed) {
-                return true;
+        if let Some(earlier) = said
+            .get(&(at, activity))
+            .and_then(|&at| scripted.get_mut(at))
+        {
+            earlier.known |= known;
+            continue;
+        }
+        let Some(container) = template.get(at) else {
+            continue;
+        };
+        said.insert((at, activity), scripted.len());
+        scripted.push(Scripted {
+            // not a repair: a container the template names nothing is said by its class.
+            container: container
+                .name
+                .clone()
+                .unwrap_or_else(|| format!("unnamed {}", container.class.name())),
+            activity,
+            known,
+        });
+    }
+    scripted
+}
+
+/// What a script would do to a presence, as far as its text and the texts it calls say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Effect {
+    /// Nothing.
+    None,
+    /// It, or a function it reaches, assigns to one.
+    SetsPresence,
+    /// No text read assigns to one, and one it reaches was not read.
+    Unread,
+}
+
+/// A script object: the container holding it and its place among that container's.
+type ObjectAt = (usize, usize);
+
+/// A text to read.
+#[derive(Clone, Copy)]
+enum Text<'t> {
+    /// A script of the container at the index.
+    Script(usize, &'t Script),
+    /// The function of a script object that is declared at a place in its uncommented text, or the
+    /// whole object where it declares none of the name called.
+    Function(ObjectAt, Option<usize>),
+}
+
+/// A script object's text, its comments removed, and what it declares.
+struct ObjectText {
+    code: String,
+    /// Where each function's declaration stands in `code`, by [`declared_name`].
+    functions: HashMap<String, usize>,
+}
+
+/// The texts reached from the scripts asked about, each read once, and the calls between them.
+struct Reading<'t> {
+    template: &'t Template,
+    /// Every script object, by its name, in the containers' order.
+    named: HashMap<&'t str, Vec<ObjectAt>>,
+    objects: HashMap<ObjectAt, Rc<ObjectText>>,
+    /// The texts, the scripts asked about first, each function following once a call reaches it.
+    texts: Vec<Text<'t>>,
+    /// The place in `texts` of each function reached.
+    functions: HashMap<(ObjectAt, Option<usize>), usize>,
+    /// The bytes that may still be read.
+    left: usize,
+}
+
+impl<'t> Reading<'t> {
+    fn new(template: &'t Template, left: usize) -> Self {
+        let mut named: HashMap<&str, Vec<ObjectAt>> = HashMap::new();
+        for at in 0..template.container_count() {
+            let objects = template.get(at).map(|container| &container.script_objects);
+            for (place, object) in objects.into_iter().flatten().enumerate() {
+                named.entry(&object.name).or_default().push((at, place));
+            }
+        }
+        Self {
+            template,
+            named,
+            objects: HashMap::new(),
+            texts: Vec::new(),
+            functions: HashMap::new(),
+            left,
+        }
+    }
+
+    /// Reads the texts and all they reach, and says what each does, in `texts`' order.
+    fn effects(mut self) -> Vec<Effect> {
+        // Whether each text sets a presence itself, and the texts that call each.
+        let mut effects = Vec::new();
+        let mut callers: Vec<Vec<usize>> = Vec::new();
+        let mut at = 0;
+        while let Some(&text) = self.texts.get(at) {
+            match self.read(text) {
+                None => effects.push(Effect::Unread),
+                Some(Called::SetsPresence) => effects.push(Effect::SetsPresence),
+                Some(Called::Texts(called)) => {
+                    effects.push(Effect::None);
+                    callers.resize_with(self.texts.len(), Vec::new);
+                    for called in called {
+                        if let Some(callers) = callers.get_mut(called) {
+                            callers.push(at);
+                        }
+                    }
+                }
+            }
+            at = at.saturating_add(1);
+        }
+        // A presence set outranks a text not read, so it is carried back first.
+        for effect in [Effect::SetsPresence, Effect::Unread] {
+            let mut reached: Vec<usize> = (0..effects.len())
+                .filter(|&at| effects.get(at) == Some(&effect))
+                .collect();
+            while let Some(at) = reached.pop() {
+                for &caller in callers.get(at).into_iter().flatten() {
+                    if let Some(kept) = effects.get_mut(caller)
+                        && *kept == Effect::None
+                    {
+                        *kept = effect;
+                        reached.push(caller);
+                    }
+                }
+            }
+        }
+        effects
+    }
+
+    /// Takes `bytes` of what may still be read, or `None` where fewer are left.
+    fn charge(&mut self, bytes: usize) -> Option<()> {
+        self.left = self.left.checked_sub(bytes)?;
+        Some(())
+    }
+
+    /// What `text` does itself, and the texts it calls; `None` where it is past the bound.
+    fn read(&mut self, text: Text<'t>) -> Option<Called> {
+        match text {
+            Text::Script(holder, script) => {
+                self.charge(script.text.len())?;
+                let code = uncommented(&script.text, &script.language);
+                self.calls_of(&code, holder, &script.language, None)
+            }
+            Text::Function(object_at, declared) => {
+                let object = self.object(object_at)?;
+                let (holder, place) = object_at;
+                let language = &self
+                    .template
+                    .get(holder)?
+                    .script_objects
+                    .get(place)?
+                    .script
+                    .language;
+                // not a repair: an object that declares no function of the name is read whole,
+                //   which errs toward the producer's page (the module says so).
+                let body = declared
+                    .and_then(|at| body(&object.code, at, language))
+                    .unwrap_or(&object.code);
+                self.charge(body.len())?;
+                self.calls_of(body, holder, language, Some(object_at))
             }
         }
     }
-    false
+
+    /// The script object at `at`, its text read the first time it is asked for.
+    fn object(&mut self, at: ObjectAt) -> Option<Rc<ObjectText>> {
+        if let Some(read) = self.objects.get(&at) {
+            return Some(Rc::clone(read));
+        }
+        let script = &self.template.get(at.0)?.script_objects.get(at.1)?.script;
+        self.charge(script.text.len())?;
+        let code = uncommented(&script.text, &script.language);
+        let functions = declarations(&code, &script.language);
+        let read = Rc::new(ObjectText { code, functions });
+        self.objects.insert(at, Rc::clone(&read));
+        Some(read)
+    }
+
+    /// Whether `code`, uncommented text in `language` read in the scope of the container at
+    /// `holder`, assigns to a presence, and the functions it calls. `own` is the script object
+    /// `code` belongs to, where it belongs to one: its functions may be called by their bare
+    /// names, or through `this`.
+    fn calls_of(
+        &mut self,
+        code: &str,
+        holder: usize,
+        language: &Language,
+        own: Option<ObjectAt>,
+    ) -> Option<Called> {
+        let code = nodes_resolved(code);
+        if assigns_presence(&code) {
+            return Some(Called::SetsPresence);
+        }
+        let mut bound: HashMap<&str, HashSet<(&str, bool)>> = HashMap::new();
+        for binding in bindings(&code) {
+            bound
+                .entry(binding.name)
+                .or_default()
+                .insert((binding.object, binding.qualified));
+        }
+        let mut asked = HashSet::new();
+        let mut called = HashSet::new();
+        for call in calls(&code) {
+            if !asked.insert((call.object, call.qualified, call.function)) {
+                continue;
+            }
+            let own_function = matches!(call.object, None | Some("this"));
+            let itself = call
+                .object
+                .map(|object| HashSet::from([(object, call.qualified)]));
+            let named = call.object.and_then(|object| bound.get(object));
+            let named = named.or(itself.as_ref()).filter(|_| !own_function);
+            let mut targets: Vec<ObjectAt> = own.filter(|_| own_function).into_iter().collect();
+            for &(object, qualified) in named.into_iter().flatten() {
+                self.charge(1)?;
+                targets.extend(self.in_scope(holder, object, language, qualified));
+            }
+            for at in targets {
+                let name = declared_name(call.function, language);
+                let declared = self.object(at)?.functions.get(name.as_ref()).copied();
+                // A call through `this` or by a bare name is a function of the object only
+                // where the object declares one of that name.
+                if declared.is_some() || !own_function {
+                    called.insert(self.function(at, declared));
+                }
+            }
+        }
+        Some(Called::Texts(called))
+    }
+
+    /// The place in `texts` of the function of the object at `at`, put there the first time.
+    fn function(&mut self, at: ObjectAt, declared: Option<usize>) -> usize {
+        let next = self.texts.len();
+        let place = *self.functions.entry((at, declared)).or_insert(next);
+        if place == next {
+            self.texts.push(Text::Function(at, declared));
+        }
+        place
+    }
+
+    /// The script object named `name` in `language` that a script of the container at `from`
+    /// reaches: the first container, from `from` up its ancestors, that holds one (pages 95, 375
+    /// and 377). A `qualified` name found above no container is looked for in every container.
+    fn in_scope(
+        &self,
+        from: usize,
+        name: &str,
+        language: &Language,
+        qualified: bool,
+    ) -> Option<ObjectAt> {
+        let speaks = |&&(at, place): &&ObjectAt| {
+            self.template
+                .get(at)
+                .and_then(|container| container.script_objects.get(place))
+                .is_some_and(|object| object.script.language == *language)
+        };
+        let named = self.named.get(name)?;
+        let mut at = Some(from);
+        // A parent chain is never longer than the containers the template holds.
+        for _ in 0..=self.template.container_count() {
+            let Some(here) = at else {
+                break;
+            };
+            let first = named.partition_point(|&(holder, _)| holder < here);
+            let held = named.iter().skip(first);
+            if let Some(&found) = held.take_while(|&&(holder, _)| holder == here).find(speaks) {
+                return Some(found);
+            }
+            at = self
+                .template
+                .get(here)
+                .and_then(|container| container.parent);
+        }
+        named.iter().find(speaks).copied().filter(|_| qualified)
+    }
 }
 
-/// Whether the call `call`, into the script object at `place` among the script objects of the
-/// container at `at`, reaches a presence: the function's text read as [`reaches`] reads a
-/// script's, each function once.
-fn follows(
-    template: &Template,
-    (at, place): (usize, usize),
-    language: &Language,
-    call: &Call<'_>,
-    followed: &mut Vec<Followed>,
-) -> bool {
-    let Some(object) = template
-        .get(at)
-        .and_then(|container| container.script_objects.get(place))
-    else {
-        return false;
-    };
-    if matches!(call.object, None | Some("this")) && !declares(object, call.function) {
-        // A call through `this` or by a bare name is a function of the object only where the
-        // object declares one of that name.
-        return false;
-    }
-    let key = (at, place, call.function.to_owned());
-    if followed.contains(&key) {
-        return false;
-    }
-    followed.push(key);
-    let object_code = uncommented(&object.script.text, &object.script.language);
-    // not a repair: an object that declares no function of the name is read whole, which
-    //   errs toward the producer's page (the module says so).
-    let body = function_in(&object_code, call.function, language)
-        .unwrap_or(object_code.as_str())
-        .to_owned();
-    reaches(template, at, language, &body, Some((at, place)), followed)
+/// What a text read does itself.
+enum Called {
+    /// It assigns to a presence, so what it calls is not asked.
+    SetsPresence,
+    /// It assigns to none, and calls the texts at these places.
+    Texts(HashSet<usize>),
 }
 
 /// A call a script's text makes: `object.function(`, or a bare `function(`.
@@ -277,7 +468,7 @@ fn calls(code: &str) -> Vec<Call<'_>> {
 /// names (XFA 3.3 page 107), a script object is named as a child of its subform because the
 /// `variables` object is transparent (pages 95 and 375), and indexes and class references
 /// (`#variables[0]`) name no other object on the way. The written path is read as any other
-/// reference: one name by the scope rule of [`object_in_scope`], more qualified. Called on a node
+/// reference: one name by the scope rule of [`Reading::in_scope`], more qualified. Called on a node
 /// other than `xfa`, `$xfa`, `this` or `$`, the expression is resolved from that node (page 107
 /// gives every node of every XFA DOM a `resolveNode()` method), which the text names only by a
 /// reference of its own, so one name is written qualified, `$.name`. An argument that
@@ -450,65 +641,62 @@ fn previous_byte(bytes: &[u8], at: usize) -> Option<u8> {
         .find(|byte| !byte.is_ascii_whitespace())
 }
 
-/// The script object named `name` in `language` that a script of the container at `from` reaches:
-/// the first container, from `from` up its ancestors, that holds one (pages 95, 375 and 377). A
-/// `qualified` name found above no container is looked for in every container.
-fn object_in_scope(
-    template: &Template,
-    from: usize,
-    name: &str,
-    language: &Language,
-    qualified: bool,
-) -> Option<(usize, usize)> {
-    let held = |at: usize| {
-        let container = template.get(at)?;
-        let place = container
-            .script_objects
-            .iter()
-            .position(|object| object.name == name && object.script.language == *language)?;
-        Some((at, place))
+/// The name a function `name` is declared and called by in `language`. `FormCalc`'s keywords are
+/// case-insensitive (page 1057), and page 1075 says function names are of the built-in functions
+/// only; a user function's name is matched the same way, which finds more and so errs toward the
+/// producer's page.
+fn declared_name<'name>(name: &'name str, language: &Language) -> Cow<'name, str> {
+    match language {
+        Language::FormCalc => Cow::Owned(name.to_ascii_lowercase()),
+        Language::JavaScript | Language::Other(_) => Cow::Borrowed(name),
+    }
+}
+
+/// Every function `code`, uncommented text in `language`, declares, by [`declared_name`], and
+/// where its first declaration goes on after its first word: JavaScript's `function name(…) { … }`
+/// or `name = function`, or `FormCalc`'s `func name(…) do … endfunc` (pages 1060 and 1066).
+fn declarations(code: &str, language: &Language) -> HashMap<String, usize> {
+    let mut found = HashMap::new();
+    let mut declare = |name: &str, at: usize| {
+        let name = declared_name(name, language).into_owned();
+        found.entry(name).or_insert(at);
     };
-    let mut at = Some(from);
-    // A parent chain is never longer than the containers the template holds.
-    for _ in 0..=template.container_count() {
-        let here = at?;
-        if let Some(found) = held(here) {
-            return Some(found);
+    for (at, word) in words(code) {
+        let after = skip_space(code.as_bytes(), at.saturating_add(word.len()));
+        match language {
+            Language::JavaScript => {
+                if word == "function"
+                    && let Some(name) = next_word(code, after)
+                {
+                    declare(name, after);
+                }
+                if matches!(code.as_bytes().get(after).copied(), Some(b'=' | b':'))
+                    && next_word(code, skip_space(code.as_bytes(), after.saturating_add(1)))
+                        == Some("function")
+                {
+                    declare(word, after);
+                }
+            }
+            Language::FormCalc => {
+                if word.eq_ignore_ascii_case("func")
+                    && let Some(name) = next_word(code, after)
+                {
+                    declare(name, after);
+                }
+            }
+            Language::Other(_) => {}
         }
-        at = template.get(here).and_then(|container| container.parent);
     }
-    if qualified {
-        return (0..template.container_count()).find_map(held);
-    }
-    None
+    found
 }
 
-/// Whether `object` declares a function named `name`.
-fn declares(object: &ScriptObject, name: &str) -> bool {
-    let code = uncommented(&object.script.text, &object.script.language);
-    function_in(&code, name, &object.script.language).is_some()
-}
-
-/// The body of the function `name` that `code`, uncommented text in `language`, declares:
-/// JavaScript's `function name(…) { … }` or `name = function`, to its matching brace, or
-/// `FormCalc`'s `func name(…) do … endfunc` (pages 1060 and 1066), whose keywords are
-/// case-insensitive (page 1057). Page 1075 says function names are case-insensitive of the
-/// built-in functions only; a user function's name is matched the same way, which finds more and
-/// so errs toward the producer's page. A body whose end is not found runs to the text's end.
-fn function_in<'code>(code: &'code str, name: &str, language: &Language) -> Option<&'code str> {
+/// The body of the function [`declarations`] found at `declared` in `code`: JavaScript's to its
+/// matching brace, `FormCalc`'s to its `endfunc`. A body whose end is not found runs to the text's
+/// end, and a JavaScript declaration with no brace after it has none.
+fn body<'code>(code: &'code str, declared: usize, language: &Language) -> Option<&'code str> {
+    let rest = code.get(declared..)?;
     match language {
         Language::JavaScript => {
-            let start = words(code).find_map(|(at, word)| {
-                let after = skip_space(code.as_bytes(), at.saturating_add(word.len()));
-                let declares = (word == "function"
-                    && next_word(code, after).is_some_and(|next| next == name))
-                    || (word == name
-                        && matches!(code.as_bytes().get(after).copied(), Some(b'=' | b':'))
-                        && next_word(code, skip_space(code.as_bytes(), after.saturating_add(1)))
-                            .is_some_and(|next| next == "function"));
-                declares.then_some(after)
-            })?;
-            let rest = code.get(start..)?;
             let open = rest.find('{')?;
             let mut depth = 0_usize;
             for (offset, byte) in rest.bytes().enumerate().skip(open) {
@@ -526,17 +714,6 @@ fn function_in<'code>(code: &'code str, name: &str, language: &Language) -> Opti
             rest.get(open..)
         }
         Language::FormCalc => {
-            let mut iter = words(code);
-            let start = loop {
-                let (at, word) = iter.next()?;
-                if word.eq_ignore_ascii_case("func") {
-                    let after = skip_space(code.as_bytes(), at.saturating_add(word.len()));
-                    if next_word(code, after).is_some_and(|next| next.eq_ignore_ascii_case(name)) {
-                        break after;
-                    }
-                }
-            };
-            let rest = code.get(start..)?;
             let end = words(rest)
                 .find(|(_, word)| word.eq_ignore_ascii_case("endfunc"))
                 .map_or(rest.len(), |(at, _)| at);
@@ -613,48 +790,46 @@ fn identifier(byte: u8) -> bool {
 /// line's end (page 1055) and JavaScript's `/* … */`. A language this reader does not name is read
 /// as written.
 fn uncommented(text: &str, language: &Language) -> String {
+    #[cfg(test)]
+    tests::STRIPPED.with(|stripped| stripped.set(stripped.get().saturating_add(1)));
     match language {
         Language::Other(_) => text.to_owned(),
         Language::FormCalc => text.lines().map(cut).collect::<Vec<_>>().join("\n"),
         Language::JavaScript => {
             let mut kept = String::with_capacity(text.len());
             let mut rest = text;
-            loop {
-                let line = rest.find("//");
-                let block = rest.find("/*");
-                match (line, block) {
-                    (Some(at), block) if block.is_none_or(|block| at < block) => {
-                        // not a repair: `at` is where `find` found the comment, inside `rest`; a
-                        //   line comment with no line terminator after it runs to the text's end.
-                        kept.push_str(rest.get(..at).unwrap_or_default());
-                        rest = rest
-                            .get(at..)
-                            .and_then(|tail| tail.find('\n').and_then(|end| tail.get(end..)))
-                            .unwrap_or_default();
-                    }
-                    (_, Some(at)) => {
-                        // not a repair: `at` is inside `rest` as above; a block comment never
-                        //   closed holds the rest of the text, so nothing after it is read as code.
-                        kept.push_str(rest.get(..at).unwrap_or_default());
-                        kept.push(' ');
-                        rest = rest
-                            .get(at.saturating_add(2)..)
-                            .and_then(|tail| {
-                                tail.find("*/")
-                                    .and_then(|end| tail.get(end.saturating_add(2)..))
-                            })
-                            // not a repair: an unclosed block comment holds the rest.
-                            .unwrap_or_default();
-                    }
-                    (_, None) => {
-                        kept.push_str(rest);
-                        break;
-                    }
+            // The two openings are looked for together, so that text holding many of one and
+            // none of the other is not searched to its end for the other at each.
+            while let Some((at, block)) = comment(rest) {
+                // not a repair: `at` is where the comment was found, inside `rest`.
+                kept.push_str(rest.get(..at).unwrap_or_default());
+                let tail = rest.get(at.saturating_add(2)..);
+                rest = if block {
+                    kept.push(' ');
+                    tail.and_then(|tail| tail.split_once("*/"))
+                        .map(|(_, after)| after)
+                } else {
+                    tail.and_then(|tail| tail.find('\n').and_then(|end| tail.get(end..)))
                 }
+                // not a repair: a comment with no end holds the rest of the text, so nothing
+                //   after it is read as code.
+                .unwrap_or_default();
             }
+            kept.push_str(rest);
             kept
         }
     }
+}
+
+/// Where the first of JavaScript's comments in `text` opens, and whether it is a block's.
+fn comment(text: &str) -> Option<(usize, bool)> {
+    text.match_indices('/').find_map(|(at, _)| {
+        match text.as_bytes().get(at.saturating_add(1)).copied() {
+            Some(b'/') => Some((at, false)),
+            Some(b'*') => Some((at, true)),
+            _ => None,
+        }
+    })
 }
 
 /// A `FormCalc` line up to its comment: the first `;`, or the first `//`.
@@ -672,7 +847,32 @@ fn cut(line: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use super::{Language, Script, bindings, calls, function_in, nodes_resolved, sets_presence};
+    use std::cell::Cell;
+    use std::fmt::Write as _;
+
+    use crate::xfa::merged_with_template;
+
+    use super::{
+        Effect, Language, Reading, Script, Text, bindings, body, calls, declarations,
+        declared_name, nodes_resolved, presence_scripts,
+    };
+
+    thread_local! {
+        /// How many texts [`super::uncommented`] has read on this thread.
+        pub(super) static STRIPPED: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// The body `code` declares for `name`.
+    fn function_in<'code>(code: &'code str, name: &str, language: &Language) -> Option<&'code str> {
+        let declared = declarations(code, language);
+        let at = *declared.get(declared_name(name, language).as_ref())?;
+        body(code, at, language)
+    }
+
+    /// Whether `script`'s text, its comments removed, assigns to a property named `presence`.
+    fn sets_presence(script: &Script) -> bool {
+        super::assigns_presence(&super::uncommented(&script.text, &script.language))
+    }
 
     fn javascript(text: &str) -> Script {
         Script {
@@ -813,5 +1013,104 @@ mod tests {
             function_in(formcalc, "show", &Language::FormCalc),
             Some("Show(n) DO n.presence = \"visible\" ")
         );
+    }
+
+    /// What the scripts in `subform`, the content of a form's root subform, would do, by
+    /// container, with whether each is known, and how many texts were stripped of their comments.
+    fn read(subform: &str) -> (Vec<(String, bool)>, usize) {
+        let document = crate::xfa::generated::tests::form("", subform);
+        let (template, form, _) = merged_with_template(&document)
+            .expect("a form")
+            .expect("merged");
+        STRIPPED.set(0);
+        let scripted = presence_scripts(&template, &form);
+        let found = scripted
+            .into_iter()
+            .map(|scripted| (scripted.container, scripted.known))
+            .collect();
+        (found, STRIPPED.get())
+    }
+
+    /// An `initialize` script, JavaScript.
+    fn initialize(text: &str) -> String {
+        format!(
+            "<event activity=\"initialize\"><script contentType=\"application/x-javascript\">\
+             {text}</script></event>"
+        )
+    }
+
+    /// Each text is read once (ADR 9620): a hundred instances of one container, whose script
+    /// calls the fifty functions of one object, read one script and one object. The last function
+    /// calls the first's object by a cycle and sets the presence, which is carried back to the
+    /// script through both.
+    #[test]
+    fn each_script_text_is_read_once() {
+        let mut object = String::new();
+        let mut called = String::new();
+        for at in 0..50 {
+            write!(object, "function f{at}(n) {{ f{}(n); }} ", at + 1).expect("a string");
+            write!(called, "util.f{at}(this); ").expect("a string");
+        }
+        let form = |last: &str| {
+            format!(
+                "<variables><script name=\"util\" contentType=\"application/x-javascript\">\
+                 {object} function f50(n) {{ {last} }}</script></variables>\
+                 <subform name=\"row\"><occur min=\"100\" max=\"100\"/>{}</subform>",
+                initialize(&called)
+            )
+        };
+        assert_eq!(read(&form("f0(n);")), (Vec::new(), 2));
+        assert_eq!(
+            read(&form("f0(n); this.f1(n); g(); ")),
+            (Vec::new(), 2),
+            "a bare name the object does not declare is not followed"
+        );
+        let sets = form("n.presence = \"hidden\";");
+        assert_eq!(read(&sets), (vec![("row".to_owned(), true)], 2));
+    }
+
+    /// A script whose calls lead past the bound is one whose effect is not known; one that sets a
+    /// presence itself is known to, whatever else it calls.
+    #[test]
+    fn a_reading_past_its_bound_is_not_an_answer_of_none() {
+        let document = crate::xfa::generated::tests::form(
+            "",
+            "<variables><script name=\"util\" contentType=\"application/x-javascript\">\
+             function show(n) { n.x = 1; }</script></variables>",
+        );
+        let (template, _, _) = merged_with_template(&document)
+            .expect("a form")
+            .expect("merged");
+        let holder = (0..template.container_count())
+            .find(|&at| {
+                template
+                    .get(at)
+                    .is_some_and(|container| !container.script_objects.is_empty())
+            })
+            .expect("the subform holding the object");
+        let calls = javascript("util.show(this);");
+        let sets = javascript("this.presence = 1;");
+        let effects = |left| {
+            let mut reading = Reading::new(&template, left);
+            reading.texts.push(Text::Script(holder, &calls));
+            reading.texts.push(Text::Script(holder, &sets));
+            let mut effects = reading.effects();
+            effects.truncate(2);
+            effects
+        };
+        assert_eq!(effects(1 << 10), [Effect::None, Effect::SetsPresence]);
+        assert_eq!(effects(35), [Effect::Unread, Effect::SetsPresence]);
+    }
+
+    /// Comment openings of one kind only are found in one pass over the text: each line of the
+    /// text is a comment, and what is kept is the line ends.
+    #[test]
+    fn many_line_comments_leave_their_line_ends() {
+        assert!(sets_presence(&javascript(
+            &("//x\n".repeat(1 << 16) + "/ 2; a.presence = 1")
+        )));
+        assert!(!sets_presence(&javascript(
+            &("/*x*/".repeat(1 << 16) + "/* a.presence = 1")
+        )));
     }
 }

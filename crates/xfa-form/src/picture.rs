@@ -79,6 +79,23 @@ pub(crate) fn canonicalize(
     locales: &LocaleSet,
     input: &str,
 ) -> Result<Option<String>, String> {
+    canonicalize_counting(picture, hint, locale, locales, input, &mut 0)
+}
+
+/// [`canonicalize`], adding to `steps` those its matches took, each bounded by [`MAX_STEPS`]:
+/// what a caller parsing many values bounds the whole of them by.
+///
+/// # Errors
+///
+/// As [`canonicalize`].
+pub(crate) fn canonicalize_counting(
+    picture: &str,
+    hint: Hint,
+    locale: &str,
+    locales: &LocaleSet,
+    input: &str,
+    steps: &mut usize,
+) -> Result<Option<String>, String> {
     if picture.len() > MAX_PICTURE {
         return Err(format!(
             "its picture clause is {} bytes, past this reader's {MAX_PICTURE}",
@@ -93,7 +110,7 @@ pub(crate) fn canonicalize(
     }
     for alternative in alternatives(picture, locale, locales)? {
         let clauses = clauses(&alternative, hint, locale, locales, Purpose::Parse)?;
-        if let Some(canonical) = parse_clauses(&clauses, input)? {
+        if let Some(canonical) = parse_clauses(&clauses, input, steps)? {
             return Ok(Some(canonical));
         }
     }
@@ -1019,12 +1036,16 @@ impl Read {
 }
 
 /// Matches `input` against an alternative's pieces, in order, and writes its canonical value:
-/// `Ok(None)` where it does not match.
+/// `Ok(None)` where it does not match. The steps it took are added to `steps`.
 ///
 /// # Errors
 ///
 /// A sentence where the match passed [`MAX_STEPS`] before it was decided.
-fn parse_clauses(pieces: &[Piece], input: &str) -> Result<Option<String>, String> {
+fn parse_clauses(
+    pieces: &[Piece],
+    input: &str,
+    steps: &mut usize,
+) -> Result<Option<String>, String> {
     let chars: Vec<char> = input.chars().collect();
     let mut walker = Walker {
         pieces,
@@ -1033,6 +1054,7 @@ fn parse_clauses(pieces: &[Piece], input: &str) -> Result<Option<String>, String
         steps: 0,
     };
     let found = walker.walk(0, 0, 0, Read::default());
+    *steps = steps.saturating_add(walker.steps);
     if walker.steps > MAX_STEPS {
         return Err(format!(
             "matching its value against its picture clause took past this reader's {MAX_STEPS} steps"

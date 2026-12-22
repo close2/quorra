@@ -26,7 +26,7 @@
 //! ([`Bindings`]) answer what the same merge bound, so that what a save writes, what a reader
 //! reads and what a redaction empties are one node (ADR 7541).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::ops::Range;
 
@@ -142,6 +142,39 @@ struct Node {
     attributes: Vec<(Range<usize>, String)>,
 }
 
+/// Counts one writer node looked at, in a test build.
+fn look() {
+    #[cfg(test)]
+    LOOKED.with(|count| count.set(count.get().saturating_add(1)));
+}
+
+/// The writer node standing for the packet's element `element`. [`Datasets::overlay`] numbers the
+/// packet's nodes in document order, which is the order of their elements, and every made node
+/// comes after them, so the search is by halves.
+fn node_of(nodes: &[Node], element: usize) -> Option<usize> {
+    let at = nodes.partition_point(|node| node.origin.is_some_and(|origin| origin < element));
+    (nodes.get(at)?.origin == Some(element)).then_some(at)
+}
+
+/// Each of `nodes`' children without what [`Datasets::replay`] moved away: `place` names the
+/// parent each node was last put under, and of a node put twice under one parent the last place
+/// stands. Done once after every move, because taking each element out of its parent's list as
+/// it moves costs the list for each (ADR 9615).
+fn settle(nodes: &mut [Node], place: &[Option<usize>]) {
+    let mut settled = vec![false; nodes.len()];
+    for (parent, node) in nodes.iter_mut().enumerate() {
+        node.children.reverse();
+        node.children.retain(|&child| {
+            look();
+            let here = place.get(child).copied().flatten() == Some(parent);
+            here && settled
+                .get_mut(child)
+                .is_some_and(|done| !std::mem::replace(done, true))
+        });
+        node.children.reverse();
+    }
+}
+
 impl Datasets {
     /// Reads the packet whose text is `text`, `datasets` being the element index of its
     /// `xfa:datasets` element in `tree`.
@@ -183,12 +216,10 @@ impl Datasets {
     /// container binds.
     #[must_use]
     pub fn bindings<'a>(&'a self, template: &'a Template, config: &Config) -> Bindings<'a> {
-        let options = MergeOptions {
-            mode: template.merge_mode().clone(),
-            unfollowed: None,
-            records: config.records().clone(),
-            adjust_data: config.adjust_data().clone(),
-        };
+        // What binds what does not rest on a value, so no locale is asked for.
+        let mut options =
+            MergeOptions::new(template.merge_mode().clone(), config, LocaleSet::default());
+        options.unfollowed = None;
         // not a repair: a merge this crate refuses (a `mergeMode` page 847 does not list), and
         //   an empty merge, whose made nodes the packet does not hold, leave the template's own
         //   direct path to answer (ADR 7534); no value is replaced.
@@ -219,8 +250,8 @@ impl Datasets {
         let (record, depth) = self.record(rule)?;
         match binding {
             Binding::Direct(steps) => self.walk(record, &steps),
-            Binding::Global(steps, name) => self
-                .walk(record, &steps)
+            Binding::Global(steps, name) => steps
+                .and_then(|steps| self.walk(record, &steps))
                 .or_else(|| self.global(depth, &name)),
             Binding::Explicit { steps, from_data } => {
                 self.walk(if from_data { self.data? } else { record }, &steps)
@@ -325,17 +356,12 @@ impl Datasets {
         let record = self.record(&config.records().rule);
         let mut nodes = Vec::new();
         let data_node = self.overlay(data, &mut nodes);
-        let record_node = record
-            .and_then(|(element, _)| nodes.iter().position(|n: &Node| n.origin == Some(element)));
+        let record_node = record.and_then(|(element, _)| node_of(&nodes, element));
         // The merge this packet and template make, whose Data DOM a written packet carries. A
         // merge this crate refuses (a `mergeMode` page 847 does not list, ADR 7181) leaves the
         // template's own direct path.
-        let options = MergeOptions {
-            mode: template.merge_mode().clone(),
-            unfollowed: None,
-            records: config.records().clone(),
-            adjust_data: config.adjust_data().clone(),
-        };
+        let options =
+            MergeOptions::new(template.merge_mode().clone(), config, LocaleSet::default());
         // not a repair: a merge this crate refuses, or an empty merge that made no default data —
         //   one whose packet holds data but no record the merge recognises (page 136) — leaves no
         //   Data DOM to write, and the writer's own direct path binds instead (ADR 7534); no value
@@ -408,21 +434,7 @@ impl Datasets {
             &defaulted(config, container, &binding)?,
             entered,
         )?;
-        // XFA 3.3 page 417: a value holding a character XML 1.0 cannot carry cannot be saved to an
-        // XML data document, and writing it raw would leave a packet no conforming reader opens,
-        // losing every field's data with it. Replacing the character would write a value other
-        // than the one the host holds, which the packet is kept to agree with; the field is
-        // named as unkept instead, as every other value this writer cannot write is (ADR 7141).
-        let written = match &content {
-            Content::Text(text) => xml::first_unwritable(text),
-            Content::Values(values) => values.iter().find_map(|value| xml::first_unwritable(value)),
-        };
-        if let Some(character) = written {
-            return Err(format!(
-                "its value holds U+{:04X}, a character XML 1.0 cannot carry, so the datasets packet cannot hold it (XFA 3.3 page 417)",
-                u32::from(character)
-            ));
-        }
+        writable(&content)?;
         if binding == Binding::Nothing {
             return Ok(());
         }
@@ -447,7 +459,11 @@ impl Datasets {
             )?),
             (None, Binding::Global(steps, global)) => {
                 let record_node = record_node.ok_or(no_record)?;
-                if let Ok(node) = descend(nodes, record_node, &steps, false) {
+                // not a repair: no direct match leaves the global value, which page 176 names
+                //   next; nothing is written in place of one.
+                let direct =
+                    steps.and_then(|steps| descend(nodes, record_node, &steps, false).ok());
+                if let Some(node) = direct {
                     Target::Node(node)
                 } else {
                     let element = record
@@ -456,9 +472,7 @@ impl Datasets {
                             "it is bound globally, and no data value of its name is outside the record",
                         )?;
                     Target::Node(
-                        nodes
-                            .iter()
-                            .position(|n| n.origin == Some(element))
+                        node_of(nodes, element)
                             .ok_or("its global data value is not in the packet")?,
                     )
                 }
@@ -485,6 +499,12 @@ impl Datasets {
                 return Ok(());
             }
         };
+        if container.class == Class::ExclGroup
+            && let (Some(merged), Content::Text(on)) = (merged, &content)
+            && binds_a_group(merged.0, merged.1, target)
+        {
+            return self.keep_long_format((template, container), merged, nodes, on);
+        }
         let target_node = nodes.get_mut(node).ok_or("the data node vanished")?;
         if !target_node.children.is_empty() && !matches!(content, Content::Values(_)) {
             return Err(
@@ -499,6 +519,45 @@ impl Datasets {
                 out
             }),
         });
+        Ok(())
+    }
+
+    /// Writes the exclusion group `container`, whose data is a group holding a value for each
+    /// button (page 197, Example 4.61's long exclusion format): the button whose on value is
+    /// `on` is given it and every other its off value.
+    fn keep_long_format(
+        &self,
+        (template, container): (&Template, &Container),
+        merged: Merged<'_>,
+        nodes: &mut [Node],
+        on: &str,
+    ) -> Result<(), String> {
+        let mut written = Vec::new();
+        for &button in &container.children {
+            let Some(field) = template.get(button).filter(|c| c.class == Class::Field) else {
+                continue;
+            };
+            let bound = self
+                .through_merge(merged, nodes, button, &Binding::Nothing)
+                .ok_or("a button of its exclusion group is one the merge made several of")??;
+            let Target::Node(node) = bound else {
+                return Err("a button of its exclusion group binds an attribute".to_owned());
+            };
+            let value = item(field, 0);
+            let value = if value == on { value } else { item(field, 1) };
+            written.push((node, value));
+        }
+        for (node, value) in written {
+            let node = nodes.get_mut(node).ok_or("the data node vanished")?;
+            if !node.children.is_empty() {
+                return Err(
+                    "a button of its exclusion group binds a data value holding markup, \
+                            which this program does not write"
+                        .to_owned(),
+                );
+            }
+            node.content = Some(xml::escape(&value));
+        }
         Ok(())
     }
 
@@ -532,7 +591,7 @@ impl Datasets {
     /// The packet's text with every node that has new content, new children or children moved
     /// away spliced in.
     fn spliced(&self, nodes: &[Node], from: usize) -> String {
-        let edits = self.edits(nodes, from);
+        let edits = self.edits(nodes, &self.tree.parents(), from);
         self.applied(0..self.text.len(), edits)
     }
 
@@ -554,34 +613,45 @@ impl Datasets {
 
     /// The edits inside the packet's element that the writer node `from` stands for: new
     /// content, the children moved away cut out, and the children made or moved under it
-    /// appended after its content.
-    fn edits(&self, nodes: &[Node], from: usize) -> Vec<(Range<usize>, String)> {
+    /// appended after its content. `parents` is each of the packet's elements' parent.
+    fn edits(
+        &self,
+        nodes: &[Node],
+        parents: &[Option<usize>],
+        from: usize,
+    ) -> Vec<(Range<usize>, String)> {
         let mut edits: Vec<(Range<usize>, String)> = Vec::new();
         let mut pending = vec![from];
         while let Some(at) = pending.pop() {
             let Some(node) = nodes.get(at) else {
                 continue;
             };
-            let Some(element) = node.origin.and_then(|origin| self.tree.get(origin)) else {
+            let Some(origin) = node.origin else {
+                continue;
+            };
+            let Some(element) = self.tree.get(origin) else {
                 continue;
             };
             edits.extend(node.attributes.iter().cloned());
             let mut added = String::new();
             if node.content.is_none() {
+                let mut stays = HashSet::new();
                 for &child in &node.children {
+                    look();
                     match nodes.get(child).and_then(|c| c.origin) {
-                        Some(origin) if element.children.contains(&origin) => pending.push(child),
-                        _ => added.push_str(&self.rendered(nodes, child)),
+                        Some(own) if parents.get(own).copied().flatten() == Some(origin) => {
+                            stays.insert(own);
+                            pending.push(child);
+                        }
+                        _ => added.push_str(&self.rendered(nodes, parents, child)),
                     }
                 }
                 // A child of the packet no longer among the node's children was moved (pages
                 // 206–209): its text is cut here and written where it went.
-                for &origin in &element.children {
-                    let stays = node
-                        .children
-                        .iter()
-                        .any(|&child| nodes.get(child).is_some_and(|c| c.origin == Some(origin)));
-                    if !stays && let Some(moved) = self.tree.get(origin) {
+                for own in &element.children {
+                    if !stays.contains(own)
+                        && let Some(moved) = self.tree.get(*own)
+                    {
                         edits.push((moved.start..moved.end, String::new()));
                     }
                 }
@@ -607,19 +677,19 @@ impl Datasets {
 
     /// The writer node `at`, made or moved, as markup: a moved element's own text with the
     /// edits inside it, a made node's start and end tags around its content.
-    fn rendered(&self, nodes: &[Node], at: usize) -> String {
+    fn rendered(&self, nodes: &[Node], parents: &[Option<usize>], at: usize) -> String {
         let Some(node) = nodes.get(at) else {
             return String::new();
         };
         if let Some(element) = node.origin.and_then(|origin| self.tree.get(origin)) {
-            return self.applied(element.start..element.end, self.edits(nodes, at));
+            return self.applied(element.start..element.end, self.edits(nodes, parents, at));
         }
         let inner: String = match &node.content {
             Some(content) => content.clone(),
             None => node
                 .children
                 .iter()
-                .map(|&child| self.rendered(nodes, child))
+                .map(|&child| self.rendered(nodes, parents, child))
                 .collect(),
         };
         format!("<{0}>{inner}</{0}>", node.name)
@@ -636,29 +706,33 @@ impl Datasets {
     /// declaration the element's new ancestors do not make, which its text would need and which
     /// this writer does not carry over, or a made name XML cannot spell.
     fn replay(&self, nodes: &mut Vec<Node>, dom: &DataDom) -> Result<Vec<Option<usize>>, String> {
-        let by_origin: HashMap<usize, usize> = nodes
-            .iter()
-            .enumerate()
-            .filter_map(|(at, node)| node.origin.map(|origin| (origin, at)))
-            .collect();
+        // The writer node each is under, and whether any of the packet's has moved.
+        let mut place: Vec<Option<usize>> = vec![None; nodes.len()];
+        for (at, node) in nodes.iter().enumerate() {
+            for &child in &node.children {
+                if let Some(slot) = place.get_mut(child) {
+                    *slot = Some(at);
+                }
+            }
+        }
+        let mut any_moved = false;
         let parents = self.tree.parents();
         let mut made: Vec<Option<usize>> = vec![None; dom.made.len()];
         for &(node, parent) in &dom.appends {
             let parent_at = match parent {
-                DataNode::Element(at) => by_origin.get(&at).copied(),
+                DataNode::Element(at) => node_of(nodes, at),
                 DataNode::Created(at) => made.get(at).copied().flatten(),
                 DataNode::Attribute { .. } => None,
             }
             .ok_or("the merge's Data DOM names a data group the packet does not hold")?;
             let node_at = match node {
                 DataNode::Element(at) => {
-                    let moved = by_origin
-                        .get(&at)
-                        .copied()
+                    let moved = node_of(nodes, at)
                         .ok_or("the merge's Data DOM moves an element the packet does not hold")?;
                     self.declarations_kept(at, parent, dom, &parents)?;
-                    for n in nodes.iter_mut() {
-                        n.children.retain(|&child| child != moved);
+                    any_moved = true;
+                    if let Some(slot) = place.get_mut(moved) {
+                        *slot = Some(parent_at);
                     }
                     moved
                 }
@@ -674,6 +748,7 @@ impl Datasets {
                         ));
                     }
                     let added = nodes.len();
+                    place.push(Some(parent_at));
                     nodes.push(Node {
                         name: m.name.clone(),
                         origin: None,
@@ -695,6 +770,9 @@ impl Datasets {
                 .ok_or("the data node vanished")?
                 .children
                 .push(node_at);
+        }
+        if any_moved {
+            settle(nodes, &place);
         }
         Ok(made)
     }
@@ -736,15 +814,15 @@ impl Datasets {
                 DataNode::Created(_) | DataNode::Attribute { .. } => break None,
             }
         };
-        let new_chain = chain(landing);
+        let landing = landing.and_then(|landing| self.tree.get(landing));
         let lost = chain(parents.get(at).copied().flatten())
             .into_iter()
             .any(|element| {
-                !new_chain.contains(&element)
-                    && self
-                        .tree
-                        .get(element)
-                        .is_some_and(|e| !e.declarations.is_empty())
+                self.tree.get(element).is_some_and(|above| {
+                    let over =
+                        landing.is_some_and(|new| above.start <= new.start && new.end <= above.end);
+                    !over && !above.declarations.is_empty()
+                })
             });
         if lost {
             return Err(
@@ -771,10 +849,7 @@ impl Datasets {
     ) -> Option<Result<Target, String>> {
         let only = (*instances.get(&target)?)?;
         let in_packet = |element: usize| {
-            nodes
-                .iter()
-                .position(|n| n.origin == Some(element))
-                .ok_or_else(|| "its data value is not in the packet".to_owned())
+            node_of(nodes, element).ok_or_else(|| "its data value is not in the packet".to_owned())
         };
         Some(match form.data_of(only) {
             Some(DataNode::Element(element)) => in_packet(element).map(Target::Node),
@@ -845,10 +920,25 @@ impl Bindings<'_> {
             .map(Bound::Element))
     }
 
-    /// The text of the data value the field named `field` binds, as [`Datasets::value`] says.
+    /// The text of the data value the field named `field` binds, as [`Datasets::value`] says. An
+    /// exclusion group bound to a data group answers with the value of the button that is on:
+    /// "both of the above data formats end up looking the same" (page 197).
     #[must_use]
     pub fn value(&self, field: &str) -> Option<String> {
         let target = self.template.resolve(field)?;
+        if let (Some(form), Some(container)) = (&self.form, self.template.get(target))
+            && container.class == Class::ExclGroup
+            && binds_a_group(form, &self.instances, target)
+        {
+            let on = container.children.iter().find_map(|button| {
+                let node = form.nodes().get((*self.instances.get(button)?)?)?;
+                let field = self.template.get(*button)?;
+                node.value.clone().filter(|value| *value == item(field, 0))
+            });
+            // not a repair: with no button on, the group is off, which its short format writes as
+            //   an empty value.
+            return Some(on.unwrap_or_default());
+        }
         let tree = &self.datasets.tree;
         // not a repair: a binding this module does not follow declines (None): no data value is
         //   read, and nothing is put in place of one.
@@ -873,6 +963,36 @@ impl Bindings<'_> {
             }
         }
     }
+}
+
+/// Refuses content the packet cannot hold.
+///
+/// XFA 3.3 page 417: a value holding a character XML 1.0 cannot carry cannot be saved to an XML
+/// data document, and writing it raw would leave a packet no conforming reader opens, losing
+/// every field's data with it. Replacing the character would write a value other than the one the
+/// host holds, which the packet is kept to agree with; the field is named as unkept instead, as
+/// every other value this writer cannot write is (ADR 7141).
+fn writable(content: &Content) -> Result<(), String> {
+    let written = match content {
+        Content::Text(text) => xml::first_unwritable(text),
+        Content::Values(values) => values.iter().find_map(|value| xml::first_unwritable(value)),
+    };
+    match written {
+        Some(character) => Err(format!(
+            "its value holds U+{:04X}, a character XML 1.0 cannot carry, so the datasets packet \
+             cannot hold it (XFA 3.3 page 417)",
+            u32::from(character)
+        )),
+        None => Ok(()),
+    }
+}
+
+/// Whether the one form node of the template container `target` binds a data group: of an
+/// exclusion group, page 197's long format.
+fn binds_a_group(form: &FormDom, instances: &HashMap<usize, Option<usize>>, target: usize) -> bool {
+    let node = instances.get(&target).copied().flatten();
+    node.and_then(|node| form.nodes().get(node))
+        .is_some_and(|node| node.binds_a_group)
 }
 
 /// Each template container's one form node in the first record's Form DOM, `None` for a
@@ -1313,7 +1433,7 @@ fn defaulted(
             Binding::Nothing => None,
         };
         if let Some(name) = named {
-            container.pictures.bind = config.bind_picture(name)?.map(str::to_owned);
+            container.pictures.bind = config.bind_pictures().of(name)?.map(str::to_owned);
         }
     }
     Ok(container)
@@ -1331,6 +1451,13 @@ pub fn item(container: &Container, which: usize) -> String {
         //   to the null string"; a field with no `items` at all is given the same for its on
         //   value, a choice, since no clause names one.
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many writer nodes a save on this thread has looked at for the moves it writes: what
+    /// the test of that work's growth counts.
+    static LOOKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
@@ -1857,5 +1984,106 @@ mod tests {
         );
         assert_eq!(kept.text, None);
         assert_eq!(kept.unkept.len(), 1);
+    }
+
+    /// A save that moves `n` elements (pages 206–209) looks at each a few times and not at every
+    /// node for each.
+    #[test]
+    fn a_saves_moves_grow_with_the_moves() {
+        use crate::merge::{FormDom, MergeOptions};
+        let looked = |n: usize| {
+            let t = template(
+                "<template><subform name=\"r\"><subform name=\"g\"><subform name=\"i\">\
+                 <occur min=\"0\" max=\"-1\"/><field name=\"f\"/></subform></subform></subform>\
+                 </template>",
+            );
+            let d = packet(&format!(
+                "<r><g xfa:dataNode=\"dataGroup\"/>{}</r>",
+                "<i><f>1</f></i>".repeat(n)
+            ));
+            let form = FormDom::merge(&t, Some(&d), &MergeOptions::default()).expect("merges");
+            super::LOOKED.with(|count| count.set(0));
+            let written = d.written(&form).expect("written");
+            let moved = "<i><f>1</f></i>".repeat(n);
+            assert!(
+                written.contains(&format!("<r><g xfa:dataNode=\"dataGroup\">{moved}</g></r>")),
+                "{written}"
+            );
+            super::LOOKED.with(std::cell::Cell::get)
+        };
+        let (small, large) = (looked(64), looked(256));
+        assert!(large <= 5 * small, "{small} then {large}");
+    }
+
+    /// Page 176: the bind picture writes a value into the data and reads it back, so that a packet
+    /// this program saved merges to the value it was given.
+    #[test]
+    fn a_value_saved_through_its_bind_picture_is_read_back() {
+        use crate::merge::{FormDom, MergeOptions};
+        let t = template(
+            "<template><subform name=\"r\"><field name=\"f\"><ui><numericEdit/></ui>\
+             <bind><picture>$z,zz9.99</picture></bind></field></subform></template>",
+        );
+        let set = parse(
+            b"<localeSet><locale name=\"en_US\"><numberSymbols>\
+              <numberSymbol name=\"decimal\">.</numberSymbol>\
+              <numberSymbol name=\"grouping\">,</numberSymbol></numberSymbols><currencySymbols>\
+              <currencySymbol name=\"symbol\">$</currencySymbol></currencySymbols></locale>\
+              </localeSet>",
+        )
+        .expect("well formed");
+        let locales = LocaleSet::read(Some((&set, 0)), None);
+        // The field has no edit picture, so what is typed is parsed by the bind picture.
+        let typed = Change::Text("$1,234.50".to_owned());
+        let kept = packet("<r><f/></r>").keep(
+            &t,
+            (&locales, &Config::default()),
+            &[("r[0].f[0]".to_owned(), typed)],
+        );
+        let text = kept.text.expect("kept");
+        assert!(text.contains("<f>$1,234.50</f>"), "{text}");
+        let options = MergeOptions {
+            locales,
+            ..MergeOptions::default()
+        };
+        let form = FormDom::merge(&t, Some(&datasets(&text)), &options).expect("merges");
+        let values: Vec<_> = form
+            .nodes()
+            .iter()
+            .filter_map(|n| n.value.as_deref())
+            .collect();
+        assert_eq!(values, ["1234.50"]);
+    }
+
+    /// Page 197's long exclusion format: the group's value reads as its short format's would,
+    /// and turning another button on writes each button's own value.
+    #[test]
+    fn a_long_exclusion_group_is_read_and_written_by_its_buttons() {
+        let button = |name: &str, on: &str| {
+            format!(
+                "<field name=\"{name}\"><ui><checkButton/></ui><items><text>{on}</text></items></field>"
+            )
+        };
+        let t = template(&format!(
+            "<template><subform name=\"main\"><exclGroup name=\"sex\">{}{}{}</exclGroup></subform>\
+             </template>",
+            button("male", "M"),
+            button("female", "F"),
+            button("NA", "NA")
+        ));
+        let d = packet("<main><sex><male>M</male><female></female></sex></main>");
+        assert_eq!(d.value(&t, "main.sex").as_deref(), Some("M"));
+        let kept = d.keep(
+            &t,
+            (&LocaleSet::default(), &Config::default()),
+            &[("main[0].sex[0]".to_owned(), Change::On("F".to_owned()))],
+        );
+        assert_eq!(kept.unkept, []);
+        let text = kept.text.expect("kept");
+        assert!(
+            text.contains("<main><sex><male></male><female>F</female><NA></NA></sex></main>"),
+            "{text}"
+        );
+        assert_eq!(datasets(&text).value(&t, "main.sex").as_deref(), Some("F"));
     }
 }

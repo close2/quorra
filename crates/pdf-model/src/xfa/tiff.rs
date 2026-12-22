@@ -25,6 +25,10 @@
 //!   bilevel or greyscale image, 2 for RGB at eight bits a sample, 3 for a palette image whose
 //!   `ColorMap` holds all the red values, then the green, then the blue, `2**BitsPerSample` of
 //!   each, sixteen bits each, 0 the minimum intensity and 65535 the maximum;
+//! - `Orientation` (section 8) says which side of the picture the first stored row and the first
+//!   stored column lie on, in eight values, 1 (the top and the left) the default: the pixels are
+//!   turned as it says, and for 5 to 8, which lay the rows down the picture's sides, the width and
+//!   the height and their resolutions change places;
 //! - `Compression` (sections 3, 9, 13 and the Adobe supplements): 1 no compression, 5 LZW, 32773
 //!   `PackBits`, and 8 (32946 in the files written before the code was assigned) Deflate; LZW and
 //!   Deflate strips may be differenced by `Predictor` 2, the horizontal differencing of section 14.
@@ -128,6 +132,9 @@ pub enum TiffError {
     /// A width or height of zero.
     #[error("a TIFF {0} by {1} pixels, which is no image")]
     Size(u32, u32),
+    /// An `Orientation` that is none of the eight.
+    #[error("a TIFF whose Orientation is {0}, which is none of the eight TIFF 6.0 states")]
+    Orientation(u32),
     /// More pixels than the caller's bound.
     #[error("a TIFF of {0} by {1} pixels, past the bound")]
     TooLarge(u32, u32),
@@ -380,6 +387,10 @@ pub fn decode(bytes: &[u8], max_pixels: u64) -> Result<Tiff, TiffError> {
         samples,
         bits,
     } = layout(&directory)?;
+    let orientation = directory.integer(274, "Orientation", 1)?;
+    if !(1..=8).contains(&orientation) {
+        return Err(TiffError::Orientation(orientation));
+    }
 
     // `samples` is 1 or 3 and `bits` at most 8, so a row's bits are at most 24 times its width.
     let row_bytes = u64::from(width)
@@ -419,12 +430,68 @@ pub fn decode(bytes: &[u8], max_pixels: u64) -> Result<Tiff, TiffError> {
         }
     }
 
-    Ok(Tiff {
+    let stored = Tiff {
         width,
         height,
         rgba,
         resolution: resolution(&directory)?,
-    })
+    };
+    Ok(turned(stored, orientation))
+}
+
+/// `stored`, its pixels in the order the file stores them, as `orientation` lays them out (TIFF
+/// 6.0 section 8): 2 is mirrored left to right, 3 turned by 180 degrees, 4 mirrored top to
+/// bottom; from 5 on the stored rows are the picture's columns.
+fn turned(stored: Tiff, orientation: u32) -> Tiff {
+    if orientation == 1 {
+        return stored;
+    }
+    // Whether the first stored row and column lie at the end of the axis they count along.
+    let row_from_end = matches!(orientation, 3 | 4 | 6 | 7);
+    let column_from_end = matches!(orientation, 2 | 3 | 7 | 8);
+    let on_side = orientation >= 5;
+    let (across, down) = (stored.width, stored.height);
+    let (width, height) = if on_side {
+        (down, across)
+    } else {
+        (across, down)
+    };
+    let pixels = stored.rgba.as_chunks::<4>().0;
+    let mut rgba = Vec::with_capacity(stored.rgba.len());
+    for y in 0..height {
+        for x in 0..width {
+            let (row, column) = if on_side { (x, y) } else { (y, x) };
+            let from_end = |at: u32, count: u32| count.saturating_sub(at).saturating_sub(1);
+            let row = if row_from_end {
+                from_end(row, down)
+            } else {
+                row
+            };
+            let column = if column_from_end {
+                from_end(column, across)
+            } else {
+                column
+            };
+            let at = u64::from(row)
+                .saturating_mul(u64::from(across))
+                .saturating_add(u64::from(column));
+            // not a repair: the strips cover every row (`strips`), so every pixel is stored.
+            let pixel = usize::try_from(at)
+                .ok()
+                .and_then(|at| pixels.get(at))
+                .copied()
+                .unwrap_or_default();
+            rgba.extend(pixel);
+        }
+    }
+    Tiff {
+        width,
+        height,
+        rgba,
+        resolution: stored
+            .resolution
+            .map(|(x, y)| if on_side { (y, x) } else { (x, y) }),
+    }
 }
 
 /// `RowsPerStrip`, no more than the image's rows (its default, `2**32 - 1`, is the whole image in

@@ -51,8 +51,6 @@
 //! a container's `setProperty` children are multiplied by its instances, and a `bindItems` set by
 //! the fields that hold it.
 
-use std::collections::HashMap;
-
 use super::{Class, Content, Data, DataNode, Declined, Index, Merge, Reference, steps};
 use crate::template::{BindItems, Member, SetProperty};
 
@@ -122,6 +120,13 @@ const MEMBER_WITHOUT_VALUE: &str = "a member of a bindItems set holds no data va
 const PAST_THE_BUDGET: &str = "step 5's copies pass the bound of MAX_PROPERTY_COPIES, so the \
      setProperty and bindItems from here on copy nothing (XFA 3.3 pages 210–212)";
 
+const PAST_THE_STEPS: &str = "step 5 passes the bound this merge puts on the steps it takes over \
+     its data, so the setProperty and bindItems from here on copy nothing (XFA 3.3 pages 210–212)";
+
+const PAST_THE_TEXT: &str = "step 5's copies pass the bound this merge puts on the bytes of the \
+     values it holds, so the setProperty and bindItems from here on copy nothing (XFA 3.3 pages \
+     210–212)";
+
 /// The prefixes that qualify a SOM expression as naming the data (pages 114, 125 and 247).
 const QUALIFIED: [&str; 5] = [
     "$data.",
@@ -145,96 +150,6 @@ enum Outcome {
     Items(usize, BoundItems),
     /// A construction declined, with the object's name.
     Declined(String, &'static str),
-}
-
-/// The Data DOM's children by parent after re-normalisation, in the order appended: what a
-/// lookup reads where the packet's own order no longer holds (pages 207–210).
-struct Appended(HashMap<DataNode, Vec<DataNode>>);
-
-impl Appended {
-    fn new(data: &Data<'_>) -> Self {
-        let mut by_parent: HashMap<DataNode, Vec<DataNode>> = HashMap::new();
-        for &(child, parent) in &data.appends {
-            let here = match child {
-                DataNode::Element(at) => data.moved.get(&at) == Some(&parent),
-                DataNode::Created(_) | DataNode::Attribute { .. } => true,
-            };
-            let list = by_parent.entry(parent).or_default();
-            if here && !list.contains(&child) {
-                list.push(child);
-            }
-        }
-        Self(by_parent)
-    }
-}
-
-impl Data<'_> {
-    /// The nodes named `name` under `node` in the Data DOM as it now stands: its loaded attributes
-    /// where `with_attributes`, then the packet's children re-normalisation did not move away,
-    /// then the nodes made or moved under it, in the order appended.
-    fn named_now(
-        &self,
-        appended: &Appended,
-        node: DataNode,
-        name: &str,
-        with_attributes: bool,
-    ) -> Vec<DataNode> {
-        let mut named: Vec<DataNode> = Vec::new();
-        if let DataNode::Element(element) = node {
-            if with_attributes {
-                named.extend(
-                    self.attributes(element)
-                        .filter(|&attribute| self.name(attribute) == Some(name)),
-                );
-            }
-            let children = self
-                .tree
-                .get(element)
-                .map_or(&[][..], |e| e.children.as_slice());
-            named.extend(
-                children
-                    .iter()
-                    .copied()
-                    .filter(|child| !self.moved.contains_key(child))
-                    .filter(|&child| self.tree.get(child).is_some_and(|c| c.local == name))
-                    .map(DataNode::Element),
-            );
-        }
-        if let Some(added) = appended.0.get(&node) {
-            named.extend(
-                added
-                    .iter()
-                    .copied()
-                    .filter(|&child| self.name(child) == Some(name)),
-            );
-        }
-        named
-    }
-
-    /// The nodes `steps` name from `start`, the last step naming an attribute as well (page
-    /// 181), as the merge's [`Merge::resolve`] reads them.
-    fn follow(
-        &self,
-        appended: &Appended,
-        start: DataNode,
-        steps: &[(&str, Index)],
-    ) -> Vec<DataNode> {
-        let mut at = vec![start];
-        for (step, &(name, index)) in steps.iter().enumerate() {
-            let last = step.saturating_add(1) == steps.len();
-            let mut next = Vec::new();
-            for &node in &at {
-                let named = self.named_now(appended, node, name, last);
-                match index {
-                    Index::Every => next.extend(named),
-                    Index::At(index) => next.extend(named.get(index)),
-                    Index::First => next.extend(named.first()),
-                }
-            }
-            at = next;
-        }
-        at
-    }
 }
 
 /// The steps of a `valueRef` or `labelRef`, which page 212 evaluates in the context of each
@@ -309,7 +224,6 @@ impl Merge<'_, '_> {
         let Some(data) = self.data.as_ref() else {
             return (Vec::new(), 0);
         };
-        let appended = Appended::new(data);
         let mut outcomes = Vec::new();
         let mut spent = 0_usize;
         let budget = MAX_PROPERTY_COPIES.saturating_sub(self.copies);
@@ -336,6 +250,10 @@ impl Merge<'_, '_> {
                 outcomes.push(Outcome::Declined("form".to_owned(), PAST_THE_BUDGET));
                 return (outcomes, spent);
             }
+            if let Some(reason) = self.bound_met(data, container.members.len()) {
+                outcomes.push(Outcome::Declined("form".to_owned(), reason));
+                return (outcomes, spent);
+            }
             // not a repair: a nameless container is reported by its class.
             let label = container
                 .name
@@ -351,7 +269,7 @@ impl Merge<'_, '_> {
                 })
                 .collect();
             for set in &container.set_properties {
-                outcomes.push(match self.copy(data, &appended, set, &inside) {
+                outcomes.push(match self.copy(data, set, &inside) {
                     Ok(Some(property)) => Outcome::Copied(at, property),
                     Ok(None) => continue,
                     Err(reason) => Outcome::Declined(label.clone(), reason),
@@ -369,7 +287,7 @@ impl Merge<'_, '_> {
                     .get(&at)
                     .copied()
                     .or_else(|| self.nodes.get(at).and_then(|n| n.data));
-                match self.items(data, &appended, bind, bound) {
+                match self.items(data, bind, bound) {
                     Ok((items, short)) => {
                         spent = spent.saturating_add(items.values.len());
                         if short {
@@ -388,7 +306,7 @@ impl Merge<'_, '_> {
                     continue;
                 };
                 for set in &draw.set_properties {
-                    outcomes.push(match self.copy(data, &appended, set, &[]) {
+                    outcomes.push(match self.copy(data, set, &[]) {
                         Ok(Some(property)) => Outcome::Drawn(at, index, property),
                         Ok(None) => continue,
                         // not a repair: a nameless draw is reported by its class.
@@ -403,15 +321,26 @@ impl Merge<'_, '_> {
         (outcomes, spent)
     }
 
+    /// The bound of the merge's that step 5 has met, where it has met one, `members` more of a
+    /// template container's members being gone through: each instance goes through them all,
+    /// whatever they state.
+    fn bound_met(&self, data: &Data<'_>, members: usize) -> Option<&'static str> {
+        data.look(members);
+        if data.out_of_steps() {
+            Some(PAST_THE_STEPS)
+        } else if self.holds(0) {
+            None
+        } else {
+            Some(PAST_THE_TEXT)
+        }
+    }
+
     /// Records `reason` against `object`, once.
     fn declined_by_name(&mut self, object: String, reason: &str) {
-        let declined = Declined {
+        self.say(Declined {
             container: object,
             reason: reason.to_owned(),
-        };
-        if !self.declined.contains(&declined) {
-            self.declined.push(declined);
-        }
+        });
     }
 
     /// The copy one `setProperty` makes (page 211): `None` where it has no effect or its `ref`
@@ -419,7 +348,6 @@ impl Merge<'_, '_> {
     fn copy(
         &self,
         data: &Data<'_>,
-        appended: &Appended,
         set: &SetProperty,
         contained: &[&str],
     ) -> Result<Option<Property>, &'static str> {
@@ -447,13 +375,16 @@ impl Merge<'_, '_> {
         let Some(Reference { start, steps }) = self.reference(0, &set.reference)? else {
             return Ok(None);
         };
-        let found = data.follow(appended, start, &steps);
+        let found = data.follow(start, &steps, true)?;
         let node = match found.as_slice() {
             [] => return Ok(None),
             [node] => *node,
             _ => return Err(NOT_ONE_VALUE),
         };
         let value = self.text_now(data, node).ok_or(NOT_ONE_VALUE)?;
+        if !self.holds(value.len()) {
+            return Err(PAST_THE_TEXT);
+        }
         Ok(Some(Property {
             target: target.to_owned(),
             value,
@@ -465,7 +396,6 @@ impl Merge<'_, '_> {
     fn items(
         &self,
         data: &Data<'_>,
-        appended: &Appended,
         bind: &BindItems,
         bound: Option<DataNode>,
     ) -> Result<(BoundItems, bool), &'static str> {
@@ -479,7 +409,7 @@ impl Merge<'_, '_> {
         let reference = bind.reference.as_str();
         let members = if QUALIFIED.iter().any(|q| reference.starts_with(q)) {
             match self.reference(0, reference).map_err(|_| ITEMS_GRAMMAR)? {
-                Some(Reference { start, steps }) => data.follow(appended, start, &steps),
+                Some(Reference { start, steps }) => data.follow(start, &steps, true)?,
                 None => Vec::new(),
             }
         } else if reference.starts_with(['$', '!']) || reference.starts_with("xfa.") {
@@ -488,7 +418,10 @@ impl Merge<'_, '_> {
             // Page 212: with no connection the ref is evaluated in the context of the data
             // node bound to the field; an unbound field has no context to evaluate it in.
             let steps = steps(reference).map_err(|_| ITEMS_GRAMMAR)?;
-            bound.map_or_else(Vec::new, |start| data.follow(appended, start, &steps))
+            match bound {
+                Some(start) => data.follow(start, &steps, true)?,
+                None => Vec::new(),
+            }
         };
         let value_steps = relative(value_ref)?;
         let label_steps = bind.label_ref.as_deref().map(relative).transpose()?;
@@ -496,21 +429,26 @@ impl Merge<'_, '_> {
         let mut short = false;
         for member in members {
             let text_at = |steps: &[(&str, Index)]| {
-                data.follow(appended, member, steps)
-                    .first()
-                    .and_then(|&node| self.text_now(data, node))
+                data.follow(member, steps, true).map(|named| {
+                    let first = named.first();
+                    first.and_then(|&node| self.text_now(data, node))
+                })
             };
-            let Some(value) = text_at(&value_steps) else {
+            let Some(value) = text_at(&value_steps)? else {
                 short = true;
                 continue;
             };
             // Page 212 has the value stand for the label where there is no labelRef; where one
             // is stated and names nothing in this member, the value stands for it too (ADR 7549).
             // not a repair: a choice, recorded in ADR 7549; the member's value is still read.
-            let label = label_steps
-                .as_deref()
-                .and_then(text_at)
-                .unwrap_or_else(|| value.clone());
+            let label = match &label_steps {
+                Some(steps) => text_at(steps)?,
+                None => None,
+            }
+            .unwrap_or_else(|| value.clone());
+            if !self.holds(value.len().saturating_add(label.len())) {
+                return Err(PAST_THE_TEXT);
+            }
             items.values.push(value);
             items.labels.push(label);
         }

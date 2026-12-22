@@ -520,7 +520,8 @@ by name (ADR 2396). **A numeric, date or time field's data is its canonical form
 what was typed by its own picture clause in the form's own locales (XFA 3.3 chapters 4, 24 and 26;
 ADR 2414), and **written out by its `bind` picture, where its `validate` picture's format test
 passes it** — a value the test fails is reported by name (ADR 2434) — or by the default bind
-picture a `config` packet's `transform` gives its data element (chapter 15; ADR 2451). **Where the
+picture a `config` packet's `transform` gives its data element (chapter 15; ADR 2451), and **read back
+through the same picture** (page 176; ADR 9617). **Where the
 form asks for its validations before a save, the save runs its null tests and its datatype tests**
 and reports each field that fails in the form's own message, saving it all the same, as XFA 3.3
 page 1340 has it (ADRs 2450, 2474). **A submit runs them, and the format test, by default**: page

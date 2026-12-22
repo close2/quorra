@@ -353,8 +353,8 @@ pub fn merged(document: &Document) -> Option<Result<FormDom, MergeError>> {
 
 /// [`merged`], with the template the Form DOM was merged from and the locales its fields are
 /// displayed in (XFA 3.3 page 164, Rule 3; page 1153), which the layout reads beside it
-/// ([`generated::page_one`]). The locales cost the array form's `localeSet` and `config` packets
-/// read, which [`merged`] does not pay.
+/// ([`generated::page_one`]). The locales cost the array form's `localeSet` packet read, which
+/// [`merged`] pays only where the form states a bind picture to read its data by.
 ///
 /// # Errors
 ///
@@ -362,12 +362,7 @@ pub fn merged(document: &Document) -> Option<Result<FormDom, MergeError>> {
 pub fn merged_with_template(
     document: &Document,
 ) -> Option<Result<(Template, FormDom, LocaleSet), MergeError>> {
-    merged_reading(document, true).map(|merged| {
-        merged.map(|(template, form, locales)| {
-            // not a repair: `merged_reading` reads the locales whenever it is asked to.
-            (template, form, locales.unwrap_or_default())
-        })
-    })
+    merged_reading(document, true)
 }
 
 /// The XFA resource's `config` packet alone, read without the template or the data: what ISO
@@ -455,44 +450,36 @@ fn named_packet(packets: &[Object], wanted: &str) -> Option<ObjectId> {
         })
 }
 
-/// A merge's template and Form DOM, with the locales where they were asked for.
-type MergedForm = (Template, FormDom, Option<LocaleSet>);
+/// A merge's template and Form DOM, with the locales where they were asked for or the merge read
+/// data in them.
+type MergedForm = (Template, FormDom, LocaleSet);
 
 /// The merge of [`merged`], with the locales where `locales` asks for them.
 fn merged_reading(document: &Document, locales: bool) -> Option<Result<MergedForm, MergeError>> {
     Some(match entry(document)? {
-        Entry::Stream(id) => merged_stream(document, id, locales),
+        Entry::Stream(id) => merged_stream(document, id),
         Entry::Packets(packets) => merged_packets(document, &packets, locales),
     })
 }
 
-fn merged_stream(
-    document: &Document,
-    id: ObjectId,
-    locales: bool,
-) -> Result<MergedForm, MergeError> {
+fn merged_stream(document: &Document, id: ObjectId) -> Result<MergedForm, MergeError> {
     let (text, tree) = packet(document, id, "XDP")?;
     // As `Resource::from_stream` reads them, from the one tree the stream holds.
-    let locales = locales.then(|| {
+    let locales = {
         let locale_set = tree.first("localeSet").map(|at| (&tree, at));
         let config = tree.first("config").is_some().then_some(&tree);
         noted(document, id, LocaleSet::read(locale_set, config))
-    });
+    };
     let template = stream_template(&tree).ok_or(PacketError::Missing("template"))?;
     // XFA 3.3 page 172's `mergeMode` and the config's extended mapping rules (ADR 7181).
     let config = Config::read(&tree);
-    let options = MergeOptions {
-        mode: MergeMode::read(&tree, template),
-        unfollowed: config.unfollowed(),
-        records: config.records().clone(),
-        adjust_data: config.adjust_data().clone(),
-    };
+    let options = MergeOptions::new(MergeMode::read(&tree, template), &config, locales);
     let template = read_template(document, id, &tree, template, config.views());
     let datasets = tree
         .first("datasets")
         .map(|at| Datasets::new(text, tree, at));
     let form = FormDom::merge(&template, datasets.as_ref(), &options)?;
-    Ok((template, form, locales))
+    Ok((template, form, options.locales))
 }
 
 fn merged_packets(
@@ -525,15 +512,14 @@ fn merged_packets(
         }
         None => None,
     };
-    let options = MergeOptions {
-        mode,
-        unfollowed: settings.unfollowed(),
-        records: settings.records().clone(),
-        adjust_data: settings.adjust_data().clone(),
-    };
+    // A bind picture reads the data in the form's locales (XFA 3.3 page 176); a form stating none
+    // needs them only to be displayed.
+    let read_by_picture = !settings.bind_pictures().is_empty() || template.states_a_bind_picture();
+    let locales = (locales || read_by_picture)
+        .then(|| Resource::locales(document, named("localeSet"), config.as_ref()));
+    let options = MergeOptions::new(mode, &settings, locales.unwrap_or_default());
     let form = FormDom::merge(&template, datasets.as_ref(), &options)?;
-    let locales = locales.then(|| Resource::locales(document, named("localeSet"), config.as_ref()));
-    Ok((template, form, locales))
+    Ok((template, form, options.locales))
 }
 
 /// Logs what reading the `localeSet` packet in stream `id` read past: a `locale` with no `name`,

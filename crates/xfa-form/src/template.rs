@@ -844,8 +844,9 @@ pub(crate) enum Binding {
     /// data group the root subform binds whatever its name (chapter 4 page 182).
     Direct(Vec<(String, usize)>),
     /// `bind match="global"`: the direct match where there is one, else a data value of this
-    /// name outside the record (chapter 6, pages 246–247).
-    Global(Vec<(String, usize)>, String),
+    /// name outside the record (chapter 6, pages 246–247). A field in page background has no
+    /// direct match (page 271), which `None` says.
+    Global(Option<Vec<(String, usize)>>, String),
     /// An explicit data reference, as a path below the record or below `xfa:data`.
     Explicit {
         /// The steps.
@@ -1153,6 +1154,19 @@ impl Template {
         false
     }
 
+    /// Whether the container at `index` can display a data value: a field or an exclusion group,
+    /// and of those in page background only one "linked to the data by an explicit data
+    /// reference" (page 271) or a field that binds to global data (page 301).
+    #[must_use]
+    pub fn displays_data(&self, index: usize) -> bool {
+        self.get(index).is_some_and(|container| {
+            matches!(container.class, Class::Field | Class::ExclGroup)
+                && (matches!(container.bind, Bind::DataRef(_))
+                    || (container.bind == Bind::Global && container.class == Class::Field)
+                    || !self.in_page_background(index))
+        })
+    }
+
     /// Why this template is not an XFAF form's, if it is not: page 333's test, a `subformSet`
     /// or a subform's `occur` whose bounds differ or are unbounded (ADR 2380). Table 29's
     /// `/NeedsRendering` is the catalog's, and the caller reads it.
@@ -1204,6 +1218,12 @@ impl Template {
         &self.merge_mode
     }
 
+    /// Whether any container states a bind picture, which its data is read by (page 176).
+    #[must_use]
+    pub fn states_a_bind_picture(&self) -> bool {
+        self.containers.iter().any(|c| c.pictures.bind.is_some())
+    }
+
     /// The containers with a `calculate` script, in document order (the order the containers
     /// are read in).
     #[must_use]
@@ -1235,20 +1255,27 @@ impl Template {
         // The first of the chain is the root subform, which binds the record whatever its name.
         let mut steps = Vec::new();
         let mut scope = chain.first().copied();
+        let background = self.in_page_background(target);
+        if background && !self.displays_data(target) {
+            return Err(
+                "it is on a master page and states no data reference, so nothing is \
+                        matched to it (page 271)",
+            );
+        }
         for &ancestor in chain.iter().skip(1) {
             let Some(node) = self.get(ancestor) else {
                 continue;
             };
             match node.class {
-                Class::PageSet | Class::PageArea => {
-                    return Err("it is on a master page, which takes no part in data binding");
-                }
                 Class::ExclGroup if !node.transparent_to_binding() => {
                     return Err(
                         "it is a button of a named exclusion group, whose value is the group's",
                     );
                 }
                 _ if node.transparent_to_binding() => {}
+                // A container in page background binds only by a reference of its own, so its
+                // contents stand in the scope the page set does.
+                _ if background && matches!(node.bind, Bind::Once | Bind::None) => {}
                 _ => {
                     if node.bind != Bind::Once {
                         return Err("it is inside a subform bound by an explicit data reference");
@@ -1270,9 +1297,12 @@ impl Template {
                     .name
                     .clone()
                     .ok_or("it is nameless and states no data reference, so it binds nothing")?;
+                if background {
+                    return Ok(Binding::Global(None, name));
+                }
                 steps.push((name.clone(), self.index_in_scope(scope, target, &name)));
                 Ok(if container.bind == Bind::Global {
-                    Binding::Global(steps, name)
+                    Binding::Global(Some(steps), name)
                 } else {
                     Binding::Direct(steps)
                 })
@@ -1757,13 +1787,15 @@ mod tests {
         );
     }
 
-    /// `match="none"` binds the field to nothing; a field on a master page and a button of a
+    /// `match="none"` binds the field to nothing; an unreferenced field on a master page and a button of a
     /// named exclusion group are said, not guessed at.
     #[test]
     fn what_binds_nothing_is_told_apart_from_what_is_not_followed() {
         let t = template(
             "<template><subform name=\"r\"><pageSet><pageArea name=\"p\">\
-             <field name=\"onMaster\"/></pageArea></pageSet>\
+             <field name=\"onMaster\"/>\
+             <field name=\"linked\"><bind match=\"dataRef\" ref=\"$.x\"/></field>\
+             <field name=\"global\"><bind match=\"global\"/></field></pageArea></pageSet>\
              <field name=\"button\"><bind match=\"none\"/></field>\
              <exclGroup name=\"g\"><field name=\"on\"/></exclGroup></subform></template>",
         );
@@ -1771,6 +1803,22 @@ mod tests {
         assert_eq!(t.binding(button), Ok(Binding::Nothing));
         let master = t.resolve("r.#pageSet[0].p.onMaster").expect("master");
         assert!(t.binding(master).is_err());
+        assert!(!t.displays_data(master));
+        // Page 271's explicit reference and page 301's global data are what binds one there.
+        let linked = t.resolve("r.#pageSet[0].p.linked").expect("linked");
+        assert_eq!(
+            t.binding(linked),
+            Ok(Binding::Explicit {
+                steps: vec![("x".to_owned(), 0)],
+                from_data: false
+            })
+        );
+        let global = t.resolve("r.#pageSet[0].p.global").expect("global");
+        assert_eq!(
+            t.binding(global),
+            Ok(Binding::Global(None, "global".to_owned()))
+        );
+        assert!(t.displays_data(linked) && t.displays_data(global));
         let member = t.resolve("r.g.on").expect("member");
         assert!(t.binding(member).is_err());
         let group = t.resolve("r.g").expect("group");
