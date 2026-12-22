@@ -119,7 +119,7 @@ how-a-form-field-is-filled.md	Stage 2	crates/viewer-ui/src/bin/quorra/window.rs	
 how-a-form-field-is-filled.md	Stage 2	crates/viewer-ui/src/winit_input.rs	8b0b5bf1dffa5280
 how-a-form-field-is-filled.md	Stage 2	doc/rfc/0010-a-windows-native-host-in-dotnet-on-the-c-abi.md	103df9ac3d1b994b
 how-a-form-field-is-filled.md	Stage 3	crates/pdf-model/src/restriction.rs	12fe973b5077449a
-how-a-form-field-is-filled.md	Stage 3	crates/pdf-model/src/view.rs	76696e76cc67ac2f
+how-a-form-field-is-filled.md	Stage 3	crates/pdf-model/src/view.rs	ffdda2f5070e4d81
 how-a-form-field-is-filled.md	Stage 3	crates/pdf-model/src/view/annotations.rs	574696be8a249ebf
 how-a-form-field-is-filled.md	Stage 3	crates/pdf-model/src/view/fields.rs	e64995c848d9e846
 how-a-form-field-is-filled.md	Stage 3	crates/pdf-model/src/view/scripts.rs	0f770d0c91c88575
@@ -154,7 +154,7 @@ how-a-form-field-is-filled.md	Stage 5	crates/pdf-model/src/content.rs	b844d1f3f1
 how-a-form-field-is-filled.md	Stage 5	crates/pdf-model/src/content/annotations.rs	877522df0d7c53e8
 how-a-form-field-is-filled.md	Stage 5	crates/pdf-model/src/content/font.rs	62ae8f55c4505d1d
 how-a-form-field-is-filled.md	Stage 5	crates/pdf-model/src/variable_text.rs	a8b45cfcd58b0d87
-how-a-form-field-is-filled.md	Stage 5	crates/pdf-model/src/view.rs	76696e76cc67ac2f
+how-a-form-field-is-filled.md	Stage 5	crates/pdf-model/src/view.rs	ffdda2f5070e4d81
 how-a-form-field-is-filled.md	Stage 5	crates/pdf-model/src/view/annotations.rs	574696be8a249ebf
 how-a-form-field-is-filled.md	Stage 5	crates/viewer-core/src/open/interpretation.rs	ca4227c6b3987e34
 how-a-form-field-is-filled.md	Stage 6	crates/pdf-model/src/appearance.rs	80993927bf6a3c62
@@ -163,7 +163,7 @@ how-a-form-field-is-filled.md	Stage 6	crates/pdf-model/src/view/script_model.rs	
 how-a-form-field-is-filled.md	Stage 6	crates/pdf-model/src/view/writing.rs	4df09efc60711b61
 how-a-form-field-is-filled.md	Stage 6	crates/pdf-model/src/view/writing/template_widgets.rs	1f89b8d18506876c
 how-a-form-field-is-filled.md	Stage 6	crates/pdf-syntax/src/write.rs	1172b1d612f5e781
-how-a-form-field-is-filled.md	Stage 6	crates/pdf-syntax/src/xref.rs	55ca6e23c95790cf
+how-a-form-field-is-filled.md	Stage 6	crates/pdf-syntax/src/xref.rs	f437345fa9afc540
 how-a-form-field-is-filled.md	Stage 6	crates/viewer-core/src/viewer/editing.rs	759a1e14fcc11906
 how-a-form-field-is-filled.md	Stage 6	crates/viewer-core/src/viewer/signed_revision.rs	d28b56feee7ac1aa
 how-a-form-field-is-filled.md	Stage 6	crates/viewer-host/src/native_window.rs	b7c4e6a624aa9f99
@@ -271,13 +271,13 @@ how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-syntax/src/filter.rs	9aba1c
 how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-syntax/src/lexer.rs	c3f6ede32977e4b5
 how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-syntax/src/object.rs	1e75b1dc83f32c4e
 how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-syntax/src/parser.rs	c18eee97eca892a4
-how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-syntax/src/xref.rs	55ca6e23c95790cf
+how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-syntax/src/xref.rs	f437345fa9afc540
 how-a-page-lands-on-the-screen.md	Stage 2	crates/pdf-model/src/content.rs	b844d1f3f14aa9b9
 how-a-page-lands-on-the-screen.md	Stage 2	crates/pdf-model/src/content/reader.rs	5ff1a93fdc56ea33
 how-a-page-lands-on-the-screen.md	Stage 2	crates/pdf-model/src/page.rs	81c8b97494e897cb
 how-a-page-lands-on-the-screen.md	Stage 2	crates/pdf-render/src/backend.rs	ef6457e93a792ed9
-how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-colour/src/colour	cdc9d4fe5f11bd46
-how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-colour/src/colour.rs	a601f6e5abb26a38
+how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-colour/src/colour	af83febb09c3bf7a
+how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-colour/src/colour.rs	425f2e77c837f045
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-font/src/loading/findings.rs	cba8f84a4dfddb64
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content	6031a5566be911c6
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content.rs	b844d1f3f14aa9b9
