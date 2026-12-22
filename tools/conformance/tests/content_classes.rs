@@ -212,8 +212,9 @@ fn every_content_class_is_read_by_the_walk_or_named_as_the_interpreters() {
     let repairs = read(&root, REPAIRS);
     let bounds: BTreeSet<String> = repairs
         .split_once("bound_classes! {")
-        .map(|(_, block)| names_after(block.split("\n}").next().unwrap_or(block), "\n    "))
-        .unwrap_or_default()
+        .map_or_else(BTreeSet::new, |(_, block)| {
+            names_after(block.split("\n}").next().unwrap_or(block), "\n    ")
+        })
         .into_iter()
         .map(|name| format!("model/{name}"))
         .collect();
