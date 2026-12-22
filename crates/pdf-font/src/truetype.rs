@@ -567,16 +567,39 @@ pub(crate) mod truetype_encoding_tests {
         truetype_code_table,
     };
     use crate::fixture::font_dictionary;
-    use crate::sfnt::{
-        be32, glyph_length, repaired_cmap_order, repaired_loca_extent, repaired_loca_floor,
-        repaired_loca_format, repaired_loca_order, sfnt_tables,
-    };
+    use crate::sfnt::{Directory, be32, glyph_length, sfnt_tables};
     use skrifa::{FontRef, MetadataProvider};
 
-    /// [`repaired_cmap_order`] within the whole of one program's bound.
+    /// `repair` of a program under the directory it states.
+    fn repaired(
+        data: &[u8],
+        repair: impl FnOnce(&[u8], &Directory) -> Option<Vec<u8>>,
+    ) -> Option<Vec<u8>> {
+        repair(data, &sfnt_tables(data)?)
+    }
+
+    fn repaired_loca_extent(data: &[u8]) -> Option<Vec<u8>> {
+        repaired(data, crate::sfnt::repaired_loca_extent)
+    }
+
+    fn repaired_loca_floor(data: &[u8]) -> Option<Vec<u8>> {
+        repaired(data, crate::sfnt::repaired_loca_floor)
+    }
+
+    fn repaired_loca_format(data: &[u8]) -> Option<Vec<u8>> {
+        repaired(data, crate::sfnt::repaired_loca_format)
+    }
+
+    fn repaired_loca_order(data: &[u8]) -> Option<Vec<u8>> {
+        repaired(data, crate::sfnt::repaired_loca_order)
+    }
+
+    /// [`crate::sfnt::repaired_cmap_order`] within the whole of one program's bound.
     fn order(data: &[u8]) -> Option<Vec<u8>> {
-        repaired_cmap_order(data, &mut crate::cmap_search::Work::new())
-            .expect("a fixture is far inside the bound")
+        repaired(data, |data, tables| {
+            crate::sfnt::repaired_cmap_order(data, tables, &mut crate::cmap_search::Work::new())
+                .expect("a fixture is far inside the bound")
+        })
     }
 
     /// The glyph index every fixture below maps its one covered code to.

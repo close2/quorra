@@ -21,10 +21,17 @@ pub(crate) fn add(what: &'static str, steps: usize) {
 }
 
 /// What `run` answers, and how much it spent on `what`.
+///
+/// `run` has to reach a counter of that name, if only to add nothing: a test that asks for a name
+/// no code adds to reads zero whatever the reader does.
 pub(crate) fn of<T>(what: &'static str, run: impl FnOnce() -> T) -> (T, u64) {
     // not a repair: a cost nothing has added to is none, in a test build's counter.
     let read = || SPENT.with_borrow(|spent| spent.get(what).copied().unwrap_or(0));
     let before = read();
     let answer = run();
+    assert!(
+        SPENT.with_borrow(|spent| spent.contains_key(what)),
+        "nothing counts {what:?}"
+    );
     (answer, read().saturating_sub(before))
 }

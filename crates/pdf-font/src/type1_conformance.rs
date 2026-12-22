@@ -643,7 +643,7 @@ pub fn judge(program: &[u8], portions: Portions) -> Judged {
         judged.record(clear_end, Fault::ClearTextEnd);
     }
     let mut reader = Reader::default();
-    reader.read(&tokens(clear, &|at| at, &mut Vec::new()));
+    reader.read(Tokens(&tokens(clear, &|at| at, &mut Vec::new())));
 
     if let Some((text, places)) = decrypted(encrypted, clear_end, &mut judged) {
         // not a repair: a plaintext offset past the decrypted bytes is located at the portion's
@@ -659,7 +659,7 @@ pub fn judge(program: &[u8], portions: Portions) -> Judged {
         for (at, fault) in binary_faults {
             judged.record(at, fault);
         }
-        let closed = reader.read(&decrypted_tokens);
+        let closed = reader.read(Tokens(&decrypted_tokens));
         if !cut {
             if !closed {
                 judged.record(encrypted_end, Fault::NoCloseFile);
@@ -701,14 +701,14 @@ fn sources(program: &[u8], portions: Portions) -> Option<Sources> {
     let clear = program.get(..clear_end)?;
     let encrypted = program.get(clear_end..encrypted_end)?;
     let mut reader = Reader::default();
-    reader.read(&tokens(clear, &|at| at, &mut Vec::new()));
+    reader.read(Tokens(&tokens(clear, &|at| at, &mut Vec::new())));
     // The structure's departures are `judge`'s to report; here they only decide whether the
     // charstrings can be found at all.
     let (text, places) = decrypted(encrypted, clear_end, &mut Judged::default())?;
     // not a repair: a plaintext offset past the decrypted bytes is located at the portion's end; a
     // place, not a value of the file's.
     let place = |at: usize| places.get(at).copied().unwrap_or(encrypted_end);
-    reader.read(&tokens(&text, &place, &mut Vec::new()));
+    reader.read(Tokens(&tokens(&text, &place, &mut Vec::new())));
     reader.entry(Dictionary::Font, "Private")?;
     let len_iv = match reader.entry(Dictionary::Private, "lenIV").map(|e| &e.value) {
         None => DEFAULT_LEN_IV,
@@ -915,6 +915,33 @@ enum Item {
     Close(u8),
     /// The binary bytes a reading procedure takes after its count (section 2.4).
     Binary(Vec<u8>),
+}
+
+/// A portion's tokens, as the reader of its definitions asks for them: a token is looked at only
+/// through these two, which a test counts, so that no search among them is unseen (ADR 9718).
+#[derive(Debug, Clone, Copy)]
+struct Tokens<'t>(&'t [Token]);
+
+impl<'t> Tokens<'t> {
+    /// The token at `at`, where there is one.
+    fn get(self, at: usize) -> Option<&'t Token> {
+        #[cfg(test)]
+        crate::cost::add("type 1 tokens searched", 1);
+        self.0.get(at)
+    }
+
+    /// The tokens from `from` to before `to`; none where the range is not theirs.
+    fn between(self, from: usize, to: usize) -> impl Iterator<Item = &'t Token> {
+        // not a repair: the one caller's range is a bracket's inside, which is always theirs.
+        self.0
+            .get(from..to)
+            .unwrap_or_default()
+            .iter()
+            .inspect(|_| {
+                #[cfg(test)]
+                crate::cost::add("type 1 tokens searched", 1);
+            })
+    }
 }
 
 /// The tokens of `text`, located by `place`; where a charstring's binary bytes are malformed, the
@@ -1250,7 +1277,7 @@ struct Reader {
 
 impl Reader {
     /// Reads the definitions among `tokens`, returning whether it met `closefile`.
-    fn read(&mut self, tokens: &[Token]) -> bool {
+    fn read(&mut self, tokens: Tokens<'_>) -> bool {
         let mut at = 0;
         while let Some(token) = tokens.get(at) {
             match &token.item {
@@ -1281,7 +1308,7 @@ impl Reader {
     }
 
     /// Reads the definition `key` opens at `at`, where it is one, returning where reading goes on.
-    fn define(&mut self, tokens: &[Token], at: usize, key: Vec<u8>, place: usize) -> usize {
+    fn define(&mut self, tokens: Tokens<'_>, at: usize, key: Vec<u8>, place: usize) -> usize {
         let next = at.saturating_add(1);
         let Some((value, after)) = value(tokens, next) else {
             return next;
@@ -1671,7 +1698,7 @@ fn short(
 
 /// Where the tokens after a dictionary's `N` go on, where they are `dict begin` or
 /// `dict dup begin`.
-fn opens(tokens: &[Token], at: usize) -> Option<usize> {
+fn opens(tokens: Tokens<'_>, at: usize) -> Option<usize> {
     let word = |offset: usize| match tokens.get(at.saturating_add(offset)).map(|t| &t.item) {
         Some(Item::Word(word)) => Some(word.as_slice()),
         _ => None,
@@ -1684,7 +1711,7 @@ fn opens(tokens: &[Token], at: usize) -> Option<usize> {
 }
 
 /// Where reading goes on inside a dictionary a key's value opens: `N dict begin`.
-fn opens_dictionary(tokens: &[Token], at: usize) -> Option<usize> {
+fn opens_dictionary(tokens: Tokens<'_>, at: usize) -> Option<usize> {
     match tokens.get(at).map(|t| &t.item) {
         Some(Item::Integer(_)) => opens(tokens, at.saturating_add(1)),
         _ => None,
@@ -1692,7 +1719,7 @@ fn opens_dictionary(tokens: &[Token], at: usize) -> Option<usize> {
 }
 
 /// The value of one object beginning at `at`, and where the tokens after it begin.
-fn value(tokens: &[Token], at: usize) -> Option<(Value, usize)> {
+fn value(tokens: Tokens<'_>, at: usize) -> Option<(Value, usize)> {
     let token = tokens.get(at)?;
     let next = at.saturating_add(1);
     let word_at = |index: usize| match tokens.get(index).map(|t| &t.item) {
@@ -1723,13 +1750,12 @@ fn value(tokens: &[Token], at: usize) -> Option<(Value, usize)> {
             let close = (*close)?;
             // not a repair: a bracket closes after it opens, so the range is inside the tokens; a
             // bound of this reader's.
-            let inside = tokens.get(next..close).unwrap_or_default();
+            let inside = tokens.between(next, close);
             let value = if *bracket == b'<' {
                 Value::Dictionary
             } else {
                 Value::Array {
                     numbers: inside
-                        .iter()
                         .map(|token| match token.item {
                             Item::Integer(value) => Some(Number::Integer(value)),
                             Item::Real(value) => Some(Number::Real(value)),
@@ -1760,7 +1786,7 @@ struct Filling {
 /// An element may be an array filled in its turn, to any depth the program writes, so the arrays
 /// being filled are a list and not a call each. Such an element is kept as an array of the length
 /// it declares: nothing the module judges reads an element's elements.
-fn built(tokens: &[Token], mut at: usize, declared: i64) -> (Value, usize) {
+fn built(tokens: Tokens<'_>, mut at: usize, declared: i64) -> (Value, usize) {
     let word = |index: usize| match tokens.get(index).map(|t| &t.item) {
         Some(Item::Word(word)) => Some(word.as_slice()),
         _ => None,
@@ -1853,7 +1879,7 @@ fn built(tokens: &[Token], mut at: usize, declared: i64) -> (Value, usize) {
 
 /// Where the tokens after a definition go on, where the value at `at` is followed by access
 /// operators and an operator that defines it.
-fn defined(tokens: &[Token], mut at: usize) -> Option<usize> {
+fn defined(tokens: Tokens<'_>, mut at: usize) -> Option<usize> {
     loop {
         match tokens.get(at).map(|t| &t.item) {
             Some(Item::Word(word)) if ACCESS.contains(&word.as_slice()) => {
@@ -1875,7 +1901,7 @@ fn defined(tokens: &[Token], mut at: usize) -> Option<usize> {
 /// `value` into the Private dictionary as `def` would. A hybrid font (section 9.2,
 /// `issue18548_reduced`) completes its `Subrs` arrays so; section 10.3 names the operator that
 /// completes `CharStrings` and `Encoding` and none for `Subrs`.
-fn put_into_private(tokens: &[Token], mut at: usize) -> Option<usize> {
+fn put_into_private(tokens: Tokens<'_>, mut at: usize) -> Option<usize> {
     loop {
         match tokens.get(at).map(|t| &t.item) {
             Some(Item::Word(word)) if ACCESS.contains(&word.as_slice()) => {

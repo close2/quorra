@@ -698,6 +698,45 @@ pub(crate) fn repairs(open: &mut crate::open::Open) -> Vec<String> {
     notes
 }
 
+/// The bounds a cut of which is already said where it is made, so that [`cuts`] leaves them out:
+/// [`losses`] says the first, and the report of the page that met it the rest.
+///
+/// A bound belongs here only where *every* reading that records it says so. The `/ToUnicode`
+/// bounds do not: a page names one that cut a font program's map and not a Type 3 font's.
+static SAID_WHERE_CUT: &[&pdf_syntax::BoundClass] = &[
+    &pdf_syntax::repair::WHOLE_FILE_SCAN_BYTES,
+    &pdf_model::repair::CONTENT_STREAM_BYTES,
+    &pdf_model::repair::CONTENT_TOKEN_BYTES,
+    &pdf_model::repair::INLINE_IMAGE_LOOKAHEAD,
+    &pdf_model::repair::INLINE_IMAGE_VALUE,
+    &pdf_model::repair::RESIDENT_BYTES,
+];
+
+/// One sentence for each of the reader's own bounds this file has run past that has not been
+/// said yet (ADR 9717).
+///
+/// A bound is the reader's and not the file's fault, so the sentence says what was counted, how
+/// far this program goes, and what lies past it unread — never that the file departs from a
+/// clause, which is [`repairs`]' sentence. It is owed for the same reason: a page tree read as
+/// far as a bound shows the pages it reached as though they were the document.
+pub(crate) fn cuts(open: &mut crate::open::Open) -> Vec<String> {
+    let mut notes = Vec::new();
+    for cut in open.document.first_cuts() {
+        let bound = cut.bound;
+        if SAID_WHERE_CUT.iter().any(|said| said.name == bound.name)
+            || !open.cuts_said.insert(bound.name)
+        {
+            continue;
+        }
+        notes.push(format!(
+            "this file was not read whole, because it asks for more than this program's bound of \
+             {} on {}: {} ({})",
+            cut.limit, bound.counts, bound.not_read, bound.name
+        ));
+    }
+    notes
+}
+
 /// The sentence for a scan the process could not hold the file for.
 ///
 /// §C.4 (informative) licenses the scan — "\[w]hen a PDF processor reads a PDF file with a

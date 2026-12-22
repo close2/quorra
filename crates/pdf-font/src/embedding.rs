@@ -86,10 +86,7 @@ pub fn sfnt_tables(program: &[u8]) -> Option<SfntTables> {
         .map(|keyed| if keyed { Keying::ByCid } else { Keying::ByName });
     Some(SfntTables {
         cff,
-        tags: directory
-            .keys()
-            .filter_map(|tag| <[u8; 4]>::try_from(tag.as_slice()).ok())
-            .collect(),
+        tags: directory.into_keys().collect(),
     })
 }
 

@@ -622,18 +622,38 @@ fn parsed_program(
 /// reads the program — and what that cost, for [`LoadedFont::repair_shortfall`].
 ///
 /// A program that does not open at all is left as it is, for `cid_to_glyph` to refuse with
-/// the reader's own words; an `sfnt` or a Type 1 has no CFF Font DICTs. See
+/// the reader's own words; one whose Font DICTs locate more than the repair reads is left as it
+/// is too, and opens. The repair and the cut are recorded at `descriptor`'s program — `None`
+/// where the face is not the file's (ADRs 3565 and 9718). An `sfnt` or a Type 1 has no CFF Font DICTs. See
 /// [`cff::FontDictRepair`]. The bytes are kept once: the repair's copy becomes `data` and the
 /// record keeps its figures only.
 fn with_readable_font_dicts(
+    document: &Document,
+    descriptor: Option<&Dictionary>,
     data: Arc<[u8]>,
     program: Program,
-    // not a repair: a program that does not open is left as it is and refused later, not repaired.
 ) -> (Arc<[u8]>, Option<cff::FontDictRepair>) {
-    let repair = match program {
-        Program::BareCff => cff::readable_font_dicts(&data).ok().flatten(),
-        Program::Sfnt | Program::Type1 => None,
+    let read = match program {
+        Program::BareCff => cff::readable_font_dicts(&data),
+        Program::Sfnt | Program::Type1 => Ok(None),
     };
+    if let Some(descriptor) = descriptor {
+        let at = || crate::repair::site(descriptor, "FontFile3");
+        match read {
+            Ok(Some(_)) => {
+                crate::repair::noted(document, &crate::repair::CFF_FONT_DICTS_REWRITTEN, at());
+            }
+            Err(cff::CffError::PrivatesOverlap) => document.record_cut(crate::repair::one_past(
+                &crate::repair::CFF_PRIVATE_DICT_BYTES,
+                cff::PROGRAM_BYTES,
+                at(),
+            )),
+            Ok(None) | Err(_) => {}
+        }
+    }
+    // not a repair: a program that does not open is refused later, and one past the bound above
+    // is read as it stands.
+    let repair = read.ok().flatten();
     match repair {
         Some(repair) => (
             Arc::from(repair.data.as_slice()),

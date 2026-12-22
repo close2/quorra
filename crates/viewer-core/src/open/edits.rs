@@ -188,7 +188,7 @@ impl Open {
     /// is what a person did in one sitting.
     pub(crate) fn replay(&mut self) {
         let log = std::mem::take(&mut self.log);
-        self.view.restart_fields_from(&self.mark.opening);
+        self.view.restart_fields_from(self.mark.opening.as_deref());
         self.view.clear_all_additions();
         self.view.clear_all_free_text();
         self.view.clear_all_attachments();
@@ -337,7 +337,7 @@ impl Open {
         // Only while no entry of the log is in the state: after one, a script run again — at
         // another level, say — sets its values over a person's, and the two are not told apart.
         if self.cursor == 0 {
-            self.mark.opening = self.view.work();
+            self.mark.opening = Some(Box::new(self.view.work()));
         }
         done
     }

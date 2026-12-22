@@ -161,7 +161,7 @@ use super::{
 };
 use crate::cff::conformance as compact;
 use crate::cmap_search::{self, Proved, Work, WorkSpent};
-use crate::sfnt::{Coverage, be16, laid_out, located, sfnt_records, tables_claimed_within_bound};
+use crate::sfnt::{Coverage, be16, directory_past_bound, laid_out, located, sfnt_records};
 use crate::truetype::in_turn;
 
 /// A component's flag bit 4, which the Manual's `glyf` page calls obsolete and OpenType's reserves.
@@ -361,7 +361,7 @@ pub(super) fn with_format_followed_within(
     let (judged, reserved) = judged_with_reserved(data, budget);
     judged_whole(&judged)?;
     // A directory the judge could not read, or a table past the end, is its departure to name.
-    if sfnt_records(data).is_some() && !tables_claimed_within_bound(data) {
+    if directory_past_bound(data) {
         return Err(NotFollowed::TablesOverlap);
     }
     if let Some(counted) = count_held(data, &judged.departures) {

@@ -487,6 +487,9 @@ pub(crate) struct Open {
     /// class is said once, the first time a page's install finds it in the document's log
     /// (`crate::notes::repairs`, ADR 3541).
     pub(crate) repairs_said: std::collections::BTreeSet<&'static str>,
+    /// The bounds of the reader's own this file ran past whose sentence has been said, by name:
+    /// [`Self::repairs_said`]'s shape and its reason (`crate::notes::cuts`, ADR 9717).
+    pub(crate) cuts_said: std::collections::BTreeSet<&'static str>,
     /// What the *document* says about itself, worded the first time somebody asks for it.
     ///
     /// **Off the launch path on purpose, and the reason is a measurement.** [`crate::notes::about`]
@@ -994,8 +997,8 @@ pub(crate) struct UnsavedMark {
     /// The mark as the host was last told it (`Event::Dirty`); a document opens without one.
     pub(crate) told: bool,
     /// What the document's own scripts had set before the log's first entry, which every replay of
-    /// the log starts from (ADR 9573).
-    pub(crate) opening: pdf_model::view::Work,
+    /// the log starts from (ADR 9573); absent where it has run none.
+    pub(crate) opening: Option<Box<pdf_model::view::Work>>,
 }
 
 /// A whole copy's protection, held from `crate::Command::SaveFreshCopy` until it is written.
@@ -1252,7 +1255,8 @@ pub(crate) struct Interpreted {
     /// error to say (ADRs 2848, 2946).
     pub(crate) after_drawing: pdf_model::content::AfterDrawing,
     /// How many of [`Self::reports`] are the page's own, before the document's sentences said
-    /// once (`crate::notes::losses`, `crate::notes::repairs`): what a page kept off the screen says
+    /// once (`crate::notes::losses`, `crate::notes::repairs`, `crate::notes::cuts`): what a page
+    /// kept off the screen says
     /// again when it comes back, as a page read again would (ADR 4228).
     pub(crate) own_reports: usize,
     /// What the interpretation charged its list and readback (`Interpretation::list_bytes`): what
@@ -1551,6 +1555,7 @@ impl Open {
             losses_said: 0,
             scan_refusal_said: false,
             repairs_said: std::collections::BTreeSet::new(),
+            cuts_said: std::collections::BTreeSet::new(),
             about: OnceLock::new(),
             policy_copies: Vec::new(),
             revocation_fetched: Vec::new(),

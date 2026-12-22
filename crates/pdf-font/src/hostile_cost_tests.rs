@@ -8,6 +8,8 @@
 
 use std::collections::BTreeSet;
 
+use pdf_syntax::{Document, ObjectId};
+
 use crate::cff::conformance as compact;
 use crate::cost;
 use crate::sfnt::{be16, be32};
@@ -138,6 +140,12 @@ fn overlapping_records() -> Vec<u8> {
 /// claim.
 #[test]
 fn records_that_overlap_are_not_copied_once_each() {
+    // One table of four bytes is laid out and counted, so the counts below are the writer stopping.
+    let sound = with_cmap(&[0; 4]);
+    let (_, copied) = cost::of("sfnt bytes laid out", || {
+        crate::sfnt::with_tables(&sound, &[])
+    });
+    assert_eq!(copied, 4);
     let program = overlapping_records();
     let (written, copied) = cost::of("sfnt bytes laid out", || {
         crate::sfnt::with_tables(&program, &[])
@@ -164,7 +172,9 @@ fn the_records_of_a_cmap_are_not_each_compared_with_all() {
     let (_, compared) = cost::of("cmap offsets compared", || {
         crate::sfnt::repaired_font_program(&program).into_owned()
     });
-    assert!(compared <= 65_535 * 17, "{compared} offsets compared");
+    // A search of a set of 65 535: at most eleven keys a node, five nodes down.
+    assert!(compared > 0, "the search is counted");
+    assert!(compared <= 65_535 * 55, "{compared} offsets compared");
 }
 
 /// The padding after each table is judged without asking every other record.
@@ -459,6 +469,92 @@ fn a_layout_past_its_budget_is_neither_conforming_nor_departing() {
         assert!(!judged.conforms());
         assert_eq!(judged.departures, []);
     }
+}
+
+/// A document whose object 1 is the font dictionary `font`, and whose object 2 is `program`, a
+/// stream whose dictionary holds `entries` too, with that dictionary.
+fn embedding(font: &str, entries: &str, program: &[u8]) -> (Document, pdf_syntax::Dictionary) {
+    let mut out = format!("%PDF-1.7\n1 0 obj\n<< /Type /Font {font} >>\nendobj\n").into_bytes();
+    let stream_at = out.len();
+    out.extend(
+        format!(
+            "2 0 obj\n<< {entries} /Length {} >>\nstream\n",
+            program.len()
+        )
+        .bytes(),
+    );
+    out.extend(program);
+    out.extend(b"\nendstream\nendobj\n");
+    let xref_at = out.len();
+    out.extend(
+        format!(
+            "xref\n0 3\n0000000000 65535 f \n0000000009 00000 n \n{stream_at:010} 00000 n \n\
+             trailer\n<< /Size 3 /Root 1 0 R >>\nstartxref\n{xref_at}\n%%EOF\n"
+        )
+        .bytes(),
+    );
+    let document = Document::open(out).expect("the fixture is a valid PDF");
+    let dict = document
+        .get(ObjectId {
+            number: 1,
+            generation: 0,
+        })
+        .as_dict()
+        .expect("object 1 is the font dictionary")
+        .clone();
+    (document, dict)
+}
+
+/// The names of the cuts on `document`'s channel.
+fn cuts(document: &Document) -> Vec<&'static str> {
+    document.cuts().iter().map(|cut| cut.bound.name).collect()
+}
+
+/// A directory whose records claim the program's bytes a thousand times over is given no repair,
+/// and the document says which bound stopped them (ADR 9718).
+#[test]
+fn a_directory_past_its_bound_is_a_cut() {
+    let (document, dict) = embedding(
+        "/Subtype /TrueType /BaseFont /F /FontDescriptor << /Flags 32 /FontFile2 2 0 R >>",
+        "",
+        &overlapping_records(),
+    );
+    let _ = crate::LoadedFont::load(&document, &dict, "F");
+    assert_eq!(cuts(&document), ["font/sfnt-table-bytes"]);
+    let descriptor = document.get_key(&dict, "FontDescriptor");
+    let written = crate::as_read::program_as_read(
+        &document,
+        descriptor.as_dict().expect("a descriptor"),
+        "F",
+    );
+    assert_eq!(
+        written.map(|_| ()),
+        Err(crate::as_read::NotAsRead::PastABound(
+            "font/sfnt-table-bytes"
+        ))
+    );
+}
+
+/// A CID-keyed program with a Font DICT to replace, whose unselected ones locate a hundred
+/// million bytes of Private DICT, opens and draws without the replacement, and the document says
+/// which bound stopped it (ADR 9718).
+#[test]
+fn font_dicts_past_their_bound_are_a_cut() {
+    let mut program = overlapping_privates();
+    // Font DICT 0, which every glyph selects, names a Private DICT past the program's end.
+    let first = program.len() - 11 * 1000;
+    program[first + 6..first + 10].copy_from_slice(&long(1 << 30));
+    let (document, dict) = embedding(
+        "/Subtype /Type0 /BaseFont /F /Encoding /Identity-H /DescendantFonts [<< /Type /Font \
+         /Subtype /CIDFontType0 /BaseFont /F /CIDSystemInfo << /Registry (Adobe) \
+         /Ordering (Identity) /Supplement 0 >> /FontDescriptor << /Flags 4 \
+         /FontFile3 2 0 R >> >>]",
+        "/Subtype /CIDFontType0C",
+        &program,
+    );
+    let loaded = crate::LoadedFont::load(&document, &dict, "F");
+    assert!(loaded.is_ok(), "{:?}", loaded.err());
+    assert_eq!(cuts(&document), ["font/cff-private-dict-bytes"]);
 }
 
 /// The fixtures are the shapes their tests name: distinct ascending tags, and records and offsets

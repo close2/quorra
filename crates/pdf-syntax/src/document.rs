@@ -549,6 +549,13 @@ impl Document {
         read(&self.repairs).cuts().collect()
     }
 
+    /// The first cut of each of this reader's bounds a reading of this file has run out of so far,
+    /// in name order — what a viewer says was left unread without walking every site (ADR 9717).
+    #[must_use]
+    pub fn first_cuts(&self) -> Vec<Cut> {
+        read(&self.repairs).first_cuts().collect()
+    }
+
     /// How many cuts of the bound named `name` were recorded past the sites the log keeps.
     #[must_use]
     pub fn cuts_beyond_the_log(&self, name: &str) -> u64 {

@@ -164,10 +164,12 @@ impl ViewState {
 
     /// Takes back every value entered since `opening` was copied: what a replay of the edit log
     /// starts from where the document's own scripts had set values before the log's first entry,
-    /// which are no entry of it (ADR 9573). `Work::default()` is [`Self::clear_all_fields`].
-    pub fn restart_fields_from(&mut self, opening: &Work) {
+    /// which are no entry of it (ADR 9573). Without one it is [`Self::clear_all_fields`].
+    pub fn restart_fields_from(&mut self, opening: Option<&Work>) {
         self.clear_all_fields();
-        self.edited.clone_from(&opening.edited);
+        if let Some(opening) = opening {
+            self.edited.clone_from(&opening.edited);
+        }
     }
 
     /// Whether a save would write anything now that the file does not hold: a host's mark of

@@ -89,6 +89,10 @@ pub enum NotAsRead {
     /// The table directory repeats a tag, so which bytes were read is not one answer.
     #[error("the table directory names one table twice")]
     DirectoryAmbiguous,
+    /// The program is past a bound of this reader's, named by [`pdf_syntax::BoundClass::name`],
+    /// so what it misstates was not looked for and is not known.
+    #[error("the program is past this reader's bound {0}, so it was not read whole")]
+    PastABound(&'static str),
     /// The bytes laid out again still need a repair to be read.
     #[error("the program written again still needs a repair to be read")]
     StillRepaired,
@@ -128,8 +132,12 @@ pub fn program_as_read(
 /// charstring width from them by construction; what is proved is that they read back with no
 /// Font DICT left to replace, and every glyph is still drawn, or refused, by the same reader.
 fn cff_as_read(data: &[u8]) -> Result<AsRead, NotAsRead> {
-    let unreadable =
-        |error| NotAsRead::Unreadable(format!("the CFF program does not open: {error}"));
+    let unreadable = |error| match error {
+        cff::CffError::PrivatesOverlap => {
+            NotAsRead::PastABound(crate::repair::CFF_PRIVATE_DICT_BYTES.name)
+        }
+        error => NotAsRead::Unreadable(format!("the CFF program does not open: {error}")),
+    };
     let read = cff::readable_font_dicts(data)
         .map_err(unreadable)?
         .map_or_else(|| data.to_vec(), |repair| repair.data);
@@ -157,6 +165,9 @@ fn cff_as_read(data: &[u8]) -> Result<AsRead, NotAsRead> {
 /// An sfnt with every table record whose bytes run past the program's end left out of a
 /// directory laid out again, proved against the bytes the loader drew from.
 fn sfnt_as_read(drawn: &[u8]) -> Result<AsRead, NotAsRead> {
+    if sfnt::directory_past_bound(drawn) {
+        return Err(NotAsRead::PastABound(crate::repair::SFNT_TABLE_BYTES.name));
+    }
     let written = sfnt::without_records_past_the_end(drawn).ok_or(NotAsRead::DirectoryAmbiguous)?;
     let again = sfnt::repaired_font_program_noting(&written);
     // A `cmap` whose repairs met their bound was read as it stands, and is written so.

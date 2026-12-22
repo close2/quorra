@@ -215,6 +215,18 @@ pdf_syntax::bound_classes! {
         "segments read and codes asked repairing one embedded program's cmap table",
         "the cmap's segments are read as the program states them past the bound, neither put in \
          order nor restated where they overlap";
+    /// Bytes an embedded sfnt's table records claim between them (§9.9; ADR 9718). Its figure is
+    /// a multiple of the program's own length.
+    SFNT_TABLE_BYTES = "font/sfnt-table-bytes",
+        "bytes the table records of one embedded font program claim between them",
+        "the program is drawn from as it stands, and what its tables misstate is not looked for \
+         or repaired";
+    /// Bytes of the Private DICTs the Font DICTs of an embedded CFF program locate (§9.9;
+    /// ADR 9718).
+    CFF_PRIVATE_DICT_BYTES = "font/cff-private-dict-bytes",
+        "bytes of the Private DICTs the Font DICTs of one embedded CFF program locate",
+        "the Font DICTs that cannot be read are not replaced, and the glyphs that select one are \
+         not drawn";
     /// `CMap`s read down one `/UseCMap` chain, an `/Encoding`'s (§9.7.5.3) or a `/ToUnicode`'s
     /// (§9.10.3): the walk's stack guard.
     CMAP_CHAIN_DEPTH = "font/cmap-chain-depth",

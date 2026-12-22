@@ -255,6 +255,14 @@ impl RepairLog {
             .flat_map(|kept| kept.sites.values().map(|(cut, _)| *cut))
     }
 
+    /// The first cut of each bound that was reached, in name order: what a reader is told was
+    /// left unread, where the sites are the validator's business.
+    pub fn first_cuts(&self) -> impl Iterator<Item = Cut> + '_ {
+        self.cuts
+            .values()
+            .filter_map(|kept| kept.sites.values().next().map(|(cut, _)| *cut))
+    }
+
     /// How many cuts of the bound named `name` were recorded at sites past the ones kept.
     #[must_use]
     pub fn cuts_beyond_the_log(&self, name: &str) -> u64 {

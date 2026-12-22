@@ -21,7 +21,7 @@ use crate::cmap_search::MOST_STEPS;
 use crate::collection;
 use crate::loading::FontError;
 use crate::repair::{self, noted};
-use crate::sfnt::{repaired_font_program_noting, table_past_the_end, truncation};
+use crate::sfnt::{bytes_claimable, repaired_font_program_noting, table_past_the_end, truncation};
 use crate::substitute;
 use crate::type1;
 
@@ -331,6 +331,13 @@ fn one_repaired_face(
     let repaired = repaired_font_program_noting(&data);
     for class in repaired.made {
         noted(document, class, at);
+    }
+    if repaired.directory_past_bound {
+        document.record_cut(repair::one_past(
+            &repair::SFNT_TABLE_BYTES,
+            bytes_claimable(&data),
+            at,
+        ));
     }
     if repaired.cmap_past_bound {
         document.record_cut(Cut {

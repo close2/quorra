@@ -316,7 +316,11 @@ impl Viewer {
             // `Command::Presented` of a document holding a PAdES signature, which §12.8.3.4.5
             // verifies at its open (ADR 2969); `Open::about` is what makes asking twice cost
             // once. ADR 1044.
-            (open.page_count, crate::notes::losses(open))
+            // A page tree read as far as a bound is known by now too, and a document it left
+            // without a page has no page to say it on.
+            let mut notes = crate::notes::losses(open);
+            notes.extend(crate::notes::cuts(open));
+            (open.page_count, notes)
         }) else {
             return;
         };
@@ -581,6 +585,8 @@ impl Viewer {
             reports.extend(crate::notes::losses(open));
             // So are the reader's repairs, each class once, whichever page first met it.
             reports.extend(crate::notes::repairs(open));
+            // And the bounds of its own it stopped at, each once.
+            reports.extend(crate::notes::cuts(open));
             if !reports.is_empty() {
                 events.push(Event::Reported {
                     document: id,

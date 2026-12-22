@@ -495,7 +495,7 @@ struct Face<'a> {
     /// The whole program, for the tables copied unchanged.
     program: &'a [u8],
     /// Tag to offset and length.
-    tables: BTreeMap<Vec<u8>, (usize, usize)>,
+    tables: crate::sfnt::Directory,
     /// `head`, `hhea`, `maxp`, `hmtx`, `loca` and `glyf`, in that order.
     head: &'a [u8],
     hhea: &'a [u8],
@@ -970,7 +970,7 @@ mod tests {
         assert!(embedded.renumbered());
         let out = &embedded.program;
         let tables = sfnt_tables(out).expect("the subset is an sfnt");
-        let tags: Vec<&[u8]> = tables.keys().map(Vec::as_slice).collect();
+        let tags: Vec<&[u8]> = tables.keys().map(<[u8; 4]>::as_slice).collect();
         assert_eq!(
             tags,
             [
