@@ -48,11 +48,11 @@ impl Host {
     /// The card was answered: open again with what was typed, or say why nothing opened.
     ///
     /// The [`viewer_core::Secret`] moves from the card into [`Command::Open`], and one copy stays
-    /// on this side beside the path it opens, for the conversion to open that file again with
-    /// (ADR 4554) — `viewer_host::password::Kept`'s rule and its written-down cost; the trace's
-    /// [`super::arguments::brief`] never prints either. The file is opened again rather than kept:
-    /// rule 2 makes the filesystem this side's, and a file that has gone away between the attempts
-    /// is a fact about this machine, said out loud.
+    /// on this side beside the file it opens ([`viewer_host::open_file::OpenFile::retried`]), for the
+    /// conversion and a restarted worker to open that file again with (ADRs 4554, 9567) —
+    /// `viewer_host::password::Kept`'s rule and its written-down cost; the trace's
+    /// [`super::arguments::brief`] never prints either. The bytes are those the worker was handed,
+    /// so what the password opens is the file that asked for it.
     fn password_answered(&mut self) {
         let typed = self.password.take();
         self.card_changed();
@@ -68,12 +68,12 @@ impl Host {
                 return;
             }
         };
-        let bytes = match pdf_syntax::FileBytes::on_disk(self.prompted_for()) {
+        let bytes = match self.file.retried(&secret) {
             Ok(bytes) => bytes,
             Err(problem) => {
                 eprintln!(
                     "note: cannot reopen {}: {problem}",
-                    self.prompted_for().display()
+                    self.file.prompted_for()
                 );
                 if self.decline_the_prompted() {
                     return;
@@ -83,8 +83,6 @@ impl Host {
                 return;
             }
         };
-        self.keep_the_password(self.prompted_for().to_path_buf(), &secret);
-        self.offer_the_prompted();
         // The worker survives an open it could not finish (ADR 0597), so the retry goes to the
         // same process: the document's descriptor crosses once more, which since ADR 0812 costs
         // an `open` and a `sendmsg` rather than the file's whole length down a pipe, however

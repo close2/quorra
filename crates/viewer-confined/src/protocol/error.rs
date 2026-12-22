@@ -64,6 +64,19 @@ pub enum ProtocolError {
         /// What was left.
         available: usize,
     },
+    /// A count past what the thing counted can be, whoever counted it honestly.
+    ///
+    /// Refused where it is read, so that no reader of the message sizes a list or a loop by it
+    /// (ADR 9570).
+    #[error("{what} claims {claimed}, and there are never more than {most}")]
+    Impossible {
+        /// Which field.
+        what: &'static str,
+        /// What it said.
+        claimed: usize,
+        /// The most it can be.
+        most: usize,
+    },
     /// Bytes were left over after a message was read.
     ///
     /// Checked rather than ignored: a trailing field this build does not know about means the

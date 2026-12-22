@@ -275,38 +275,42 @@ pub fn serve() -> Result<(), std::io::Error> {
         // **Inside an exchange the host waits on, and only there, may any thread ask it** (ADR
         // 4300): a read ahead outlives the frame that started it, and a face it wants is asked in
         // the next exchange rather than of a host that reads nothing (review 2466 B01).
-        let (kind, response) = confined_transport::link::while_the_host_waits(|| match incoming {
-            Incoming::Frame {
-                kind,
-                payload,
-                descriptors,
-            } => {
-                // A read ahead that has ended is taken in before the frame is answered, so the
-                // turn that comes next finds its page read (ADR 4244).
-                reading_ahead.look(&mut viewer);
-                if kind != protocol::FRAME_ANTICIPATE {
-                    preparing.not_anticipated(&viewer);
-                }
-                match kind {
-                    protocol::FRAME_ANTICIPATE => {
-                        progress.watch(|| events_frame(&preparing.anticipate(&mut viewer)))
+        let (kind, response) = confined_transport::link::while_the_host_waits(|| {
+            let answered = match incoming {
+                Incoming::Frame {
+                    kind,
+                    payload,
+                    descriptors,
+                } => {
+                    // A read ahead that has ended is taken in before the frame is answered, so the
+                    // turn that comes next finds its page read (ADR 4244).
+                    reading_ahead.look(&mut viewer);
+                    if kind != protocol::FRAME_ANTICIPATE {
+                        preparing.not_anticipated(&viewer);
                     }
-                    protocol::FRAME_READ_AHEAD => reading_ahead.start(&mut viewer),
-                    protocol::FRAME_CANCEL_READ_AHEAD => {
-                        viewer.cancel_read_ahead();
-                        events_frame(&[])
+                    match kind {
+                        protocol::FRAME_ANTICIPATE => {
+                            progress.watch(|| events_frame(&preparing.anticipate(&mut viewer)))
+                        }
+                        protocol::FRAME_READ_AHEAD => reading_ahead.start(&mut viewer),
+                        protocol::FRAME_CANCEL_READ_AHEAD => {
+                            viewer.cancel_read_ahead();
+                            events_frame(&[])
+                        }
+                        _ => progress.watch(|| {
+                            answer(
+                                &mut viewer,
+                                &mut rasterizer,
+                                (&mut marks, &mut preparing, &mut turning),
+                                (kind, payload, descriptors),
+                            )
+                        }),
                     }
-                    _ => progress.watch(|| {
-                        answer(
-                            &mut viewer,
-                            &mut rasterizer,
-                            (&mut marks, &mut preparing, &mut turning),
-                            (kind, payload, descriptors),
-                        )
-                    }),
                 }
-            }
-            Incoming::NoRoom { length } => refuse(&unaffordable(length, &limits)),
+                Incoming::NoRoom { length } => refuse(&unaffordable(length, &limits)),
+            };
+            crate::relay::release_the_closed();
+            answered
         });
         output.write_all(&protocol::header(kind, response.len()))?;
         output.write_all(&response)?;

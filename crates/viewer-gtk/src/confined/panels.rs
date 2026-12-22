@@ -433,7 +433,10 @@ impl ConfinedWindow {
                     this.want_panels();
                 }
                 // §7.11.4's bytes come back as `Event::Extracted`, which `extracted` writes.
-                RowAction::Extract { name } => this.dispatch(Command::Extract { name }),
+                RowAction::Extract { name } => {
+                    this.owed.asked_to_extract();
+                    this.dispatch(Command::Extract { name });
+                }
                 RowAction::Inert => {}
             }
         })

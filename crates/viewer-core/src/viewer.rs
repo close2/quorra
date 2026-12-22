@@ -317,6 +317,11 @@ pub struct Viewer {
     /// loud. Taken rather than read when one is opened under it, so a host offers a name per tab.
     /// ADR 1263.
     beside: Option<DocumentId>,
+    /// A document read whose processing §12.11.6 put to the reader, until [`Command::Answer`].
+    ///
+    /// Beside the open documents rather than among them: one may be open under the same name, and a
+    /// question about another file ends nothing of it (ADR 9569).
+    arriving: BTreeMap<DocumentId, Arriving>,
     /// A file a document named that asked for §7.6.4.1's password, and the name it was asked under.
     ///
     /// Held here rather than on the source document because the retry is `Command::Open` under
@@ -376,6 +381,19 @@ struct Hold {
     locked: Box<interact::Locked>,
 }
 
+/// A document read whose processing §12.11.6's question is about.
+#[derive(Debug)]
+struct Arriving {
+    /// The document, adopted and nothing more.
+    open: Open,
+    /// Annex O's fragment it was opened with.
+    fragment: Option<String>,
+    /// Whether an action named the file, so that it may not take unsaved edits with it.
+    by_link: bool,
+    /// What is said of the place the action named, once the document opens there.
+    placed: Option<String>,
+}
+
 impl Viewer {
     /// A viewer with nothing open, looking at a viewport of the given size.
     ///
@@ -422,6 +440,7 @@ impl Viewer {
             shows_video_here: false,
             media_windows: pdf_model::media::Screens::default(),
             beside: None,
+            arriving: BTreeMap::new(),
             locked: None,
             references: Arc::new(pdf_model::reference::Supply::none()),
             reference_refusals: Vec::new(),
@@ -492,6 +511,7 @@ impl Viewer {
                 }
             }
             Command::Close(id) => {
+                let arriving = self.arriving.remove(&id).is_some();
                 // Table 200's `/WC`, "before closing a document", and XFA's `docClose`, and what
                 // they said goes out before the document does (ADRs 1614, 2777).
                 if let Some(open) = self.documents.get_mut(&id) {
@@ -509,7 +529,7 @@ impl Viewer {
                 // A closing script's link or submission is asked before its document goes, since
                 // a submission is composed from the document's fields (ADR 7253).
                 self.carry_out_script_requests(events);
-                if self.documents.remove(&id).is_some() {
+                if self.documents.remove(&id).is_some() || arriving {
                     events.push(Event::Closed(id));
                 }
                 if self.focused == Some(id) {

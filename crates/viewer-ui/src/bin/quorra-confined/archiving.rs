@@ -14,9 +14,7 @@
 //! it to the transform worker on the descriptor its command line names — the one channel every
 //! window's conversion uses, never a file, an argument or a line said.
 
-use std::path::PathBuf;
-
-use viewer_core::{Archiving, Command, DocumentId, Secret};
+use viewer_core::{Archiving, Command, DocumentId};
 use viewer_host::archiving::{Arrived, NotStarted};
 
 use crate::Host;
@@ -71,18 +69,25 @@ impl Host {
 
     /// The grant: the conversion starts in `quorra-transform-worker` over this window's file.
     pub(crate) fn start_archiving(&mut self, document: DocumentId, asked: Archiving) {
-        let bytes = match pdf_syntax::FileBytes::on_disk(&self.path) {
+        let bytes = match self.file.read() {
             Ok(bytes) => bytes,
             Err(error) => {
-                eprintln!("note: cannot convert {}: {error}", self.path.display());
+                eprintln!(
+                    "note: cannot convert {}: {error}",
+                    self.file.path().display()
+                );
                 return;
             }
         };
-        let password = self.lend_the_password();
-        match self
-            .converter
-            .start(document, self.path.clone(), bytes, asked, password, None)
-        {
+        let password = self.file.password();
+        match self.converter.start(
+            document,
+            self.file.path().to_owned(),
+            bytes,
+            asked,
+            password,
+            None,
+        ) {
             Ok(said) | Err(NotStarted::Busy(said) | NotStarted::NoThread(said)) => {
                 eprintln!("note: {said}");
             }
@@ -100,26 +105,6 @@ impl Host {
                 );
             }
         }
-    }
-
-    /// Keeps a copy of the password `path` is being opened with, replacing an earlier one: the
-    /// last attempt's is the one that opened it, where any did.
-    pub(crate) fn keep_the_password(&mut self, path: PathBuf, password: &Secret) {
-        let mut copied = Secret::new();
-        copied.push_str(password.reveal());
-        self.opened_with = Some((path, copied));
-    }
-
-    /// A copy of the password this window's file was opened with, for its conversion; `None`
-    /// where it opened without one, or the password was given for a file this window no longer
-    /// holds.
-    pub(crate) fn lend_the_password(&self) -> Option<Secret> {
-        let (path, password) = self.opened_with.as_ref()?;
-        (*path == self.path).then(|| {
-            let mut copied = Secret::new();
-            copied.push_str(password.reveal());
-            copied
-        })
     }
 
     /// Shift+Escape: the conversion running is stopped and nothing written; with none running,

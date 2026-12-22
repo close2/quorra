@@ -20,14 +20,14 @@ use crate::host::printing::{PrintingWindow, Spooling};
 
 /// A sheet that records what the job did to it, in order.
 #[derive(Debug, Default)]
-struct Recorded(RefCell<Vec<String>>);
+pub(super) struct Recorded(RefCell<Vec<String>>);
 
 impl Recorded {
     fn did(&self, what: impl Into<String>) {
         self.0.borrow_mut().push(what.into());
     }
 
-    fn done(&self) -> Vec<String> {
+    pub(super) fn done(&self) -> Vec<String> {
         self.0.borrow().clone()
     }
 }
@@ -80,7 +80,10 @@ fn a_stamp_with_no_appearance() -> Vec<u8> {
 
 /// A window on the stamped document at `level`, its job granted by Ctrl+P with the dialogue not
 /// run, and the side the dialogue would ask.
-fn granted(label: &str, level: PrintLosses) -> (Rc<RefCell<ConfinedWindow>>, ConfinedPrinting) {
+pub(super) fn granted(
+    label: &str,
+    level: PrintLosses,
+) -> (Rc<RefCell<ConfinedWindow>>, ConfinedPrinting) {
     let path = written(label, &a_stamp_with_no_appearance());
     let window = a_window_confined(
         &path,

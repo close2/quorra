@@ -506,6 +506,12 @@ impl HeldUp {
             || self.media_window.is_some()
     }
 
+    /// The window of its own a clip is shown in, for a test.
+    #[cfg(test)]
+    pub(crate) fn media_toplevel(&self) -> Option<gtk4::Window> {
+        self.media_window.as_ref().map(|open| open.window().clone())
+    }
+
     /// The posters held up and shown, for a test.
     #[cfg(test)]
     pub(crate) fn posters_shown(&self) -> usize {

@@ -856,3 +856,75 @@ fn a_level_handed_over_after_the_open_asks_as_in_process() {
         }
     }
 }
+
+/// A maker whose runners do nothing, and which holds how many of them are alive.
+#[derive(Debug, Default)]
+struct Counted(std::sync::Arc<()>);
+
+/// One of [`Counted`]'s runners, alive as long as the window holds it.
+#[derive(Debug)]
+struct Idle(#[expect(dead_code, reason = "held to be counted")] std::sync::Arc<()>);
+
+impl viewer_core::ScriptRunners for Counted {
+    fn runner(&self) -> std::sync::Arc<dyn pdf_model::view::ScriptRunner> {
+        std::sync::Arc::new(Idle(std::sync::Arc::clone(&self.0)))
+    }
+}
+
+impl pdf_model::view::ScriptRunner for Idle {
+    fn run(&self, _: &pdf_model::view::ScriptEvent<'_>) -> pdf_model::view::ScriptResult {
+        pdf_model::view::ScriptResult {
+            rc: true,
+            value: Some("ran".to_owned()),
+            change: None,
+            edits: Vec::new(),
+            report: Vec::new(),
+        }
+    }
+}
+
+/// **A document's runner goes with the document** (ADR 9571): the seventieth
+/// scripted document one window opens runs its scripts as the first did, past the sixty-four a
+/// window runs at once, whether each took the last one's place or was closed; and the window
+/// holds one runner throughout rather than one for every document it ever showed.
+#[test]
+fn a_document_s_runner_is_let_go_when_the_document_closes() {
+    let alive = std::sync::Arc::new(());
+    let mut confined = Confined::start().expect("a confined viewer starts");
+    confined
+        .handle(&Command::Scripts(viewer_core::Scripting::Run(
+            std::sync::Arc::new(Counted(std::sync::Arc::clone(&alive))),
+        )))
+        .expect("the level crosses");
+    let held = std::sync::Arc::strong_count(&alive);
+    for opened in 0..70_u32 {
+        confined
+            .handle(&Command::Open {
+                id: DOCUMENT,
+                bytes: form(DOUBLED).into(),
+                password: None,
+                fragment: None,
+            })
+            .expect("the open crosses");
+        let said = fill_through(&mut confined, "2");
+        assert!(
+            !said.iter().any(|note| note.contains("not run")),
+            "document {opened}: {said:?}"
+        );
+        assert!(
+            total(&fields_through(&mut confined)).contains("ran"),
+            "document {opened}"
+        );
+        assert_eq!(
+            std::sync::Arc::strong_count(&alive),
+            held.saturating_add(1),
+            "document {opened}: one runner is held"
+        );
+        if opened % 2 == 0 {
+            confined
+                .handle(&Command::Close(DOCUMENT))
+                .expect("the close crosses");
+            assert_eq!(std::sync::Arc::strong_count(&alive), held);
+        }
+    }
+}

@@ -380,3 +380,38 @@ fn a_script_s_change_counts_from_the_end_of_the_opening() {
         "the second save wrote it, and its own script sets the same",
     );
 }
+
+/// **Undoing everything returns to the document as it opened, its own scripts' values with it**
+/// (review 3186's M04): what the opening set is no entry of the log, so an undo that dropped it
+/// would leave a document that differs from the one that opened, and call it a person's work. A
+/// redo and a second undo come to the same two states.
+#[test]
+fn undoing_everything_leaves_what_the_opening_s_scripts_set() {
+    let mut open = Watched::open_with(
+        Scripting::Run(Arc::new(Setters)),
+        "/OpenAction << /S /JavaScript /JS (opened) >>",
+        "",
+    );
+    let other = |open: &Watched| {
+        let Answer::Fields(fields) = open.viewer.query(Query::Fields) else {
+            panic!("the page states a form");
+        };
+        fields
+            .iter()
+            .find(|field| field.name.qualified == "other")
+            .map_or_else(String::new, |field| format!("{:?}", field.value))
+    };
+    open.send(Command::Presented);
+    assert!(other(&open).contains("opened"), "{}", other(&open));
+    for round in ["an undo", "a redo and another undo"] {
+        if round == "an undo" {
+            open.fill("name", "typed");
+        } else {
+            open.send(Command::Redo);
+        }
+        open.is(true, "a person's value");
+        open.send(Command::Undo);
+        open.is(false, round);
+        assert!(other(&open).contains("opened"), "{}", other(&open));
+    }
+}

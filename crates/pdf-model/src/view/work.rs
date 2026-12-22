@@ -162,6 +162,14 @@ impl ViewState {
         self.mark_written(self.work());
     }
 
+    /// Takes back every value entered since `opening` was copied: what a replay of the edit log
+    /// starts from where the document's own scripts had set values before the log's first entry,
+    /// which are no entry of it (ADR 9573). `Work::default()` is [`Self::clear_all_fields`].
+    pub fn restart_fields_from(&mut self, opening: &Work) {
+        self.clear_all_fields();
+        self.edited.clone_from(&opening.edited);
+    }
+
     /// Whether a save would write anything now that the file does not hold: a host's mark of
     /// unsaved work, and a script's `this.dirty` (ADR 1626), which no script moves by writing it.
     ///

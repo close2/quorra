@@ -642,3 +642,241 @@ fn a_launch_file_the_host_will_not_supply_is_declined_by_name() {
         ["this link declines — Launch: file1.pdf was not supplied".to_owned()],
     );
 }
+
+/// The source with a text field in it, filled and not saved, and its link clicked.
+fn asked_over_an_edit(new_window: &str) -> Viewer {
+    let mut viewer = Viewer::new(400, 400, 1.0);
+    let action =
+        format!("<< /Type /Action /S /GoToR /D [2 /Fit] /F (chapter2.pdf) {new_window} >>");
+    let bytes = assembled(&[
+        b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [6 0 R] >> >>".to_vec(),
+        b"<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Annots [5 0 R 6 0 R] >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>".to_vec(),
+        format!("<< /Type /Annot /Subtype /Link /Rect [0 0 50 50] /A {action} >>").into_bytes(),
+        b"<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /P 3 0 R /Rect [50 50 90 90] >>"
+            .to_vec(),
+    ]);
+    viewer
+        .handle(Command::Open {
+            id: DOCUMENT,
+            bytes: bytes.into(),
+            password: None,
+            fragment: None,
+        })
+        .for_each(drop);
+    fill(&mut viewer);
+    viewer
+        .handle(Command::Activate(pdf_syntax::ObjectId::new(5, 0)))
+        .for_each(drop);
+    viewer
+}
+
+fn fill(viewer: &mut Viewer) {
+    viewer
+        .handle(Command::Edit(viewer_core::Edit::SetField {
+            field: pdf_model::view::QualifiedName::root("name"),
+            value: viewer_core::Entered::Text("Grace".to_owned()),
+        }))
+        .for_each(drop);
+    assert!(unsaved(viewer), "the field is filled and not saved");
+}
+
+/// Whether the document in front holds the field as [`fill`] left it, asked as what a save writes.
+fn unsaved(viewer: &mut Viewer) -> bool {
+    viewer.handle(Command::Save).any(|event| {
+        matches!(event, Event::Saved { bytes, .. }
+            if bytes.windows(b"(Grace)".len()).any(|at| at == b"(Grace)"))
+    })
+}
+
+/// The documents an event list opened, by name.
+fn opened(events: &[Event]) -> Vec<DocumentId> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            Event::Opened { document, .. } => Some(*document),
+            _ => None,
+        })
+        .collect()
+}
+
+fn supplied(viewer: &mut Viewer, bytes: Vec<u8>) -> Vec<Event> {
+    viewer
+        .handle(Command::Supply {
+            purpose: Purpose::RemoteDocument,
+            bytes: Some(bytes),
+        })
+        .collect()
+}
+
+/// **A link never replaces a document holding edits no save has written** (ADR 9569). Table 203:
+/// "If this flag is false , the destination document replaces the current document in the same
+/// window", and with no second place an absent or a `true` flag comes to the same — so the link is
+/// declined, says why, and does not say that anything opened. Once the edit is undone, the same
+/// link is followed.
+#[test]
+fn a_link_that_would_replace_unsaved_edits_is_declined() {
+    for new_window in ["/NewWindow false", "/NewWindow true", ""] {
+        let mut viewer = asked_over_an_edit(new_window);
+        let events = supplied(&mut viewer, plain(4));
+        assert_eq!(opened(&events), [], "{new_window}: nothing took its place");
+        let said = notes(&events);
+        assert!(
+            said.iter().any(|note| note.contains("are not saved")),
+            "{new_window}: {said:?}"
+        );
+        assert!(
+            !said
+                .iter()
+                .any(|note| note.starts_with("opened") || note.contains("replaces what")),
+            "{new_window}: {said:?}"
+        );
+        assert!(
+            unsaved(&mut viewer),
+            "{new_window}: the edit is still there"
+        );
+
+        viewer.handle(Command::Undo).for_each(drop);
+        viewer
+            .handle(Command::Activate(pdf_syntax::ObjectId::new(5, 0)))
+            .for_each(drop);
+        assert_eq!(opened(&supplied(&mut viewer, plain(4))), [DOCUMENT]);
+    }
+}
+
+/// With a name in reserve, an action that states no `/NewWindow` opens beside the edits — Table
+/// 203: "If this entry is absent, the interactive PDF processor should behave in accordance with
+/// its preference." — and one that states `false` is still declined.
+#[test]
+fn a_link_over_unsaved_edits_opens_beside_them_where_the_action_leaves_the_choice() {
+    const BESIDE: DocumentId = DocumentId(9);
+    for (new_window, expected) in [("", vec![BESIDE]), ("/NewWindow false", vec![])] {
+        let mut viewer = asked_over_an_edit(new_window);
+        viewer.handle(Command::Beside(Some(BESIDE))).for_each(drop);
+        let events = supplied(&mut viewer, plain(4));
+        assert_eq!(opened(&events), expected, "{new_window}");
+        viewer.handle(Command::Focus(DOCUMENT)).for_each(drop);
+        assert!(
+            unsaved(&mut viewer),
+            "{new_window}: the edit is still there"
+        );
+    }
+}
+
+/// `clear` encrypted by §7.6.4's standard security handler under the user password `user`.
+#[expect(
+    clippy::expect_used,
+    reason = "a fixture this file writes: one that cannot be written fails the test naming it"
+)]
+fn encrypted(clear: Vec<u8>, user: &str) -> Vec<u8> {
+    use pdf_syntax::serialize::{Assembly, Form, Options};
+    let source = pdf_syntax::Document::open_with_limits(clear, pdf_syntax::Limits::DEFAULT)
+        .expect("the fixture opens");
+    let mut assembly = Assembly::new(vec![&source]);
+    for number in 1..=64 {
+        let id = pdf_syntax::ObjectId::new(number, 0);
+        if matches!(source.get(id), pdf_syntax::Object::Null) {
+            break;
+        }
+        assembly.copy(0, id).expect("the assembly takes it");
+    }
+    assembly.set_root(pdf_syntax::ObjectId::new(1, 0));
+    let mut out = Vec::new();
+    pdf_syntax::serialize_encrypted(
+        &assembly,
+        pdf_syntax::Version { major: 1, minor: 7 },
+        Options::new(Form::of(&source)),
+        &pdf_syntax::Protection {
+            user_password: user,
+            owner_password: "the owner's",
+            access: pdf_syntax::Access::ALL,
+            encrypt_metadata: true,
+        },
+        &mut pdf_syntax::SystemEntropy,
+        &mut out,
+    )
+    .expect("the fixture is encrypted");
+    out
+}
+
+fn open_with(viewer: &mut Viewer, bytes: Vec<u8>, password: Option<&str>) -> Vec<Event> {
+    viewer
+        .handle(Command::Open {
+            id: DOCUMENT,
+            bytes: bytes.into(),
+            password: password.map(|password| password.to_owned().into()),
+            fragment: None,
+        })
+        .collect()
+}
+
+/// **A file held for §7.6.4.1's password replaces no edit made while the prompt was up** (ADR
+/// 9569): the right password opens nothing over it, and says why.
+#[test]
+fn a_locked_file_opens_over_no_edit_made_since_its_prompt() {
+    let mut viewer = asked_over_an_edit("/NewWindow false");
+    viewer.handle(Command::Undo).for_each(drop);
+    viewer
+        .handle(Command::Activate(pdf_syntax::ObjectId::new(5, 0)))
+        .for_each(drop);
+    let locked = encrypted(plain(4), "user");
+    let asked = supplied(&mut viewer, locked.clone());
+    assert!(
+        asked.iter().any(
+            |event| matches!(event, Event::PasswordRequired { document } if *document == DOCUMENT)
+        ),
+        "{asked:?}"
+    );
+    fill(&mut viewer);
+    let events = open_with(&mut viewer, locked, Some("user"));
+    assert_eq!(opened(&events), []);
+    assert!(
+        notes(&events)
+            .iter()
+            .any(|note| note.contains("are not saved")),
+        "{events:?}"
+    );
+    assert!(unsaved(&mut viewer), "the edit is still there");
+}
+
+/// **A document stays open while §12.11.6's question about another under its name is up, and after
+/// a `no`** (ADR 9569): what is asked about has been read and nothing more, so it has replaced
+/// nothing. A `yes` opens it.
+#[test]
+fn a_question_about_another_file_leaves_the_open_document_open() {
+    use viewer_core::{RestrictionLevel, RestrictionPolicy, RestrictionScope};
+    let demanding = b"%PDF-2.0\n\
+         1 0 obj\n<< /Type /Catalog /Pages 2 0 R /Requirements [\
+         << /S /Multimedia /Penalty 60 >> << /S /Markup /Penalty 55 >>] >>\nendobj\n\
+         2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
+         3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>\nendobj\n\
+         trailer\n<< /Root 1 0 R /Size 4 >>\n";
+    for proceed in [false, true] {
+        let mut viewer = asked_over_an_edit("/NewWindow false");
+        viewer
+            .handle(Command::Restrict(RestrictionScope::Window(
+                RestrictionPolicy::default().with(
+                    pdf_model::restriction::Operation::Process,
+                    RestrictionLevel::Ask,
+                ),
+            )))
+            .for_each(drop);
+        let asked = open_with(&mut viewer, demanding.to_vec(), None);
+        assert!(
+            asked
+                .iter()
+                .any(|event| matches!(event, Event::Asking { .. })),
+            "{asked:?}"
+        );
+        assert!(unsaved(&mut viewer), "a question replaces nothing");
+        let answered: Vec<Event> = viewer
+            .handle(Command::Answer {
+                document: DOCUMENT,
+                proceed,
+            })
+            .collect();
+        assert_eq!(!opened(&answered).is_empty(), proceed, "{answered:?}");
+        assert_eq!(unsaved(&mut viewer), !proceed);
+    }
+}

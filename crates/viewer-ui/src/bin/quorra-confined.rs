@@ -157,9 +157,17 @@ const DOCUMENT: DocumentId = DocumentId(0);
 const OVERSIZE: Command = Command::Oversize(viewer_core::Oversize::Listed);
 
 /// The window, the confined viewer behind it, and what stands between the two.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts about one window, each read in one place and none a state"
+)]
 struct Host {
-    /// The document's path — rule 2's: the filesystem is this side's, never the worker's.
-    path: PathBuf,
+    /// The document's file: its name and path, the bytes the worker was handed, its password and
+    /// where a save goes, all changed at once when the worker says another has opened (ADR 9567).
+    /// The filesystem is this side's, never the worker's (rule 2).
+    file: viewer_host::open_file::OpenFile,
+    /// Whether the events answering a command are being read, so that what they cause waits.
+    answering: bool,
     trace: Trace,
     /// Made before the worker so that an abort during the greeting has something to signal.
     canceller: Canceller,
@@ -258,10 +266,6 @@ struct Host {
     /// ISO 19005's conversion, run in `quorra-transform-worker` over the file this window holds
     /// (`archiving`, ADR 4444).
     converter: viewer_host::archiving::Converter,
-    /// The password the file at this path was opened with, kept to open it again for the
-    /// conversion (`archiving`, ADR 4554) under `viewer_host::password::Kept`'s rule: a
-    /// `viewer_core::Secret`, lent as a copy, never written down.
-    opened_with: Option<(PathBuf, viewer_core::Secret)>,
     /// §12.6.4.6's level, read off the command line as the other three windows read it (ADR 2171).
     launched_documents: viewer_host::LaunchedDocuments,
     /// Clause 13's level, read off the command line and changed by the permissions menu (ADR
@@ -273,10 +277,6 @@ struct Host {
     question: QuestionCard,
     permissions: RestrictionsCard,
     asked: Option<asking::Asked>,
-    /// A file a document named, supplied to the worker and not yet answered for (`asking`).
-    offered: Option<asking::Offered>,
-    /// A file a document named whose §7.6.4.1 password the card is asking for.
-    prompting: Option<asking::Offered>,
     /// §7.6.4.1's prompt — the card the flagship draws for itself, reused whole.
     ///
     /// While it is shown it has the keyboard: the document behind it is not open, so a key that
@@ -320,13 +320,10 @@ struct Host {
     /// document's `Opened`, where they are sent to the new worker rather than forgotten: a restart
     /// reopens the reader's document, it does not open another (ADR 7254).
     carried_departures: Option<viewer_core::RestrictionOverride>,
-    /// How many saves the reader asked for that no `Event::Saved` has answered yet. A worker's
-    /// `Saved` is written only while one is owed, so a worker cannot write beside the document
-    /// unasked (review 2385's W01, ADR 4039).
-    saves_owed: usize,
-    /// The file whose descriptor the worker was handed: a worker's save is checked against these
-    /// bytes, not against whatever the path names by then (review 2470's V03, ADR 8415).
-    handed: Option<pdf_syntax::FileBytes>,
+    /// What the reader asked the worker to write and it has not answered yet: a worker's `Saved` is
+    /// written only while one is owed, so a worker cannot write beside the document unasked
+    /// (review 2385's W01, ADR 4039).
+    owed: viewer_host::saving::Owed,
     /// §12.7.4.2's qualified name of the text field the keyboard is in, or nothing (ADR 1592).
     typing: Option<pdf_model::view::QualifiedName>,
     /// The modifiers held: Shift turns §12.5.1's Tab round, and Control makes S the save.
@@ -334,8 +331,9 @@ struct Host {
     /// The part of a Control + wheel gesture not yet spent on a zoom step (`Host::wheel`).
     zoom_wheel: viewer_host::ZoomWheel,
     /// Whether the worker's document holds an edit no save has written, as `Event::Dirty` last
-    /// said: the title's mark, and the sentence said as the window closes (review 2394, U09).
-    edits: window::Edits,
+    /// said, or lost one with its worker: the title's mark, and the sentence said as the window
+    /// closes (review 2394, U09; ADR 9568).
+    edits: viewer_host::unsaved::Edits,
     /// §12.9's measuring mode and its points, shared with the other windows' rule for when a
     /// press is a point (ADR 1191).
     measuring: viewer_host::Measuring,
@@ -390,7 +388,8 @@ impl Host {
                 || path.to_string_lossy().into_owned(),
                 |name| name.to_string_lossy().into_owned(),
             ),
-            path,
+            file: viewer_host::open_file::OpenFile::at(path, None),
+            answering: false,
             trace: Trace::of(topics, began),
             canceller: Canceller::new(),
             confined: None,
@@ -430,14 +429,11 @@ impl Host {
             submissions: viewer_host::Submissions::default(),
             submitter: viewer_host::submit::Submitter::new(),
             converter: viewer_host::archiving::Converter::new(),
-            opened_with: None,
             launched_documents: viewer_host::LaunchedDocuments::default(),
             media_files: viewer_host::MediaFiles::default(),
             question: QuestionCard::default(),
             permissions: RestrictionsCard::default(),
             asked: None,
-            offered: None,
-            prompting: None,
             password: PasswordCard::default(),
             chrome: None,
             leaving: false,
@@ -449,12 +445,11 @@ impl Host {
             restrictions: viewer_core::RestrictionPolicy::default(),
             departures: viewer_core::RestrictionOverride::NONE,
             carried_departures: None,
-            saves_owed: 0,
-            handed: None,
+            owed: viewer_host::saving::Owed::default(),
             typing: None,
             modifiers: winit::keyboard::ModifiersState::empty(),
             zoom_wheel: viewer_host::ZoomWheel::default(),
-            edits: window::Edits::Saved,
+            edits: viewer_host::unsaved::Edits::default(),
             measuring: viewer_host::Measuring::default(),
             cursor: (0.0, 0.0),
             print: printing::Print::default(),

@@ -326,3 +326,52 @@ fn an_uncarried_list_names_the_display_lists_refusal() {
     let sentence = refused.to_string();
     assert!(sentence.contains("transfer channel"), "{sentence}");
 }
+
+/// **A page count no document can have is refused where it is read** (ADR 9570): one would
+/// size a list to `usize::MAX` in the window, which ends it, and one would drive a loop of that
+/// length. The most a document is read as having crosses.
+#[test]
+fn a_page_count_past_any_document_s_is_refused() {
+    let document = DocumentId(1);
+    let counting = |pages: usize| {
+        [
+            Event::Opened { document, pages },
+            Event::PageChanged {
+                document,
+                index: 0,
+                label: None,
+                of: pages,
+                section: None,
+            },
+            Event::Printing {
+                document,
+                pages,
+                fidelity: viewer_core::Fidelity::Faithful,
+                scaling_held: false,
+            },
+        ]
+    };
+    let most = pdf_model::page::MOST_PAGES;
+    for claimed in [most.saturating_add(1), usize::MAX] {
+        for event in counting(claimed) {
+            let bytes = encode_events(std::slice::from_ref(&event)).expect("it is written");
+            assert!(
+                matches!(
+                    decode_events(&bytes),
+                    Err(ProtocolError::Impossible { claimed: read, .. }) if read == claimed
+                ),
+                "{event:?}"
+            );
+        }
+        let reply =
+            encode_answer(&Answer::Count(claimed), &Marks::default()).expect("it is written");
+        assert!(matches!(
+            decode_answer(&reply),
+            Err(ProtocolError::Impossible { .. })
+        ));
+    }
+    for event in counting(most) {
+        let bytes = encode_events(std::slice::from_ref(&event)).expect("it is written");
+        assert!(decode_events(&bytes).is_ok(), "{event:?}");
+    }
+}

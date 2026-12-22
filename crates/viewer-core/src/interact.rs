@@ -77,13 +77,16 @@ pub(crate) struct Outcome {
     pub(crate) view: Option<pdf_model::destination::View>,
     /// §12.6.4.4: a document from inside this one, which replaces it.
     pub(crate) replacement: Option<Box<Open>>,
-    /// Whether the action asked for [`Self::replacement`] to be shown in a window of its own.
+    /// What is said of [`Self::replacement`] once it is shown, and never where it is declined.
+    pub(crate) landed: Option<String>,
+    /// What the action says of a window of its own for [`Self::replacement`]: Table 203's, Table
+    /// 204's and Table 207's `/NewWindow`, `None` where it states none.
     ///
-    /// The *reading* of Table 203's and Table 204's `/NewWindow true`, and nothing more: whether
+    /// The *reading* of the entry, and nothing more: whether
     /// this program has a second place to put a document is [`crate::Command::Beside`]'s answer
     /// and is settled one layer up, where the host's reserve is held. So this function says what
     /// the file asked for and says not one word about what the window can do. ADR 1263.
-    pub(crate) beside: bool,
+    pub(crate) new_window: Option<bool>,
     /// A file §12.6.4.3, §12.6.4.7 or §12.7.8 named that asked for §7.6.4.1's password, held for
     /// the host's prompt.
     pub(crate) locked: Option<Box<Locked>>,
@@ -448,7 +451,7 @@ pub(crate) fn initial_document(open: &Open) -> Option<Outcome> {
     let mut replacement = Open::around_shared(Arc::new(child));
     match present_initial(&which, &open.document, &mut replacement) {
         Ok(note) => {
-            outcome.notes.push(note);
+            outcome.landed = Some(note);
             outcome.replacement = Some(Box::new(replacement));
         }
         Err(why) => outcome.notes.push(why),
@@ -1620,7 +1623,7 @@ pub(crate) fn resume_remote(open: &mut Open, bytes: &[u8]) -> Outcome {
     // beside the one it was reached from, or in place of it and say so — is decided where
     // `Command::Beside`'s reserve is held, because that is the only place this program knows
     // whether it has a second view at all (ADR 1263).
-    outcome.beside = remote.new_window == Some(true);
+    outcome.new_window = remote.new_window;
     let limits = open.document.limits();
     let opened = match Document::open_with_limits(bytes.to_vec(), limits) {
         Ok(opened) => opened,
@@ -1648,7 +1651,7 @@ pub(crate) fn resume_remote(open: &mut Open, bytes: &[u8]) -> Outcome {
     let mut replacement = Open::around(opened);
     match place_remote(&remote, &mut replacement) {
         Ok(note) => {
-            outcome.notes.push(note);
+            outcome.landed = Some(note);
             outcome.replacement = Some(Box::new(replacement));
         }
         Err(declined) => outcome.notes.push(declined),
@@ -1914,7 +1917,7 @@ pub(crate) fn resume_threaded(open: &mut Open, bytes: &[u8]) -> Outcome {
     let mut replacement = Open::around(opened);
     match place_threaded(&threaded, &mut replacement) {
         Ok(note) => {
-            outcome.notes.push(note);
+            outcome.landed = Some(note);
             outcome.replacement = Some(Box::new(replacement));
         }
         Err(declined) => outcome.notes.push(declined),
@@ -2193,9 +2196,9 @@ fn jump_into(
     replacement.parents = lineage;
     // Table 204's `/NewWindow`, on `resume_remote`'s argument one clause over — and this is the
     // entry of the two that states the `true` case with a `should` rather than with nothing.
-    outcome.beside = target.new_window == Some(true);
+    outcome.new_window = target.new_window;
     if !returned {
-        outcome.notes.push(format!(
+        outcome.landed = Some(format!(
             "opened an embedded document, {} page(s), at page {}",
             replacement.page_count,
             page_index.saturating_add(1)

@@ -534,6 +534,10 @@ impl Viewer {
     /// document and a person may have turned to another window before answering.
     pub(super) fn answer(&mut self, document: DocumentId, proceed: bool, events: &mut Vec<Event>) {
         use crate::open::Held;
+        if let Some(arriving) = self.arriving.remove(&document) {
+            self.answer_arriving(document, arriving, proceed, events);
+            return;
+        }
         let Some(open) = self.documents.get_mut(&document) else {
             return;
         };
@@ -564,18 +568,9 @@ impl Viewer {
             return;
         }
         if !proceed && !answered_either_way {
-            // §12.11.6's question is the one whose `no` has something to undo: a document held
-            // before it was processed was never opened, no `Event::Opened` named it, and leaving
-            // it in the map would be this crate holding a document nobody can see or close.
-            if matches!(held, Held::Process { .. }) {
-                self.documents.remove(&document);
-            }
             return;
         }
         match held {
-            Held::Process { fragment } => {
-                self.process(document, fragment.as_deref(), events);
-            }
             Held::Edit(done) => commit(document, open, done, events),
             // The locked layer the person was asked about: the `yes` releases the switch.
             Held::Layer { group, on } => {

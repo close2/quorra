@@ -42,6 +42,8 @@ mod tag {
     pub(super) const FORM_RUN: u8 = 6;
     /// `ScriptRunner::form_runs_note`.
     pub(super) const FORM_RUNS_NOTE: u8 = 7;
+    /// The document closed.
+    pub(super) const RELEASE: u8 = 8;
 }
 
 /// One call on the window's runner for one document.
@@ -65,6 +67,8 @@ pub(crate) enum Call {
     FormRun(Box<FormRun>),
     /// What the runner says once about an activation in which a form's script ran.
     FormRunsNote,
+    /// The document has closed, and nothing will be asked of its runner again (ADR 9571).
+    Release,
 }
 
 impl Call {
@@ -79,6 +83,7 @@ impl Call {
             Self::Withdrawn => tag::WITHDRAWN,
             Self::FormRun(_) => tag::FORM_RUN,
             Self::FormRunsNote => tag::FORM_RUNS_NOTE,
+            Self::Release => tag::RELEASE,
         }
     }
 }
@@ -102,6 +107,8 @@ pub(crate) enum Answered {
     FormRan(Ran),
     /// The runner's note about a form's scripts having run, or none.
     FormRunsNote(Option<String>),
+    /// The runner is let go, or there was none.
+    Released,
 }
 
 impl Answered {
@@ -116,6 +123,7 @@ impl Answered {
             Self::Withdrawn(_) => tag::WITHDRAWN,
             Self::FormRan(_) => tag::FORM_RUN,
             Self::FormRunsNote(_) => tag::FORM_RUNS_NOTE,
+            Self::Released => tag::RELEASE,
         }
     }
 }
@@ -134,7 +142,8 @@ pub(crate) fn encode_call(runner: u64, call: &Call) -> Vec<u8> {
         | Call::TakeResumed
         | Call::TakeQuestion
         | Call::Withdrawn
-        | Call::FormRunsNote => {}
+        | Call::FormRunsNote
+        | Call::Release => {}
     }
     writer.finish()
 }
@@ -158,6 +167,7 @@ pub(crate) fn decode_call(bytes: &[u8]) -> Result<(u64, Call), ProtocolError> {
         tag::WITHDRAWN => Call::Withdrawn,
         tag::FORM_RUN => Call::FormRun(Box::new(read_form_run(&mut reader)?)),
         tag::FORM_RUNS_NOTE => Call::FormRunsNote,
+        tag::RELEASE => Call::Release,
         value => {
             return Err(ProtocolError::Unrecognised {
                 what: "a script call",
@@ -197,7 +207,7 @@ pub(crate) fn encode_answered(answered: &Answered, holds_nothing: bool) -> Vec<u
                 write_script_question(&mut writer, question);
             }
         }
-        Answered::Taken => {}
+        Answered::Taken | Answered::Released => {}
         Answered::Withdrawn(withdrawn) => {
             writer.bool(*withdrawn);
         }
@@ -251,6 +261,7 @@ pub(crate) fn decode_answered(
         Call::FormRunsNote => {
             Answered::FormRunsNote(reader.option_string("a note about a form's scripts")?)
         }
+        Call::Release => Answered::Released,
     };
     let holds_nothing = reader.bool("whether the window's runner holds nothing")?;
     reader.end("a script call's answer")?;

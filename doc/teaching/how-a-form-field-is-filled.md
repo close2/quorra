@@ -321,7 +321,8 @@ finds nothing left to release says so rather than doing nothing (ADR 9199). Neit
    (`crates/viewer-core/src/viewer/outcomes.rs`'s `import`, ADR 8357).
 2. **It resolves the edit and logs it.** `crates/viewer-core/src/open.rs::Done` is what was *done*,
    as opposed to what was asked; `Open::commit` (`crates/viewer-core/src/open/edits.rs`) applies the entry to the view state and pushes it, so
-   that an undo and a redo replay the log (ADR 1787), and marks the page stale. An undo stops only
+   that an undo and a redo replay the log (ADR 1787) from what the document's own scripts set as it
+   opened (ADR 9573), and marks the page stale. An undo stops only
    where `open.rs::steps_at` allows: a field's typing and the commit that ended it are one step, so
    no undo leaves a field typed and uncommitted after the focus has left it (ADR 7933).
 3. **The view state takes the value.** `crates/pdf-model/src/view/fields.rs::set_field` first asks
@@ -402,7 +403,7 @@ sequenceDiagram
 `crates/viewer-core/src/open/edits.rs`, `crates/pdf-model/src/view/annotations.rs`,
 `crates/pdf-model/src/view/scripts.rs`, `crates/pdf-model/src/view/scripts/commit.rs`,
 `crates/pdf-model/src/view/scripts/calculation.rs`, ADR 0065, ADR 0197, ADR 0212, ADR 1579,
-ADR 1592, ADR 1787, ADR 2756, ADR 2816, ADR 2980, ADR 3992, ADR 4007, ADR 7590, ADR 7654, ADR 9199 and ADR 9527. Redraw it when `Edit::SetField` gains or loses a field, when the restriction
+ADR 1592, ADR 1787, ADR 2756, ADR 2816, ADR 2980, ADR 3992, ADR 4007, ADR 7590, ADR 7654, ADR 9199, ADR 9527 and ADR 9573. Redraw it when `Edit::SetField` gains or loses a field, when the restriction
 question moves, when the log stops being replayed by an undo, or when the commit stops being an entry
 of its own.
 
@@ -472,7 +473,8 @@ then Tier 0 still runs and every other script is reported as not run, never sile
 one question per document comes before the first run, at `warn` each run is said, at `on` it runs. The confined
 window runs them at the same levels: the level crosses to its view worker as a command, whose viewer
 is handed a relay per document, and each run comes back over the pipe to the runner the window made
-(`crates/viewer-confined/src/window_runners.rs`, ADRs 5382, 5397), a form's script asking the
+(`crates/viewer-confined/src/window_runners.rs`, ADRs 5382, 5397), which lets that runner go when
+the document closes (ADR 9571), a form's script asking the
 worker's form its questions inside that run (ADR 5501). What a script may reach is this document and
 this viewer and nothing beyond (ADR 1904), with two calls that reach past it only as requests:
 `app.launchURL` (and `this.getURL`) and `this.submitForm` leave the worker as data, and the viewer
@@ -513,7 +515,7 @@ flowchart TD
 `crates/viewer-host/src/policy.rs`, `crates/viewer-confined/src/window_runners.rs`,
 `doc/rfc/0008-a-script-is-a-document-acting-on-its-reader.md`, ADR 1579, ADR 1591, ADR 1602,
 ADR 1603, ADR 1608, ADR 1609, ADR 1616, ADR 1627, ADR 1904, ADR 5382, ADR 5397, ADR 5501,
-ADR 7253, ADR 7589, ADR 7590, ADR 7591, ADR 7653 and ADR 7654.
+ADR 7253, ADR 7589, ADR 7590, ADR 7591, ADR 7653, ADR 7654 and ADR 9571.
 Redraw it when the order of the commit's triggers changes, when a third tier appears, when the
 worker stops being a process of its own, when a lost worker's realm is rebuilt from anything but the
 fields and the document-level scripts, or when the default level changes.
@@ -680,7 +682,9 @@ to `crates/pdf-model/src/view/writing.rs::save`, then `/DS`.
    `crates/viewer-host/src/saving.rs::saved` — `quorra` from
    `crates/viewer-ui/src/bin/quorra/files.rs::write_saved`, the toolkits from
    `crates/viewer-host/src/native_window.rs` (ADR 4031) — which syncs the file and its directory
-   before it answers. Only then does the window send `Command::Written`, and only that takes the
+   before it answers. A confined window's worker is not believed: its bytes are written only while a
+   save the person asked for is owed, and only where they extend the file it was handed
+   (`saving.rs::Owed` and `saved_update`, ADR 9568). Only then does the window send `Command::Written`, and only that takes the
    unsaved mark off: handing the bytes over is not writing them, and a write that fails leaves the
    reader's work marked unsaved (ADR 8415). What the mark is then measured against is the work those
    bytes were made of, so an edit made while they were being written stays unsaved (ADR 9527).
@@ -724,7 +728,7 @@ flowchart TD
 `crates/viewer-host/src/saving.rs`, `crates/viewer-core/src/viewer/signed_revision.rs`,
 `crates/pdf-model/src/view/script_model.rs`, `crates/pdf-model/src/restriction.rs`,
 `crates/pdf-model/src/view/writing/template_widgets.rs`, ADR 0100, ADR 1159, ADR 2396, ADR 2763, ADR 3953,
-ADR 3954, ADR 3992, ADR 4021, ADR 4031, ADR 6110, ADR 6157, ADR 6205, ADR 8245, ADR 8325, ADR 8415 and ADR 9527. Redraw it when a save stops being an incremental update, when the appearance stops being
+ADR 3954, ADR 3992, ADR 4021, ADR 4031, ADR 6110, ADR 6157, ADR 6205, ADR 8245, ADR 8325, ADR 8415, ADR 9527 and ADR 9568. Redraw it when a save stops being an incremental update, when the appearance stops being
 written as a new object beside the value, when the document scripts around a save move, or when a host's writing of
 `Event::Saved` changes.
 

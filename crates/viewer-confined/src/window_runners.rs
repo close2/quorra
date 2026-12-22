@@ -39,7 +39,8 @@ use crate::relay::container_number;
 
 /// Most documents a window holds a runner for at once.
 ///
-/// A runner is made at a document's first run, and one document is one runner; a worker whose
+/// A runner is made at a document's first run and let go when the document closes (ADR 9571), and
+/// one document is one runner; a worker whose
 /// relays named more numbers than this is asking for processes rather than for a document's
 /// scripts, and a run past it is refused by name rather than given another script worker.
 pub(crate) const MAX_RUNNERS: usize = 64;
@@ -156,6 +157,10 @@ impl WindowRunners {
                     .get(&number)
                     .and_then(|held| held.runner.form_runs_note()),
             ),
+            Call::Release => {
+                self.held.remove(&number);
+                Answered::Released
+            }
         }
     }
 

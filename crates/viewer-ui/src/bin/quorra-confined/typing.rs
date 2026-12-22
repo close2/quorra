@@ -262,7 +262,7 @@ impl Host {
         if self.stopped.is_some() {
             return;
         }
-        self.saves_owed = self.saves_owed.saturating_add(1);
+        self.owed.asked_to_save();
         self.dispatch(Command::Save);
     }
 
@@ -278,20 +278,15 @@ impl Host {
         document: viewer_core::DocumentId,
         bytes: &[u8],
     ) -> String {
-        let Some(owed) = self.saves_owed.checked_sub(1) else {
-            return format!(
-                "note: the confined viewer sent a saved document of {} bytes that this window never \
-                 asked for, and nothing was written",
-                bytes.len()
-            );
-        };
-        self.saves_owed = owed;
-        let Some(handed) = self.handed.as_ref() else {
+        if let Err(refusal) = self.owed.answered_with_a_save(bytes.len()) {
+            return format!("note: {refusal}");
+        }
+        let Some(handed) = self.file.handed() else {
             return "note: the confined viewer sent a saved document before it was handed one, and \
                     nothing was written"
                 .to_owned();
         };
-        match viewer_host::saving::saved_update(&self.path, handed, bytes) {
+        match viewer_host::saving::saved_update(self.file.path(), handed, bytes) {
             Ok(said) => {
                 self.dispatch(Command::Written { document });
                 said

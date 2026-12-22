@@ -530,6 +530,86 @@ pub fn saved_update(
     saved(document, update)
 }
 
+/// The documents a window asked a **confined worker** to write and has not been answered with
+/// (ADR 9568).
+///
+/// A worker is untrusted, and a message it was never asked for is believed by nobody: a save it
+/// offers with none owed is refused, whatever its bytes are, and so is an embedded file. A save the document's restrictions
+/// refuse is answered in words alone and leaves its count standing, so what the count bounds is
+/// how many files a worker can have written: no more than the person asked for.
+#[derive(Debug, Default)]
+pub struct Owed {
+    /// §7.5.6's updates.
+    saves: u32,
+    /// The whole copies a refused update offered.
+    copies: u32,
+    /// The embedded files taken out.
+    extractions: u32,
+}
+
+impl Owed {
+    /// The person asked to save.
+    pub fn asked_to_save(&mut self) {
+        self.saves = self.saves.saturating_add(1);
+    }
+
+    /// The person chose a whole copy.
+    pub fn asked_for_a_copy(&mut self) {
+        self.copies = self.copies.saturating_add(1);
+    }
+
+    /// The person took an embedded file out.
+    pub fn asked_to_extract(&mut self) {
+        self.extractions = self.extractions.saturating_add(1);
+    }
+
+    /// `Event::Extracted` of `bytes` bytes that a person asked for, which is the one kind written:
+    /// a click's is offered, and a fragment's is opened (ADR 4032).
+    ///
+    /// # Errors
+    ///
+    /// The sentence to say where no embedded file is owed, and nothing may be written.
+    pub fn answered_with_an_extraction(&mut self, bytes: usize) -> Result<(), String> {
+        settle(&mut self.extractions, "an embedded file", bytes)
+    }
+
+    /// `Event::Saved`, of `bytes` bytes.
+    ///
+    /// # Errors
+    ///
+    /// The sentence to say where no save is owed, and nothing may be written.
+    pub fn answered_with_a_save(&mut self, bytes: usize) -> Result<(), String> {
+        settle(&mut self.saves, "a saved document", bytes)
+    }
+
+    /// `Event::FreshCopyOffered`: a save was answered with a refusal, and a copy offered in its
+    /// place.
+    pub fn answered_with_an_offer(&mut self) {
+        self.saves = self.saves.saturating_sub(1);
+    }
+
+    /// `Event::FreshCopy`, of `bytes` bytes.
+    ///
+    /// # Errors
+    ///
+    /// The sentence to say where no copy is owed, and nothing may be written.
+    pub fn answered_with_a_copy(&mut self, bytes: usize) -> Result<(), String> {
+        settle(&mut self.copies, "a copy of the document", bytes)
+    }
+}
+
+/// Takes one off `owed`, or says that `what` was never asked for.
+fn settle(owed: &mut u32, what: &str, bytes: usize) -> Result<(), String> {
+    let Some(left) = owed.checked_sub(1) else {
+        return Err(format!(
+            "the confined viewer sent {what} of {bytes} bytes that this window never asked for, \
+             and nothing was written"
+        ));
+    };
+    *owed = left;
+    Ok(())
+}
+
 /// Whether a file's name or its first bytes say it runs rather than shows — the media hand-off's
 /// two tests, `RUN_BY_HANDLERS` and `EXECUTABLE_STARTS`.
 fn is_a_program(name: &str, bytes: &[u8]) -> bool {

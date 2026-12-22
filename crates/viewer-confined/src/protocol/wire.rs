@@ -297,6 +297,21 @@ impl<'a> Reader<'a> {
         })
     }
 
+    /// How many pages a document has: at most what the reader in the worker reads one as having,
+    /// so a count past it is no honest worker's (ADR 9570).
+    pub(super) fn pages(&mut self, what: &'static str) -> Result<usize, ProtocolError> {
+        let claimed = self.usize(what)?;
+        let most = pdf_model::page::MOST_PAGES;
+        if claimed > most {
+            return Err(ProtocolError::Impossible {
+                what,
+                claimed,
+                most,
+            });
+        }
+        Ok(claimed)
+    }
+
     pub(super) fn f32(&mut self, what: &'static str) -> Result<f32, ProtocolError> {
         Ok(f32::from_bits(self.u32(what)?))
     }

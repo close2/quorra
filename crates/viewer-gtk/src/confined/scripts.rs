@@ -53,11 +53,11 @@ impl ConfinedWindow {
             // `app.beep` and `console.show`, `hide` and `clear`, which the worker's viewer raised
             // after the run the window's runner answered: sounded and said as in process (ADR 5445).
             Event::Beep { sound, .. } => {
-                let said = crate::host::beep(&self.name, sound);
+                let said = crate::host::beep(self.file.name(), sound);
                 self.say(&said);
             }
             Event::Console { request, .. } => {
-                let said = viewer_host::script_timers::console(&self.name, request);
+                let said = viewer_host::script_timers::console(self.file.name(), request);
                 self.say(&said);
             }
             other => self.media_or_unserved(other),
@@ -87,12 +87,12 @@ impl ConfinedWindow {
     /// RFC 0008 section 4.2's `app.alert` and `app.response`, put by the in-process window's
     /// dialogue; the script waits in its worker, on this side, while the person reads it (ADR 1628).
     fn ask_for_a_script(&mut self, document: DocumentId, question: &ScriptQuestion) {
-        self.say(&script_asks::put(&self.name, question));
+        self.say(&script_asks::put(self.file.name(), question));
         let password = matches!(question, ScriptQuestion::Response { password: true, .. });
         let me = self.me.clone();
         let (dialog, answered) = crate::host::script_window(
             &self.window,
-            &self.name,
+            self.file.name(),
             question,
             Rc::new(move |answer: ScriptAnswer| {
                 if let Some(this) = me.upgrade() {
@@ -124,6 +124,6 @@ impl ConfinedWindow {
             answered.set(true);
             dialogue.close();
         }
-        self.say(&script_asks::withdrawn(&self.name));
+        self.say(&script_asks::withdrawn(self.file.name()));
     }
 }

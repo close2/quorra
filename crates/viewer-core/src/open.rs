@@ -993,6 +993,9 @@ pub(crate) struct UnsavedMark {
     pub(crate) handed: Option<Box<pdf_model::view::Work>>,
     /// The mark as the host was last told it (`Event::Dirty`); a document opens without one.
     pub(crate) told: bool,
+    /// What the document's own scripts had set before the log's first entry, which every replay of
+    /// the log starts from (ADR 9573).
+    pub(crate) opening: pdf_model::view::Work,
 }
 
 /// A whole copy's protection, held from `crate::Command::SaveFreshCopy` until it is written.
@@ -1063,16 +1066,6 @@ pub(crate) enum Held {
         group: ObjectId,
         /// The state asked for.
         on: bool,
-    },
-    /// A document read and not yet processed — §12.11.6, held before anything else opening one
-    /// does (ADR 1167).
-    ///
-    /// The one held thing that is not an operation on a document already open, which is why it
-    /// carries what the open still needs: Annex O's fragment, whose parameters §O.2.2 puts
-    /// *after* the document's own open parameters and which therefore has not been applied yet.
-    Process {
-        /// The fragment identifier `crate::Command::Open` carried, if it carried one.
-        fragment: Option<String>,
     },
     /// A print operation, with the sheet it was asked about — `crate::Command::Print`.
     ///
@@ -1190,7 +1183,6 @@ impl Held {
         match self {
             Self::Edit(_) => "an edit",
             Self::Layer { .. } => "switching a locked layer",
-            Self::Process { .. } => "the document's own opening",
             Self::Print(_)
             | Self::PrintFaithfully(_)
             | Self::PrintCancelled { .. }

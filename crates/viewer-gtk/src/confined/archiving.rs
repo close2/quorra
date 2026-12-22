@@ -68,20 +68,20 @@ impl ConfinedWindow {
     /// `Event::Archiving`, the worker's grant: the conversion starts in `quorra-transform-worker`
     /// over this side's copy of the document, and wakes this window as the courier does.
     pub(super) fn archiving_granted(&mut self, asked: Archiving) {
-        let bytes = match &self.embedded {
-            Some(held) => pdf_syntax::FileBytes::from(held.to_vec()),
-            None => match pdf_syntax::FileBytes::on_disk(&self.path) {
-                Ok(bytes) => bytes,
-                Err(error) => {
-                    self.say(&format!("cannot convert {}: {error}", self.path.display()));
-                    return;
-                }
-            },
+        let bytes = match self.file.read() {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.say(&format!(
+                    "cannot convert {}: {error}",
+                    self.file.path().display()
+                ));
+                return;
+            }
         };
-        let password = self.kept.lend(DOCUMENT);
+        let password = self.file.password();
         let started = self.converter.start(
             DOCUMENT,
-            self.path.clone(),
+            self.file.path().to_owned(),
             bytes,
             asked,
             password,
@@ -140,6 +140,7 @@ impl ConfinedWindow {
         refusal: &str,
         carried: Option<HandlerCipher>,
     ) {
+        self.owed.answered_with_an_offer();
         let question = viewer_host::saving::fresh_copy_question(refusal, carried);
         self.say(&question.words);
         let (me, me_too) = (self.me.clone(), self.me.clone());
@@ -168,6 +169,7 @@ impl ConfinedWindow {
     /// The person chose a copy: the worker's viewer writes it of the document the offer named,
     /// under `protection` (ADR 8417).
     fn fresh_copy_chosen(&mut self, document: DocumentId, protection: CopyProtection) {
+        self.owed.asked_for_a_copy();
         self.dispatch(Command::SaveFreshCopy {
             document,
             protection,
@@ -175,10 +177,14 @@ impl ConfinedWindow {
     }
 
     /// `Event::FreshCopy`: the whole copy the worker's viewer wrote, written beside the document by
-    /// [`viewer_host::saving::fresh_copy`] on this side.
+    /// [`viewer_host::saving::fresh_copy`] on this side, where the person chose one.
     /// The worker is told once the copy is on disk, which takes its unsaved mark off (ADR 8415).
     pub(super) fn fresh_copy(&mut self, document: DocumentId, bytes: &[u8]) {
-        let said = viewer_host::saving::fresh_copy(&self.path, bytes);
+        if let Err(refusal) = self.owed.answered_with_a_copy(bytes.len()) {
+            self.say(&refusal);
+            return;
+        }
+        let said = viewer_host::saving::fresh_copy(self.file.path(), bytes);
         if said.is_ok() {
             self.dispatch(Command::Written { document });
         }

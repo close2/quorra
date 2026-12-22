@@ -543,13 +543,13 @@ pub(crate) fn decode_answer_reusing(
             traced: Box::new(decode_traced(&mut reader)?),
             located: decode_located(&mut reader)?,
         },
-        k::COUNT => Reply::Count(reader.usize("a page count")?),
+        k::COUNT => Reply::Count(reader.pages("a page count")?),
         k::VIEW => Reply::View(decode_viewing(&mut reader)?),
         k::PAGE => Reply::Page {
             document: reader.document(what)?,
             index: reader.usize("a page index")?,
             label: reader.option_string("a page label")?,
-            of: reader.usize("a page count")?,
+            of: reader.pages("a page count")?,
         },
         k::GEOMETRY => Reply::Geometry(PageGeometry {
             page: Size {

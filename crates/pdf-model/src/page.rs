@@ -41,6 +41,10 @@ const MAX_TREE_DEPTH: usize = 1024;
 /// Bounds the work a single lookup can cost regardless of what the tree claims.
 const MAX_NODES_VISITED: usize = 1 << 20;
 
+/// Most pages a document is read as having, whatever its tree or its `/Count` claims: a page is a
+/// node the walk visits. A count past it, from anything that says it read a document, is false.
+pub const MOST_PAGES: usize = MAX_NODES_VISITED;
+
 /// Where a repair of a page tree node or page object is logged: the object, where the file
 /// names one, and the whole file for a node written directly inside another.
 fn site_of(id: Option<ObjectId>) -> Site {

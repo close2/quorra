@@ -99,7 +99,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -114,6 +114,7 @@ use viewer_core::{
 };
 use viewer_device::renderer::ReadBack;
 use viewer_host::drawing::{DrawRequest, Drawing, Finished, PageLane, SETTLE};
+use viewer_host::open_file::OpenFile;
 use viewer_host::trace::{Topic, Trace};
 
 mod annotating;
@@ -320,21 +321,11 @@ pub struct Confining {
 /// The GTK window whose pages come from the confined worker.
 #[derive(Debug)]
 pub struct ConfinedWindow {
-    /// The document, on this side's filesystem; opened again for a restart. A document that came
-    /// out of another by §O.2.1's `ef` has the name beside its holder that
-    /// `viewer_host::Named::embedded` gives it, which a save and an import resolve against, and its
-    /// bytes in [`Self::embedded`].
-    path: PathBuf,
-    /// The document's bytes where it came out of another document's `/EmbeddedFiles` and has no
-    /// file of its own (§O.2.1, ADR 5318); opened again from here for a restart.
-    embedded: Option<Arc<[u8]>>,
-    /// The bytes the worker was last handed, which its saves are checked against rather than the
-    /// path opened again (review 2470's V03, ADR 8415).
-    handed: Option<pdf_syntax::FileBytes>,
-    /// The file's name, for the title.
-    name: String,
-    /// The file a remote go-to supplied, until the worker's viewer says it is open (ADR 5190).
-    replacing: Option<PathBuf>,
+    /// Which file the worker has open: its path and name, the bytes a save is checked against and
+    /// the password it opened with, all of which change together when a link's file has opened in
+    /// its place (ADR 9567). A document that came out of another by §O.2.1's `ef` has the name
+    /// beside its holder that `viewer_host::Named::embedded` gives it (ADR 5318).
+    file: OpenFile,
     /// What the window was told at its start.
     confining: Confining,
     /// What `--trace` asked to hear.
@@ -384,8 +375,10 @@ pub struct ConfinedWindow {
     /// The primary button went down on a placed control, so its release is told too (ADR 5165).
     pressed_a_control: bool,
     /// Whether the worker's document holds an edit no save has written, as `Event::Dirty` last
-    /// said.
-    dirty: bool,
+    /// said, or lost one with its worker (ADR 9568).
+    edits: viewer_host::unsaved::Edits,
+    /// The saves and the copies the worker was asked for and has not answered.
+    owed: viewer_host::saving::Owed,
     /// One picture per page shown, reused across frames.
     pictures: Vec<gtk4::Picture>,
     /// The frame, page by page.
@@ -418,8 +411,6 @@ pub struct ConfinedWindow {
     heard: Heard,
     /// §7.6.4.1's attempts, counted as every window counts them (ADR 5103).
     asking: viewer_host::password::Asking,
-    /// The password the document was last opened with, lent to a restarted worker's open.
-    kept: viewer_host::password::Kept,
     /// §7.6.4.1's prompt, while it is up.
     prompt: Option<gtk4::Window>,
     /// The shapes the chrome layer draws over the pages, from [`Self::heard`].
@@ -552,11 +543,7 @@ impl ConfinedWindow {
         column.append(&beside);
         let this = Rc::new_cyclic(|me| {
             RefCell::new(Self {
-                path: path.to_owned(),
-                embedded,
-                handed: None,
-                name: shown_name(path),
-                replacing: None,
+                file: OpenFile::at(path.to_owned(), embedded),
                 confining,
                 trace,
                 window: strip.window.clone(),
@@ -578,7 +565,8 @@ impl ConfinedWindow {
                 note_editor: None,
                 pressed_a_note: None,
                 pressed_a_control: false,
-                dirty: false,
+                edits: viewer_host::unsaved::Edits::default(),
+                owed: viewer_host::saving::Owed::default(),
                 pictures: Vec::new(),
                 slots: Vec::new(),
                 drawing: Drawing::new(),
@@ -596,7 +584,6 @@ impl ConfinedWindow {
                 converter: viewer_host::archiving::Converter::new(),
                 heard: Heard::default(),
                 asking: viewer_host::password::Asking::new(),
-                kept: viewer_host::password::Kept::new(),
                 prompt: None,
                 chrome,
                 chrome_layer,
@@ -754,8 +741,10 @@ impl ConfinedWindow {
     /// password the document was opened with, and with Annex O's fragment only where this is not
     /// a restart, which goes back to the reader's view instead.
     fn opening(&mut self, restart: bool) -> Result<Vec<Command>, String> {
-        let bytes = self.bytes()?;
-        self.handed = Some(bytes.clone());
+        let bytes = self
+            .file
+            .for_a_new_worker()
+            .map_err(|problem| self.cannot_open(&problem))?;
         let supply = self.confining.reader.commands();
         for refusal in &supply.refused {
             eprintln!("note: {refusal}");
@@ -781,7 +770,7 @@ impl ConfinedWindow {
         opening.push(Command::Open {
             id: DOCUMENT,
             bytes,
-            password: self.kept.lend(DOCUMENT),
+            password: self.file.password(),
             fragment: if restart {
                 None
             } else {
@@ -791,27 +780,24 @@ impl ConfinedWindow {
         Ok(opening)
     }
 
-    /// The document's bytes, read from this side's filesystem for the worker, or the embedded
-    /// document's as they came out of its holder; this process maps or holds them and never parses
-    /// them.
-    fn bytes(&self) -> Result<pdf_syntax::FileBytes, String> {
-        if let Some(embedded) = &self.embedded {
-            return Ok(pdf_syntax::FileBytes::from(Arc::clone(embedded)));
-        }
-        pdf_syntax::FileBytes::on_disk(&self.path)
-            .map_err(|problem| format!("cannot open {}: {problem}", self.path.display()))
+    /// The sentence for a file this side could not open for the worker, which is its to open and
+    /// never to parse.
+    fn cannot_open(&self, problem: &std::io::Error) -> String {
+        format!("cannot open {}: {problem}", self.file.path().display())
     }
 
-    /// §7.6.4.1: the document is encrypted and the worker's viewer could not open it with what it
-    /// was given. The prompt goes up while attempts are left, and the attempts' end is said and
-    /// leaves the window open — [`viewer_host::password`]'s rules, every window's (ADR 5103).
+    /// §7.6.4.1: the file last sent is encrypted and the worker's viewer could not open it with
+    /// what it was given — the tab's own, or one a link named, which the prompt then names. The
+    /// prompt goes up while attempts are left, and the attempts' end is said and leaves the window
+    /// open — [`viewer_host::password`]'s rules, every window's (ADR 5103).
     fn password_required(&mut self) {
+        self.file.locked();
         match self.asking.required() {
             viewer_host::password::Ask::Prompt { attempt, of } => {
                 let me = self.me.clone();
                 self.prompt = Some(crate::host::password_window(
                     &self.window,
-                    &self.name,
+                    self.file.prompted_for(),
                     attempt,
                     of,
                     Rc::new(move |typed| {
@@ -822,40 +808,56 @@ impl ConfinedWindow {
                 ));
             }
             viewer_host::password::Ask::Exhausted => {
-                self.say(viewer_host::password::EXHAUSTED);
+                self.password_declined(viewer_host::password::EXHAUSTED);
             }
         }
     }
 
-    /// What the prompt was answered with: the document opened again in the same worker with the
-    /// password inside `Command::Open` (ADR 0718's direction), or the decline said.
+    /// What the prompt was answered with: the file it was about opened again in the same worker
+    /// with the password inside `Command::Open` (ADR 0718's direction), or the decline said.
     fn password_supplied(&mut self, typed: Option<viewer_core::Secret>) {
         self.prompt = None;
         let typed = typed.map_or(viewer_host::password::Supplied::Cancelled, |typed| {
             viewer_host::password::supplied(typed)
         });
-        match typed {
-            viewer_host::password::Supplied::Open(password) => {
-                let bytes = match self.bytes() {
-                    Ok(bytes) => bytes,
-                    Err(problem) => {
-                        self.stop(problem);
-                        return;
-                    }
-                };
-                self.handed = Some(bytes.clone());
-                self.kept.keep(DOCUMENT, &password);
-                self.dispatch(Command::Open {
-                    id: DOCUMENT,
-                    bytes,
-                    password: Some(password),
-                    fragment: self.confining.fragment.clone(),
-                });
+        let viewer_host::password::Supplied::Open(password) = typed else {
+            self.password_declined(viewer_host::password::CANCELLED);
+            return;
+        };
+        // Annex O's fragment named a place in the tab's own file, and a link's file has the place
+        // the link named, which the worker's viewer holds.
+        let fragment = (!self.file.prompts_for_an_offer())
+            .then(|| self.confining.fragment.clone())
+            .flatten();
+        match self.file.retried(&password) {
+            Ok(bytes) => self.dispatch(Command::Open {
+                id: DOCUMENT,
+                bytes,
+                password: Some(password),
+                fragment,
+            }),
+            Err(problem) => {
+                let said = self.cannot_open(&problem);
+                if self.file.is_open() {
+                    self.password_declined(&said);
+                } else {
+                    self.stop(said);
+                }
             }
-            viewer_host::password::Supplied::Cancelled => {
-                self.kept.forget(DOCUMENT);
-                self.say(viewer_host::password::CANCELLED);
-            }
+        }
+    }
+
+    /// No password was given, which `why` says: a file a link named is declined to the worker that
+    /// holds it for one (ADR 1345), and the next prompt is about another file, so its attempts are
+    /// counted from none.
+    fn password_declined(&mut self, why: &str) {
+        self.say(why);
+        if let Some(purpose) = self.file.declined() {
+            self.asking = viewer_host::password::Asking::new();
+            self.dispatch(Command::Supply {
+                purpose,
+                bytes: None,
+            });
         }
     }
 
@@ -873,6 +875,8 @@ impl ConfinedWindow {
             // The view the reader was at, as the dead worker's viewer answered it — never the
             // command that killed it, which was in the batch that did not come back.
             opening.push(Command::View(reopen.view));
+            self.held
+                .retain(|held| !OpenFile::is_for_the_last_worker(held));
         }
         let canceller = Canceller::new();
         let (asks, asked) = mpsc::channel();
@@ -986,11 +990,15 @@ impl ConfinedWindow {
             return;
         }
         self.reask = false;
+        let commands = next_batch(&self.file, &mut self.held);
+        if let Some(last) = commands.last() {
+            self.file.sent(last);
+        }
         let batch = Batch {
-            commands: std::mem::take(&mut self.held),
+            commands,
             needle: self.needle.clone(),
             pointer,
-            dirty: self.dirty,
+            dirty: self.edits.unsaved(),
             panels: std::mem::take(&mut self.side.wanted),
             reading: std::mem::take(&mut self.speaking.wanted),
             presentation: self.side.opening.send(),
@@ -1017,7 +1025,7 @@ impl ConfinedWindow {
         use gtk4::gdk::Key;
         // A print job holds every key but the one that stops it (ADR 4351, ADR 5261), and so does a
         // synchronous movie or sound (ADRs 3343, 3853, 5357).
-        if let Some(held) = self.print_holding().or_else(|| self.clip_holding())
+        if let Some(held) = self.keys_held_by()
             && key != Key::Escape
         {
             self.say(held);
@@ -1225,7 +1233,7 @@ impl ConfinedWindow {
     /// the document's place and carried out at the reader's level, the in-process window's
     /// decision and words (ADR 5102). Nothing the document says changes the level.
     fn follow_the_link(&mut self, uri: &str) {
-        let uri = viewer_host::resolve_uri(Some(&self.path), uri);
+        let uri = viewer_host::resolve_uri(Some(self.file.path()), uri);
         match viewer_host::link(&uri, self.confining.links) {
             viewer_host::Link::Say(note) => self.say(&note),
             viewer_host::Link::Ask(words) => {
@@ -1266,6 +1274,29 @@ impl ConfinedWindow {
         self.mark();
         self.reask = true;
         self.send_held();
+    }
+
+    /// What the window says of a key while a print job, or a synchronous movie or sound, holds it.
+    fn keys_held_by(&self) -> Option<&'static str> {
+        self.print_holding().or_else(|| self.clip_holding())
+    }
+
+    /// The document closes, with its tab or with the window: what it holds that no save has written
+    /// is said to be lost, and everything it has running is ended — the print job, whose operation
+    /// GTK otherwise waits on for ever (ADR 5261), its sound, its clip with the window the clip
+    /// plays in (§13.2.5), and the worker, killed and reaped as its courier's thread ends.
+    fn closes(&mut self, closing: viewer_host::unsaved::Closing) {
+        self.print_closed();
+        if let Some(said) = self.edits.closed(closing) {
+            self.say(said);
+        }
+        self.sounds.end();
+        self.clips.end();
+        crate::host::media_window::keep_the_media_window(self);
+        if let Some(prompt) = self.prompt.take() {
+            prompt.destroy();
+        }
+        self.worker = None;
     }
 
     /// The next occurrence anywhere in the document, or the previous one.
@@ -1321,7 +1352,7 @@ impl ConfinedWindow {
         self.drawing_said = page.map(|page| viewer_host::status::stopped_drawing(Some(page)));
         self.stop(format!(
             "aborted: the confined viewer for {} was ended by the reader",
-            self.path.display()
+            self.file.path().display()
         ));
     }
 
@@ -1332,15 +1363,30 @@ impl ConfinedWindow {
         let said = of_the_worker(said);
         eprintln!("{said}");
         self.stopped = Some(said);
-        self.worker = None;
+        self.worker_gone();
         self.held.clear();
         self.retitle();
+    }
+
+    /// The worker is gone, and with it the document it held: its unsaved edits, which the window
+    /// says and no longer claims (ADR 9568), the saves it owed, and a file it held for a password.
+    fn worker_gone(&mut self) {
+        self.worker = None;
+        self.owed = viewer_host::saving::Owed::default();
+        if let Some(prompt) = self.prompt.take() {
+            // Destroyed rather than closed: a close is the reader's decline.
+            prompt.destroy();
+        }
+        if let Some(lost) = self.edits.worker_gone() {
+            self.say(lost);
+            self.retitle();
+        }
     }
 
     /// The worker is gone: a breach is answered by another worker at the reader's view, while
     /// [`Resuming`] says it is worth one; anything else ends the window's reading.
     fn died(&mut self, problem: &ConfinedError) {
-        self.worker = None;
+        self.worker_gone();
         self.print_lost(&problem.to_string());
         if self.stopped.is_some() {
             // The reader's own abort, arriving as the cancelled exchange it caused.
@@ -1392,9 +1438,6 @@ impl ConfinedWindow {
                     ),
                 ),
                 Told::Exchanged(exchanged) => {
-                    if let Some(worker) = self.worker.as_mut() {
-                        worker.busy = false;
-                    }
                     self.exchanged(*exchanged);
                     self.send_held();
                 }
@@ -1433,6 +1476,12 @@ impl ConfinedWindow {
         for event in events {
             self.event(event);
         }
+        // The worker is free from here and not from the first event: what an event sends is held
+        // until every one is read, since the events left are still about the batch before it.
+        self.file.answered();
+        if let Some(worker) = self.worker.as_mut() {
+            worker.busy = false;
+        }
         if self.stopped.is_some() {
             return;
         }
@@ -1450,18 +1499,34 @@ impl ConfinedWindow {
         self.attend(shown);
     }
 
-    /// `Event::Opened`: the prompt's attempts end, a file a link named takes this tab's name, and
-    /// the panel the document opens on is due (ADR 5317) — afresh where that file replaced the one
-    /// this tab showed.
+    /// `Event::Opened`: the prompt's attempts end, a file a link named is this tab's now, and the
+    /// panel the document opens on is due (ADR 5317) — afresh where that file replaced the one this
+    /// tab showed.
     fn document_opened(&mut self) {
         self.asking.opened();
-        let afresh = self.replacing.is_some();
-        // Another file's objects are not the ones held, so its page starts with nothing held.
+        let afresh = self.file.opened();
         if afresh {
+            // Another file's objects are not the ones held, so its page starts with nothing held.
             self.let_go();
+            self.edits = viewer_host::unsaved::Edits::Saved;
+            self.owed = viewer_host::saving::Owed::default();
+            self.strip.rename(&self.column, self.file.name());
+            self.retitle();
         }
-        self.replaced();
         self.opening_is_due(afresh);
+    }
+
+    /// `Event::OpenFailed`: the tab's reading ends where its own document did not open, and where
+    /// a link's file did not the document it was reached from is still open in the worker, with
+    /// whatever was typed into it.
+    fn open_failed(&mut self, reason: &str) {
+        let named = self.file.answered_about();
+        if self.file.is_open() {
+            let named = viewer_host::documents::label(named);
+            self.say(&viewer_host::cannot_open(&named, reason));
+        } else {
+            self.stop(format!("cannot open {}: {reason}", named.display()));
+        }
     }
 
     /// What the worker's viewer said.
@@ -1473,9 +1538,7 @@ impl ConfinedWindow {
                 self.at = Some((index, label, of));
                 self.retitle();
             }
-            Event::OpenFailed { reason, .. } => {
-                self.stop(format!("cannot open {}: {reason}", self.path.display()));
-            }
+            Event::OpenFailed { reason, .. } => self.open_failed(&reason),
             Event::PasswordRequired { .. } => self.password_required(),
             Event::Opened { .. } => self.document_opened(),
             Event::NeedsFile {
@@ -1508,7 +1571,10 @@ impl ConfinedWindow {
                 document,
                 operation,
                 notes,
-            } => self.ask_whether_to_proceed(document, operation, &notes),
+            } => {
+                self.file.asked_about(operation);
+                self.ask_whether_to_proceed(document, operation, &notes);
+            }
             // The report is in this window's charter, printed as every window prints it.
             Event::Reported { page, notes, .. } => print_the_report(page, notes),
             Event::Copied {
@@ -1545,7 +1611,12 @@ impl ConfinedWindow {
             // What the window needs nothing from: the count arrives with `PageChanged`, and a
             // damaged region is in the next frame the batch already asked for.
             Event::Damage(_) => {}
-            Event::Dirty { dirty, .. } => self.dirty = dirty,
+            Event::Dirty { dirty, .. } => {
+                if let Some(said) = self.edits.told(dirty) {
+                    self.say(said);
+                }
+                self.retitle();
+            }
             // A save, ADR 4219's offer and its copy, each the in-process window's from here on
             // (ADR 5413), and ISO 19005's grant (ADR 5414).
             event @ (Event::Saved { .. }
@@ -1850,7 +1921,7 @@ impl ConfinedWindow {
 
     /// The title: the file, the page, and what the window is saying about a draw or the worker.
     fn retitle(&self) {
-        let mut title = format!("{} — confined", self.name);
+        let mut title = format!("{}{} — confined", self.edits.mark(), self.file.name());
         if let Some((index, label, of)) = &self.at {
             let page = index.saturating_add(1);
             // Writing to a `String` cannot fail.
@@ -1862,6 +1933,10 @@ impl ConfinedWindow {
         if let Some(said) = self.drawing_said.as_ref().or(self.stopped.as_ref()) {
             title.push_str(" — ");
             title.push_str(said);
+        }
+        if let Some(lost) = self.edits.note() {
+            title.push_str(" — ");
+            title.push_str(lost);
         }
         // ADR 1831's sentence, as the in-process window's title carries it (ADR 3984).
         let lane = self
@@ -1980,12 +2055,15 @@ fn stacked(
     overlay
 }
 
-/// The name a tab and the title show for `path`: its file name.
-fn shown_name(path: &Path) -> String {
-    path.file_name().map_or_else(
-        || path.to_string_lossy().into_owned(),
-        |name| name.to_string_lossy().into_owned(),
-    )
+/// The commands the next batch carries, taken off `held`: all of them, except that a command that
+/// carries a file the worker may open goes alone, so that every event answering its batch is about
+/// that file ([`OpenFile::sent`]).
+fn next_batch(file: &OpenFile, held: &mut Vec<Command>) -> Vec<Command> {
+    let carries = held.iter().position(|command| file.carries_a_file(command));
+    match carries {
+        None => std::mem::take(held),
+        Some(first) => held.drain(..first.max(1)).collect(),
+    }
 }
 
 /// `Event::Reported`'s notes, one line each, named by the page they are about or the document.

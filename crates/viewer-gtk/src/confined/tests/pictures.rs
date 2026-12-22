@@ -54,6 +54,9 @@ fn a_showing_window(
         ));
         window.dispatch(Command::PlaysHere(true));
         window.dispatch(Command::ShowsVideoHere(true));
+        window.dispatch(Command::OpensMediaWindows(
+            crate::host::media_window::SCREENS,
+        ));
     }
     (window, pictures, path)
 }
@@ -187,4 +190,35 @@ fn a_movie_s_poster_is_held_up_until_it_plays_through_the_worker() {
     );
     window.borrow_mut().clips.end();
     let _ = std::fs::remove_file(&path);
+}
+
+/// **A tab that closes takes its clip's own window with it** (review 3174's H14): a floating
+/// window (ISO 32000-2 Table 294's `/W` 0) is up for the clip, and closing the tab beside another,
+/// or the window, leaves no window behind with nothing in it.
+#[gtk4::test]
+fn a_closed_tab_leaves_no_media_window_behind() {
+    for beside in [true, false] {
+        let (window, _, path) = a_showing_window("closed-floating", 40, |clip| {
+            showing::a_video_document_in(clip, "/MH << /W 0 /F << /D [48 32] >> >>")
+        });
+        window
+            .borrow_mut()
+            .dispatch(Command::Activate(showing::SCREEN));
+        turn_until(&window, "opened the clip's window", |window| {
+            window.shown.media_toplevel().is_some()
+        });
+        let media = window.borrow().shown.media_toplevel().expect("it is up");
+        assert!(gtk4::Window::list_toplevels().contains(media.upcast_ref()));
+        let strip = std::rc::Rc::clone(&window.borrow().strip);
+        if beside {
+            let _second = strip.open(&path, None, true);
+        }
+        strip.close_the_front();
+        assert!(window.borrow().shown.media_toplevel().is_none());
+        assert!(
+            !gtk4::Window::list_toplevels().contains(media.upcast_ref()),
+            "the clip's window went with its document"
+        );
+        let _ = std::fs::remove_file(&path);
+    }
 }

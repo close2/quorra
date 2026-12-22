@@ -9,9 +9,8 @@ use viewer_host::Ask;
 use viewer_host::trace::Topic;
 use viewer_ui::chrome::Chrome;
 
-use crate::arguments::{brief, file_name};
+use crate::arguments::brief;
 use crate::exchange::Held;
-use crate::window::{Edits, UNSAVED};
 use crate::{DOCUMENT, Host};
 
 /// A line this window prints of an event, as the reader's terminal is given it: escaped and
@@ -70,7 +69,11 @@ impl Host {
         match event {
             Event::Opened { pages, .. } => {
                 // A file a document named and this window supplied is the window's document now.
-                self.opened_an_offer();
+                if self.file.opened() {
+                    // Another document, of which nothing is unsaved and no save is owed.
+                    self.edits = viewer_host::unsaved::Edits::default();
+                    self.owed = viewer_host::saving::Owed::default();
+                }
                 // The next document's attempts start from nothing (`Asking::opened`'s rule).
                 self.asking.opened();
                 // A document opens at the window's levels, so the card's document scope goes back
@@ -125,30 +128,23 @@ impl Host {
                 document, asked, ..
             } => self.start_archiving(document, asked),
             Event::OpenFailed { reason, .. } => {
-                // The worker survives an open it refused; only this document is over.
-                self.stop(format!("cannot open {}: {reason}", self.path.display()));
+                self.open_failed(&reason);
             }
             // §7.6.5.1's failed match, said with the words that supply a key (ADR 2822).
             Event::RecipientRequired { .. } => {
-                self.stop(format!(
-                    "cannot open {}: {}",
-                    self.path.display(),
-                    viewer_host::policy::recipient_required()
-                ));
+                self.open_failed(&viewer_host::policy::recipient_required());
             }
             Event::PasswordRequired { .. } => {
                 // The file a document named, where it is the one that asks (ADR 1332).
-                self.locked_an_offer();
+                self.file.locked();
                 self.password_required();
             }
             // The unsaved mark: on the title, and said once as it goes on, as `quorra` says it;
             // the close says it again if it is still on (review 2394, U09).
             Event::Dirty { dirty, .. } => {
-                let edits = Edits::of(dirty);
-                if edits == Edits::Unsaved && self.edits == Edits::Saved {
-                    say!("note: {UNSAVED}");
+                if let Some(said) = self.edits.told(dirty) {
+                    say!("note: {said}");
                 }
-                self.edits = edits;
                 self.retitle();
             }
             // Five arms with nothing to do, and each for its own reason, kept in one place so
@@ -283,17 +279,18 @@ impl Host {
             // ADR 4219's offer answers the save this window asked for, and is said: this window
             // has no dialogue to put the save chooser in.
             Event::FreshCopyOffered { refusal, .. } => {
-                self.saves_owed = self.saves_owed.saturating_sub(1);
+                self.owed.answered_with_an_offer();
                 say!(
                     "note: {refusal}; this window offers no copy, and the GTK, Qt and Windows \
                      windows write one encrypted afresh"
                 );
             }
-            Event::FreshCopy { bytes, .. } => say!(
-                "note: the confined viewer sent a copy of {} bytes that this window never asked \
-                 for, and nothing was written",
-                bytes.len()
-            ),
+            // This window asks for no copy, so none is ever owed.
+            Event::FreshCopy { bytes, .. } => {
+                if let Err(refusal) = self.owed.answered_with_a_copy(bytes.len()) {
+                    say!("note: {refusal}");
+                }
+            }
             Event::Extracted { .. } => {
                 say!("note: the confined viewer sent bytes this window never asked for");
             }
@@ -446,6 +443,19 @@ impl Host {
         }
     }
 
+    /// A document did not open: this window's reading ends where it was the window's own, and
+    /// where it was a file a document named, the one it was named in is still open in the worker,
+    /// with whatever was typed into it (ADR 9567).
+    fn open_failed(&mut self, reason: &str) {
+        let named = self.file.answered_about();
+        if self.file.is_open() {
+            let named = viewer_host::documents::label(named);
+            say!("note: {}", viewer_host::cannot_open(&named, reason));
+        } else {
+            self.stop(format!("cannot open {}: {reason}", named.display()));
+        }
+    }
+
     /// §7.6.4.1's prompt, which is the one arm of [`Self::event`] long enough to be its own.
     ///
     /// "an interactive PDF processor *should* prompt", and this window is one (ADR 0718; the
@@ -459,11 +469,16 @@ impl Host {
                 Err(said) => {
                     // A build whose compiled-in faces will not parse cannot draw the card;
                     // refusing by name is what is left (trap 5).
-                    self.stop(format!(
+                    let said = format!(
                         "{} is encrypted and this build cannot draw the prompt ({said}); open \
                          it in quorra, quorra-gtk or quorra-qt",
-                        self.path.display()
-                    ));
+                        self.file.prompted_for()
+                    );
+                    if self.decline_the_prompted() {
+                        say!("note: {said}");
+                    } else {
+                        self.stop(said);
+                    }
                     return;
                 }
             }
@@ -471,7 +486,7 @@ impl Host {
         match self.asking.required() {
             Ask::Prompt { attempt, of } => {
                 self.password.ask(viewer_host::password::prompt(
-                    &file_name(self.prompted_for()),
+                    self.file.prompted_for(),
                     attempt,
                     of,
                 ));

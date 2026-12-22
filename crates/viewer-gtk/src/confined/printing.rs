@@ -112,7 +112,8 @@ pub(super) fn ask(
             Reply::Preferences(preferences) => Some(*preferences),
             _ => None,
         };
-        let mut sizes = Vec::with_capacity(pages);
+        // Grown as the answers arrive rather than reserved from the count the worker gave.
+        let mut sizes = Vec::new();
         for page in 0..pages {
             sizes.push(match confined.query(Query::PrintSize(page))? {
                 Reply::PrintSize(size) => Some(size),
@@ -191,6 +192,14 @@ pub(crate) struct PrintJob {
     grant: Option<PrintGrant>,
     /// The press's route, once the dialogue chose it.
     pressing: Option<Pressing>,
+}
+
+#[cfg(test)]
+impl PrintJob {
+    /// Whether a page of the job waits on the worker or on the reader.
+    pub(super) fn has_deferred(&self) -> bool {
+        self.deferred.is_some()
+    }
 }
 
 /// The press's route in this window (ADR 9054): the worker sends each page's marks and press as it
@@ -681,6 +690,23 @@ impl ConfinedWindow {
         {
             self.refuse_the_print(format!("printing ended: {lost}"));
         }
+    }
+
+    /// The document closes over its job: a deferred page is cancelled and finished, which lets GTK's
+    /// operation end, a press's job sends nothing more, and what ended is said.
+    pub(super) fn print_closed(&mut self) {
+        let Some(job) = self.print.as_mut() else {
+            return;
+        };
+        if let Some(deferred) = job.deferred.take() {
+            deferred.sheet.cancel();
+            deferred.sheet.finish();
+        }
+        if let Some(Pressing::Running { print, .. }) = job.pressing.as_mut() {
+            print.stop();
+        }
+        drop(self.end_the_print_job());
+        self.say("printing ended: the document closed before its print job was over");
     }
 
     /// The job is over: §8.11.4.5's groups revert in the worker's viewer and the inputs are let

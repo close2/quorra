@@ -29,6 +29,12 @@ mod pointer;
 /// The password and the fragment the window opens with (ADR 5103).
 mod opening;
 
+/// Which file a tab says it has open, after a link offered it another (ADR 9567).
+mod identity;
+
+/// What a tab says and ends as its work or its worker goes (ADR 9568).
+mod losing;
+
 /// `e`'s mode through the worker: an annotation held, moved, resized and deleted, beside the
 /// in-process viewer (ADR 8397).
 mod arranging;

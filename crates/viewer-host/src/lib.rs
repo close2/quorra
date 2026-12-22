@@ -172,6 +172,7 @@ pub mod measuring;
 pub mod menu;
 pub mod modification;
 pub mod native_window;
+pub mod open_file;
 pub mod oversize;
 pub mod panel;
 pub mod password;
@@ -205,6 +206,7 @@ pub mod submit;
 pub mod trace;
 pub mod trusted_list_fetch;
 pub mod typing;
+pub mod unsaved;
 pub mod video;
 pub mod wheel;
 /// The check a test makes before it spawns another package's worker program (trap 10, ADR 4750).

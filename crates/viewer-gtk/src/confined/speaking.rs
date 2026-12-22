@@ -50,7 +50,7 @@ pub(super) struct Speaking {
     #[cfg(test)]
     pub(super) published: Option<Reading>,
     /// A test's stand-in for an assistive technology's arrival, which a test has no bus to make:
-    /// [`ConfinedWindow::listened_to`] reads it beside the bridge's own flag.
+    /// [`ConfinedWindow::listened_to`] reads it in place of the bridge's own flag.
     #[cfg(test)]
     pub(super) listening: bool,
 }
@@ -200,7 +200,7 @@ impl ConfinedWindow {
             reason = "a viewport in device pixels; f32 is exact to 2^24 and no display is"
         )]
         let viewport = (width as f32, height as f32);
-        Some(Reading::of(answers, &window, &self.name, viewport).at(self.origin()))
+        Some(Reading::of(answers, &window, self.file.name(), viewport).at(self.origin()))
     }
 
     /// Publishes the reading gathered from the answers the last exchange carried.
@@ -231,11 +231,17 @@ impl ConfinedWindow {
 
     /// Whether an assistive technology has attached, which is when a reading is first gathered
     /// (ADR 8568).
+    #[cfg(not(test))]
     pub(super) fn listened_to(&self) -> bool {
-        let attended = self.speaking.bridge.as_ref().is_some_and(Bridge::attended);
-        #[cfg(test)]
-        let attended = attended || self.speaking.listening;
-        attended
+        self.speaking.bridge.as_ref().is_some_and(Bridge::attended)
+    }
+
+    /// Whether the test says one has. The bridge's own flag is the session's to raise — any
+    /// session whose bus says `org.a11y.Status IsEnabled` raises it — so no test reads it (ADR
+    /// 9572).
+    #[cfg(test)]
+    pub(super) fn listened_to(&self) -> bool {
+        self.speaking.listening
     }
 
     /// Keeps the drain armed at the interval the bridge asks for, as the in-process window does.

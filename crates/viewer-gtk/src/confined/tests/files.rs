@@ -98,7 +98,7 @@ fn a_remote_go_to_opens_the_named_file_through_this_side() {
         window.at.as_ref().is_some_and(|at| at.0 == 1 && at.2 == 3)
     });
     assert_eq!(
-        window.borrow().path,
+        window.borrow().file.path(),
         target,
         "the tab names the file it shows"
     );
@@ -130,7 +130,7 @@ fn a_remote_go_to_refused_is_said_and_opens_nothing() {
         window.said.as_deref() == Some(why.as_str())
     });
     let window = window.borrow();
-    assert_eq!(window.path, from, "the tab still names its own file");
+    assert_eq!(window.file.path(), from, "the tab still names its own file");
     assert!(
         window.at.as_ref().is_some_and(|at| at.0 == 0 && at.2 == 1),
         "the worker's viewer is still on the document it was reading"
@@ -195,10 +195,10 @@ fn launch(stem: &str, bytes: &[u8], level: viewer_host::LaunchedDocuments) -> St
     {
         let window = window.borrow();
         assert_eq!(
-            window.path, from,
+            window.file.path(),
+            from,
             "a launched file that is not a PDF replaces nothing"
         );
-        assert!(window.replacing.is_none(), "nor is it waited for");
     }
     let _ = std::fs::remove_file(&from);
     let _ = std::fs::remove_file(&target);
@@ -303,10 +303,10 @@ fn an_embedded_document_named_by_ef_opens_in_a_tab_of_its_own() {
     );
     {
         let inner = inner.borrow();
-        assert_eq!(inner.name, "inner.pdf");
-        assert!(inner.embedded.is_some(), "its bytes are held, not read");
+        assert_eq!(inner.file.name(), "inner.pdf");
+        assert!(inner.file.is_embedded(), "its bytes are held, not read");
         assert_eq!(
-            Some(inner.path.as_path()),
+            Some(inner.file.path()),
             path.parent()
                 .map(|directory| directory.join("inner.pdf"))
                 .as_deref(),

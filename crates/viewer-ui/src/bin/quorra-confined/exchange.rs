@@ -97,14 +97,12 @@ pub(crate) enum Answer {
     },
 }
 
-/// A command's answer: its events, whether it carried a file a document named (`asking`'s offer),
+/// A command's answer: its events,
 /// and what the view shows after it.
 #[derive(Debug)]
 pub(crate) struct Commanded {
     /// The command's events, or the worker's refusal.
     pub(crate) answered: Result<Vec<Event>, ConfinedError>,
-    /// Whether the command carried an offer, which lives for this one command (ADR 2040).
-    pub(crate) offering: bool,
     /// The frame and the view, asked only where the command was answered.
     pub(crate) shown: Option<Shown>,
 }
@@ -125,17 +123,9 @@ pub(crate) struct Shown {
 
 /// Sends `command` and asks for the frame and view it leaves: the errand of every command.
 pub(crate) fn commanded(confined: &mut Confined, command: &Command, sent: Instant) -> Commanded {
-    let offering = matches!(
-        command,
-        Command::Supply { bytes: Some(_), .. } | Command::Open { .. }
-    );
     let answered = confined.handle(command);
     let shown = answered.is_ok().then(|| shown(confined, sent));
-    Commanded {
-        answered,
-        offering,
-        shown,
-    }
+    Commanded { answered, shown }
 }
 
 /// Asks the frame and, beside a frame, the view.
@@ -225,7 +215,19 @@ impl Host {
     /// Whether what the reader does now must be held: the worker is busy, or something taken
     /// while it was is still owed and would otherwise be overtaken.
     pub(crate) fn must_hold(&self) -> bool {
-        self.busy() || !self.held.is_empty()
+        self.busy() || self.answering || !self.held.is_empty()
+    }
+
+    /// The events that answer the command last sent, every one of them seen before anything they
+    /// cause is sent: an event left is still about that command, and about the file it carried
+    /// ([`viewer_host::open_file::OpenFile::sent`]).
+    pub(crate) fn the_answers(&mut self, events: Vec<Event>) {
+        self.answering = true;
+        for event in events {
+            self.event(event);
+        }
+        self.answering = false;
+        self.file.answered();
     }
 
     /// Takes something the reader did while the worker was busy, and says so at once — the line
@@ -298,6 +300,7 @@ impl Host {
                     .say(Topic::Events, format_args!("-> {}", brief(&command))),
             }
         }
+        self.file.sent(&command);
         if self.confined.is_none() {
             return;
         }
@@ -389,24 +392,17 @@ impl Host {
         }
         self.confined = Some(confined);
         match answer {
-            Answer::Commanded(Commanded {
-                answered,
-                offering,
-                shown,
-            }) => self.ahead_of_the_held(|host| match answered {
-                Ok(events) => {
-                    for event in events {
-                        host.event(event);
+            Answer::Commanded(Commanded { answered, shown }) => {
+                self.ahead_of_the_held(|host| match answered {
+                    Ok(events) => {
+                        host.the_answers(events);
+                        if let Some(shown) = shown {
+                            host.take_frame(shown);
+                        }
                     }
-                    if offering {
-                        host.supplied();
-                    }
-                    if let Some(shown) = shown {
-                        host.take_frame(shown);
-                    }
-                }
-                Err(problem) => host.died(&problem),
-            }),
+                    Err(problem) => host.died(&problem),
+                });
+            }
             Answer::Focus { focus, fields } => self.focused(focus, fields),
             Answer::Measured { points, reply } => Self::measured(points, reply),
             Answer::Unchanged => {}
@@ -419,9 +415,7 @@ impl Host {
                 {
                     match answered {
                         Ok(events) => {
-                            for event in events {
-                                host.event(event);
-                            }
+                            host.the_answers(events);
                             if let Some(shown) = shown {
                                 host.take_frame(shown);
                             }

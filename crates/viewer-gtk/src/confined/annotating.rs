@@ -204,7 +204,7 @@ impl ConfinedWindow {
         crate::host::annotating::choose_a_file_to_attach(
             self.window.upcast_ref(),
             to_page,
-            self.path.parent(),
+            self.file.path().parent(),
             move |path| {
                 if let Some(this) = me.upgrade()
                     && let Ok(mut this) = this.try_borrow_mut()

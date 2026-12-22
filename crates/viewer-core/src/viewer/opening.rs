@@ -74,7 +74,15 @@ impl Viewer {
             }
             hold => hold,
         };
+        // A question about an earlier file under this name is about nothing now.
+        self.arriving.remove(&id);
         let (hold, bytes) = retry_of(hold, bytes);
+        // Edited since the prompt went up: the file a link named takes nobody's edits with it,
+        // whether it asked for a password or not (ADR 9569).
+        if hold.is_some() && self.holds_unsaved(id) {
+            events.push(not_followed(id));
+            return;
+        }
         let limits = hold
             .as_ref()
             .map_or(pdf_syntax::Limits::DEFAULT, |hold| hold.locked.limits);
@@ -134,15 +142,17 @@ impl Viewer {
                         return;
                     }
                     Standing::Ask(notes) => {
-                        // A document just opened has no question waiting, so this one is
-                        // held without `editing::ask`'s check.
-                        open.asking = Some(crate::open::Held::Process {
+                        // Held so that `Command::Answer` can name it, and deliberately not
+                        // focused: nothing has been processed, no `Event::Opened` has been
+                        // raised, and a question about a document is not that document arriving —
+                        // so one already open under the name stays open until the answer.
+                        let arriving = super::Arriving {
+                            open,
                             fragment: fragment.map(str::to_owned),
-                        });
-                        // Held in the map so that `Command::Answer` can name it, and deliberately
-                        // not focused: nothing has been processed, no `Event::Opened` has been
-                        // raised, and a question about a document is not that document arriving.
-                        self.documents.insert(id, open);
+                            by_link: hold.is_some(),
+                            placed,
+                        };
+                        self.arriving.insert(id, arriving);
                         events.push(Event::Asking {
                             document: id,
                             operation: pdf_model::restriction::Operation::Process,
@@ -155,13 +165,7 @@ impl Viewer {
                 };
                 self.documents.insert(id, open);
                 self.process(id, fragment, events);
-                if let Some(note) = placed {
-                    events.push(Event::Reported {
-                        document: id,
-                        page: None,
-                        notes: vec![note],
-                    });
-                }
+                events.extend(placed.map(|note| said_of(id, note)));
                 if let Some(notes) = warned {
                     events.push(Event::Warned {
                         document: id,
@@ -189,6 +193,41 @@ impl Viewer {
                 reason: error.to_string(),
             }),
         }
+    }
+
+    /// Whether the document open under `id` holds edits no save has written.
+    fn holds_unsaved(&self, id: DocumentId) -> bool {
+        self.documents.get(&id).is_some_and(Open::dirty)
+    }
+
+    /// §12.11.6's question answered about a document that has been read and not processed
+    /// ([`super::Arriving`]): a `yes` opens it, and a `no` puts it down with whatever was open
+    /// under its name still open.
+    pub(super) fn answer_arriving(
+        &mut self,
+        id: DocumentId,
+        arriving: super::Arriving,
+        proceed: bool,
+        events: &mut Vec<Event>,
+    ) {
+        let super::Arriving {
+            mut open,
+            fragment,
+            by_link,
+            placed,
+        } = arriving;
+        if !proceed {
+            return;
+        }
+        if by_link && self.holds_unsaved(id) {
+            events.push(not_followed(id));
+            return;
+        }
+        // Again, since a reader may have answered something else while the question was up.
+        self.adopt(&mut open);
+        self.documents.insert(id, open);
+        self.process(id, fragment.as_deref(), events);
+        events.extend(placed.map(|note| said_of(id, note)));
     }
 
     /// Hands a document this window has just acquired every answer its reader has already given.
@@ -617,6 +656,20 @@ fn said_after_drawing(
         page: Some(page),
         notes,
     });
+}
+
+/// A sentence about a document as a whole.
+fn said_of(document: DocumentId, note: String) -> Event {
+    Event::Reported {
+        document,
+        page: None,
+        notes: vec![note],
+    }
+}
+
+/// The sentence for a link whose destination would have taken unsaved edits with it.
+fn not_followed(document: DocumentId) -> Event {
+    said_of(document, super::outcomes::UNSAVED.to_owned())
 }
 
 /// What a retry opens, and whether the hold it answers still stands.

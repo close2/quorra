@@ -178,7 +178,8 @@ impl Open {
         })
     }
 
-    /// Replays the log up to the cursor onto a state that has none of it applied.
+    /// Replays the log up to the cursor onto a state that has none of it applied: the document as
+    /// it opened, with what its own scripts set then ([`Self::as_it_opens`]).
     ///
     /// Undo and redo are *replays* rather than inverses, and that is the decision: an inverse
     /// would have to remember what each edit replaced — which for a field with no `/V` is "no
@@ -187,7 +188,7 @@ impl Open {
     /// is what a person did in one sitting.
     pub(crate) fn replay(&mut self) {
         let log = std::mem::take(&mut self.log);
-        self.view.clear_all_fields();
+        self.view.restart_fields_from(&self.mark.opening);
         self.view.clear_all_additions();
         self.view.clear_all_free_text();
         self.view.clear_all_attachments();
@@ -332,6 +333,11 @@ impl Open {
         let done = opening(self);
         if clean {
             self.view.mark_saved();
+        }
+        // Only while no entry of the log is in the state: after one, a script run again — at
+        // another level, say — sets its values over a person's, and the two are not told apart.
+        if self.cursor == 0 {
+            self.mark.opening = self.view.work();
         }
         done
     }

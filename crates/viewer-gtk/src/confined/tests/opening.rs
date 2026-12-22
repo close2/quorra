@@ -18,7 +18,7 @@ const PASSWORD: &str = "confined";
 
 /// `clear` encrypted by §7.6.4's standard security handler under the user password `user`, every
 /// object of it copied into the encrypted file — `print-windows`' fixture, built the same way.
-fn encrypted(clear: &[u8], user: &str) -> Vec<u8> {
+pub(super) fn encrypted(clear: &[u8], user: &str) -> Vec<u8> {
     use pdf_syntax::serialize::{Assembly, Form, Options};
     let source =
         pdf_syntax::Document::open_with_limits(clear.to_vec(), pdf_syntax::Limits::DEFAULT)
@@ -78,7 +78,7 @@ fn a_window_with(path: &std::path::Path, fragment: Option<&str>) -> Rc<RefCell<C
 }
 
 /// The one `GtkPasswordEntry` of the prompt the window holds.
-fn the_entry(window: &ConfinedWindow) -> gtk4::PasswordEntry {
+pub(super) fn the_entry(window: &ConfinedWindow) -> gtk4::PasswordEntry {
     fn find(widget: &gtk4::Widget) -> Option<gtk4::PasswordEntry> {
         if let Some(entry) = widget.downcast_ref::<gtk4::PasswordEntry>() {
             return Some(entry.clone());

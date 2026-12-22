@@ -10,6 +10,14 @@ use viewer_core::{DocumentId, Event, Viewing, Zoom};
 use winit::keyboard::{Key, NamedKey};
 
 use super::Host;
+use viewer_host::open_file::OpenFile;
+
+/// `host` holding the document at `path`, as the worker was handed it.
+fn holds(host: &mut Host, path: &std::path::Path) {
+    host.file = OpenFile::at(path.to_owned(), None);
+    let bytes = pdf_syntax::FileBytes::on_disk(path).expect("the fixture opens");
+    host.file.handed_to_a_new_worker(bytes);
+}
 
 /// A host with no window, no surface and no worker: everything the password path touches
 /// short of a pipe, which is exactly the part this file added.
@@ -281,17 +289,21 @@ fn a_clip_at_refuse_is_not_asked() {
 fn a_remote_file_answered_yes_becomes_the_windows_document() {
     let directory = beside("yes");
     let mut host = a_host();
-    host.path = directory.join("document.pdf");
+    host.file = OpenFile::at(directory.join("document.pdf"), None);
     host.event(needs_other());
     assert!(host.question.shown, "the question is up");
     host.press(&Key::Named(NamedKey::Enter));
     assert!(!host.question.shown, "the card came down");
-    assert!(host.offered.is_some(), "the file was read and offered");
+    assert_eq!(
+        host.file.answered_about(),
+        directory.join("other.pdf"),
+        "the file was read and offered"
+    );
     host.event(Event::Opened {
         document: DocumentId(0),
         pages: 1,
     });
-    assert_eq!(host.path, directory.join("other.pdf"));
+    assert_eq!(host.file.path(), directory.join("other.pdf"));
     assert!(
         host.heading.starts_with("other.pdf"),
         "was {:?}",
@@ -306,16 +318,20 @@ fn a_remote_file_answered_yes_becomes_the_windows_document() {
 fn an_offer_nothing_took_is_spent() {
     let directory = beside("spent");
     let mut host = a_host();
-    host.path = directory.join("document.pdf");
+    host.file = OpenFile::at(directory.join("document.pdf"), None);
     host.remote_documents = viewer_host::RemoteDocuments::Open;
     host.event(needs_other());
-    assert!(host.offered.is_some(), "read and offered at open, unasked");
-    host.supplied();
+    assert_eq!(
+        host.file.answered_about(),
+        directory.join("other.pdf"),
+        "read and offered at open, unasked"
+    );
+    host.the_answers(Vec::new());
     host.event(Event::Opened {
         document: DocumentId(0),
         pages: 1,
     });
-    assert_eq!(host.path, directory.join("document.pdf"));
+    assert_eq!(host.file.path(), directory.join("document.pdf"));
     std::fs::remove_dir_all(&directory).expect("the scratch directory goes");
 }
 
@@ -325,18 +341,18 @@ fn an_offer_nothing_took_is_spent() {
 fn a_locked_remote_file_is_the_prompts_and_a_cancel_declines_it() {
     let directory = beside("locked");
     let mut host = a_host();
-    host.path = directory.join("document.pdf");
+    host.file = OpenFile::at(directory.join("document.pdf"), None);
     host.remote_documents = viewer_host::RemoteDocuments::Open;
     host.event(needs_other());
     host.event(Event::PasswordRequired {
         document: DocumentId(0),
     });
     assert!(host.password.shown, "the prompt is up");
-    assert_eq!(host.prompted_for(), directory.join("other.pdf"));
+    assert_eq!(host.file.prompted_for(), "other.pdf");
     host.password_key(&Key::Named(NamedKey::Escape));
-    assert!(host.prompting.is_none(), "the hold was declined");
+    assert!(!host.file.prompts_for_an_offer(), "the hold was declined");
     assert_eq!(
-        host.path,
+        host.file.path(),
         directory.join("document.pdf"),
         "the window's own stays"
     );
@@ -354,7 +370,7 @@ fn a_locked_remote_file_is_the_prompts_and_a_cancel_declines_it() {
 fn a_second_question_is_declined_while_one_is_up() {
     let directory = beside("second");
     let mut host = a_host();
-    host.path = directory.join("document.pdf");
+    host.file = OpenFile::at(directory.join("document.pdf"), None);
     host.event(Event::OpenUri {
         document: DocumentId(0),
         uri: "https://example.org/linked".to_owned(),
@@ -589,8 +605,7 @@ fn a_save_nobody_asked_for_writes_nothing() {
     std::fs::write(&source, b"%PDF-1.7 original").expect("write source fixture");
 
     let mut host = a_host();
-    host.path = source.clone();
-    host.handed = pdf_syntax::FileBytes::on_disk(&source).ok();
+    holds(&mut host, &source);
     host.event(Event::Saved {
         document: DocumentId(0),
         bytes: b"%PDF-1.7 original\nthe worker's own append".to_vec(),
@@ -616,8 +631,7 @@ fn a_saved_document_that_does_not_append_to_the_file_is_refused() {
     std::fs::write(&source, original).expect("write source fixture");
 
     let mut host = a_host();
-    host.path = source.clone();
-    host.handed = pdf_syntax::FileBytes::on_disk(&source).ok();
+    holds(&mut host, &source);
     host.ask_to_save();
     let said = host.write_saved(
         DocumentId(0),
@@ -645,8 +659,7 @@ fn saved_bytes_go_to_edited_path_and_leave_ordinary_source_unchanged() {
     std::fs::write(&source, original).expect("write source fixture");
 
     let mut host = a_host();
-    host.path = source.clone();
-    host.handed = pdf_syntax::FileBytes::on_disk(&source).ok();
+    holds(&mut host, &source);
     host.ask_to_save();
     host.event(Event::Saved {
         document: DocumentId(0),
@@ -655,7 +668,11 @@ fn saved_bytes_go_to_edited_path_and_leave_ordinary_source_unchanged() {
 
     assert_eq!(std::fs::read(&destination).expect("edited output"), saved);
     assert_eq!(std::fs::read(&source).expect("original remains"), original);
-    assert_eq!(host.saves_owed, 0, "the answered save is spent");
+    assert!(
+        host.write_saved(DocumentId(0), saved)
+            .contains("never asked for"),
+        "the answered save is spent"
+    );
     std::fs::remove_dir_all(&directory).expect("remove temporary directory");
 }
 
@@ -669,8 +686,7 @@ fn already_edited_input_gets_a_second_suffix_and_is_preserved() {
     std::fs::write(&source, original).expect("write source fixture");
 
     let mut host = a_host();
-    host.path = source.clone();
-    host.handed = pdf_syntax::FileBytes::on_disk(&source).ok();
+    holds(&mut host, &source);
     host.ask_to_save();
     host.event(Event::Saved {
         document: DocumentId(0),
@@ -697,8 +713,7 @@ fn saved_event_with_directory_at_destination_does_not_damage_source() {
     std::fs::write(&sentinel, b"preserve-me").expect("write directory sentinel");
 
     let mut host = a_host();
-    host.path = source.clone();
-    host.handed = pdf_syntax::FileBytes::on_disk(&source).ok();
+    holds(&mut host, &source);
     host.ask_to_save();
     host.event(Event::Saved {
         document: DocumentId(0),
@@ -866,8 +881,8 @@ fn the_card_s_password_is_lent_to_the_conversion_of_the_file_it_opened() {
     let source = directory.join("locked.pdf");
     std::fs::write(&source, b"%PDF-2.0\n").expect("the file");
     let mut host = a_host();
-    host.path = source;
-    assert!(host.lend_the_password().is_none(), "nothing was typed yet");
+    host.file = OpenFile::at(source, None);
+    assert!(host.file.password().is_none(), "nothing was typed yet");
     host.event(Event::PasswordRequired {
         document: DocumentId(0),
     });
@@ -876,11 +891,21 @@ fn the_card_s_password_is_lent_to_the_conversion_of_the_file_it_opened() {
     }
     host.password_key(&Key::Named(NamedKey::Enter));
     assert!(!host.password.shown, "the card was answered");
-    let lent = host.lend_the_password().expect("the password is lent");
+    host.event(Event::Opened {
+        document: DocumentId(0),
+        pages: 1,
+    });
+    let lent = host.file.password().expect("the password is lent");
     assert_eq!(lent.reveal(), "kes");
-    host.path = directory.join("other.pdf");
+    host.remote_documents = viewer_host::RemoteDocuments::Open;
+    std::fs::write(directory.join("other.pdf"), b"%PDF-2.0\n").expect("the other file");
+    host.event(needs_other());
+    host.event(Event::Opened {
+        document: DocumentId(0),
+        pages: 1,
+    });
     assert!(
-        host.lend_the_password().is_none(),
+        host.file.password().is_none(),
         "a password is never lent for a file it did not open"
     );
     std::fs::remove_dir_all(&directory).expect("remove temporary directory");
@@ -992,4 +1017,106 @@ fn an_unsaved_edit_marks_the_title_and_is_said_at_the_close() {
     });
     assert!(!host.title().starts_with("• "), "{}", host.title());
     assert!(host.closing_said().is_none());
+}
+
+/// **A linked file that fails to open does not end the window, and one that opens is the file its
+/// saves are checked against** (review 3174's H03, review 3170's C16, ADR 9567): name, path and
+/// bytes change together, when the worker says the file opened.
+#[test]
+fn a_linked_file_is_the_windows_only_once_it_has_opened() {
+    let directory = beside("linked-identity");
+    let own = directory.join("document.pdf");
+    let linked = directory.join("other.pdf");
+    std::fs::write(&own, b"%PDF-1.7 own").expect("the window's file");
+    std::fs::write(&linked, b"%PDF-1.7 linked").expect("the linked file");
+    let mut host = a_host();
+    host.remote_documents = viewer_host::RemoteDocuments::Open;
+    holds(&mut host, &own);
+    let opened = || Event::Opened {
+        document: DocumentId(0),
+        pages: 1,
+    };
+    host.event(Event::OpenFailed {
+        document: DocumentId(0),
+        reason: "no page".to_owned(),
+    });
+    assert!(
+        host.stopped.is_some(),
+        "the first open that fails is the end"
+    );
+    host.stopped = None;
+    host.the_answers(vec![opened()]);
+
+    host.event(needs_other());
+    host.the_answers(vec![Event::OpenFailed {
+        document: DocumentId(0),
+        reason: "no page".to_owned(),
+    }]);
+    assert_eq!(host.stopped, None, "the window's own document goes on");
+    assert_eq!(host.file.path(), own);
+
+    host.event(needs_other());
+    host.the_answers(vec![opened()]);
+    assert_eq!(host.file.path(), linked);
+    host.ask_to_save();
+    host.event(Event::Saved {
+        document: DocumentId(0),
+        bytes: b"%PDF-1.7 linked and an update".to_vec(),
+    });
+    assert_eq!(
+        std::fs::read(directory.join("other.edited.pdf")).expect("written beside the linked file"),
+        b"%PDF-1.7 linked and an update"
+    );
+    std::fs::remove_dir_all(&directory).expect("remove temporary directory");
+}
+
+/// **What an event asks for is sent once every event beside it is read** (ADR 9567): a link's file
+/// supplied in the middle of a batch is not what the rest of that batch is about.
+#[test]
+fn a_file_supplied_by_an_event_is_not_what_the_next_event_is_about() {
+    let directory = beside("mid-batch");
+    let own = directory.join("document.pdf");
+    let mut host = a_host();
+    host.remote_documents = viewer_host::RemoteDocuments::Open;
+    host.file = OpenFile::at(own.clone(), None);
+    host.the_answers(vec![
+        needs_other(),
+        Event::Opened {
+            document: DocumentId(0),
+            pages: 1,
+        },
+    ]);
+    assert_eq!(host.file.path(), own);
+    host.release_held();
+    host.the_answers(vec![Event::Opened {
+        document: DocumentId(0),
+        pages: 1,
+    }]);
+    assert_eq!(host.file.path(), directory.join("other.pdf"));
+    std::fs::remove_dir_all(&directory).expect("remove temporary directory");
+}
+
+/// **Edits that went with their worker are said to be gone and not marked as held** (review 3170's
+/// C06, ADR 9568): the title loses its mark and says the loss, a save the dead worker owed is owed
+/// no more, and the close claims nothing.
+#[test]
+fn a_worker_that_dies_over_unsaved_work_is_said_to_have_lost_it() {
+    let mut host = a_host();
+    host.event(Event::Dirty {
+        document: DocumentId(0),
+        dirty: true,
+    });
+    host.ask_to_save();
+    host.died(&ConfinedError::WorkerDied {
+        detail: "killed".to_owned(),
+    });
+    assert!(!host.title().starts_with(viewer_host::unsaved::MARK));
+    assert!(
+        host.title().contains(viewer_host::unsaved::LOST),
+        "{}",
+        host.title()
+    );
+    assert!(host.closing_said().is_none());
+    let said = host.write_saved(DocumentId(0), b"anything");
+    assert!(said.contains("never asked for"), "{said}");
 }

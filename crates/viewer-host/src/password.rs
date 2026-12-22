@@ -276,7 +276,7 @@ impl Kept {
 
 /// A second [`Secret`] with the same characters, in a buffer of its own reserved as
 /// [`Secret::new`] reserves one, so that copying it does not leave a reallocation behind.
-fn copy(password: &Secret) -> Secret {
+pub(crate) fn copy(password: &Secret) -> Secret {
     let mut copied = Secret::new();
     copied.push_str(password.reveal());
     copied

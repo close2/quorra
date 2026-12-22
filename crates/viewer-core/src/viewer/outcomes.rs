@@ -11,6 +11,32 @@ use crate::event::Event;
 use crate::interact;
 use crate::open::Open;
 
+/// What a link says that would have replaced a document holding edits no save has written.
+pub(super) const UNSAVED: &str = "this link was not followed: its destination would replace this \
+     document, whose changes are not saved — save it or undo them, and follow the link again";
+
+/// Where a document an action reached opens, and what is said of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    /// Under the name in reserve.
+    Beside(&'static str),
+    /// In place of the document the action was in.
+    Instead(Option<&'static str>),
+    /// Nowhere: the document the action was in holds the one place, and edits.
+    Nowhere,
+}
+
+impl Place {
+    /// What a person is told of it.
+    const fn said(self) -> Option<&'static str> {
+        match self {
+            Self::Beside(said) => Some(said),
+            Self::Instead(said) => said,
+            Self::Nowhere => Some(UNSAVED),
+        }
+    }
+}
+
 impl Viewer {
     /// Takes the bytes a host was asked for, or says that it declined.
     pub(super) fn supply(
@@ -379,6 +405,39 @@ impl Viewer {
         self.apply(hold.source, outcome, events);
     }
 
+    /// Where the document an outcome brings goes, answered as the name it opens under when that is
+    /// not `id`'s own. One with nowhere to go is taken out of the outcome, with the word of its
+    /// landing.
+    ///
+    /// Table 203's and Table 204's `/NewWindow` is decided here because this is where the two halves
+    /// meet: `interact` read the entry, and whether this program has a second place to put a
+    /// document is the name `Command::Beside` left in reserve. Every answer but the plain one is
+    /// said out loud — a person who asked for a second window and got one view is owed the
+    /// difference, and so is one who got a second tab they did not ask this program for (trap 5,
+    /// ADRs 1263, 9569).
+    fn place(&mut self, id: DocumentId, outcome: &mut interact::Outcome) -> Option<DocumentId> {
+        let arrives = outcome.replacement.is_some()
+            || outcome
+                .locked
+                .as_ref()
+                .is_some_and(|locked| locked.opens_a_document());
+        if !arrives {
+            return None;
+        }
+        let place = self.place_for(id, outcome.new_window);
+        outcome.notes.extend(place.said().map(str::to_owned));
+        match place {
+            Place::Beside(_) => self.beside.take(),
+            Place::Instead(_) => None,
+            Place::Nowhere => {
+                outcome.replacement = None;
+                outcome.locked = None;
+                outcome.landed = None;
+                None
+            }
+        }
+    }
+
     /// Turns what a click asked for into events, and does the parts that are this crate's.
     pub(super) fn apply(
         &mut self,
@@ -387,27 +446,8 @@ impl Viewer {
         events: &mut Vec<Event>,
     ) {
         let page = self.focused().map(|open| open.page_index);
-        // Table 203's and Table 204's `/NewWindow true`, decided here because this is where the
-        // two halves meet: `interact` read the entry, and whether this program has a second place
-        // to put a document is the name `Command::Beside` left in reserve. Both outcomes are said
-        // out loud — a person who asked for a second window and got one view is owed the
-        // difference, and so is one who got a second tab they did not ask this program for
-        // (trap 5, ADR 1263).
-        let into = if (outcome.replacement.is_some() || outcome.locked.is_some()) && outcome.beside
-        {
-            let reserved = self.beside.take();
-            outcome.notes.push(match reserved {
-                Some(_) => "this link asks for a new window: the destination opens beside the \
-                            document it was reached from"
-                    .to_owned(),
-                None => "this link asks for a new window; this view has one, so the destination \
-                         replaces what was open"
-                    .to_owned(),
-            });
-            reserved
-        } else {
-            None
-        };
+        let into = self.place(id, &mut outcome);
+        outcome.notes.extend(outcome.landed.take());
         if !outcome.notes.is_empty() {
             events.push(Event::Reported {
                 document: id,
@@ -518,9 +558,41 @@ impl Viewer {
         }
     }
 
+    /// Where a document an action in `id` reached opens, by the action's `/NewWindow` (Tables 203,
+    /// 204 and 207) and what this program holds: a name in reserve, and edits not saved (ADR 9569).
+    ///
+    /// **A document holding edits no save has written is never replaced by a link.** The entry
+    /// absent leaves the choice to this program — ISO 32000-2 §12.6.4.3, Table 203:
+    ///
+    /// > If this entry is absent, the interactive PDF processor should behave in accordance with
+    /// > its preference.
+    ///
+    /// — and its preference is then the reserve. With no reserve, or an entry that says `false`,
+    /// the one place left is the one the edits are in, so the link is declined and says how it is
+    /// followed.
+    fn place_for(&self, id: DocumentId, new_window: Option<bool>) -> Place {
+        let unsaved = self.documents.get(&id).is_some_and(Open::dirty);
+        match (new_window, self.beside.is_some(), unsaved) {
+            (Some(true), true, _) => Place::Beside(
+                "this link asks for a new window: the destination opens beside the document it \
+                 was reached from",
+            ),
+            (None, true, true) => Place::Beside(
+                "this document has unsaved changes, so the destination opens beside it",
+            ),
+            (_, _, true) => Place::Nowhere,
+            (Some(true), false, false) => Place::Instead(Some(
+                "this link asks for a new window; this view has one, so the destination replaces \
+                 what was open",
+            )),
+            (Some(false) | None, _, false) => Place::Instead(None),
+        }
+    }
+
     /// Every file an outcome asked a host for, as `Event::NeedsFile`.
     ///
-    /// Table 203's and Table 204's `/NewWindow true` travels on the question, so that a host
+    /// Table 203's and Table 204's `/NewWindow true` travels on the question, and so does the
+    /// reserve taken for a document holding unsaved edits ([`Self::place_for`]), so that a host
     /// asking a person about the file can say where it would open (ADR 1335).
     fn ask_for_files(
         &self,
@@ -528,14 +600,15 @@ impl Viewer {
         files: Vec<(Purpose, String)>,
         events: &mut Vec<Event>,
     ) {
+        let beside = |new_window| matches!(self.place_for(id, new_window), Place::Beside(_));
         let (remote_beside, root_beside) = self.documents.get(&id).map_or((false, false), |open| {
             (
-                open.opening
-                    .as_ref()
-                    .is_some_and(|remote| remote.new_window == Some(true)),
-                open.resuming
-                    .as_ref()
-                    .is_some_and(|target| target.new_window == Some(true)),
+                open.opening.as_ref().is_some_and(|remote| {
+                    remote.new_window == Some(true) || beside(remote.new_window)
+                }),
+                open.resuming.as_ref().is_some_and(|target| {
+                    target.new_window == Some(true) || beside(target.new_window)
+                }),
             )
         });
         for (purpose, name) in files {

@@ -190,7 +190,7 @@ fn a_value_typed_through_the_worker_is_the_field_s_value_as_in_process() {
     });
     assert_eq!(entry.text(), "Grace");
     assert!(
-        window.borrow().dirty,
+        window.borrow().edits.unsaved(),
         "the worker says the document holds an edit no save has written"
     );
     let _ = std::fs::remove_file(&path);

@@ -495,7 +495,7 @@ pub(super) fn decode_event(bytes: &[u8]) -> Result<Event, ProtocolError> {
     let event = match reader.u8(what)? {
         k::OPENED => Event::Opened {
             document: reader.document(what)?,
-            pages: reader.usize("a page count")?,
+            pages: reader.pages("a page count")?,
         },
         k::OPEN_FAILED => Event::OpenFailed {
             document: reader.document(what)?,
@@ -512,7 +512,7 @@ pub(super) fn decode_event(bytes: &[u8]) -> Result<Event, ProtocolError> {
             document: reader.document(what)?,
             index: reader.usize("a page index")?,
             label: reader.option_string("a page label")?,
-            of: reader.usize("a page count")?,
+            of: reader.pages("a page count")?,
             section: reader.option_string("an outline section")?,
         },
         k::DAMAGE => Event::Damage(Rect {
@@ -598,7 +598,7 @@ pub(super) fn decode_event(bytes: &[u8]) -> Result<Event, ProtocolError> {
                     });
                 }
             },
-            remaining: reader.usize("how many pages are left to search")?,
+            remaining: reader.pages("how many pages are left to search")?,
             wrapped: reader.bool("whether the search wrapped")?,
         },
         k::DIRTY => Event::Dirty {
@@ -676,7 +676,7 @@ pub(super) fn decode_event(bytes: &[u8]) -> Result<Event, ProtocolError> {
         },
         k::PRINTING => Event::Printing {
             document: reader.document(what)?,
-            pages: reader.usize("how many pages a print operation has")?,
+            pages: reader.pages("how many pages a print operation has")?,
             fidelity: match reader.u8("what Table 22 bit 12 left of a print job")? {
                 0 => viewer_core::Fidelity::Faithful,
                 1 => viewer_core::Fidelity::Degraded,

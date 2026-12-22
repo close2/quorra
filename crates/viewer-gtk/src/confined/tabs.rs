@@ -31,6 +31,7 @@ use gtk4::prelude::*;
 use gtk4::{gio, glib};
 use viewer_device::renderer::ReadBack;
 use viewer_host::trace::Trace;
+use viewer_host::unsaved::Closing;
 
 use super::{ConfinedWindow, Confining, Draw};
 
@@ -136,9 +137,7 @@ impl Strip {
                 let mut lanes = vec![strip.spare.borrow_mut().take()];
                 for document in documents {
                     if let Ok(mut document) = document.try_borrow_mut() {
-                        document.worker = None;
-                        document.sounds.end();
-                        document.clips.end();
+                        document.closes(Closing::Window);
                         lanes.push(document.lose_the_front());
                     }
                 }
@@ -169,6 +168,17 @@ impl Strip {
             };
             let act =
                 viewer_host::keys::ctrl_meaning(stated, held, viewer_host::keys::Mode::Reading);
+            if matches!(
+                act,
+                Some(viewer_host::keys::Meaning::Window(
+                    viewer_host::WindowAct::OpenDocument
+                        | viewer_host::WindowAct::NextDocument
+                        | viewer_host::WindowAct::CloseDocument
+                ))
+            ) && self.held_by_the_front()
+            {
+                return true;
+            }
             match act {
                 Some(viewer_host::keys::Meaning::Window(viewer_host::WindowAct::OpenDocument)) => {
                     self.choose_a_document();
@@ -192,6 +202,27 @@ impl Strip {
             return false;
         };
         front.pressed(key, modifiers)
+    }
+
+    /// Whether the front document holds every key but the one that stops it — a print job, or a
+    /// synchronous movie or sound (ADRs 4351, 3343) — which it then says.
+    fn held_by_the_front(&self) -> bool {
+        let Some(front) = self.front() else {
+            return false;
+        };
+        let Ok(mut front) = front.try_borrow_mut() else {
+            return false;
+        };
+        let Some(held) = front.keys_held_by() else {
+            return false;
+        };
+        front.say(held);
+        true
+    }
+
+    /// The tab whose page is `page` shows another file than it did, called `name`.
+    pub(super) fn rename(&self, page: &gtk4::Box, name: &str) {
+        self.notebook.set_tab_label_text(page, name);
     }
 
     /// The document in front, where there is one.
@@ -243,7 +274,7 @@ impl Strip {
         let document = ConfinedWindow::in_a_tab(self, &named.path, embedded, confining, self.trace);
         let (column, name) = {
             let document = document.borrow();
-            (document.column.clone(), document.name.clone())
+            (document.column.clone(), document.file.name().to_owned())
         };
         self.documents.borrow_mut().push(Rc::clone(&document));
         let label = gtk4::Label::new(Some(&name));
@@ -351,11 +382,8 @@ impl Strip {
         let closing = self.documents.borrow_mut().remove(at);
         let (name, lane) = match closing.try_borrow_mut() {
             Ok(mut closing) => {
-                // The courier's end let go: the worker is killed and reaped as the thread ends.
-                closing.worker = None;
-                closing.sounds.end();
-                closing.clips.end();
-                (closing.name.clone(), closing.lose_the_front())
+                closing.closes(Closing::Tab);
+                (closing.file.name().to_owned(), closing.lose_the_front())
             }
             Err(_) => (String::new(), None),
         };

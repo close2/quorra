@@ -33,7 +33,7 @@ impl Host {
     /// The first `Resize` after the join then goes straight to the page's marks.
     pub(crate) fn anticipate(&mut self) {
         let (path, faces, canceller, trace, reader, restrict) = (
-            self.path.clone(),
+            self.file.path().to_owned(),
             self.faces,
             self.canceller.clone(),
             self.trace,
@@ -133,10 +133,25 @@ impl Host {
         self.print_lost(&said);
         self.stopped = Some(said);
         self.confined = None;
+        self.the_worker_is_gone();
         // Nothing is left to do what the reader did meanwhile, and nothing is being waited for.
         self.held.clear();
         self.waiting = None;
         self.retitle();
+    }
+
+    /// What went with the worker: the saves it owed, which are never answered, the prompt about a
+    /// file it held, and every edit no save had written — said in the window, whose mark then
+    /// claims nothing that is no longer anywhere (ADR 9568).
+    fn the_worker_is_gone(&mut self) {
+        self.owed = viewer_host::saving::Owed::default();
+        if self.password.shown {
+            drop(self.password.take());
+            self.card_changed();
+        }
+        if let Some(lost) = self.edits.worker_gone() {
+            eprintln!("note: {lost}");
+        }
     }
 
     /// The confined viewer answered with a refusal instead of a message: another worker, or not.
@@ -156,8 +171,7 @@ impl Host {
             Resume::Stop => self.stop(problem.to_string()),
             Resume::Reopen(reopen) => {
                 self.confined = None;
-                // A save the dead worker owed is never answered, and the next worker is owed none.
-                self.saves_owed = 0;
+                self.the_worker_is_gone();
                 // The document scope's levels are the reader's for this document, which the
                 // restart reopens: kept for its `Opened` (ADR 7254).
                 self.carried_departures = Some(self.departures);
@@ -200,15 +214,21 @@ impl Host {
         if self.stopped.is_some() {
             return;
         }
-        self.forget_the_offers();
-        let bytes = match pdf_syntax::FileBytes::on_disk(&self.path) {
+        let bytes = match self.file.for_a_new_worker() {
             Ok(bytes) => bytes,
             Err(problem) => {
-                self.stop(format!("cannot open {}: {problem}", self.path.display()));
+                self.stop(format!(
+                    "cannot open {}: {problem}",
+                    self.file.path().display()
+                ));
                 return;
             }
         };
-        self.handed = Some(bytes.clone());
+        let password = self.file.password();
+        self.held.retain(|held| {
+            !matches!(held, Held::Command { command, .. }
+                if viewer_host::open_file::OpenFile::is_for_the_last_worker(command))
+        });
         // A canceller of its own, because a cancellation holds the worker it was made for: the
         // old one names a process that has already been reaped, and Escape must reach the new one.
         let canceller = Canceller::new();
@@ -265,10 +285,8 @@ impl Host {
             host.dispatch(Command::Open {
                 id: DOCUMENT,
                 bytes,
-                // The password is deliberately not kept on this side (`password_answered` says
-                // why), so an encrypted document asks for it again — §7.6.4.1's card, exactly as
-                // at launch.
-                password: None,
+                // The one it was opened with, so a restart asks for nothing already given.
+                password,
                 fragment: None,
             });
             host.dispatch(Command::View(reopen.view));
@@ -286,7 +304,7 @@ impl Host {
         self.canceller.cancel();
         self.stop(format!(
             "aborted: the confined viewer for {} was ended by the reader",
-            self.path.display()
+            self.file.path().display()
         ));
     }
 
@@ -346,7 +364,7 @@ impl Host {
             eprintln!("confinement shortfall: {short}");
         }
         self.confined = Some(opened.confined);
-        self.handed = Some(opened.handed);
+        self.file.handed_to_a_new_worker(opened.handed);
         // The size sent below is the window's now, so a size taken while the open was out is owed
         // to nobody; the keys taken then go after what the open itself caused (ADR 1827).
         self.held.retain(|held| {
@@ -359,9 +377,7 @@ impl Host {
             )
         });
         self.ahead_of_the_held(|host| {
-            for event in opened.events {
-                host.event(event);
-            }
+            host.the_answers(opened.events);
             host.dispatch(Command::Resize {
                 width: extent.width,
                 height: extent.height,

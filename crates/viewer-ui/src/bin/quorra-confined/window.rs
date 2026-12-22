@@ -10,32 +10,8 @@ use viewer_host::trace::Topic;
 use viewer_ui::software::SoftwareSurface;
 use winit::window::Window;
 
-use crate::arguments::file_name;
 use crate::device::Device;
 use crate::{Host, Presentation};
-
-/// What the window says as an edit leaves the document unsaved, in `quorra`'s words.
-pub(crate) const UNSAVED: &str = "this document has unsaved changes";
-
-/// What the window says as it closes with an edit unsaved.
-pub(crate) const CLOSED_UNSAVED: &str = "the window closed with unsaved changes, which were not \
-                                         written: Control + S writes them beside the file";
-
-/// Whether the document holds an edit no save has written, as the worker's `Event::Dirty` says.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Edits {
-    /// Nothing, or everything written.
-    Saved,
-    /// An edit no save has written.
-    Unsaved,
-}
-
-impl Edits {
-    /// The state `Event::Dirty`'s flag names.
-    pub(crate) const fn of(dirty: bool) -> Self {
-        if dirty { Self::Unsaved } else { Self::Saved }
-    }
-}
 
 impl Host {
     /// Brings up whatever will put pixels on this window (ADR 0725).
@@ -171,10 +147,11 @@ impl Host {
             .or_else(|| self.waiting_said())
             .map_or_else(String::new, |said| format!(" — {said}"));
         // The mark the toolkit windows and `quorra` put first (review 2394, U09).
-        let mark = match self.edits {
-            Edits::Unsaved => "• ",
-            Edits::Saved => "",
-        };
+        let mark = self.edits.mark();
+        if let Some(lost) = self.edits.note() {
+            drawn.push_str(" — ");
+            drawn.push_str(lost);
+        }
         match &self.stopped {
             Some(said) => format!("{mark}{} — {said}{drawn} — confined", self.heading),
             None => format!("{mark}{}{loading}{drawn} — confined", self.heading),
@@ -185,12 +162,12 @@ impl Host {
     /// document end with the window, so what was typed and not saved is lost, and the reader is
     /// told so rather than left to find out (review 2394, U09).
     pub(crate) fn closing_said(&self) -> Option<&'static str> {
-        (self.edits == Edits::Unsaved).then_some(CLOSED_UNSAVED)
+        self.edits.closed(viewer_host::unsaved::Closing::Window)
     }
 
     /// The file's own name, for the title.
     pub(crate) fn name(&self) -> String {
-        file_name(&self.path)
+        self.file.name().to_owned()
     }
 
     /// The card changed: the picture is the card over the screen, so a device frame carries it

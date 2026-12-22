@@ -86,24 +86,10 @@ pub(crate) enum Asked {
     },
 }
 
-/// A file a document named, supplied to the worker, until the worker says what became of it.
-///
-/// `viewer_host::Arrivals`'s offer, for the one document this window holds: an `Event::Opened`
-/// makes it the window's document, an `Event::PasswordRequired` makes it the file the prompt is
-/// about, and once the supply's own events have been seen an offer neither took is spent — a
-/// declined jump, or a named page drawn into the document that asked (ADRs 1332, 2040).
-#[derive(Debug)]
-pub(crate) struct Offered {
-    /// What the file was supplied for, which is what a cancelled prompt about it declines.
-    purpose: Purpose,
-    /// The file.
-    path: PathBuf,
-}
-
 impl Host {
     /// §12.6.4.8's URI, under the level this window was started at (ADRs 1155, 2040).
     pub(crate) fn open_uri(&mut self, uri: &str) {
-        let uri = viewer_host::resolve_uri(Some(&self.path), uri);
+        let uri = viewer_host::resolve_uri(Some(self.file.path()), uri);
         match viewer_host::link(&uri, self.links) {
             viewer_host::Link::Say(note) => eprintln!("{note}"),
             viewer_host::Link::Ask(words) => self.put_the_question(Asked::Link { uri }, &words),
@@ -117,7 +103,7 @@ impl Host {
     /// showing and says so itself (ADR 1263), and the question says the same before it happens.
     pub(crate) fn needs_remote(&mut self, purpose: Purpose, name: &str) {
         match viewer_host::remote(
-            self.path.parent(),
+            self.file.path().parent(),
             name,
             self.remote_documents,
             purpose,
@@ -338,7 +324,7 @@ impl Host {
         let label = format!("document {}", document.0);
         match viewer_host::handing(
             &label,
-            self.path.parent(),
+            self.file.path().parent(),
             content_type,
             media,
             self.media_files,
@@ -395,15 +381,15 @@ impl Host {
         path: PathBuf,
         note: Option<&viewer_host::Warning>,
     ) {
-        let bytes = match std::fs::read(&path) {
-            Ok(bytes) => {
+        let bytes = match viewer_host::open_file::opened_and_read(&path) {
+            Ok((file, bytes)) => {
                 if let Some(note) = note {
                     eprintln!("note: {note}");
                 }
                 if purpose == Purpose::LaunchDocument {
                     self.launched_elsewhere(name, &path, &bytes);
                 }
-                self.offered = Some(Offered { purpose, path });
+                self.file.offer(purpose, path, file);
                 Some(bytes)
             }
             Err(error) => {
@@ -421,62 +407,20 @@ impl Host {
         self.dispatch(Command::Supply { purpose, bytes });
     }
 
-    /// `Event::Opened`: where it answers a file this window supplied, that file is the window's
-    /// document now — the one its title names, its save is written beside, its next relative link
-    /// resolves against and a resume opens again.
-    pub(crate) fn opened_an_offer(&mut self) {
-        if let Some(offered) = self.offered.take() {
-            self.path = offered.path;
-        }
-    }
-
-    /// `Event::PasswordRequired`: where it is about the file this window just supplied, the prompt
-    /// is about that file, and its second attempt opens it.
-    pub(crate) fn locked_an_offer(&mut self) {
-        if let Some(offered) = self.offered.take() {
-            self.prompting = Some(offered);
-        }
-    }
-
-    /// §7.6.4.1's second attempt at a file a document named goes out: it is offered again, for
-    /// the one command that carries it, so its answer is read as the supply's was.
-    pub(crate) fn offer_the_prompted(&mut self) {
-        if let Some(offered) = self.prompting.take() {
-            self.offered = Some(offered);
-        }
-    }
-
-    /// The command carrying an offer has been answered and its events all seen: an offer nothing
-    /// took is spent, so that no later open is mistaken for it.
-    pub(crate) fn supplied(&mut self) {
-        self.offered = None;
-    }
-
-    /// The file §7.6.4.1's card is asking about: one a document named, or the window's own.
-    pub(crate) fn prompted_for(&self) -> &Path {
-        self.prompting
-            .as_ref()
-            .map_or(self.path.as_path(), |offered| offered.path.as_path())
-    }
-
-    /// The prompt about a file a document named was cancelled or ran out of attempts: the worker
-    /// is still holding that file for the password, and `Command::Supply` with no bytes under the
-    /// purpose it was supplied for is what ends the hold (ADR 1345).
+    /// The prompt was cancelled or ran out of attempts. Whether it was about a file a document
+    /// named: the worker is still holding that file for the password, and `Command::Supply` with
+    /// no bytes under the purpose it was supplied for is what ends the hold (ADR 1345).
     pub(crate) fn decline_the_prompted(&mut self) -> bool {
-        let Some(offered) = self.prompting.take() else {
+        let Some(purpose) = self.file.declined() else {
             return false;
         };
+        // The next prompt is about another file, whose attempts start from nothing.
+        self.asking = viewer_host::Asking::new();
         self.dispatch(Command::Supply {
-            purpose: offered.purpose,
+            purpose,
             bytes: None,
         });
         true
-    }
-
-    /// A new worker holds the window's document and nothing it was offered.
-    pub(crate) fn forget_the_offers(&mut self) {
-        self.offered = None;
-        self.prompting = None;
     }
 }
 

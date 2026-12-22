@@ -89,7 +89,7 @@ fn monitors(display: &gdk::Display) -> Vec<(gdk::Monitor, Monitor)> {
 
 /// Opens the window the clip in hand asks for where none is open, and closes the one open where
 /// no such clip is in hand — at each look, so a clip held at its start has its window too.
-pub(super) fn keep_the_media_window<W: ShowsPictures>(shows: &mut W) {
+pub(crate) fn keep_the_media_window<W: ShowsPictures>(shows: &mut W) {
     let wanted = shows
         .pictures()
         .window()

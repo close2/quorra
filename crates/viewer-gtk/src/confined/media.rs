@@ -93,14 +93,14 @@ impl ConfinedWindow {
         media: viewer_core::Media,
         sound: Option<Box<SoundData>>,
     ) {
-        let label = self.name.clone();
+        let label = self.file.name().to_owned();
         let hearing = self.sounds.hearing();
         let missing = hearing
             .missing()
             .map(str::to_owned)
             .filter(|_| viewer_host::is_a_sound(content_type, sound.is_some()));
         let plays_here = hearing.plays_here();
-        let directory = self.path.parent().map(std::path::Path::to_owned);
+        let directory = self.file.path().parent().map(std::path::Path::to_owned);
         let level = self.confining.media_files;
         let decided = if let Some(missing) = &missing {
             // No helper to play it through: handed on as a window that plays nothing hands it, and
@@ -165,7 +165,7 @@ impl ConfinedWindow {
                 };
                 let mut this = this.borrow_mut();
                 if !proceed {
-                    let said = viewer_host::policy::media_declined(&this.name, &handed);
+                    let said = viewer_host::policy::media_declined(this.file.name(), &handed);
                     this.say(&said);
                     return;
                 }
@@ -188,10 +188,10 @@ impl ConfinedWindow {
     /// sound and its pictures starting together (ADRs 3538, 3555), as in the in-process window.
     fn play_here(&mut self, name: &str, sound: SoundData, note: Option<&viewer_host::Said>) {
         self.strip.hush_all_but(&self.column);
-        let label = format!("{}: the sound {name:?}", self.name);
+        let label = format!("{}: the sound {name:?}", self.file.name());
         let shown = viewer_host::video::Shown::of(
             DOCUMENT,
-            format!("{}: the clip {name:?}", self.name),
+            format!("{}: the clip {name:?}", self.file.name()),
             &sound,
         );
         self.sounds.play(
@@ -297,7 +297,7 @@ impl ConfinedWindow {
     /// the next look ([`Self::take_the_sounds`], ADR 3219).
     fn hand_media_over(&mut self, handed: &viewer_host::Handed, note: Option<&viewer_host::Said>) {
         let portal = self.portal_calls.portal();
-        let said = viewer_host::policy::hand_over_media_to(&self.name, handed, note, &portal);
+        let said = viewer_host::policy::hand_over_media_to(self.file.name(), handed, note, &portal);
         self.tell(&said);
         self.keep_polling();
     }
@@ -317,7 +317,7 @@ impl ConfinedWindow {
             .operate(DOCUMENT, annotation, operation)
             .filter(|_| !pictures)
         {
-            let said = format!("{}: {said}", self.name);
+            let said = format!("{}: {said}", self.file.name());
             self.say(&said);
         }
     }

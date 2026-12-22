@@ -29,8 +29,8 @@
 //! asks them back while the run's call is out, each as a frame this relay answers from the form the
 //! worker's view state handed it, and the run's answer is the frame that ends the call.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use pdf_model::view::{Resumed, ScriptEvent, ScriptResult, ScriptRunner};
 use pdf_model::xfa::{FormAnswers, FormLanguage, Ran};
@@ -56,6 +56,26 @@ const MOST_ANSWER: usize = 16 << 20;
 /// under a level sent again never shares a number with one the window still holds a runner for.
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
+/// The numbers of the relays whose documents have closed, and whose runners the window still holds.
+///
+/// Kept rather than sent from [`Relay`]'s drop: a document's last handle may go on a thread that
+/// outlives the exchange, and a call is written only to a window that is reading for one.
+static CLOSED: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+
+/// Tells the window which runners it can let go of, their documents having closed (ADR 9571).
+///
+/// Called by the command loop once a command has been performed and before its answer is written,
+/// while the window is still reading for that answer.
+pub(crate) fn release_the_closed() {
+    let closed = std::mem::take(&mut *CLOSED.lock().unwrap_or_else(PoisonError::into_inner));
+    for number in closed {
+        // A release that could not be asked is the failed socket `holds_nothing` describes, whose
+        // window lets go of every runner with the worker.
+        let relay = Relay::numbered(number);
+        drop(relay.ask(&Call::Release));
+    }
+}
+
 /// What makes a [`Relay`] per document: the maker the worker's viewer is handed for `ask`, `warn`
 /// and `on` when the level crosses as a command.
 #[derive(Debug)]
@@ -76,10 +96,7 @@ impl ScriptRunners for Relays {
     /// The relay is its own desk, as the window's script worker is: a question is held where the
     /// script runs, and it is the window's runner that holds it (ADR 1628).
     fn runner_that_asks(&self) -> (Arc<dyn ScriptRunner>, Option<Arc<dyn ScriptAsks>>) {
-        let relay = Arc::new(Relay {
-            number: NEXT.fetch_add(1, Ordering::Relaxed),
-            ran: AtomicBool::new(false),
-        });
+        let relay = Arc::new(Relay::numbered(NEXT.fetch_add(1, Ordering::Relaxed)));
         let desk: Arc<dyn ScriptAsks> = Arc::clone(&relay) as Arc<dyn ScriptAsks>;
         (relay, Some(desk))
     }
@@ -95,9 +112,39 @@ pub(crate) struct Relay {
     /// set by a run, and cleared when an answer says the runner holds nothing (ADR 5447). Before
     /// the first run the window holds no runner for the number at all, which holds nothing.
     ran: AtomicBool,
+    /// Whether this relay has asked for a run, so that the window has made a runner for
+    /// [`Self::number`], which this relay's end lets go.
+    made: AtomicBool,
+}
+
+impl Drop for Relay {
+    fn drop(&mut self) {
+        if *self.made.get_mut() {
+            CLOSED
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(self.number);
+        }
+    }
 }
 
 impl Relay {
+    /// A relay that has asked for nothing.
+    fn numbered(number: u64) -> Self {
+        Self {
+            number,
+            ran: AtomicBool::new(false),
+            made: AtomicBool::new(false),
+        }
+    }
+
+    /// Marks that a run is asked for: the window makes a runner for it, which may hold something
+    /// after it.
+    fn runs(&self) {
+        self.made.store(true, Ordering::Release);
+        self.ran.store(true, Ordering::Release);
+    }
+
     /// Asks the window `call`, and answers what the window's runner answered or the sentence
     /// saying why it could not be asked.
     fn ask(&self, call: &Call) -> Result<Answered, String> {
@@ -230,7 +277,7 @@ impl ScriptRunner for Relay {
     /// from the event this one carries, so they cross as zero.
     fn run(&self, event: &ScriptEvent<'_>) -> ScriptResult {
         // Before the call, so that a run whose call fails still has every later poll asked.
-        self.ran.store(true, Ordering::Release);
+        self.runs();
         match self.ask(&Call::Run(Box::new(pdf_script::Request::of(event, 0, 0)))) {
             Ok(Answered::Ran(result)) => result,
             Ok(other) => not_run(&format!("the window answered another call: {other:?}")),
@@ -249,7 +296,7 @@ impl ScriptRunner for Relay {
         steps_left: u64,
     ) -> Ran {
         // Before the call, as a run's is: a form's script may leave the window's runner holding.
-        self.ran.store(true, Ordering::Release);
+        self.runs();
         let call = Call::FormRun(Box::new(FormRun {
             node: container_number(node),
             language,

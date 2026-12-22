@@ -43,7 +43,7 @@ fn a_filled_field_is_saved_beside_the_document_by_this_side() {
     turn_until(
         &window,
         "heard the document hold an unsaved edit",
-        |window| window.dirty,
+        |window| window.edits.unsaved(),
     );
     let strip = std::rc::Rc::clone(&window.borrow().strip);
     assert!(strip.pressed(Key::s, ModifierType::CONTROL_MASK));
@@ -57,7 +57,7 @@ fn a_filled_field_is_saved_beside_the_document_by_this_side() {
     turn_until(
         &window,
         "heard the save leave the document clean",
-        |window| !window.dirty,
+        |window| !window.edits.unsaved(),
     );
 }
 

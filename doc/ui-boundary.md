@@ -159,10 +159,11 @@ What follows is why each later addition passed the test.
   `FRAME_FORM_ANSWER` (ADR 5501).
 
 Each of these crosses the confined window's wire, whose greeting moves whenever the wire's shape
-does: it is `PDFVCF29`, the `MAGIC` in `crates/viewer-confined/src/protocol.rs`, and
-`tools/conformance/tests/greetings.rs` holds this sentence to it. It last moved when an untagged
-page's drawn text gained the catalog's `/Lang` it is told against (ADR 9192); it moved before that when a
-print operation gained `Printing::OntoPress`, the job's press as §11.4.7's output device (ADR 9174).
+does: it is `PDFVCF30`, the `MAGIC` in `crates/viewer-confined/src/protocol.rs`, and
+`tools/conformance/tests/greetings.rs` holds this sentence to it. It last moved when a
+worker's script relay gained the call that lets the window's runner go with its document (ADR 9571); it
+moved before that when an untagged page's drawn text gained the catalog's `/Lang` it is told against
+(ADR 9192).
 
 #### Capabilities that added nothing
 
@@ -198,7 +199,8 @@ password raises `Event::PasswordRequired` under the name the core would use for 
 `Command::Beside` held out, or the document the link was in. The answer is `Command::Open` under
 that name with that file's bytes; a named page, which opens under no name, is drawn into the
 document that asked and answered with `Event::Closed`. `Event::NeedsFile`'s `beside` tells a host
-asking a person where the file would open. A prompt cancelled is the file declined: `Command::Supply`
+asking a person where the file would open. **A file never replaces a document with unsaved edits**: it
+opens beside where the action leaves the choice, and is otherwise declined by name (ADR 9569). A prompt cancelled is the file declined: `Command::Supply`
 with no bytes ends the core's hold and gives back a held name with `Event::Closed`.
 `viewer_host::Arrivals` is that bookkeeping for the windows (ADRs 1332, 1335, 1345).
 #### The goal, stated by the owner

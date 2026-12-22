@@ -74,11 +74,17 @@ impl ConfinedWindow {
             self.unpack(asked, name, bytes, fragment);
             return;
         }
+        if asked == viewer_core::Extraction::Asked
+            && let Err(refusal) = self.owed.answered_with_an_extraction(bytes.len())
+        {
+            self.say(&refusal);
+            return;
+        }
         let directory = self.directory();
         let said = viewer_host::saving::extracted(
             asked,
             directory.as_deref(),
-            Some(&self.path),
+            Some(self.file.path()),
             name,
             &bytes,
         );
@@ -162,7 +168,7 @@ impl ConfinedWindow {
 
     /// The directory a name the document wrote is resolved against: the document's own.
     fn directory(&self) -> Option<PathBuf> {
-        self.path.parent().map(Path::to_path_buf)
+        self.file.path().parent().map(Path::to_path_buf)
     }
 
     /// §12.6.4.3's, §12.6.4.6's, §12.6.4.7's or §12.7.8's second file, at the reader's
@@ -220,6 +226,9 @@ impl ConfinedWindow {
 
     /// Reads the file the decision named and gives the worker its bytes; a file that cannot be
     /// read is said and supplied as nothing, so the worker's viewer says the action declined.
+    ///
+    /// The file is offered rather than taken: this tab is on its own file until the worker's viewer
+    /// says the other has opened in its place ([`viewer_host::open_file`], ADR 9567).
     fn supply_remote(
         &mut self,
         purpose: Purpose,
@@ -227,8 +236,11 @@ impl ConfinedWindow {
         path: &Path,
         note: Option<&viewer_host::Warning>,
     ) {
-        let bytes = match std::fs::read(path) {
-            Ok(bytes) => Some(bytes),
+        let bytes = match viewer_host::open_file::opened_and_read(path) {
+            Ok((file, bytes)) => {
+                self.file.offer(purpose, path.to_owned(), file);
+                Some(bytes)
+            }
             Err(error) => {
                 self.say(&viewer_host::remote_note(
                     purpose,
@@ -244,12 +256,8 @@ impl ConfinedWindow {
             }
             // A launched file that is not a PDF opens nothing in the worker; what becomes of it is
             // decided here.
-            let elsewhere =
-                purpose == Purpose::LaunchDocument && self.launched_elsewhere(name, path, read);
-            // Every other purpose but §12.7.8's named page puts the second file in front, in place
-            // of the one the action was in; the named page draws into the document being read.
-            if !elsewhere && purpose != Purpose::NamedPage {
-                self.replacing = Some(path.to_owned());
+            if purpose == Purpose::LaunchDocument {
+                self.launched_elsewhere(name, path, read);
             }
         }
         self.dispatch(Command::Supply { purpose, bytes });
@@ -257,11 +265,11 @@ impl ConfinedWindow {
 
     /// §12.6.4.6's launched file once read: where it is not a PDF, what the reader's level does
     /// with it — a program started never, a document handed to this machine's own handler or
-    /// not — by the in-process window's decision (ADR 2171, ADR 5302). Whether it was not a PDF,
-    /// which the worker's viewer opens itself.
-    fn launched_elsewhere(&mut self, name: &str, path: &Path, read: &[u8]) -> bool {
+    /// not — by the in-process window's decision (ADR 2171, ADR 5302). A PDF the worker's viewer
+    /// opens itself.
+    fn launched_elsewhere(&mut self, name: &str, path: &Path, read: &[u8]) {
         match viewer_host::policy::launched(path, name, read, self.confining.launched_documents) {
-            None => return false,
+            None => {}
             Some(viewer_host::Launched::Program(said) | viewer_host::Launched::Refuse(said)) => {
                 self.say(&said);
             }
@@ -296,7 +304,6 @@ impl ConfinedWindow {
                 );
             }
         }
-        true
     }
 
     /// Hands §12.6.4.6's launched document to this machine's own handler and says so, with the
@@ -517,18 +524,5 @@ impl ConfinedWindow {
             }
         };
         self.dispatch(Command::Supply { purpose, bytes });
-    }
-
-    /// The document a remote go-to supplied is open in the worker: the tab names it, and a save
-    /// or a restart reads it (ADR 5190).
-    pub(super) fn replaced(&mut self) {
-        let Some(path) = self.replacing.take() else {
-            return;
-        };
-        self.name = super::shown_name(&path);
-        self.path = path;
-        // The file the link named replaces the embedded bytes this tab was opened from.
-        self.embedded = None;
-        self.retitle();
     }
 }

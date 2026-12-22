@@ -1073,6 +1073,11 @@ fi
 
 # A private session bus with AT-SPI enabled on it, so that every window driven below publishes its
 # widgets' extents (doc/verify.md's AT-SPI recipe, held for the whole drive).
+# **Its settings are private too** (ADR 9572): at-spi-bus-launcher stores `IsEnabled` as the
+# account's `org.gnome.desktop.interface toolkit-accessibility`, and dconf keeps one store for the
+# account whatever bus it is asked over, so a drive that shared it would turn assistive technology
+# on for every session after it, this machine's test runs among them.
+export GSETTINGS_BACKEND=memory
 COORDINATES="$OUT/coordinates.tsv"
 : > "$COORDINATES"
 if command -v dbus-daemon >/dev/null && [ -x /usr/lib/at-spi-bus-launcher ] \

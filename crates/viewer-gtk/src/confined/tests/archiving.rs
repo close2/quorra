@@ -195,7 +195,7 @@ fn a_refused_save_offers_the_copy_and_this_side_writes_it() {
         colour: [0.0; 3],
     }));
     turn_until(&window, "heard the note make an edit", |window| {
-        window.dirty
+        window.edits.unsaved()
     });
     let strip = Rc::clone(&window.borrow().strip);
     assert!(strip.pressed(Key::s, ModifierType::CONTROL_MASK));

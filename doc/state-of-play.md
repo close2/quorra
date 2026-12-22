@@ -589,7 +589,9 @@ number *there*. **A request for a new window opens a second document beside the 
 and Table 204's `/NewWindow true` are read in the core and answered where the host's answer is,
 because whether this program has a second place to put a document is a fact about the window —
 `Command::Beside` carries a name a host has free for one, and a window that offers none gets the
-sentence saying the destination replaced what was open (ADRs 1227, 1263). **§12.6.4.6's launch action
+sentence saying the destination replaced what was open (ADRs 1227, 1263). A document with unsaved
+edits is never replaced: the destination opens beside it where the action leaves the choice, and is
+declined by name otherwise (ADR 9569). **§12.6.4.6's launch action
 is the same act where its Table 207 `/F` names a PDF**: the file is asked for under the same level and
 path rule, its §7.5.2 header decides what it is once it has arrived, a PDF opens where `/NewWindow`
 puts it, a program is started never, and any other file is a document handed to this machine's own

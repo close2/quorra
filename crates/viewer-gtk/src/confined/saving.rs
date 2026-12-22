@@ -45,6 +45,7 @@ impl ConfinedWindow {
                 if let Some(language) = language {
                     self.dispatch(language);
                 }
+                self.owed.asked_to_save();
                 self.dispatch(Command::Save);
             }
             Step::Ask(question) => self.ask_typing_language(&question),
@@ -109,15 +110,20 @@ impl ConfinedWindow {
     }
 
     /// `Event::Saved`: the update the worker's viewer wrote, written beside the document by
-    /// [`viewer_host::saving::saved_update`] on this side once it is checked to extend the file.
+    /// [`viewer_host::saving::saved_update`] on this side — only while a save the person asked for
+    /// is owed, and once the update is checked to extend the file (ADR 9568).
     /// The worker is told once the update is on disk, which takes its unsaved mark off
     /// (ADR 8415).
     pub(super) fn saved(&mut self, document: viewer_core::DocumentId, bytes: &[u8]) {
-        let Some(handed) = self.handed.as_ref() else {
+        if let Err(refusal) = self.owed.answered_with_a_save(bytes.len()) {
+            self.say(&refusal);
+            return;
+        }
+        let Some(handed) = self.file.handed() else {
             self.say("the worker sent a saved document before it was handed one, and nothing was written");
             return;
         };
-        let said = viewer_host::saving::saved_update(&self.path, handed, bytes);
+        let said = viewer_host::saving::saved_update(self.file.path(), handed, bytes);
         if said.is_ok() {
             self.dispatch(Command::Written { document });
         }

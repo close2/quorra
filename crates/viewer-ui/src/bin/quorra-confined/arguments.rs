@@ -70,14 +70,6 @@ pub(crate) fn brief(message: &impl std::fmt::Debug) -> String {
     whole
 }
 
-/// A file's own name, or the whole path where it has none.
-pub(crate) fn file_name(path: &std::path::Path) -> String {
-    path.file_name().map_or_else(
-        || path.to_string_lossy().into_owned(),
-        |name| name.to_string_lossy().into_owned(),
-    )
-}
-
 /// The settings words this window carries out: a link, a file the document names, a form sent to
 /// a server, a launched document handed to this machine's own handler and a media file handed to
 /// its player, each put to the reader on a card (ADRs 2040, 2076, 2171, 3201), a print job that

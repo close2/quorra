@@ -134,7 +134,7 @@ fn calculated(name: &str, calculation: &str) -> (String, Option<String>) {
             .is_some_and(|said| said.starts_with("a script in"))
     });
     let window = window.borrow();
-    (window.name.clone(), window.said.clone())
+    (window.file.name().to_owned(), window.said.clone())
 }
 
 /// **A script's beep is sounded and said as in process** (ADR 5445): the run is the window's

@@ -68,6 +68,7 @@ fn every_script_call_and_its_answer_round_trip() {
         Call::TakeQuestion,
         Call::Answer(viewer_core::ScriptAnswer::Typed(Some("Ada".to_owned()))),
         Call::Withdrawn,
+        Call::Release,
     ];
     for call in calls {
         assert_eq!(decode_call(&encode_call(41, &call)).unwrap(), (41, call));
@@ -112,6 +113,7 @@ fn every_script_call_and_its_answer_round_trip() {
             Answered::Taken,
         ),
         (Call::Withdrawn, Answered::Withdrawn(false)),
+        (Call::Release, Answered::Released),
     ];
     for (call, answered) in answers {
         for holds_nothing in [false, true] {
