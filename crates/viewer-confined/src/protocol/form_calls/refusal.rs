@@ -56,6 +56,12 @@ pub(super) fn write_form_error(writer: &mut Writer, error: &FormError) {
         FormError::Unasked(sentence) => {
             writer.u8(8).str(sentence);
         }
+        FormError::RelativeIndex => {
+            writer.u8(9);
+        }
+        FormError::OutOfNames => {
+            writer.u8(10);
+        }
     }
 }
 
@@ -86,6 +92,8 @@ pub(super) fn read_form_error(reader: &mut Reader<'_>) -> Result<FormError, Prot
             }
         }
         8 => FormError::Unasked(reader.string("why the form was not asked")?),
+        9 => FormError::RelativeIndex,
+        10 => FormError::OutOfNames,
         value => {
             return Err(ProtocolError::Unrecognised {
                 what: "a form's refusal",
@@ -287,6 +295,8 @@ mod tests {
                 name: "$data".to_owned(),
             },
             FormError::Parent,
+            FormError::RelativeIndex,
+            FormError::OutOfNames,
             FormError::EventObject,
             FormError::EventValue {
                 property: event(),
@@ -302,6 +312,8 @@ mod tests {
             match listed {
                 FormError::QualifiedReference { .. }
                 | FormError::Parent
+                | FormError::RelativeIndex
+                | FormError::OutOfNames
                 | FormError::EventObject
                 | FormError::EventValue { .. }
                 | FormError::Event(_)
@@ -334,7 +346,7 @@ mod tests {
     fn an_unknown_tag_is_refused_by_name() {
         let read = |bytes: &[u8]| read_form_error(&mut Reader::new(bytes));
         let unrecognised = |what, value| Err(ProtocolError::Unrecognised { what, value });
-        assert_eq!(read(&[9]), unrecognised("a form's refusal", 9));
+        assert_eq!(read(&[11]), unrecognised("a form's refusal", 11));
         assert_eq!(read(&[4, 16]), unrecognised("a refusal about $event", 16));
         assert_eq!(read(&[7, 7]), unrecognised("a container's class", 7));
     }

@@ -215,6 +215,12 @@ pub struct Element {
 }
 
 impl Element {
+    /// The value of every attribute, in the order the start tag states them, XML's references
+    /// expanded.
+    pub fn attribute_values(&self) -> impl Iterator<Item = &str> {
+        self.attributes.iter().map(|(_, value)| value.as_str())
+    }
+
     /// An element whose start tag begins with `span` (`<` and the name `spelled`), before its
     /// attributes, children and end are read.
     fn opened<'text>(

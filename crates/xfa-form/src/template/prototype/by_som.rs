@@ -35,10 +35,16 @@
 //! does not, and declines a name matching several there, where page 226 asks the reference for
 //! "a single element". `[*]`, predicates, `..` and relative indexes are declined as the layout's
 //! resolver declines them (`super::super::som`), and the same bounds hold: [`MAX_EXPRESSION`]
-//! bytes, [`MAX_STEPS`] steps, [`MAX_VISITS`] nodes visited.
+//! bytes, [`MAX_STEPS`] steps, [`MAX_VISITS`] nodes visited; and [`MAX_REFERENCED`] visited by the
+//! packet's references together. An answer is kept by the place it was searched from, so that a
+//! thousand siblings that write one expression search their parents once (ADR 9649).
 //!
 //! [`MAX_EXPRESSION`]: super::super::som::MAX_EXPRESSION
 //! [`MAX_STEPS`]: super::super::som::MAX_STEPS
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
 
 use super::super::som::{Construct, Index, MAX_VISITS, Start, Step, Unresolved, parse};
 use crate::xml::Tree;
@@ -87,13 +93,24 @@ pub(super) enum Context {
     Using(usize),
 }
 
-/// The packet as chapter 3's grammar reads it, for one resolution.
+/// The most elements a packet's references visit between them: sixty-four searches of the longest,
+/// and tens of millions of elements where each search is short.
+pub(super) const MAX_REFERENCED: usize = 64 * MAX_VISITS;
+
+/// An answer kept: by the element the search had reached, `None` for a qualified expression's,
+/// by whether a `proto` was passed through, and by the expression.
+type Kept = HashMap<(Option<usize>, bool, Rc<str>), Result<usize, Unresolved>>;
+
+/// The packet as chapter 3's grammar reads it, for all its references.
 pub(super) struct Packet<'t> {
     tree: &'t Tree,
     /// The `template` element.
     root: usize,
     /// Each element's parent.
     parents: Vec<Option<usize>>,
+    /// What is left of [`MAX_REFERENCED`].
+    left: Cell<usize>,
+    kept: RefCell<Kept>,
 }
 
 impl<'t> Packet<'t> {
@@ -102,6 +119,8 @@ impl<'t> Packet<'t> {
             tree,
             root,
             parents: tree.parents(),
+            left: Cell::new(MAX_REFERENCED),
+            kept: RefCell::new(HashMap::new()),
         }
     }
 
@@ -138,13 +157,31 @@ impl<'t> Packet<'t> {
         let mut run = Run {
             packet: self,
             proto_transparent,
-            visits: MAX_VISITS,
+            visits: MAX_VISITS.min(self.left.get()),
         };
+        let handed = run.visits;
+        let found = self.answered(&mut run, (start, context), &steps, expression);
+        // not a repair: a budget only falls, so what is left of it is never past the hand-out.
+        let spent = handed.saturating_sub(run.visits);
+        self.left.set(self.left.get().saturating_sub(spent));
+        found
+    }
+
+    /// What the reference names, from what is kept or by a search that `run` counts.
+    fn answered<'p>(
+        &'p self,
+        run: &mut Run<'p, 't>,
+        (start, context): (Start, Context),
+        steps: &[Step<'_>],
+        expression: &str,
+    ) -> Result<usize, Unresolved> {
         match (start, context) {
             // The Form DOM is made from the template after its prototypes are resolved (page
             // 225), and page 226 asks for an element "located in the template packet".
             (Start::Top { instances: true }, _) => Err(Unresolved::Declined(Construct::AnotherDom)),
-            (Start::Top { instances: false }, _) => run.walk(self.root, &steps, true),
+            (Start::Top { instances: false }, _) => {
+                self.once(run, expression, |run| run.walk(self.root, steps, true))
+            }
             // From `xfa`, whose children are the packets: the first step names `template`, or
             // another DOM.
             (Start::Here | Start::Scope, Context::Xfa) => {
@@ -156,11 +193,44 @@ impl<'t> Packet<'t> {
                 {
                     return Err(Unresolved::Declined(Construct::AnotherDom));
                 }
-                run.walk(self.root, rest, true)
+                // Read from the template's element, as one that starts `$template` is, whose
+                // expression is another.
+                self.once(run, expression, |run| run.walk(self.root, rest, true))
             }
-            (Start::Here, Context::Using(at)) => run.walk(at, &steps, true),
-            (Start::Scope, Context::Using(at)) => run.scope(at, &steps),
+            (Start::Here, Context::Using(at)) => run.walk(at, steps, true),
+            (Start::Scope, Context::Using(at)) => {
+                if let Some(found) = run.at_level(at, steps)? {
+                    return Ok(found);
+                }
+                // Past the using element's own children the search is its parent's.
+                self.above(at).map_or(Err(Unresolved::Nothing), |parent| {
+                    run.scope(parent, steps, expression)
+                })
+            }
         }
+    }
+
+    /// The element holding `at`, up to the template's.
+    fn above(&self, at: usize) -> Option<usize> {
+        (at != self.root)
+            .then(|| self.parents.get(at).copied().flatten())
+            .flatten()
+    }
+
+    /// The answer kept for the qualified `expression`, or `search`'s, kept.
+    fn once<'p>(
+        &'p self,
+        run: &mut Run<'p, 't>,
+        expression: &str,
+        search: impl FnOnce(&mut Run<'p, 't>) -> Result<usize, Unresolved>,
+    ) -> Result<usize, Unresolved> {
+        let key = (None, run.proto_transparent, Rc::from(expression));
+        if let Some(&kept) = self.kept.borrow().get(&key) {
+            return kept;
+        }
+        let found = search(run);
+        self.kept.borrow_mut().insert(key, found);
+        found
     }
 }
 
@@ -175,34 +245,62 @@ struct Run<'p, 't> {
 }
 
 impl Run<'_, '_> {
-    fn spend(&mut self) -> Result<(), Unresolved> {
+    fn spend(&mut self, visits: usize) -> Result<(), Unresolved> {
         self.visits = self
             .visits
-            .checked_sub(1)
+            .checked_sub(visits)
             .ok_or(Unresolved::Declined(Construct::Bound))?;
         Ok(())
     }
 
-    /// Page 114's search for an unqualified expression from the using element `at`: its
-    /// children, then each ancestor's children up to the template's, the first level where the
-    /// first step matches deciding; a later step that matches nothing fails the whole.
-    fn scope(&mut self, at: usize, steps: &[Step<'_>]) -> Result<usize, Unresolved> {
+    /// Page 114's search for the unqualified `expression` from the element `at`: its children,
+    /// then each ancestor's children up to the template's, the first level where the first step
+    /// matches deciding; a later step that matches nothing fails the whole. The answer is that of
+    /// every level the search passed, and is kept for each.
+    fn scope(
+        &mut self,
+        at: usize,
+        steps: &[Step<'_>],
+        expression: &str,
+    ) -> Result<usize, Unresolved> {
+        let expression: Rc<str> = Rc::from(expression);
+        let mut passed = Vec::new();
+        let mut level = Some(at);
+        let found = loop {
+            let Some(here) = level else {
+                break Err(Unresolved::Nothing);
+            };
+            let key = (Some(here), self.proto_transparent, Rc::clone(&expression));
+            if let Some(&kept) = self.packet.kept.borrow().get(&key) {
+                break kept;
+            }
+            passed.push(key);
+            match self.at_level(here, steps) {
+                Ok(None) => level = self.packet.above(here),
+                Ok(Some(found)) => break Ok(found),
+                Err(unresolved) => break Err(unresolved),
+            }
+        };
+        // A search out of visits is this run's answer, and not that of a level it reached with
+        // most of them spent.
+        if found != Err(Unresolved::Declined(Construct::Bound)) {
+            let answers = passed.into_iter().map(|key| (key, found));
+            self.packet.kept.borrow_mut().extend(answers);
+        }
+        found
+    }
+
+    /// What `steps` name where the first matches a child of `here`; `None` where it matches none.
+    fn at_level(&mut self, here: usize, steps: &[Step<'_>]) -> Result<Option<usize>, Unresolved> {
         let Some((first, rest)) = steps.split_first() else {
             return Err(Unresolved::Nothing);
         };
-        let mut level = Some(at);
-        while let Some(here) = level {
-            let found = self.matching(here, *first)?;
-            if !found.is_empty() {
-                let next = choose(&found, first.index, false)?;
-                return self.walk(next, rest, false);
-            }
-            if here == self.packet.root {
-                break;
-            }
-            level = self.packet.parents.get(here).copied().flatten();
+        let found = self.matching(here, first)?;
+        if found.is_empty() {
+            return Ok(None);
         }
-        Err(Unresolved::Nothing)
+        let next = choose(&found, first.index, false)?;
+        self.walk(next, rest, false).map(Some)
     }
 
     /// `steps` followed down from `at`, each naming a child of the last.
@@ -212,7 +310,7 @@ impl Run<'_, '_> {
         steps: &[Step<'_>],
         qualified: bool,
     ) -> Result<usize, Unresolved> {
-        for &step in steps {
+        for step in steps {
             let found = self.matching(at, step)?;
             if found.is_empty() && !step.class && step.name == "parent" {
                 // Page 103: `parent` climbs one level; above the template is `xfa`, no element
@@ -235,39 +333,35 @@ impl Run<'_, '_> {
     }
 
     /// The children of `parent` that `step` matches, in document order.
-    fn matching(&mut self, parent: usize, step: Step<'_>) -> Result<Vec<usize>, Unresolved> {
+    fn matching(&mut self, parent: usize, step: &Step<'_>) -> Result<Vec<usize>, Unresolved> {
         let tree = self.packet.tree;
         let children = tree
             .get(parent)
-            .map_or_default(|element| element.children.clone());
+            .map_or_default(|element| element.children.as_slice());
+        // A list is charged before it is looked at, whatever of it is a match.
+        self.spend(children.len())?;
         let mut found = Vec::new();
         if step.class {
-            for child in children {
-                self.spend()?;
-                if tree
-                    .get(child)
-                    .is_some_and(|element| element.local == step.name)
-                {
-                    found.push(child);
-                }
-            }
+            found.extend(children.iter().copied().filter(|&child| {
+                tree.get(child)
+                    .is_some_and(|element| element.local.as_str() == step.name)
+            }));
             return Ok(found);
         }
         // An explicit stack, last child on top, so that a deep run of transparent elements costs
         // a vector and not the call stack.
-        let mut pending: Vec<usize> = children.into_iter().rev().collect();
+        let mut pending: Vec<usize> = children.iter().rev().copied().collect();
         while let Some(node) = pending.pop() {
-            self.spend()?;
             let Some(element) = tree.get(node) else {
                 continue;
             };
-            match self.name(node) {
-                Some(own) => {
-                    if own == step.name {
-                        found.push(node);
-                    }
+            if let Some(own) = self.name(node) {
+                if own == step.name.as_ref() {
+                    found.push(node);
                 }
-                None => pending.extend(element.children.iter().rev()),
+            } else {
+                self.spend(element.children.len())?;
+                pending.extend(element.children.iter().rev());
             }
         }
         Ok(found)
@@ -307,7 +401,10 @@ mod tests {
     //! Each expected answer is XFA 3.3's: pages 226–227 for the reference, chapter 3 for the
     //! expression, each case under its page.
 
+    use std::fmt::Write as _;
+
     use super::super::{Unfollowed, resolve};
+    use super::{Context, MAX_REFERENCED, Packet};
     use crate::template::{Template, Unresolved};
     use crate::xml::{Tree, parse};
 
@@ -315,6 +412,37 @@ mod tests {
         let tree = parse(text.as_bytes()).expect("well formed");
         let out = resolve(&tree, 0);
         (out.tree.into_owned(), out.unfollowed)
+    }
+
+    /// Page 226's search for a prototype no element is, asked by every one of a run of siblings:
+    /// their parents are searched once between them. Where each asks for another name, the packet's
+    /// references stop at one bound, and those past it are not followed for that reason.
+    #[test]
+    fn the_searches_of_a_packets_references_are_bounded_together() {
+        let packet = |siblings: usize, name: &dyn Fn(usize) -> String| {
+            let mut text = String::from("<template><subform name=\"top\">");
+            for at in 0..siblings {
+                let _ = write!(text, "<field><font use=\"{}\"/></field>", name(at));
+            }
+            text.push_str("</subform></template>");
+            text
+        };
+        let one = packet(20_000, &|_| "x".to_owned());
+        let tree = parse(one.as_bytes()).expect("well formed");
+        let reader = Packet::new(&tree, 0);
+        for (at, element) in tree.elements.iter().enumerate() {
+            if element.local == "font" {
+                assert_eq!(reader.resolve(Context::Using(at), "x"), Err(None), "{at}");
+            }
+        }
+        let visited = MAX_REFERENCED - reader.left.get();
+        assert!(visited < 20 * tree.elements.len(), "{visited}");
+
+        let (_, unfollowed) = resolved(&packet(4_000, &|at| format!("x{at}")));
+        assert_eq!(unfollowed.len(), 4_000);
+        let bounded = |unfollowed: &&Unfollowed| unfollowed.reason.contains("bound on length");
+        assert!(!unfollowed.iter().take(1).any(|first| bounded(&first)));
+        assert!(unfollowed.iter().filter(bounded).count() > 0);
     }
 
     /// The attribute `attribute` of the first child `child` of the first element named `name`.
@@ -453,7 +581,9 @@ mod tests {
                 "{expression}"
             );
         }
-        assert_eq!(template.unqualified(s, "sheet"), Vec::<usize>::new());
+        let mut names = template.names();
+        let scope = names.scope(s, "sheet").expect("within the bound");
+        assert!(scope.0.is_empty(), "{scope:?}");
         assert_eq!(template.resolve("top.sheet"), None);
     }
 

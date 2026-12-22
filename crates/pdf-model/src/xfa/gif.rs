@@ -179,6 +179,20 @@ struct Control {
 /// [`GifError`]: a malformed or truncated stream, a screen or images past the bound, or image
 /// data that does not decode.
 pub fn decode(bytes: &[u8], max_pixels: u64) -> Result<Gif, GifError> {
+    decode_counting(bytes, max_pixels, &mut 0)
+}
+
+/// [`decode`], `taken` holding the pixels it made room for or drew, the more, whether or not it then
+/// finished; zero where the header alone refused the file.
+///
+/// # Errors
+///
+/// [`decode`]'s.
+pub(crate) fn decode_counting(
+    bytes: &[u8],
+    max_pixels: u64,
+    taken: &mut u64,
+) -> Result<Gif, GifError> {
     if !matches!(bytes.get(..6), Some(b"GIF87a" | b"GIF89a")) {
         return Err(GifError::NotGif);
     }
@@ -210,6 +224,7 @@ pub fn decode(bytes: &[u8], max_pixels: u64) -> Result<Gif, GifError> {
     let reserved =
         usize::try_from(pixels.saturating_mul(4)).map_err(|_| GifError::TooLarge(width, height))?;
     // Nothing is on the screen until an image lands: the page shows through.
+    *taken = pixels;
     let canvas = vec![0; reserved];
     let covered = vec![0; reserved / 4];
 
@@ -233,7 +248,9 @@ pub fn decode(bytes: &[u8], max_pixels: u64) -> Result<Gif, GifError> {
                 }
             }
             0x2C => {
-                screen.image(&mut stream, global.as_deref(), control)?;
+                let drawn = screen.image(&mut stream, global.as_deref(), control);
+                *taken = (*taken).max(screen.spent);
+                drawn?;
                 images = images.saturating_add(1);
                 if control.waits {
                     break;
@@ -326,10 +343,11 @@ impl Screen {
         {
             return Err(GifError::Outside);
         }
-        self.spent = self.spent.saturating_add(area.pixels());
-        if self.spent > self.max_pixels {
+        let spent = self.spent.saturating_add(area.pixels());
+        if spent > self.max_pixels {
             return Err(GifError::TooLarge(self.width, self.height));
         }
+        self.spent = spent;
         let minimum = stream.byte()?;
         let mut data = Vec::new();
         stream.sub_blocks(Some(&mut data))?;

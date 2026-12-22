@@ -122,10 +122,11 @@ pub(crate) fn before(
     if !occasion.asked(config) {
         return Vec::new();
     }
+    let mut names = template.names();
     let failed: Vec<String> = fields
         .iter()
         .flat_map(|(name, value)| {
-            let Some(target) = template.resolve(name) else {
+            let Ok(target) = names.resolve(name) else {
                 return Vec::new();
             };
             let Some(container) = template.get(target) else {
@@ -155,8 +156,9 @@ pub(crate) fn before_print(
         return (Vec::new(), false);
     }
     let messages = before(Occasion::Print, (template, locales, config), fields);
+    let mut names = template.names();
     let erring = fields.iter().any(|(name, value)| {
-        let Some(target) = template.resolve(name) else {
+        let Ok(target) = names.resolve(name) else {
             return false;
         };
         let Some(container) = template.get(target) else {
@@ -187,9 +189,10 @@ pub(crate) fn verdicts(
     if !occasion.asked(config) {
         return Vec::new();
     }
+    let mut names = template.names();
     let mut found = Vec::new();
     for (name, value) in fields {
-        let Some(target) = template.resolve(name) else {
+        let Ok(target) = names.resolve(name) else {
             continue;
         };
         let Some(container) = template.get(target) else {
@@ -235,9 +238,10 @@ pub(crate) fn erring_at_close(
     (template, locales): (&Template, &LocaleSet),
     fields: &[(String, Change)],
 ) -> Vec<String> {
+    let mut names = template.names();
     let mut erring = Vec::new();
     for (name, value) in fields {
-        let Some(target) = template.resolve(name) else {
+        let Ok(target) = names.resolve(name) else {
             continue;
         };
         let Some(container) = template.get(target) else {

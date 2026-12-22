@@ -51,6 +51,8 @@
 //! a container's `setProperty` children are multiplied by its instances, and a `bindItems` set by
 //! the fields that hold it.
 
+use std::borrow::Cow;
+
 use super::{Class, Content, Data, DataNode, Declined, Index, Merge, Reference, steps};
 use crate::template::{BindItems, Member, SetProperty};
 
@@ -117,6 +119,9 @@ const ITEMS_GRAMMAR: &str = "a bindItems's ref, valueRef or labelRef is in SOM g
 const MEMBER_WITHOUT_VALUE: &str = "a member of a bindItems set holds no data value its valueRef \
      names, so it makes no item (XFA 3.3 page 212 takes each item's value from it)";
 
+const ITEM_BY_PICTURE: &str = "the values of a bindItems set are not read by its field's bind \
+     picture (XFA 3.3 pages 176 and 527) and are taken as they are written";
+
 const PAST_THE_BUDGET: &str = "step 5's copies pass the bound of MAX_PROPERTY_COPIES, so the \
      setProperty and bindItems from here on copy nothing (XFA 3.3 pages 210–212)";
 
@@ -154,7 +159,7 @@ enum Outcome {
 
 /// The steps of a `valueRef` or `labelRef`, which page 212 evaluates in the context of each
 /// member of the set: followed as relative names, and `..`, which they may contain, not followed.
-fn relative(text: &str) -> Result<Vec<(&str, Index)>, &'static str> {
+fn relative(text: &str) -> Result<Vec<(Cow<'_, str>, Index)>, &'static str> {
     if text.starts_with(['$', '!']) || text.starts_with("xfa.") {
         return Err(ITEMS_GRAMMAR);
     }
@@ -287,11 +292,11 @@ impl Merge<'_, '_> {
                     .get(&at)
                     .copied()
                     .or_else(|| self.nodes.get(at).and_then(|n| n.data));
-                match self.items(data, bind, bound) {
-                    Ok((items, short)) => {
+                match self.items(data, node.template, bind, bound) {
+                    Ok((items, unread)) => {
                         spent = spent.saturating_add(items.values.len());
-                        if short {
-                            outcomes.push(Outcome::Declined(label.clone(), MEMBER_WITHOUT_VALUE));
+                        for reason in unread.into_iter().flatten() {
+                            outcomes.push(Outcome::Declined(label.clone(), reason));
                         }
                         outcomes.push(Outcome::Items(at, items));
                     }
@@ -391,14 +396,21 @@ impl Merge<'_, '_> {
         }))
     }
 
-    /// The items one `bindItems` makes (page 212) for a field bound to `bound`, with whether a
-    /// member gave no value; a reason where it is declined.
+    /// The items one `bindItems` makes (page 212) for the field of `container` bound to `bound`,
+    /// with what is said of a member that gave no value and of a value its picture does not
+    /// read; a reason where it is declined.
+    ///
+    /// An item's value is converted by the field's bind picture as the field's own value is
+    /// (page 176: "When data is copied into the Form DOM the bind picture is used to convert it
+    /// into canonical format"), since the two are compared to say which item is chosen (ADR
+    /// 9652).
     fn items(
         &self,
         data: &Data<'_>,
+        container: usize,
         bind: &BindItems,
         bound: Option<DataNode>,
-    ) -> Result<(BoundItems, bool), &'static str> {
+    ) -> Result<(BoundItems, [Option<&'static str>; 2]), &'static str> {
         let value_ref = bind.value_ref.as_deref().ok_or(NO_VALUE_REF)?;
         if bind.connection.is_some() {
             return Err(BY_CONNECTION);
@@ -426,23 +438,31 @@ impl Merge<'_, '_> {
         let value_steps = relative(value_ref)?;
         let label_steps = bind.label_ref.as_deref().map(relative).transpose()?;
         let mut items = BoundItems::default();
-        let mut short = false;
+        let (mut short, mut unread) = (None, None);
         for member in members {
-            let text_at = |steps: &[(&str, Index)]| {
+            let text_at = |steps: &[(Cow<'_, str>, Index)]| {
                 data.follow(member, steps, true).map(|named| {
-                    let first = named.first();
-                    first.and_then(|&node| self.text_now(data, node))
+                    let node = *named.first()?;
+                    Some((node, self.text_now(data, node)?))
                 })
             };
-            let Some(value) = text_at(&value_steps)? else {
-                short = true;
+            let Some((node, value)) = text_at(&value_steps)? else {
+                short = Some(MEMBER_WITHOUT_VALUE);
                 continue;
+            };
+            let value = match self.by_bind_picture(data, container, node, &value) {
+                Ok(Some(canonical)) => canonical,
+                Ok(None) => value,
+                Err(_) => {
+                    unread = Some(ITEM_BY_PICTURE);
+                    value
+                }
             };
             // Page 212 has the value stand for the label where there is no labelRef; where one
             // is stated and names nothing in this member, the value stands for it too (ADR 7549).
             // not a repair: a choice, recorded in ADR 7549; the member's value is still read.
             let label = match &label_steps {
-                Some(steps) => text_at(steps)?,
+                Some(steps) => text_at(steps)?.map(|(_, label)| label),
                 None => None,
             }
             .unwrap_or_else(|| value.clone());
@@ -452,7 +472,7 @@ impl Merge<'_, '_> {
             items.values.push(value);
             items.labels.push(label);
         }
-        Ok((items, short))
+        Ok((items, [short, unread]))
     }
 
     /// The content of the data value `node` in the Data DOM as it now stands; `None` for a data

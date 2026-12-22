@@ -9,6 +9,7 @@
 //! 9615). What these leave — a list walked for each of many askers — is counted, and
 //! [`super::MAX_STEPS`] ends it.
 
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -680,11 +681,12 @@ impl<'a> Data<'a> {
     pub(super) fn follow(
         &self,
         start: DataNode,
-        steps: &[(&str, Index)],
+        steps: &[(Cow<'_, str>, Index)],
         now: bool,
     ) -> Result<Vec<DataNode>, &'static str> {
         let mut at = vec![start];
-        for (step, &(name, index)) in steps.iter().enumerate() {
+        for (step, (name, index)) in steps.iter().enumerate() {
+            let (name, index) = (name.as_ref(), *index);
             let last = step.saturating_add(1) == steps.len();
             let mut next = Vec::new();
             // `[*]` before a climb names siblings with one parent, named once.

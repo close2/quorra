@@ -48,6 +48,7 @@
 //! it is entered once; and a count is laid down within the layout's node budget, whose end is
 //! [`LayoutError::TooLarge`] and not a shorter form.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -475,13 +476,14 @@ struct Stated {
 
 /// An overflow target with the context its stating node gives it.
 fn scoped<'t, 's>(
-    (template, dom): (&'t Template, &'t FormDom),
+    (template, dom, searches): (&'t Template, &'t FormDom, &'t Cell<usize>),
     target: Option<(&'s str, Stated)>,
 ) -> Option<(&'s str, Scope<'t>)> {
     target.map(|(target, stated)| {
         let scope = Scope {
             template,
             dom,
+            searches,
             form: Some(stated.form),
             here: stated.template,
         };
@@ -1502,6 +1504,7 @@ impl<'a> Run<'a> {
         Scope {
             template: self.template,
             dom: self.dom,
+            searches: self.searches,
             form: Some(form),
             // not a repair: every Form DOM node the layout lays down is one of its own, and an
             //   index past the template's names no container, from which a SOM target names
@@ -2281,7 +2284,7 @@ impl<'a> Run<'a> {
             }
             let next_break = events.peek().map(|event| event.y);
             Self::pour_out(
-                (self.template, self.dom),
+                (self.template, self.dom, self.searches),
                 galley,
                 pager,
                 &mut bands,
@@ -2294,8 +2297,10 @@ impl<'a> Run<'a> {
                 break;
             }
             let target = overflow.target_at(galley, pour.top);
-            let Some(next) = pager.overflow_to(slot, scoped((self.template, self.dom), target))
-            else {
+            let Some(next) = pager.overflow_to(
+                slot,
+                scoped((self.template, self.dom, self.searches), target),
+            ) else {
                 self.exhausted(root, pager);
                 return Ok(bands);
             };
@@ -2319,7 +2324,7 @@ impl<'a> Run<'a> {
     /// lowest it may: with room above `floor` for its overflow trailer (page 320), and that
     /// trailer. One no lower than `top` says that nothing fits.
     fn cut_in(
-        trees: (&Template, &FormDom),
+        trees: (&Template, &FormDom, &Cell<usize>),
         galley: &Galley,
         pager: &Pager,
         overflow: &Overflow,
@@ -2352,7 +2357,7 @@ impl<'a> Run<'a> {
     /// boundary overridden — never past the next break — and the next content area's overflow
     /// leader chosen. `space` is what the content area has left, `end` the galley's end.
     fn pour_out(
-        trees: (&Template, &FormDom),
+        trees: (&Template, &FormDom, &Cell<usize>),
         galley: &Galley,
         pager: &mut Pager,
         bands: &mut Vec<Band>,
@@ -2513,7 +2518,7 @@ impl<'a> Run<'a> {
     /// cut below where the pour stands. A content area that already holds something above a
     /// break is not empty, and is left whatever the next takes, for the pour to ask there.
     fn next_takes(
-        trees: (&Template, &FormDom),
+        trees: (&Template, &FormDom, &Cell<usize>),
         galley: &Galley,
         pager: &mut Pager,
         overflow: &Overflow,

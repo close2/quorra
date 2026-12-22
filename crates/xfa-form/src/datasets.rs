@@ -273,7 +273,8 @@ impl Datasets {
     }
 
     /// The `xfa:data` element, where the packet holds one.
-    pub(crate) fn data(&self) -> Option<usize> {
+    #[must_use]
+    pub fn data(&self) -> Option<usize> {
         self.data
     }
 
@@ -427,13 +428,8 @@ impl Datasets {
             .get(target)
             .ok_or("its name points at no field of the XFA template")?;
         let binding = template.binding(target).map_err(str::to_owned)?;
-        let content = content(
-            template,
-            locales,
-            target,
-            &defaulted(config, container, &binding)?,
-            entered,
-        )?;
+        let written_as = defaulted(config, container, &binding)?;
+        let content = content(template, locales, target, &written_as, entered)?;
         writable(&content)?;
         if binding == Binding::Nothing {
             return Ok(());
@@ -478,6 +474,15 @@ impl Datasets {
                 }
             }
         };
+        if container.class == Class::ExclGroup
+            && let (Some(merged), Content::Text(on)) = (merged, &content)
+            && binds_a_group(merged.0, merged.1, target)
+        {
+            let group = (template, locales, config, container);
+            return self.keep_long_format(group, merged, nodes, on);
+        }
+        let content = through_picture(template, locales, target, &written_as, entered, content)?;
+        writable(&content)?;
         let node = match node {
             Target::Node(node) => node,
             Target::Attribute { node, value } => {
@@ -499,12 +504,6 @@ impl Datasets {
                 return Ok(());
             }
         };
-        if container.class == Class::ExclGroup
-            && let (Some(merged), Content::Text(on)) = (merged, &content)
-            && binds_a_group(merged.0, merged.1, target)
-        {
-            return self.keep_long_format((template, container), merged, nodes, on);
-        }
         let target_node = nodes.get_mut(node).ok_or("the data node vanished")?;
         if !target_node.children.is_empty() && !matches!(content, Content::Values(_)) {
             return Err(
@@ -524,10 +523,11 @@ impl Datasets {
 
     /// Writes the exclusion group `container`, whose data is a group holding a value for each
     /// button (page 197, Example 4.61's long exclusion format): the button whose on value is
-    /// `on` is given it and every other its off value.
+    /// `on` is given it and every other its off value, each written by the button's own bind
+    /// picture, or the config's for its data element (pages 176 and 527).
     fn keep_long_format(
         &self,
-        (template, container): (&Template, &Container),
+        (template, locales, config, container): (&Template, &LocaleSet, &Config, &Container),
         merged: Merged<'_>,
         nodes: &mut [Node],
         on: &str,
@@ -545,6 +545,14 @@ impl Datasets {
             };
             let value = item(field, 0);
             let value = if value == on { value } else { item(field, 1) };
+            let mut written_as = field.clone();
+            if written_as.pictures.bind.is_none()
+                && let Some(named) = nodes.get(node)
+            {
+                let default = config.bind_pictures().of(&named.name)?;
+                written_as.pictures.bind = default.map(str::to_owned);
+            }
+            let value = through_bind(template, locales, button, &written_as, &value)?;
             written.push((node, value));
         }
         for (node, value) in written {
@@ -920,6 +928,29 @@ impl Bindings<'_> {
             .map(Bound::Element))
     }
 
+    /// The packet's elements, which every [`Bound`] is an index into.
+    #[must_use]
+    pub fn tree(&self) -> &Tree {
+        &self.datasets.tree
+    }
+
+    /// Every binding the merge made to a node of the packet, in whatever record and however many
+    /// instances a container has: the template container and what one form node of it binds. None
+    /// where the merge does not answer, whose bindings [`Self::bound`] gives container by
+    /// container.
+    pub fn merged(&self) -> impl Iterator<Item = (usize, Bound)> + '_ {
+        self.form.iter().flat_map(|form| {
+            form.nodes().iter().enumerate().filter_map(|(at, node)| {
+                let bound = match form.data_of(at)? {
+                    DataNode::Element(element) => Bound::Element(element),
+                    DataNode::Attribute { element, at } => Bound::Attribute { element, at },
+                    DataNode::Created(_) => return None,
+                };
+                Some((node.template, bound))
+            })
+        })
+    }
+
     /// The text of the data value the field named `field` binds, as [`Datasets::value`] says. An
     /// exclusion group bound to a data group answers with the value of the button that is on:
     /// "both of the above data formats end up looking the same" (page 197).
@@ -1208,20 +1239,85 @@ fn typed(
             ));
         }
     }
-    if let Some(bind) = &pictures.bind {
-        return Ok(picture::format(
+    by_bind(container, locales, &canonical)
+}
+
+/// `content` as the data of the container `target` holds it. A text a person typed is written by
+/// the bind picture once its format test is passed ([`typed`]); every other content is the form's
+/// canonical value still, and is written by it here.
+fn through_picture(
+    template: &Template,
+    locales: &LocaleSet,
+    target: usize,
+    container: &Container,
+    entered: &Change,
+    content: Content,
+) -> Result<Content, String> {
+    let write = |value: &str| through_bind(template, locales, target, container, value);
+    Ok(match content {
+        Content::Text(text) if matches!(entered, Change::Text(_)) && !chosen(container) => {
+            Content::Text(text)
+        }
+        Content::Text(text) => Content::Text(write(&text)?),
+        Content::Values(values) => {
+            let written: Result<_, String> = values.iter().map(|value| write(value)).collect();
+            Content::Values(written?)
+        }
+    })
+}
+
+/// The canonical `value` of the container `target` as its data holds it: page 176, "the bind
+/// picture is used in the reverse direction to convert the data from canonical format into local
+/// format", whatever widget the value was chosen with (ADR 9652).
+fn through_bind(
+    template: &Template,
+    locales: &LocaleSet,
+    target: usize,
+    container: &Container,
+    value: &str,
+) -> Result<String, String> {
+    if value.is_empty() {
+        return Ok(String::new());
+    }
+    // not a repair: a container with no `ui` leaves the hint to its value type alone (page 1157).
+    let ui = container.ui.as_ref().map_or("", |(ui, _)| ui.as_str());
+    let canonical = Canonical {
+        value: value.to_owned(),
+        hint: value_hint(container, ui),
+        locale: locales.prevailing(template.locale(target)),
+    };
+    by_bind(container, locales, &canonical)
+}
+
+/// `canonical` written out by `container`'s bind picture, or as it is where there is none.
+fn by_bind(
+    container: &Container,
+    locales: &LocaleSet,
+    canonical: &Canonical,
+) -> Result<String, String> {
+    let written = match &container.pictures.bind {
+        None => None,
+        Some(bind) => picture::format(
             bind,
             canonical.hint,
             &canonical.locale,
             locales,
             &canonical.value,
         )
-        .map_err(|reason| format!("its bind picture cannot write its data: {reason}"))?
-        // not a repair: XFA 3.3 page 527, "if the data does not match the picture clause the
-        //   picture clause has no effect", so the canonical value is what is written.
-        .unwrap_or(canonical.value));
-    }
-    Ok(canonical.value)
+        .map_err(|reason| format!("its bind picture cannot write its data: {reason}"))?,
+    };
+    // not a repair: XFA 3.3 page 527, "if the data does not match the picture clause the
+    //   picture clause has no effect", so the canonical value is what is written.
+    Ok(written.unwrap_or_else(|| canonical.value.clone()))
+}
+
+/// Whether `container`'s value is one its form lists rather than one a person types.
+fn chosen(container: &Container) -> bool {
+    container.class == Class::ExclGroup
+        || matches!(
+            container.ui.as_ref().map(|(ui, _)| ui.as_str()),
+            Some("choiceList" | "checkButton")
+        )
 }
 
 /// A typed value in the Form DOM's canonical form, with what was read to get it there.
@@ -2015,6 +2111,19 @@ mod tests {
         assert!(large <= 5 * small, "{small} then {large}");
     }
 
+    /// The locale `en_US` as far as a currency picture reads it.
+    fn american() -> LocaleSet {
+        let set = parse(
+            b"<localeSet><locale name=\"en_US\"><numberSymbols>\
+              <numberSymbol name=\"decimal\">.</numberSymbol>\
+              <numberSymbol name=\"grouping\">,</numberSymbol></numberSymbols><currencySymbols>\
+              <currencySymbol name=\"symbol\">$</currencySymbol></currencySymbols></locale>\
+              </localeSet>",
+        )
+        .expect("well formed");
+        LocaleSet::read(Some((&set, 0)), None)
+    }
+
     /// Page 176: the bind picture writes a value into the data and reads it back, so that a packet
     /// this program saved merges to the value it was given.
     #[test]
@@ -2024,15 +2133,7 @@ mod tests {
             "<template><subform name=\"r\"><field name=\"f\"><ui><numericEdit/></ui>\
              <bind><picture>$z,zz9.99</picture></bind></field></subform></template>",
         );
-        let set = parse(
-            b"<localeSet><locale name=\"en_US\"><numberSymbols>\
-              <numberSymbol name=\"decimal\">.</numberSymbol>\
-              <numberSymbol name=\"grouping\">,</numberSymbol></numberSymbols><currencySymbols>\
-              <currencySymbol name=\"symbol\">$</currencySymbol></currencySymbols></locale>\
-              </localeSet>",
-        )
-        .expect("well formed");
-        let locales = LocaleSet::read(Some((&set, 0)), None);
+        let locales = american();
         // The field has no edit picture, so what is typed is parsed by the bind picture.
         let typed = Change::Text("$1,234.50".to_owned());
         let kept = packet("<r><f/></r>").keep(
@@ -2053,6 +2154,107 @@ mod tests {
             .filter_map(|n| n.value.as_deref())
             .collect();
         assert_eq!(values, ["1234.50"]);
+    }
+
+    /// Page 176's "reverse direction", for a value the form lists as for one a person types: a
+    /// choice, each choice of several, a check button's and an exclusion group's in either of its
+    /// formats are written by the bind picture, their own or the config's (page 527), and the
+    /// packet merges to the values the form holds.
+    #[test]
+    fn a_value_chosen_is_saved_through_its_bind_picture_and_read_back() {
+        use crate::merge::{FormDom, MergeOptions};
+        const PICTURE: &str = "<bind><picture>$z,zz9.99</picture></bind>";
+        let field = |name: &str, ui: &str, bind: &str, on: &str| {
+            format!(
+                "<field name=\"{name}\"><ui>{ui}</ui><value><decimal/></value>{bind}\
+                 <items><decimal>{on}</decimal><decimal>2.00</decimal></items></field>"
+            )
+        };
+        let check = "<checkButton/>";
+        let t = template(&format!(
+            "<template><subform name=\"r\">{}{}{}{}\
+             <exclGroup name=\"short\"><bind><picture>num{{$z,zz9.99}}</picture></bind>{}{}\
+             </exclGroup><exclGroup name=\"long\">{}{}</exclGroup>{}</subform></template>",
+            field("one", "<choiceList/>", PICTURE, "1234.50"),
+            field(
+                "some",
+                "<choiceList open=\"multiSelect\"/>",
+                PICTURE,
+                "1234.50"
+            ),
+            field("on", check, PICTURE, "1234.50"),
+            field("off", check, "", "1234.50"),
+            field("", check, "", "1234.50"),
+            field("", check, "", "1500.00"),
+            field("a", check, PICTURE, "1234.50"),
+            field("b", check, "", "1500.00"),
+            field(
+                "at",
+                "<choiceList/>",
+                "<bind match=\"dataRef\" ref=\"$record.held.at\"><picture>$z,zz9.99</picture></bind>",
+                "1234.50"
+            ),
+        ));
+        let locales = american();
+        let transform = |name: &str| {
+            format!("<transform ref=\"{name}\"><picture>$z,zz9.99</picture></transform>")
+        };
+        let config = Config::read(
+            &parse(
+                format!(
+                    "<config><present><common><data>{}{}</data></common></present></config>",
+                    transform("off"),
+                    transform("b")
+                )
+                .as_bytes(),
+            )
+            .expect("well formed"),
+        );
+        let choices = ["1234.50", "2.00"].map(str::to_owned).to_vec();
+        let kept = packet(
+            "<r><one/><some><value>x</value></some><on/><off/><short/><long><a></a><b>$1,500.00</b></long>\
+             <held at=\"\">x</held></r>",
+        )
+        .keep(
+            &t,
+            (&locales, &config),
+            &[
+                ("r[0].one[0]".to_owned(), Change::Text("1234.50".to_owned())),
+                ("r[0].some[0]".to_owned(), Change::Choices(choices)),
+                ("r[0].on[0]".to_owned(), Change::On("1234.50".to_owned())),
+                ("r[0].off[0]".to_owned(), Change::Off),
+                ("r[0].short[0]".to_owned(), Change::On("1500.00".to_owned())),
+                ("r[0].long[0]".to_owned(), Change::On("1234.50".to_owned())),
+                ("r[0].at[0]".to_owned(), Change::Text("1234.50".to_owned())),
+            ],
+        );
+        assert_eq!(kept.unkept, []);
+        let text = kept.text.expect("kept");
+        let data = "<r><one>$1,234.50</one><some><value>$1,234.50</value><value>$2.00</value>\
+                    </some><on>$1,234.50</on><off>$2.00</off><short>$1,500.00</short>\
+                    <long><a>$1,234.50</a><b>$2.00</b></long><held at=\"$1,234.50\">x</held></r>";
+        assert!(text.contains(data), "{text}");
+        let options = MergeOptions::new(t.merge_mode().clone(), &config, locales);
+        let form = FormDom::merge(&t, Some(&datasets(&text)), &options).expect("merges");
+        let values: Vec<_> = form
+            .nodes()
+            .iter()
+            .filter_map(|n| n.value.as_deref())
+            .filter(|value| !value.is_empty())
+            .collect();
+        assert_eq!(
+            values,
+            [
+                "1234.50",
+                "1234.50\n2.00",
+                "1234.50",
+                "2.00",
+                "1500.00",
+                "1234.50",
+                "2.00",
+                "1234.50"
+            ]
+        );
     }
 
     /// Page 197's long exclusion format: the group's value reads as its short format's would,

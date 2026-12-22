@@ -636,8 +636,9 @@ fn format_tests(
     let mut invalid = Vec::new();
     let mut verdicts = Vec::new();
     let mut sentences = Vec::new();
+    let mut names = template.names();
     for (name, value) in values {
-        let Some(target) = template.resolve(name) else {
+        let Ok(target) = names.resolve(name) else {
             continue;
         };
         if changed.is_some_and(|changed| !changed.contains(&target)) {
@@ -791,9 +792,11 @@ impl Resource {
         entered: &[String],
         kept: &mut Validity,
     ) -> (Vec<Vec<Invalid>>, Vec<String>) {
+        let mut names = self.template.names();
         let changed: BTreeSet<usize> = entered
             .iter()
-            .filter_map(|name| self.template.resolve(name))
+            // not a repair: a name that names no field of the template has no format test.
+            .filter_map(|name| names.resolve(name).ok())
             .collect();
         let (invalid, verdicts, sentences) =
             format_tests((&self.template, &self.locales), fields, Some(&changed));

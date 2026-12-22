@@ -361,11 +361,12 @@ fn host_error(refusal: &FormError) -> HostError {
         FormError::QualifiedReference { .. } | FormError::Parent => {
             HostError::Unsupported(sentence)
         }
-        FormError::OutOfText => HostError::Exceeded(sentence),
+        FormError::OutOfText | FormError::OutOfNames => HostError::Exceeded(sentence),
         FormError::EventObject
         | FormError::EventValue { .. }
         | FormError::Event(_)
         | FormError::NoSuchContainer
+        | FormError::RelativeIndex
         | FormError::HoldsNoValue { .. }
         | FormError::Unasked(_) => HostError::Refused(sentence),
     }

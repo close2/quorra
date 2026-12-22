@@ -154,6 +154,20 @@ struct Info {
 /// [`BmpError`]: a header, compression or depth not read, a malformed header, a bitmap past the
 /// bound, or data that ends early.
 pub fn decode(bytes: &[u8], max_pixels: u64) -> Result<Bitmap, BmpError> {
+    decode_counting(bytes, max_pixels, &mut 0)
+}
+
+/// [`decode`], `taken` holding the pixels it made room for, whether or not it then
+/// finished; zero where the header alone refused the file.
+///
+/// # Errors
+///
+/// [`decode`]'s.
+pub(crate) fn decode_counting(
+    bytes: &[u8],
+    max_pixels: u64,
+    taken: &mut u64,
+) -> Result<Bitmap, BmpError> {
     let file = bytes.get(..14).ok_or(BmpError::Headers)?;
     if file.get(..2) != Some(b"BM".as_slice()) {
         return Err(BmpError::NotBmp);
@@ -187,6 +201,7 @@ pub fn decode(bytes: &[u8], max_pixels: u64) -> Result<Bitmap, BmpError> {
     let pixels = u64::from(info.width).saturating_mul(u64::from(info.height));
     let reserved = usize::try_from(pixels.saturating_mul(4))
         .map_err(|_| BmpError::TooLarge(info.width, info.height))?;
+    *taken = pixels;
     let mut rgba = Vec::with_capacity(reserved);
     for row in 0..info.height {
         let stored = if info.bottom_up {

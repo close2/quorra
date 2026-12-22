@@ -24,7 +24,7 @@ use std::time::Duration;
 ///
 /// Different from every other worker's, so that a host started on the wrong program refuses it at
 /// its first nine bytes.
-pub const MAGIC: &[u8; 8] = b"PDFSCW04";
+pub const MAGIC: &[u8; 8] = b"PDFSCW05";
 
 /// This protocol as its greeting names it: [`MAGIC`], and the build stamp of the sources on both
 /// ends, which refuses a worker built from another tree (ADR 4123).

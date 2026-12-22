@@ -95,6 +95,7 @@
 //! against the same bound, so the work a merge does is bounded and not only what it keeps; and a
 //! trial kept has bound a data node, so a run of them ends with the data.
 
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -104,7 +105,7 @@ use super::config::{AdjustData, BindPictures, Config, Records};
 use super::datasets::Datasets;
 use super::locale::LocaleSet;
 use super::picture;
-use super::template::{Bind, Class, Container, Presence, Relation, Template};
+use super::template::{Bind, Class, Container, Presence, Relation, Template, terms};
 use super::xml::{self, Tree};
 use crate::PacketError;
 
@@ -626,7 +627,7 @@ fn wanted(c: &Container) -> Wanted {
 /// A `dataRef`'s SOM expression, read: the node it starts from and its steps.
 struct Reference<'r> {
     start: DataNode,
-    steps: Vec<(&'r str, Index)>,
+    steps: Vec<(Cow<'r, str>, Index)>,
 }
 
 /// Which of the nodes a step of a data reference names it takes.
@@ -664,26 +665,31 @@ const MAX_NAMED: usize = 1 << 20;
 
 /// The steps of a SOM expression's `rest`, its part after the node it starts from: each a name
 /// with its index. `..`, a class, or a step with no name is grammar not followed.
-fn steps(rest: &str) -> Result<Vec<(&str, Index)>, &'static str> {
-    if rest.contains("..") {
-        return Err(OUTSIDE_THE_GRAMMAR);
-    }
+fn steps(rest: &str) -> Result<Vec<(Cow<'_, str>, Index)>, &'static str> {
     let mut steps = Vec::new();
-    for step in rest.split('.') {
-        let (name, index) = match step.split_once('[') {
+    for step in terms(rest).map_err(|_| OUTSIDE_THE_GRAMMAR)? {
+        let (length, index) = match step.split_once('[') {
             Some((name, index)) => (
-                name,
+                name.len(),
                 match index.strip_suffix(']').ok_or(OUTSIDE_THE_GRAMMAR)?.trim() {
                     "*" => Index::Every,
                     // An index that is not a whole number is outside the grammar named.
                     index => Index::At(index.parse().map_err(|_| OUTSIDE_THE_GRAMMAR)?),
                 },
             ),
-            None => (step, Index::First),
+            None => (step.len(), Index::First),
+        };
+        let name = match step {
+            // not a repair: `length` is where the step's own `[` stands, or the step's end.
+            Cow::Borrowed(step) => Cow::Borrowed(step.get(..length).unwrap_or_default()),
+            Cow::Owned(mut step) => {
+                step.truncate(length);
+                Cow::Owned(step)
+            }
         };
         // A step names a node by its XML name, which starts with a letter or `_`: anything
-        // else (`#` for a class, an empty step, a `$` or `!` inside) is grammar not followed.
-        // `parent` is a property and not a list of nodes, so an index on it is too.
+        // else (`#` for a class, an empty step, as `..` has, a `$` or `!` inside) is grammar not
+        // followed. `parent` is a property and not a list of nodes, so an index on it is too.
         if !name.starts_with(|c: char| c.is_alphabetic() || c == '_')
             || (name == PARENT && !matches!(index, Index::First))
         {
@@ -706,7 +712,7 @@ fn after<'r>(reference: &'r str, head: &str) -> Option<&'r str> {
 }
 
 /// The steps of what [`after`] answered: none for a head alone, else those after its dot.
-fn steps_after(rest: &str) -> Result<Vec<(&str, Index)>, &'static str> {
+fn steps_after(rest: &str) -> Result<Vec<(Cow<'_, str>, Index)>, &'static str> {
     match rest.strip_prefix('.') {
         None if rest.is_empty() => Ok(Vec::new()),
         None => Err(OUTSIDE_THE_GRAMMAR),
@@ -1015,8 +1021,15 @@ impl<'t, 'd> Merge<'t, 'd> {
         // a page set's contents bind once every other container has, and a field in the
         // background takes no data value from one in the foreground.
         let mut background: Vec<usize> = Vec::new();
+        let mut attributes_matched = false;
         loop {
             let Some(task) = stack.pop() else {
+                // Every container of the foreground has taken what page 202's steps 1 and 2 give
+                // it, so step 3 follows here: a reference in the background shares an attribute
+                // a foreground field binds, as it shares an element, and does not take it first.
+                if !std::mem::replace(&mut attributes_matched, true) {
+                    self.match_attributes(first)?;
+                }
                 let Some(page_set) = background.pop() else {
                     break;
                 };
@@ -1086,7 +1099,6 @@ impl<'t, 'd> Merge<'t, 'd> {
                 }
             }
         }
-        self.match_attributes(first)?;
         // Page 203: "Re-normalization is not done in matchTemplate mode because it is not
         // necessary", every binding there being a direct match.
         if self.adjust_data == AdjustData::Renormalise && !self.match_template {
@@ -1487,7 +1499,7 @@ impl<'t, 'd> Merge<'t, 'd> {
         &mut self,
         container: usize,
         start: DataNode,
-        steps: &[(&str, Index)],
+        steps: &[(Cow<'_, str>, Index)],
         wanted: Wanted,
     ) -> Result<Named, &'static str> {
         let Some(data) = self.data.as_ref() else {
@@ -1501,7 +1513,7 @@ impl<'t, 'd> Merge<'t, 'd> {
         };
         if let Some(held) = self.named.get(&(start, container)) {
             data.look(steps.len());
-            if !data.made_since(held.made_ever, steps.iter().map(|&(name, _)| name)) {
+            if !data.made_since(held.made_ever, steps.iter().map(|(name, _)| name.as_ref())) {
                 return Ok(held.clone());
             }
         }
@@ -1733,7 +1745,7 @@ impl<'t, 'd> Merge<'t, 'd> {
         } else {
             let steps = steps(reference)?;
             let start = match steps.first() {
-                Some(&(name, _)) if name != PARENT => {
+                Some((name, _)) if name != PARENT => {
                     data.unqualified_start(scope()?, name, steps.len() == 1)
                 }
                 _ => scope()?,
@@ -1758,7 +1770,7 @@ impl<'t, 'd> Merge<'t, 'd> {
     fn create(
         &mut self,
         start: DataNode,
-        steps: &[(&str, Index)],
+        steps: &[(Cow<'_, str>, Index)],
         group: bool,
     ) -> Result<Option<DataNode>, &'static str> {
         let Some(data) = self.data.as_mut() else {
@@ -1767,7 +1779,8 @@ impl<'t, 'd> Merge<'t, 'd> {
         let mut at = start;
         let mut making = false;
         let made_before = data.created.len();
-        for (step, &(name, index)) in steps.iter().enumerate() {
+        for (step, (name, index)) in steps.iter().enumerate() {
+            let (name, index) = (name.as_ref(), *index);
             let last = step.saturating_add(1) == steps.len();
             if name == PARENT {
                 if making {
@@ -1843,6 +1856,8 @@ impl<'t, 'd> Merge<'t, 'd> {
         let value = match content {
             // Page 198: a multiple-selection choice list's value "is the concatenation of the
             // values of all of that node's children, with newlines between them".
+            // Each is read by the picture of the data element the list binds, as a save writes
+            // it.
             Some(Content::Group) if multiple => data.and_then(|node| {
                 let data = self.data.as_ref()?;
                 let values: Vec<String> = data
@@ -1852,6 +1867,10 @@ impl<'t, 'd> Merge<'t, 'd> {
                         Content::Text(text) => Some(text),
                         Content::Group | Content::Unfilled => None,
                     })
+                    .collect();
+                let values: Vec<String> = values
+                    .into_iter()
+                    .map(|text| self.canonical(container, node, text))
                     .collect();
                 Some(values.join("\n"))
             }),
@@ -1935,44 +1954,12 @@ impl<'t, 'd> Merge<'t, 'd> {
         self.text.get() <= MAX_FORM_TEXT
     }
 
-    /// The text of the data value `node` as the form node of `container` bound to it holds it.
-    ///
-    /// Page 176: "When data is copied into the Form DOM the bind picture is used to convert it
-    /// into canonical format", and page 527: where the container states no bind picture, the
-    /// config packet's `transform` for data elements of the node's name gives it one. "\[I\]f the
-    /// data does not match the picture clause the picture clause has no effect", so text it does
-    /// not match is kept, and so is text whose picture is not read, which is declined by name. A
-    /// rich value is markup and not data a picture describes (ADR 9617).
+    /// The text of the data value `node` as the form node of `container` bound to it holds it,
+    /// a picture that is not read declined by name.
     fn canonical(&mut self, container: usize, node: DataNode, text: String) -> String {
-        let (Some(c), Some((pictures, locales)), Some(data)) =
-            (self.template.get(container), self.bind_pictures, &self.data)
-        else {
-            return text;
-        };
-        if text.is_empty() || c.rich {
-            return text;
-        }
-        let picture = match (&c.pictures.bind, data.name(node)) {
-            (Some(picture), _) => Ok(Some(picture.as_str())),
-            (None, Some(name)) => pictures.of(name),
-            (None, None) => Ok(None),
-        };
-        let read = match picture {
-            Ok(None) => return text,
-            Ok(Some(picture)) => {
-                // not a repair: a container with no `ui` leaves the hint to its value type
-                //   alone (page 1157).
-                let ui = c.ui.as_ref().map_or("", |(ui, _)| ui.as_str());
-                let locale = locales.prevailing(self.template.locale(container));
-                let hint = super::datasets::value_hint(c, ui);
-                let mut steps = picture.len().saturating_add(text.len());
-                let read = picture::canonicalize_counting(
-                    picture, hint, &locale, locales, &text, &mut steps,
-                );
-                data.look(steps);
-                read
-            }
-            Err(reason) => Err(reason),
+        let read = match &self.data {
+            Some(data) => self.by_bind_picture(data, container, node, &text),
+            None => Ok(None),
         };
         match read {
             Ok(Some(canonical)) => canonical,
@@ -1988,6 +1975,54 @@ impl<'t, 'd> Merge<'t, 'd> {
                 text
             }
         }
+    }
+
+    /// `text`, of the data value `node`, converted by the bind picture of `container`; `None`
+    /// where it stays as it is written.
+    ///
+    /// Page 176: "When data is copied into the Form DOM the bind picture is used to convert it
+    /// into canonical format", and page 527: where the container states no bind picture, the
+    /// config packet's `transform` for data elements of the node's name gives it one. "\[I\]f the
+    /// data does not match the picture clause the picture clause has no effect", so text it does
+    /// not match is kept, and so is text whose picture is not read. A rich value is markup and
+    /// not data a picture describes (ADR 9617).
+    ///
+    /// # Errors
+    ///
+    /// Why the picture is not read.
+    fn by_bind_picture(
+        &self,
+        data: &Data<'_>,
+        container: usize,
+        node: DataNode,
+        text: &str,
+    ) -> Result<Option<String>, String> {
+        let (Some(c), Some((pictures, locales))) =
+            (self.template.get(container), self.bind_pictures)
+        else {
+            return Ok(None);
+        };
+        if text.is_empty() || c.rich {
+            return Ok(None);
+        }
+        let picture = match (&c.pictures.bind, data.name(node)) {
+            (Some(picture), _) => Some(picture.as_str()),
+            (None, Some(name)) => pictures.of(name)?,
+            (None, None) => None,
+        };
+        let Some(picture) = picture else {
+            return Ok(None);
+        };
+        // not a repair: a container with no `ui` leaves the hint to its value type alone (page
+        //   1157).
+        let ui = c.ui.as_ref().map_or("", |(ui, _)| ui.as_str());
+        let locale = locales.prevailing(self.template.locale(container));
+        let hint = super::datasets::value_hint(c, ui);
+        let mut steps = picture.len().saturating_add(text.len());
+        let read =
+            picture::canonicalize_counting(picture, hint, &locale, locales, text, &mut steps);
+        data.look(steps);
+        read
     }
 }
 
@@ -3587,6 +3622,37 @@ mod tests {
         );
         assert!(outline.contains("h[0] = \"A\" (Explicit)"), "{outline}");
         assert!(outline.contains("name[0] = \"A\" (Direct)"), "{outline}");
+    }
+
+    /// Page 202's step 3 gives the body's field the attribute of its name, and page 271 assigns the
+    /// page background to the form after the merge: a background field whose reference names that
+    /// attribute shares it.
+    #[test]
+    fn page_271s_background_field_takes_no_attribute_from_the_foreground() {
+        let (_, outline) = merged(
+            "<subform name=\"form\"><pageSet><pageArea>\
+             <field name=\"h\"><bind match=\"dataRef\" ref=\"$record.street.apt\"/></field>\
+             </pageArea></pageSet><field name=\"street\"/><field name=\"apt\"/></subform>",
+            Some("<form><street apt=\"7\">Main</street></form>"),
+        );
+        assert!(outline.contains("h[0] = \"7\" (Explicit)"), "{outline}");
+        assert!(outline.contains("apt[0] = \"7\" (Attribute)"), "{outline}");
+        assert!(
+            outline.contains("street[0] = \"Main\" (Direct)"),
+            "{outline}"
+        );
+    }
+
+    /// Page 105: a period escaped in a data reference is of the name, so the reference names one
+    /// data value and not a group with a value in it.
+    #[test]
+    fn page_105s_escaped_period_is_of_the_data_values_name() {
+        let (_, outline) = merged(
+            "<subform name=\"form\"><field name=\"h\">\
+             <bind match=\"dataRef\" ref=\"$record.My\\.childs-toy\"/></field></subform>",
+            Some("<form><My.childs-toy>A</My.childs-toy></form>"),
+        );
+        assert!(outline.contains("h[0] = \"A\" (Explicit)"), "{outline}");
     }
 
     /// How many data nodes the merge of `template` with `data` looks at.

@@ -23,8 +23,11 @@ pub enum PathError {
     /// `.[` or `.(`: a predicate (page 105).
     #[error("a predicate (page 105)")]
     Predicate,
-    /// A backslash: an escaped character (page 105).
-    #[error("an escaped character (page 105)")]
+    /// `.*`: every child node, whatever its name (page 100).
+    #[error("`.*`, every child node (page 100)")]
+    EveryChild,
+    /// A backslash that escapes no period and no dash, the two characters page 105 escapes.
+    #[error("a backslash that escapes no period or dash (page 105)")]
     EscapedCharacter,
     /// More names than [`Step::MAX_STEPS`].
     #[error("an expression of more than {max} names", max = Step::MAX_STEPS)]
@@ -204,6 +207,13 @@ pub enum FormError {
     /// The `parent` property (page 114).
     #[error("the property parent (page 114)")]
     Parent,
+    /// A relative index in a qualified reference (page 120).
+    #[error("a relative index in a qualified reference, which cannot infer one (page 120)")]
+    RelativeIndex,
+    /// The names the scripts ask for have taken more looking up than one form is given
+    /// ([`xfa_form::template::MAX_LISTED`]).
+    #[error("the form's names take more looking up than its scripts are given")]
+    OutOfNames,
     /// `$event` itself, an object whose properties a script reads (page 398).
     #[error("$event: an object, of which a script reads a property (XFA 3.3 page 398)")]
     EventObject,

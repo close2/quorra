@@ -969,7 +969,7 @@ fn a_bmp_is_drawn_and_an_offset_of_zero_is_a_repair_said() {
     for (offset, repaired) in [(54, None), (0, Some("model/xfa-bmp-offset-zero"))] {
         let mut content = image(Aspect::Actual, bmp(offset)).content;
         content.content_type = Some("image/bmp".to_owned());
-        let decoded = super::picture::decoded(&content, 1 << 28).expect("decoded");
+        let decoded = super::picture::decoded(&content, 1 << 28, &mut 0).expect("decoded");
         assert_eq!(decoded.actual, (2.0, 1.0));
         assert_eq!(
             *decoded.image.data,
@@ -1029,7 +1029,7 @@ fn a_tiff_and_a_gif_are_drawn_through_the_layout() {
     ] {
         let mut placed = image(Aspect::Actual, data);
         placed.content.content_type = Some(content_type.to_owned());
-        let decoded = super::picture::decoded(&placed.content, 1 << 28).expect("decoded");
+        let decoded = super::picture::decoded(&placed.content, 1 << 28, &mut 0).expect("decoded");
         assert_eq!(decoded.actual, (2.0, 1.0), "{content_type}");
         assert_eq!(*decoded.image.data, expected, "{content_type}");
         let (list, refused) = field(None, Some(placed));
@@ -1068,6 +1068,44 @@ fn a_page_decodes_a_picture_once_and_holds_all_of_them_to_one_budget() {
     );
 }
 
+/// A picture whose data ends early is charged like one that decodes, in every format: its decoder
+/// made room for its samples before it found the end. One its header refuses is charged nothing.
+#[test]
+fn a_picture_that_does_not_decode_is_charged_to_its_pages_budget() {
+    let unbase64 = |content: &str| super::picture::base64(content).expect("base64");
+    let short = |bytes: Vec<u8>, lost: usize| {
+        let kept = bytes.len() - lost;
+        encoded(&bytes[..kept])
+    };
+    let mut png = Vec::new();
+    let mut encoder = png::Encoder::new(&mut png, 2, 1);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().expect("header");
+    writer
+        .write_chunk(png::chunk::IDAT, &[0x78])
+        .expect("a chunk");
+    drop(writer);
+    // The TIFF of `tiff` packs its strip by its compression; the GIF loses its trailer and the
+    // end of its image data.
+    for (kind, data) in [("PNG", encoded(&png)), ("GIF", short(unbase64(&gif()), 3))] {
+        let broken = image(Aspect::Fit, data);
+        let whole = image(Aspect::Fit, tiff());
+        let mut pictures = super::Pictures::within(3);
+        let refusal = pictures.of(&broken.content).expect_err(kind).to_owned();
+        assert!(!refusal.contains("samples"), "{kind}: {refusal}");
+        let refusal = pictures.of(&whole.content).expect_err("one sample is left");
+        assert!(refusal.contains("leave 1 of"), "{kind}: {refusal}");
+    }
+    let past = image(Aspect::Fit, tiff());
+    let mut pictures = super::Pictures::within(1);
+    let refusal = pictures.of(&past.content).expect_err("two samples");
+    assert!(refusal.contains("leave 1 of"), "{refusal}");
+    let one = image(Aspect::Fit, encoded(&png));
+    let refusal = pictures.of(&one.content).expect_err("two samples");
+    assert!(refusal.contains("leave 1 of"), "{refusal}");
+}
+
 /// A grey PNG is held to the samples every image is held to by its header's grid, though each of
 /// its pixels is one byte where it is decoded: 16385 by 16385 is past 2^28.
 #[test]
@@ -1082,8 +1120,12 @@ fn a_grey_png_past_the_bound_is_refused_by_its_header() {
         .write_chunk(png::chunk::IDAT, &[0x78])
         .expect("a chunk");
     drop(writer);
-    let refusal = super::picture::decoded(&image(Aspect::Fit, encoded(&bytes)).content, 1 << 28)
-        .expect_err("past the bound");
+    let refusal = super::picture::decoded(
+        &image(Aspect::Fit, encoded(&bytes)).content,
+        1 << 28,
+        &mut 0,
+    )
+    .expect_err("past the bound");
     assert!(
         refusal.contains("16385 by 16385 samples, past the bound"),
         "{refusal}"

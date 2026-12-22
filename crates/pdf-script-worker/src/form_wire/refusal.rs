@@ -54,6 +54,8 @@ pub(super) fn put_form_error(out: &mut Vec<u8>, error: &FormError) {
             out.push(8);
             put_text(out, sentence);
         }
+        FormError::RelativeIndex => out.push(9),
+        FormError::OutOfNames => out.push(10),
     }
 }
 
@@ -79,6 +81,8 @@ pub(super) fn read_form_error(reader: &mut Reader<'_>) -> Result<FormError, Wire
                 .ok_or(WireError::Invalid("container class"))?,
         },
         8 => FormError::Unasked(read_text(reader)?),
+        9 => FormError::RelativeIndex,
+        10 => FormError::OutOfNames,
         _ => return Err(WireError::Invalid("form refusal")),
     })
 }
@@ -278,6 +282,8 @@ mod tests {
                 name: "$data".to_owned(),
             },
             FormError::Parent,
+            FormError::RelativeIndex,
+            FormError::OutOfNames,
             FormError::EventObject,
             FormError::EventValue {
                 property: event(),
@@ -293,6 +299,8 @@ mod tests {
             match listed {
                 FormError::QualifiedReference { .. }
                 | FormError::Parent
+                | FormError::RelativeIndex
+                | FormError::OutOfNames
                 | FormError::EventObject
                 | FormError::EventValue { .. }
                 | FormError::Event(_)
@@ -323,7 +331,7 @@ mod tests {
     #[test]
     fn an_unknown_tag_is_refused_by_name() {
         let read = |bytes: &[u8]| read_form_error(&mut Reader { rest: bytes });
-        assert_eq!(read(&[9]), Err(WireError::Invalid("form refusal")));
+        assert_eq!(read(&[11]), Err(WireError::Invalid("form refusal")));
         assert_eq!(read(&[4, 16]), Err(WireError::Invalid("event refusal")));
         assert_eq!(read(&[7, 7]), Err(WireError::Invalid("container class")));
     }

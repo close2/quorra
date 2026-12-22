@@ -294,6 +294,33 @@ fn page_212_a_relative_ref_without_label_ref_labels_by_value() {
     );
 }
 
+/// Page 176: data copied into the Form DOM is converted "into canonical format" by the bind
+/// picture, an item's value as the field's own, so that the two are one text where the data is.
+#[test]
+fn page_176s_bind_picture_reads_the_values_of_bound_items() {
+    let (template, form) = merged(
+        "<subform name=\"main\"><field name=\"day\">\
+         <bindItems ref=\"$data.main.days.d[*]\" valueRef=\"on\"/>\
+         <bind><picture>date{DD/MM/YYYY}</picture></bind>\
+         <ui><choiceList/></ui></field></subform>",
+        "<main><days><d><on>24/12/2004</on></d><d><on>25/12/2004</on></d><d><on>soon</on></d>\
+         </days><day>25/12/2004</day></main>",
+    );
+    let days: Vec<String> = ["2004-12-24", "2004-12-25", "soon"]
+        .map(str::to_owned)
+        .to_vec();
+    assert_eq!(
+        items(&template, &form, "day"),
+        Some(BoundItems {
+            values: days.clone(),
+            labels: days,
+        })
+    );
+    let field = form.node(node(&template, &form, "day")).expect("field");
+    assert_eq!(field.value, Some("2004-12-25"));
+    assert!(form.declined().is_empty(), "{:?}", form.declined());
+}
+
 /// Page 212: the property "is ignored unless the field has a suitable user interface" — a text
 /// field's `bindItems` makes no items and is not declined.
 #[test]

@@ -20,7 +20,9 @@ use std::collections::BTreeSet;
 
 use super::Resource;
 use xfa_form::datasets::Change;
-use xfa_form::template::{Class, Container, Language, Override, Template};
+use xfa_form::template::{
+    Class, Container, Language, Names, Override, Template, Unresolved, terms,
+};
 
 pub use activate::{
     Activation, Ended, FormLanguage, FormSubmit, Invalid, Level, Limits, MAX_SUBMITS, Overridden,
@@ -75,15 +77,15 @@ impl Step {
     pub const MAX_NAME_BYTES: usize = 4096;
 
     /// A SOM expression in a string, as the steps [`Form::resolve`] takes: names joined by `.`,
-    /// each with an optional `[n]`, `[*]`, `[+n]` or `[-n]`, a leading `$` for the script's own
-    /// container (XFA 3.3 pages 94–96 and 114–115). A JavaScript script hands one to the host as a
+    /// each with an optional `[n]`, `[*]`, `[+n]` or `[-n]`, a period or a dash of a name escaped
+    /// (page 105), a leading `$` for the script's own container (XFA 3.3 pages 94–96 and 114–115). A JavaScript script hands one to the host as a
     /// string, and an event's `ref` states one (page 706).
     ///
     /// # Errors
     ///
     /// The [`PathError`] naming the part of SOM this reader does not take in a string: the
     /// descendant separator `..` (page 104), the class separator `.#` (page 96), a predicate (page
-    /// 105) and an escaped character, each refused by name, and an expression past the bounds.
+    /// 105) and `.*` (page 100), each refused by name, and an expression past the bounds.
     pub fn path(text: &str) -> Result<Vec<Self>, PathError> {
         if text.contains("..") {
             return Err(PathError::DescendantSeparator);
@@ -94,16 +96,13 @@ impl Step {
         if text.contains(".[") || text.contains(".(") {
             return Err(PathError::Predicate);
         }
-        if text.contains('\\') {
-            return Err(PathError::EscapedCharacter);
-        }
         let mut steps = Vec::new();
-        for part in text.split('.') {
+        for part in terms(text).map_err(|_| PathError::EscapedCharacter)? {
             if steps.len() >= Self::MAX_STEPS {
                 return Err(PathError::TooManyNames);
             }
             let (name, occurrence) = match part.split_once('[') {
-                None => (part, Occurrence::Same),
+                None => (part.as_ref(), Occurrence::Same),
                 Some((name, index)) => {
                     let index =
                         index
@@ -117,6 +116,9 @@ impl Step {
             let name = name.trim();
             if name.is_empty() {
                 return Err(PathError::EmptyName);
+            }
+            if name == "*" {
+                return Err(PathError::EveryChild);
             }
             if name.len() > Self::MAX_NAME_BYTES {
                 return Err(PathError::NameTooLong);
@@ -173,6 +175,9 @@ pub struct Calculation {
 #[derive(Debug, Clone)]
 pub struct Form<'a> {
     template: &'a Template,
+    /// The template's containers by name, looked up for every path a script asks and bounded over
+    /// all of them.
+    lookup: RefCell<Names<'a>>,
     values: Vec<Scalar>,
     names: Vec<Option<String>>,
     assigned: Vec<bool>,
@@ -250,6 +255,7 @@ impl<'a> Form<'a> {
         let size = template.container_count();
         let mut form = Self {
             template,
+            lookup: RefCell::new(template.names()),
             values: vec![Scalar::Null; size],
             names: vec![None; size],
             assigned: vec![false; size],
@@ -260,7 +266,7 @@ impl<'a> Form<'a> {
             event: None,
         };
         for (name, change) in fields {
-            let Some(at) = template.resolve(name) else {
+            let Ok(at) = form.lookup.get_mut().resolve(name) else {
                 continue;
             };
             let Some(container) = template.get(at) else {
@@ -297,15 +303,19 @@ impl<'a> Form<'a> {
 
     /// The containers `path` names from the script container `here`.
     ///
-    /// A path starting `$` is qualified and relative to `here` (page 114); any other starts the
-    /// search of page 114 at the first name, and an omitted index takes the index of `here`
-    /// among its same-named siblings where the name matches several (page 115). An empty list is
-    /// a path that names nothing.
+    /// A path starting `$` is qualified and relative to `here` (page 114), and an omitted index in
+    /// it is `[0]` (page 119). Any other starts the search of page 114 at the first name, and an
+    /// omitted index among several matches is lent by the node of `here`'s own full name at the
+    /// same level (pages 115–119): in Example 3.41 `Distance.Distances.Cell`, asked from
+    /// `Times[3].Cell[2]`, is `Distances[3].Cell[2]`. A name below the level of `here` has no such
+    /// node, and takes `[0]`. An empty list is a path that names nothing.
     ///
     /// # Errors
     ///
     /// The [`FormError`] naming the part of SOM this form does not follow: a qualified reference
-    /// other than `$`, the `parent` property, and a property of `$event` refused.
+    /// other than `$`, a relative index in a qualified one, the `parent` property, and a property
+    /// of `$event` refused; and [`FormError::OutOfNames`] once the form's scripts have spent what
+    /// looking names up is bounded to.
     pub fn resolve(&self, here: usize, path: &[Step]) -> Result<Vec<usize>, FormError> {
         let found = self.resolve_path(here, path)?;
         // A property of `$event` is no container, so nothing that reads it depends on it.
@@ -323,13 +333,13 @@ impl<'a> Form<'a> {
         };
         let qualified = first.name == "$";
         if first.name == "$event" {
-            return self.resolve_event(here, rest);
+            return self.resolve_event(rest);
         }
         if first.name == "xfa"
             && let Some((event, rest)) = rest.split_first()
             && event.name == "event"
         {
-            return self.resolve_event(here, rest);
+            return self.resolve_event(rest);
         }
         if !qualified && (first.name.starts_with(['$', '!']) || first.name == "xfa") {
             return Err(FormError::QualifiedReference {
@@ -339,48 +349,66 @@ impl<'a> Form<'a> {
         if rest.iter().any(|step| step.name == "parent") {
             return Err(FormError::Parent);
         }
-        let current = if qualified {
-            vec![here]
-        } else {
-            self.select(
-                &self.template.unqualified(here, &first.name),
-                first.occurrence,
-                here,
-                true,
-            )
-        };
-        Ok(self.descend(current, rest, here, !qualified))
-    }
-
-    /// The containers each step of `steps` names within those before it.
-    fn descend(
-        &self,
-        mut current: Vec<usize>,
-        steps: &[Step],
-        here: usize,
-        inferred: bool,
-    ) -> Vec<usize> {
-        for step in steps {
+        if qualified {
+            return self.descend(vec![here], rest);
+        }
+        let out = |_: Unresolved| FormError::OutOfNames;
+        let mut names = self.lookup.borrow_mut();
+        let (matches, beside) = names.scope(here, &first.name).map_err(out)?;
+        let mut current = Vec::new();
+        let level = beside.first().copied();
+        take(&mut current, &matches, first.occurrence, || {
+            level.map_or(Ok(0), |level| names.own_index(level))
+        })
+        .map_err(out)?;
+        names.spend(current.len()).map_err(out)?;
+        for (k, step) in rest.iter().enumerate() {
+            // The step after the first is one level further down the container's own name.
+            let level = beside.get(k.saturating_add(1)).copied();
             let mut next = Vec::new();
             for &node in &current {
-                let named = self.template.named_within(Some(node), &step.name);
-                next.extend(self.select(&named, step.occurrence, here, inferred));
+                let matches = names.named(Some(node), &step.name).map_err(out)?;
+                take(&mut next, &matches, step.occurrence, || {
+                    level.map_or(Ok(0), |level| names.own_index(level))
+                })
+                .map_err(out)?;
             }
+            names.spend(next.len()).map_err(out)?;
             current = next;
         }
-        current
+        Ok(current)
+    }
+
+    /// The containers each step of `steps` names within those before it, in a qualified path: an
+    /// omitted index is `[0]` (page 119), and a relative one has none to move (page 120).
+    fn descend(&self, mut current: Vec<usize>, steps: &[Step]) -> Result<Vec<usize>, FormError> {
+        let out = |_: Unresolved| FormError::OutOfNames;
+        let mut names = self.lookup.borrow_mut();
+        for step in steps {
+            if matches!(step.occurrence, Occurrence::Relative(_)) {
+                return Err(FormError::RelativeIndex);
+            }
+            let mut next = Vec::new();
+            for &node in &current {
+                let matches = names.named(Some(node), &step.name).map_err(out)?;
+                take(&mut next, &matches, step.occurrence, || Ok(0)).map_err(out)?;
+            }
+            names.spend(next.len()).map_err(out)?;
+            current = next;
+        }
+        Ok(current)
     }
 
     /// What a path after `$event` or `xfa.event` names (XFA 3.3 pages 398–404): `target` is the
     /// container the event happened on, the rest of the path continuing from it, and any other
     /// property the node it is, which is a value and has nothing within it.
-    fn resolve_event(&self, here: usize, rest: &[Step]) -> Result<Vec<usize>, FormError> {
+    fn resolve_event(&self, rest: &[Step]) -> Result<Vec<usize>, FormError> {
         let Some((property, rest)) = rest.split_first() else {
             return Err(FormError::EventObject);
         };
         let containers = self.template.container_count();
         match event::property(self.event.as_ref(), containers, &property.name)? {
-            event::Named::Target(target) => Ok(self.descend(vec![target], rest, here, false)),
+            event::Named::Target(target) => self.descend(vec![target], rest),
             event::Named::Property(_) if !rest.is_empty() => Err(FormError::EventValue {
                 property: property.name.clone(),
                 rest: rest
@@ -402,42 +430,6 @@ impl<'a> Form<'a> {
     #[must_use]
     pub fn event(&self) -> Option<&Event> {
         self.event.as_ref()
-    }
-
-    /// The matches `occurrence` selects; `inferred` lets an omitted index among several matches
-    /// take `here`'s own (page 115), else the first match stands.
-    fn select(
-        &self,
-        matches: &[usize],
-        occurrence: Occurrence,
-        here: usize,
-        inferred: bool,
-    ) -> Vec<usize> {
-        let at = |index: i64| {
-            // not a repair: an index a script supplied, outside the matches it addresses, selects
-            // nothing; not a file value.
-            usize::try_from(index)
-                .ok()
-                .and_then(|index| matches.get(index).copied())
-                .into_iter()
-                .collect()
-        };
-        match occurrence {
-            Occurrence::Every => matches.to_vec(),
-            Occurrence::At(index) => at(index),
-            Occurrence::Relative(by) => {
-                // not a repair: a count of this reader's own nodes widened for the script's
-                // arithmetic, not a file value.
-                let own = i64::try_from(self.template.own_index(here)).unwrap_or(i64::MAX);
-                at(own.saturating_add(by))
-            }
-            Occurrence::Same if matches.len() <= 1 => matches.to_vec(),
-            Occurrence::Same if inferred => {
-                // not a repair: the same count of this reader's own nodes, widened.
-                at(i64::try_from(self.template.own_index(here)).unwrap_or(i64::MAX))
-            }
-            Occurrence::Same => at(0),
-        }
     }
 
     /// The value the container `node` holds; null for one that holds none.
@@ -553,6 +545,41 @@ impl<'a> Form<'a> {
     }
 }
 
+/// Adds to `out` the ones of `matches` that `occurrence` selects, `inferred` giving the index page
+/// 115 infers where it states none and there are several, and the one page 120 moves a relative
+/// index from.
+fn take(
+    out: &mut Vec<usize>,
+    matches: &[usize],
+    occurrence: Occurrence,
+    inferred: impl FnOnce() -> Result<usize, Unresolved>,
+) -> Result<(), Unresolved> {
+    let index = match occurrence {
+        Occurrence::Every => {
+            out.extend_from_slice(matches);
+            return Ok(());
+        }
+        Occurrence::At(index) => index,
+        // Page 116: "that single occurrence is always found".
+        Occurrence::Same if matches.len() <= 1 => 0,
+        // not a repair: a count of this reader's own nodes widened for the script's arithmetic,
+        // not a file value.
+        Occurrence::Same => i64::try_from(inferred()?).unwrap_or(i64::MAX),
+        Occurrence::Relative(by) => {
+            // not a repair: the same count, widened.
+            let unadorned = i64::try_from(inferred()?).unwrap_or(i64::MAX);
+            unadorned.saturating_add(by)
+        }
+    };
+    // not a repair: an index outside the matches it addresses selects nothing; not a file value.
+    out.extend(
+        usize::try_from(index)
+            .ok()
+            .and_then(|index| matches.get(index).copied()),
+    );
+    Ok(())
+}
+
 /// Whether the container's `value` holds a numeric element.
 fn numeric(container: &Container) -> bool {
     matches!(
@@ -578,4 +605,143 @@ fn scalar(container: &Container, change: &Change) -> Scalar {
         return Scalar::Number(number);
     }
     Scalar::Text(text.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    //! Each expected answer is XFA 3.3 chapter 3's, under its page.
+
+    use xfa_form::template::Template;
+    use xfa_form::xml::parse;
+
+    use super::{Form, FormError, PathError, Step};
+
+    fn template(text: &str) -> Template {
+        let tree = parse(text.as_bytes()).expect("well formed");
+        Template::read(&tree, 0)
+    }
+
+    /// The containers `path` names from the one named `here`, both from the root by index.
+    fn named(form: &Form<'_>, here: &str, path: &str) -> Result<Vec<usize>, FormError> {
+        let here = form.template.resolve(here).expect(here);
+        form.resolve(here, &Step::path(path).expect(path))
+    }
+
+    /// Page 117's Example 3.41: two tables of five rows of five cells.
+    fn tables() -> Template {
+        let row = |name: &str| {
+            format!(
+                "<subform name=\"{name}\">{}</subform>",
+                "<field name=\"Cell\"/>".repeat(5)
+            )
+        };
+        template(&format!(
+            "<template><subform name=\"Trip\"><field name=\"Speed\"/>\
+             <subform name=\"Distance\">{}</subform><subform name=\"Time\">{}</subform>\
+             </subform></template>",
+            row("Distances").repeat(5),
+            row("Times").repeat(5)
+        ))
+    }
+
+    /// Page 118's steps 4 and 5: from `Times[3].Cell[2]` the row takes the row's index and the
+    /// cell the cell's; step 7: `Speed`, the only one, needs none.
+    #[test]
+    fn example_3_41_lends_each_step_the_index_of_its_own_level() {
+        let t = tables();
+        let form = Form::new(&t, &[]);
+        let one = |path: &str| vec![t.resolve(path).expect(path)];
+        let from = |path| named(&form, "Trip.Time.Times[3].Cell[2]", path);
+        assert_eq!(
+            from("Distance.Distances.Cell"),
+            Ok(one("Trip.Distance.Distances[3].Cell[2]"))
+        );
+        assert_eq!(from("Speed"), Ok(one("Trip.Speed")));
+        // Page 120: a relative index moves the one the step would have had.
+        assert_eq!(
+            from("Distance.Distances[-1].Cell[+1]"),
+            Ok(one("Trip.Distance.Distances[2].Cell[3]"))
+        );
+    }
+
+    /// Page 119: a reference that reaches below the script's container takes `[0]` there, and so
+    /// does every step of a qualified one, in which page 120 allows no relative index.
+    #[test]
+    fn a_step_with_no_level_to_borrow_from_takes_the_first() {
+        let t = tables();
+        let form = Form::new(&t, &[]);
+        let one = |path: &str| Ok(vec![t.resolve(path).expect(path)]);
+        assert_eq!(
+            named(&form, "Trip.Time.Times[2]", "Distance.Distances.Cell"),
+            one("Trip.Distance.Distances[2].Cell[0]")
+        );
+        assert_eq!(
+            named(&form, "Trip.Time.Times[2]", "Cell"),
+            one("Trip.Time.Times[2].Cell[0]")
+        );
+        assert_eq!(
+            named(&form, "Trip.Time.Times[2]", "$.Cell"),
+            one("Trip.Time.Times[2].Cell[0]")
+        );
+        assert_eq!(
+            named(&form, "Trip.Time.Times[2]", "$.Cell[+1]"),
+            Err(FormError::RelativeIndex)
+        );
+    }
+
+    /// Page 95: "It is as though the nameless subform was removed and its children adopted by the
+    /// nameless subform's parent", so the fields of three nameless rows count together, and a
+    /// `Total` of the third row lends `Units` the index 2.
+    #[test]
+    fn a_nameless_subforms_fields_are_its_parents() {
+        let t = template(&format!(
+            "<template><subform name=\"Receipt\">{}</subform></template>",
+            "<subform><field name=\"Units\"/><field name=\"Units\"/><field name=\"Total\"/></subform>"
+                .repeat(3)
+        ));
+        let form = Form::new(&t, &[]);
+        assert_eq!(
+            named(&form, "Receipt.Total[2]", "Units"),
+            Ok(vec![t.resolve("Receipt.Units[2]").expect("a third")])
+        );
+    }
+
+    /// Pages 100 and 105: `.*` is refused by name rather than read as a container so named, and an
+    /// escaped period is of the name it stands in.
+    #[test]
+    fn every_child_is_refused_and_an_escaped_period_is_read() {
+        assert_eq!(Step::path("Receipt.*"), Err(PathError::EveryChild));
+        assert_eq!(Step::path(r"Toys.a\b"), Err(PathError::EscapedCharacter));
+        let t = template(
+            "<template><subform name=\"Toys\"><field name=\"My.childs-toy\"/></subform></template>",
+        );
+        let form = Form::new(&t, &[]);
+        assert_eq!(
+            named(&form, "Toys", r"My\.childs-toy"),
+            Ok(vec![t.resolve(r"Toys.My\.childs-toy").expect("the toy")])
+        );
+    }
+
+    /// The names a form's scripts ask for are looked up under one bound, however many questions
+    /// there are: ten thousand questions over ten thousand nameless subforms list them once, and
+    /// a form that has spent its bound refuses the next by name.
+    #[test]
+    fn a_forms_questions_are_bounded_together() {
+        let t = template(&format!(
+            "<template><subform name=\"top\"><field name=\"here\"/>{}</subform></template>",
+            "<subform><field name=\"row\"/></subform>".repeat(10_000)
+        ));
+        let form = Form::new(&t, &[]);
+        form.lookup.replace(t.names().bounded(200_000));
+        let here = t.resolve("top.here").expect("the field");
+        let ask = |path: &str| form.resolve(here, &Step::path(path).expect(path));
+        for _ in 0..10_000 {
+            assert_eq!(ask("absent"), Ok(Vec::new()));
+        }
+        let mut ended = Ok(Vec::new());
+        for _ in 0..200 {
+            ended = ask("row[*]");
+        }
+        assert_eq!(ended, Err(FormError::OutOfNames));
+    }
 }

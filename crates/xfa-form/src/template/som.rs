@@ -2,8 +2,8 @@
 //! DOM's instances: which container, draw or content area a SOM expression names.
 //!
 //! Three callers ask. An XFAF form's PDF field name is a SOM expression from the root (pages
-//! 72–73, [`Template::resolve`]); a script's unqualified name is searched for by page 114's order
-//! ([`Template::unqualified`]); and a layout target — a break's `target` (page 360), an overflow's
+//! 72–73, [`Names::resolve`]); a script's unqualified name is searched for by page 114's order
+//! ([`Names::scope`]); and a layout target — a break's `target` (page 360), an overflow's
 //! `target` (pages 366 and 791) and a leader or trailer (page 322) — names a page area, a content
 //! area or a subform, "evaluated in the context of the object that is currently being laid down"
 //! (page 360), which [`Template::resolve_from`] and [`FormDom::resolve_from`] answer.
@@ -36,10 +36,20 @@
 //! **The bound.** A template is untrusted (principle 3): an expression longer than
 //! [`MAX_EXPRESSION`] bytes or of more than [`MAX_STEPS`] steps is declined, and so is a search
 //! that visits more than [`MAX_VISITS`] nodes; a transparent subtree is walked with an explicit
-//! stack, never the call stack.
+//! stack, never the call stack. A template may state any number of expressions, so each caller
+//! that resolves many holds them to one bound between them: a layout to [`MAX_SEARCHED`], the
+//! names of a form's fields and its scripts' paths to [`MAX_LISTED`], and a packet's prototype
+//! references to `MAX_REFERENCED` of the `prototype` module (ADR 9649).
 
+mod names;
 mod properties;
+mod terms;
 
+pub use names::{Located, MAX_LISTED, Names};
+pub use terms::{StrayEscape, terms};
+
+use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::BTreeMap;
 
 use super::{Class, Member, Template};
@@ -54,6 +64,11 @@ pub const MAX_STEPS: usize = 64;
 /// The most nodes one resolution visits, transparent subtrees and the levels of page 114's
 /// search together.
 pub const MAX_VISITS: usize = 1 << 18;
+
+/// The most nodes the targets of one layout visit between them. A target a row states is resolved
+/// for each instance of the row, among all of them where only the Form DOM can count them, so a
+/// table of ten thousand rows asks for a hundred million.
+pub const MAX_SEARCHED: usize = 1 << 28;
 
 /// A node a SOM expression names in the template.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -198,12 +213,12 @@ pub(super) enum Index {
 }
 
 /// One step: a name or a `#class`, with the index it states.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(super) struct Step<'e> {
     /// Whether the step is `#class` (page 96).
     pub(super) class: bool,
     /// The name or the class, without its `#` or index.
-    pub(super) name: &'e str,
+    pub(super) name: Cow<'e, str>,
     /// The index it states.
     pub(super) index: Index,
 }
@@ -212,6 +227,19 @@ pub(super) struct Step<'e> {
 struct Budget(usize);
 
 impl Budget {
+    /// One resolution's visits, [`MAX_VISITS`] or what is `left` of its caller's where that is
+    /// fewer.
+    fn of(left: &Cell<usize>) -> Self {
+        Self(left.get().min(MAX_VISITS))
+    }
+
+    /// Takes what a resolution handed [`Self::of`] `left` visited out of it.
+    fn spent(&self, left: &Cell<usize>) {
+        let handed = left.get().min(MAX_VISITS);
+        // not a repair: a budget only falls, so what is left of the hand-out is never past it.
+        left.set(left.get().saturating_sub(handed.saturating_sub(self.0)));
+    }
+
     fn spend(&mut self) -> Result<(), Unresolved> {
         self.0 = self
             .0
@@ -245,7 +273,15 @@ pub(super) fn parse(expression: &str) -> Result<(Start, Vec<Step<'_>>), Unresolv
     if expression.len() > MAX_EXPRESSION {
         return declined(Construct::Bound);
     }
-    if expression.contains("..") {
+    let Ok(mut terms) = terms(expression) else {
+        return declined(Construct::NotSom);
+    };
+    // not a repair: the terms between the first and the last, none where there are fewer than
+    //   three; an empty one is `..`.
+    let between = terms
+        .get(1..terms.len().saturating_sub(1))
+        .unwrap_or_default();
+    if between.iter().any(|term| term.is_empty()) {
         return declined(Construct::Descendants);
     }
     if expression.contains("[*]") || expression.contains(".[") || expression.contains(".(") {
@@ -254,14 +290,16 @@ pub(super) fn parse(expression: &str) -> Result<(Start, Vec<Step<'_>>), Unresolv
     if expression.contains(['(', ')', ' ', '"', '\'', '\t', '\n', '\r', ',', ';']) {
         return declined(Construct::NotSom);
     }
-    let mut terms: Vec<&str> = expression.split('.').collect();
     if terms.len() > MAX_STEPS {
         return declined(Construct::Bound);
     }
     if terms.iter().any(|term| term.is_empty()) {
         return declined(Construct::NotSom);
     }
-    let (start, skip) = match (terms.first().copied(), terms.get(1).copied()) {
+    let (start, skip) = match (
+        terms.first().map(AsRef::as_ref),
+        terms.get(1).map(AsRef::as_ref),
+    ) {
         (Some("$"), _) => (Start::Here, 1),
         (Some("$form"), _) => (Start::Top { instances: true }, 1),
         (Some("$template"), _) => (Start::Top { instances: false }, 1),
@@ -273,7 +311,7 @@ pub(super) fn parse(expression: &str) -> Result<(Start, Vec<Step<'_>>), Unresolv
         _ => (Start::Scope, 0),
     };
     terms.drain(..skip);
-    let steps = terms.into_iter().map(step).collect::<Result<Vec<_>, _>>()?;
+    let steps = terms.iter().map(step).collect::<Result<Vec<_>, _>>()?;
     if steps.is_empty() && start != Start::Here {
         return Err(Unresolved::Nothing);
     }
@@ -289,7 +327,7 @@ pub(super) fn parse(expression: &str) -> Result<(Start, Vec<Step<'_>>), Unresolv
 }
 
 /// One term read into a [`Step`].
-fn step(term: &str) -> Result<Step<'_>, Unresolved> {
+fn step<'e>(term: &Cow<'e, str>) -> Result<Step<'e>, Unresolved> {
     let not_som = Unresolved::Declined(Construct::NotSom);
     let (name, index) = match term.split_once('[') {
         Some((name, rest)) => {
@@ -307,14 +345,17 @@ fn step(term: &str) -> Result<Step<'_>, Unresolved> {
             };
             (name, index)
         }
-        None => (term, Index::Unstated),
+        None => (term.as_ref(), Index::Unstated),
     };
     if name.is_empty() || name.contains([']', '[']) {
         return Err(not_som);
     }
-    let (class, name) = match name.strip_prefix('#') {
-        Some(class) => (true, class),
-        None => (false, name),
+    let class = name.starts_with('#');
+    let within = usize::from(class)..name.len();
+    let name = match term {
+        // not a repair: `within` is a range of the term, from a byte that is `#` or its start.
+        Cow::Borrowed(term) => Cow::Borrowed(term.get(within).unwrap_or_default()),
+        Cow::Owned(term) => Cow::Owned(term.get(within).unwrap_or_default().to_owned()),
     };
     Ok(Step { class, name, index })
 }
@@ -401,13 +442,7 @@ impl Tree for InTemplate<'_> {
     /// A subform or subform set whose `occur` is exactly one, or any other node, which the merge
     /// copies once (pages 171 and 339).
     fn single(&self, node: SomNode) -> bool {
-        let SomNode::Container(at) = node else {
-            return true;
-        };
-        self.0.get(at).is_none_or(|container| {
-            !matches!(container.class, Class::Subform | Class::SubformSet)
-                || (container.occur.min == 1 && container.occur.max == Some(1))
-        })
+        names::single(self.0, node)
     }
 }
 
@@ -612,7 +647,7 @@ impl<T: Tree> Resolution<'_, T> {
     /// a child of the last, an unstated index `[0]` (page 119).
     fn walk(&mut self, mut at: Option<T::Node>, steps: &[Step<'_>]) -> Result<T::Node, Unresolved> {
         let mut k = 0;
-        while let Some(&step) = steps.get(k) {
+        while let Some(step) = steps.get(k) {
             k = k.saturating_add(1);
             let found = self.matching(at, step)?;
             if found.is_empty()
@@ -645,7 +680,7 @@ impl<T: Tree> Resolution<'_, T> {
     /// each step's index inferred from the node at the same level of the container's own name
     /// (pages 115–119).
     fn scope(&mut self, here: T::Node, steps: &[Step<'_>]) -> Result<T::Node, Unresolved> {
-        let Some(&first) = steps.first() else {
+        let Some(first) = steps.first() else {
             return Err(Unresolved::Nothing);
         };
         // Page 119: below the container "there is no way to infer an index".
@@ -710,7 +745,7 @@ impl<T: Tree> Resolution<'_, T> {
         beside: &[T::Node],
     ) -> Result<T::Node, Unresolved> {
         let mut at = None;
-        for (k, &step) in steps.iter().enumerate() {
+        for (k, step) in steps.iter().enumerate() {
             if k > 0 {
                 found = self.matching(at, step)?;
                 // not a repair: `k` indexes `steps`, so the steps from it are a range of them.
@@ -738,7 +773,7 @@ impl<T: Tree> Resolution<'_, T> {
         steps: &[Step<'_>],
     ) -> Result<T::Node, Unresolved> {
         let mut k = 0;
-        while let Some(&step) = steps.get(k) {
+        while let Some(step) = steps.get(k) {
             let found = self.matching(at, step)?;
             // not a repair: `k` indexes `steps`, so the steps from it are a range of them.
             let from = steps.get(k..).unwrap_or_default();
@@ -773,11 +808,11 @@ impl<T: Tree> Resolution<'_, T> {
         at: Option<T::Node>,
         steps: &[Step<'_>],
     ) -> Result<Option<Up<T::Node>>, Unresolved> {
-        let Some(&step) = steps.first() else {
+        let Some(step) = steps.first() else {
             return Ok(None);
         };
         self.budget.spend()?;
-        let one = |step: Step<'_>| matches!(step.index, Index::Unstated | Index::At(0));
+        let one = |step: &Step<'_>| matches!(step.index, Index::Unstated | Index::At(0));
         if step.name == PARENT {
             let node = at.ok_or(Unresolved::Declined(Construct::AnotherDom))?;
             return if one(step) {
@@ -787,12 +822,12 @@ impl<T: Tree> Resolution<'_, T> {
             };
         }
         match at {
-            Some(node) if properties::is_property(self.tree.class(node), step.name) => {
+            Some(node) if properties::is_property(self.tree.class(node), &step.name) => {
                 if !one(step) {
                     return Err(Unresolved::Nothing);
                 }
                 match steps.get(1) {
-                    Some(&next) if next.name == PARENT && one(next) => Ok(Some(Up(Some(node), 2))),
+                    Some(next) if next.name == PARENT && one(next) => Ok(Some(Up(Some(node), 2))),
                     _ => Err(Unresolved::Declined(Construct::Property)),
                 }
             }
@@ -805,7 +840,7 @@ impl<T: Tree> Resolution<'_, T> {
     fn index(
         &mut self,
         found: &[T::Node],
-        step: Step<'_>,
+        step: &Step<'_>,
         level: Option<T::Node>,
     ) -> Result<usize, Unresolved> {
         let inferred = |this: &mut Self| level.map_or(Ok(0), |level| this.inferred(level, step));
@@ -837,12 +872,12 @@ impl<T: Tree> Resolution<'_, T> {
     /// difference whether or not a particular node on the way up has the same name as the
     /// corresponding node on the way down" (page 119). Where an index counts instances, every
     /// node up to it must stand for one.
-    fn inferred(&mut self, level: T::Node, step: Step<'_>) -> Result<usize, Unresolved> {
+    fn inferred(&mut self, level: T::Node, step: &Step<'_>) -> Result<usize, Unresolved> {
         let tree = self.tree;
         let (beside, own) = if step.class {
             let own = Step {
                 class: true,
-                name: tree.class(level),
+                name: Cow::Borrowed(tree.class(level)),
                 index: Index::Unstated,
             };
             (tree.parent(level), own)
@@ -852,12 +887,12 @@ impl<T: Tree> Resolution<'_, T> {
             };
             let own = Step {
                 class: false,
-                name,
+                name: Cow::Borrowed(name),
                 index: Index::Unstated,
             };
             (self.visible_parent(level)?, own)
         };
-        let beside = self.matching(beside, own)?;
+        let beside = self.matching(beside, &own)?;
         let position = beside
             .iter()
             .position(|&node| node == level)
@@ -905,7 +940,7 @@ impl<T: Tree> Resolution<'_, T> {
     fn matching(
         &mut self,
         parent: Option<T::Node>,
-        step: Step<'_>,
+        step: &Step<'_>,
     ) -> Result<Vec<T::Node>, Unresolved> {
         let children = self.tree.children(parent);
         let mut found = Vec::new();
@@ -925,7 +960,7 @@ impl<T: Tree> Resolution<'_, T> {
             self.budget.spend()?;
             match self.tree.name(node) {
                 Some(own) => {
-                    if own == step.name {
+                    if own == step.name.as_ref() {
                         found.push(node);
                     }
                 }
@@ -952,13 +987,30 @@ impl Template {
     /// [`Unresolved::Nothing`] where the template holds no node it names, and
     /// [`Unresolved::Declined`] with the construction it uses that this resolver does not follow.
     pub fn resolve_from(&self, here: usize, expression: &str) -> Result<SomNode, Unresolved> {
+        self.resolve_within(here, expression, &Cell::new(MAX_VISITS))
+    }
+
+    /// [`Self::resolve_from`] for a caller of many expressions, the nodes it visits taken out of
+    /// `left`.
+    ///
+    /// # Errors
+    ///
+    /// [`Self::resolve_from`]'s, [`Construct::Bound`] once `left` is spent.
+    pub fn resolve_within(
+        &self,
+        here: usize,
+        expression: &str,
+        left: &Cell<usize>,
+    ) -> Result<SomNode, Unresolved> {
         let (start, steps) = parse(expression)?;
         let mut resolution = Resolution {
             tree: &InTemplate(self),
             counts: start != Start::Top { instances: false },
-            budget: Budget(MAX_VISITS),
+            budget: Budget::of(left),
         };
-        resolution.run(start, SomNode::Container(here), &steps)
+        let found = resolution.run(start, SomNode::Container(here), &steps);
+        resolution.budget.spent(left);
+        found
     }
 }
 
@@ -1004,15 +1056,32 @@ impl FormDom {
         here: usize,
         expression: &str,
     ) -> Result<FormSomNode, Unresolved> {
+        self.resolve_within(template, here, expression, &Cell::new(MAX_VISITS))
+    }
+
+    /// [`Self::resolve_from`] for a caller of many expressions, the nodes it visits taken out of
+    /// `left`.
+    ///
+    /// # Errors
+    ///
+    /// [`Self::resolve_from`]'s, [`Construct::Bound`] once `left` is spent.
+    pub fn resolve_within(
+        &self,
+        template: &Template,
+        here: usize,
+        expression: &str,
+        left: &Cell<usize>,
+    ) -> Result<FormSomNode, Unresolved> {
         let (start, steps) = parse(expression)?;
         if start == (Start::Top { instances: false }) {
             let mut resolution = Resolution {
                 tree: &InTemplate(template),
                 counts: false,
-                budget: Budget(MAX_VISITS),
+                budget: Budget::of(left),
             };
-            let node = resolution.run(start, SomNode::Container(0), &steps)?;
-            return Ok(FormSomNode::Template(node));
+            let node = resolution.run(start, SomNode::Container(0), &steps);
+            resolution.budget.spent(left);
+            return node.map(FormSomNode::Template);
         }
         if here >= self.nodes().len() {
             return Err(Unresolved::Nothing);
@@ -1024,9 +1093,11 @@ impl FormDom {
                 roots: self.roots(),
             },
             counts: false,
-            budget: Budget(MAX_VISITS),
+            budget: Budget::of(left),
         };
-        resolution.run(start, FormSomNode::Instance(here), &steps)
+        let found = resolution.run(start, FormSomNode::Instance(here), &steps);
+        resolution.budget.spent(left);
+        found
     }
 
     /// The template node the Form DOM node `node` is an instance of, or `node`'s own where it
@@ -1045,112 +1116,21 @@ impl FormDom {
 }
 
 impl Template {
-    /// The container an XFAF form's PDF field name points at (chapter 2, *Field Names*).
-    ///
-    /// The name is a SOM expression from the top level: steps separated by `.`, each a name or a
-    /// `#class`, each with an optional `[index]`, counted from 0. Page 72 writes the expression
-    /// with a leading `form`; the hybrids of the corpora write it without, starting at the root
-    /// subform, so a leading `form` that does not itself resolve is skipped. `None` where it
-    /// names no container.
+    /// The container an XFAF form's PDF field name points at, as [`Names::resolve`] finds it for
+    /// this one name; `None` where it names no container. A caller with many names asks
+    /// [`Self::names`] once.
     #[must_use]
     pub fn resolve(&self, expression: &str) -> Option<usize> {
-        let from_top = |expression: &str| {
-            // not a repair: a name that is no expression this resolver follows names no field
-            //   (`None`); nothing is substituted for it.
-            let steps = expression
-                .split('.')
-                .map(step)
-                .collect::<Result<Vec<_>, _>>()
-                .ok()?;
-            let mut resolution = Resolution {
-                tree: &InTemplate(self),
-                counts: false,
-                budget: Budget(MAX_VISITS),
-            };
-            match resolution.walk(None, &steps) {
-                Ok(SomNode::Container(at)) => Some(at),
-                _ => None,
-            }
-        };
-        from_top(expression).or_else(|| expression.strip_prefix("form.").and_then(from_top))
-    }
-
-    /// The containers among `siblings` named `name`, nameless ones and areas looked through,
-    /// because page 94 makes them invisible to the normal syntax and page 95 areas always.
-    fn som_named(&self, siblings: &[usize], name: &str, out: &mut Vec<usize>) {
-        for &sibling in siblings {
-            let Some(container) = self.get(sibling) else {
-                continue;
-            };
-            match container.name.as_deref() {
-                Some(own) if container.class != Class::Area => {
-                    if own == name {
-                        out.push(sibling);
-                    }
-                }
-                _ => self.som_named(&container.children, name, out),
-            }
-        }
-    }
-
-    /// The containers named `name` among `parent`'s own, nameless ones and areas looked through
-    /// (pages 94 and 95); a `None` parent is the template's top level.
-    #[must_use]
-    pub fn named_within(&self, parent: Option<usize>, name: &str) -> Vec<usize> {
-        let mut found = Vec::new();
-        match parent {
-            Some(at) => {
-                if let Some(container) = self.get(at) {
-                    self.som_named(&container.children, name, &mut found);
-                }
-            }
-            None => self.som_named(&self.roots, name, &mut found),
-        }
-        found
-    }
-
-    /// The containers an unqualified SOM name reaches from the script container `here`, by page
-    /// 114's order: the container's children; the container and its siblings; its parent and the
-    /// parent's siblings; and so up to the root, the first level that holds a match deciding.
-    #[must_use]
-    pub fn unqualified(&self, here: usize, name: &str) -> Vec<usize> {
-        let below = self.named_within(Some(here), name);
-        if !below.is_empty() {
-            return below;
-        }
-        let mut level = Some(here);
-        while let Some(at) = level {
-            let parent = self.get(at).and_then(|container| container.parent);
-            let found = self.named_within(parent, name);
-            if !found.is_empty() {
-                return found;
-            }
-            level = parent;
-        }
-        Vec::new()
-    }
-
-    /// The index of the container at `at` among the containers of its own name beside it, which
-    /// page 115 infers for a reference that states none; 0 for a nameless one.
-    #[must_use]
-    pub fn own_index(&self, at: usize) -> usize {
-        let Some(container) = self.get(at) else {
-            return 0;
-        };
-        let Some(name) = container.name.as_deref() else {
-            return 0;
-        };
-        // not a repair: the position of a node among this reader's own sibling list, not a value
-        // the file states.
-        self.named_within(container.parent, name)
-            .iter()
-            .position(|&sibling| sibling == at)
-            .unwrap_or(0)
+        // not a repair: a name that is no expression this resolver follows names no field
+        //   (`None`); nothing is substituted for it.
+        self.names().resolve(expression).ok()
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use super::{Construct, FormSomNode, SomNode, Template, Unresolved};
     use crate::merge::{FormDom, MergeOptions};
     use crate::xml::parse;
@@ -1163,6 +1143,32 @@ mod tests {
     /// The container at the path of names `path` from the top level, by [`Template::resolve`].
     fn at(t: &Template, path: &str) -> usize {
         t.resolve(path).expect(path)
+    }
+
+    /// Principle 3: the expressions a caller resolves together take their visits from one count,
+    /// in the template and in the Form DOM alike, and none is followed once it is spent.
+    #[test]
+    fn a_callers_expressions_are_bounded_together() {
+        let t = template(&format!(
+            "<template><subform name=\"r\"><field name=\"f\"/>{}</subform></template>",
+            "<field/>".repeat(1_000)
+        ));
+        let form = FormDom::merge(&t, None, &MergeOptions::default()).expect("merges");
+        let bound = Unresolved::Declined(Construct::Bound);
+        let f = at(&t, "r.f");
+        let left = Cell::new(10_000);
+        let answers: Vec<_> = (0..20)
+            .map(|_| t.resolve_within(f, "absent", &left))
+            .collect();
+        assert_eq!(answers.first(), Some(&Err(Unresolved::Nothing)));
+        assert_eq!(answers.last(), Some(&Err(bound)));
+        assert_eq!(left.get(), 0);
+        let left = Cell::new(10_000);
+        let answers: Vec<_> = (0..20)
+            .map(|_| form.resolve_within(&t, 1, "absent", &left))
+            .collect();
+        assert_eq!(answers.first(), Some(&Err(Unresolved::Nothing)));
+        assert_eq!(answers.last(), Some(&Err(bound)));
     }
 
     /// Pages 112–113, Examples 3.33 and 3.35: an unqualified name is searched for among the

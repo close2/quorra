@@ -1100,7 +1100,7 @@ mod calculations {
             (
                 "a\\b",
                 PathError::EscapedCharacter,
-                "an escaped character (page 105)",
+                "a backslash that escapes no period or dash (page 105)",
             ),
             (
                 "a[2",

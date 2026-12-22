@@ -39,6 +39,13 @@
 //! holding a field of the name that its path does not reach. Leaving the value would answer
 //! neither clause, so an uncertain splice is never written.
 //!
+//! **One name, one field.** A field's name counts same-named siblings, so it names one field in
+//! two readings only where both hold the same siblings. The resource goes whole where the
+//! configuration's views leave part of the template out (XFA 3.3 pages 69–70), which the `form`
+//! packet may still hold; where a step of the name matches another number of nodes in the `form`
+//! packet than in the template; and where a step counts the instances of a subform that occurs
+//! more than once, which the template states once (ADR 9645).
+//!
 //! **A value the packets restate goes with the resource as well** (2324-D10). A template's
 //! `script` — an `initialize` or `calculate` event's `this.rawValue = "…"` — runs when a reader that
 //! runs scripts opens the form and writes the value back into the field the splice emptied, and a
@@ -48,7 +55,15 @@
 //! whole, which takes the script with it and says so. A choice list's `items` is not read: it
 //! lists the options the field offers, as the `/Opt` the redaction keeps does, and says nothing of
 //! which one was chosen.
+//!
+//! **And so does a value left anywhere else in the resource** (ADR 9646): in the `form` packet's
+//! text that the template does not state and that is no kept field's value, a draw filled from the
+//! data for one; in data no field shows; in a comment or a processing instruction; and in every
+//! packet this module does not splice, an `xfdf` or an `xmpmeta` for two. The `config` and the
+//! `localeSet` packets are not read for it: they hold the processor's options and the words of a
+//! locale (pages 153–158 and chapter 15), into which no field's value goes.
 
+use std::collections::HashSet;
 use std::ops::Range;
 
 use pdf_syntax::Document;
@@ -57,8 +72,14 @@ use pdf_syntax::object::{Object, ObjectId};
 use super::{PacketError, Resource, packet, read_template};
 use pdf_syntax::SyntaxError;
 use xfa_form::datasets::{Bindings, Bound};
-use xfa_form::template::{Class, Template};
+use xfa_form::template::{Class, Construct, Container, Located, Names, Template, Unresolved};
 use xfa_form::xml;
+
+use sought::Sought;
+
+mod sought;
+#[cfg(test)]
+mod traces;
 
 /// What a redaction leaves of a document's XFA resource.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,6 +118,31 @@ pub enum Unclearable {
          default may lie in an element other fields share"
     )]
     Prototyped,
+    /// The `form` packet takes elements from prototypes.
+    #[error(
+        "its XFA form packet takes elements from prototypes (XFA 3.3 pages 225-232), so a field's \
+         value may lie in an element other fields share"
+    )]
+    FormPrototyped,
+    /// The views the configuration lists leave part of the template out of the form (XFA 3.3 pages
+    /// 69–70), so a field's name counts other siblings there than in the packets as written.
+    #[error(
+        "its configuration lists views that leave part of the template out (XFA 3.3 pages 69-70), \
+         so a field's name need not name one field in every packet"
+    )]
+    OutsideViews,
+    /// A step of the field's name counts the instances of a subform that occurs more than once.
+    #[error(
+        "the name of field {field} counts the instances of a subform its template repeats, which \
+         the template itself holds once"
+    )]
+    Repeated {
+        /// The removed field's qualified name.
+        field: String,
+    },
+    /// The form names more than the lookup of names is bounded to.
+    #[error("its fields' names take more looking up than this program does for one form")]
+    TooManyNames,
     /// The configuration states a mapping rule this reader does not follow, in the configuration
     /// reader's own sentence.
     #[error("{0}")]
@@ -147,6 +193,74 @@ pub enum Unclearable {
         /// The removed field's qualified name.
         field: String,
     },
+    /// A step of the field's name matches another number of nodes in the `form` packet than in the
+    /// template, so the name's index need not name one field in both.
+    #[error(
+        "its form packet holds other siblings of field {field} than its template does, so the \
+         field's name need not name one field in both"
+    )]
+    FormCountsDiffer {
+        /// The removed field's qualified name.
+        field: String,
+    },
+    /// A kept field's name differs from a removed one's in its indexes alone, and the template
+    /// holds no field of it.
+    #[error(
+        "field {other}, which the redaction keeps, is another instance of field {field}, and its \
+         template holds the two as one"
+    )]
+    OtherInstance {
+        /// The removed field's qualified name.
+        field: String,
+        /// The kept field's qualified name.
+        other: String,
+    },
+    /// The `form` packet states the value outside the fields' own values, where the template
+    /// states nothing of the kind.
+    #[error(
+        "an element {element} of its form packet restates the value of field {field}, which its \
+         template does not state"
+    )]
+    FormRestates {
+        /// The removed field's qualified name.
+        field: String,
+        /// The element's local name.
+        element: String,
+    },
+    /// The `datasets` packet states the value in data no field of the form binds.
+    #[error(
+        "its datasets packet holds the value of field {field} again, in data no field of the form \
+         shows"
+    )]
+    UnboundData {
+        /// The removed field's qualified name.
+        field: String,
+    },
+    /// A comment or a processing instruction of a packet restates the value.
+    #[error(
+        "a comment or processing instruction of its XFA resource restates the value of field {field}"
+    )]
+    Commented {
+        /// The removed field's qualified name.
+        field: String,
+    },
+    /// Another packet of the resource states the value.
+    #[error("its {packet} packet holds the value of field {field} as well")]
+    OtherPacket {
+        /// The removed field's qualified name.
+        field: String,
+        /// The packet's name.
+        packet: String,
+    },
+    /// Another packet of the resource holds text this program does not read.
+    #[error(
+        "its {packet} packet holds text this program does not read, which may restate a value the \
+         redaction removes"
+    )]
+    Unsearched {
+        /// The packet's name.
+        packet: String,
+    },
     /// A kept field binds the data value the redaction empties (§K.2; A834).
     #[error("its data value is bound by field {other} as well, which the redaction keeps")]
     SharedData {
@@ -162,7 +276,7 @@ pub enum Unclearable {
     Restated {
         /// The removed field's qualified name.
         field: String,
-        /// The element's local name: `script`, `caption` or `assist`.
+        /// The element's local name: `script`, `variables`, `caption`, `assist` or `message`.
         element: &'static str,
         /// The packet that holds it: `template` or `form`.
         packet: &'static str,
@@ -192,12 +306,29 @@ pub struct Rewritten {
     pub places: Vec<String>,
 }
 
-/// One packet as read: its stream, its text and its elements.
+/// One packet as read: its stream, its text and its elements, and the packet's own element.
 struct Packet {
     stream: ObjectId,
     text: String,
     tree: xml::Tree,
+    root: usize,
 }
+
+/// The packets the redaction reads beside the `datasets` packet.
+struct Packets {
+    template: Packet,
+    form: Option<Packet>,
+    /// The text of every packet the redaction does not splice, by the packet's name, the two that
+    /// hold no field's value ([`HOLDS_NO_VALUE`]) left out.
+    others: Vec<(String, String)>,
+}
+
+/// The packets that hold the processor's options (XFA 3.3 chapter 15) and a locale's words (pages
+/// 153–158), and so no field's value.
+const HOLDS_NO_VALUE: [&str; 2] = ["config", "localeSet"];
+
+/// The packets the redaction splices.
+const SPLICED: [&str; 3] = ["template", "datasets", "form"];
 
 /// A removed field and the values the redaction takes from it, each a line of text, for the
 /// search of what restates them.
@@ -208,6 +339,14 @@ struct Removed {
 
 /// Each stream's splices, in the order the streams were first reached.
 type ByStream = Vec<(ObjectId, Splices)>;
+
+/// What the search for the values of the removed fields found.
+struct Found {
+    by_stream: ByStream,
+    removed: Vec<Removed>,
+    /// What the `datasets` packet states that no field of the form binds, each part on a line.
+    unbound: String,
+}
 
 /// The ranges of one stream's text to empty, and the phrases naming them.
 #[derive(Default)]
@@ -245,102 +384,178 @@ pub fn redacted(document: &Document, fields: &[String]) -> Option<Redacted> {
     if let Some(reason) = resource.config.unfollowed() {
         return whole(Unclearable::ConfigNotFollowed(reason));
     }
-    let (template_packet, form_packet) = match other_packets(document, &resource) {
+    let packets = match other_packets(document, &resource) {
         Ok(packets) => packets,
         Err(reason) => return whole(reason),
     };
-    let (by_stream, removed) = match splices(
-        document,
-        &resource,
-        &template_packet,
-        form_packet.as_ref(),
-        fields,
-    ) {
+    let views = resource.config.views();
+    if Template::leaves_out(&packets.template.tree, packets.template.root, views) {
+        return whole(Unclearable::OutsideViews);
+    }
+    let Found {
+        by_stream,
+        removed,
+        unbound,
+    } = match splices(document, &resource, &packets, fields) {
         Ok(found) => found,
         Err(reason) => return whole(reason),
     };
-    match restating(&template_packet, form_packet.as_ref(), &removed) {
-        Ok(()) => Some(Redacted::Spliced(rewritten(
-            &resource,
-            &template_packet,
-            form_packet.as_ref(),
-            by_stream,
-        ))),
+    let sought = Sought::new(&removed);
+    let spliced = rewritten(&resource, &packets, by_stream);
+    match restating(&packets, &sought)
+        .and_then(|()| elsewhere(&resource, &packets, &spliced, &unbound, &sought))
+    {
+        Ok(()) => Some(Redacted::Spliced(spliced)),
         Err(reason) => whole(reason),
     }
 }
 
-/// The template's packet and the `form` packet where the resource holds one: in the stream form
-/// both are elements of the one document the `datasets` packet is read from, and in the array
-/// form each is a stream of its own.
-fn other_packets(
-    document: &Document,
-    resource: &Resource,
-) -> Result<(Packet, Option<(Packet, usize)>), Unclearable> {
+/// The template's packet and the `form` packet where the resource holds one, with the text of
+/// every other: in the stream form each is an element of the one document the `datasets` packet
+/// is read from, and in the array form each is a stream of its own.
+fn other_packets(document: &Document, resource: &Resource) -> Result<Packets, Unclearable> {
     let datasets = &resource.datasets;
     document.catalog().map_err(Unclearable::Catalog)?;
     let Some(super::Entry::Packets(packets)) = super::entry(document) else {
         // The stream form: one document, which `Resource::read` parsed as the datasets packet.
-        repeated(
-            datasets
-                .tree()
-                .get(0)
+        let tree = datasets.tree();
+        let children = || {
+            tree.get(0)
                 .map_or_default(|root| root.children.as_slice())
                 .iter()
-                .filter_map(|&child| datasets.tree().get(child))
-                .map(|element| element.local.as_str()),
-        )?;
-        let whole = || Packet {
+                .filter_map(|&child| tree.get(child))
+        };
+        repeated(children().map(|element| element.local.as_str()))?;
+        let whole = |root| Packet {
             stream: resource.datasets_stream,
             text: datasets.text().to_owned(),
-            tree: datasets.tree().clone(),
+            tree: tree.clone(),
+            root,
         };
-        let form = datasets.tree().child(0, "form").map(|root| (whole(), root));
-        return Ok((whole(), form));
+        let others = children()
+            .filter(|element| {
+                let local = element.local.as_str();
+                !SPLICED.contains(&local) && !HOLDS_NO_VALUE.contains(&local)
+            })
+            .map(|element| searched(element.local.as_str(), Some(said_within(tree, element))))
+            .collect::<Result<_, _>>()?;
+        return Ok(Packets {
+            template: whole(super::stream_template(tree).ok_or(Unclearable::NoTemplate)?),
+            form: tree.child(0, "form").map(whole),
+            others,
+        });
     };
     let named = |wanted: &str| super::named_packet(&packets, wanted);
-    let read = |id: ObjectId, name: &'static str| {
-        packet(document, id, name)
-            .map(|(text, tree)| Packet {
-                stream: id,
-                text,
-                tree,
-            })
-            .map_err(Unclearable::PacketUnread)
+    let read = |id: ObjectId, name: &'static str, missing: Unclearable| {
+        let (text, tree) = packet(document, id, name).map_err(Unclearable::PacketUnread)?;
+        let root = tree.first(name).ok_or(missing)?;
+        Ok(Packet {
+            stream: id,
+            text,
+            tree,
+            root,
+        })
     };
-    repeated(
-        packets
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .filter_map(|pair| match pair {
-                [Object::String(name), _] => Some(pdf_syntax::text_string(name)),
-                _ => None,
-            }),
-    )?;
+    let (pairs, odd) = packets.as_chunks::<2>();
+    repeated(pairs.iter().filter_map(|pair| match pair {
+        [Object::String(name), _] => Some(pdf_syntax::text_string(name)),
+        _ => None,
+    }))?;
     // A `config` packet that does not read may state mapping rules `config.unfollowed()` would
     // have refused, and `Resource::read` reads such a form with the defaults instead.
     if let Some(id) = named("config") {
         packet(document, id, "config").map_err(Unclearable::ConfigUnread)?;
     }
     let template_id = named("template").ok_or(Unclearable::NoTemplate)?;
-    let template = read(template_id, "template")?;
-    let form = match named("form") {
-        Some(id) => {
-            let form = read(id, "form")?;
-            let root = form.tree.first("form").ok_or(Unclearable::NoFormElement)?;
-            Some((form, root))
+    let template = read(template_id, "template", Unclearable::NoTemplate)?;
+    let form = named("form")
+        .map(|id| read(id, "form", Unclearable::NoFormElement))
+        .transpose()?;
+    let mut others = Vec::new();
+    let odd = odd.iter().map(|stream| (None, stream));
+    for (name, stream) in pairs
+        .iter()
+        .map(|[name, stream]| (Some(name), stream))
+        .chain(odd)
+    {
+        let Object::Reference(id) = stream else {
+            continue;
+        };
+        if *id == template_id
+            || *id == resource.datasets_stream
+            || form.as_ref().is_some_and(|form| form.stream == *id)
+        {
+            continue;
         }
-        None => None,
+        let name = match name.map(|name| document.resolve(name)) {
+            Some(Object::String(name)) => pdf_syntax::text_string(&name),
+            _ => "unnamed".to_owned(),
+        };
+        if !HOLDS_NO_VALUE.contains(&name.as_str()) {
+            others.push(searched(&name, other_text(document, *id))?);
+        }
+    }
+    Ok(Packets {
+        template,
+        form,
+        others,
+    })
+}
+
+/// A packet's name and text, refused where it has none this program reads: a `pdf` packet encodes
+/// a document of its own (XFA 3.3 page 1039), whose text is not in the packet's.
+fn searched(name: &str, text: Option<String>) -> Result<(String, String), Unclearable> {
+    text.filter(|_| name != "pdf")
+        .map(|text| (name.to_owned(), text))
+        .ok_or_else(|| Unclearable::Unsearched {
+            packet: name.to_owned(),
+        })
+}
+
+/// What the packet stream `id` says: the text and the attribute values of its elements, or, for
+/// one that is no document of its own — the array form's first and last streams are the start tag
+/// and the end tag of the whole (ISO 32000-2 §K.2) — its characters as written. `None` where it
+/// does not decode to text.
+fn other_text(document: &Document, id: ObjectId) -> Option<String> {
+    let object = document.get(id);
+    let Some(stream) = object.as_stream() else {
+        // No stream, so nothing is stated there.
+        return Some(String::new());
     };
-    Ok((template, form))
+    // not a repair: a stream that does not decode, or not to text, is `None`, which refuses the
+    //   splice.
+    let bytes =
+        super::decoded_within_bound(document, stream, super::MAX_PACKET_BYTES, "packet").ok()?;
+    let text = std::str::from_utf8(&bytes).ok()?;
+    if let Ok(tree) = xml::parse(&bytes) {
+        return tree.get(0).map(|root| said_within(&tree, root));
+    }
+    let mut expanded = String::new();
+    // not a repair: a reference left unexpanded is kept as written, which is what is searched.
+    let _ = xml::unescape_noting(text, &mut expanded);
+    Some(expanded)
+}
+
+/// The character data and the attribute values of `element` and of every element below it, each
+/// on a line of its own.
+fn said_within(tree: &xml::Tree, element: &xml::Element) -> String {
+    let mut out = String::new();
+    let mut pending = vec![element];
+    while let Some(at) = pending.pop() {
+        for said in std::iter::once(at.text.as_str()).chain(at.attribute_values()) {
+            out.push_str(said);
+            out.push('\n');
+        }
+        pending.extend(at.children.iter().filter_map(|&child| tree.get(child)));
+    }
+    out
 }
 
 /// Refuses a packet name stated twice: the resource is read by the first of each name, so a value
 /// a second `datasets`, `form` or `template` holds would be left by a splice of the first, and
 /// nothing in §K.2 says which of two is the form's (review 2489-Z11).
 fn repeated<N: AsRef<str>>(names: impl Iterator<Item = N>) -> Result<(), Unclearable> {
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     for name in names {
         if !seen.insert(name.as_ref().to_owned()) {
             return Err(Unclearable::PacketTwice {
@@ -351,39 +566,44 @@ fn repeated<N: AsRef<str>>(names: impl Iterator<Item = N>) -> Result<(), Unclear
     Ok(())
 }
 
-/// Every range to empty, by stream, for the values of `fields` in the three places, and each
-/// field with the values it loses.
+/// Every range to empty, by stream, for the values of `fields` in the three places, each field
+/// with the values it loses, and the data no field binds.
 fn splices(
     document: &Document,
     resource: &Resource,
-    template_packet: &Packet,
-    form_packet: Option<&(Packet, usize)>,
+    packets: &Packets,
     fields: &[String],
-) -> Result<(ByStream, Vec<Removed>), Unclearable> {
+) -> Result<Found, Unclearable> {
     let template = &resource.template;
     let datasets = &resource.datasets;
+    let template_packet = &packets.template;
     // The merge's bindings, made once: a field an ancestor or a sibling match binds (XFA 3.3
     // pages 185–187), or an attribute binds (page 202), lies where the template's own path does
     // not lead, and emptying the node that path names would leave the field's data in place and
     // empty another's.
     let bindings = datasets.bindings(template, &resource.config);
-    let form_template = form_packet.map(|(packet, root)| {
-        (
-            packet,
-            // Every view: what a view leaves out of the form still holds its value in the file.
-            read_template(document, packet.stream, &packet.tree, *root, &[]),
-        )
-    });
-    let mut by_stream: Vec<(ObjectId, Splices)> = Vec::new();
+    let form_template = packets
+        .form
+        .as_ref()
+        .map(|packet| read_template(document, packet.stream, &packet.tree, packet.root, &[]));
+    if form_template.as_ref().is_some_and(Template::prototyped) {
+        return Err(Unclearable::FormPrototyped);
+    }
+    let mut names = template.names();
+    let mut form = packets
+        .form
+        .as_ref()
+        .zip(form_template.as_ref())
+        .map(|(packet, form)| (packet, form, form.names()));
+    let mut by_stream: ByStream = Vec::new();
     let mut emptied_data: Vec<Bound> = Vec::new();
+    let mut targets: HashSet<usize> = HashSet::new();
     let table = crate::view::widgets_by_field_name(document);
     let mut removed: Vec<Removed> = Vec::new();
     for field in fields {
-        let target = template
-            .resolve(field)
-            .ok_or_else(|| Unclearable::NoSuchField {
-                field: field.clone(),
-            })?;
+        let located = located(&mut names, field)?;
+        let target = located.at;
+        targets.insert(target);
         let mut values = table
             .get(field)
             .map_or_default(|widgets| stated_values(document, widgets));
@@ -421,16 +641,8 @@ fn splices(
                 .push(format!("the datasets packet's data value of field {field}"));
         }
 
-        if let Some((packet, form)) = &form_template {
-            let ranges = match form.resolve(field) {
-                Some(found) => value_ranges(&packet.tree, form, found),
-                None if names_a_field(&packet.tree, field) => {
-                    return Err(Unclearable::FormPathMissed {
-                        field: field.clone(),
-                    });
-                }
-                None => Vec::new(),
-            };
+        if let Some((packet, form, form_names)) = &mut form {
+            let ranges = form_ranges((packet, form, form_names), template, field, &located)?;
             values.extend(ranges_text(&packet.text, &ranges));
             if !ranges.is_empty() {
                 let splices = splices_of(&mut by_stream, packet.stream);
@@ -447,8 +659,66 @@ fn splices(
             values,
         });
     }
-    shared_elsewhere(document, template, &bindings, fields, &emptied_data)?;
-    Ok((by_stream, removed))
+    let emptied = Emptied::new(datasets.tree(), &emptied_data);
+    kept_widgets(
+        document,
+        (template, &mut names),
+        &bindings,
+        fields,
+        &targets,
+        &emptied,
+    )?;
+    let shown = kept_bindings(template, &bindings, &targets, &emptied)?;
+    Ok(Found {
+        by_stream,
+        removed,
+        unbound: unbound(resource, &emptied, &shown),
+    })
+}
+
+/// The one container of the template `field` names, whichever instance of it is meant.
+fn located(names: &mut Names<'_>, field: &str) -> Result<Located, Unclearable> {
+    let located = names.locate(field).map_err(|why| match why {
+        Unresolved::Declined(Construct::Bound) => Unclearable::TooManyNames,
+        _ => Unclearable::NoSuchField {
+            field: field.to_owned(),
+        },
+    })?;
+    if located.once {
+        Ok(located)
+    } else {
+        Err(Unclearable::Repeated {
+            field: field.to_owned(),
+        })
+    }
+}
+
+/// What to empty in the `form` packet for `field`, which `template` holds at `located`: the
+/// values of the field its name reaches there, where every step of the name matches as many nodes
+/// as in the template, or nothing where the packet holds no such field.
+fn form_ranges(
+    (packet, form, names): (&Packet, &Template, &mut Names<'_>),
+    template: &Template,
+    field: &str,
+    located: &Located,
+) -> Result<Vec<Range<usize>>, Unclearable> {
+    match names.locate(field) {
+        Ok(found) if found.trail != located.trail => Err(Unclearable::FormCountsDiffer {
+            field: field.to_owned(),
+        }),
+        Ok(found) => Ok(value_ranges(&packet.tree, form, found.at)),
+        Err(Unresolved::Declined(Construct::Bound)) => Err(Unclearable::TooManyNames),
+        Err(_)
+            if template
+                .get(located.at)
+                .is_none_or(|named| holds_one_named_as(&packet.tree, named)) =>
+        {
+            Err(Unclearable::FormPathMissed {
+                field: field.to_owned(),
+            })
+        }
+        Err(_) => Ok(Vec::new()),
+    }
 }
 
 /// The text strings a field states as its value and its default (Table 226's `/V` and `/DV`), on
@@ -511,20 +781,17 @@ fn lines(text: &str) -> Vec<String> {
 }
 
 /// The elements read for a restated value: XFA 3.3's `script`, which an event or a calculation
-/// runs, and the `caption` and `assist` that show text beside a field.
-const RESTATING: [&str; 3] = ["script", "caption", "assist"];
+/// runs, the `variables` a script reads (page 374), and the `caption`, `assist` and `message` that
+/// show text beside a field.
+const RESTATING: [&str; 5] = ["script", "variables", "caption", "assist", "message"];
 
-/// Refuses a splice that leaves a removed value in a script, a caption or an assist of the
-/// template or the `form` packet (2324-D10): a reader running the script writes the value back
-/// into the field the splice emptied, and one showing the caption shows it.
-fn restating(
-    template_packet: &Packet,
-    form_packet: Option<&(Packet, usize)>,
-    removed: &[Removed],
-) -> Result<(), Unclearable> {
-    let packets = std::iter::once(("template", &template_packet.tree))
-        .chain(form_packet.map(|(packet, _)| ("form", &packet.tree)));
-    for (packet, tree) in packets {
+/// Refuses a splice that leaves a removed value in a script, a caption or another element of
+/// [`RESTATING`] of the template or the `form` packet (2324-D10): a reader running the script
+/// writes the value back into the field the splice emptied, and one showing the caption shows it.
+fn restating(packets: &Packets, sought: &Sought<'_>) -> Result<(), Unclearable> {
+    let trees = std::iter::once(("template", &packets.template.tree))
+        .chain(packets.form.iter().map(|packet| ("form", &packet.tree)));
+    for (packet, tree) in trees {
         for element in &tree.elements {
             let Some(&name) = RESTATING
                 .iter()
@@ -532,19 +799,171 @@ fn restating(
             else {
                 continue;
             };
-            let said = subtree_text(tree, element);
-            for entry in removed {
-                if entry.values.iter().any(|value| holds(&said, value)) {
-                    return Err(Unclearable::Restated {
-                        field: entry.field.clone(),
-                        element: name,
-                        packet,
-                    });
-                }
+            if let Some(field) = sought.held(&subtree_text(tree, element)) {
+                return Err(Unclearable::Restated {
+                    field: field.to_owned(),
+                    element: name,
+                    packet,
+                });
             }
         }
     }
     Ok(())
+}
+
+/// Refuses a splice that leaves a removed value anywhere else in the resource: text of the `form`
+/// packet the template does not state, data no field binds, a comment or processing instruction,
+/// or another packet.
+fn elsewhere(
+    resource: &Resource,
+    packets: &Packets,
+    spliced: &[Rewritten],
+    unbound: &str,
+    sought: &Sought<'_>,
+) -> Result<(), Unclearable> {
+    if let Some(form) = &packets.form
+        && let Some((element, field)) = form_restates(&packets.template, form, sought)
+    {
+        return Err(Unclearable::FormRestates {
+            field: field.to_owned(),
+            element,
+        });
+    }
+    if let Some(field) = sought.held(unbound) {
+        return Err(Unclearable::UnboundData {
+            field: field.to_owned(),
+        });
+    }
+    let own = [
+        (resource.datasets_stream, resource.datasets.text()),
+        (packets.template.stream, packets.template.text.as_str()),
+    ];
+    let form = packets
+        .form
+        .iter()
+        .map(|form| (form.stream, form.text.as_str()));
+    for (stream, as_read) in own.into_iter().chain(form) {
+        let text = spliced
+            .iter()
+            .find(|rewritten| rewritten.stream == stream)
+            .map_or(as_read, |rewritten| rewritten.text.as_str());
+        if let Some(field) = sought.held(&remarks(text)) {
+            return Err(Unclearable::Commented {
+                field: field.to_owned(),
+            });
+        }
+    }
+    for (packet, text) in &packets.others {
+        if let Some(field) = sought.held(text) {
+            return Err(Unclearable::OtherPacket {
+                field: field.to_owned(),
+                packet: packet.clone(),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// The first element of the `form` packet that states a removed value where neither the template
+/// states the same text nor a field holds it as its own value or among its options, with the field
+/// the value was removed from.
+fn form_restates<'s>(
+    template: &Packet,
+    form: &Packet,
+    sought: &Sought<'s>,
+) -> Option<(String, &'s str)> {
+    let stated: HashSet<&str> = within(&template.tree, template.root)
+        .map(|element| element.text.trim())
+        .collect();
+    let mut pending = vec![form.root];
+    while let Some(element) = pending.pop().and_then(|at| form.tree.get(at)) {
+        let text = element.text.trim();
+        if !stated.contains(text)
+            && let Some(field) = sought.held(text)
+        {
+            return Some((element.local.as_str().to_owned(), field));
+        }
+        let holds_a_value = matches!(element.local.as_str(), "field" | "exclGroup");
+        pending.extend(element.children.iter().copied().filter(|&child| {
+            form.tree.get(child).is_some_and(|child| {
+                !(holds_a_value && matches!(child.local.as_str(), "value" | "items"))
+            })
+        }));
+    }
+    None
+}
+
+/// The element at `root` and every element below it.
+fn within(tree: &xml::Tree, root: usize) -> impl Iterator<Item = &xml::Element> {
+    let mut pending = vec![root];
+    std::iter::from_fn(move || {
+        let element = tree.get(pending.pop()?)?;
+        pending.extend(element.children.iter().copied());
+        Some(element)
+    })
+}
+
+/// The text of every comment and processing instruction of `text`, each on a line of its own. What
+/// a CDATA section holds between the same marks is given too, which can only refuse a splice.
+fn remarks(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some((_, after)) = rest.split_once('<') {
+        let (body, close) = if let Some(body) = after.strip_prefix("!--") {
+            (body, "-->")
+        } else if let Some(body) = after.strip_prefix('?') {
+            (body, "?>")
+        } else {
+            rest = after;
+            continue;
+        };
+        let Some((said, after)) = body.split_once(close) else {
+            break;
+        };
+        out.push_str(said);
+        out.push('\n');
+        rest = after;
+    }
+    out
+}
+
+/// What the `datasets` packet states that no field shows: the text and the attribute values of its
+/// data outside what `emptied` and `shown` hold, and the text of whatever stands beside the data.
+fn unbound(resource: &Resource, emptied: &Emptied, shown: &Emptied) -> String {
+    let tree = resource.datasets.tree();
+    let data = resource.datasets.data().and_then(|data| tree.get(data));
+    let mut out = String::new();
+    let mut say = |said: &str| {
+        out.push_str(said);
+        out.push('\n');
+    };
+    // not a repair: a packet of another root is read whole from its first element.
+    let root = tree.first("datasets").unwrap_or(0);
+    let mut pending = vec![root];
+    while let Some(at) = pending.pop() {
+        let Some(element) = tree.get(at) else {
+            continue;
+        };
+        pending.extend(element.children.iter().copied());
+        let is_data =
+            data.is_some_and(|data| data.start <= element.start && element.end <= data.end);
+        if is_data {
+            for (position, value) in element.attribute_values().enumerate() {
+                let bound = Bound::Attribute {
+                    element: at,
+                    at: position,
+                };
+                if !emptied.holds(tree, bound) && !shown.holds(tree, bound) {
+                    say(value);
+                }
+            }
+        }
+        let bound = Bound::Element(at);
+        if !emptied.holds(tree, bound) && !shown.holds(tree, bound) {
+            say(&element.text);
+        }
+    }
+    out
 }
 
 /// The character data of `element` and of every element below it, each part on a line of its
@@ -560,20 +979,6 @@ fn subtree_text(tree: &xml::Tree, element: &xml::Element) -> String {
     out
 }
 
-/// Whether `text` holds `value` as words of its own, letter case aside: a value is restated
-/// where a script spells it, not where it is the middle of a longer word.
-fn holds(text: &str, value: &str) -> bool {
-    let text = text.to_lowercase();
-    let value = value.to_lowercase();
-    text.match_indices(value.as_str()).any(|(at, _)| {
-        let before = text.get(..at).and_then(|head| head.chars().next_back());
-        let after = text
-            .get(at.saturating_add(value.len())..)
-            .and_then(|tail| tail.chars().next());
-        !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
-    })
-}
-
 /// The splices of `stream`, added where it has none yet.
 fn splices_of(by_stream: &mut Vec<(ObjectId, Splices)>, stream: ObjectId) -> &mut Splices {
     let index = if let Some(index) = by_stream.iter().position(|(id, _)| *id == stream) {
@@ -586,39 +991,133 @@ fn splices_of(by_stream: &mut Vec<(ObjectId, Splices)>, stream: ObjectId) -> &mu
     &mut by_stream[index].1
 }
 
-/// Refuses a splice that would empty a data value a field outside the redaction binds too: §K.2
-/// would then be broken for that field, whose `/V` the redaction keeps.
+/// Data nodes the form binds, asked whether another node is one of them, inside one or around one.
+struct Emptied {
+    nodes: HashSet<Bound>,
+    /// The spans of the elements among them, the outermost alone, by where they start: spans of
+    /// one document nest or are apart, so these are apart.
+    outermost: Vec<Range<usize>>,
+    /// Where each node's element starts, in order.
+    starts: Vec<usize>,
+}
+
+impl Emptied {
+    fn new(tree: &xml::Tree, bounds: &[Bound]) -> Self {
+        let mut spans: Vec<Range<usize>> = Vec::new();
+        let mut starts = Vec::with_capacity(bounds.len());
+        for bound in bounds {
+            let Some(element) = tree.get(element_of(*bound)) else {
+                continue;
+            };
+            starts.push(element.start);
+            if matches!(bound, Bound::Element(_)) {
+                spans.push(element.start..element.end);
+            }
+        }
+        starts.sort_unstable();
+        spans.sort_unstable_by_key(|span| (span.start, std::cmp::Reverse(span.end)));
+        let mut outermost: Vec<Range<usize>> = Vec::new();
+        for span in spans {
+            if outermost.last().is_none_or(|last| last.end <= span.start) {
+                outermost.push(span);
+            }
+        }
+        Self {
+            nodes: bounds.iter().copied().collect(),
+            outermost,
+            starts,
+        }
+    }
+
+    /// Whether `bound` is one of the nodes or lies in the content of one. An attribute is not in
+    /// the content of the element that states it.
+    fn holds(&self, tree: &xml::Tree, bound: Bound) -> bool {
+        if self.nodes.contains(&bound) {
+            return true;
+        }
+        let Some(element) = tree.get(element_of(bound)) else {
+            return false;
+        };
+        let before = self
+            .outermost
+            .partition_point(|span| span.start < element.start);
+        before
+            .checked_sub(1)
+            .and_then(|last| self.outermost.get(last))
+            .is_some_and(|span| element.end <= span.end)
+    }
+
+    /// Whether `bound` shares a value with one of the nodes: [`Self::holds`] it, or is an element
+    /// around one. A data group an exclusion group binds in its long format holds the values its
+    /// buttons bind (XFA 3.3 pages 196–197), which a field may bind by a reference of its own.
+    fn shares(&self, tree: &xml::Tree, bound: Bound) -> bool {
+        self.holds(tree, bound)
+            || matches!(bound, Bound::Element(at) if tree.get(at).is_some_and(|element| {
+                let inside = self.starts.partition_point(|&start| start <= element.start);
+                self.starts.get(inside).is_some_and(|&start| start < element.end)
+            }))
+    }
+}
+
+/// The element a binding names, or whose start tag states the attribute it names.
+fn element_of(bound: Bound) -> usize {
+    match bound {
+        Bound::Element(element) | Bound::Attribute { element, .. } => element,
+    }
+}
+
+/// Refuses a splice that would empty a value a field outside the redaction holds too: §K.2 would
+/// then be broken for that field, whose `/V` the redaction keeps.
 ///
 /// A kept field whose binding [`Bindings::bound`] does not follow is refused as well: what
 /// it binds cannot be told, so neither can whether it shares a value the splice empties, and the
 /// answer that cannot leave a kept field showing removed data is the one that sends the resource
 /// whole (ADR 6400). A name that resolves to a node displaying no data value — one that is no
 /// field or exclusion group, or one of the page background that states no data reference (XFA 3.3
-/// page 271) — shares none, and is passed over as `bound` itself says.
-fn shared_elsewhere(
+/// page 271) — shares none, and is passed over as `bound` itself says. So is a name the template
+/// holds nothing of, a field added beside the form, unless it is a removed field's but for its
+/// indexes: that one is an instance of the same template node.
+fn kept_widgets(
     document: &Document,
-    template: &Template,
+    (template, names): (&Template, &mut Names<'_>),
     bindings: &Bindings<'_>,
     fields: &[String],
-    emptied: &[Bound],
+    targets: &HashSet<usize>,
+    emptied: &Emptied,
 ) -> Result<(), Unclearable> {
-    if emptied.is_empty() {
-        return Ok(());
-    }
+    let tree = bindings.tree();
+    let redacted: HashSet<&str> = fields.iter().map(String::as_str).collect();
+    let unindexed: std::collections::HashMap<String, &String> = fields
+        .iter()
+        .map(|field| (without_indexes(field), field))
+        .collect();
     for other in crate::view::widgets_by_field_name(document).keys() {
         // The template resolves a name given as text.
         let other = other.to_string();
-        if fields.contains(&other) {
+        if redacted.contains(other.as_str()) {
             continue;
         }
-        let Some(target) = template.resolve(&other) else {
-            continue;
+        let target = match names.resolve(&other) {
+            Ok(target) => target,
+            Err(Unresolved::Declined(Construct::Bound)) => return Err(Unclearable::TooManyNames),
+            Err(_) => match unindexed.get(&without_indexes(&other)) {
+                Some(field) => {
+                    return Err(Unclearable::OtherInstance {
+                        field: (*field).clone(),
+                        other,
+                    });
+                }
+                None => continue,
+            },
         };
-        if !template.displays_data(target) {
+        if targets.contains(&target) {
+            return Err(Unclearable::SharedData { other });
+        }
+        if emptied.nodes.is_empty() || !template.displays_data(target) {
             continue;
         }
         match bindings.bound(target) {
-            Ok(Some(bound)) if emptied.contains(&bound) => {
+            Ok(Some(bound)) if emptied.shares(tree, bound) => {
                 return Err(Unclearable::SharedData { other });
             }
             Ok(_) => {}
@@ -630,15 +1129,95 @@ fn shared_elsewhere(
     Ok(())
 }
 
-/// Whether any field or exclusion group of the packet is named as the last step of `field`.
-fn names_a_field(tree: &xml::Tree, field: &str) -> bool {
-    // not a repair: a step of a name this program holds, not a value the file states.
-    let last = field.rsplit('.').next().unwrap_or(field);
-    let name = last.split_once('[').map_or(last, |(name, _)| name);
-    tree.elements.iter().any(|element| {
-        matches!(element.local.as_str(), "field" | "exclGroup")
-            && element.attribute("name") == Some(name)
-    })
+/// Refuses a splice that would empty a data value a field of the template outside the redaction
+/// binds, a widget of its own or not — the `form` packet holds that field's value all the same —
+/// and answers what those fields bind.
+fn kept_bindings(
+    template: &Template,
+    bindings: &Bindings<'_>,
+    targets: &HashSet<usize>,
+    emptied: &Emptied,
+) -> Result<Emptied, Unclearable> {
+    let tree = bindings.tree();
+    let mut kept: Vec<(usize, Bound)> = bindings.merged().collect();
+    if kept.is_empty() {
+        // The merge does not answer, and the template's direct path does.
+        kept.extend((0..template.container_count()).filter_map(|at| {
+            // not a repair: a container that path is not followed for is one a widget names,
+            //   refused before this, or binds nothing.
+            let bound = template
+                .displays_data(at)
+                .then(|| bindings.bound(at).ok().flatten());
+            Some((at, bound.flatten()?))
+        }));
+    }
+    kept.retain(|&(at, _)| {
+        template
+            .get(at)
+            .is_some_and(|held| matches!(held.class, Class::Field | Class::ExclGroup))
+            && !in_one_of(template, at, targets)
+    });
+    if let Some(&(at, _)) = kept.iter().find(|&&(_, bound)| emptied.shares(tree, bound)) {
+        return Err(Unclearable::SharedData {
+            other: path_of(template, at),
+        });
+    }
+    let bounds: Vec<Bound> = kept.into_iter().map(|(_, bound)| bound).collect();
+    Ok(Emptied::new(tree, &bounds))
+}
+
+/// Whether the container `at` is one of `targets` or inside one: a button of a redacted exclusion
+/// group.
+fn in_one_of(template: &Template, at: usize, targets: &HashSet<usize>) -> bool {
+    let mut level = Some(at);
+    while let Some(here) = level {
+        if targets.contains(&here) {
+            return true;
+        }
+        level = template.get(here).and_then(|container| container.parent);
+    }
+    false
+}
+
+/// The names of the container `at` and of those above it, joined as a field's name joins them.
+fn path_of(template: &Template, at: usize) -> String {
+    let mut names = Vec::new();
+    let mut level = Some(at);
+    while let Some(container) = level.and_then(|here| template.get(here)) {
+        names.extend(container.name.as_deref());
+        level = container.parent;
+    }
+    names.reverse();
+    names.join(".")
+}
+
+/// A field's name without the indexes of its steps.
+fn without_indexes(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    let mut inside = false;
+    for character in name.chars() {
+        match character {
+            '[' => inside = true,
+            ']' => inside = false,
+            _ if inside => {}
+            _ => out.push(character),
+        }
+    }
+    out
+}
+
+/// Whether the packet holds a field or exclusion group named as `container` is, or, for a nameless
+/// one, which a field's name reaches by its class (XFA 3.3 page 96), any element of its class.
+fn holds_one_named_as(tree: &xml::Tree, container: &Container) -> bool {
+    tree.elements
+        .iter()
+        .any(|element| match container.name.as_deref() {
+            Some(name) => {
+                matches!(element.local.as_str(), "field" | "exclGroup")
+                    && element.attribute("name") == Some(name)
+            }
+            None => element.local.as_str() == container.class.name(),
+        })
 }
 
 /// The content of an element, where it has any.
@@ -661,40 +1240,41 @@ fn value_ranges(tree: &xml::Tree, template: &Template, target: usize) -> Vec<Ran
             Class::Field => {}
             _ => continue,
         }
-        let Some(value) = tree
-            .child(container.element, "value")
-            .and_then(|value| tree.get(value))
-        else {
-            continue;
-        };
-        if !value.text.trim().is_empty() {
-            out.extend(content(value));
-            continue;
+        // Every `value`, though the schema allows one: a second would keep what it holds.
+        let values = tree
+            .get(container.element)
+            .map_or_default(|element| element.children.as_slice())
+            .iter()
+            .filter_map(|&child| tree.get(child))
+            .filter(|child| child.local.as_str() == "value");
+        for value in values {
+            if !value.text.trim().is_empty() {
+                out.extend(content(value));
+                continue;
+            }
+            out.extend(
+                value
+                    .children
+                    .iter()
+                    .filter_map(|&child| tree.get(child).and_then(content)),
+            );
         }
-        out.extend(
-            value
-                .children
-                .iter()
-                .filter_map(|&child| tree.get(child).and_then(content)),
-        );
     }
     out
 }
 
 /// Each stream's text with its ranges emptied, the packets read once more by stream.
-fn rewritten(
-    resource: &Resource,
-    template_packet: &Packet,
-    form_packet: Option<&(Packet, usize)>,
-    by_stream: Vec<(ObjectId, Splices)>,
-) -> Vec<Rewritten> {
+fn rewritten(resource: &Resource, packets: &Packets, by_stream: ByStream) -> Vec<Rewritten> {
     let text_of = |stream: ObjectId| -> &str {
         if stream == resource.datasets_stream {
             resource.datasets.text()
-        } else if stream == template_packet.stream {
-            &template_packet.text
+        } else if stream == packets.template.stream {
+            &packets.template.text
         } else {
-            form_packet.map_or("", |(packet, _)| packet.text.as_str())
+            packets
+                .form
+                .as_ref()
+                .map_or("", |packet| packet.text.as_str())
         }
     };
     by_stream
@@ -743,7 +1323,7 @@ mod tests {
         reason = "a fixture of a few objects of a few hundred bytes: no length or number is near \
                   usize's bound"
     )]
-    fn hybrid_with_widgets(xfa: &str, packets: &[&str], kids: &[&str]) -> Document {
+    pub(super) fn hybrid_with_widgets(xfa: &str, packets: &[&str], kids: &[&str]) -> Document {
         use std::fmt::Write as _;
         let first_kid = 5 + packets.len();
         let references: Vec<String> = (first_kid..first_kid + kids.len())

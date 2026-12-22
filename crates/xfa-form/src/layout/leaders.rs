@@ -18,6 +18,7 @@
 //! and passes over one whose maximum is spent to the next of its list, then to what it inherits
 //! (pages 320–325).
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{Cut, LayoutError, Node, Run, Scope, Source};
@@ -40,7 +41,12 @@ pub(super) struct Instances {
 /// nodes numbered from `offset`, the Form DOM's length: what each template container's targets
 /// name in the template, and where the template declines one for an index counting instances,
 /// what it names for each Form DOM node of that container (ADR 8261).
-pub(super) fn instances(template: &Template, dom: &FormDom, offset: usize) -> Instances {
+pub(super) fn instances(
+    template: &Template,
+    dom: &FormDom,
+    offset: usize,
+    searches: &Cell<usize>,
+) -> Instances {
     let mut made = Instances {
         nodes: Vec::new(),
         roots: BTreeMap::new(),
@@ -53,6 +59,7 @@ pub(super) fn instances(template: &Template, dom: &FormDom, offset: usize) -> In
             let scope = Scope {
                 template,
                 dom,
+                searches,
                 form: None,
                 here: at,
             };
@@ -79,6 +86,7 @@ pub(super) fn instances(template: &Template, dom: &FormDom, offset: usize) -> In
             let scope = Scope {
                 template,
                 dom,
+                searches,
                 form: Some(form),
                 here: at,
             };
@@ -237,6 +245,7 @@ impl<'a> Run<'a> {
         let scope = Scope {
             template: self.template,
             dom: self.dom,
+            searches: self.searches,
             form: Some(form),
             here,
         };

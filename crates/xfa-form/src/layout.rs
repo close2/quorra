@@ -106,6 +106,7 @@
 //! Every length is in points from the page's top-left corner, the `pageArea`'s origin (page 267),
 //! x to the right and y down.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub use barcode::{BarcodeRefusal, PlacedBarcode};
@@ -119,8 +120,8 @@ use crate::rich_text::markup::{Embed, EmbedKind};
 use crate::rich_text::style::RuleStyle;
 use crate::template::{
     Border, BoxModel, Caption, Class, Construct, Container, Decoration, Draw, Edge, Figure, Fixed,
-    Font, HAlign, ImageContent, Margin, Mark, Member, Para, Placement, Presence, Rgb, RichDefault,
-    Shape, SomNode, Strategy, Template, Unresolved, VAlign, Widget, measurement,
+    Font, HAlign, ImageContent, MAX_SEARCHED, Margin, Mark, Member, Para, Placement, Presence, Rgb,
+    RichDefault, Shape, SomNode, Strategy, Template, Unresolved, VAlign, Widget, measurement,
 };
 
 /// How far, in points, members may reach past a tiled line's width and still be on it: far below
@@ -672,7 +673,8 @@ fn lay_out_counting(
     metrics: &dyn TextMetrics,
     budget: usize,
 ) -> Result<(Layout, usize), LayoutError> {
-    let instances = leaders::instances(template, form, form.nodes().len());
+    let searches = Cell::new(MAX_SEARCHED);
+    let instances = leaders::instances(template, form, form.nodes().len(), &searches);
     let mut run = Run {
         template,
         form: form.nodes(),
@@ -682,6 +684,7 @@ fn lay_out_counting(
         laying: Vec::new(),
         breaking: false,
         dom: form,
+        searches: &searches,
         locales,
         metrics,
         budget,
@@ -858,6 +861,8 @@ struct Block {
 struct Scope<'t> {
     template: &'t Template,
     dom: &'t FormDom,
+    /// The nodes the layout's targets may still visit between them ([`MAX_SEARCHED`]).
+    searches: &'t Cell<usize>,
     form: Option<usize>,
     here: usize,
 }
@@ -868,14 +873,18 @@ impl Scope<'_> {
     /// counts instances of a container that may repeat, the Form DOM's instances answer, each
     /// index counting them (pages 101 and 115–120, ADR 8261).
     fn resolve(self, target: &str) -> Result<SomNode, Unresolved> {
-        let in_template = self.template.resolve_from(self.here, target);
+        let in_template = self
+            .template
+            .resolve_within(self.here, target, self.searches);
         let Some(form) = self.form.filter(|&form| self.dom.node(form).is_some()) else {
             return in_template;
         };
         if !counts_instances(in_template) {
             return in_template;
         }
-        let named = self.dom.resolve_from(self.template, form, target)?;
+        let named = self
+            .dom
+            .resolve_within(self.template, form, target, self.searches)?;
         // not a repair: a node the Form DOM handed out has a template node.
         self.dom.template_node(named).ok_or(Unresolved::Nothing)
     }
@@ -898,6 +907,8 @@ struct Run<'a> {
     form: &'a [FormNode],
     /// The Form DOM `form` is the nodes of, for what step 5 copied into a draw (page 211).
     dom: &'a FormDom,
+    /// [`Scope::searches`], the leaders' and trailers' first look at their targets included.
+    searches: &'a Cell<usize>,
     locales: &'a LocaleSet,
     metrics: &'a dyn TextMetrics,
     budget: usize,

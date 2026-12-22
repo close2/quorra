@@ -338,6 +338,20 @@ enum Colour {
 /// [`TiffError`]: a compression, interpretation, depth or arrangement not read, a malformed
 /// directory, an image past the bound, or strips that end early or do not decode.
 pub fn decode(bytes: &[u8], max_pixels: u64) -> Result<Tiff, TiffError> {
+    decode_counting(bytes, max_pixels, &mut 0)
+}
+
+/// [`decode`], `taken` holding the pixels it made room for, whether or not it then
+/// finished; zero where the header alone refused the file.
+///
+/// # Errors
+///
+/// [`decode`]'s.
+pub(crate) fn decode_counting(
+    bytes: &[u8],
+    max_pixels: u64,
+    taken: &mut u64,
+) -> Result<Tiff, TiffError> {
     let order = match bytes.get(..2) {
         Some(b"II") => Order::Little,
         Some(b"MM") => Order::Big,
@@ -400,6 +414,7 @@ pub fn decode(bytes: &[u8], max_pixels: u64) -> Result<Tiff, TiffError> {
 
     let reserved = usize::try_from(pixels.saturating_mul(4))
         .map_err(|_| TiffError::TooLarge(width, height))?;
+    *taken = pixels;
     let mut rgba = Vec::with_capacity(reserved);
     let strip_bound = usize::try_from(row_bytes.saturating_mul(u64::from(rows_per_strip)))
         .map_err(|_| TiffError::TooLarge(width, height))?;

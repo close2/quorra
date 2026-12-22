@@ -219,8 +219,11 @@ inside, an inactive node's `initialize` not counted among the scripts withheld (
 **Built (ADRs 9613–9618)**, reviews 3169's and 3173's findings on the merge: every lookup over data nodes linear, the
 merge's steps, its values' text and inheritance's bytes bounded and said; a data group named as an exclusion group its
 long format, read and written (page 197); a value read through its `bind` picture or its `transform`'s (pages 176 and
-527); a page background's field bound by `dataRef` or `global` alone, after the foreground (page 271). Left: `bindItems`
-compares stored text as written with a converted value.
+527); a page background's field bound by `dataRef` or `global` alone, after the foreground (page 271).
+
+**Built (ADRs 9649–9652)**: a form's SOM searches held to one bound, `\.` read as part of a name (pages 97 and 105), step
+3's attributes matched before page background (202, 271), and bound items, several choices and every saved choice taken
+through the bind picture (176, 198, 212).
 
 ## 4b. The layout, slice by slice
 

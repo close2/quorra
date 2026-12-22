@@ -44,7 +44,10 @@ pub use pagination::{
     Blank, Break, BreakTo, Keep, Keeping, Leaders, PagePosition, Pagination, Paging, Parity,
 };
 pub use prototype::Unfollowed;
-pub use som::{Construct, FormSomNode, MAX_EXPRESSION, MAX_STEPS, MAX_VISITS, SomNode, Unresolved};
+pub use som::{
+    Construct, FormSomNode, Located, MAX_EXPRESSION, MAX_LISTED, MAX_SEARCHED, MAX_STEPS,
+    MAX_VISITS, Names, SomNode, StrayEscape, Unresolved, terms,
+};
 
 use crate::merge::MergeMode;
 use crate::xml::{Element, Tree};
@@ -917,6 +920,17 @@ impl Template {
         (template, noted)
     }
 
+    /// Whether the active `views` leave anything of the template under `root` out of what
+    /// [`Self::read_in_views`] reads: a name's index then counts other nodes there than in a
+    /// packet that holds every one.
+    #[must_use]
+    pub fn leaves_out(tree: &Tree, root: usize, views: &[String]) -> bool {
+        matches!(
+            views::included(tree, root, views),
+            std::borrow::Cow::Owned(_)
+        )
+    }
+
     /// Reads the containers and members under each element of `holders`, in document order. A
     /// `proto` met is put on `protos` rather than read; `in_proto` reads a `proto`'s own content,
     /// whose top-level containers are no roots of the form.
@@ -1713,7 +1727,7 @@ fn explicit(reference: &str, scope: &[(String, usize)]) -> Result<Binding, Unbin
     } else {
         return Err(refused);
     };
-    for step in rest.split('.') {
+    for step in terms(rest).map_err(|_| refused)? {
         let (name, index) = match step.split_once('[') {
             Some((name, index)) => (
                 // not a repair: a step whose index is not a number is refused as unresolvable;
@@ -1724,7 +1738,7 @@ fn explicit(reference: &str, scope: &[(String, usize)]) -> Result<Binding, Unbin
                     .and_then(|index| index.trim().parse().ok())
                     .ok_or(refused)?,
             ),
-            None => (step, 0),
+            None => (step.as_ref(), 0),
         };
         if name.is_empty() || name.starts_with('#') || name.contains('*') {
             return Err(refused);
