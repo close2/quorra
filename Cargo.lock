@@ -1063,6 +1063,8 @@ dependencies = [
 name = "conformance"
 version = "0.1.0"
 dependencies = [
+ "pdf-model",
+ "pdf-syntax",
  "thiserror 2.0.21",
 ]
 

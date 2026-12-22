@@ -32,7 +32,7 @@
 //! (`https://apps.epsg.org/api/v1/Conversion/<code>/`), which `--fetch` saves and the generator
 //! holds to pinned digests (ADR 3897). The Dataset is IOGP's, and
 //! `LICENSE-EPSG` and `NOTICE` at the repository root carry its terms and the acknowledgement they
-//! require.
+//! require; `LICENSE-ESRI` beside them is the licence Esri's datum names come under (ADR 9406).
 //!
 //! A code the table does not hold is refused by its number ([`Refusal::EpsgNotCarried`]), and a
 //! projected system whose method this tree does not evaluate by its number and the method's name

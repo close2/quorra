@@ -219,6 +219,8 @@ fn plain(character: char) -> char {
         0x00b2 => Some(2),
         0x00b3 => Some(3),
         0x2074..=0x2079 => Some(code.saturating_sub(0x2074).saturating_add(4)),
+        // The fraction slash, which §8.3.2.3's `1⁄72` is set with and a comment types as `/`.
+        0x2044 => return '/',
         // Mathematical digits, in blocks of ten.
         0x1d7ce..=0x1d7ff => Some(code.saturating_sub(0x1d7ce) % 10),
         _ => None,
@@ -511,6 +513,14 @@ mod tests {
             &formula,
             "the value shall be -1 at the start of the range"
         ));
+    }
+
+    /// §8.3.2.3 sets `1⁄72` with U+2044 FRACTION SLASH; a comment types a solidus (ADR 9806).
+    #[test]
+    fn a_fraction_slash_is_a_solidus() {
+        let printed = normalise("a default unit of 1\u{2044}72 inch");
+        assert!(occurs_in(&printed, "a default unit of 1/72 inch"));
+        assert!(!occurs_in(&printed, "a default unit of 1 72 inch"));
     }
 
     #[test]

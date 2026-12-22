@@ -1,5 +1,8 @@
 # 6061 — A test whose subject is a count bound declines the interpreter by itself
 
+> **Amended by ADR 9807**: `miri (pdf-syntax)`'s ceiling is 50 minutes, about twice what the job takes with
+> `filter.rs`'s deflate tests back under the interpreter (`doc/questions/A2636`).
+
 Session 2732. Status: **accepted**.
 Context: ADR 0450 (no `--skip` in the workflow; each test declines by itself), ADR 0463 (a sampled
 sweep under `cfg!(miri)`), ADR 2024 (each ceiling about twice a healthy run).

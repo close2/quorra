@@ -146,7 +146,40 @@ fn the_snapshot_packaging_writes_the_file_and_the_window_folder_carries_it() {
         "the snapshot's Package step does not write THIRD-PARTY-NOTICES"
     );
     assert!(
-        ci.contains("for name in pdf-sandbox-worker.exe LICENSE NOTICE THIRD-PARTY-NOTICES; do"),
-        "the WinUI folder does not copy THIRD-PARTY-NOTICES from the Windows archive"
+        ci.contains(
+            "for name in pdf-sandbox-worker.exe LICENSE LICENSE-EPSG LICENSE-ESRI NOTICE \
+             THIRD-PARTY-NOTICES; do"
+        ),
+        "the WinUI folder does not copy every licence and THIRD-PARTY-NOTICES from the Windows \
+         archive"
     );
+}
+
+/// **The coordinate-system table travels with the terms it is carried under** (ADR 9406): the
+/// EPSG Dataset's terms and the Apache License of Esri's datum names are each in the tree, named by
+/// the generated table and by `NOTICE`, and copied into every snapshot archive.
+#[test]
+fn the_carried_registry_and_esris_names_travel_with_their_licences() {
+    let ci = read(".github/workflows/ci.yml");
+    assert!(
+        ci.contains("cp LICENSE LICENSE-EPSG LICENSE-ESRI NOTICE \"$stage\"/"),
+        "the snapshot's Package step does not copy both of the table's licences"
+    );
+    let table = read("crates/pdf-model/src/geospatial/epsg/dataset.rs");
+    let notice = read("NOTICE");
+    for (file, words) in [
+        ("LICENSE-EPSG", "EPSG Dataset Terms of Use"),
+        (
+            "LICENSE-ESRI",
+            "Apache License\n                           Version 2.0, January 2004",
+        ),
+        (
+            "LICENSE-ESRI",
+            "Copyright (c) 2010-2018 Environmental Systems Research Institute, Inc.",
+        ),
+    ] {
+        assert!(read(file).contains(words), "{file} does not hold {words:?}");
+        assert!(table.contains(file), "dataset.rs does not name {file}");
+        assert!(notice.contains(file), "NOTICE does not name {file}");
+    }
 }

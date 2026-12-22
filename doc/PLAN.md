@@ -524,7 +524,8 @@ moment someone reflows it; any human-readable summary is generated *from* it, th
 relationship `pdf-spec` has with the Arlington TSVs.
 
 **The checker.** `tools/conformance`: a library, a `ledger` binary that generates and
-regenerates the rows, and `tests/conformance.rs`, the gate. Its only dependency is
+regenerates the rows, and `tests/conformance.rs`, the gate, whose quotation check alone reads the
+standard's PDF first, through `pdf-model` as a dev-dependency (ADR 9806). The library's only dependency is
 `thiserror`, which every crate here uses; the ledger's format is read by `toml_subset.rs`
 rather than by a TOML crate, because the conformance gate is the last thing that should stop
 running because a dependency did not. That module accepts a documented subset and **rejects**

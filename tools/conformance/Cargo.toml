@@ -7,13 +7,20 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
-# Nothing beyond the error type every crate here uses. The gate reads two committed text
-# files — the standard's Markdown conversion and the ledger — and walks the tree's own
+# Nothing beyond the error type every crate here uses. The library and its programs read two
+# committed text files — the standard's Markdown conversion and the ledger — and walk the tree's own
 # sources; a checker that needs a dependency to run is a checker that can stop running, and
 # the ledger's format is a subset small enough to read in `toml_subset` with the grammar
 # stated in one place. See doc/PLAN.md section 5a.
 [dependencies]
 thiserror.workspace = true
+
+# One test's, and only a test's: the quotation gate looks for a quotation in the standard's own PDF
+# before it looks in the conversion, and this project's reader is what reads it (ADR 9806, the
+# owner's A2643). Nothing the library or a program of this crate does may depend on them.
+[dev-dependencies]
+pdf-model.workspace = true
+pdf-syntax.workspace = true
 
 [lints]
 workspace = true

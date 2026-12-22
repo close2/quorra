@@ -1,8 +1,7 @@
 # 9342 — Which text the quotation gate reads, measured, and the PDF first
 
-Session 3143. Status: **proposed** — the choice is the owner's, `doc/questions/Q2643`; until it is
-answered the gate checks blockquotes against `doc/md/` alone, as ADR 0252 says, and nothing that
-changes a verdict is built. What is built is the measurement:
+Session 3143. Status: **accepted** — option 3, by the owner on 2026-12-22 (`doc/questions/A2643`), and
+built by ADR 9806. What this record holds is the measurement it was chosen on:
 `tools/pdf-retrieve/examples/substitution_cost.rs`. `doc/todo/48`'s step 5. Context: ADRs 0187,
 0252, 0253, 0257, 9286; `doc/todo/63`.
 

@@ -1,12 +1,13 @@
 # The copy of the standard this project checks itself against is lossy
 
 Status: **census run, step 2 built, all 120 known passages read, items 1 to 3 closed (ADR
-0375), step 4's sweep built and read (ADR 9286), and step 5 measured and proposed (ADR 9342)** — on ADRs 0252, 0253 and 0254. The census answered the question the item turned on and answered it the bad way: the
+0375), step 4's sweep built and read (ADR 9286), and step 5 answered and built (ADRs 9342, 9806)** — on ADRs 0252, 0253 and 0254. The census answered the question the item turned on and answered it the bad way: the
 annotations are the **errata**, and `doc/md/` presents struck-out passages as the standard's
 current text. Reading all of them found **four clauses this tree implemented differently** —
 §12.5.2's `/BM`, §14.13.5's `/MCAF`, §7.8.3's Type 3 glyph resources and §8.9.5.4, the last of
 which is implemented as the erratum states it (ADR 0375).
-**What is left is step 5 below, measured and waiting on `doc/questions/Q2643`.** Step 3b was the 27 struck passages the
+**What is left is step 5's residue: the blockquotes only `doc/md/` holds, which the gate prints, and
+the other readers of `doc/md/`.** Step 3b was the 27 struck passages the
 repair of the comparison made visible (ADR 0426), all read: three findings, one owed behaviour,
 and an unread remainder of nineteen.
 **That nineteen was step 3b's count and is spent; it is not the number a round sent to "the
@@ -153,20 +154,14 @@ defect in the standard. ADR 0252 has the argument.
    a line to witness it, is a stated choice in `pdf-signature`. The sweep's `doc/md/` findings (minus signs lost
    inside a line, the `Goto errata` link text set inline, running heads kept) are recorded there and
    not edited.
-5. **The substrate question — measured, and the choice is the owner's** (ADR 9342, proposed;
-   `doc/questions/Q2643`). `tools/pdf-retrieve/examples/substitution_cost.rs` now asks the gate's
-   question exactly — its population, its exemptions, `quote::occurs_in` over normalised text, every
-   heading or outline item carrying the number — of `doc/md/` and of this reader's extraction, as the
-   page reads and with §14.8.2.2's artifacts dropped, and sorts what only `doc/md/` holds by which of
-   the conversion's markup accounts for it; it prints the figures, and ADR 9342 records them. Clause
-   existence needs one rule beside the outline (clause 3 prints its terms as lines, not outline
-   items). The quotation half's residue is mostly the conversion's markup copied into quotations,
-   and **two of it are misquotations the gate as it stands cannot let anyone correct**: §7.4.5's
-   run-length rule in `pdf-syntax`'s `filter.rs` and §12.3.5.2's EXAMPLE 2 in `pdf-model`'s
-   `collection.rs` lack a minus sign the PDF prints and `doc/md/` lost, and that test's fixture copies
-   the unsigned date. They are owed the moment the gate reads the PDF, and not before, because the
-   correction fails today's gate. The recommendation is the PDF first and `doc/md/` second under a
-   falling ceiling; nothing that changes a verdict is built until Q2643 is answered.
+5. **The substrate question — answered and built** (ADRs 9342, 9806; `doc/questions/A2643`).
+   `every_quotation_is_the_standards_own_words` looks for a blockquote in this reader's extraction of
+   the PDF first, §14.8.2.2's artifacts dropped, and in `doc/md/` second. A blockquote only `doc/md/`
+   holds is counted under `HELD_BY_THE_CONVERSION_ALONE_CEILING`, which may only fall, and printed with
+   its site: each is the conversion's markup copied into a quotation, and it leaves the list by being
+   rewritten in the characters the PDF prints. What still reads `doc/md/` alone — clause existence,
+   table captions, the ledger's notes, the Markdown documents' and the teaching walks' quotations —
+   keeps it until each is measured the same way.
 
 ## What would make this item wrong
 
@@ -215,11 +210,10 @@ comments.
 
 The replacement condition, for whoever picks it up: **the reading half is done for every passage the
 instrument can see, the correctness question it was asked to answer is answered, items 1 to 4 are
-closed, and step 4's comments are corrected.** What is left is step 5, the substrate
-question, which is *work* rather than documentation debt: measured and proposed (ADR 9342), and
-built only on Q2643's answer. When it is built, what remains is one API question and this file
-should become a paragraph in `doc/todo/01` rather than a file; until then it is not one question
-but a migration waiting on one. The rates
+closed, step 4's comments are corrected, and step 5's gate reads the PDF first (ADR 9806).** What is
+left is that gate's list of blockquotes only `doc/md/` holds and the readers that still ask `doc/md/`
+alone; when the list is empty this file should become a paragraph in `doc/todo/01` rather than a
+file. The rates
 are worth carrying: 66 passages gave two findings, the next 54 gave one, and the *quotation* sweep —
 a different question over the same errata — gave nine in one round, six in the next, three in the
 one that read the Markdown documents and three more in the one that read the ledger's notes, over

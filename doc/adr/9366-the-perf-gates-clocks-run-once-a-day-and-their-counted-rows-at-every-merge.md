@@ -1,5 +1,8 @@
 # 9366 — The perf gates' clocks run once a day, and their counted rows at every merge
 
+> **Amended by ADR 9805**: the machine is shared with another account, so the daily run walks on the
+> processors no other account's cpuset reaches and waits for those (`doc/questions/A2684`).
+
 Status: accepted. Decided by the project owner on 2026-12-21. Amends `CLAUDE.md` principle 2's
 "Perf gates run at every merge" and `doc/todo/02` §2's rule 5 ("a merge runs everything, always").
 

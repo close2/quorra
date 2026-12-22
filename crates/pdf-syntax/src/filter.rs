@@ -2157,8 +2157,8 @@ fn marker_extent(data: &[u8], marker: &[u8]) -> EncodedExtent {
 /// > The encoded data shall be a sequence of runs, where each run shall consist of a length byte
 /// > followed by 1 to 128 bytes of data. If the length byte is in the range 0 to 127, the
 /// > following length + 1 (1 to 128) bytes shall be copied literally during decompression. If
-/// > length is in the range 129 to 255, the following single byte shall be copied 257 length (2
-/// > to 128) times during decompression. A length value of 128 shall denote EOD.
+/// > length is in the range 129 to 255, the following single byte shall be copied 257 - length
+/// > (2 to 128) times during decompression. A length value of 128 shall denote EOD.
 ///
 /// **Every byte of the encoded data is either a header or is counted by one**, so where the data
 /// ends needs no decoder: the walk reads a header, steps over what it governs, and stops on the

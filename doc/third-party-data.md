@@ -1194,7 +1194,9 @@ written by `tools/epsg-table.py` from PROJ 9.9.0's `data/sql` (EPSG v13.102), wh
 read at `https://epsg.org/terms-of-use.html` on 2026-11-27) permit subsets with IOGP's ownership
 acknowledged and values unchanged, forbid distribution for profit, and oblige a distributor to pass
 them on; `LICENSE-EPSG` carries them and `NOTICE` section 9 the acknowledgement. ADR 3798 priced the
-choice and the owner took it.
+choice and the owner took it. The table's datum aliases of source `ESRI` are Esri's, from the same
+archive's `esri.sql`, under the Apache License 2.0; `LICENSE-ESRI` is Esri's own copy of that licence
+(`doc/questions/A2650`, ADR 9406). Every release archive carries both files.
 
 ## Apple's TrueType Reference Manual and Microsoft's OpenType font file chapter, read online
 

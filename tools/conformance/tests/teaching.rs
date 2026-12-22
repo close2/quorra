@@ -16,7 +16,7 @@
 //!
 //! 1. every word that starts with `crates/`, `raster/`, `doc/` or `tools/`, and every word that
 //!    contains a `/` and ends in a file extension this tree writes, names a file or a directory;
-//! 2. every `path::name` pair names a file that contains `name` as a whole word, which is what
+//! 2. every path, `::` and name pair names a file that contains `name` as a whole word, which is what
 //!    keeps a function the document points at from being renamed away unseen;
 //! 3. every `ADR NNNN` names a record in `doc/adr/`, and `raster ADR NNNN` one in `raster/doc/adr/`;
 //! 4. every Mermaid diagram is followed, before the next heading, by a maintenance note, and the
@@ -130,7 +130,7 @@ fn contains_word(source: &str, name: &str) -> bool {
     })
 }
 
-/// Faults in the paths and the `path::name` pairs.
+/// Faults in the paths, and in the pairs of a path, `::` and a name.
 fn path_faults(root: &Path, text: &str) -> Vec<String> {
     let mut faults = Vec::new();
     for word in words(text).into_iter().filter(|word| claims_a_path(word)) {

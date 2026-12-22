@@ -1,5 +1,8 @@
 # 9350 — The PNG predictor's rows are a function of their own
 
+> **Amended by ADR 9808**: the row's `open_kinstructions`, `open_heap_mib` and `peak_anon_mib` are
+> retaken (`doc/questions/A2644`).
+
 Session 3144. Status: **accepted** (2026-12-21). Answers ISO 32000-2's `open_kinstructions` row of
 `doc/checks/launch-path.toml`, which main's launch walk read above its band, and leaves that row
 under it (`doc/questions/Q2644`). Code: `crates/pdf-syntax/src/filter.rs` (`unpredict_png_rows`).

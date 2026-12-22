@@ -142,7 +142,8 @@ pub struct Mention {
 /// The map is from a declared name to the contexts it is declared in: the enclosing `mod`,
 /// `impl`, `trait`, `enum`, `struct` or variant block, the file's own module name, and the
 /// crate's name. A name declared at the top of `crates/pdf-model/src/icc.rs` would be reachable
-/// as `icc::name` and as `pdf_model::name`, and both spellings are what this tree writes.
+/// under the module's name `icc` and under the crate's `pdf_model`, and both spellings are what this
+/// tree writes.
 #[derive(Debug, Clone, Default)]
 pub struct Index {
     declared: BTreeMap<(String, String), BTreeSet<String>>,
@@ -235,7 +236,7 @@ impl Index {
     ///
     /// A doc comment is read by its last two segments, for the reason the module comment gives;
     /// a note is not, because a note has no crate to be read in and is read by the rounds that
-    /// trust it. `Unsupported::BlackGeneration` stayed in §11.7.2's note after the variant was
+    /// trust it. `Unsupported`'s variant `BlackGeneration` stayed in §11.7.2's note after the variant was
     /// removed, and a check that asked only whether *something* called `BlackGeneration` is
     /// declared passed it — a struct of that name still is (ADR 5893). So each adjacent pair is
     /// asked, left to right, until the left side is a name with no members this index reads (a
@@ -279,10 +280,10 @@ impl Index {
 
     /// Whether a file inside module `context`'s directory declares `name`.
     ///
-    /// A note names an item by the module a reader opens, `colour::rgb_to_ink` for the function in
-    /// `colour/ink_search.rs`, and that is a true sentence about where the item lives. What it may
-    /// not do is name a module the item is not under, which `image::adobe_transform` for
-    /// `pdf-sandbox`'s JPEG reader did.
+    /// A note names an item by the module a reader opens, `rgb_to_ink` under `colour` for the
+    /// function in `colour/ink_search.rs`, and that is a true sentence about where the item lives.
+    /// What it may not do is name a module the item is not under, which `adobe_transform` under
+    /// `image`, for `pdf-sandbox`'s JPEG reader, did.
     fn nests(&self, context: &str, name: &str) -> bool {
         self.nested
             .range((context.to_owned(), String::new())..)

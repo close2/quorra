@@ -1515,7 +1515,8 @@ blockquote under `crates/` and asks `doc/md/` for it, and an erratum's **inserte
 clause of that conversion — so quoting NOTE 2 as a blockquote fails the gate, correctly, with *§9.6.4
 does not contain … as written*. The convention that already exists is `measurement.rs`'s for Issue
 #534: an erratum's replacement text goes in *italics*, naming the issue, never between `> ` or between
-quotation marks. Both places this round wrote it now do.
+quotation marks. Both places this round wrote it now do. (The gate asks the PDF first since ADR 9806, and
+the PDF's page text is the published wording too, so the rule stands.)
 
 ## §7.4.1's two producer rules, the filter set that became this program's, and an example missing its EOD — the seven-hundred-and-sixty-fifth
 

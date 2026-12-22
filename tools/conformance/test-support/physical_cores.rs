@@ -34,16 +34,18 @@ fn ceiling(cores: Option<usize>, cpus: Option<usize>) -> Option<usize> {
     }
 }
 
-/// The physical cores among the CPUs `Cpus_allowed_list` names, or `None` where it is unread.
+/// The CPUs `Cpus_allowed_list` names, or `None` where it is unread.
+pub(crate) fn the_cpus_this_process_may_run_on() -> Option<Vec<usize>> {
+    std::fs::read_to_string("/proc/self/status")
+        .ok()?
+        .lines()
+        .find_map(|line| line.strip_prefix("Cpus_allowed_list:"))
+        .and_then(|list| cpu_list(list.trim()))
+}
+
+/// The physical cores among the CPUs this process may run on, or `None` where they are unread.
 fn cores_in_the_affinity_mask() -> Option<usize> {
-    let allowed = std::fs::read_to_string("/proc/self/status")
-        .ok()
-        .and_then(|status| {
-            status
-                .lines()
-                .find_map(|line| line.strip_prefix("Cpus_allowed_list:"))
-                .and_then(|list| cpu_list(list.trim()))
-        })?;
+    let allowed = the_cpus_this_process_may_run_on()?;
     cores_among(&allowed, |cpu| {
         let topology = format!("/sys/devices/system/cpu/cpu{cpu}/topology");
         let core = std::fs::read_to_string(format!("{topology}/core_id")).ok()?;

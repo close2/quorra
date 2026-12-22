@@ -25,6 +25,19 @@ use conformance::clause::ClauseIndex;
 use conformance::ledger::{self, Ledger, Status};
 use conformance::quote;
 
+#[path = "../test-support/standard_pdf.rs"]
+mod standard_pdf;
+use standard_pdf::{STANDARD_PDF, StandardPdf};
+
+/// How many blockquotes `doc/md/` holds and this project's own reading of the standard's PDF does
+/// not.
+///
+/// **This number may only fall** (ADR 9806, the owner's A2643). Each is a quotation that copied the
+/// conversion's markup — a list's `- `, an entity, a table's `|` — where the PDF prints something
+/// else, and it falls by rewriting the quotation in the standard's own characters. A new quotation
+/// is written from the PDF.
+const HELD_BY_THE_CONVERSION_ALONE_CEILING: usize = 28;
+
 /// How many subclauses nobody has read against this code.
 ///
 /// **This number may only fall.** It is the project's honest count of unasked questions, and
@@ -289,20 +302,33 @@ fn every_citation_names_a_clause_that_exists() {
 /// sentence goes in as a blockquote under its clause number so that this test can find it.
 /// Paraphrase is fine and often clearer — paraphrase that claims to be a quote is not.
 ///
+/// **The PDF is asked first and `doc/md/` second** (ADR 9806): the PDF is the standard, and the
+/// conversion has lost characters from it that a correct quotation carries. One only the conversion
+/// holds passes and is counted, under [`HELD_BY_THE_CONVERSION_ALONE_CEILING`]; one only the PDF
+/// holds passes and is printed, because the PDF is searched by the clause's pages and those are
+/// shared with its neighbours. An equation is checked like any other quotation: `doc/md/` drops
+/// the formulas it could not decode, and the PDF prints them.
+///
 /// Compared with layout, Markdown markup and typography normalised away, and with `…`
-/// allowed to elide, so what is left is the words. If a quotation fails and the words look
-/// right, check `doc/`'s PDF before editing the comment: `doc/md/` is a *conversion*, and it
-/// splits words across page breaks in a handful of places.
+/// allowed to elide, so what is left is the words.
 #[test]
 fn every_quotation_is_the_standards_own_words() {
     let root = conformance::workspace_root();
     let index = ClauseIndex::read(&root.join(conformance::STANDARD)).expect("the standard");
+    let started = std::time::Instant::now();
+    let mut pdf = StandardPdf::read(&root.join(STANDARD_PDF)).expect("the standard's PDF");
+    let (pages, clauses) = pdf.extent();
+    println!(
+        "{STANDARD_PDF}: {pages} pages and {clauses} numbered outline items read in {:.1} s",
+        started.elapsed().as_secs_f64()
+    );
     let scanned = conformance::scan_tree(&root).expect("the tree's sources");
 
     let mut wrong = String::new();
     let mut quotations = 0usize;
     let mut elsewhere: BTreeMap<String, usize> = BTreeMap::new();
-    let mut unverifiable = 0usize;
+    let mut conversion_alone: Vec<String> = Vec::new();
+    let mut pdf_alone: Vec<String> = Vec::new();
     for (path, scan) in &scanned {
         for quotation in &scan.quotations {
             quotations = quotations.saturating_add(1);
@@ -326,29 +352,42 @@ fn every_quotation_is_the_standards_own_words() {
             if !index.contains(clause) {
                 continue; // Already a failure of the citation test; not worth saying twice.
             }
-            // An equation quoted under a clause the conversion emptied of equations cannot be
-            // checked here at all: `doc/md/` holds a marker where the PDF sets the formula, so
-            // the exact quotation and the paraphrase fail identically. Counted as unverifiable
-            // rather than reported as wrong — `ClauseIndex::dropped_a_formula` has the argument.
-            if quotation.text.contains('=') && index.dropped_a_formula(clause) {
-                unverifiable = unverifiable.saturating_add(1);
-                continue;
-            }
-            if !index.holds_quotation(clause, &quotation.text) {
-                let _ = writeln!(
-                    wrong,
-                    "{site}: §{clause} does not contain\n    {}\n  as written. If it is a \
-                     paraphrase, drop the blockquote and say it in prose.",
-                    quote::normalise(&quotation.text)
-                );
+            match (
+                pdf.holds_quotation(clause, &quotation.text),
+                index.holds_quotation(clause, &quotation.text),
+            ) {
+                (true, true) => {}
+                (true, false) => pdf_alone.push(format!("{site} §{clause}")),
+                (false, true) => conversion_alone.push(format!("{site} §{clause}")),
+                (false, false) => {
+                    let _ = writeln!(
+                        wrong,
+                        "{site}: §{clause} does not contain\n    {}\n  as written, in \
+                         {STANDARD_PDF} or in doc/md/. If it is a paraphrase, drop the blockquote \
+                         and say it in prose.",
+                        quote::normalise(&quotation.text)
+                    );
+                }
             }
         }
     }
 
     println!(
-        "{unverifiable} equation(s) quoted under a clause whose formulas the conversion did not \
-         decode, which this gate cannot check either way"
+        "{} blockquote(s) only the standard's PDF holds, and not doc/md/ (words of a neighbouring \
+         clause on a shared page would show here):",
+        pdf_alone.len()
     );
+    for site in &pdf_alone {
+        println!("  {site}");
+    }
+    println!(
+        "{} blockquote(s) only doc/md/ holds, against a ceiling of \
+         {HELD_BY_THE_CONVERSION_ALONE_CEILING} that may only fall:",
+        conversion_alone.len()
+    );
+    for site in &conversion_alone {
+        println!("  {site}");
+    }
     let borrowed: usize = elsewhere.values().sum();
     println!(
         "{borrowed} blockquote(s) attributed to a document that is not ISO 32000-2, which this \
@@ -361,9 +400,15 @@ fn every_quotation_is_the_standards_own_words() {
     assert!(wrong.is_empty(), "\n{wrong}");
     println!(
         "{} quotations of the standard, all verbatim within the clause they cite",
-        quotations
-            .saturating_sub(borrowed)
-            .saturating_sub(unverifiable)
+        quotations.saturating_sub(borrowed)
+    );
+    assert!(
+        conversion_alone.len() <= HELD_BY_THE_CONVERSION_ALONE_CEILING,
+        "{} blockquotes are held by doc/md/ alone, over a ceiling of \
+         {HELD_BY_THE_CONVERSION_ALONE_CEILING}. Write the new one in the characters the standard's \
+         PDF prints:\n{}",
+        conversion_alone.len(),
+        conversion_alone.join("\n")
     );
 }
 

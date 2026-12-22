@@ -1,5 +1,9 @@
 # ADR 0252 — The errata were in the file all along, and the conversion dropped them
 
+> **Amended by ADR 9806**: `conformance`'s quotation gate reads the standard's own PDF through
+> `pdf-model` first and `doc/md/` second, by the owner's `doc/questions/A2643`. The one-way rule stands for
+> `tools/spec-errata`, `tools/pdf-retrieve` and every other consumer of `doc/md/`.
+
 Status: accepted, 2026-08-09 (session 416).
 
 ## Context

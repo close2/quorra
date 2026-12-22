@@ -15,9 +15,9 @@
 //!
 //! # Why the sources are parsed, not linked
 //!
-//! This crate has no dependency but `thiserror`, by design (`Cargo.toml` says why): a checker
-//! that links the reader crates and `pdf-archive` would build the whole document stack before it
-//! could say anything about a citation, in every round. The four slices are written in one
+//! This crate's library has no dependency but `thiserror`, by design (`Cargo.toml` says why): one
+//! test reads the standard's PDF through `pdf-model` (ADR 9806), and `pdf-archive`, which this
+//! question would add, is linked by none. The four slices are written in one
 //! macro's grammar (`IDENT = "name", "clause", "instead";`), and the table in three `const fn`
 //! calls, so a line-level parse reads both exactly; the parse checks its own population (each
 //! slice non-empty and in its crate's family, each table call one of the three) so a grammar

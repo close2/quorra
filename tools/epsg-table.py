@@ -297,7 +297,7 @@ def generate(source: Path, registry: Path) -> str:
     w("//\n// The EPSG Dataset is owned by the International Association of Oil & Gas Producers (IOGP)\n")
     w("// and is used here under its terms of use, which LICENSE-EPSG carries; its values are\n")
     w("// unchanged.\n//\n// The datum aliases of source ESRI are Esri's names for those datums, from PROJ's esri.sql,\n")
-    w("// which PROJ generates from Esri's projection-engine tables (Apache License 2.0); names only.\n\n")
+    w("// which PROJ generates from Esri's projection-engine tables (Apache License 2.0, which\n// LICENSE-ESRI carries); names only.\n\n")
     w("use super::{\n    Conversion, Datum, DatumAlias, Figure, Geographic, Meridian, Method, Parameter,\n")
     w("    Projected, Spheroid, Unit, UnitKind,\n};\n\n")
     w(f"/// The EPSG Dataset version this table was written from, as PROJ's metadata states it.\npub const VERSION: &str = {rust_str(EPSG_VERSION)};\n\n")

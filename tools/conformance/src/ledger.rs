@@ -357,7 +357,7 @@ pub struct Row {
     pub status: Status,
     /// Where the requirement is implemented, as workspace-relative paths.
     pub code: Vec<String>,
-    /// What holds it, as `path` or `path::test_name`.
+    /// What holds it: a path, or a path, `::` and the test's name.
     pub test: Vec<String>,
     /// Which of principle 5's exclusions covers it, for `out-of-scope` rows.
     pub exclusion: Option<Exclusion>,

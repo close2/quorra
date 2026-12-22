@@ -14,9 +14,9 @@
 //!
 //! # Why the sources are parsed, not linked
 //!
-//! As for `repair_classes.rs`: this crate links nothing but `thiserror`. The classes are referred
-//! to as `crate::repair::NAME` in `pdf-model` and `repair::NAME` in `pdf-syntax`'s lexer, and the
-//! table's entries as `(&repair::NAME, Reading::…)`, so a line-level reading is exact; it checks
+//! As for `repair_classes.rs`: a check of the source text builds neither crate to read it. The
+//! classes are referred to by name under `crate::repair` in `pdf-model` and under `repair` in
+//! `pdf-syntax`'s lexer, and the table's entries as `(&repair::…, Reading::…)`, so a line-level reading is exact; it checks
 //! its own population so that a drifted spelling fails here rather than reading as nothing.
 
 #![expect(
@@ -212,7 +212,7 @@ fn every_content_class_is_read_by_the_walk_or_named_as_the_interpreters() {
     let repairs = read(&root, REPAIRS);
     let bounds: BTreeSet<String> = repairs
         .split_once("bound_classes! {")
-        .map_or_else(BTreeSet::new, |(_, block)| {
+        .map_or_default(|(_, block)| {
             names_after(block.split("\n}").next().unwrap_or(block), "\n    ")
         })
         .into_iter()

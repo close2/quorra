@@ -235,7 +235,7 @@ impl Invocation {
 
 /// Every `[workspace.lints.…]` entry a manifest states, normalised so that only the levels differ.
 ///
-/// A textual read rather than a parse: `tools/conformance` depends on nothing but `thiserror`, and
+/// A textual read rather than a parse: `tools/conformance`'s library depends on nothing but `thiserror`, and
 /// pulling a TOML reader in to compare two hand-maintained tables would cost more than it buys.
 /// Whitespace is removed so that a reflow is not a finding, comments and blank lines are dropped,
 /// and each entry is keyed by its table so that `clippy`'s `pedantic` and `rust`'s cannot be

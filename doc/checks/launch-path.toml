@@ -605,7 +605,9 @@ clock_bands = machine
 # Moved for ADRs 4413 and 4414 (C1, shared values): 15.438 to 15.844 MiB over five runs of nine
 # children each of `47774d3f4` with round 2518 on 2026-12-04 (the walk read 15.418), this file's
 # allocation rule.
-peak_anon_mib = 13.5 .. 17.5
+# Moved for ADR 9808 (the owner's `doc/questions/A2644`): 13.469 to 13.828 MiB over five runs of nine
+# children each of `round-3232` on 2026-12-22 (the walk's run read 13.492), this file's allocation rule.
+peak_anon_mib = 12.0 .. 15.5
 # ADR 4055 (see the first row): 2.969 MiB in all twelve children.
 # Moved for ADR 7486: 1.465 MiB in one run of `round-2910` on 2026-12-15, this file's allocation rule
 # rounded outwards to a tenth — the open no longer holds every entry filed (ADR 7485).
@@ -614,7 +616,9 @@ open_anon_mib = 1.3 .. 1.7
 # runs on 2026-12-05, this file's allocation rule rounded outwards to a hundredth.
 # Moved for ADR 7486: 2.214 MiB in all five children of one run of `round-2910` on 2026-12-15, this
 # file's allocation rule rounded outwards to a hundredth (ADR 7485).
-open_heap_mib = 1.99 .. 2.44
+# Moved for ADR 9808 (the owner's `doc/questions/A2644`): 1.583 MiB in one run of `round-3232` on
+# 2026-12-22, the same rule — the predicted stream is held once (ADR 9128).
+open_heap_mib = 1.42 .. 1.75
 # The open's and page one's live heap at its peak beyond the device (ADR 4533): 23.654 to 23.937 MiB,
 # the median of five children in each of five runs on 2026-12-05, the same rule.
 peak_heap_mib = 21.28 .. 26.34
@@ -632,7 +636,9 @@ read_calls = 25 .. 29
 # the predictor unfilters each row where it lands and `Up` copies none (ADR 7525).
 # Moved for ADR 7703: 18690.4 thousand in one child of `round-2937` built by Rust 1.100.0 on 2026-12-15, this file's rule —
 # the predictor walks the rows and the output in step and takes `Up` inline (ADR 7701).
-open_kinstructions = 18503 .. 18878
+# Moved for ADR 9808 (the owner's `doc/questions/A2644`): 18365.0 thousand in one child of `round-3232` built by Rust 1.100.0 on 2026-12-22,
+# this file's rule — the predictor's rows are a function of their own (ADR 9350).
+open_kinstructions = 18181 .. 18549
 # What the program's sequence to page one's render request executes in this program's own object
 # (ADR 2944): the open, page one interpreted, and the first `Resize` at `quorra`'s 800 x 1000 window
 # less the panel its `/PageMode` opens (300 pixels), rayon's pool at one thread. 159060.5 to

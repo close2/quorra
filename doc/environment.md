@@ -442,6 +442,10 @@ section is the machine**, and the disagreement is a defect in that file.
   `vulkaninfo`, an example that brings the device up). A run that waited seconds for the lock is
   still a reading, and nothing moves to the software adapter to avoid the device;
   `PDF_VIEWER_GPU_LOCK_LOG=<file>` makes every hold a line, and `tools/gpu-holds.sh <file>` sums them.
+- **Another account shares some of these processors.** Each account's cpuset is its slice's, and the
+  split has changed within a day, so it is read, never remembered:
+  `grep . /sys/fs/cgroup/user.slice/user-*.slice/cpuset.cpus.effective`. The processors only this
+  account's names are where `tools/daily-clocks.sh` walks (ADR 9805); memory, cache and disk are shared.
 - **Processor and memory**: CPUs `0-31` of one EPYC socket, NUMA node 0, in slice
   `user-1001.slice`; the slice itself is `Delegate=no`, and the delegation is the user manager's
   (`user@1001.service`, `Delegate=yes` over the `cpu`, `memory` and `pids` controllers). Memory is

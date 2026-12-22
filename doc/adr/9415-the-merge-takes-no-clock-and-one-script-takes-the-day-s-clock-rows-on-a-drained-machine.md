@@ -1,5 +1,8 @@
 # 9415 — The merge takes no clock, and one script takes the day's clock rows on a drained machine
 
+> **Amended by ADR 9805**: the drain waits on this account's processes and on how busy its own processors
+> are; the rules below are what it does where there are none (`doc/questions/A2684`).
+
 Status: accepted. Builds what ADR 9366 (the owner's) left owed: a counted-only mode for the merge's
 `launch_path` and `turn_path`, and the daily clock run's script and record.
 

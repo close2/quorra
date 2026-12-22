@@ -7,7 +7,8 @@
 // unchanged.
 //
 // The datum aliases of source ESRI are Esri's names for those datums, from PROJ's esri.sql,
-// which PROJ generates from Esri's projection-engine tables (Apache License 2.0); names only.
+// which PROJ generates from Esri's projection-engine tables (Apache License 2.0, which
+// LICENSE-ESRI carries); names only.
 
 use super::{
     Conversion, Datum, DatumAlias, Figure, Geographic, Meridian, Method, Parameter,

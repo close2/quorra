@@ -18,10 +18,9 @@
 //!    reads and once with §14.8.2.2's artifacts dropped. A quotation only the conversion holds is
 //!    sorted by which of the conversion's own markup accounts for it ([`Markup`]).
 //!
-//! It is a measurement and not a gate: nothing this project generates may become what the gate
-//! checks the standard against while the question of whether to switch is open (ADR 0252,
-//! `doc/questions/Q2643`), and the point of the number is to decide that question rather than to
-//! pre-empt it.
+//! It is a measurement and not a gate. The gate asks the PDF first and `doc/md/` second (ADR 9806)
+//! and prints the quotations either holds alone; what this adds is which of the conversion's markup
+//! accounts for each, and the clause-existence question, which the gate still asks of `doc/md/`.
 //!
 //! **Its standard output names clauses, sites and counts and prints no sentence of the standard**,
 //! so it may be read in the open — which is deliberate, because the whole reason to run it is to

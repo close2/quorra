@@ -3,7 +3,8 @@
 Note from the human after this file had been created: ignore the rest-api!
 
 Status: **the CLI is built and the three joins are closed** — ADR 0257 — and the pipe's one
-message is built (ADR 2836). What is left is the substitution itself, below with its measured size.
+message is built (ADR 2836). The substitution is built for the source's blockquotes (ADR 9806); what is
+left of it is below.
 Priority: 30-band — capability. It was the last consumer `viewer-core` was built for and had never
 had: not a person, not a toolkit, but a program asking a document questions. **This file was
 `doc/todo/36`, as `36-a-retrieval-api.md`,** until ADR 0983, which resolved a live duplicate: `36`
@@ -59,18 +60,14 @@ query and answer kind 38, and to a C caller as `quorra_text_pages`, `quorra_text
 `quorra_page_text`. It is a reading, answered at every restriction level; a copy of it is still
 `Command::Copy`'s, at the reader's level for Table 22's bit 5 (ADR 2844).
 
-## The substitution: measured, and deliberately not done here
+## The substitution: built for the source's blockquotes
 
-The success condition this file used to state is that `tools/conformance` stops needing `doc/md/`.
-`tools/pdf-retrieve/examples/substitution_cost.rs` asks the gate's own two questions of both
-substrates and prints the figures; ADR 9342 records them and proposes the order — the PDF first,
-`doc/md/` second under a ceiling that may only fall — and `doc/questions/Q2643` asks the owner,
-because it reverses ADR 0252's rule that `conformance` depends on no extraction. Clause existence
-needs one rule beside the outline; the quotation half's residue is mostly the conversion's markup
-copied into quotations, and two of it are misquotations only the PDF can let anyone correct.
-
-**Doing it is still a separate round, after the answer**: a gate that changes what it compares
-against on the same day the comparison is written has nothing independent left to check it.
+The success condition this file states is that `tools/conformance` stops needing `doc/md/`. Its
+quotation gate now looks in the standard's PDF first, through `pdf-model`, and in `doc/md/` second
+under a ceiling that may only fall (ADR 9806, the owner's `doc/questions/A2643`).
+`tools/pdf-retrieve/examples/substitution_cost.rs` asks the gate's two questions of both substrates
+and prints the figures. Clause existence, which needs one rule beside the outline (clause 3 prints
+its terms as lines, not outline items), and the other quotation readers still ask `doc/md/`.
 
 ## The bootstrapping hazard, and what keeps it honest
 
@@ -87,5 +84,5 @@ round did not touch and the next must not either:
 
 ## What would make this item done
 
-The substitution, on Q2643's answer; the pipe's message is built (ADR 2836). It is not blocked
-and it has a size. When it lands, this file goes.
+The rest of the substitution: `doc/todo/48`'s step 5 names what still reads `doc/md/` alone. The
+pipe's message is built (ADR 2836). When nothing in `tools/conformance` reads `doc/md/`, this file goes.

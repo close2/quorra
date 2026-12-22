@@ -1545,7 +1545,7 @@ mod tests {
     ///
     /// > /CI << /Type /CollectionItem /from (Tom Jones) /to (Marry Jones)
     /// > /subject << /Type /CollectionSubitem /P (Re:) /D (Let's have lunch on Friday!) >>
-    /// > /date (D:2005062109470307'00) >>
+    /// > /date (D:20050621094703-07'00) >>
     ///
     /// The prefix is kept apart from the data because Table 47 makes them behave differently:
     /// it is shown to a person and "ignored when an interactive PDF processor sorts the items".
@@ -1557,7 +1557,7 @@ mod tests {
             "<< /Type /Filespec /F (mail.eml) /CI << /Type /CollectionItem \
              /from (Tom Jones) /to (Marry Jones) \
              /subject << /Type /CollectionSubitem /P (Re:) /D (Let's have lunch on Friday!) >> \
-             /date (D:2005062109470307'00) >> >>",
+             /date (D:20050621094703-07'00) >> >>",
         ]);
         let specification = doc
             .get(pdf_syntax::ObjectId {

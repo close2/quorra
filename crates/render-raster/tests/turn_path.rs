@@ -116,6 +116,8 @@ mod gpu_lock_hook;
 mod machine_bands;
 #[path = "../../../tools/conformance/test-support/not_judged.rs"]
 mod not_judged;
+#[path = "../../../tools/conformance/test-support/own_processors.rs"]
+mod own_processors;
 #[path = "../../../tools/conformance/test-support/physical_cores.rs"]
 mod physical_cores;
 #[path = "support/shared_resources.rs"]
@@ -673,10 +675,18 @@ fn parse(text: &str) -> Check {
 }
 
 /// The CPUs of the machine's fastest class, as `taskset` takes them, or `None` where every CPU
-/// is of one class — the launch gate's `the_performance_cores`.
+/// is of one class — the launch gate's `the_performance_cores`, among the CPUs this process may run
+/// on for its reason.
 fn performance_cores() -> Option<(String, usize)> {
     let mut speeds: Vec<(usize, u64)> = Vec::new();
+    let allowed = physical_cores::the_cpus_this_process_may_run_on();
     for cpu in 0..1024_usize {
+        if allowed
+            .as_ref()
+            .is_some_and(|allowed| !allowed.contains(&cpu))
+        {
+            continue;
+        }
         let path = format!("/sys/devices/system/cpu/cpu{cpu}/cpufreq/cpuinfo_max_freq");
         let Ok(text) = std::fs::read_to_string(&path) else {
             break;
@@ -696,17 +706,25 @@ fn performance_cores() -> Option<(String, usize)> {
     Some((list.join(","), count))
 }
 
-/// The physical cores this process may run on, which is the load average a child may start under
-/// — the launch gate's `the_load_ceiling` and its argument ([`physical_cores`], ADR 3959).
+/// The load a child may start under: the ceiling handed over with this run's processors
+/// ([`own_processors`], ADR 9805), and else the physical cores this process may run on — the launch
+/// gate's `the_load_ceiling` and its argument ([`physical_cores`], ADR 3959).
 fn load_ceiling() -> f64 {
+    if let Some(handed) = own_processors::handed() {
+        return handed.ceiling;
+    }
     physical_cores::this_process_may_run_on()
         .and_then(|cores| u32::try_from(cores).ok())
         .filter(|&cores| cores > 0)
         .map_or(f64::INFINITY, f64::from)
 }
 
-/// The one-minute load average, or infinity where there is no `/proc`.
-fn load_average() -> f64 {
+/// How many of the processors handed to this run are busy, and where it was handed none the
+/// one-minute load average, or infinity where there is no `/proc`.
+fn the_load() -> f64 {
+    if let Some(handed) = own_processors::handed() {
+        return handed.busy();
+    }
     std::fs::read_to_string("/proc/loadavg")
         .ok()
         .and_then(|text| text.split_whitespace().next()?.parse().ok())
@@ -940,7 +958,7 @@ fn take(row: &Row, check: &Check, pinning: Option<&(String, usize)>, ceiling: f6
     let threshold = check.device_busy_percent.unwrap_or(f64::INFINITY);
     let quiet = |busy: Option<f64>| busy.is_none_or(|busy| busy <= threshold);
     for _ in 0..SAMPLES {
-        let (mut load, mut before) = (load_average(), device_busy());
+        let (mut load, mut before) = (the_load(), device_busy());
         for _ in 1..LOAD_ATTEMPTS {
             if load <= ceiling && quiet(before) {
                 break;
@@ -949,7 +967,7 @@ fn take(row: &Row, check: &Check, pinning: Option<&(String, usize)>, ceiling: f6
             // the end of, and the one-minute load average the kernel recomputes every five
             // seconds cannot have moved much sooner than this (ADR 1800).
             std::thread::sleep(std::time::Duration::from_secs(10));
-            (load, before) = (load_average(), device_busy());
+            (load, before) = (the_load(), device_busy());
         }
         let holders = render_node_holders();
         let fields = child(row, check, pinning);
@@ -1060,11 +1078,15 @@ fn the_turn_path_stays_inside_its_bands() {
     };
     println!(
         "turn path: {} page(s), {SAMPLES} children of {ROUNDS} rounds each, pinned to {}, load \
-         ceiling {load_limit}, device ceiling {}% busy ({device}), {clock}, profile {profile}",
+         ceiling {load_limit}{}, device ceiling {}% busy ({device}), {clock}, profile {profile}",
         check.pages.len(),
         pinning
             .as_ref()
             .map_or("nothing", |(cores, _)| cores.as_str()),
+        own_processors::handed().map_or_else(String::new, |handed| format!(
+            " busy of processors {}",
+            handed.list
+        )),
         check.device_busy_percent.unwrap_or(f64::INFINITY),
     );
     if check

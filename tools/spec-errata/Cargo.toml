@@ -11,8 +11,8 @@ repository.workspace = true
 # annotations `doc/md/` lost are ones this tree already reads. `conformance` is here for its
 # quotation scanner and its `normalise`, so that "does a doc comment quote retired text" is
 # asked with exactly the comparison the gate uses. It is a one-way dependency: `conformance`
-# does not and must not depend on this, because nothing this project generates may become what
-# the gate checks the standard against (doc/todo/48, ADR 0252).
+# does not and must not depend on this, because no text this tool writes may become what the gate
+# checks the standard against (doc/todo/48, ADR 0252); the gate reads the PDF itself (ADR 9806).
 [dependencies]
 conformance.workspace = true
 pdf-model.workspace = true

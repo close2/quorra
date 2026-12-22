@@ -174,6 +174,8 @@ mod launch_sequence;
 mod machine_bands;
 #[path = "../../../tools/conformance/test-support/not_judged.rs"]
 mod not_judged;
+#[path = "../../../tools/conformance/test-support/own_processors.rs"]
+mod own_processors;
 #[path = "../../../tools/conformance/test-support/physical_cores.rs"]
 mod physical_cores;
 
@@ -2833,9 +2835,19 @@ fn open_allocation_mib(fields: &Fields) -> Option<(f64, f64)> {
 /// `None` where every CPU states the same speed, or none states one — one class of core, or no
 /// `cpufreq` at all, which is the usual case on a server, a virtual machine and CI: there is then
 /// nothing to choose between and nothing to pin.
+///
+/// Only the CPUs this process may run on are asked, so that a pinned child stays on the ones the
+/// run was started on (ADR 9805).
 fn the_performance_cores() -> Option<String> {
     let mut speeds: Vec<(usize, u64)> = Vec::new();
+    let allowed = physical_cores::the_cpus_this_process_may_run_on();
     for cpu in 0..1024_usize {
+        if allowed
+            .as_ref()
+            .is_some_and(|allowed| !allowed.contains(&cpu))
+        {
+            continue;
+        }
         let path = format!("/sys/devices/system/cpu/cpu{cpu}/cpufreq/cpuinfo_max_freq");
         let Ok(text) = std::fs::read_to_string(&path) else {
             break;
@@ -2877,7 +2889,18 @@ fn load_average() -> Option<(f64, u64, u64)> {
     Some((average, runnable.parse().ok()?, total.parse().ok()?))
 }
 
-/// The load average above which a figure with a clock in it is re-taken and then declined.
+/// The load a figure is judged under: how many of the processors `tools/daily-clocks.sh` handed
+/// this run are busy (ADR 9805), and where it handed none the one-minute load average of the whole
+/// machine, which is `None` where there is no `/proc`.
+fn the_load() -> Option<f64> {
+    match own_processors::handed() {
+        Some(handed) => Some(handed.busy()),
+        None => load_average().map(|(average, ..)| average),
+    }
+}
+
+/// The load above which a figure with a clock in it is re-taken and then declined: the ceiling
+/// handed over with the processors where [`the_load`] reads those, and else the load average below.
 ///
 /// **The physical cores this process may run on, derived rather than written down**, and the
 /// derivation is
@@ -2910,6 +2933,9 @@ fn load_average() -> Option<(f64, u64, u64)> {
 fn the_load_ceiling() -> f64 {
     static CEILING: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
     *CEILING.get_or_init(|| {
+        if let Some(handed) = own_processors::handed() {
+            return handed.ceiling;
+        }
         physical_cores::this_process_may_run_on()
             .and_then(|cores| u32::try_from(cores).ok())
             .map_or(f64::INFINITY, f64::from)
@@ -3592,12 +3618,11 @@ fn quickest(
     let mut taken = 0_usize;
     for _ in 0..attempts {
         taken = taken.saturating_add(1);
-        let before = load_average();
+        let before = the_load();
         let (value, fields) = one_attempt(phase, key, document, samples, before_each)?;
-        let after = load_average();
-        let load = match (before, after) {
-            (Some((before, ..)), Some((after, ..))) => before.max(after),
-            (Some((only, ..)), None) | (None, Some((only, ..))) => only,
+        let load = match (before, the_load()) {
+            (Some(before), Some(after)) => before.max(after),
+            (Some(only), None) | (None, Some(only)) => only,
             (None, None) => 0.0,
         };
         let quiet = load <= the_load_ceiling();
@@ -4053,19 +4078,26 @@ fn the_launch_path_stays_inside_its_bands() {
     // were disbelieved and then not run at all by three rounds in one week, on a judgement about
     // the machine that the output gave them no way to make; what a reader needs first is what the
     // machine was and what a figure is going to be the minimum of.
-    match (load_average(), the_load_ceiling()) {
-        (Some((average, runnable, total)), ceiling) if ceiling.is_finite() => println!(
+    match (own_processors::handed(), load_average(), the_load_ceiling()) {
+        (Some(handed), _, ceiling) => println!(
+            "launch-path: {:.2} of processors {} busy, against a ceiling of {ceiling} — the ones \
+             this run was handed, and the only ones whose load it reads (ADR 9805). A figure taken \
+             over it is re-taken up to {LOAD_ATTEMPTS} times and then printed without being judged",
+            handed.busy(),
+            handed.list
+        ),
+        (None, Some((average, runnable, total)), ceiling) if ceiling.is_finite() => println!(
             "launch-path: load average {average:.2} with {runnable} of {total} tasks runnable, \
              against a ceiling of {ceiling:.0} — this machine's physical cores, above which a \
              fresh child cannot be given one to itself. A figure taken over it is re-taken up to \
              {LOAD_ATTEMPTS} times and then printed without being judged"
         ),
-        (Some((average, runnable, total)), _) => println!(
+        (None, Some((average, runnable, total)), _) => println!(
             "launch-path: load average {average:.2} with {runnable} of {total} tasks runnable, \
              and no ceiling — this machine's topology does not say how many physical cores it \
              has, so no figure is declined for load"
         ),
-        (None, _) => println!(
+        (None, None, _) => println!(
             "launch-path: no /proc/loadavg, so no figure is declined for load on this machine"
         ),
     }
@@ -4144,10 +4176,10 @@ fn the_launch_path_stays_inside_its_bands() {
                 // told only that its calibration is out of band has been handed the symptom; the
                 // load average is the one reading that says whether to look at the machine or at
                 // the tree.
-                match load_average() {
-                    Some((average, ..)) if average > the_load_ceiling() => format!(
-                        "the calibration probe is outside its band, and the load average is \
-                         {average:.2} against a ceiling of {:.0} — so this is not the machine the \
+                match the_load() {
+                    Some(load) if load > the_load_ceiling() => format!(
+                        "the calibration probe is outside its band, and the load is \
+                         {load:.2} against a ceiling of {:.0} — so this is not the machine the \
                          bands were taken on, because somebody else is on it",
                         the_load_ceiling()
                     ),

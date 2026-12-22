@@ -42,9 +42,8 @@ pdf-sandbox.workspace = true
 rayon.workspace = true
 
 # Only the substitution-cost example, which asks `tools/conformance`'s own two questions of
-# both substrates. **One way**: `conformance` does not and must not depend on this, because
-# nothing this project generates may become what the gate checks the standard against
-# (doc/todo/48, ADR 0252).
+# both substrates. **One way**: `conformance` does not depend on this: its quotation gate reads
+# the PDF through `pdf-model` itself (doc/todo/48, ADR 9806).
 [dev-dependencies]
 conformance.workspace = true
 pdf-archive.workspace = true

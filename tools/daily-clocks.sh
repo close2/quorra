@@ -5,7 +5,7 @@
 #   tools/daily-clocks.sh [--tree <dir>] [--wait <s>] [--from <rev>] [--records <dir>]   the day's run
 #   tools/daily-clocks.sh --dry-run [--tree <dir>] [--from <rev>]    every check and the plan; nothing built or walked
 #   tools/daily-clocks.sh quiet                    what the drain still waits on: exit 0 drained, 1 not
-#   tools/daily-clocks.sh record <launch log> <exit> <turn log> <exit> <record> [--from <rev>] [--load <text>]
+#   tools/daily-clocks.sh record <launch log> <exit> <turn log> <exit> <record> [--from <rev>] [--load <text>] [--on <text>]
 #
 # Every merge judges `launch_path`'s and `turn_path`'s counted rows and takes no clock: a clock row
 # beside four building lanes judges the load, not the program. The owner's ADR 9366 moves the clock
@@ -15,21 +15,28 @@
 #   1. It runs on `main` and nothing else: the tree's (this script's own, or `--tree`'s) HEAD must be
 #      the local `main` and its tracked files unchanged, because a verdict about `main` taken on anything else is a verdict about
 #      nothing anybody merged.
-#   2. It refuses to start while the machine is not drained (`quiet`): a `cargo`, `rustc`, `nextest`,
-#      `clippy-driver`, `rustdoc` or valgrind process in the process table, a heavy walk
-#      (`tools/bounded.sh`, `tools/wait.sh --start`, `tools/batch.sh gates`), or a one-minute load
-#      over this machine's physical cores — the ceiling the walks themselves decline a figure at. It
-#      prints each thing it waits on, with its owner: a build of another account's on this machine
-#      is load a clock reads like any other. `--wait <s>` re-reads every thirty seconds for that long;
-#      without it a busy machine ends the run with status 75 and nothing taken. The shared cache
-#      server is not in the list: it builds nothing on its own, and stopping it is no round's to do.
+#   2. It runs the walks on the processors no other account's cpuset reaches, read afresh each time
+#      from `/sys/fs/cgroup/user.slice` (ADR 9805), and refuses to start while they are not drained
+#      (`quiet`): a `cargo`, `rustc`, `nextest`, `clippy-driver`, `rustdoc` or valgrind process of
+#      this account's, or a heavy walk of its (`tools/bounded.sh`, `tools/wait.sh --start`,
+#      `tools/batch.sh gates`), on any processor; or those processors busier over ten seconds of
+#      `/proc/stat` than a quarter of their physical cores, the ceiling the walks are handed with
+#      them. Another account's build is not waited on: it cannot run where the walks do. **The
+#      last-level cache, the memory and the disk stay shared**, and the day's record says so.
+#      Where there are no such processors, or the cpusets cannot be read, it says why and judges the
+#      whole machine: every account's builds and walks, and a one-minute load over the physical
+#      cores this process may run on.
+#      It prints each thing it waits on, with its owner. `--wait <s>` re-reads every thirty seconds
+#      for that long; without it a busy machine ends the run with status 75 and nothing taken. The
+#      shared cache server is not in the list: it builds nothing on its own, and stopping it is no
+#      round's to do.
 #   3. It builds everything both walks start before the first walk — the sandbox worker, the script
 #      worker and its first-run example, the heap counter, both test binaries — so that nothing
 #      builds while a clock runs, then asks `quiet` again before each walk, and runs the two walks
 #      ONE AT A TIME through `tools/bounded.sh --lock --clock`, the hold a merge's clock gate takes:
 #      `launch_path` with `PDFVIEWER_LAUNCH_CLOCKS=1`, then `turn_path` with `PDFVIEWER_TURN_CLOCKS=1`.
 #   4. It writes the day's record, `<records>/<date>.md` (default `doc/checks/clock-runs/`, ADR 9415
-#      argues the place): the commit, the load it started at, every clock row's figure, band and
+#      argues the place): the commit, the load it started at, the processors walked on, every clock row's figure, band and
 #      verdict as the walks print them (their `clock row:` lines), each walk's exit and summary, and
 #      the day's merges — from the commit the newest record before it names (or `--from`, or the
 #      commit `main` stood at a day ago) to this one — which a red row is bisected within.
@@ -39,8 +46,10 @@
 # build that failed). Exit 3: neither walk judged a clock row. Exit 75: the machine was not drained.
 #
 # `record` is the last step alone, from two walks' saved output, and `quiet` the second alone; the
-# conformance test `daily_clocks` plants both (`DAILY_CLOCKS_PS` and `DAILY_CLOCKS_LOADAVG` name a
-# process table and a load file to read instead of the machine's).
+# conformance test `daily_clocks` plants both. `DAILY_CLOCKS_PS` and `DAILY_CLOCKS_LOADAVG` name a
+# process table and a load file to read instead of the machine's, `DAILY_CLOCKS_SLICES` a
+# directory of `user-<uid>.slice` cpusets, `DAILY_CLOCKS_ALLOWED` the processors this process may run
+# on, and `DAILY_CLOCKS_STAT` a directory whose `before` and `after` are two readings of `/proc/stat`.
 
 set -euo pipefail
 task_budget=$("$(dirname "${BASH_SOURCE[0]}")/bounded.sh" --task-budget)
@@ -53,20 +62,86 @@ records=$root/doc/checks/clock-runs
 
 say() { printf 'daily-clocks: %s\n' "$*"; }
 
-# The one-minute load a figure is declined over: the physical cores this process may run on, at
-# most as many as the processors it may use — the walks' own `the_load_ceiling`
+# The processors a kernel CPU list (`0-3,8`) names, one a line; fails where it is not such a list.
+expand_cpus() {
+    [[ $1 =~ ^[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*$ ]] || return 1
+    tr ',' '\n' <<< "$1" | awk -F- '{ for (c = $1; c <= ($2 == "" ? $1 : $2); c++) print c }'
+}
+
+# The processors this process may run on, as a kernel CPU list.
+allowed_cpus() {
+    printf '%s\n' "${DAILY_CLOCKS_ALLOWED:-$(sed -n 's/^Cpus_allowed_list:[[:space:]]*//p' /proc/self/status)}"
+}
+
+# How many physical cores the processors of the CPU list `$1` fall on; one whose placement is unread
+# is a core of its own.
+physical_cores() {
+    local cpu
+    for cpu in $(expand_cpus "$1"); do
+        cat "/sys/devices/system/cpu/cpu$cpu/topology/physical_package_id" \
+            "/sys/devices/system/cpu/cpu$cpu/topology/core_id" 2>/dev/null | paste -sd: || printf 'cpu%s\n' "$cpu"
+    done | sort -u | grep -c . || true
+}
+
+# The one-minute load a figure is declined over on the whole machine: the physical cores this process
+# may run on, at most as many as the processors it may use — the walks' own `the_load_ceiling`
 # (`physical_cores::this_process_may_run_on`). `DAILY_CLOCKS_LOAD_CEILING` overrides it.
 load_ceiling() {
     if [ -n "${DAILY_CLOCKS_LOAD_CEILING:-}" ]; then printf '%s\n' "$DAILY_CLOCKS_LOAD_CEILING"; return; fi
-    local allowed cpu cores=0 usable
-    allowed=$(sed -n 's/^Cpus_allowed_list:[[:space:]]*//p' /proc/self/status)
-    cores=$(for cpu in $(tr ',' '\n' <<< "$allowed" | awk -F- '{ for (c = $1; c <= ($2 == "" ? $1 : $2); c++) print c }'); do
-                cat "/sys/devices/system/cpu/cpu$cpu/topology/physical_package_id" \
-                    "/sys/devices/system/cpu/cpu$cpu/topology/core_id" 2>/dev/null | paste -sd: || printf 'cpu%s\n' "$cpu"
-            done | sort -u | grep -c . || true)
+    local cores usable
+    cores=$(physical_cores "$(allowed_cpus)")
     usable=$(nproc)
     if [ "${cores:-0}" -eq 0 ] || [ "$cores" -gt "$usable" ]; then cores=$usable; fi
     printf '%s\n' "$cores"
+}
+
+# Sets `own_cpus` to the CPU list of the processors this process may run on and no other account's
+# cpuset reaches, or leaves it empty and sets `own_why` to the reason there is none (ADR 9805). An
+# account is a `user-<uid>.slice`, whose `cpuset.cpus.effective` is where its processes may run; one
+# whose cpuset is unread may run anywhere, so nothing is claimed beside it.
+find_own_processors() {
+    own_cpus='' own_why=''
+    local slices=${DAILY_CLOCKS_SLICES:-/sys/fs/cgroup/user.slice} slice account reach theirs=''
+    command -v taskset > /dev/null || { own_why='taskset is not installed'; return; }
+    [ -d "$slices" ] || { own_why="there is no $slices to read the accounts' cpusets from"; return; }
+    for slice in "$slices"/user-*.slice; do
+        [ -d "$slice" ] || continue
+        account=${slice##*/user-} account=${account%.slice}
+        [ "$account" != "$(id -u)" ] || continue
+        reach=$(cat "$slice/cpuset.cpus.effective" 2>/dev/null || true)
+        reach=$(expand_cpus "$reach") || { own_why="the cpuset of account $account cannot be read"; return; }
+        theirs+=$reach$'\n'
+    done
+    own_cpus=$(expand_cpus "$(allowed_cpus)" | awk -v theirs="$theirs" '
+        BEGIN { count = split(theirs, list, "\n"); for (i = 1; i <= count; i++) if (list[i] != "") taken[list[i]] = 1 }
+        $1 in taken { next }
+        first == "" { first = last = $1; next }
+        $1 == last + 1 { last = $1; next }
+        { put(); first = last = $1 }
+        END { if (first != "") { put(); print line } }
+        function put() { line = line (line == "" ? "" : ",") (first == last ? first : first "-" last) }')
+    [ -n "$own_cpus" ] || own_why="other accounts' cpusets reach every processor this one may run on"
+}
+
+# How many of the processors of the CPU list `$1` were busy, on average, over ten seconds of
+# `/proc/stat`. Time the hypervisor took (`steal`) is busy: a walk could not have had it.
+busy_processors() {
+    local before after
+    if [ -n "${DAILY_CLOCKS_STAT:-}" ]; then before=$(cat "$DAILY_CLOCKS_STAT/before") after=$(cat "$DAILY_CLOCKS_STAT/after")
+    else before=$(cat /proc/stat); sleep 10; after=$(cat /proc/stat); fi
+    awk -v cpus="$(expand_cpus "$1" | tr '\n' ' ')" '
+        BEGIN { count = split(cpus, list, " "); for (i = 1; i <= count; i++) wanted["cpu" list[i]] = 1 }
+        !($1 in wanted) { next }
+        {
+            sign = ($1 in seen) ? 1 : -1; seen[$1]++
+            for (field = 2; field <= 9; field++) all += sign * $field
+            idle += sign * ($5 + $6)
+        }
+        END {
+            for (cpu in wanted) if (seen[cpu] != 2) exit 1
+            if (all <= 0) exit 1
+            printf "%.2f\n", count * (all - idle) / all
+        }' <<< "$before"$'\n'"$after"
 }
 
 # This process and its ancestors, which are never what the drain waits on.
@@ -78,11 +153,15 @@ lineage() {
     done
 }
 
-# Prints one line per thing the drain waits on and returns 0 where there is none.
+# Prints one line per thing the drain waits on and returns 0 where there is none. Leaves `own_cpus`,
+# `own_why` and `own_ceiling` as it read them, and `reading` the load it judged, in words.
 quiet() {
-    local table load ceiling own blockers
+    local table load ceiling own blockers me='' elsewhere status=0
+    find_own_processors
+    if [ -n "$own_cpus" ]; then me=$(id -un)
+    else say "judging the whole machine: $own_why"; fi
     if [ -n "${DAILY_CLOCKS_PS:-}" ]; then table=$(cat "$DAILY_CLOCKS_PS")
-    else table=$(ps -eo pid=,user=,comm=,args=); fi
+    else table=$(ps -eo pid=,user:32=,comm=,args=); fi
     own=" $(lineage | tr '\n' ' ') "
     blockers=$(awk -v own="$own" '
         {
@@ -93,19 +172,51 @@ quiet() {
             walking = args ~ /tools\/bounded\.sh|tools\/wait\.sh --start|tools\/batch\.sh gates/
             if (building || walking) printf "pid %s (%s) %s: %s\n", pid, user, comm, substr(args, 1, 130)
         }' <<< "$table")
-    load=$(awk '{ print $1 }' "${DAILY_CLOCKS_LOADAVG:-/proc/loadavg}")
-    ceiling=$(load_ceiling)
-    local status=0
+    if [ -n "$me" ]; then
+        elsewhere=$(awk -v me="($me)" 'NF && $3 != me' <<< "$blockers" | grep -c . || true)
+        blockers=$(awk -v me="($me)" '$3 == me' <<< "$blockers")
+        [ "$elsewhere" -eq 0 ] ||
+            say "not waiting on $elsewhere process(es) of other accounts, whose cpusets do not reach processors $own_cpus"
+    fi
     if [ -n "$blockers" ]; then
         printf '%s\n' "$blockers" | sed 's/^/daily-clocks: waiting on /'
         status=1
     fi
+    if [ -n "$own_cpus" ]; then
+        own_ceiling=$(physical_cores "$own_cpus" | awk '{ quarter = $1 / 4; print (quarter < 1 ? 1 : quarter) }')
+        load=$(busy_processors "$own_cpus") || { say "refused: /proc/stat does not say how busy processors $own_cpus are"; return 1; }
+        reading="$load busy of processors $own_cpus"
+        if awk -v now="$load" -v ceiling="$own_ceiling" 'BEGIN { exit !(now > ceiling) }'; then
+            say "waiting on processors $own_cpus: $load of them busy over ten seconds, against a ceiling of $own_ceiling"
+            status=1
+        fi
+        [ "$status" -eq 0 ] && say "drained: nothing of $me's building or walking, $load of processors $own_cpus busy against $own_ceiling"
+        return "$status"
+    fi
+    load=$(awk '{ print $1 }' "${DAILY_CLOCKS_LOADAVG:-/proc/loadavg}")
+    reading=$(awk '{ print $1 " " $2 " " $3 }' "${DAILY_CLOCKS_LOADAVG:-/proc/loadavg}")
+    ceiling=$(load_ceiling)
     if awk -v now="$load" -v ceiling="$ceiling" 'BEGIN { exit !(now > ceiling) }'; then
         say "waiting on the load: $load over one minute, against a ceiling of $ceiling physical cores"
         status=1
     fi
     [ "$status" -eq 0 ] && say "drained: nothing building or walking, load $load against $ceiling"
     return "$status"
+}
+
+# Where a walk started now runs, in words, for the record.
+where_it_walks() {
+    if [ -n "$own_cpus" ]; then
+        printf '%s\n' "processors $own_cpus, which no other account's cpuset reached (ADR 9805); the last-level cache, the memory and the disk were shared with the whole machine"
+    else printf '%s\n' "the whole machine, because $own_why"; fi
+}
+
+# The words in front of a walk's `cargo test`: `taskset` onto this account's own processors, and the
+# two variables that have the walk read its load there, against the ceiling `quiet` judged by
+# (`own_processors.rs`). Nothing on the whole machine.
+walk_prefix() {
+    [ -z "$own_cpus" ] ||
+        printf '%s ' "PDFVIEWER_CLOCK_PROCESSORS=$own_cpus" "PDFVIEWER_CLOCK_BUSY_CEILING=$own_ceiling" taskset -c "$own_cpus"
 }
 
 # `quiet`, re-read every thirty seconds for up to `$1` seconds.
@@ -137,11 +248,12 @@ default_from() {
 # The day's record from two walks' output, written to `$5`; returns the verdict's exit status.
 record() {
     local launch_log=$1 launch_rc=$2 turn_log=$3 turn_rc=$4 into=$5; shift 5
-    local from='' load='not read'
+    local from='' load='not read' on='not said'
     while [ $# -gt 0 ]; do
         case $1 in
             --from) from=$2; shift 2 ;;
             --load) load=$2; shift 2 ;;
+            --on) on=$2; shift 2 ;;
             *) echo "daily-clocks record: no option $1" >&2; return 2 ;;
         esac
     done
@@ -171,6 +283,7 @@ record() {
         printf '# The clock rows, %s\n\n' "$(date +%F)"
         printf 'Tree: `main` at `%s` (%s).\n' "$head" "$subject"
         printf 'Taken by `tools/daily-clocks.sh` on a drained machine (ADR 9366, ADR 9415); load at the start: %s.\n' "$load"
+        printf 'Walked on %s.\n' "$on"
         printf 'The merges since the last record, for a bisect: `%s..%s`, %s commit(s).\n\n' \
             "$(git -C "$root" rev-parse --short "$from")" "$(git -C "$root" rev-parse --short "$head")" "$count"
         printf '**%s** — %s clock row(s) judged, %s outside, %s not judged; `launch_path` exit %s, `turn_path` exit %s.\n\n' \
@@ -243,14 +356,13 @@ run() {
         done
         for each in "${walks[@]}"; do
             set -- $each
-            say "would walk, alone, once drained: tools/bounded.sh --lock --clock --tree 12 --round daily-clocks --nice 0 -- env $2=1 cargo test --release ${*:3} -- --ignored --nocapture > $logs/$1.log"
+            say "would walk, alone, once drained: tools/bounded.sh --lock --clock --tree 12 --round daily-clocks --nice 0 -- env $2=1 $(walk_prefix)cargo test --release ${*:3} -- --ignored --nocapture > $logs/$1.log"
         done
         say "would write: $into"
         return 0
     fi
     drained_within "$wait" || return $?
-    local load_at_start
-    load_at_start=$(awk '{ print $1 " " $2 " " $3 }' /proc/loadavg)
+    local load_at_start=$reading
     mkdir -p "$logs"
     export CARGO_INCREMENTAL=0
     local each
@@ -264,14 +376,17 @@ run() {
         "$here/bounded.sh" --tree 8 -- cargo test --release "${@:3}" --no-run >> "$logs/build.log" 2>&1 ||
             { say "refused: the $1 build failed — $logs/build.log"; return 2; }
     done
-    local launch_rc=0 turn_rc=0 rc
+    local launch_rc=0 turn_rc=0 rc on='' walked
     for each in "${walks[@]}"; do
         set -- $each
         drained_within "$wait" || return $?
-        say "walking $1 alone, its clocks asked for — $logs/$1.log"
+        walked=$(where_it_walks)
+        [ "$walked" = "$on" ] || on=${on:+$on; then, for $1, }$walked
+        say "walking $1 alone, its clocks asked for, on $walked — $logs/$1.log"
         rc=0
+        # shellcheck disable=SC2046 # the prefix is separate words
         "$here/bounded.sh" --lock --clock --tree 12 --round daily-clocks --nice 0 -- \
-            env "$2=1" cargo test --release "${@:3}" -- --ignored --nocapture > "$logs/$1.log" 2>&1 || rc=$?
+            env "$2=1" $(walk_prefix) cargo test --release "${@:3}" -- --ignored --nocapture > "$logs/$1.log" 2>&1 || rc=$?
         # The status a walk that judged nothing has everywhere else (ADR 3958): read off its output,
         # because the harness exits 101 for any failed test.
         if [ "$rc" -ne 0 ] && "$here/state.sh" --judged-nothing < "$logs/$1.log"; then rc=3; fi
@@ -279,7 +394,7 @@ run() {
         if [ "$1" = launch_path ]; then launch_rc=$rc; else turn_rc=$rc; fi
     done
     record "$logs/launch_path.log" "$launch_rc" "$logs/turn_path.log" "$turn_rc" "$into" \
-        --from "$from" --load "$load_at_start"
+        --from "$from" --load "$load_at_start" --on "$on"
 }
 
 case "${1:-}" in

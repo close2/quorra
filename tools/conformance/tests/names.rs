@@ -88,7 +88,7 @@ fn the_sweep_names_a_planted_path_nothing_declares() {
 }
 
 /// A ledger note is read whole, segment by segment (ADR 5893): §11.7.2's note named
-/// `Unsupported::BlackGeneration` after the variant was removed, and a check that asked only
+/// `Unsupported`'s variant `BlackGeneration` after it was removed, and a check that asked only
 /// whether something called `BlackGeneration` is declared passed it.
 #[test]
 fn every_rust_path_a_ledger_note_names_is_declared_segment_by_segment() {

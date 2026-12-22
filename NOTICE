@@ -389,3 +389,12 @@ and whoever provides this program to another person is obliged by them to pass t
     The EPSG Geodetic Parameter Dataset is owned by the International Association of Oil and
     Gas Producers (IOGP), and is used and distributed here under the EPSG Dataset Terms of Use
     (revised 8 April 2016), reproduced in LICENSE-EPSG.
+
+The same file carries Esri's names for those datums, so that a file naming its datum as Esri writes
+it is read as the Dataset's (ADR 9406). They are names only, from Esri's projection-engine tables as
+PROJ 9.9.0's esri.sql holds them, under the Apache License, Version 2.0; LICENSE-ESRI holds Esri's
+copy of it.
+
+    Copyright (c) 2010-2026 Esri
+    (https://github.com/Esri/projection-engine-db-doc)
+    Licensed under the Apache License, Version 2.0; LICENSE-ESRI.

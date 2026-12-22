@@ -136,7 +136,7 @@ and `PDFVIEWER_TURN_CLOCKS` the walks skip every clock measurement and judge the
 bytes and read calls, the counted MiB and the command-count witnesses, at any load.
 `tools/batch.sh gates --merge --clocks` asks for the clocks too, on a machine drained for it.
 **The clock rows are `tools/daily-clocks.sh`'s**: once a day, on `main`, after the orchestrator has
-drained the lanes, one walk at a time, into a dated record under `doc/checks/clock-runs/`; a red row
+drained the lanes, on the processors no other account's cpuset reaches (ADR 9805), one walk at a time, into a dated record under `doc/checks/clock-runs/`; a red row
 is bisected within the day's merges, which the script prints. A round whose change reaches the
 launch path runs the counted half, as `tools/state.sh launch`. A line whose verdict can be a time
 runs as a `--clock`, and `tools/batch.sh`'s `clock_gates` names which.

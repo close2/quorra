@@ -1,7 +1,8 @@
 # 9406 — A datum the EPSG Dataset names is one datum by any of its names
 
 Status: accepted. Answers review 2377's M04; amends ADR 1958's datum identity and ADR 3821's table.
-The source of Esri's names is put to the owner as `doc/questions/Q2650`.
+Esri's names are carried by the owner's `doc/questions/A2650`, with Esri's licence beside the Dataset's
+terms (ADR 9809).
 
 ## Context
 
@@ -33,5 +34,5 @@ it; what can is the registry's own record of the datum's other names.
 - The table grows by the aliases of the 700 datums it carries (`tools/epsg-table.py` prints the count).
 - A WKT's `AUTHORITY`/`ID` on its `DATUM` is still not read: a string that states one and a name no
   table knows remains identified by its spelling. Reading it is the next step, from ISO 19162.
-- Esri's names come under the Apache License 2.0 of Esri's tables through PROJ; whether to carry them
-  with a notice, or to fetch them from Esri's repository directly, is `Q2650`.
+- Esri's names come under the Apache License 2.0 of Esri's tables through PROJ; `LICENSE-ESRI` is
+  that licence and `NOTICE` section 9 the acknowledgement (ADR 9809).
