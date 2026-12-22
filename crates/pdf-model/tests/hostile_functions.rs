@@ -233,13 +233,13 @@ fn more_subfunctions_than_the_budget_is_refused_by_count() {
 
 /// The arithmetic the budget's documentation states, checked rather than recalled.
 ///
-/// `MAX_FUNCTIONS` is priced in the module as "a `Function` is 120 bytes on this target, so
-/// the ceiling is 480 KiB" — a claim about a type, which is the kind that decays.
+/// `MAX_FUNCTIONS` is priced in the module as "a `Function` is 128 bytes on this target, so
+/// the ceiling is 512 KiB" — a claim about a type, which is the kind that decays.
 #[test]
 fn the_budgets_price_is_what_the_type_costs() {
     assert_eq!(
         size_of::<Function>(),
-        120,
+        128,
         "the module prices its budget at this size; correct the comment with the number"
     );
 }
@@ -347,6 +347,105 @@ fn more_interpolated_inputs_than_the_bound_are_refused_by_name() {
         format!("{error}").contains("17 inputs interpolated"),
         "the refusal should name the count, and said {error}"
     );
+}
+
+/// `levels` type 3 functions from object `first`, each naming the next `width` times, and a type 2
+/// function below the last: `levels + 1` objects whose tree is `width^levels` leaves.
+fn doubled(first: u32, levels: u32, width: u32) -> Vec<Vec<u8>> {
+    let mut objects: Vec<Vec<u8>> = (0..levels)
+        .map(|level| {
+            let next = first.saturating_add(level).saturating_add(1);
+            format!(
+                "<< /FunctionType 3 /Domain [0 1] /Functions [{}] /Bounds [{}] /Encode [{}] >>",
+                hostile_shapes::references(next, width as usize),
+                "0.5 ".repeat(width.saturating_sub(1) as usize),
+                "0 1 ".repeat(width as usize)
+            )
+            .into_bytes()
+        })
+        .collect();
+    objects.push(identity().into_bytes());
+    objects
+}
+
+/// **Review 3170's C03.** Eight stitching functions, each naming the next twenty times: 161
+/// namings and a tree of 20^8 leaves, which every walk of the built function expanded. The tree is
+/// what `MAX_FUNCTIONS` counts, so a member named again is charged every function its own tree
+/// holds, and what it colours is reported under the bound's name.
+#[test]
+fn a_shared_member_is_charged_the_tree_it_stands_for() {
+    hostile_shapes::in_a_child(bounds(Duration::from_secs(10), 64 << 20), || {
+        let document = file_of(doubled(3, 8, 20));
+        let error = Function::parse(&document, &object_3()).expect_err("20^8 leaves");
+        assert_eq!(
+            error.bound(),
+            Some("colour/function-tree-functions"),
+            "{error}"
+        );
+
+        // The same tree as a tint transform, under a `q` and a `Q`, which count what it holds.
+        let interpretation = drawn_with(
+            "[/Separation /Spot /DeviceGray 8 0 R]",
+            "/Cs1 cs 0.5 scn q Q 0 0 5 5 re f",
+            doubled(8, 8, 20),
+        );
+        let bounds: Vec<Option<&str>> = colour_space_notes(&interpretation)
+            .into_iter()
+            .map(|note| note.and_then(|refusal| refusal.bound))
+            .collect();
+        assert_eq!(bounds, [Some("colour/function-tree-functions")]);
+    })
+    .assert_within_bounds();
+}
+
+/// The other side of the same bound: seven levels of sharing whose whole tree is inside
+/// `MAX_FUNCTIONS` are built, and every subdomain answers as the one member does.
+#[test]
+fn a_shared_tree_within_the_budget_is_built() {
+    // 1 + 3 + 9 + … + 3^7 = 3280 functions, from eight objects.
+    let document = file_of(doubled(3, 7, 3));
+    let function = Function::parse(&document, &object_3()).expect("3280 functions");
+    assert_eq!(function.eval(&[0.0]), vec![0.0], "the first member's start");
+    assert_eq!(function.eval(&[1.0]), vec![1.0], "the last member's end");
+}
+
+/// **C03's second half.** Twenty functions under one root, each stitching the one before it: every
+/// one is built at the shallowest depth, and the last is twenty levels tall. A shared member
+/// brings its own height to where it is named, so the chain is refused where its nesting passes
+/// the bound, as the same chain is when it is met from the top.
+#[test]
+fn a_chain_listed_as_siblings_is_refused_by_its_height() {
+    let link = |below: u32| {
+        format!(
+            "<< /FunctionType 3 /Domain [0 1] /Functions [{below} 0 R] /Bounds [] /Encode [0 1] >>"
+        )
+        .into_bytes()
+    };
+    let siblings = |count: u32| {
+        let names: Vec<String> = (0..count)
+            .map(|at| format!("{} 0 R", at.saturating_add(5)))
+            .collect();
+        let mut objects = vec![
+            format!(
+                "<< /FunctionType 3 /Domain [0 1] /Functions [{}] /Bounds [{}] /Encode [{}] >>",
+                names.join(" "),
+                "0.5 ".repeat(count.saturating_sub(1) as usize),
+                "0 1 ".repeat(count as usize)
+            )
+            .into_bytes(),
+            identity().into_bytes(),
+        ];
+        objects.extend((0..count).map(|at| link(at.saturating_add(4))));
+        file_of(objects)
+    };
+    let error = Function::parse(&siblings(20), &object_3()).expect_err("twenty-one levels");
+    assert!(
+        format!("{error}").contains("nested deeper than"),
+        "the refusal should name the bound it hit, and said {error}"
+    );
+    // The root and seven levels below it are the eight the bound admits.
+    let function = Function::parse(&siblings(7), &object_3()).expect("eight levels");
+    assert_eq!(function.eval(&[1.0]), vec![1.0]);
 }
 
 /// **L02.** A type 3 function naming one type 0 stream of 2^22 samples 4095 times built 4095
@@ -606,6 +705,29 @@ fn a_profile_refused_at_its_table_bound_is_reported_with_its_alternate() {
     );
     let cuts: Vec<&str> = document.cuts().iter().map(|cut| cut.bound.name).collect();
     assert_eq!(cuts, ["colour/icc-clut-entries"]);
+}
+
+/// **Review 3170's C22.** An `ICCBased` stream that inflates past `MAX_PROFILE` is refused by the
+/// filter before the profile parser sees it, and that is the same bound reached: the page names it
+/// with the `/Alternate` that stands in, and the cut is on the document's channel.
+#[test]
+fn a_profile_refused_while_it_inflates_is_reported_with_its_alternate() {
+    let profile = hostile_shapes::stream(
+        "/N 3 /Alternate /DeviceRGB /Filter /FlateDecode",
+        &deflated(&[], (1 << 24) + 1),
+    );
+    let (document, interpretation) =
+        painted_with("[/ICCBased 6 0 R]", "0.5 0.5 0.5", vec![profile]);
+    assert_eq!(
+        colour_space_notes(&interpretation),
+        [Some(Refusal {
+            refused: Refused::Profile,
+            bound: Some("colour/icc-profile-bytes"),
+            fallback: Fallback::Alternate,
+        })]
+    );
+    let cuts: Vec<&str> = document.cuts().iter().map(|cut| cut.bound.name).collect();
+    assert_eq!(cuts, ["colour/icc-profile-bytes"]);
 }
 
 /// A one-page file whose page names `space` as `/Cs1` and draws `content`, with `/Im1` and

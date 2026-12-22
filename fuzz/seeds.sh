@@ -98,6 +98,17 @@ seed() {
             python3 "$here/seed_nested_content.py" "$root/$t" > /dev/null
             python3 "$here/seed_widths.py" "$root/$t" > /dev/null
         fi
+        # Review 3170's files, whose objects contain or repeat themselves, for the two of these
+        # targets that reach their readings.
+        if [ "$t" = page ] || [ "$t" = document ]; then
+            python3 "$here/seed_self_containing.py" "$t" "$root/$t"
+        fi
+        ;;
+    # What a person does to an open document: the files whose threads, geometry, names and values
+    # hold themselves, beside one document of each structure (review 3170's C12 to C15).
+    edits)
+        documents | python3 "$here/seed_page.py" "$t" "$root/$t" - > /dev/null
+        python3 "$here/seed_self_containing.py" "$t" "$root/$t"
         ;;
     # The PDF/A validator's: the whole-document shape `document` keeps, over the population and
     # veraPDF's test suite, whose files are what a validator is asked about and whose failures
@@ -282,6 +293,7 @@ seed() {
     signed_document)
         { documents; find -L "$tree/crates/pdf-signature/tests/fixtures" -name '*.pdf' -print0; } \
             | python3 "$here/seed_page.py" "$t" "$root/$t" - > /dev/null
+        python3 "$here/seed_self_containing.py" "$t" "$root/$t"
         ;;
     # The reader's open: one document of each structure and each set of entries read beyond page
     # one (review 2366, Z04).

@@ -680,7 +680,7 @@ cd fuzz && cargo +nightly fuzz run serialize     -- -runs=50000 -rss_limit_mb=40
 cd fuzz && cargo +nightly fuzz run page -- -runs=50000 -fork=6 -rss_limit_mb=4096 -timeout=60
   # **clauses 8, 9 and 11** — a whole document through `pdf_model::interpret` (ADR 0264).
   # **Seeded from real documents**, because libFuzzer will not invent a header, a page tree, a
-  # content stream and a resource dictionary that agree with each other, and by two generators in
+  # content stream and a resource dictionary that agree with each other, and by three generators in
   # the same `fuzz/seeds.sh` arm for what no real document states:
   # `fuzz/seed_nested_content.py` builds one-page documents whose drawing goes through one of
   #   §7.8.2's four *nested* content streams — a form XObject, a tiling pattern's cell, a Type 3
@@ -693,6 +693,8 @@ cd fuzz && cargo +nightly fuzz run page -- -runs=50000 -fork=6 -rss_limit_mb=409
   # `fuzz/seed_widths.py` builds documents whose composite font's `/W` or `/W2` states thousands of
   #   §9.7.4.3 ranges 65 536 CIDs wide, overlapping, backward, or one dense list — a size a reader
   #   that expands ranges pays for and no document on this disk writes (ADR 1596).
+  # `fuzz/seed_self_containing.py` builds a function tree of 20^8 leaves in nine objects, a profile
+  #   one byte past the largest, and a field value that is an array holding itself (review 3170).
   # `doc/todo/02` §2 carries the warning: libFuzzer's fork mode merges the corpus before it fuzzes,
   # and on the seeds `seed_page.py` produces that merge had become most of the wall clock; `cargo
   # fuzz cmin page` writes the reduced set back. `seed_page.py` prints what its seeds *state* — how
@@ -887,8 +889,15 @@ cd fuzz && cargo +nightly fuzz run timestamp_token -- -runs=1000000   # RFC 3161
 cd fuzz && cargo +nightly fuzz run signed_document -- -max_total_time=600 -rss_limit_mb=4096 -timeout=60
   # A signed document's readers under `Limits::DEFAULT`: every signature and usage rights
   # signature's coverage, integrity, authenticity, token and ESS bindings, the locks, the
-  # permissions and §12.8.4.3's store. Seeded by `fuzz/seeds.sh` with the signed documents and the
-  # signature tests' fixtures (review 2366, Z03; ADR 7777).
+  # permissions and §12.8.4.3's store, and the comparison of each signed revision with the file
+  # (ADR 9535). Seeded by `fuzz/seeds.sh` with the signed documents, the signature tests' fixtures
+  # and a `/Templates` tree that names itself (review 2366, Z03; ADR 7777).
+cd fuzz && cargo +nightly fuzz run edits -- -max_total_time=600 -rss_limit_mb=4096 -timeout=60
+  # What a person does to an open document: its form submitted as an FDF and an XFDF, page one's
+  # annotations deleted with their threads and moved, and the save reopened. Seeded with one
+  # document of each structure, set of markup and form entries and set of annotation subtypes, and
+  # by `fuzz/seed_self_containing.py` with values, geometry, threads and names that hold or repeat
+  # themselves (review 3170, C12 to C15; ADRs 9536, 9538, 9539).
 cd fuzz && cargo +nightly fuzz run revocation   -- -runs=1000000  # §12.8.4's revocation material:
   # `pdf_signature::revocation`'s two readers, RFC 5280 section 5.1's `CertificateList` and RFC 6960
   # section 4.2.1's `OCSPResponse`, both of which arrive as streams out of a stranger's file

@@ -17,6 +17,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
+use pdf_signature::revision::Comparison;
 use pdf_signature::signature::{self, Signature};
 use pdf_signature::timestamp;
 use pdf_syntax::{Document, Limits};
@@ -39,6 +40,9 @@ fn ask(document: &Document, signature: &Signature) {
     let _ = signature.signed_at_date();
     let _ = signature::field_mdp_of(document, signature);
     let _ = signature::field_lock_of(document, signature);
+    // §12.8.2.2's comparison of the signed revision with the file, which opens that revision and
+    // reads both states' forms, trees and templates (ADR 9535).
+    let _ = Comparison::of(signature, document);
     if let Ok(cms) = signature.signed_data() {
         let _ = timestamp::token_of(&cms);
         let _ = timestamp::signature_timestamp(&cms);

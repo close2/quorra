@@ -112,6 +112,18 @@ pub struct Overrun {
 }
 
 impl Overrun {
+    /// The overrun of a stream whose filter was stopped at [`MAX_PROFILE`]: one byte more than the
+    /// bound, which is all that is known of its length.
+    pub(crate) fn inflating_past_a_profile() -> Self {
+        // not a repair: this reader's own bound, widened.
+        let limit = u64::try_from(MAX_PROFILE).unwrap_or(u64::MAX);
+        Self {
+            bound: &ICC_PROFILE_BYTES,
+            spent: limit.saturating_add(1),
+            limit,
+        }
+    }
+
     /// The cut this overrun is, recorded at `at` — the profile's stream, where the caller has one.
     pub fn cut_at(self, at: Site) -> Cut {
         Cut {

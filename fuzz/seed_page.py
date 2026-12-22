@@ -250,6 +250,10 @@ OPENED = (b"PageLabels", b"Outlines", b"Names", b"Dests", b"Threads", b"Collecti
 # What a signed document's readers read: the signature, its locks and permissions, the store.
 SIGNED = (b"ByteRange", b"DSS", b"VRI", b"Perms", b"DocMDP", b"UR3", b"Lock", b"TransformParams",
           b"OCSPs", b"CRLs", b"Certs")
+# What an edit of an open document reads: its markup, threads, geometry and form (section 12.5.6,
+# section 12.7).
+EDITED = (b"IRT", b"Popup", b"InkList", b"QuadPoints", b"Vertices", b"CL", b"AcroForm", b"Opt",
+          b"RV", b"TM", b"MaxLen", b"XFA")
 SIGNED_AT_ALL = re.compile(rb"/(?:ByteRange|DSS)\b")
 
 
@@ -275,6 +279,11 @@ SEEDS = {
         [(structure(data) + (stated(data, SIGNED), names_of(data, b"SubFilter")), data)]
         if SIGNED_AT_ALL.search(data) else []
     ),
+    # An edit reads the annotations and the form: one document of each structure, each set of those
+    # entries and each set of annotation subtypes (review 3170's C12 to C15).
+    "edits": lambda data: [
+        (structure(data) + (stated(data, EDITED), names_of(data, b"Subtype")), data)
+    ],
     "lexer": lambda data: [(lexical(data), data)],
     "object": lambda data: [(grammar(body), body) for body in objects(data)],
     "document": lambda data: [(structure(data), data)],

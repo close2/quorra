@@ -73,7 +73,7 @@
 //! rather than obeyed or dropped. `excluded_by_xfdf` does that for bit 6's path and `Carried`
 //! for the FDF one.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::sync::Arc;
 
@@ -81,6 +81,7 @@ use pdf_syntax::{Dictionary, Document, Name, Object, ObjectId, Stream};
 
 use crate::action::{ResetTarget, SubmitForm};
 use crate::appearance::{FLAG_FILE_SELECT, FLAG_NO_EXPORT, FLAG_REQUIRED, Field, FieldKind};
+use crate::forms_data::MAX_FIELD_DEPTH;
 use crate::view::{ViewState, widgets_by_field_name, widgets_under};
 
 /// The request a submit-form action composes, ready for a host to send.
@@ -318,11 +319,14 @@ pub fn compose(
     }
 
     let chosen = chosen(document, view, action, format, &table, &mut owed);
-    let entries = if flags.canonical_format() {
+    let mut entries = if flags.canonical_format() {
         canonical_dates(document, &table, chosen.entries, &mut owed)
     } else {
         chosen.entries
     };
+    if !html {
+        refuse_names_past_the_nesting(&mut entries, &mut owed);
+    }
     let fields = entries.len();
     let (url, method, body, media_type) = if html {
         html_body(
@@ -1443,19 +1447,46 @@ fn selected_names(
 /// keeps the others, because an array is a list of independent choices and the rest of them are
 /// still what the person chose; either way the sentence goes on [`Submission::owed`], so a
 /// shorter list is reported rather than merely shorter.
+///
+/// That array is one level deep, and an item that is itself an array is left out and named: it is
+/// not the text string the clause makes an item, and an array may hold itself (ADR 9536).
 fn resolved(
     document: &Document,
     shown: &str,
     value: &Object,
     owed: &mut Vec<String>,
 ) -> Option<Object> {
-    Some(match document.resolve(value) {
-        Object::Array(items) => Object::Array(
-            items
-                .iter()
-                .filter_map(|item| resolved(document, shown, item, owed))
-                .collect(),
-        ),
+    let items = match document.resolve(value) {
+        Object::Array(items) => items,
+        stated => return stated_value(document, shown, stated, owed),
+    };
+    let mut nested = 0_usize;
+    let mut sent = Vec::with_capacity(items.len());
+    for item in items.iter() {
+        match document.resolve(item) {
+            // Counted here and said once: an array may name one such item as often as it likes.
+            Object::Array(_) => nested = nested.saturating_add(1),
+            stated => sent.extend(stated_value(document, shown, stated, owed)),
+        }
+    }
+    if nested > 0 {
+        owed.push(format!(
+            "field {shown}: {nested} of the {} items of its value are themselves arrays, where \
+             §12.7.5.4 makes each a text string, so they are not submitted",
+            items.len()
+        ));
+    }
+    Some(Object::Array(sent.into()))
+}
+
+/// One value [`resolved`] has followed to its object, which is no array.
+fn stated_value(
+    document: &Document,
+    shown: &str,
+    stated: Object,
+    owed: &mut Vec<String>,
+) -> Option<Object> {
+    Some(match stated {
         Object::Stream(stream) => match document.decoded_stream_data_reported(&stream) {
             Ok(decoded) => Object::String(decoded.data.to_vec().into()),
             Err(refusal) => {
@@ -1868,16 +1899,20 @@ struct Node {
     named: bool,
     /// Children, in first-seen order, by partial name.
     kids: Vec<(String, Node)>,
+    /// Where in `kids` each partial name stands, so that finding one does not search its siblings.
+    places: HashMap<String, usize>,
 }
 
 impl Node {
     /// The child with this partial name, made if absent.
     fn kid(&mut self, partial: &str) -> &mut Self {
-        let index = if let Some(index) = self.kids.iter().position(|(name, _)| name == partial) {
-            index
+        let index = if let Some(index) = self.places.get(partial) {
+            *index
         } else {
+            let index = self.kids.len();
+            self.places.insert(partial.to_owned(), index);
             self.kids.push((partial.to_owned(), Self::default()));
-            self.kids.len().saturating_sub(1)
+            index
         };
         &mut self.kids[index].1
     }
@@ -2042,12 +2077,37 @@ fn fdf(
     out
 }
 
+/// Takes out of `entries`, naming each on `owed`, the fields whose names have more partial names
+/// than [`MAX_FIELD_DEPTH`].
+///
+/// ISO 32000-2 §12.7.4.2 states no most, and both data formats nest one dictionary or element for
+/// each partial name, so a name is as deep as the file cares to write it and a writer or a reader
+/// of the body recurses that far. The bound is the one this program's own FDF and XFDF importers
+/// follow a field tree to, so what is sent is what they read back (ADR 9538).
+fn refuse_names_past_the_nesting(entries: &mut Vec<Entry>, owed: &mut Vec<String>) {
+    /// How much of a refused name its sentence carries: the name is as long as the file likes.
+    const SHOWN: usize = 40;
+    entries.retain(|entry| {
+        let parts = entry.name.split('.').count();
+        if parts <= MAX_FIELD_DEPTH {
+            return true;
+        }
+        let start: String = entry.name.chars().take(SHOWN).collect();
+        owed.push(format!(
+            "field {start}…: its name is {parts} partial names, past the {MAX_FIELD_DEPTH} this \
+             program nests in a data file, so the field is not submitted"
+        ));
+        false
+    });
+}
+
 /// §12.7.4.2's qualified names split back into the tree the two data formats both write.
 ///
 /// Both of them nest: an FDF nests Table 249 dictionaries down `/Kids`, and ISO 19444-1:2019
 /// section 5.6.3 nests `<field>` elements, over the same dot notation. So the splitting is one
 /// function and the spelling is two, which is what keeps [`fdf`] and [`xfdf`] from disagreeing
-/// about which field is whose child.
+/// about which field is whose child. No name here has more than [`MAX_FIELD_DEPTH`] partial names
+/// ([`refuse_names_past_the_nesting`]), which is what the recursions over the tree are bounded by.
 fn tree(entries: &[Entry], owed: &mut Vec<String>) -> Node {
     let mut root = Node::default();
     for entry in entries {

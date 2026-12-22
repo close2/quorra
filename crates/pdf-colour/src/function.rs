@@ -18,7 +18,7 @@
 //! them.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use pdf_render::{ProgramOperator, ProgramStep};
 use pdf_syntax::{Allowance, Cut, Dictionary, Document, Object, ObjectId, Site};
@@ -37,7 +37,8 @@ pub use watch::{Watched, watching};
 /// in a real document; [`MAX_FUNCTIONS`] is that bound and says why the two are different.
 pub const MAX_VALUES: usize = 64;
 
-/// How many functions one call into the parser may build, and therefore §7.10.4's largest k.
+/// How many functions the tree one call into the parser builds may stand for, and therefore
+/// §7.10.4's largest k.
 ///
 /// §7.10.4's Table 41 makes `/Functions` "\[a]n array of k , 1-input functions that shall make
 /// up the stitching function" and bounds k **nowhere**: the only value it singles out is the
@@ -52,13 +53,18 @@ pub const MAX_VALUES: usize = 64;
 /// `CLAUDE.md`'s third principle requires of pathological content. It is a budget for the
 /// whole tree one root builds, not a per-array limit, because a bound on breadth alone
 /// leaves `breadth ^ depth` reachable. 4096 is sixteen times the largest k seen in a real
-/// file, and a `Function` is 120 bytes on this target, so the ceiling is 480 KiB of
+/// file, and a `Function` is 128 bytes on this target, so the ceiling is 512 KiB of
 /// `Function` values for one shading — checked by `tests/hostile_functions.rs` rather than
 /// recalled.
 ///
 /// **That price is of the functions and not of what they hold**: a type 0 function's samples
 /// and a type 4 function's program are their own allocations, and [`MAX_HELD_VALUES`] is the
 /// bound on those, over the same tree (ADR 5686).
+///
+/// **It counts the tree and not the objects.** A member named again is built once and shared, and
+/// what it is charged is every function its own tree holds (`Extent::functions`): a file's
+/// functions are a graph, whose tree eight objects can make of 500^8 leaves, and what walks a
+/// built function walks the tree. So a walk over one visits at most this many (ADR 9540).
 pub const MAX_FUNCTIONS: usize = 4096;
 
 /// How many numbers the functions one root builds may hold between them: samples, spline
@@ -102,8 +108,9 @@ const MAX_PROGRAM_BYTES: usize = 1 << 20;
 /// 0261), and `tests/hostile_functions.rs` is the regression test `CLAUDE.md` requires of a
 /// crasher.
 ///
-/// One constant for the build and for [`Function::breakpoints`]' walk, so that the two
-/// cannot disagree about how deep a chain can be.
+/// It holds for the built function whatever order its members were built in: a shared member brings
+/// its height (`Extent::height`) to where it is named again, so no walk of a built function, and
+/// no evaluation of one, recurses deeper than this.
 const MAX_STITCH_DEPTH: usize = 8;
 
 pdf_syntax::bound_classes! {
@@ -169,18 +176,43 @@ impl Budget {
             })
     }
 
+    /// Admits a function already built under this root where the tree names it again: its whole
+    /// tree is charged, its root's charge being [`Function::parse_within`]'s already, and its height
+    /// is held to what the depth here leaves (ADR 9540).
+    fn admit_again(
+        &mut self,
+        document: &Document,
+        built: &Extent,
+        at: Site,
+    ) -> Result<(), FunctionError> {
+        if self.depth.saturating_add(built.height) > MAX_STITCH_DEPTH {
+            return Err(nested_too_deep());
+        }
+        self.charge(document, built.functions.saturating_sub(1), at)
+    }
+
     /// How many more functions may be built.
     fn remaining(&self) -> usize {
         usize::try_from(self.functions.remaining()).unwrap_or(usize::MAX)
     }
 
-    /// Charges one function to the budget; past it, the cut is recorded on `document` and the
-    /// tree refused.
-    fn spend(&mut self, document: &Document, at: Site) -> Result<(), FunctionError> {
-        self.functions.charge(1, at).map_err(|cut| {
-            document.record_cut(cut);
-            FunctionError::from(cut)
-        })
+    /// Charges `count` functions of the tree to the budget; past it, the cut is recorded on
+    /// `document` and the tree refused.
+    fn charge(&mut self, document: &Document, count: usize, at: Site) -> Result<(), FunctionError> {
+        // not a repair: a count of this reader's own functions, which saturates rather than wraps.
+        self.functions
+            .charge(u64::try_from(count).unwrap_or(u64::MAX), at)
+            .map_err(|cut| {
+                document.record_cut(cut);
+                FunctionError::from(cut)
+            })
+    }
+}
+
+/// The refusal of a tree nested past [`MAX_STITCH_DEPTH`].
+fn nested_too_deep() -> FunctionError {
+    FunctionError::Malformed {
+        detail: format!("stitching functions nested deeper than {MAX_STITCH_DEPTH}"),
     }
 }
 
@@ -341,6 +373,32 @@ pub struct Function {
     kind: Kind,
     /// What evaluating this function has met that §7.10.5.3 calls an error.
     faults: Faults,
+    /// The measures of the tree this function is the root of.
+    extent: Arc<Extent>,
+}
+
+/// The measures of the tree one function is the root of, each taken from its members' own.
+///
+/// ISO 32000-2 §7.10.4 lets a stitching function name any function, so the functions of a file are
+/// a graph and one of them may stand for a tree far larger than the objects that write it. A
+/// measure taken by walking the built function visits a shared member once for each path to it; one
+/// taken from the members' own measures costs one step for each naming, once, when the function is
+/// built — or, for the two that read a type 4 program, when it is first asked. Every clone shares
+/// the one `Extent`, so asking again is a load: a `q` counts what a colour space holds, and pays no
+/// walk for it (ADR 9540).
+#[derive(Debug, Default)]
+struct Extent {
+    /// The functions of the tree, a member named twice counted twice: at most [`MAX_FUNCTIONS`].
+    functions: usize,
+    /// How many stitching functions nest in the tree, the root included: at most
+    /// [`MAX_STITCH_DEPTH`], and zero for a function of any other type.
+    height: usize,
+    /// [`Function::held_values`].
+    held_values: usize,
+    /// [`Function::evaluation_cost`], once asked.
+    evaluation_cost: OnceLock<u64>,
+    /// [`Function::may_fault`], once asked.
+    may_fault: OnceLock<bool>,
 }
 
 /// The four function types.
@@ -395,6 +453,41 @@ enum Interpolation {
     CubicSpline(Vec<f32>),
 }
 
+impl Extent {
+    /// The measures of a function of this `/Domain`, `/Range` and kind, whose members are measured.
+    fn of(domain: &[(f32, f32)], range: Option<&[(f32, f32)]>, kind: &Kind) -> Self {
+        let own = match kind {
+            Kind::Sampled(sampled) => {
+                let coefficients = match &sampled.interpolation {
+                    Interpolation::Multilinear => 0,
+                    Interpolation::CubicSpline(coefficients) => coefficients.len(),
+                };
+                sampled.samples.len().saturating_add(coefficients)
+            }
+            Kind::Exponential { c0, c1, .. } => c0.len().saturating_add(c1.len()),
+            Kind::Stitching { bounds, encode, .. } => bounds.len().saturating_add(encode.len()),
+            Kind::PostScript(program) => program.len(),
+        };
+        let own = Self {
+            functions: 1,
+            held_values: own
+                .saturating_add(domain.len())
+                .saturating_add(range.map_or(0, <[_]>::len)),
+            ..Self::default()
+        };
+        let Kind::Stitching { functions, .. } = kind else {
+            return own;
+        };
+        let below = functions.iter().map(|member| &member.extent);
+        below.fold(Self { height: 1, ..own }, |sum, member| Self {
+            functions: sum.functions.saturating_add(member.functions),
+            height: sum.height.max(member.height.saturating_add(1)),
+            held_values: sum.held_values.saturating_add(member.held_values),
+            ..sum
+        })
+    }
+}
+
 impl Function {
     /// Builds a function from a dictionary or stream.
     ///
@@ -411,14 +504,17 @@ impl Function {
         object: &Object,
         budget: &mut Budget,
     ) -> Result<Self, FunctionError> {
-        budget.spend(
-            document,
-            object.as_reference().map_or(Site::WholeFile, Site::Object),
-        )?;
+        let at = object.as_reference().map_or(Site::WholeFile, Site::Object);
+        budget.charge(document, 1, at)?;
         // A member named again is the member already built: its tables are shared, so it costs
-        // this tree one more `Function` and nothing it holds (review 2495's L02, ADR 5686).
-        if let Some(built) = object.as_reference().and_then(|id| budget.built.get(&id)) {
-            return Ok(built.clone());
+        // this tree the functions it stands for and nothing it holds (review 2495's L02, ADR 5686).
+        if let Some(built) = object
+            .as_reference()
+            .and_then(|id| budget.built.get(&id))
+            .cloned()
+        {
+            budget.admit_again(document, &built.extent, at)?;
+            return Ok(built);
         }
         let function = Self::build_within(document, object, budget)?;
         if let Some(id) = object.as_reference() {
@@ -484,11 +580,13 @@ impl Function {
         if matches!(kind, Kind::PostScript(_)) {
             watch::register(&faults.0);
         }
+        let extent = Arc::new(Extent::of(&domain, range.as_deref(), &kind));
         Ok(Self {
             domain,
             range,
             kind,
             faults,
+            extent,
         })
     }
 
@@ -535,7 +633,8 @@ impl Function {
     /// is all §7.10.4 defines.
     #[must_use]
     pub fn breakpoints(&self) -> Vec<f32> {
-        fn walk(function: &Function, depth: usize, out: &mut Vec<f32>) {
+        // Recursion as deep as `MAX_STITCH_DEPTH`, over the `MAX_FUNCTIONS` a built tree may hold.
+        fn walk(function: &Function, out: &mut Vec<f32>) {
             let Kind::Stitching {
                 functions,
                 bounds,
@@ -544,11 +643,6 @@ impl Function {
             else {
                 return;
             };
-            // [`MAX_STITCH_DEPTH`] is the same constant `parse_within` builds to, so the walk
-            // cannot stop short of a chain the parser was willing to construct.
-            if depth > MAX_STITCH_DEPTH {
-                return;
-            }
             let (domain_low, domain_high) = function.domain.first().copied().unwrap_or((0.0, 1.0));
             out.extend(bounds.iter().copied());
 
@@ -567,7 +661,7 @@ impl Function {
                 let (encode_low, encode_high) = encode.get(index).copied().unwrap_or((0.0, 1.0));
 
                 let mut inner = Vec::new();
-                walk(sub, depth.saturating_add(1), &mut inner);
+                walk(sub, &mut inner);
                 for at in inner {
                     // Undo the `/Encode` mapping, which is what `eval_stitching` applies on
                     // the way in. An encode range of zero width maps the whole subdomain to
@@ -582,7 +676,7 @@ impl Function {
         }
 
         let mut out = Vec::new();
-        walk(self, 0, &mut out);
+        walk(self, &mut out);
         out.retain(|at| at.is_finite());
         out.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
         out.dedup();
@@ -615,7 +709,7 @@ impl Function {
     pub(crate) fn eval_into(&self, inputs: &[f32], outputs: &mut Vec<f32>, stack: &mut Vec<Value>) {
         // `pairs` refuses a `/Domain` longer than [`MAX_VALUES`], so the clipped inputs fit
         // in an array on the stack. The recursion below is bounded by [`MAX_STITCH_DEPTH`],
-        // which puts a ceiling of eight of these on the stack at once.
+        // a height the built tree is held to, so at most nine of these are on the stack at once.
         let mut clipped = [0.0f32; MAX_VALUES];
         let count = self.domain.len().min(MAX_VALUES);
         for (index, (low, high)) in self.domain.iter().enumerate().take(MAX_VALUES) {
@@ -703,7 +797,8 @@ impl Function {
     /// ([`EvaluationFault`] says which).
     #[must_use]
     pub fn evaluation_fault(&self) -> Option<EvaluationFault> {
-        // Recursion as deep as `MAX_STITCH_DEPTH`, the depth the parser built to.
+        // A walk rather than a stored measure, because a fault is met after the function is built.
+        // Recursion as deep as `MAX_STITCH_DEPTH`, over the `MAX_FUNCTIONS` a built tree may hold.
         self.faults.first().or_else(|| match &self.kind {
             Kind::Stitching { functions, .. } => functions.iter().find_map(Self::evaluation_fault),
             Kind::Sampled(_) | Kind::Exponential { .. } | Kind::PostScript(_) => None,
@@ -731,15 +826,15 @@ impl Function {
     /// and 3 have no such error to meet.
     #[must_use]
     pub fn may_fault(&self) -> bool {
-        // Recursion as deep as `MAX_STITCH_DEPTH`, the depth the parser built to.
-        match &self.kind {
+        *self.extent.may_fault.get_or_init(|| match &self.kind {
             Kind::PostScript(program) => self
                 .range
                 .as_ref()
                 .is_none_or(|range| !faults_excluded(program, self.domain.len(), range.len())),
+            // Each member answers from its own `Extent` once it has been asked.
             Kind::Stitching { functions, .. } => functions.iter().any(Self::may_fault),
             Kind::Sampled(_) | Kind::Exponential { .. } => false,
-        }
+        })
     }
 
     /// This function as the flat program a device evaluates, when it is one a device may
@@ -809,28 +904,7 @@ impl Function {
     /// instruction, so a bound written in them says what it bounds without an argument about
     /// layout. `crate::shading`'s memo of parsed functions is held to one.
     pub(crate) fn held_values(&self) -> usize {
-        let own = match &self.kind {
-            Kind::Sampled(sampled) => {
-                let coefficients = match &sampled.interpolation {
-                    Interpolation::Multilinear => 0,
-                    Interpolation::CubicSpline(coefficients) => coefficients.len(),
-                };
-                sampled.samples.len().saturating_add(coefficients)
-            }
-            Kind::Exponential { c0, c1, .. } => c0.len().saturating_add(c1.len()),
-            // Recursion as deep as `MAX_STITCH_DEPTH`, the depth the parser built to.
-            Kind::Stitching {
-                functions,
-                bounds,
-                encode,
-            } => functions.iter().map(Self::held_values).fold(
-                bounds.len().saturating_add(encode.len()),
-                usize::saturating_add,
-            ),
-            Kind::PostScript(program) => program.len(),
-        };
-        own.saturating_add(self.domain.len())
-            .saturating_add(self.range.as_ref().map_or(0, Vec::len))
+        self.extent.held_values
     }
 
     /// An upper bound on the steps one evaluation of this function takes, in the unit of one
@@ -851,6 +925,14 @@ impl Function {
     ///
     /// Clipping to `/Domain` and `/Range` adds one step a value.
     pub(crate) fn evaluation_cost(&self) -> u64 {
+        *self
+            .extent
+            .evaluation_cost
+            .get_or_init(|| self.priced_evaluation())
+    }
+
+    /// [`Self::evaluation_cost`], computed.
+    fn priced_evaluation(&self) -> u64 {
         let count = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
         let own = match &self.kind {
             Kind::Sampled(sampled) => {
@@ -877,6 +959,7 @@ impl Function {
                     .saturating_add(count(sampled.size.len()))
             }
             Kind::Exponential { c0, .. } => count(c0.len()),
+            // Each member answers from its own `Extent` once it has been asked.
             Kind::Stitching {
                 functions, bounds, ..
             } => functions
@@ -981,9 +1064,7 @@ impl Function {
         budget: &mut Budget,
     ) -> Result<Kind, FunctionError> {
         if budget.depth >= MAX_STITCH_DEPTH {
-            return Err(FunctionError::Malformed {
-                detail: format!("stitching functions nested deeper than {MAX_STITCH_DEPTH}"),
-            });
+            return Err(nested_too_deep());
         }
         let array = document.get_key(dict, "Functions");
         let items = array.as_array().ok_or_else(|| FunctionError::Malformed {
@@ -3952,8 +4033,9 @@ fn to_integer(value: f32) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::{
-        EvaluationFault, Function, FunctionError, Instruction, Operator, ProvenError, Value,
-        compile_postscript, evaluate_postscript, provable_error,
+        EvaluationFault, Function, FunctionError, Instruction, Kind, MAX_FUNCTIONS,
+        MAX_STITCH_DEPTH, Operator, ProvenError, Value, compile_postscript, evaluate_postscript,
+        provable_error,
     };
 
     /// Compiles and runs a type 4 program, which needs no document to exist, and reads what it
@@ -5483,6 +5565,68 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    /// `levels` stitching functions from object 1, each naming the next `width` times, over one
+    /// type 2 function.
+    fn stitched(levels: u32, width: usize) -> pdf_syntax::Document {
+        use std::fmt::Write as _;
+
+        let mut file = String::from("%PDF-1.7\n");
+        for number in 1..=levels {
+            let next = number.saturating_add(1);
+            let _ = write!(
+                file,
+                "{number} 0 obj\n<< /FunctionType 3 /Domain [0 1] /Functions [{}] /Bounds [{}] \
+                 /Encode [{}] >>\nendobj\n",
+                format!("{next} 0 R ").repeat(width),
+                "0.5 ".repeat(width.saturating_sub(1)),
+                "0 1 ".repeat(width)
+            );
+        }
+        let last = levels.saturating_add(1);
+        let _ = write!(
+            file,
+            "{last} 0 obj\n<< /FunctionType 2 /Domain [0 1] /N 1 >>\nendobj\n%%EOF\n"
+        );
+        pdf_syntax::Document::open(file.into_bytes()).expect("a scan finds the objects")
+    }
+
+    /// The functions a walk of the built tree visits, one for each path, and its height: what
+    /// every walk here is made of, counted.
+    fn visited(function: &Function) -> (usize, usize) {
+        let Kind::Stitching { functions, .. } = &function.kind else {
+            return (1, 0);
+        };
+        functions.iter().map(visited).fold((1, 1), |sum, member| {
+            (
+                sum.0.saturating_add(member.0),
+                sum.1.max(member.1.saturating_add(1)),
+            )
+        })
+    }
+
+    /// Review 3170's C03, by a count of visits: whatever the graph, a function that is built is a
+    /// tree of at most `MAX_FUNCTIONS` members no taller than `MAX_STITCH_DEPTH`, and the measures
+    /// stored at the build are the walk's own. One more level of the same doubling is refused.
+    #[test]
+    fn a_built_function_is_walked_in_at_most_the_functions_it_was_charged() {
+        let root = pdf_syntax::Object::Reference(pdf_syntax::ObjectId::new(1, 0));
+        for (levels, width, functions) in [(1, 4000, 4001), (3, 15, 3616), (7, 3, 3280)] {
+            let document = stitched(levels, width);
+            let function = Function::parse(&document, &root).expect("a tree within the budget");
+            let (visits, height) = visited(&function);
+            assert_eq!(visits, functions, "{levels} levels of {width}");
+            assert_eq!(function.extent.functions, visits);
+            assert_eq!(function.extent.height, height);
+            assert!(visits <= MAX_FUNCTIONS && height <= MAX_STITCH_DEPTH);
+            assert!(function.breakpoints().contains(&0.5));
+        }
+        for (levels, width) in [(4, 15), (8, 3), (8, 500)] {
+            let error = Function::parse(&stitched(levels, width), &root)
+                .expect_err("a tree past the budget");
+            assert_eq!(error.bound(), Some("colour/function-tree-functions"));
         }
     }
 }

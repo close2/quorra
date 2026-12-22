@@ -89,7 +89,7 @@ const HELD: &[(&str, usize)] = &[
     ("pdf-colour/src/colour/ink_search.rs", 12),
     ("pdf-colour/src/colour/inks_profile.rs", 5),
     ("pdf-colour/src/colour/intent_grey.rs", 1),
-    ("pdf-colour/src/colour/parsing.rs", 16),
+    ("pdf-colour/src/colour/parsing.rs", 15),
     ("pdf-colour/src/colour/press.rs", 4),
     ("pdf-colour/src/colour/profiles.rs", 1),
     ("pdf-colour/src/colour/queries.rs", 6),

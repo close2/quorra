@@ -537,6 +537,13 @@ pdf_syntax::bound_classes! {
         "stored bytes of text strings decoded for display, per read of one field's options or \
          value, one outline, one thread list or one document's page labels",
         "the text string that would pass the allowance, and the entries after it, are not read";
+    /// Coordinates one moved annotation's geometry is written out with, over every entry
+    /// `crate::view`'s move maps (Tables 178 to 185): an `/InkList` may name one stroke as often as
+    /// it likes, and each naming is a stroke of its own once it is moved (ADR 9536).
+    MOVED_COORDINATES = "model/moved-coordinates",
+        "coordinates written, per annotation moved or resized",
+        "the entry of its geometry that would pass the allowance is carried as the file states \
+         it, where it stood before the move";
     /// Bytes one interpretation keeps alive at once — its list, rasters, fonts, colour tables and
     /// saved states — against the account taken from the confined worker's ceiling (ADR 4485,
     /// review 2498's R13).

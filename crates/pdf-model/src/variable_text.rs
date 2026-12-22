@@ -4213,13 +4213,26 @@ pub(crate) fn bytes(document: &Document, sources: &[&Dictionary], key: &str) -> 
 /// document's own [`pdf_syntax::Document::decoded_stream_data`] budget and nothing narrower:
 /// a value longer than this module lays out is reported as [`Owed::Truncated`] rather than
 /// silently shortened here.
+///
+/// The array is read one level deep, which is all the clause states: an item that is itself an array
+/// is no text string, so it is passed over rather than followed, and an array that holds itself
+/// states no value (ADR 9536).
 pub(crate) fn value_text(document: &Document, value: &Object) -> Option<String> {
     match document.resolve(value) {
-        Object::String(bytes) => Some(pdf_syntax::text_string(&bytes)),
+        Object::Array(items) => items
+            .iter()
+            .find_map(|item| stated_text(document, &document.resolve(item))),
+        stated => stated_text(document, &stated),
+    }
+}
+
+/// A resolved text string or text stream as text, or `None` for any other object.
+fn stated_text(document: &Document, stated: &Object) -> Option<String> {
+    match stated {
+        Object::String(bytes) => Some(pdf_syntax::text_string(bytes)),
         Object::Stream(stream) => Some(pdf_syntax::text_string(
-            &document.decoded_stream_data(&stream)?,
+            &document.decoded_stream_data(stream)?,
         )),
-        Object::Array(items) => items.iter().find_map(|item| value_text(document, item)),
         _ => None,
     }
 }

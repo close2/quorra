@@ -1872,11 +1872,20 @@ fn hybrid_pointer(
 /// entries known without reading one (ADR 7485). Only a section refused against that bound is
 /// read again against the exact remainder, so the budget refuses what it refused when every
 /// section was filed at open, and a chain far from it never counts a record.
+///
+/// **A section is counted at most once.** The exact remainder is kept when it is taken, with how
+/// many sections it covers, so a later refusal counts only the sections read since: the counting of
+/// a chain is one pass over its records however many sections follow the one that spent the bound
+/// (ADR 9537).
 #[derive(Debug)]
 struct Budget {
     left: usize,
     /// Whether `left` is exact, which it is until a section is charged by its bound.
     exact: bool,
+    /// The in-use entries of the first `counted` sections, exactly.
+    in_use: usize,
+    /// How many sections, in read order, `in_use` covers.
+    counted: usize,
 }
 
 impl Default for Budget {
@@ -1884,6 +1893,8 @@ impl Default for Budget {
         Self {
             left: MAX_XREF_ENTRIES,
             exact: true,
+            in_use: 0,
+            counted: 0,
         }
     }
 }
@@ -1897,10 +1908,23 @@ impl Budget {
         self.left = self.left.saturating_sub(bound);
     }
 
+    /// Makes `left` exact, by counting the sections of `read_so_far` not yet counted.
+    fn settle(&mut self, read_so_far: &[Stated]) {
+        self.in_use = read_so_far
+            .iter()
+            .skip(self.counted)
+            .fold(self.in_use, |sum, section| {
+                sum.saturating_add(section.in_use_count())
+            });
+        self.counted = read_so_far.len();
+        self.left = MAX_XREF_ENTRIES.saturating_sub(self.in_use);
+        self.exact = true;
+    }
+
     /// Reads one section against what is left, and again against the exact remainder where the
     /// bound refused it.
     fn read(
-        &self,
+        &mut self,
         read_so_far: &[Stated],
         read: impl Fn(usize) -> SyntaxResult<Option<Section>>,
     ) -> SyntaxResult<Option<Section>> {
@@ -1909,10 +1933,8 @@ impl Budget {
                 limit: "MAX_XREF_ENTRIES",
                 ..
             }) if !self.exact => {
-                let spent = read_so_far.iter().fold(0_usize, |sum, section| {
-                    sum.saturating_add(section.in_use_count())
-                });
-                read(MAX_XREF_ENTRIES.saturating_sub(spent))
+                self.settle(read_so_far);
+                read(self.left)
             }
             read_once => read_once,
         }
@@ -3999,5 +4021,63 @@ mod tests {
         );
         // A few dozen objects, each read from one record, against the stream's 101 318.
         assert!(read <= 100, "page one read {read} records");
+    }
+
+    /// A file whose newest section is a stream of 2^23 free records, `/W [1 0 0]` over zero bytes,
+    /// behind which `older` classic sections of one in-use entry each follow by `/Prev`; and the
+    /// records its open decodes.
+    fn records_an_open_reads_behind_a_free_stream(older: usize) -> usize {
+        use std::io::Write as _;
+
+        let mut file = b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n".to_vec();
+        let mut previous = String::new();
+        for _ in 0..older {
+            let at = file.len();
+            write!(
+                file,
+                "xref\n1 1\n0000000009 00000 n \ntrailer\n<< /Size 2 /Root 1 0 R {previous}>>\n"
+            )
+            .expect("a Vec takes every write");
+            previous = format!("/Prev {at} ");
+        }
+        let at = file.len();
+        let size = MAX_XREF_ENTRIES.saturating_add(2);
+        write!(
+            file,
+            "2 0 obj\n<< /Type /XRef /Size {size} /Index [2 {MAX_XREF_ENTRIES}] /W [1 0 0] \
+             /Root 1 0 R {previous}\
+             /Length {MAX_XREF_ENTRIES} >>\nstream\n"
+        )
+        .expect("a Vec takes every write");
+        file.resize(file.len().saturating_add(MAX_XREF_ENTRIES), 0);
+        write!(file, "\nendstream\nendobj\nstartxref\n{at}\n%%EOF\n")
+            .expect("a Vec takes every write");
+        RECORDS_READ.with(|read| read.set(0));
+        let table = read(&FileBytes::from(file), Limits::default()).expect("the chain is read");
+        assert_eq!(
+            table.sections.len(),
+            older.saturating_add(1),
+            "every section is within the entry budget, whose free records count for nothing"
+        );
+        RECORDS_READ.with(std::cell::Cell::get)
+    }
+
+    /// Review 3170's C11: once the bound on a stream's records has spent the entry budget, the
+    /// exact count of the sections read so far decides, and each section is counted once however
+    /// many follow it. §7.5.8.2's Table 18 makes a type 0 record a free object, which
+    /// [`MAX_XREF_ENTRIES`] does not count.
+    #[test]
+    #[cfg_attr(miri, ignore = "decodes 2^23 records")]
+    fn a_section_is_counted_once_however_many_follow_it() {
+        let eight = records_an_open_reads_behind_a_free_stream(8);
+        let sixteen = records_an_open_reads_behind_a_free_stream(16);
+        assert!(
+            eight >= MAX_XREF_ENTRIES,
+            "the bound was spent, so the stream was counted: {eight}"
+        );
+        assert_eq!(
+            sixteen, eight,
+            "eight more sections, none of whose entries is a stream's record, decode none"
+        );
     }
 }

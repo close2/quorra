@@ -13,7 +13,9 @@
 //! reply or a state is shown together with what it answers rather than on its own, which is
 //! §12.5.6.2's threading.
 
-use pdf_syntax::{Dictionary, Document, Name, Object, ObjectId};
+use std::collections::{HashMap, HashSet};
+
+use pdf_syntax::{Allowance, Cut, Dictionary, Document, Name, Object, ObjectId, Site};
 
 use super::{Added, ViewState};
 
@@ -551,9 +553,12 @@ const PLACED: [&str; 7] = [
     "Path",
 ];
 
-/// How many annotations one deletion follows threads through: `MAX_STATE_CHAIN`'s bound, for its
-/// reason.
-const MAX_REMOVAL: usize = 4096;
+/// How many coordinates one moved annotation is written out with, over all of [`PLACED`].
+///
+/// An `/InkList` names its strokes by reference, so a file of kilobytes can name one long stroke
+/// often enough to write gigabytes; 2^20 is half a million points, far past what a hand draws
+/// (ADR 9536).
+const MAX_MOVED_COORDINATES: u64 = 1 << 20;
 
 impl ViewState {
     /// Deletes an annotation from its page, with the popup that is its window and every reply in
@@ -620,32 +625,7 @@ impl ViewState {
             .index_of(page)
             .and_then(|index| pages.get(index))
             .map_or_default(|page| self.seen_on(document, &page));
-        let mut gone = vec![annotation];
-        // Each pass takes what names something already taken; a pass that takes nothing ends it,
-        // and the bound ends a file whose references go round without one.
-        for _ in 0..MAX_REMOVAL {
-            let before = gone.len();
-            for (id, dict) in &seen {
-                if gone.contains(id) {
-                    continue;
-                }
-                let names = |key: &str| {
-                    dict.get(key)
-                        .and_then(Object::as_reference)
-                        .is_some_and(|named| gone.contains(&named))
-                };
-                let window = seen.iter().any(|(owner, owner_dict)| {
-                    gone.contains(owner)
-                        && owner_dict.get("Popup").and_then(Object::as_reference) == Some(*id)
-                });
-                if names("IRT") || names("Parent") || window {
-                    gone.push(*id);
-                }
-            }
-            if gone.len() == before {
-                break;
-            }
-        }
+        let gone = taken_along(&seen, annotation);
         if gone
             .iter()
             .any(|id| self.filed.iter().any(|filed| filed.annotation == Some(*id)))
@@ -853,6 +833,41 @@ impl ViewState {
     }
 }
 
+/// `annotation` and every annotation of `seen` a deletion of it takes along, each once:
+/// those whose `/IRT` or `/Parent` names one already taken, and those one already taken names as
+/// its `/Popup`.
+///
+/// The page is read once into an index of what each annotation takes, and the index is followed
+/// from `annotation`, so the work is one step for each of those three entries however the thread is
+/// ordered in `/Annots`; a thread that goes round ends where it returns to one taken (ADR 9539).
+fn taken_along(seen: &[(ObjectId, Dictionary)], annotation: ObjectId) -> Vec<ObjectId> {
+    let on_the_page: HashSet<ObjectId> = seen.iter().map(|(id, _)| *id).collect();
+    let mut followers: HashMap<ObjectId, Vec<ObjectId>> = HashMap::new();
+    for (id, dict) in seen {
+        let named = |key: &str| dict.get(key).and_then(Object::as_reference);
+        for key in ["IRT", "Parent"] {
+            if let Some(owner) = named(key) {
+                followers.entry(owner).or_default().push(*id);
+            }
+        }
+        if let Some(window) = named("Popup").filter(|window| on_the_page.contains(window)) {
+            followers.entry(*id).or_default().push(window);
+        }
+    }
+    let mut taken = HashSet::from([annotation]);
+    let mut gone = vec![annotation];
+    let mut at = 0_usize;
+    while let Some(owner) = gone.get(at).copied() {
+        at = at.saturating_add(1);
+        for id in followers.remove(&owner).into_iter().flatten() {
+            if taken.insert(id) {
+                gone.push(id);
+            }
+        }
+    }
+    gone
+}
+
 /// Table 166's `/Subtype`, as its bytes.
 fn subtype(document: &Document, dict: &Dictionary) -> Option<Vec<u8>> {
     document
@@ -866,15 +881,21 @@ fn subtype(document: &Document, dict: &Dictionary) -> Option<Vec<u8>> {
 ///
 /// A coordinate that is not a number is kept as it is: the map has nothing to say of it, and the
 /// reader that draws the entry says what it makes of it.
+///
+/// An entry that would take the whole past [`MAX_MOVED_COORDINATES`] is carried as it is stated,
+/// and the cut is recorded on `document`.
 pub(crate) fn placed(document: &Document, dict: &Dictionary, map: Placement) -> Dictionary {
     let mut out = dict.clone();
+    let mut allowance = Allowance::new(&crate::repair::MOVED_COORDINATES, MAX_MOVED_COORDINATES);
     for key in PLACED {
-        let value = document.get_key(dict, key);
-        if let Object::Array(_) = value {
-            out.insert(
-                Name::new(key.as_bytes()),
-                placed_array(document, &value, map),
-            );
+        let Object::Array(entries) = document.get_key(dict, key) else {
+            continue;
+        };
+        match placed_geometry(document, &entries, map, &mut allowance) {
+            Ok(moved) => {
+                out.insert(Name::new(key.as_bytes()), moved);
+            }
+            Err(cut) => document.record_cut(cut),
         }
     }
     // Tables 177 and 180's `/RD`: "the differences in default user space between the left, top,
@@ -906,25 +927,60 @@ pub(crate) fn placed(document: &Document, dict: &Dictionary, map: Placement) -> 
     out
 }
 
-/// One array of alternating coordinates put through `map`, or an array of such arrays each put.
-fn placed_array(document: &Document, value: &Object, map: Placement) -> Object {
-    let Some(entries) = value.as_array() else {
-        return value.clone();
-    };
-    Object::Array(
-        entries
-            .iter()
-            .enumerate()
-            .map(|(at, entry)| {
-                let entry = document.resolve(entry);
-                match &entry {
-                    Object::Array(_) => placed_array(document, &entry, map),
-                    _ => match entry.as_number() {
-                        Some(number) => Object::Real(map.apply(number, at % 2)),
-                        None => entry.clone(),
-                    },
-                }
-            })
-            .collect(),
+/// One entry of [`PLACED`] put through `map`: an array of alternating coordinates, or an array of
+/// such arrays.
+///
+/// Two levels are what the tables state — Table 185's `/InkList` is "\[a]n array of n arrays, each
+/// representing a stroked path", and Table 181's `/Path` has the same shape — so nothing here
+/// recurses, and what a file puts below the second level is carried as it stands
+/// ([`placed_coordinate`]). An array may hold itself, and is then followed those two levels and no
+/// further (ADR 9536).
+///
+/// # Errors
+///
+/// The [`Cut`] of `allowance`, charged with each array's length before the array is read.
+fn placed_geometry(
+    document: &Document,
+    entries: &[Object],
+    map: Placement,
+    allowance: &mut Allowance,
+) -> Result<Object, Cut> {
+    charge_entries(allowance, entries)?;
+    entries
+        .iter()
+        .enumerate()
+        .map(|(at, stated)| match document.resolve(stated) {
+            Object::Array(path) => {
+                charge_entries(allowance, &path)?;
+                Ok(Object::Array(
+                    path.iter()
+                        .enumerate()
+                        .map(|(at, stated)| {
+                            placed_coordinate(&document.resolve(stated), stated, at, map)
+                        })
+                        .collect(),
+                ))
+            }
+            resolved => Ok(placed_coordinate(&resolved, stated, at, map)),
+        })
+        .collect::<Result<_, _>>()
+        .map(Object::Array)
+}
+
+/// The entry at `at` of an array of alternating coordinates, put through `map` where it is a
+/// number and carried as the file states it where it is anything else.
+fn placed_coordinate(resolved: &Object, stated: &Object, at: usize, map: Placement) -> Object {
+    resolved.as_number().map_or_else(
+        || stated.clone(),
+        |number| Object::Real(map.apply(number, at % 2)),
+    )
+}
+
+/// Charges `allowance` with the entries of one array.
+fn charge_entries(allowance: &mut Allowance, entries: &[Object]) -> Result<(), Cut> {
+    // not a repair: a count of an array already read, which saturates rather than wraps.
+    allowance.charge(
+        u64::try_from(entries.len()).unwrap_or(u64::MAX),
+        Site::WholeFile,
     )
 }

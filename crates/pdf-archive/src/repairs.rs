@@ -436,6 +436,7 @@ pub static CUTS: &[&str] = &[
     "model/fdf-pages",
     "model/fdf-templates",
     "model/fdf-text-bytes",
+    "model/moved-coordinates",
     "model/optional-content-order-depth",
     "model/optional-content-order-entries",
     "model/resident-bytes",

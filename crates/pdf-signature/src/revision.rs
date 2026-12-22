@@ -403,7 +403,7 @@ const FIELD_DEFINING: [&str; 7] = ["FT", "T", "Ff", "Kids", "Parent", "DV", "AA"
 /// one, which sends the object to [`Kind::Unclassified`].
 const MAX_FIELD_ANCESTRY: usize = 64;
 
-/// How many pages of the signed revision's `/Templates` tree are held for comparison.
+/// How many entries of the signed revision's `/Templates` tree are held for comparison.
 ///
 /// §12.7.7 states no bound on how many pages a document may name, so the population comes out of
 /// the file and this is a guard rather than a reading (trap 38). A document naming more than this
@@ -417,13 +417,6 @@ const MAX_TEMPLATES: usize = 256;
 /// The same reasoning: §7.3.8's stream length is the file's to state. A template whose content
 /// exceeds this is not compared, so the page instantiated from it is refused rather than ranked.
 const MAX_TEMPLATE_CONTENT: usize = 1 << 20;
-
-/// How deep §7.9.6's name tree is followed looking for `/Templates`.
-///
-/// §7.9.6 names the three kinds of node a tree is built of and states no bound on how many levels
-/// they may be stacked in, so this is a guard against a cycle rather than a reading of the clause
-/// (trap 38): a balanced tree over any population a file can hold is far shallower.
-const MAX_NAME_TREE_DEPTH: usize = 64;
 
 /// How many objects of one interactive form are recorded for §12.8.2.4's transform to select on.
 ///
@@ -1377,7 +1370,7 @@ fn classify(
     // Read out of the **signed** revision, which is the whole of what makes the answer mean
     // anything: a template the update itself added is not one the signer put out of the page
     // tree's reach, so instantiating "it" would be a page composed after signing.
-    let templates = templates(signed);
+    let templates = templates(signed, current);
     let mut kinds: BTreeMap<u32, Kind> = BTreeMap::new();
     // The second vocabulary, kept per object beside the first for the reason in this function's
     // own comment; an appearance stream takes its owner's entry, so this is filled in two passes
@@ -2069,7 +2062,10 @@ fn form_objects(document: &Document) -> BTreeSet<u32> {
 /// A page whose content is empty is not kept, and this is not a saving. Two empty contents match
 /// each other, so keeping one would rank every contentless page added after signing as an
 /// instantiation of it — a lenient default in exactly the place this module refuses them.
-fn templates(document: &Document) -> Vec<Vec<u8>> {
+///
+/// `document` is the signed revision, which this module opens for itself, so a cut of its tree is
+/// recorded on `current`, the document a host holds and reads its cuts from (ADR 9535).
+fn templates(document: &Document, current: &Document) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
     let Ok(catalog) = document.catalog() else {
         return out;
@@ -2079,47 +2075,26 @@ fn templates(document: &Document) -> Vec<Vec<u8>> {
         return out;
     };
     let tree = document.get_key(names, "Templates");
-    name_tree_pages(document, &tree, &mut out, 0);
-    out
-}
-
-/// One node of §7.9.6's name tree, collecting the content of every page its values name.
-fn name_tree_pages(document: &Document, node: &Object, out: &mut Vec<Vec<u8>>, depth: usize) {
-    if depth > MAX_NAME_TREE_DEPTH || out.len() >= MAX_TEMPLATES {
-        return;
-    }
-    let Some(node) = node.as_dict() else {
-        return;
+    let Some(tree) = tree.as_dict() else {
+        return out;
     };
-    if let Some(entries) = document
-        .get_key(node, "Names")
-        .as_array()
-        .map(<[Object]>::to_vec)
-    {
-        // Table 36: "[ key 1 value 1 key 2 value 2 …key n value n ]", so the values are the odd
-        // positions and the keys — the names a script would instantiate by — decide nothing here.
-        for value in entries.iter().skip(1).step_by(2) {
-            if out.len() >= MAX_TEMPLATES {
-                return;
-            }
-            let page = document.resolve(value);
-            if let Some(dict) = dictionary_of(&page)
-                && let Some(content) = page_content(document, &dict)
-            {
-                out.push(content);
-            }
+    // The tree is the shared reader's to walk (§7.9.6): each node entered once, under the bounds
+    // every name tree is read with. Its keys are the names a script would instantiate by, and they
+    // decide nothing here.
+    let resolve = |object: &Object| document.resolve(object);
+    let entries = pdf_syntax::tree::name_entries_within(tree, &resolve, MAX_TEMPLATES);
+    if let Some(cut) = entries.cut {
+        current.record_cut(cut);
+    }
+    for (_, value) in &entries.pairs {
+        let page = document.resolve(value);
+        if let Some(dict) = dictionary_of(&page)
+            && let Some(content) = page_content(document, &dict)
+        {
+            out.push(content);
         }
     }
-    if let Some(kids) = document
-        .get_key(node, "Kids")
-        .as_array()
-        .map(<[Object]>::to_vec)
-    {
-        for kid in &kids {
-            let kid = document.resolve(kid);
-            name_tree_pages(document, &kid, out, depth.saturating_add(1));
-        }
-    }
+    out
 }
 
 /// Table 31's `/Contents` as the bytes its streams hold, or `None` where there are none to hold.
@@ -3518,6 +3493,55 @@ mod tests {
                 objects: 2,
             }
         );
+    }
+
+    /// A signed file whose `/Templates` name tree is object 6, the first of `tree`, after which an
+    /// update moved the page's `/MediaBox`.
+    fn compared_with_the_templates_tree(tree: &[&str]) -> Document {
+        const CATALOG: &str = "<< /Type /Catalog /Pages 2 0 R /Perms << /DocMDP 4 0 R >> \
+                               /AcroForm << /Fields [5 0 R] /SigFlags 3 >> \
+                               /Names << /Templates 6 0 R >> >>";
+        let mut bytes = signed_file_under(CATALOG, tree);
+        update(
+            &mut bytes,
+            &[(3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 20 20] >>")],
+            &[],
+            1,
+        );
+        let document = Document::open(bytes).expect("a valid file");
+        let comparison =
+            Comparison::of(&only_signature(&document), &document).expect("two comparable states");
+        assert_eq!(
+            comparison.against(Modification::FormFilling),
+            Judgement::NotPermitted {
+                level: Modification::FormFilling,
+                objects: 1,
+            },
+            "a page's box is not what form filling moves"
+        );
+        document
+    }
+
+    /// Review 3170's C05: a `/Templates` tree whose one node is its own two kids. §7.9.6 makes the
+    /// structure a tree, so the node is entered once and holds no `/Names`; a walk bounded by depth
+    /// alone entered it 2^64 times. Nothing was left unread, so no cut is recorded.
+    #[test]
+    fn a_templates_tree_that_names_itself_twice_is_entered_once() {
+        let document = compared_with_the_templates_tree(&["<< /Kids [6 0 R 6 0 R] >>"]);
+        assert_eq!(document.cuts(), Vec::new());
+    }
+
+    /// A `/Templates` tree deeper than the tree walk follows is cut, and the cut is on the channel
+    /// of the document the host holds rather than on the signed revision's own.
+    #[test]
+    fn a_templates_tree_past_the_walks_depth_is_a_cut_of_the_open_document() {
+        let nodes: Vec<String> = (7..=76)
+            .map(|next| format!("<< /Kids [{next} 0 R] >>"))
+            .collect();
+        let nodes: Vec<&str> = nodes.iter().map(String::as_str).collect();
+        let document = compared_with_the_templates_tree(&nodes);
+        let cuts: Vec<&str> = document.cuts().iter().map(|cut| cut.bound.name).collect();
+        assert_eq!(cuts, ["syntax/tree-depth"]);
     }
 
     /// A page whose content is nobody's template is refused, which is what makes the test above

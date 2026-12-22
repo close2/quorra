@@ -682,3 +682,10 @@ path = "fuzz_targets/geospatial_wkt.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "edits"
+path = "fuzz_targets/edits.rs"
+test = false
+doc = false
+bench = false

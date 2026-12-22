@@ -293,19 +293,34 @@ impl ColourSpace {
     /// applied, or `None` where the stream gives none this reader can use, and the bound its
     /// reading reached — which [`Self::parse_icc_based`] acts on and [`Profiles`] keeps (ADR 6245).
     fn read_profile(document: &Document, stream: &pdf_syntax::Stream) -> ProfileRead {
-        let Some(decoded) = document
-            .decoded_within(stream, crate::icc::MAX_PROFILE)
-            .ok()
-            .filter(|decoded| {
-                !decoded
+        let decoded = match document.decoded_within(stream, crate::icc::MAX_PROFILE) {
+            Ok(decoded)
+                if !decoded
                     .damage
-                    .is_some_and(pdf_syntax::Damage::questions_the_bytes)
-            })
-        else {
-            return ProfileRead {
-                profile: None,
-                over: None,
-            };
+                    .is_some_and(pdf_syntax::Damage::questions_the_bytes) =>
+            {
+                decoded
+            }
+            // The filter stopped at the bound the parse would have refused the bytes at, so it is
+            // the same bound reached and is answered under its name (ADR 9541). How many bytes the
+            // profile has is not known past it, so what is stated is one more than it admits.
+            Err(pdf_syntax::StreamRefusal::Filter {
+                why: pdf_syntax::filter::FilterRefusal::TooLarge { .. },
+                ..
+            }) => {
+                return ProfileRead {
+                    profile: None,
+                    over: Some(crate::icc::Overrun::inflating_past_a_profile()),
+                };
+            }
+            // Bytes this reader has no filter for, or that the file damaged, are the file's defect
+            // and no bound of this reader's.
+            Ok(_) | Err(_) => {
+                return ProfileRead {
+                    profile: None,
+                    over: None,
+                };
+            }
         };
         let mut over = None;
         let profile =

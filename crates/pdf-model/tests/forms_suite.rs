@@ -45,6 +45,7 @@ mod counting_allocator;
 mod hostile_forms;
 #[path = "../../../tools/conformance/test-support/hostile_shapes.rs"]
 mod hostile_shapes;
+mod hostile_values;
 mod inherited_reset_defaults_audit;
 mod javascript_text_stream_spec_audit;
 mod live_field_flags_spec_audit;
