@@ -191,7 +191,9 @@ pub fn commands_blit_demand(owner: &DisplayList, commands: &[Command], target: T
 /// # Errors
 ///
 /// [`BackendError::GroupsTooCostly`], carrying both figures, so that a host reports the
-/// bound by name and by number rather than showing an empty page.
+/// bound by name and by number rather than showing an empty page; and
+/// [`crate::check_mask_nesting`]'s refusals, because a mask that reaches itself has no cost to
+/// state and this is the one question every backend asks before it draws.
 pub fn check_group_blit(list: &DisplayList, target: TargetSpec) -> Result<(), BackendError> {
     check_selected_blit(Selection::whole(list), target)
 }
@@ -206,6 +208,7 @@ pub fn check_selected_blit(
     selection: Selection<'_>,
     target: TargetSpec,
 ) -> Result<(), BackendError> {
+    crate::mask_nesting::check_mask_nesting(selection.list())?;
     let demanded = selected_blit_demand(selection, target);
     if demanded > MAX_GROUP_BLIT_PIXELS {
         return Err(BackendError::GroupsTooCostly {

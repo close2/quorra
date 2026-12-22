@@ -18,14 +18,14 @@
 //! (`crate::lockdown_windows`) and greets with what the system answered.
 
 use std::ffi::OsStr;
-use std::io::{PipeReader, PipeWriter, Read as _};
+use std::io::{PipeReader, PipeWriter};
 use std::os::windows::io::{AsHandle, BorrowedHandle, OwnedHandle};
 use std::os::windows::process::ExitStatusExt as _;
 use std::path::Path;
 use std::process::{Command, ExitStatus};
-use std::sync::mpsc::Receiver;
 
 use crate::SandboxError;
+use crate::last_words::LastWords;
 use crate::lockdown::Profile;
 
 /// The `AppContainer` every decoder worker runs in: one profile, made once and found after (ADR
@@ -89,18 +89,6 @@ impl AsHandle for Child {
     fn as_handle(&self) -> BorrowedHandle<'_> {
         self.process.as_handle()
     }
-}
-
-/// A worker's process with its standard input and output; its standard error is copied to this
-/// process's on a thread of its own, so that a worker that dies says so where the operator can see
-/// it, as the inherited descriptor does on unix.
-pub(crate) struct Started {
-    /// The process.
-    pub(crate) child: Child,
-    /// Its standard input.
-    pub(crate) input: PipeWriter,
-    /// Its standard output.
-    pub(crate) output: PipeReader,
 }
 
 /// A worker created under every layer it can be given, before anything reads its standard error:
@@ -193,96 +181,23 @@ pub fn ceiling_of(profile: Profile) -> u64 {
     crate::lockdown::ceiling(profile, None)
 }
 
-/// Starts the decoder's `program` with `arguments` under every layer, its job's ceiling `ceiling`
-/// bytes, its standard error copied to this process's.
-///
-/// # Errors
-///
-/// As [`start_under`].
-pub(crate) fn start(
-    program: &Path,
-    arguments: &[&OsStr],
-    ceiling: u64,
-) -> Result<Started, SandboxError> {
-    let Layered {
-        process,
-        input,
-        output,
-        mut errors,
-    } = start_under(Profile::Decoder, program, arguments, ceiling)?;
-    std::thread::Builder::new()
-        .name("pdf-sandbox-errors".to_owned())
-        .spawn(move || {
-            // The copy ends when the worker's end closes, with the worker; a failed write to this
-            // process's own standard error has nowhere better to be said.
-            let _ = std::io::copy(&mut errors, &mut std::io::stderr());
-        })
-        .map_err(SandboxError::Spawn)?;
-    Ok(Started {
-        child: process,
-        input,
-        output,
-    })
-}
-
 /// Starts the decoder worker `program` with the arguments `command` was given (ADR 5285): its
 /// profile's ceiling, or the one `whole`'s sample budget states (ADR 1333), for its job object.
 ///
 /// # Errors
 ///
-/// As [`start`].
+/// As [`start_under`].
 pub(crate) fn start_worker(
     program: &Path,
     command: &Command,
     whole: Option<u64>,
-) -> Result<Started, SandboxError> {
+) -> Result<Layered, SandboxError> {
     let arguments: Vec<&OsStr> = command.get_args().collect();
     let ceiling = crate::lockdown::ceiling(
         Profile::Decoder,
         whole.map(crate::decode::address_space_for),
     );
-    start(program, &arguments, ceiling)
-}
-
-/// The worker's output, read on a thread that owns it and delivered through a channel, because a
-/// read has to be interruptible and only a channel's own timeout can interrupt one here: an empty
-/// chunk is the end of the output, and an error ends the thread.
-///
-/// # Errors
-///
-/// [`SandboxError::Spawn`] where the thread was not started.
-pub(crate) fn read_on_a_thread(
-    mut output: PipeReader,
-) -> Result<Receiver<std::io::Result<Vec<u8>>>, SandboxError> {
-    let (sender, receiver) = std::sync::mpsc::channel();
-    std::thread::Builder::new()
-        .name("pdf-sandbox-reader".to_owned())
-        .spawn(move || {
-            let mut chunk = vec![0u8; 64 * 1024];
-            loop {
-                match output.read(&mut chunk) {
-                    Ok(0) => {
-                        let _ = sender.send(Ok(Vec::new()));
-                        return;
-                    }
-                    Ok(count) => {
-                        let Some(read) = chunk.get(..count) else {
-                            return;
-                        };
-                        if sender.send(Ok(read.to_vec())).is_err() {
-                            return;
-                        }
-                    }
-                    Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
-                    Err(error) => {
-                        let _ = sender.send(Err(error));
-                        return;
-                    }
-                }
-            }
-        })
-        .map_err(SandboxError::Spawn)?;
-    Ok(receiver)
+    start_under(Profile::Decoder, program, &arguments, ceiling)
 }
 
 /// Runs `program` with `arguments` as a decoder worker is run — every layer it can be given, the
@@ -316,15 +231,14 @@ pub fn run_under(
         mut process,
         input,
         mut output,
-        mut errors,
+        errors,
     } = start_under(profile, program, arguments, ceiling_of(profile))?;
     drop(input);
-    let copied = std::thread::spawn(move || {
-        let _ = std::io::copy(&mut errors, &mut std::io::stderr());
-    });
+    let words = LastWords::listen("the probe", errors);
     std::io::copy(&mut output, &mut std::io::sink()).map_err(SandboxError::Connection)?;
     let status = process.wait().map_err(SandboxError::Connection)?;
-    let _ = copied.join();
+    // Joined, so that everything the probe said is on this process's standard error by now.
+    drop(words.and_then(LastWords::take));
     // The code as the system wrote it, a `NTSTATUS` past `i32::MAX` included.
     Ok(status.code().map_or(u32::MAX, i32::cast_unsigned))
 }

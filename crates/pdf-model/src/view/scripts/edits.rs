@@ -1,10 +1,36 @@
 //! Script-requested field edits, focus, navigation and display properties.
 
+use std::collections::BTreeSet;
+use std::time::{Duration, Instant};
+
 use super::{
     Applied, ConsoleRequest, Document, FocusRequest, FontName, MAX_CONSOLE_REQUESTS,
     MAX_VIEW_CHANGES, Object, ObjectId, Property, ResetForm, ResetTarget, ScriptEdit, ViewChange,
     ViewState,
 };
+
+/// The one reset a series of a script's resets amounts to: the fields any of them names, or every
+/// field where one names none.
+///
+/// §12.7.6.3's reset sets each field's value to its default, so a second with nothing written
+/// between finds the value already there: `this.resetForm()` in a loop is one reset, and
+/// is performed as one.
+fn one_reset(resets: &[ScriptEdit]) -> ResetForm {
+    let mut names = BTreeSet::new();
+    let mut every = false;
+    for reset in resets {
+        if let ScriptEdit::Reset { fields } = reset {
+            // `this.resetForm()` with no names is every field, which is Table 241's absent
+            // `/Fields`.
+            every |= fields.is_empty();
+            names.extend(fields);
+        }
+    }
+    ResetForm {
+        fields: (!every).then(|| names.into_iter().cloned().map(ResetTarget::Name).collect()),
+        exclude: false,
+    }
+}
 
 impl ViewState {
     /// Applies a script's edits as edits a person could have made, and says what they changed.
@@ -13,114 +39,175 @@ impl ViewState {
     /// §12.6.4.11's hide; a reset is §12.7.6.3's; and every property is kept by field name, read
     /// back by the realm and by [`Self::script_properties`]. A field a person is typing into is
     /// not written under them, which is the rule a calculation already keeps (ADR 1603).
+    ///
+    /// **The edits are held to [`Self::sequence_budget`] as the scripts are** (ADR 9738): the
+    /// runner's own budget ends with the script, and how many edits it left, over how many fields,
+    /// are both counts a document states. The first is always applied, and the ones the budget
+    /// leaves are counted and said. A clock rather than a count, because an edit's cost is its
+    /// kind's own: a field, the whole table, the form's fonts or the document's names.
     pub(in crate::view::scripts) fn apply_edits(
         &mut self,
         document: &Document,
         table: &crate::view::FieldTable,
         edits: &[ScriptEdit],
     ) -> Applied {
+        self.apply_edits_within(document, table, edits, Some(self.sequence_budget))
+    }
+
+    /// Applies the values an XFA form's activation calculated, all of them whatever the clock says.
+    ///
+    /// An activation answers at most one value for each node of its form, so the work is the form's
+    /// own size and needs no other bound; and what it calculated is one state of the form (page
+    /// 380's), so a clock that a busy machine ran out would leave some fields of the new state
+    /// beside others of the old.
+    pub(in crate::view::scripts) fn apply_form_values(
+        &mut self,
+        document: &Document,
+        table: &crate::view::FieldTable,
+        values: &[ScriptEdit],
+    ) -> Applied {
+        self.apply_edits_within(document, table, values, None)
+    }
+
+    /// [`Self::apply_edits`], given up once `budget` is spent where there is one.
+    fn apply_edits_within(
+        &mut self,
+        document: &Document,
+        table: &crate::view::FieldTable,
+        edits: &[ScriptEdit],
+        budget: Option<Duration>,
+    ) -> Applied {
         let mut applied = Applied::default();
-        for edit in edits {
-            match edit {
-                ScriptEdit::Value { field, value } => {
-                    let Some(widgets) = table.get(field) else {
-                        continue;
-                    };
-                    if widgets.iter().any(|widget| self.is_editing(*widget)) {
-                        self.report(format!(
-                            "{field}: a script set the value while a person was typing into the \
-                             field, and what they are typing stands"
-                        ));
-                        continue;
-                    }
-                    let differs = widgets
-                        .iter()
-                        .any(|widget| self.text_of(document, *widget).as_deref() != Some(value));
-                    if differs {
-                        self.write_text(document, widgets, value);
-                        applied.values = true;
-                    }
-                }
-                ScriptEdit::Property {
-                    field,
-                    widget,
-                    property,
-                } => self.apply_property(
-                    document,
-                    table,
-                    (field, *widget),
-                    property,
-                    &mut applied.values,
-                ),
-                ScriptEdit::Reset { fields } => {
-                    let action = ResetForm {
-                        // `this.resetForm()` with no names is every field, which is Table
-                        // 241's absent `/Fields`.
-                        fields: (!fields.is_empty())
-                            .then(|| fields.iter().cloned().map(ResetTarget::Name).collect()),
-                        exclude: false,
-                    };
-                    self.reset_form(document, &action);
-                    applied.values = true;
-                }
-                ScriptEdit::Calculate => applied.calculate = true,
-                ScriptEdit::Focus { field, widget } => self.ask_focus(table, field, *widget),
-                ScriptEdit::Layer {
-                    number,
-                    generation,
-                    on,
-                } => self.switch_layer(document, *number, *generation, *on),
-                ScriptEdit::Annotation {
-                    number,
-                    generation,
-                    change,
-                } => {
-                    let annotation = ObjectId {
-                        number: *number,
-                        generation: *generation,
-                    };
-                    self.change_annotation(document, annotation, change);
-                    applied.values = true;
-                }
-                ScriptEdit::GoTo { page } => {
-                    let pages = crate::page::Pages::new(document).len();
-                    match usize::try_from(*page) {
-                        Ok(page) if page < pages => self.scripting.page = Some(page),
-                        _ => self.report(format!(
-                            "a script turned to page {}, and this document has {pages}, so no \
-                             page is turned (ADR 1640)",
-                            u64::from(*page).saturating_add(1)
-                        )),
-                    }
-                }
-                ScriptEdit::Timer {
-                    id,
-                    script,
-                    period,
-                    repeat,
-                } => {
-                    if let Err(refused) = self.scripting.timers.set(*id, script, *period, *repeat) {
-                        self.report(refused);
-                    }
-                }
-                ScriptEdit::ClearTimer { id } => self.scripting.timers.clear(*id),
-                ScriptEdit::Beep { sound } => self.scripting.timers.beep(*sound),
-                ScriptEdit::Choose { field, indices } => {
-                    applied.values |= self.choose(document, table, field, indices);
-                }
-                ScriptEdit::Destination { name } => self.go_to_named(document, name),
-                ScriptEdit::Calculation { on } => self.scripting.calculations_off = !*on,
-                ScriptEdit::View { change } => self.ask_view(document, *change),
-                ScriptEdit::Console(command) => self.ask_console(*command),
-                ScriptEdit::Bookmark { number, generation } => {
-                    self.ask_bookmark(*number, *generation);
-                }
-                ScriptEdit::Launch { .. } | ScriptEdit::Submit { .. } => self.ask_for(edit),
+        let started = Instant::now();
+        let mut reached = 0_usize;
+        for run in edits.chunk_by(|edit, next| {
+            matches!(
+                (edit, next),
+                (ScriptEdit::Reset { .. }, ScriptEdit::Reset { .. })
+            )
+        }) {
+            if let Some(budget) = budget
+                && reached > 0
+                && started.elapsed() > budget
+            {
+                self.report_stop(format!(
+                    "{} of the {} edits a script asked for were not applied: applying them ran \
+                     longer than the budget of {} ms (ADR 9738)",
+                    edits.len().saturating_sub(reached),
+                    edits.len(),
+                    budget.as_millis()
+                ));
+                break;
             }
+            reached = reached.saturating_add(run.len());
+            self.apply_run(document, table, run, &mut applied);
         }
         applied.drawn =
             applied.values || applied.calculate || edits.iter().any(ScriptEdit::redraws);
         applied
+    }
+
+    /// Applies one of [`Self::apply_edits`]' runs: a single edit, or every reset of a series with
+    /// no other edit between.
+    fn apply_run(
+        &mut self,
+        document: &Document,
+        table: &crate::view::FieldTable,
+        run: &[ScriptEdit],
+        applied: &mut Applied,
+    ) {
+        let Some(edit) = run.first() else {
+            return;
+        };
+        match edit {
+            ScriptEdit::Value { field, value } => {
+                let Some(widgets) = table.get(field) else {
+                    return;
+                };
+                if widgets.iter().any(|widget| self.is_editing(*widget)) {
+                    self.report(format!(
+                        "{field}: a script set the value while a person was typing into the \
+                         field, and what they are typing stands"
+                    ));
+                    return;
+                }
+                let differs = widgets
+                    .iter()
+                    .any(|widget| self.text_of(document, *widget).as_deref() != Some(value));
+                if differs {
+                    self.write_text(document, widgets, value);
+                    applied.values = true;
+                }
+            }
+            ScriptEdit::Property {
+                field,
+                widget,
+                property,
+            } => self.apply_property(
+                document,
+                table,
+                (field, *widget),
+                property,
+                &mut applied.values,
+            ),
+            ScriptEdit::Reset { .. } => {
+                self.reset_form(document, &one_reset(run));
+                applied.values = true;
+            }
+            ScriptEdit::Calculate => applied.calculate = true,
+            ScriptEdit::Focus { field, widget } => self.ask_focus(table, field, *widget),
+            ScriptEdit::Layer {
+                number,
+                generation,
+                on,
+            } => self.switch_layer(document, *number, *generation, *on),
+            ScriptEdit::Annotation {
+                number,
+                generation,
+                change,
+            } => {
+                let annotation = ObjectId {
+                    number: *number,
+                    generation: *generation,
+                };
+                self.change_annotation(document, annotation, change);
+                applied.values = true;
+            }
+            ScriptEdit::GoTo { page } => {
+                let pages = crate::page::Pages::new(document).len();
+                match usize::try_from(*page) {
+                    Ok(page) if page < pages => self.scripting.page = Some(page),
+                    _ => self.report(format!(
+                        "a script turned to page {}, and this document has {pages}, so no \
+                         page is turned (ADR 1640)",
+                        u64::from(*page).saturating_add(1)
+                    )),
+                }
+            }
+            ScriptEdit::Timer {
+                id,
+                script,
+                period,
+                repeat,
+            } => {
+                if let Err(refused) = self.scripting.timers.set(*id, script, *period, *repeat) {
+                    self.report(refused);
+                }
+            }
+            ScriptEdit::ClearTimer { id } => self.scripting.timers.clear(*id),
+            ScriptEdit::Beep { sound } => self.scripting.timers.beep(*sound),
+            ScriptEdit::Choose { field, indices } => {
+                applied.values |= self.choose(document, table, field, indices);
+            }
+            ScriptEdit::Destination { name } => self.go_to_named(document, name),
+            ScriptEdit::Calculation { on } => self.scripting.calculations_off = !*on,
+            ScriptEdit::View { change } => self.ask_view(document, *change),
+            ScriptEdit::Console(command) => self.ask_console(*command),
+            ScriptEdit::Bookmark { number, generation } => {
+                self.ask_bookmark(*number, *generation);
+            }
+            ScriptEdit::Launch { .. } | ScriptEdit::Submit { .. } => self.ask_for(edit),
+        }
     }
 
     /// `textFont` as the `/DA` writes it: the script named a font by what it reads back, and the
@@ -480,8 +567,10 @@ impl ViewState {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use crate::restriction::Level;
-    use crate::view::ViewState;
+    use crate::view::{ScriptEdit, ViewState};
     use crate::xfa::tests_support::document;
     use pdf_syntax::{Document, ObjectId};
 
@@ -551,6 +640,53 @@ mod tests {
             said.iter()
                 .any(|line| line.contains("the reader's level asks")),
             "{said:?}"
+        );
+    }
+
+    /// An XFA form's calculated values are applied whole under a budget already spent, where the
+    /// same edits from a script stop after the first and say so (ADR 9738).
+    #[test]
+    fn a_form_s_calculated_values_are_not_left_to_the_clock() {
+        let doc = document(&[
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [3 0 R 4 0 R 5 0 R] >> >>",
+            "<< /Type /Pages /Count 0 /Kids [] >>",
+            "<< /Subtype /Widget /FT /Tx /T (a) >>",
+            "<< /Subtype /Widget /FT /Tx /T (b) >>",
+            "<< /Subtype /Widget /FT /Tx /T (c) >>",
+        ]);
+        let table = crate::view::field_table(&doc, crate::view::Omitted::Calculation);
+        let edits: Vec<ScriptEdit> = ["a", "b", "c"]
+            .into_iter()
+            .map(|field| ScriptEdit::Value {
+                field: field.to_owned(),
+                value: "7".to_owned(),
+            })
+            .collect();
+        let written = |state: &ViewState| {
+            table
+                .values()
+                .flatten()
+                .filter(|widget| state.text_of(&doc, **widget).as_deref() == Some("7"))
+                .count()
+        };
+
+        let mut state = ViewState::of(&doc);
+        state.hold_sequences_to(Duration::ZERO);
+        assert!(state.apply_form_values(&doc, &table, &edits).values);
+        assert_eq!(written(&state), 3);
+        assert_eq!(state.script_reports(), [""; 0]);
+
+        let mut state = ViewState::of(&doc);
+        state.hold_sequences_to(Duration::ZERO);
+        assert!(state.apply_edits(&doc, &table, &edits).values);
+        assert_eq!(written(&state), 1);
+        assert!(
+            state
+                .script_reports()
+                .iter()
+                .any(|line| line.starts_with("2 of the 3 edits")),
+            "{:?}",
+            state.script_reports()
         );
     }
 }

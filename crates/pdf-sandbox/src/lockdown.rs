@@ -176,9 +176,11 @@ pub enum LandlockLevel {
     Enforced,
     /// The kernel supports Landlock but not every right this build asked for.
     ///
-    /// The rights it does support are denied. A right the kernel does not know is a right
-    /// it does not implement, so nothing is permitted that would otherwise have been
-    /// denied — the gap is in *future* protections, not current ones.
+    /// The rights it does support are denied. The rest are abilities the kernel gives every
+    /// process and has no way of taking back, so each is held by the system-call filter or not at
+    /// all. The newest rights asked for are the two scopes, over signals and over abstract Unix
+    /// sockets, so a kernel at this level always lacks those: the filter admits no call that makes
+    /// a socket, and a signal only to the worker itself (ADR 9737).
     Partial,
     /// The kernel does not support Landlock, it is not enabled, or this platform has no
     /// such interface at all.
@@ -222,6 +224,11 @@ pub enum SystemCalls {
 /// `windows-sandbox`; a layer asked for and not applied reads back `false` here rather than being
 /// assumed (ADR 5079). The job object's ceiling is [`Confinement::address_space_limit`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is one layer's own answer, had or not had apart from the others; no two of \
+              them are states of one thing"
+)]
 pub struct WindowsLayers {
     /// The worker's token is an `AppContainer`'s, with no capability: "Access to files, registry,
     /// and other resources is restricted", and with no capability it has no network
@@ -233,6 +240,9 @@ pub struct WindowsLayers {
     /// The worker's token holds no privilege but `SeChangeNotifyPrivilege` and holds
     /// `BUILTIN\Administrators` for deny only (ADR 5221).
     pub restricted_token: bool,
+    /// The worker's job object admits one process, so it can start no other and its memory ceiling
+    /// is the whole of what it has (ADR 9739).
+    pub sole_process: bool,
 }
 
 impl SystemCalls {
@@ -248,10 +258,12 @@ impl SystemCalls {
                 app_container,
                 win32k_refused,
                 restricted_token,
+                sole_process,
             }) => {
                 3 | (u8::from(app_container) << 2)
                     | (u8::from(win32k_refused) << 3)
                     | (u8::from(restricted_token) << 4)
+                    | (u8::from(sole_process) << 5)
             }
         }
     }
@@ -263,10 +275,11 @@ impl SystemCalls {
             0 => Some(Self::Unfiltered),
             1 => Some(Self::Filtered),
             2 => Some(Self::Seatbelt),
-            _ if byte & 0b1110_0011 == 3 => Some(Self::Windows(WindowsLayers {
+            _ if byte & 0b1100_0011 == 3 => Some(Self::Windows(WindowsLayers {
                 app_container: byte & (1 << 2) != 0,
                 win32k_refused: byte & (1 << 3) != 0,
                 restricted_token: byte & (1 << 4) != 0,
+                sole_process: byte & (1 << 5) != 0,
             })),
             _ => None,
         }
@@ -348,6 +361,11 @@ impl Confinement {
                 if !layers.restricted_token {
                     missing.push("no restricted token");
                 }
+                if !layers.sole_process {
+                    missing.push(
+                        "no limit on the processes it may start, each with the memory ceiling again",
+                    );
+                }
             }
             SystemCalls::Filtered | SystemCalls::Seatbelt => {}
         }
@@ -362,9 +380,15 @@ impl Confinement {
         if matches!(
             self.system_calls,
             SystemCalls::Filtered | SystemCalls::Unfiltered
-        ) && self.landlock != LandlockLevel::Enforced
-        {
-            missing.push("no Landlock domain");
+        ) {
+            match self.landlock {
+                LandlockLevel::Enforced => {}
+                LandlockLevel::Partial => missing.push(
+                    "a Landlock domain without the rights this kernel lacks, among them the scopes \
+                     over signals and abstract sockets",
+                ),
+                LandlockLevel::Unavailable => missing.push("no Landlock domain"),
+            }
         }
         if missing.is_empty() {
             return None;
@@ -605,6 +629,7 @@ mod tests {
                 app_container: true,
                 win32k_refused: true,
                 restricted_token: true,
+                sole_process: true,
             }),
         };
         assert!(held.is_enforced());
@@ -624,6 +649,7 @@ mod tests {
             app_container: false,
             win32k_refused: true,
             restricted_token: true,
+            sole_process: true,
         });
         assert!(!uncontained.is_enforced());
         let sentence = uncontained.shortfall().expect("a shortfall");
@@ -636,11 +662,33 @@ mod tests {
             app_container: true,
             win32k_refused: false,
             restricted_token: false,
+            sole_process: false,
         });
         assert!(open.is_enforced());
         let sentence = open.shortfall().expect("a shortfall");
         assert!(sentence.contains("confined without: win32k"), "{sentence}");
         assert!(sentence.contains("no restricted token"), "{sentence}");
+        assert!(sentence.contains("no limit on the processes"), "{sentence}");
+    }
+
+    /// A kernel with some of Landlock's rights is not reported as one with none, and what it lacks
+    /// is named.
+    #[test]
+    fn a_partial_landlock_domain_names_what_it_lacks() {
+        let with = |landlock| {
+            Confinement {
+                landlock,
+                address_space_limit: 1,
+                system_calls: SystemCalls::Filtered,
+            }
+            .shortfall()
+        };
+        assert_eq!(with(LandlockLevel::Enforced), None);
+        let partial = with(LandlockLevel::Partial).expect("a shortfall");
+        assert!(partial.contains("scopes over signals"), "{partial}");
+        assert!(!partial.contains("no Landlock domain"), "{partial}");
+        let none = with(LandlockLevel::Unavailable).expect("a shortfall");
+        assert!(none.contains("no Landlock domain"), "{none}");
     }
 
     /// Every answer's byte reads back as that answer, and no other byte reads as one.
@@ -653,7 +701,7 @@ mod tests {
                 answers += 1;
             }
         }
-        assert_eq!(answers, 3 + 8);
+        assert_eq!(answers, 3 + 16);
     }
 
     /// A worker with the filter and the ceiling is enforced whatever Landlock managed.

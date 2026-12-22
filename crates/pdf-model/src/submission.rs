@@ -1412,21 +1412,15 @@ fn selected_names(
         .enumerate()
         .flat_map(|(index, (_, widgets))| widgets.iter().map(move |widget| (*widget, index)))
         .collect();
-    let named: BTreeSet<usize> = fields
-        .iter()
-        .flat_map(|target| match target {
-            ResetTarget::Field(id) => widgets_under(document, *id)
-                .into_iter()
-                .filter_map(|widget| by_widget.get(&widget).copied())
-                .collect::<Vec<_>>(),
-            ResetTarget::Name(name) => table
-                .keys()
-                .enumerate()
-                .filter(|(_, candidate)| candidate.is_or_is_below(name))
-                .map(|(index, _)| index)
-                .collect(),
-        })
+    let mut named: BTreeSet<usize> = table
+        .at_or_below(fields.iter().filter_map(ResetTarget::name))
+        .into_iter()
         .collect();
+    named.extend(
+        widgets_under(document, fields.iter().filter_map(ResetTarget::field))
+            .iter()
+            .filter_map(|widget| by_widget.get(widget).copied()),
+    );
     table
         .keys()
         .enumerate()

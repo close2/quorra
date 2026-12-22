@@ -55,9 +55,16 @@
 //! and that what the process did before it was associated is not examined, which is why nothing
 //! untrusted reaches the worker until the assignment has succeeded. `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`
 //! "\[c]auses all processes associated with the job to terminate when the last handle to the job is
-//! closed", so a worker never outlives the broker that holds the handle; and a process the worker
-//! starts — a decoder of `pdf-sandbox` — is in the same job by default, under the same per-process
-//! ceiling.
+//! closed", so a worker never outlives the broker that holds the handle.
+//!
+//! **The worker is the job's only process** (ADR 9739): `ActiveProcessLimit` is one under
+//! `JOB_OBJECT_LIMIT_ACTIVE_PROCESS`, because the memory ceiling above is each process's own and a
+//! second process would have it again. No worker started here starts a program: each decodes in
+//! itself (ADR 5289). The second layer is `PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY` at creation,
+//! with `PROCESS_CREATION_CHILD_PROCESS_RESTRICTED`, by which the system refuses the call that would
+//! make one. The worker is created `DETACHED_PROCESS`, without a console: a console program started
+//! by a program that has none is otherwise given one, whose host is a process of its own, and a
+//! worker that shared this process's console could read what is typed there.
 //!
 //! **The system-call policy** is `PROCESS_MITIGATION_SYSTEM_CALL_DISABLE_POLICY`'s
 //! `DisallowWin32kSystemCalls` (<https://learn.microsoft.com/windows/win32/api/winnt/ns-winnt-process_mitigation_system_call_disable_policy>):
@@ -98,7 +105,7 @@ use windows::Win32::Security::{
 };
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob,
+    AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob, JOB_OBJECT_LIMIT_ACTIVE_PROCESS,
     JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     JOB_OBJECT_LIMIT_PROCESS_MEMORY, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
     JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject,
@@ -111,14 +118,16 @@ use windows::Win32::System::SystemServices::{
     SE_GROUP_ENABLED,
 };
 use windows::Win32::System::Threading::{
-    CREATE_SUSPENDED, CreateProcessAsUserW, CreateProcessW, DeleteProcThreadAttributeList,
-    EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess, GetExitCodeProcess, GetProcessId,
-    GetProcessMitigationPolicy, INFINITE, InitializeProcThreadAttributeList,
-    LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcessToken, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+    CREATE_SUSPENDED, CreateProcessAsUserW, CreateProcessW, DETACHED_PROCESS,
+    DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess,
+    GetExitCodeProcess, GetProcessId, GetProcessMitigationPolicy, INFINITE,
+    InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcessToken,
+    PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
     PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
     PROCESS_INFORMATION, ProcessSystemCallDisablePolicy, ResumeThread, STARTF_USESTDHANDLES,
     STARTUPINFOEXW, TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
 };
+use windows::Win32::System::WindowsProgramming::PROCESS_CREATION_CHILD_PROCESS_RESTRICTED;
 use windows::core::{PCWSTR, PWSTR, s, w};
 
 use crate::CallError as Error;
@@ -419,6 +428,29 @@ unsafe fn created(
     started
 }
 
+/// Held while a worker's pipe ends are inheritable, and while [`spawn_apart`] starts a program.
+///
+/// `CreateProcess` with inheritance on and no handle list, which is the standard library's, gives
+/// the new program every inheritable handle this process holds. One that took a worker's end of a
+/// pipe would keep that pipe open after the worker had gone, and the reader would wait for the
+/// program (ADR 9740).
+static STARTING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// [`STARTING`], held; it guards no data, so a thread that panicked holding it left nothing wrong.
+fn starting() -> std::sync::MutexGuard<'static, ()> {
+    STARTING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// [`crate::spawn_apart`], on the platform it is about.
+pub(crate) fn spawn_apart(
+    command: &mut std::process::Command,
+) -> std::io::Result<std::process::Child> {
+    let _starting = starting();
+    command.spawn()
+}
+
 /// Profiles are found and made one at a time in this process (ADR 5391).
 static MAKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -549,7 +581,7 @@ unsafe fn attributed(
     };
     let count = u32::from(refuse_win32k)
         .saturating_add(u32::from(sid.is_some()))
-        .saturating_add(1);
+        .saturating_add(2);
     let mut size = 0_usize;
     // The first call answers the size and fails with ERROR_INSUFFICIENT_BUFFER, as documented.
     drop(InitializeProcThreadAttributeList(
@@ -573,6 +605,19 @@ unsafe fn attributed(
         None,
     )
     .map_err(failed("UpdateProcThreadAttribute"));
+    let children = PROCESS_CREATION_CHILD_PROCESS_RESTRICTED;
+    if created.is_ok() {
+        created = UpdateProcThreadAttribute(
+            list,
+            0,
+            PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY as usize,
+            Some((&raw const children).cast()),
+            size_of::<u32>(),
+            None,
+            None,
+        )
+        .map_err(failed("UpdateProcThreadAttribute"));
+    }
     if created.is_ok() && refuse_win32k {
         created = UpdateProcThreadAttribute(
             list,
@@ -605,12 +650,19 @@ unsafe fn attributed(
     startup.StartupInfo.hStdError = handles[2];
     startup.lpAttributeList = list;
     let mut information = PROCESS_INFORMATION::default();
-    if created.is_ok() {
-        created = process_created(token, name, line, &startup, &mut information);
+    {
+        let _starting = starting();
+        if created.is_ok() {
+            created = inheritable(&given);
+        }
+        if created.is_ok() {
+            created = process_created(token, name, line, &startup, &mut information);
+        }
+        // The worker holds its own copies now; this process's are closed before another thread may
+        // start a program.
+        drop(given);
     }
     DeleteProcThreadAttributeList(list);
-    // The worker holds its own copies now; this process's are closed.
-    drop(given);
     created.map_err(NotStarted::Created)?;
     let (process, job) = resumed(&information, ceiling)?;
     Ok(Started {
@@ -624,7 +676,7 @@ unsafe fn attributed(
 }
 
 /// `CreateProcessAsUserW` with the restricted token where there is one, else `CreateProcessW`,
-/// each with the extended startup record and created suspended.
+/// each with the extended startup record, created suspended and with no console.
 unsafe fn process_created(
     token: Option<&OwnedHandle>,
     name: &[u16],
@@ -632,7 +684,7 @@ unsafe fn process_created(
     startup: &STARTUPINFOEXW,
     information: &mut PROCESS_INFORMATION,
 ) -> Result<(), Error> {
-    let flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED;
+    let flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | DETACHED_PROCESS;
     match token {
         // The security-capabilities attribute, where it is in the list, makes the container's
         // token from this one: the two are one token (ADR 5221).
@@ -666,7 +718,8 @@ unsafe fn process_created(
     }
 }
 
-/// The pipes a worker is given — this process's ends, then the worker's three, inheritable.
+/// The pipes a worker is given — this process's ends, then the worker's three, which nothing
+/// inherits until [`inheritable`] says so.
 unsafe fn piped() -> Result<(PipeWriter, PipeReader, PipeReader, [OwnedHandle; 3]), NotStarted> {
     let pipe =
         |error: std::io::Error| NotStarted::Created(refused("CreatePipe", error.to_string()));
@@ -678,19 +731,21 @@ unsafe fn piped() -> Result<(PipeWriter, PipeReader, PipeReader, [OwnedHandle; 3
         OwnedHandle::from(their_output),
         OwnedHandle::from(their_errors),
     ];
-    for handle in &given {
-        // Inheritable only for the handle list the worker is created with: another thread's
-        // `CreateProcess` with inheritance on, before the caller drops them, would take them too.
-        // The broker starts no other process while it starts a worker.
+    Ok((input, output, errors, given))
+}
+
+/// Makes the worker's three pipe ends inheritable, which the handle list it is created with
+/// requires of them. For a caller that holds [`STARTING`] until it has dropped them.
+unsafe fn inheritable(given: &[OwnedHandle; 3]) -> Result<(), Error> {
+    for handle in given {
         SetHandleInformation(
             HANDLE(handle.as_raw_handle()),
             HANDLE_FLAG_INHERIT.0,
             HANDLE_FLAG_INHERIT,
         )
-        .map_err(failed("SetHandleInformation"))
-        .map_err(NotStarted::Created)?;
+        .map_err(failed("SetHandleInformation"))?;
     }
-    Ok((input, output, errors, given))
+    Ok(())
 }
 
 /// The suspended worker's handles taken, the worker put in its job object, and resumed; ended
@@ -716,8 +771,8 @@ unsafe fn resumed(
     Ok((process, job))
 }
 
-/// A job object with the ceiling, kill-on-close and death on an unhandled exception, and `process`
-/// in it.
+/// A job object with the ceiling, one process, kill-on-close and death on an unhandled exception,
+/// and `process` in it.
 unsafe fn held(process: HANDLE, ceiling: u64) -> Result<Job, Error> {
     let job = CreateJobObjectW(None, PCWSTR::null()).map_err(failed("CreateJobObjectW"))?;
     let job = Job(OwnedHandle::from_raw_handle(job.0));
@@ -726,8 +781,10 @@ unsafe fn held(process: HANDLE, ceiling: u64) -> Result<Job, Error> {
     // Death on an unhandled exception ends the worker at once rather than holding it for the
     // system's error reporting, so the broker reads its death while the job is still its own.
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_PROCESS_MEMORY
+        | JOB_OBJECT_LIMIT_ACTIVE_PROCESS
         | JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
         | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
+    limits.BasicLimitInformation.ActiveProcessLimit = 1;
     limits.ProcessMemoryLimit = usize::try_from(ceiling).unwrap_or(usize::MAX);
     let size = u32::try_from(size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>())
         .map_err(|_| refused("SetInformationJobObject", "the limit record is past 4 GiB"))?;
@@ -1098,7 +1155,33 @@ pub fn exited(process: &OwnedHandle) -> Result<Option<u32>, Error> {
 pub fn job_memory_ceiling() -> Result<Option<u64>, Error> {
     // SAFETY: the current process's pseudo-handle needs no closing; the record is a local of the
     // size passed with it.
-    unsafe { own_job_ceiling() }
+    let limits = unsafe { own_job_limits() }?;
+    Ok(limits
+        .filter(|limits| {
+            limits
+                .BasicLimitInformation
+                .LimitFlags
+                .contains(JOB_OBJECT_LIMIT_PROCESS_MEMORY)
+        })
+        .map(|limits| u64::try_from(limits.ProcessMemoryLimit).unwrap_or(u64::MAX)))
+}
+
+/// Whether this process is the only one its job object admits: `ActiveProcessLimit` read as one
+/// (ADR 9739). `false` where this process is in no job, or in one with no such limit.
+///
+/// # Errors
+///
+/// The [`CallError`](crate::CallError) of `IsProcessInJob` or `QueryInformationJobObject`.
+pub fn job_admits_no_other_process() -> Result<bool, Error> {
+    // SAFETY: as `job_memory_ceiling`'s.
+    let limits = unsafe { own_job_limits() }?;
+    Ok(limits.is_some_and(|limits| {
+        limits
+            .BasicLimitInformation
+            .LimitFlags
+            .contains(JOB_OBJECT_LIMIT_ACTIVE_PROCESS)
+            && limits.BasicLimitInformation.ActiveProcessLimit == 1
+    }))
 }
 
 /// `WaitForSingleObject` with no wait, then `GetExitCodeProcess` where the process has ended.
@@ -1117,8 +1200,8 @@ unsafe fn exit_now(process: HANDLE) -> Result<Option<u32>, Error> {
 
 /// `IsProcessInJob`, then `QueryInformationJobObject` with no handle, which its documentation
 /// answers with "the job associated with the calling process" and, for nested jobs, "the
-/// immediate job of the calling process".
-unsafe fn own_job_ceiling() -> Result<Option<u64>, Error> {
+/// immediate job of the calling process". `None` where this process is in no job.
+unsafe fn own_job_limits() -> Result<Option<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>, Error> {
     let mut in_job = windows::core::BOOL(0);
     IsProcessInJob(GetCurrentProcess(), None, &raw mut in_job).map_err(failed("IsProcessInJob"))?;
     if !in_job.as_bool() {
@@ -1139,14 +1222,7 @@ unsafe fn own_job_ceiling() -> Result<Option<u64>, Error> {
         None,
     )
     .map_err(failed("QueryInformationJobObject"))?;
-    if limits.BasicLimitInformation.LimitFlags & JOB_OBJECT_LIMIT_PROCESS_MEMORY
-        != JOB_OBJECT_LIMIT_PROCESS_MEMORY
-    {
-        return Ok(None);
-    }
-    Ok(Some(
-        u64::try_from(limits.ProcessMemoryLimit).unwrap_or(u64::MAX),
-    ))
+    Ok(Some(limits))
 }
 
 /// The error a failed call of the `windows` crate carries, named for the call.

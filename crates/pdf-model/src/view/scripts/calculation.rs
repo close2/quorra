@@ -76,7 +76,7 @@ impl ViewState {
             let Some(dictionary) = document.get(field).as_dict().cloned() else {
                 continue;
             };
-            let widgets = crate::view::widgets_under(document, field);
+            let widgets = crate::view::widgets_under(document, [field]);
             let name = table
                 .iter()
                 .find(|(_, held)| widgets.iter().any(|widget| held.contains(widget)))

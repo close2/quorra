@@ -1725,11 +1725,14 @@ mod tests {
     fn a_greeting_round_trips() {
         let windows = [false, true].into_iter().flat_map(|app_container| {
             [false, true].into_iter().flat_map(move |win32k_refused| {
-                [false, true].into_iter().map(move |restricted_token| {
-                    SystemCalls::Windows(crate::lockdown::WindowsLayers {
-                        app_container,
-                        win32k_refused,
-                        restricted_token,
+                [false, true].into_iter().flat_map(move |restricted_token| {
+                    [false, true].into_iter().map(move |sole_process| {
+                        SystemCalls::Windows(crate::lockdown::WindowsLayers {
+                            app_container,
+                            win32k_refused,
+                            restricted_token,
+                            sole_process,
+                        })
                     })
                 })
             })

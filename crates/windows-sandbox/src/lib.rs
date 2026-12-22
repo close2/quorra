@@ -9,7 +9,8 @@
 //! were bound inside `print-windows`, which `pdf-sandbox` cannot depend on: `print-windows` reads
 //! a document through `pdf-model`, which depends on `pdf-sandbox`. So the layers moved here, and
 //! both starters call the same functions: `print-windows`' broker for `quorra-print-worker`, and
-//! `pdf-sandbox` for `pdf-sandbox-worker`. This crate reads no PDF byte and holds no state.
+//! `pdf-sandbox` for `pdf-sandbox-worker`. This crate reads no PDF byte and holds no
+//! state but the lock two starts take.
 //!
 //! - `start`: a program created suspended — win32k's system calls refused from creation, in an
 //!   `AppContainer` with no capability, under a restricted token made one with the container's —
@@ -26,7 +27,11 @@
 //! - `SharedSection` and `SharedView`: a stream's ring on Windows, an unnamed section the host
 //!   makes and reads and hands the worker with the rights to map it and no other (ADR 5390).
 //!
-//! On every other platform the crate is empty but for [`CallError`].
+//! - [`spawn_apart`]: an ordinary program started while no worker's pipe ends are inheritable (ADR
+//!   9740).
+//!
+//! On every other platform the crate is empty but for [`CallError`] and [`spawn_apart`], which there
+//! starts the program and nothing more.
 
 // Denied here and admitted only in `windows`, so that `unsafe` cannot spread past the calls
 // without a second `expect` saying why.
@@ -43,9 +48,33 @@ mod windows;
 #[cfg(windows)]
 pub use windows::{
     Job, Layers, NotStarted, SharedSection, SharedView, Started, container_may_run,
-    enables_privilege, exit, exited, in_app_container, job_memory_ceiling, opens_device_context,
-    peak, process_id, start, token_is_elevated, token_is_restricted, win32k_refused,
+    enables_privilege, exit, exited, in_app_container, job_admits_no_other_process,
+    job_memory_ceiling, opens_device_context, peak, process_id, start, token_is_elevated,
+    token_is_restricted, win32k_refused,
 };
+
+/// Starts `command`'s program, at a moment when it can inherit nothing of a worker's.
+///
+/// What a program that may outlive a worker is started with, in a process that starts workers: on
+/// Windows the standard library's start gives a program every inheritable handle of this process,
+/// and a worker's pipe ends are inheritable for as long as its creation takes. Elsewhere a
+/// descriptor is close-on-exec from the call that makes it, and this is [`Command::spawn`].
+///
+/// # Errors
+///
+/// As [`Command::spawn`]'s.
+///
+/// [`Command::spawn`]: std::process::Command::spawn
+pub fn spawn_apart(command: &mut std::process::Command) -> std::io::Result<std::process::Child> {
+    #[cfg(windows)]
+    {
+        windows::spawn_apart(command)
+    }
+    #[cfg(not(windows))]
+    {
+        command.spawn()
+    }
+}
 
 /// A Windows call that failed, with its `HRESULT` and the system's message for it, or a call
 /// that succeeded with an answer this crate cannot use, worded here with a code of zero.

@@ -26,7 +26,9 @@
 //!   the decoder has already established, never against a length the message asserts.
 //! - **Nesting is bounded by [`pdf_render::MAX_GROUP_DEPTH`]**, which is the bound every backend
 //!   in this tree already refuses past. A decoder that followed a group as deep as it was told
-//!   to would let a few hundred bytes exhaust the host's stack.
+//!   to would let a few hundred bytes exhaust the host's stack. **A chain of soft masks is the same
+//!   recursion**, each evaluated where the one before names it, so it stops at the same number and
+//!   a mask may name only the masks before it ([`pdf_render::mask_nesting`], ADR 9733).
 //! - **A structural invariant a backend depends on is checked here rather than assumed there.**
 //!   An [`Image`] whose dimensions and sample count disagree is refused by name, which is the
 //!   same check `fuzz/fuzz_targets/confined_wire.rs` already asserts of a [`crate::Raster`].
@@ -68,12 +70,12 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use pdf_render::{
-    BlackHalf, BlendMode, BlendingSpace, Clip, ClipId, Color, ColourCube, Command, Corners,
-    DisplayList, FillRule, GreyCurve, GroupBlending, Image, ImageSource, InkCube, LineCap,
+    BackendError, BlackHalf, BlendMode, BlendingSpace, Clip, ClipId, Color, ColourCube, Command,
+    Corners, DisplayList, FillRule, GreyCurve, GroupBlending, Image, ImageSource, InkCube, LineCap,
     LineJoin, Luminance, MAX_GROUP_DEPTH, Paint, PatchCorners, PatchGrid, PatchMesh, Path,
     PathCommand, Point, PressConversion, Ramp, Rect, SampleAlpha, SampleLayout, Shading,
     ShadingKind, Size, SoftMask, SoftMaskId, SoftMaskKind, SpotColourant, SpotSeparation, Stop,
-    Stroke, SurfacePatch, Transfer, Transform, Triangle,
+    Stroke, SurfacePatch, Transfer, Transform, Triangle, mask_depth,
 };
 
 use super::{ProtocolError, Reader, Writer};
@@ -1454,6 +1456,7 @@ fn write_soft_masks(
     tables: &mut Tables,
 ) -> Result<(), Uncodable> {
     writer.usize(list.soft_mask_count());
+    let mut nesting = Vec::new();
     for at in 0..list.soft_mask_count() {
         let at = identifier("soft masks", at)?;
         let Some(mask) = list.soft_mask(SoftMaskId::new(at)) else {
@@ -1542,6 +1545,14 @@ fn write_soft_masks(
             }
         }
         write_commands(writer, commands, tables, 0)?;
+        // After the commands, whose own nesting `write_commands` has just bounded, because this
+        // walks them by recursing.
+        nesting.push(mask_depth(mask, &nesting).map_err(|refusal| match refusal {
+            BackendError::SoftMasksTooDeep { depth, .. } => Uncodable::TooDeep { depth },
+            _ => Uncodable::Unknown {
+                what: "a soft mask drawn through a mask the list does not hold before it",
+            },
+        })?);
     }
     Ok(())
 }
@@ -2268,8 +2279,18 @@ fn read_list_tables(
     read_clips(reader, &mut list)?;
     let clips = list.clip_count();
     let masks = count(reader, "a display list's soft masks", least::SOFT_MASK)?;
-    for _ in 0..masks {
-        let mask = read_soft_mask(reader, &paths, &samples, &shadings, clips, masks)?;
+    let mut nesting = Vec::new();
+    for at in 0..masks {
+        // A mask's own commands may name only the masks before it, as a clip's parent may be only
+        // a clip before it: `DisplayList::add_soft_mask` hands an identifier back once the mask's
+        // group is written, and a backend evaluates what a mask names by recursing.
+        let mask = read_soft_mask(reader, &paths, &samples, &shadings, clips, at)?;
+        nesting.push(
+            mask_depth(&mask, &nesting).map_err(|_| ProtocolError::TooDeep {
+                what: "a display list's soft masks",
+                limit: MAX_GROUP_DEPTH,
+            })?,
+        );
         // `add_soft_mask` refuses only `TooManySoftMasks`, which `why` names.
         list.add_soft_mask(mask)
             .map_err(|_| ProtocolError::Unbuildable {
@@ -4466,6 +4487,91 @@ mod tests {
             decode(&writer.finish()),
             Err(ProtocolError::OutOfTable {
                 what: "a clip's parent",
+                ..
+            })
+        ));
+    }
+
+    /// The bytes of a list holding `masks` soft masks, the one at `at` an empty group drawn
+    /// through the mask `named(at)` answers.
+    fn masks_naming(masks: usize, named: impl Fn(usize) -> Option<SoftMaskId>) -> Vec<u8> {
+        let mut writer = head();
+        no_tables(&mut writer);
+        writer.usize(0).usize(masks);
+        for at in 0..masks {
+            // Alpha, with no transfer, no luminance and no black half; then one command.
+            writer.u8(1).bool(false).u8(0).bool(false);
+            writer.usize(1).u8(TAG_GROUP).f32(1.0);
+            write_mark_state(&mut writer, None, named(at), BlendMode::Normal)
+                .expect("a mask's index is four bytes");
+            writer.bool(true).bool(false).bool(false).u8(0);
+            writer.usize(0);
+        }
+        writer.usize(0).u8(0);
+        writer.finish()
+    }
+
+    /// A soft mask drawn through itself, or through the one after it, is the clip cycle in the
+    /// other table: a backend evaluating it would recurse until the host's stack ended.
+    #[test]
+    fn a_soft_mask_naming_itself_or_a_later_one_is_refused() {
+        for named in [0, 1] {
+            let bytes = masks_naming(2, |at| (at == 0).then(|| SoftMaskId::new(named)));
+            assert!(matches!(
+                decode(&bytes),
+                Err(ProtocolError::OutOfTable {
+                    what: "a command's soft mask",
+                    ..
+                })
+            ));
+        }
+    }
+
+    /// A chain of soft masks, each drawn through the one before it, crosses up to the depth a
+    /// backend follows and is refused past it at both ends: by the writer, whose list then crosses
+    /// as pixels, and by the reader of what a worker wrote without asking.
+    #[test]
+    fn a_chain_of_soft_masks_past_what_a_backend_draws_is_refused() {
+        let chain = |count: usize| {
+            let mut list = DisplayList::new(Size::new(10.0, 20.0));
+            let mut deepest = None;
+            for _ in 0..count {
+                deepest = Some(
+                    list.add_soft_mask(SoftMask {
+                        commands: vec![Command::Fill {
+                            path: a_path(),
+                            transform: Transform::IDENTITY,
+                            fill_rule: FillRule::NonZero,
+                            paint: Paint::Solid(Color::BLACK),
+                            clip: None,
+                            mask: deepest,
+                            blend: BlendMode::Normal,
+                        }],
+                        kind: SoftMaskKind::Alpha,
+                        transfer: None,
+                        luminance: None,
+                        black: None,
+                    })
+                    .expect("room for a mask"),
+                );
+            }
+            list
+        };
+        let written = encode(&chain(MAX_GROUP_DEPTH)).expect("within the bound");
+        let read = decode(&written).expect("within the bound");
+        assert_eq!(read.soft_mask_count(), MAX_GROUP_DEPTH);
+        assert!(matches!(
+            encode(&chain(MAX_GROUP_DEPTH + 1)),
+            Err(Uncodable::TooDeep { depth }) if depth == MAX_GROUP_DEPTH + 1
+        ));
+        let before = |at: usize| {
+            at.checked_sub(1)
+                .map(|at| SoftMaskId::new(u32::try_from(at).expect("a few masks")))
+        };
+        assert!(matches!(
+            decode(&masks_naming(MAX_GROUP_DEPTH + 1, before)),
+            Err(ProtocolError::TooDeep {
+                what: "a display list's soft masks",
                 ..
             })
         ));

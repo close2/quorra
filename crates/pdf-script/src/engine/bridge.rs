@@ -1499,11 +1499,9 @@ fn typographic(
         )
     };
     Ok(match property {
-        // Any integer, 0 for none, widths past 5 distorting the field; a negative or non-finite
-        // width is no width at all.
         FieldProperty::LineWidth => {
             let width = value.to_number(context)?;
-            if !width.is_finite() || width < 0.0 {
+            if !crate::numbers::is_line_width(width) {
                 return Err(refused(
                     "lineWidth takes a width in points, 0 or more",
                     context,
@@ -1511,10 +1509,9 @@ fn typographic(
             }
             Property::LineWidth(width)
         }
-        // 0 to 32767 inclusive, 0 the auto-size.
         FieldProperty::TextSize => {
             let size = value.to_number(context)?;
-            if !(0.0..=32767.0).contains(&size) {
+            if !crate::numbers::is_text_size(size) {
                 return Err(refused("textSize takes a size from 0 to 32767", context));
             }
             Property::TextSize(size)

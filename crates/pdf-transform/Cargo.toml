@@ -53,6 +53,9 @@ thiserror.workspace = true
 # (`tests/redact.rs`) names it too, selecting `Isolation::InProcess` so that it needs no worker
 # binary beside it while running the same `decode::here` routine the worker runs.
 pdf-sandbox.workspace = true
+# `spawn_apart`: the program a person names is started where it can inherit no worker's pipe on
+# Windows (ADR 9740).
+windows-sandbox.workspace = true
 # A cleared `JPXDecode` component deeper than Table 87's sixteen bits is written back as
 # JPEG 2000 by the tree's own lossless writer (ADR 2470).
 pdf-jpx-write.workspace = true

@@ -4350,6 +4350,7 @@ dependencies = [
  "render-cpu",
  "sha2",
  "thiserror 2.0.21",
+ "windows-sandbox",
 ]
 
 [[package]]
@@ -4827,6 +4828,7 @@ dependencies = [
  "cpal",
  "inherited-descriptors",
  "thiserror 2.0.21",
+ "windows-sandbox",
 ]
 
 [[package]]

@@ -552,6 +552,24 @@ pub enum ResetTarget {
     Name(String),
 }
 
+impl ResetTarget {
+    /// The field dictionary, where the entry is a reference to one.
+    pub(crate) fn field(&self) -> Option<ObjectId> {
+        match self {
+            Self::Field(id) => Some(*id),
+            Self::Name(_) => None,
+        }
+    }
+
+    /// The fully qualified name, where the entry is one.
+    pub(crate) fn name(&self) -> Option<&str> {
+        match self {
+            Self::Field(_) => None,
+            Self::Name(name) => Some(name),
+        }
+    }
+}
+
 /// §12.7.6.2's submit-form action. Tables 239 and 240.
 ///
 /// > Upon invocation of a submit-form action, an interactive PDF processor shall transmit the

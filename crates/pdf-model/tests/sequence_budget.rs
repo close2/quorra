@@ -400,3 +400,63 @@ fn the_format_walk_is_held_to_the_sequence_budget() {
         "every field is formatted once, by one walk or the next"
     );
 }
+
+/// A runner that answers the open action with the edits it holds.
+#[derive(Debug)]
+struct Asks(Vec<ScriptEdit>);
+
+impl ScriptRunner for Asks {
+    fn run(&self, event: &ScriptEvent<'_>) -> ScriptResult {
+        ScriptResult {
+            rc: true,
+            value: None,
+            change: None,
+            edits: match event.site {
+                ScriptSite::OpenAction => self.0.clone(),
+                _ => Vec::new(),
+            },
+            report: Vec::new(),
+        }
+    }
+}
+
+/// The budget holds what a script leaves to be done as well as the script (RFC 0008 section 6.8,
+/// ADR 9738), and a series of resets is one: ISO 32000-2 §12.7.6.3 sets each value to its default,
+/// which a second reset finds done.
+///
+/// Under a budget of nothing the first run of edits is applied and no other, whatever the
+/// machine's load, so the count said is the count of runs: 4096 resets that are one leave the one
+/// edit after them, and two resets with an edit between leave two.
+#[test]
+fn the_edits_a_script_leaves_are_held_to_the_budget_and_a_series_of_resets_is_one() {
+    let reset = |name: &str| ScriptEdit::Reset {
+        fields: (!name.is_empty())
+            .then(|| name.to_owned())
+            .into_iter()
+            .collect(),
+    };
+    let other = ScriptEdit::ClearTimer { id: 0 };
+    let mut series = vec![reset(""); 4096];
+    series.push(other.clone());
+    for (edits, unapplied) in [
+        (series, "1 of the 4097 edits"),
+        (
+            vec![reset("a"), reset("b"), other.clone()],
+            "1 of the 3 edits",
+        ),
+        (vec![reset("a"), other, reset("a")], "2 of the 3 edits"),
+    ] {
+        let document = opening();
+        let mut view = ViewState::of(&document);
+        view.run_scripts_with(Some(Arc::new(Asks(edits))));
+        view.hold_sequences_to(Duration::ZERO);
+        view.run_open_scripts(&document, 0);
+        assert!(
+            view.script_reports()
+                .iter()
+                .any(|sentence| sentence.starts_with(unapplied)),
+            "{unapplied}: {:?}",
+            view.script_reports()
+        );
+    }
+}

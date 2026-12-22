@@ -60,6 +60,7 @@
 #![forbid(unsafe_code)]
 
 pub mod depth;
+mod numbers;
 mod outcome;
 mod question;
 mod request;

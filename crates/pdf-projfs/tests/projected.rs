@@ -156,6 +156,7 @@ fn a_confined_worker_answers_the_projection() {
             app_container: true,
             win32k_refused: true,
             restricted_token: true,
+            sole_process: true,
         }),
         "every layer, the container where this build directory grants it (ADR 5197)"
     );

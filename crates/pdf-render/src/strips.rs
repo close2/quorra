@@ -31,8 +31,8 @@ use std::collections::{HashMap, HashSet};
 use rayon::prelude::*;
 
 use crate::{
-    BlendMode, ClipId, Command, DisplayList, MarkBounds, Paint, Path, Rect, Selection, Stroke,
-    TargetSpec, Transform,
+    BlendMode, ClipId, Command, DisplayList, MarkBounds, Paint, Path, Rect, Selection, SoftMaskId,
+    Stroke, TargetSpec, Transform,
 };
 
 /// The device extent of every command a backend draws, in target pixels, in painting order.
@@ -327,14 +327,14 @@ pub fn unsplittable_rows_where(
     row_local: &dyn Fn(PlannedMark<'_>) -> bool,
 ) -> Vec<bool> {
     let mut rows = vec![false; target.height as usize];
-    let mut clips = HashSet::new();
+    let mut seen = Seen::default();
     let walk = Walk {
         list,
         to_device: target.transform,
         row_local,
         freed: None,
     };
-    walk.segments(list.commands(), false, &mut rows, &mut clips);
+    walk.segments(list.commands(), false, &mut rows, &mut seen);
     rows
 }
 
@@ -353,14 +353,14 @@ pub fn unsplittable_rows_and_freed_fills(
     row_local: &dyn Fn(PlannedMark<'_>) -> bool,
 ) -> (Vec<bool>, Vec<bool>) {
     let mut rows = vec![false; target.height as usize];
-    let mut clips = HashSet::new();
+    let mut seen = Seen::default();
     let walk = Walk {
         list,
         to_device: target.transform,
         row_local,
         freed: Some(RefCell::new(vec![false; target.height as usize])),
     };
-    walk.segments(list.commands(), false, &mut rows, &mut clips);
+    walk.segments(list.commands(), false, &mut rows, &mut seen);
     let freed = walk.freed.map_or_default(RefCell::into_inner);
     (rows, freed)
 }
@@ -375,17 +375,18 @@ struct Walk<'a> {
     freed: Option<RefCell<Vec<bool>>>,
 }
 
+/// What a walk has already marked the rows of, and need not walk again: a row is only ever set.
+#[derive(Default)]
+struct Seen {
+    clips: HashSet<ClipId>,
+    masks: HashSet<SoftMaskId>,
+}
+
 impl Walk<'_> {
     /// Walks a command list, marking the rows every segment it can reach would be re-stated in.
     ///
     /// `replaces` is [`PlannedStroke::replaces`] for the commands of this list.
-    fn segments(
-        &self,
-        commands: &[Command],
-        replaces: bool,
-        rows: &mut [bool],
-        seen: &mut HashSet<ClipId>,
-    ) {
+    fn segments(&self, commands: &[Command], replaces: bool, rows: &mut [bool], seen: &mut Seen) {
         for command in commands {
             self.element(command, replaces, OwnBound::Unknown, rows, seen);
         }
@@ -402,13 +403,20 @@ impl Walk<'_> {
         replaces: bool,
         own: OwnBound,
         rows: &mut [bool],
-        seen: &mut HashSet<ClipId>,
+        seen: &mut Seen,
     ) {
         let (list, to_device) = (self.list, self.to_device);
         if let Some(id) = command.clip() {
-            clip_segments(list, id, to_device, rows, seen);
+            clip_segments(list, id, to_device, rows, &mut seen.clips);
         }
-        if let Some(mask) = command.mask().and_then(|id| list.soft_mask(id)) {
+        // Once a mask, as a clip is walked once: the rows its group marks are the same whichever
+        // command names it, and masks that share masks are otherwise walked once a path through
+        // them, which grows as the power of their depth.
+        if let Some(mask) = command
+            .mask()
+            .filter(|id| seen.masks.insert(*id))
+            .and_then(|id| list.soft_mask(id))
+        {
             self.segments(&mask.commands, true, rows, seen);
         }
         self.command(command, replaces, own, rows, seen);
@@ -421,7 +429,7 @@ impl Walk<'_> {
         replaces: bool,
         own: OwnBound,
         rows: &mut [bool],
-        seen: &mut HashSet<ClipId>,
+        seen: &mut Seen,
     ) {
         let to_device = self.to_device;
         match command {
@@ -929,7 +937,7 @@ impl<'a> Piece<'a> {
         let mut gathered = Vec::new();
         let mut memo = HashMap::new();
         let mut forbidden = vec![false; rows];
-        let mut seen = HashSet::new();
+        let mut seen = Seen::default();
         let walk = Walk {
             list,
             to_device,
@@ -1378,7 +1386,7 @@ mod tests {
     };
     use crate::{
         BlendMode, Clip, Color, Command, DisplayList, FillRule, MarkBounds, Paint, Path,
-        PathCommand, Point, Rect, Size, Stroke, TargetSpec, Transform,
+        PathCommand, Point, Rect, Size, SoftMask, SoftMaskKind, Stroke, TargetSpec, Transform,
     };
 
     fn target(width: u32, height: u32) -> TargetSpec {
@@ -1387,6 +1395,50 @@ mod tests {
             height,
             transform: Transform::IDENTITY,
         }
+    }
+
+    /// Masks sharing masks are walked once each, whatever number of commands name them: twenty,
+    /// each naming the one before it four times, are 4²⁰ walks taken a path at a time. The rows are
+    /// those the deepest mask's one slanted edge crosses.
+    #[test]
+    fn masks_that_share_masks_are_walked_once_each() {
+        let through = |mask| {
+            let mut mark = wedge(2.0, 6.0, 8.0);
+            if let Command::Fill {
+                mask: slot, path, ..
+            } = &mut mark
+            {
+                *slot = mask;
+                if mask.is_some() {
+                    *path = Arc::new(Path::new());
+                }
+            }
+            mark
+        };
+        let mut list = DisplayList::new(Size::new(10.0, 10.0));
+        let mut deepest = None;
+        for _ in 0..20 {
+            let commands = (0..4).map(|_| through(deepest)).collect();
+            deepest = Some(
+                list.add_soft_mask(SoftMask {
+                    commands,
+                    kind: SoftMaskKind::Alpha,
+                    transfer: None,
+                    luminance: None,
+                    black: None,
+                })
+                .expect("room for a mask"),
+            );
+        }
+        list.push(through(deepest));
+        let calls = Cell::new(0_u32);
+        let rows = unsplittable_rows_where(&list, target(10, 10), &|_| {
+            calls.set(calls.get().saturating_add(1));
+            false
+        });
+        let expected: Vec<bool> = (0..10).map(|row| (3..6).contains(&row)).collect();
+        assert_eq!(rows, expected);
+        assert!(calls.get() <= 81, "{} fills asked", calls.get());
     }
 
     /// A right triangle with its hypotenuse running from `(right, top)` down to `(0, bottom)`.

@@ -197,6 +197,20 @@ pub fn field_of_widget(
     table.entry(*index.get(&widget)?).cloned()
 }
 
+/// Asks `question` of [`widgets_by_field_name`]'s table as it is kept beside the document: lent, for
+/// a caller that asks once an edit and would otherwise copy every field's entry each time.
+pub(crate) fn of_every_field<R>(document: &Document, question: impl FnOnce(&FieldTable) -> R) -> R {
+    let tables = document.derived::<FieldTables>();
+    if tables.every_page.get().is_none() {
+        let _ = field_table(document, Omitted::EveryPage);
+    }
+    match tables.every_page.get() {
+        Some(table) => question(table),
+        // The document has no `/Fields` array.
+        None => question(&FieldTable::default()),
+    }
+}
+
 /// The field tables kept beside one document: a function of its bytes alone (ADR 2448, 4458).
 #[derive(Default)]
 pub(crate) struct FieldTables {
@@ -446,10 +460,17 @@ impl Walk {
 ///
 /// Guarded against a cycle for [`Walk::walk`]'s reason, and walked with a stack of its own for the
 /// same reason: `/Kids` is the document's to write and §12.7.4.1 states no acyclicity rule.
-pub(crate) fn widgets_under(document: &Document, field: ObjectId) -> Vec<ObjectId> {
+///
+/// Several fields are one walk, so that a widget two of them reach — one field named twice, or a
+/// field and its ancestor — is reached once and the walk costs the hierarchy, not the list times
+/// the hierarchy.
+pub(crate) fn widgets_under(
+    document: &Document,
+    fields: impl IntoIterator<Item = ObjectId>,
+) -> Vec<ObjectId> {
     let mut out = Vec::new();
     let mut seen = BTreeSet::new();
-    let mut pending = vec![field];
+    let mut pending: Vec<ObjectId> = fields.into_iter().collect();
     while let Some(node) = pending.pop() {
         if !seen.insert(node) {
             continue;

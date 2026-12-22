@@ -224,7 +224,7 @@ fn deny_filesystem_and_network() -> LandlockLevel {
 /// - `rt_sigaction`, `rt_sigprocmask`, `sigaltstack`, `getpid`, `gettid`, `tgkill` — the
 ///   abort path. Without these a failed allocation would die by `SIGSYS` from this very
 ///   filter, which reports the wrong cause; with them it dies by `SIGABRT` and the parent
-///   can say what happened.
+///   can say what happened. `tgkill` reaches this process alone ([`signals_to_itself`]).
 /// - `getrandom` — the standard library seeds a hash map's keys from it on first use.
 /// - `clock_gettime` — usually served from the vDSO without a system call at all, but not
 ///   on every machine, and a decoder that measures its own progress must not die for it.
@@ -437,7 +437,8 @@ const _: () = assert!(
 /// - `rt_sigprocmask`, `rt_sigaction`, `rt_sigreturn`, `getpid`, `gettid`, `tgkill` — the abort
 ///   path: the address-space ceiling's failed allocation and the standard library's report of an
 ///   overflowed stack both end in `abort`, and without these the process would die by `SIGSYS` from
-///   this filter instead, naming the wrong cause (trap 18).
+///   this filter instead, naming the wrong cause (trap 18). `tgkill` reaches this process alone
+///   ([`signals_to_itself`]).
 ///
 /// **Absent, and each absence is the profile**: `clone`, `clone3` and every per-thread call — one
 /// thread; `recvmsg`, `pread64`, `fcntl` and even `close` — no descriptor is received, read or let
@@ -546,6 +547,28 @@ const _: () = assert!(
     "the media worker's mmap literals are this platform's values"
 );
 
+/// `tgkill(tgid, tid, sig)`'s thread group.
+const TGKILL_GROUP_ARGUMENT: u8 = 0;
+
+/// The one shape of `tgkill` any profile admits: a signal to a thread of this process, which is
+/// what `abort` sends itself.
+///
+/// Every other process of the same user is a target the call would otherwise reach — the parent,
+/// its other workers, a program that has nothing to do with this one — and Landlock's signal scope
+/// refuses that only on a kernel that has it ([`LandlockLevel::Partial`]). The process's number is
+/// read here, once, before the filter exists: a confined process starts no other, so it never has
+/// another number.
+///
+/// `Dword`, because the kernel declares the argument `pid_t`, which is 32 bits, and acts on those.
+fn signals_to_itself() -> Result<SeccompRule, LockdownError> {
+    Ok(SeccompRule::new(vec![SeccompCondition::new(
+        TGKILL_GROUP_ARGUMENT,
+        SeccompCmpArgLen::Dword,
+        SeccompCmpOp::Eq,
+        u64::from(std::process::id()),
+    )?])?)
+}
+
 /// Installs the seccomp-BPF allow-list.
 ///
 /// The mismatch action is `KillProcess` rather than `Errno`: a worker that reaches a
@@ -566,12 +589,14 @@ fn restrict_system_calls(profile: Profile) -> Result<(), LockdownError> {
         Profile::Script | Profile::Media => (PERMITTED_SCRIPT, &[]),
     };
     // An empty rule vector means "this call, unconditionally", which is what every entry of
-    // these lists is: each is permitted for every argument the worker could pass.
+    // these lists is but the one narrowed beneath: each is permitted for every argument the worker
+    // could pass.
     let mut rules: std::collections::BTreeMap<i64, Vec<SeccompRule>> = base
         .iter()
         .chain(extra)
         .map(|number| (*number, Vec::new()))
         .collect();
+    rules.insert(libc::SYS_tgkill, vec![signals_to_itself()?]);
     if profile == Profile::Media {
         insert_media_rules(&mut rules)?;
     } else if profile == Profile::Script {

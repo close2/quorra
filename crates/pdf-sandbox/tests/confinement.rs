@@ -586,6 +586,30 @@ fn neither_a_decoder_nor_an_interpreter_makes_memory_executable() {
     }
 }
 
+/// **No confined worker signals another process**, whatever kernel it runs on: `tgkill` naming the
+/// process that started it is the filter's kill under every profile, and the `abort` a failed
+/// allocation ends in, which is the same call naming the worker itself, still ends it as `SIGABRT`
+/// (ADR 9737).
+///
+/// The signal is number 0, which asks whether one could be sent and sends none. The filter answers
+/// before the call begins, so a kernel whose Landlock scopes refuse the signal as well answers
+/// nothing here: without the filter's rule the probe ends with that refusal, or with the signal
+/// permitted, and either fails.
+#[test]
+#[cfg(target_os = "linux")]
+fn no_confined_worker_signals_another_process() {
+    use std::os::unix::process::ExitStatusExt as _;
+    for profile in ["decoder", "interpreter", "script", "media"] {
+        assert_the_filter_kills(&format!("signals-{profile}-parent"));
+        let status = run_probe(&format!("signals-{profile}-itself"));
+        assert_eq!(
+            status.signal(),
+            Some(libc::SIGABRT),
+            "{profile}: an abort was not one: {status:?}"
+        );
+    }
+}
+
 /// A confined decoder's thread has no name: naming one is `prctl(PR_SET_NAME)`, which its filter
 /// does not admit, so a named thread is the filter's kill (ADR 4303). The pool the worker builds
 /// for its bands names none, which is why it lives.
@@ -731,6 +755,10 @@ fn confined_probe() {
     #[cfg(target_os = "linux")]
     if let Some(probe) = probe.strip_prefix("interpreter-") {
         interpreter_probe(probe);
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(probe) = probe.strip_prefix("signals-") {
+        signal_probe(probe);
     }
     #[cfg(target_os = "linux")]
     if let Some(probe) = probe.strip_prefix("decoder-") {
@@ -880,6 +908,43 @@ fn executable_mapping() -> bool {
         )
     };
     mapped != libc::MAP_FAILED
+}
+
+/// `<profile>-parent` signals the process that started this one, and `<profile>-itself` aborts.
+#[cfg(target_os = "linux")]
+#[expect(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "the child half of a test, called only from `confined_probe`: a probe that cannot \
+              confine itself, or is asked for a probe it does not have, should fail as loudly as \
+              the test that started it"
+)]
+fn signal_probe(probe: &str) -> ! {
+    use pdf_sandbox::lockdown::Profile;
+    // Asked before the confinement, which admits no `getppid`.
+    let parent = std::os::unix::process::parent_id();
+    let (profile, target) = probe
+        .split_once('-')
+        .expect("a probe names a profile and a target");
+    pdf_sandbox::lockdown::apply_for(match profile {
+        "decoder" => Profile::Decoder,
+        "interpreter" => Profile::Interpreter,
+        "script" => Profile::Script,
+        "media" => Profile::Media,
+        other => panic!("no profile named {other}"),
+    })
+    .expect("a probe that cannot confine itself proves nothing");
+    let permitted = match target {
+        "itself" => std::process::abort(),
+        "parent" => {
+            let parent = libc::c_long::from(parent);
+            let nothing: libc::c_long = 0;
+            // SAFETY: signal 0 is delivered to nobody, and the call reads no memory.
+            unsafe { libc::syscall(libc::SYS_tgkill, parent, parent, nothing) == 0 }
+        }
+        other => panic!("no target named {other}"),
+    };
+    std::process::exit(if permitted { ALLOWED } else { REFUSED });
 }
 
 /// `clone` with `flags` and nothing else, as the kernel sees it, answering whether a child began.

@@ -102,6 +102,7 @@ mod decode;
 mod encode;
 pub mod in_process;
 pub mod jpeg;
+pub mod last_words;
 pub mod lockdown;
 #[cfg(target_os = "linux")]
 mod lockdown_linux;
@@ -109,6 +110,8 @@ mod lockdown_linux;
 mod lockdown_macos;
 #[cfg(windows)]
 mod lockdown_windows;
+#[cfg(any(windows, test))]
+mod piped;
 mod protocol;
 #[cfg(target_os = "linux")]
 mod region;
@@ -147,6 +150,7 @@ pub use worker::serve;
 use std::collections::HashMap;
 #[cfg(unix)]
 use std::io::Read as _;
+#[cfg(unix)]
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 #[cfg(all(unix, not(target_os = "linux")))]
@@ -535,9 +539,10 @@ impl SandboxError {
 type ToWorker = std::os::unix::net::UnixStream;
 #[cfg(all(unix, not(target_os = "linux")))]
 type ToWorker = ChildStdin;
-/// On Windows the pipe `windows-sandbox` made for the worker's standard input (ADR 5285).
+/// On Windows the pipe `windows-sandbox` made for the worker's standard input (ADR 5285), behind the
+/// thread that writes it.
 #[cfg(windows)]
-type ToWorker = std::io::PipeWriter;
+type ToWorker = piped::Writer;
 
 /// A worker process and the pipes to it.
 #[derive(Debug)]
@@ -560,6 +565,9 @@ struct Connection {
     #[cfg(not(unix))]
     pending: Vec<u8>,
     confinement: Confinement,
+    /// What the worker says on its standard error, until it is taken for the sentence that reports
+    /// the worker's end; `None` where nothing listens.
+    last_words: Option<last_words::LastWords>,
     /// The region kept from the last request that had one, sent again beside the next while it is
     /// large enough, so that its pages are allocated once (`region`, ADR 4503).
     #[cfg(target_os = "linux")]
@@ -909,10 +917,9 @@ impl Connection {
         let mut child = command
             .stdin(worker_input)
             .stdout(Stdio::piped())
-            // Inherited, so that a worker that dies says so where the operator can see it.
-            // It is the one descriptor it keeps that points outside itself, and it is
-            // write-only.
-            .stderr(Stdio::inherit())
+            // A pipe and never this process's own descriptor, which a confined worker could read
+            // from where it is a terminal and dies writing to where it is a file (`last_words`).
+            .stderr(Stdio::piped())
             .spawn()
             .map_err(SandboxError::Spawn)?;
 
@@ -923,10 +930,11 @@ impl Connection {
         // Windows: the worker is created under its layers rather than spawned (ADR 5285), with the
         // arguments the command above was given and its profile's ceiling for its job object.
         #[cfg(windows)]
-        let windows_start::Started {
-            child,
+        let windows_start::Layered {
+            process: child,
             input: to_worker,
             output: from_worker,
+            errors,
         } = windows_start::start_worker(&program, &command, whole)?;
         #[cfg(unix)]
         let (Some(to_worker), Some(from_worker)) = (to_worker, child.stdout.take()) else {
@@ -936,6 +944,13 @@ impl Connection {
                 "the worker was started without pipes",
             )));
         };
+        #[cfg(unix)]
+        let last_words = child
+            .stderr
+            .take()
+            .and_then(|errors| last_words::LastWords::listen(WORKER_PROGRAM, errors));
+        #[cfg(windows)]
+        let last_words = last_words::LastWords::listen(WORKER_PROGRAM, errors);
 
         #[cfg(unix)]
         let mut connection = Self {
@@ -945,25 +960,29 @@ impl Connection {
             threads,
             from_worker,
             confinement: Confinement::NONE,
+            last_words,
             #[cfg(target_os = "linux")]
             kept: None,
             watch: None,
         };
-        // Windows: the pipe moves onto a thread that owns it, because a read has to be
-        // interruptible and only a channel's own timeout can interrupt one here.
-        #[cfg(not(unix))]
-        let mut connection = {
-            let receiver = windows_start::read_on_a_thread(from_worker)?;
-            Self {
-                readings: clock::Readings::of(child.id()),
-                child,
-                to_worker,
-                threads,
-                from_worker: receiver,
-                pending: Vec::new(),
-                confinement: Confinement::NONE,
-                watch: None,
-            }
+        // This end alone: the worker's is another description, and goes on blocking. A write that
+        // cannot go on answers so, and the wait for room is then the allowance's (`write_within`).
+        #[cfg(unix)]
+        rustix::io::ioctl_fionbio(&connection.to_worker, true)
+            .map_err(|error| SandboxError::Spawn(error.into()))?;
+        // Windows: each pipe moves onto a thread that owns it, because a read and a write have to
+        // be interruptible and only a channel's own timeout can interrupt one here (`piped`).
+        #[cfg(windows)]
+        let mut connection = Self {
+            readings: clock::Readings::of(child.id()),
+            child,
+            to_worker: piped::Writer::start(to_worker)?,
+            threads,
+            from_worker: piped::read_on_a_thread(from_worker)?,
+            pending: Vec::new(),
+            confinement: Confinement::NONE,
+            last_words,
+            watch: None,
         };
         connection.greeted_and_watched(&program)?;
         Ok(connection)
@@ -1032,8 +1051,8 @@ impl Connection {
     ) -> Result<Decoded, SandboxError> {
         let expected = JpegAnswer::of(request);
         let window = window.filter(|_| expected.is_some());
-        // Started before the write, so that a worker that stops reading mid-request is held to
-        // the same allowance as one that stops answering.
+        // Started before the write, which is waited for under it, so that a worker that stops
+        // reading mid-request is held to the same allowance as one that stops answering.
         let allowance = self.readings.start_on(bounds.processor, self.threads);
 
         #[cfg(target_os = "linux")]
@@ -1063,6 +1082,7 @@ impl Connection {
                 .as_ref()
                 .filter(|_| passed != protocol::Passed::Held)
                 .map(|(region, _)| region),
+            &allowance,
         );
         // A region sent replaces whatever the worker held, and is held afterwards only where it
         // was sent to be kept; the region it replaced, if any, was dropped by `region_for`.
@@ -1073,12 +1093,14 @@ impl Connection {
             }
             (region, asked)
         });
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(all(unix, not(target_os = "linux")))]
+        let sent = self.write_within(&encoded, &allowance);
+        #[cfg(windows)]
         let sent = self
             .to_worker
-            .write_all(&encoded)
-            .and_then(|()| self.to_worker.flush());
-        sent.map_err(|error| self.explain(error))?;
+            .write(encoded, &allowance)
+            .and_then(|written| written.map_err(|error| self.explain(error)));
+        sent?;
         // The raster's destination is faulted in while the worker decodes, which is time this thread
         // would spend waiting for its answer (ADR 4673).
         //
@@ -1210,30 +1232,82 @@ impl Connection {
         }
     }
 
-    /// Writes a request, the region's descriptor beside its first bytes where there is one.
+    /// Writes a request, the region's descriptor beside its first bytes where there is one, giving
+    /// up when `allowance` is spent ([`Self::write_within`]).
     #[cfg(target_os = "linux")]
-    fn send(&mut self, encoded: &[u8], region: Option<&region::Region>) -> std::io::Result<()> {
+    fn send(
+        &mut self,
+        encoded: &[u8],
+        region: Option<&region::Region>,
+        allowance: &Allowance,
+    ) -> Result<(), SandboxError> {
+        use rustix::io::Errno;
         use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags};
 
         let Some(region) = region else {
-            return self.to_worker.write_all(encoded);
+            return self.write_within(encoded, allowance);
         };
         let rights = [region.descriptor()];
         let mut space = [std::mem::MaybeUninit::<u8>::uninit(); rustix::cmsg_space!(ScmRights(1))];
         let mut ancillary = SendAncillaryBuffer::new(&mut space);
         if !ancillary.push(SendAncillaryMessage::ScmRights(&rights)) {
-            return Err(std::io::Error::other(
+            return Err(SandboxError::Connection(std::io::Error::other(
                 "the ancillary buffer for one descriptor would not take one",
-            ));
+            )));
         }
-        let sent = rustix::net::sendmsg(
-            &self.to_worker,
-            &[std::io::IoSlice::new(encoded)],
-            &mut ancillary,
-            SendFlags::empty(),
-        )?;
-        self.to_worker
-            .write_all(encoded.get(sent..).unwrap_or_default())
+        let sent = loop {
+            match rustix::net::sendmsg(
+                &self.to_worker,
+                &[std::io::IoSlice::new(encoded)],
+                &mut ancillary,
+                // As the standard library's own socket write: a worker that has closed its input is
+                // an error here and never the signal that ends a host with a C `main`.
+                SendFlags::NOSIGNAL,
+            ) {
+                Ok(sent) => break sent,
+                Err(Errno::AGAIN) => self.wait_for_room(allowance)?,
+                Err(Errno::INTR) => {}
+                Err(error) => return Err(self.explain(error.into())),
+            }
+        };
+        self.write_within(encoded.get(sent..).unwrap_or_default(), allowance)
+    }
+
+    /// Writes `bytes`, giving up when `allowance` is spent: this end of the worker's input does not
+    /// block, so a write the worker has left no room for is a wait bounded as every read's is. A
+    /// request that fits is written without asking the clock.
+    #[cfg(unix)]
+    fn write_within(
+        &mut self,
+        mut bytes: &[u8],
+        allowance: &Allowance,
+    ) -> Result<(), SandboxError> {
+        while !bytes.is_empty() {
+            match self.to_worker.write(bytes) {
+                Ok(0) => return Err(self.explain(std::io::ErrorKind::WriteZero.into())),
+                Ok(count) => bytes = bytes.get(count..).unwrap_or_default(),
+                Err(error) => match error.kind() {
+                    std::io::ErrorKind::WouldBlock => self.wait_for_room(allowance)?,
+                    std::io::ErrorKind::Interrupted => {}
+                    _ => return Err(self.explain(error)),
+                },
+            }
+        }
+        Ok(())
+    }
+
+    /// Waits until the worker's input takes more, or for as long as `allowance` lets one wait last.
+    /// Either way the write is tried again, and the allowance is asked before the next wait.
+    #[cfg(unix)]
+    fn wait_for_room(&self, allowance: &Allowance) -> Result<(), SandboxError> {
+        use rustix::event::{PollFd, PollFlags, poll};
+
+        let timeout = timespec(allowance.next_wait()?);
+        let mut fds = [PollFd::new(&self.to_worker, PollFlags::OUT)];
+        match poll(&mut fds, Some(&timeout)) {
+            Ok(_) | Err(rustix::io::Errno::INTR) => Ok(()),
+            Err(error) => Err(SandboxError::Connection(error.into())),
+        }
     }
 
     /// Fills `buffer`, giving up when `allowance` is spent.
@@ -1248,15 +1322,11 @@ impl Connection {
         buffer: &mut [u8],
         allowance: &Allowance,
     ) -> Result<(), SandboxError> {
-        use rustix::event::{PollFd, PollFlags, Timespec, poll};
+        use rustix::event::{PollFd, PollFlags, poll};
 
         let mut filled = 0;
         while filled < buffer.len() {
-            let remaining = allowance.next_wait()?;
-            let timeout = Timespec {
-                tv_sec: remaining.as_secs().try_into().unwrap_or(i64::MAX),
-                tv_nsec: remaining.subsec_nanos().into(),
-            };
+            let timeout = timespec(allowance.next_wait()?);
             let mut fds = [PollFd::new(&self.from_worker, PollFlags::IN)];
             match poll(&mut fds, Some(&timeout)) {
                 // The wait ended with nothing to read, or a signal ended it; either way the
@@ -1290,7 +1360,8 @@ impl Connection {
     /// speed.** `poll` is POSIX and Windows has no equivalent that reaches a `ChildStdout`, so
     /// the only portable way to bound a read is to do it somewhere the timeout can be waited
     /// for: [`Connection::start`] moves the pipe onto a reader thread that pushes chunks down a
-    /// channel, and this waits on the channel with what is left of the budget.
+    /// channel that holds a few of them, and this waits on the channel with what is left of the
+    /// budget (`piped`).
     ///
     /// What that costs is one thread per worker, which is at most the pool's size for a
     /// process ([`POOL`]) — and it ends when the worker's output closes. What it
@@ -1340,19 +1411,24 @@ impl Connection {
         Ok(())
     }
 
-    /// Waits for a worker whose output has closed, and says how it ended.
+    /// Ends a worker whose output or input has closed, waits for it and says how it ended.
     ///
-    /// Blocking, and deliberately: a status sampled with `try_wait` the instant the pipe
+    /// **Waited for and not sampled**: a status asked for with `try_wait` the instant the pipe
     /// closes is usually not there yet, so the same failed allocation reported itself as
     /// `SIGABRT` on one run and as an anonymous closed pipe on the next. A diagnosis that
-    /// depends on scheduling is worse than no diagnosis, because it is believed. The wait is
-    /// bounded by the fact that a process which has closed its standard output is on its way
-    /// out already.
+    /// depends on scheduling is worse than no diagnosis, because it is believed.
+    ///
+    /// **And killed before the wait**, because a closed output is the worker's to choose: one that
+    /// closes its standard output and keeps running would hold this wait, and the thread that
+    /// asked, for as long as it liked. A worker that closed its output on the way out is already
+    /// exiting with a status the kernel keeps, so the kill changes no answer (ADR 3943).
     fn died(&mut self) -> SandboxError {
         // The watch ends before the wait reaps the worker, and keeps what it found (`watch`).
         if let Some(watch) = self.watch.as_mut() {
             watch.end();
         }
+        // A worker already gone is the outcome asked for.
+        let _ = self.child.kill();
         let detail = match self.child.wait() {
             Ok(status) => describe_exit(status),
             Err(error) => format!("and its status could not be read: {error}"),
@@ -1362,11 +1438,16 @@ impl Connection {
         }
     }
 
-    /// `detail`, with the watch's reason in front of it where the watch is what stopped the worker:
-    /// a `SIGKILL` alone does not say that the ceiling was the reason.
-    fn why_stopped(&self, detail: String) -> String {
-        match self.watch.as_ref().and_then(watch::Watch::sentence) {
+    /// `detail`, with the watch's reason in front of it where the watch is what stopped the worker —
+    /// a `SIGKILL` alone does not say that the ceiling was the reason — and the worker's last words
+    /// behind it where it said any. For a worker that has been waited for (`last_words`).
+    fn why_stopped(&mut self, detail: String) -> String {
+        let detail = match self.watch.as_ref().and_then(watch::Watch::sentence) {
             Some(sentence) => format!("{sentence}; {detail}"),
+            None => detail,
+        };
+        match self.last_words.take().and_then(last_words::LastWords::take) {
+            Some(said) => format!("{detail}, saying: {said}"),
             None => detail,
         }
     }
@@ -1375,8 +1456,17 @@ impl Connection {
     ///
     /// A closed pipe on its own says nothing useful. The exit status says whether the worker
     /// aborted on a failed allocation, was killed by its own seccomp filter, or simply
-    /// exited — three very different events that all arrive here as `EPIPE`.
+    /// exited — three very different events that all arrive here as `EPIPE`, or as `ECONNRESET`
+    /// where it left part of a request unread. Its input is as much the worker's to close as its
+    /// output is, so it is ended and waited for as [`Self::died`] does: a status only sampled is
+    /// usually not there yet for a worker that died while it was being written to.
     fn explain(&mut self, error: std::io::Error) -> SandboxError {
+        if matches!(
+            error.kind(),
+            std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset
+        ) {
+            return self.died();
+        }
         match self.child.try_wait() {
             Ok(Some(status)) => SandboxError::WorkerDied {
                 detail: self.why_stopped(describe_exit(status)),
@@ -1471,6 +1561,15 @@ struct Bounds {
     response: usize,
     /// The processor time one request may spend ([`clock`]).
     processor: Duration,
+}
+
+/// `wait` as `poll` takes it.
+#[cfg(unix)]
+fn timespec(wait: Duration) -> rustix::event::Timespec {
+    rustix::event::Timespec {
+        tv_sec: wait.as_secs().try_into().unwrap_or(i64::MAX),
+        tv_nsec: wait.subsec_nanos().into(),
+    }
 }
 
 /// Describes how a worker ended, naming the signal where the platform has one.

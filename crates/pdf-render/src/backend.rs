@@ -340,6 +340,23 @@ pub enum BackendError {
         /// Configured maximum.
         limit: usize,
     },
+    /// Soft masks nest deeper than [`MAX_GROUP_DEPTH`]: each drawn through the next, which a
+    /// backend evaluates by recursing ([`crate::mask_nesting`]).
+    #[error("soft masks nest {depth} deep, over the limit of {limit}")]
+    SoftMasksTooDeep {
+        /// Depth that was reached.
+        depth: usize,
+        /// Configured maximum.
+        limit: usize,
+    },
+    /// A soft mask is drawn through itself, or through a mask registered after it, which no list
+    /// built by [`crate::DisplayList::add_soft_mask`]'s callers holds and which evaluating would
+    /// follow for ever.
+    #[error("soft mask {mask:?} is drawn through before it is defined")]
+    SoftMaskOutOfOrder {
+        /// The mask that was named.
+        mask: crate::SoftMaskId,
+    },
     /// Compositing the list's transparency groups would blit more than
     /// [`crate::group_cost::MAX_GROUP_BLIT_PIXELS`] pixels.
     ///

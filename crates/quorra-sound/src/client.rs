@@ -115,24 +115,25 @@ impl Helper {
     /// ended before it said anything, [`HelperError::NoDevice`] where it could not open the device,
     /// and [`HelperError::Silent`] where it did not answer in time.
     pub fn spawn(program: &Path) -> Result<Self, HelperError> {
-        let mut child = Command::new(program)
+        let mut command = Command::new(program);
+        command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             // The helper's own diagnostics, and the audio library's, go where the window's go.
-            .stderr(Stdio::inherit())
-            .spawn()
-            .map_err(|source| {
-                if source.kind() == std::io::ErrorKind::NotFound {
-                    HelperError::Missing {
-                        program: program.to_path_buf(),
-                    }
-                } else {
-                    HelperError::Unstarted {
-                        program: program.to_path_buf(),
-                        source,
-                    }
+            .stderr(Stdio::inherit());
+        // The helper outlives the window's workers, so it may hold none of their pipes (ADR 9740).
+        let mut child = windows_sandbox::spawn_apart(&mut command).map_err(|source| {
+            if source.kind() == std::io::ErrorKind::NotFound {
+                HelperError::Missing {
+                    program: program.to_path_buf(),
                 }
-            })?;
+            } else {
+                HelperError::Unstarted {
+                    program: program.to_path_buf(),
+                    source,
+                }
+            }
+        })?;
         let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
             let _ = child.kill();
             let _ = child.wait();

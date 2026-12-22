@@ -491,3 +491,79 @@ fn every_budget_comes_back_as_it_went() {
         );
     }
 }
+
+/// The realm refuses a script a number outside its member's range, and the realm is in the worker:
+/// the reader of its answer asks the same, so that no NaN is stored on a field, where §7.3.3 has no
+/// syntax to save one.
+#[test]
+fn a_number_no_script_may_state_is_refused_where_the_answer_is_read() {
+    use pdf_model::destination::View;
+    use pdf_model::view::ViewChange;
+
+    let property = |property| ScriptEdit::Property {
+        field: "Total".to_owned(),
+        widget: None,
+        property,
+    };
+    let view = |change| ScriptEdit::View { change };
+    let decoded = |edit: ScriptEdit| {
+        decode_outcome(&encode_outcome(&Outcome {
+            edits: vec![edit],
+            ..outcome()
+        }))
+    };
+    let nan = f64::NAN;
+    let infinite = f64::INFINITY;
+    for refused in [
+        property(Property::LineWidth(nan)),
+        property(Property::LineWidth(infinite)),
+        property(Property::LineWidth(-1.0)),
+        property(Property::TextSize(nan)),
+        property(Property::TextSize(-1.0)),
+        property(Property::TextSize(32768.0)),
+        property(Property::FillColor(Colour::Gray(nan))),
+        property(Property::StrokeColor(Colour::Rgb([0.0, infinite, 0.0]))),
+        property(Property::TextColor(Colour::Cmyk([0.0, 0.0, 0.0, nan]))),
+        view(ViewChange::Zoom(nan)),
+        view(ViewChange::Zoom(8.0)),
+        view(ViewChange::Scroll {
+            page: 0,
+            x: 1.0,
+            y: nan,
+        }),
+        view(ViewChange::Destination {
+            page: 0,
+            view: View::FitH {
+                top: Some(f32::NAN),
+            },
+        }),
+        view(ViewChange::Destination {
+            page: 0,
+            view: View::FitR {
+                rect: [0.0, 0.0, f32::INFINITY, 1.0],
+            },
+        }),
+    ] {
+        let said = format!("{refused:?}");
+        assert!(
+            matches!(decoded(refused), Err(WireError::Invalid(_))),
+            "{said}"
+        );
+    }
+    for admitted in [
+        property(Property::LineWidth(0.0)),
+        property(Property::LineWidth(12.5)),
+        property(Property::TextSize(0.0)),
+        property(Property::TextSize(32767.0)),
+        property(Property::FillColor(Colour::Rgb([0.0, 0.5, 1.0]))),
+        view(ViewChange::Zoom(6400.0)),
+        view(ViewChange::Zoom(8.33)),
+        view(ViewChange::Destination {
+            page: 0,
+            view: View::FitH { top: None },
+        }),
+    ] {
+        let read = decoded(admitted.clone()).expect("a number the realm admits");
+        assert_eq!(read.edits, vec![admitted]);
+    }
+}

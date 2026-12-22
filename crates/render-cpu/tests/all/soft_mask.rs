@@ -230,3 +230,64 @@ fn an_alpha_mask_reads_the_groups_alpha_rather_than_its_colour() {
         "half the red over white should be about [255, 128, 128], not {pixel:?}"
     );
 }
+
+/// A mask drawn through itself, one drawn through the mask after it, and a chain longer than a
+/// backend follows are each refused before a pixel is drawn. A mask is evaluated by recursing
+/// where a command names it, so any of the three followed would be the caller's stack.
+#[test]
+fn a_mask_that_reaches_itself_or_nests_too_deep_is_refused() {
+    let mask_through = |mask: Option<pdf_render::SoftMaskId>| SoftMask {
+        commands: vec![fill(Color::WHITE, mask)],
+        kind: SoftMaskKind::Alpha,
+        transfer: None,
+        luminance: None,
+        black: None,
+    };
+    let refusal = |list: &DisplayList| {
+        let target = TargetSpec::for_page(list, 1.0, 1 << 20).expect("a valid target");
+        match CpuRasterizer::new().rasterize(list, target) {
+            Err(render_cpu::CpuRasterError::Target(refusal)) => refusal,
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+    };
+
+    for named in [0, 1] {
+        let mask = pdf_render::SoftMaskId::new(named);
+        let mut list = DisplayList::new(Size::new(PAGE, PAGE));
+        for through in [Some(mask), None] {
+            list.add_soft_mask(mask_through(through))
+                .expect("room for a mask");
+        }
+        list.push(fill(Color::BLACK, Some(pdf_render::SoftMaskId::new(0))));
+        assert_eq!(
+            refusal(&list),
+            pdf_render::BackendError::SoftMaskOutOfOrder { mask }
+        );
+    }
+
+    let mut chain = DisplayList::new(Size::new(PAGE, PAGE));
+    let mut last = None;
+    for _ in 0..pdf_render::MAX_GROUP_DEPTH {
+        last = Some(
+            chain
+                .add_soft_mask(mask_through(last))
+                .expect("room for a mask"),
+        );
+    }
+    let mut deeper = chain.clone();
+    chain.push(fill(Color::BLACK, last));
+    // Every link is opaque white over the whole page, so the bound itself draws the black through.
+    assert_eq!(centre_pixel(&chain), [0, 0, 0, 255]);
+
+    let past = deeper
+        .add_soft_mask(mask_through(last))
+        .expect("room for a mask");
+    deeper.push(fill(Color::BLACK, Some(past)));
+    assert_eq!(
+        refusal(&deeper),
+        pdf_render::BackendError::SoftMasksTooDeep {
+            depth: pdf_render::MAX_GROUP_DEPTH + 1,
+            limit: pdf_render::MAX_GROUP_DEPTH,
+        }
+    );
+}

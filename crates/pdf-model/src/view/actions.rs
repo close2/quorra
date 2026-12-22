@@ -7,8 +7,8 @@ use pdf_syntax::{Document, ObjectId};
 
 use crate::action::{Action, Hide, HideTarget, ResetForm, ResetTarget};
 
-use super::field_tree::{widgets_by_field_name, widgets_under};
-use super::{Request, ViewState};
+use super::field_tree::{of_every_field, widgets_by_field_name, widgets_under};
+use super::{QualifiedName, Request, ViewState};
 
 impl ViewState {
     /// Performs one action, and answers what it asks of the viewer.
@@ -129,10 +129,11 @@ impl ViewState {
     /// and what an import replaced go with it: the clause sets `/V` to `/DV` whatever `/V` was,
     /// and [`ViewState::annotation`] reads a person's edit first (ADR 1796).
     pub(super) fn reset_form(&mut self, document: &Document, action: &ResetForm) {
-        let table = widgets_by_field_name(document);
-        let reached = Self::reached_by_reset(document, &table, action);
-        self.forget_statements(&table, &reached);
-        self.reset.extend(reached);
+        of_every_field(document, |table| {
+            let reached = Self::reached_by_reset(document, table, action);
+            self.forget_statements(table, &reached);
+            self.reset.extend(reached);
+        });
     }
 
     /// The widgets one reset-form action reaches, by Table 241's and Table 242's three shapes.
@@ -144,17 +145,16 @@ impl ViewState {
         let Some(fields) = &action.fields else {
             return table.values().flatten().copied().collect();
         };
-        let named: BTreeSet<ObjectId> = fields
-            .iter()
-            .flat_map(|target| match target {
-                ResetTarget::Field(id) => widgets_under(document, *id),
-                ResetTarget::Name(name) => table
-                    .iter()
-                    .filter(|(candidate, _)| candidate.is_or_is_below(name))
-                    .flat_map(|(_, widgets)| widgets.iter().copied())
-                    .collect(),
-            })
+        let mut named: BTreeSet<ObjectId> = table
+            .at_or_below(fields.iter().filter_map(ResetTarget::name))
+            .into_iter()
+            .filter_map(|index| table.entry(index))
+            .flat_map(|(_, widgets)| widgets.iter().copied())
             .collect();
+        named.extend(widgets_under(
+            document,
+            fields.iter().filter_map(ResetTarget::field),
+        ));
         if action.exclude {
             table
                 .values()
@@ -184,12 +184,15 @@ impl ViewState {
             self.imported.remove(widget);
             self.reset.remove(widget);
         }
-        for (name, held) in table {
-            if held.iter().any(|widget| widgets.contains(widget)) {
-                self.uncommitted.remove(name);
-                self.chosen.remove(name);
-            }
-        }
+        // The fields with a statement of their own to forget, and not every field: there are as many
+        // as a person has been typing into or chosen a file for.
+        let stands = |name: &QualifiedName| {
+            !table
+                .widgets_of(name)
+                .is_some_and(|held| held.iter().any(|widget| widgets.contains(widget)))
+        };
+        self.uncommitted.retain(|name, _| stands(name));
+        self.chosen.retain(|name, _| stands(name));
     }
 
     /// Whether this widget's value has been reset to its default (§12.7.6.3).

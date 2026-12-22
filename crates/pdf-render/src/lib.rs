@@ -37,6 +37,7 @@ pub mod grid_fit;
 pub mod group_cost;
 pub mod lattice;
 pub mod lattice_reach;
+pub mod mask_nesting;
 pub mod medium;
 pub mod mitre;
 pub mod outline;
@@ -87,6 +88,7 @@ pub use group_cost::{
     group_blit_demand,
 };
 pub use lattice::{Lattice, MAX_DISTORTION, TilingType, snap_lattice, snap_steps};
+pub use mask_nesting::{check_mask_nesting, mask_depth};
 pub use medium::{
     Medium, SURROUND, crop_area, crop_pixels, crop_to_page, impose_on_medium, impose_within,
     medium_bytes, page_area,

@@ -3,7 +3,7 @@
 //! [`crate::lockdown`] is the front door and holds the vocabulary; this is what it calls on
 //! Windows. Unlike Linux's filter and macOS's profile, nothing here is *installed* by the worker:
 //! Windows lays each layer on at creation, from the process that starts it — the job object's
-//! committed-memory ceiling, win32k's system calls refused, the `AppContainer` with no capability
+//! committed-memory ceiling and its limit of one process, win32k's system calls refused, the `AppContainer` with no capability
 //! and the restricted token, by `windows-sandbox` (`crate::Connection`'s start). A process cannot
 //! give itself an `AppContainer`, and the win32k policy set on a running process was refused once
 //! `user32.dll` was loaded (ADR 5157), so the start is the only place they can be had. What the
@@ -22,6 +22,7 @@ pub(crate) fn read_back() -> Confinement {
         app_container: windows_sandbox::in_app_container().unwrap_or(false),
         win32k_refused: windows_sandbox::win32k_refused().is_ok(),
         restricted_token: windows_sandbox::token_is_restricted().is_ok(),
+        sole_process: windows_sandbox::job_admits_no_other_process().unwrap_or(false),
     };
     Confinement {
         landlock: LandlockLevel::Unavailable,

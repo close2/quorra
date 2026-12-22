@@ -695,6 +695,7 @@ fn the_confined_viewer_reports_every_windows_layer_and_its_profile_s_ceiling() {
             app_container: true,
             win32k_refused: true,
             restricted_token: true,
+            sole_process: true,
         }),
         "every layer, the container where this build directory grants it (ADR 5197)"
     );

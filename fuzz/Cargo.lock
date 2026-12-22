@@ -1990,6 +1990,7 @@ dependencies = [
  "render-cpu",
  "sha2",
  "thiserror",
+ "windows-sandbox",
 ]
 
 [[package]]
@@ -2249,6 +2250,7 @@ name = "quorra-sound"
 version = "0.1.0"
 dependencies = [
  "thiserror",
+ "windows-sandbox",
 ]
 
 [[package]]

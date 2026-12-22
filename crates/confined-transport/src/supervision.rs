@@ -1,10 +1,12 @@
 //! The child, and the two things a host needs of it: the ability to end it, and its last words.
 
-use std::io::{Read, Write as _};
+use std::io::Read;
 use std::path::PathBuf;
 use std::process::{Child, ExitStatus};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+
+use pdf_sandbox::last_words::LastWords;
 
 /// What a host holds so that it can end a confined worker from another thread.
 ///
@@ -39,8 +41,7 @@ impl Canceller {
         Self(Arc::new(Supervision {
             cancelled: AtomicBool::new(false),
             worker: Mutex::new(None),
-            said: Arc::default(),
-            listener: Mutex::new(None),
+            words: Mutex::new(None),
         }))
     }
 
@@ -99,18 +100,14 @@ impl Canceller {
             }
             None => "and it had already been waited for".to_owned(),
         };
-        // The worker's standard error closes when the worker does, so this thread has already
-        // ended or is about to; joining it is what makes the tail complete rather than partial.
-        let listener = self
+        // Taken after the wait, which is what makes the tail whole rather than partial.
+        let words = self
             .0
-            .listener
+            .words
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
-        if let Some(handle) = listener {
-            let _ = handle.join();
-        }
-        match self.0.said.take() {
+        match words.and_then(LastWords::take) {
             Some(said) => format!("{ended}, saying: {said}"),
             None => ended,
         }
@@ -178,24 +175,8 @@ impl Canceller {
         stderr: Option<impl Read + Send + 'static>,
     ) {
         if let Some(stderr) = stderr {
-            let said = Arc::clone(&self.0.said);
-            match std::thread::Builder::new()
-                .name(format!("{program} diagnostics"))
-                .spawn(move || listen(stderr, &said))
-            {
-                Ok(handle) => {
-                    *self
-                        .0
-                        .listener
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner) = Some(handle);
-                }
-                // A host that cannot start a thread still gets a worker: what it loses is the
-                // worker's own words, not the worker. Said out loud rather than swallowed.
-                Err(error) => {
-                    eprintln!("{program}: its diagnostics will not be collected: {error}");
-                }
-            }
+            *self.0.words.lock().unwrap_or_else(PoisonError::into_inner) =
+                LastWords::listen(program, stderr);
         }
         *self.0.worker() = Some(worker);
     }
@@ -265,10 +246,9 @@ struct Supervision {
     cancelled: AtomicBool,
     /// The worker, from the moment it is spawned until it has been waited for.
     worker: Mutex<Option<Worker>>,
-    /// What the worker wrote to its standard error, and the thread collecting it.
-    said: Arc<LastWords>,
-    /// That thread, until it has been joined.
-    listener: Mutex<Option<std::thread::JoinHandle<()>>>,
+    /// What the worker says on its standard error, from the moment it is adopted until it is
+    /// reaped.
+    words: Mutex<Option<LastWords>>,
 }
 
 impl Supervision {
@@ -284,111 +264,13 @@ impl Supervision {
     }
 }
 
-/// The last thing the worker said before it stopped.
-///
-/// # Why the host keeps this at all
-///
-/// **A worker that is killed cannot report why**, and the two ways it is killed are the two that
-/// most have to be explained: the seccomp filter, which is a signal number the host can name, and
-/// the address-space ceiling, which is not. `RLIMIT_AS` makes an allocation fail; the standard
-/// library prints one line and aborts; the host sees `SIGABRT` and has no way to tell that from
-/// any other abort. The line is the diagnosis, and it was going to the operator's terminal rather
-/// than to the program that has to say something to a person.
-///
-/// # Why the pipe replaced an inherited descriptor, which is a finding rather than a preference
-///
-/// The worker's standard error used to be inherited, on the reasoning that a worker that dies
-/// should say so where an operator can see it. **`RLIMIT_FSIZE` is 0 in the confinement, and that
-/// makes the reasoning false exactly where an operator would be looking**: where the host's own
-/// standard error is a *file* — every logged deployment — the worker's first write to it raises
-/// `SIGXFSZ` and kills it before a character is printed. Measured (ADR 0597): the same document,
-/// the same worker, stderr a pipe gives `killed by signal 6` and the allocation message; stderr a
-/// file gives `killed by signal 25` and total silence, which names the wrong cause and explains
-/// nothing.
-///
-/// Everything read here is still written on to this process's own standard error, so an operator
-/// watching a terminal sees exactly what they saw before. What is new is that the host keeps a
-/// copy.
-#[derive(Debug, Default)]
-struct LastWords {
-    /// The tail of what was written, bounded so that a chatty worker cannot cost the host memory.
-    tail: Mutex<String>,
-}
-
-impl LastWords {
-    /// How much of the worker's diagnostics to keep, in bytes.
-    ///
-    /// The interesting message is one line and libstd's allocation failure is two. Four kilobytes
-    /// is far past both and is a bound rather than a budget: what a host prints to a person is a
-    /// sentence, not a log.
-    const KEPT: usize = 4096;
-
-    /// Adds what the worker just said, keeping the end of it.
-    fn push(&self, said: &str) {
-        let mut tail = self.tail.lock().unwrap_or_else(PoisonError::into_inner);
-        tail.push_str(said);
-        if tail.len() > Self::KEPT {
-            // On a character boundary, because the tail is a `String` and half a code point is
-            // not one. `drain` on a range that splits one would panic.
-            let wanted = tail.len().saturating_sub(Self::KEPT);
-            let cut = tail
-                .char_indices()
-                .find(|(index, _)| *index >= wanted)
-                .map_or(tail.len(), |(index, _)| index);
-            drop(tail.drain(..cut));
-        }
-    }
-
-    /// What was said, as one line, or `None` where the worker said nothing.
-    ///
-    /// Newlines become `; ` because this is appended to a sentence a host prints, and a diagnosis
-    /// that arrives as three lines in the middle of one is harder to read than the same words in
-    /// a row.
-    fn take(&self) -> Option<String> {
-        let mut tail = self.tail.lock().unwrap_or_else(PoisonError::into_inner);
-        let said = std::mem::take(&mut *tail);
-        let joined = said
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty())
-            .collect::<Vec<_>>()
-            .join("; ");
-        (!joined.is_empty()).then_some(joined)
-    }
-}
-
-/// Reads the worker's standard error to its end, echoing it and keeping the tail.
-///
-/// Its own thread because the alternative is a deadlock: a host that read the worker's diagnostics
-/// only when it had already stopped would leave them in a pipe, and a worker blocked writing to a
-/// full pipe is a worker that never answers the frame the host is blocked reading.
-fn listen(mut stderr: impl Read, said: &Arc<LastWords>) {
-    let mut buffer = [0u8; 4096];
-    loop {
-        match stderr.read(&mut buffer) {
-            Ok(0) | Err(_) => break,
-            Ok(read) => {
-                let Some(chunk) = buffer.get(..read) else {
-                    break;
-                };
-                // Still the operator's, since losing the terminal copy would trade one silence
-                // for another — but escaped, because the worker chose these bytes and a terminal
-                // obeys an escape sequence (review 2385's W02, ADR 4040).
-                let shown = crate::untrusted::lines(chunk);
-                let _ = std::io::stderr().write_all(shown.as_bytes());
-                said.push(&shown);
-            }
-        }
-    }
-}
-
 /// Describes how a worker ended, naming the signal where the platform has one.
 ///
 /// `SIGSYS` is the interesting one and it is the seccomp filter firing: the confined process
 /// attempted something no page and no generated file needs. A platform with no filter cannot
 /// produce that diagnosis and does not pretend to.
 ///
-/// **A number is not a diagnosis, which is why `LastWords` exists beside this.** The two ways a
+/// **A number is not a diagnosis, which is why [`LastWords`] is reported beside this.** The two ways a
 /// confinement ends a worker that are not the filter both arrive here as numbers that name the
 /// mechanism rather than the cause: `SIGABRT` for an allocation `RLIMIT_AS` refused, and —
 /// before the worker's standard error became a pipe — `SIGXFSZ` for the worker's attempt to *say*
@@ -450,59 +332,4 @@ pub enum ProgramMissing {
     /// This process cannot say where it is, so there is nowhere to search.
     #[error("this process cannot say where it is: {0}")]
     Unlocatable(#[source] std::io::Error),
-}
-
-#[cfg(test)]
-mod tests {
-    use super::LastWords;
-
-    /// Review 2385's W02: a worker that writes an OSC 52 (the clipboard) and a right-to-left
-    /// override to its standard error leaves last words with neither in them, only their escapes.
-    /// A real child, so that what is tested is what `listen` reads from a pipe.
-    #[cfg(unix)]
-    #[test]
-    fn a_dying_worker_s_escape_sequences_reach_its_last_words_escaped() {
-        use super::listen;
-        use std::sync::Arc;
-
-        let mut child = std::process::Command::new("sh")
-            .args([
-                "-c",
-                r"printf '\033]52;c;aGk=\007dying \342\200\256here\n' >&2",
-            ])
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .expect("sh runs");
-        let stderr = child.stderr.take().expect("piped");
-        let words = Arc::new(LastWords::default());
-        listen(stderr, &words);
-        child.wait().expect("sh ends");
-        let kept = words.take().expect("the worker said something");
-        assert!(
-            !kept.chars().any(crate::untrusted::escaped),
-            "no control or bidi character in {kept:?}"
-        );
-        assert_eq!(kept, r"\u{1b}]52;c;aGk=\u{7}dying \u{202e}here");
-    }
-
-    #[test]
-    fn a_tail_is_kept_and_joined_into_one_sentence() {
-        let words = LastWords::default();
-        words.push("first line\n");
-        words.push("second line\n");
-        assert_eq!(words.take().as_deref(), Some("first line; second line"));
-        assert_eq!(words.take(), None);
-    }
-
-    /// A chatty worker cannot cost the host memory, and the cut lands on a character boundary.
-    #[test]
-    fn a_chatty_worker_costs_a_bounded_tail() {
-        let words = LastWords::default();
-        for _ in 0..100 {
-            words.push(&"é".repeat(100));
-        }
-        let kept = words.take().expect("something was said");
-        assert!(kept.len() <= LastWords::KEPT + 200, "{}", kept.len());
-        assert!(kept.chars().all(|character| character == 'é'));
-    }
 }

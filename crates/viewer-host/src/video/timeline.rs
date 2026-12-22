@@ -96,8 +96,8 @@ impl Timeline {
     pub(super) fn length(&self) -> Option<Duration> {
         match self.simple {
             Simple::Infinite => None,
-            Simple::Stated(stated) => Some(stated.mul_f64(self.fraction)),
-            Simple::Intrinsic => self.intrinsic.map(|whole| whole.mul_f64(self.fraction)),
+            Simple::Stated(stated) => Some(share(stated, self.fraction)),
+            Simple::Intrinsic => self.intrinsic.map(|whole| share(whole, self.fraction)),
         }
     }
 
@@ -123,7 +123,7 @@ impl Timeline {
                 let whole = self
                     .section
                     .map_or(pictures_end, |section| section.min(pictures_end));
-                whole.mul_f64(self.fraction)
+                share(whole, self.fraction)
             })),
         }
     }
@@ -175,6 +175,18 @@ impl Timeline {
 /// are never negative, and the reading in `pdf_model::media` has already refused one that is.
 fn seconds(seconds: f64) -> Duration {
     Duration::try_from_secs_f64(seconds.max(0.0)).unwrap_or(Duration::MAX)
+}
+
+/// `fraction` of `whole`, held to what a span counts as [`seconds`] holds it.
+///
+/// `Duration::mul_f64` panics past [`Duration::MAX`], and even a whole share of that length is past
+/// it: as an `f64` it rounds up to 2⁶⁴ seconds. A document may state any number as a duration, so
+/// the whole is answered as it stands and a share that cannot be counted is the longest span.
+fn share(whole: Duration, fraction: f64) -> Duration {
+    if fraction >= 1.0 {
+        return whole;
+    }
+    Duration::try_from_secs_f64(whole.as_secs_f64() * fraction).unwrap_or(Duration::MAX)
 }
 
 #[cfg(test)]
@@ -260,6 +272,23 @@ mod tests {
         assert!(!empty.pass_over(Duration::ZERO));
         let nothing = Timeline::new(&playing(Section::WHOLE, SimpleDuration::Seconds(0.0), 0.0));
         assert_eq!(nothing.cut(), Some(Duration::ZERO));
+    }
+
+    /// §13.2.5's Table 291 bounds no duration, so a stated one may be past what a [`Duration`]
+    /// counts: it is the longest span there is, whole or in part, and the last picture is held.
+    #[test]
+    fn a_duration_past_what_a_span_counts_is_held_and_ends_nothing() {
+        let whole = Timeline::new(&playing(Section::WHOLE, SimpleDuration::Seconds(1e20), 1.0));
+        assert_eq!(whole.length(), Some(Duration::MAX));
+        assert_eq!(whole.ends(ms(1200)), Some(Duration::MAX));
+        let part = Timeline::new(&playing(Section::WHOLE, SimpleDuration::Seconds(1e20), 0.5));
+        let half = part.length().expect("a stated duration is known");
+        assert!(half > Duration::MAX / 4 && half < Duration::MAX);
+        // The pictures' own length comes from the media worker, and a section from the document.
+        let mut learned = Timeline::new(&playing(Section::WHOLE, SimpleDuration::Intrinsic, 3.0));
+        assert_eq!(learned.ends(Duration::MAX), Some(Duration::MAX));
+        assert!(learned.pass_over(Duration::MAX));
+        assert_eq!(learned.length(), Some(Duration::MAX));
     }
 
     /// The pictures and the sound agree at every cut: for a section of 0.25 s to 1.75 s, a stated

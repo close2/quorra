@@ -22,6 +22,7 @@ use pdf_model::view::{
 };
 use pdf_model::viewer_preferences::PageLayout;
 
+use crate::numbers::{is_line_width, is_text_size, is_zoom_percent};
 use crate::{
     Answer, Button, Buttons, Ending, Event, Exceeded, Icon, Outcome, Question, Refusal,
     RefusalKind, Request,
@@ -82,7 +83,7 @@ pub enum WireError {
     /// The version byte is not [`VERSION`].
     #[error("the message is version {0}, and this reads version {VERSION}")]
     Version(u8),
-    /// A tag or a boolean has a value no encoding uses.
+    /// A tag, a boolean or a number a script stated has a value no encoding uses.
     #[error("the message's {0} has a value no encoding uses")]
     Invalid(&'static str),
     /// A string is not UTF-8; the cause says where its bytes stop being UTF-8.
@@ -1192,9 +1193,32 @@ impl<'a> Reader<'a> {
         Ok(f64::from_le_bytes(self.array()?))
     }
 
+    /// An `f64` that `admitted` admits: a number a script stated, asked here what the realm asked
+    /// of it, because the realm's own answer is the worker's word (`crate::numbers`).
+    fn stated(
+        &mut self,
+        admitted: impl Fn(f64) -> bool,
+        what: &'static str,
+    ) -> Result<f64, WireError> {
+        let value = self.f64()?;
+        admitted(value)
+            .then_some(value)
+            .ok_or(WireError::Invalid(what))
+    }
+
     /// An `f32`.
     fn f32(&mut self) -> Result<f32, WireError> {
         Ok(f32::from_le_bytes(self.array()?))
+    }
+
+    /// An `f32` of a destination's view, which Table 149 makes a coordinate or a magnification and
+    /// so a number: `pdf_model::destination` keeps none a document states that is not finite.
+    fn view_number(&mut self) -> Result<f32, WireError> {
+        let value = self.f32()?;
+        value
+            .is_finite()
+            .then_some(value)
+            .ok_or(WireError::Invalid("destination view's number"))
     }
 
     /// A count of items, no more than [`MAX_ITEMS`].
@@ -1249,7 +1273,7 @@ impl<'a> Reader<'a> {
         let count = self.u8()?;
         let mut components = [0.0_f64; 4];
         for slot in components.iter_mut().take(usize::from(count)) {
-            *slot = self.f64()?;
+            *slot = self.stated(f64::is_finite, "colour")?;
         }
         Ok(match count {
             0 => Colour::Transparent,
@@ -1573,8 +1597,8 @@ impl<'a> Reader<'a> {
             10 => Property::Caption(self.tagged(&FACES, "face")?, self.string()?),
             11 => Property::Style(self.tagged(&Glyph::ALL, "style")?),
             12 => Property::Options(self.options()?),
-            13 => Property::LineWidth(self.f64()?),
-            14 => Property::TextSize(self.f64()?),
+            13 => Property::LineWidth(self.stated(is_line_width, "line width")?),
+            14 => Property::TextSize(self.stated(is_text_size, "text size")?),
             15 => Property::TextFont(FontName {
                 base: self.string()?,
                 resource: self.string()?,
@@ -1599,13 +1623,13 @@ impl<'a> Reader<'a> {
     /// One change a script asked of the window's view.
     fn view_change(&mut self) -> Result<ViewChange, WireError> {
         Ok(match self.u8()? {
-            0 => ViewChange::Zoom(self.f64()?),
+            0 => ViewChange::Zoom(self.stated(is_zoom_percent, "zoom")?),
             1 => ViewChange::ZoomType(self.tagged(&ZoomType::ALL, "zoom type")?),
             2 => ViewChange::Layout(self.tagged(&LAYOUTS, "layout")?),
             3 => ViewChange::Scroll {
                 page: self.u32()?,
-                x: self.f64()?,
-                y: self.f64()?,
+                x: self.stated(f64::is_finite, "scroll")?,
+                y: self.stated(f64::is_finite, "scroll")?,
             },
             4 => ViewChange::Destination {
                 page: self.u32()?,
@@ -1632,7 +1656,12 @@ impl<'a> Reader<'a> {
                 left: self.optional_f32()?,
             },
             4 => View::FitR {
-                rect: [self.f32()?, self.f32()?, self.f32()?, self.f32()?],
+                rect: [
+                    self.view_number()?,
+                    self.view_number()?,
+                    self.view_number()?,
+                    self.view_number()?,
+                ],
             },
             5 => View::FitB,
             6 => View::FitBH {
@@ -1649,7 +1678,7 @@ impl<'a> Reader<'a> {
     fn optional_f32(&mut self) -> Result<Option<f32>, WireError> {
         match self.u8()? {
             0 => Ok(None),
-            1 => Ok(Some(self.f32()?)),
+            1 => Ok(Some(self.view_number()?)),
             _ => Err(WireError::Invalid("number")),
         }
     }

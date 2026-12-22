@@ -56,7 +56,7 @@ impl Channel {
         header: &[u8],
         descriptor: Option<SentDescriptor<'_>>,
     ) -> std::io::Result<()> {
-        use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags};
+        use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage};
 
         let Some(descriptor) = descriptor else {
             return self.socket.write_all(header);
@@ -73,12 +73,20 @@ impl Channel {
             &self.socket,
             &[std::io::IoSlice::new(header)],
             &mut ancillary,
-            SendFlags::empty(),
+            QUIETLY,
         )?;
         self.socket
             .write_all(header.get(sent..).unwrap_or_default())
     }
 }
+
+/// A send that reports a worker gone and does not signal it, as the standard library's own socket
+/// write does: `SIGPIPE` ends a host whose `main` is C's, where nothing has it ignored.
+#[cfg(not(target_vendor = "apple"))]
+const QUIETLY: rustix::net::SendFlags = rustix::net::SendFlags::NOSIGNAL;
+/// Darwin has no such flag, for this send or for the standard library's.
+#[cfg(target_vendor = "apple")]
+const QUIETLY: rustix::net::SendFlags = rustix::net::SendFlags::empty();
 
 impl Write for Channel {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {

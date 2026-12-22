@@ -579,7 +579,9 @@ runs the same arithmetic in its own way:
   `crates/render-cpu/src/compose.rs` chooses over, knockout or the two-stage shaped form; the four
   non-separable modes of §11.3.5.3 are `crates/render-cpu/src/blend.rs`, **written here rather than
   borrowed from `tiny-skia`**, and the GPU lanes' shaders carry their own on purpose (ADR 0047). A soft mask
-  is `crates/render-cpu/src/soft_mask.rs`.
+  is `crates/render-cpu/src/soft_mask.rs`. The marks of a mask may be drawn through masks of their own,
+  each evaluated where it is first named, so `crates/pdf-render/src/mask_nesting.rs` refuses a chain
+  past sixteen, or a mask that reaches itself, before any backend draws (ADR 9733).
   A non-isolated knockout group (§11.4.6) composites each element against the group's initial
   backdrop, so `groups.rs` makes the element's scratch buffers once for the group and puts each
   back over the rows `blend.rs::knockout_average` reports the element touched, which is the same
@@ -619,11 +621,12 @@ flowchart TD
 
 **Maintenance note.** Depends on: `crates/render-cpu/src/groups.rs`,
 `crates/render-cpu/src/compose.rs`, `crates/render-cpu/src/blend.rs`,
-`crates/render-cpu/src/soft_mask.rs`, `crates/pdf-render/src/display_list.rs`,
+`crates/render-cpu/src/soft_mask.rs`, `crates/pdf-render/src/mask_nesting.rs`,
+`crates/pdf-render/src/display_list.rs`,
 `raster/crates/raster-gpu/src/compose.rs`, `raster/crates/raster-gpu/src/shaders/composite.wgsl`,
 `raster/crates/raster-gpu/src/shaders/reduce.wgsl`,
 `crates/pdf-model/src/content/overprint.rs`, `crates/render-cpu/src/live_surfaces.rs`, ADR 0026,
-ADR 0047 and ADR 9151. Redraw it when a group kind
+ADR 0047, ADR 9151 and ADR 9733. Redraw it when a group kind
 changes who owns its buffer, when a third implementation of the blend functions appears, or when the
 page group's handling (§11.4.7) moves.
 

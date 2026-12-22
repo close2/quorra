@@ -39,6 +39,10 @@ impl CpuRasterizer {
     /// the group is evaluated at device resolution, which only a backend knows, while what
     /// the pixels mean is decided once for both.
     ///
+    /// The group's own commands may name masks, which are built from in here, so a chain of masks
+    /// is this function's stack. `depth` counts groups alone; what bounds the chain is
+    /// [`pdf_render::check_mask_nesting`], asked of the whole list before anything is drawn.
+    ///
     /// # Errors
     ///
     /// As [`CpuRasterizer::encode`], plus [`CpuRasterError::UnknownSoftMask`] for an

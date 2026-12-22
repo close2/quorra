@@ -16,6 +16,8 @@ device = ["dep:cpal", "dep:inherited-descriptors"]
 
 [dependencies]
 thiserror.workspace = true
+# `spawn_apart`: the helper is started where it can inherit no worker's pipe on Windows (ADR 9740).
+windows-sandbox.workspace = true
 # The audio output, for the helper program alone (`doc/stack.md`, ADR 3317); the workspace manifest
 # prices it.
 cpal = { workspace = true, optional = true }

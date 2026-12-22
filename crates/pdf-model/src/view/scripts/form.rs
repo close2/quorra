@@ -929,7 +929,7 @@ impl ViewState {
             crate::view::ScriptEdit::Value { field, .. } => !before_the_merge.contains(field),
             _ => true,
         });
-        let applied = self.apply_edits(document, &table, &result.edits);
+        let applied = self.apply_form_values(document, &table, &result.edits);
         self.hold_for_host(activation.overridden, activation.script_tests);
         self.hold_submits(activation.submits);
         let mut changed = applied.values;

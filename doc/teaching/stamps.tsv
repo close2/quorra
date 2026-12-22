@@ -291,7 +291,7 @@ how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content/reader.rs
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content/run.rs	03f9bfc0b68c7af5
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content/text.rs	c9f44fc0fbc06f69
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-render/src/display_list.rs	f330c627e3c40221
-how-a-page-lands-on-the-screen.md	Stage 4	crates/pdf-render/src/backend.rs	ef6457e93a792ed9
+how-a-page-lands-on-the-screen.md	Stage 4	crates/pdf-render/src/backend.rs	d12acdb56ef3a79b
 how-a-page-lands-on-the-screen.md	Stage 4	crates/pdf-render/src/blending.rs	ecf5e6c465957d64
 how-a-page-lands-on-the-screen.md	Stage 4	crates/pdf-render/src/display_list.rs	f330c627e3c40221
 how-a-page-lands-on-the-screen.md	Stage 4	crates/pdf-render/src/medium.rs	3992669aed2ba34b
@@ -321,11 +321,12 @@ how-a-page-lands-on-the-screen.md	Stage 5	raster/crates/raster-gpu/src/startup.r
 how-a-page-lands-on-the-screen.md	Stage 5	raster/crates/raster-scene/src/scene/builder.rs	7328e95cc45065c5
 how-a-page-lands-on-the-screen.md	Stage 6	crates/pdf-model/src/content/overprint.rs	aa53722a42aad022
 how-a-page-lands-on-the-screen.md	Stage 6	crates/pdf-render/src/display_list.rs	f330c627e3c40221
+how-a-page-lands-on-the-screen.md	Stage 6	crates/pdf-render/src/mask_nesting.rs	9419410fe8901ddb
 how-a-page-lands-on-the-screen.md	Stage 6	crates/render-cpu/src/blend.rs	f906314aa07cbdba
 how-a-page-lands-on-the-screen.md	Stage 6	crates/render-cpu/src/compose.rs	eac58c897c71f924
 how-a-page-lands-on-the-screen.md	Stage 6	crates/render-cpu/src/groups.rs	d29e49e902468594
 how-a-page-lands-on-the-screen.md	Stage 6	crates/render-cpu/src/live_surfaces.rs	447873664b3afe4b
-how-a-page-lands-on-the-screen.md	Stage 6	crates/render-cpu/src/soft_mask.rs	416d1403d3d84906
+how-a-page-lands-on-the-screen.md	Stage 6	crates/render-cpu/src/soft_mask.rs	b5a2deb4d0cdd5ca
 how-a-page-lands-on-the-screen.md	Stage 6	raster/crates/raster-gpu/src/compose.rs	92df15b9addd4929
 how-a-page-lands-on-the-screen.md	Stage 6	raster/crates/raster-gpu/src/shaders/composite.wgsl	21de09965cb43183
 how-a-page-lands-on-the-screen.md	Stage 6	raster/crates/raster-gpu/src/shaders/reduce.wgsl	6b2f8026b8a5a389

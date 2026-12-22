@@ -17,6 +17,7 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::fmt;
+use std::ops::Range;
 use std::sync::Arc;
 
 use pdf_syntax::ObjectId;
@@ -676,16 +677,46 @@ impl FieldTable {
     /// Every entry whose name is below `name`'s — whose text begins with `name` and a PERIOD — in
     /// order: one contiguous run of the table, found by a binary search.
     pub fn below<'a>(&'a self, name: &'a str) -> impl Iterator<Item = Entry<'a>> + 'a {
-        // Every text beginning `name.` sorts after `name.` itself and before any other text that
-        // does not begin with it, so the run starts at the first entry not below `name.`.
-        let start = self.entries.partition_point(|(key, _)| {
-            joined_bytes(&key.partials(), false).cmp(name.bytes().chain(std::iter::once(b'.')))
-                == Ordering::Less
-        });
-        self.entries[start..]
+        self.entries[self.run_below(name)]
             .iter()
-            .take_while(move |(key, _)| key.is_below(name))
             .map(|(key, widgets)| (key, widgets))
+    }
+
+    /// Where the entries whose names are below `name` are.
+    fn run_below(&self, name: &str) -> Range<usize> {
+        // Every text beginning `name.` sorts from `name.` itself to before `name/`, the solidus
+        // being the byte after the PERIOD, and no other text sorts between those two.
+        let before = |last: u8| {
+            self.entries.partition_point(|(key, _)| {
+                joined_bytes(&key.partials(), false).cmp(name.bytes().chain(std::iter::once(last)))
+                    == Ordering::Less
+            })
+        };
+        before(b'.')..before(b'/')
+    }
+
+    /// The position of every entry named by one of `names` or below one, each once and in order
+    /// ([`QualifiedName::is_or_is_below`], asked of every name at once).
+    ///
+    /// Each name is a binary search and the runs found are walked once, however many names reach
+    /// one entry: the names are a document's or a script's to write, and so is the table.
+    pub(crate) fn at_or_below<'n>(&self, names: impl IntoIterator<Item = &'n str>) -> Vec<usize> {
+        let mut runs: Vec<Range<usize>> = Vec::new();
+        for name in names {
+            if let Some(at) = self.position(name) {
+                runs.push(at..at.saturating_add(1));
+            }
+            runs.push(self.run_below(name));
+        }
+        runs.sort_unstable_by_key(|run| run.start);
+        let mut walked = 0;
+        runs.into_iter()
+            .flat_map(|run| {
+                let from = run.start.max(walked);
+                walked = walked.max(run.end);
+                from..run.end
+            })
+            .collect()
     }
 
     /// The field whose widgets include `widget`, the first in the order of the names where more
@@ -767,6 +798,37 @@ impl IntoIterator for FieldTable {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The run a name reaches is what asking every entry finds, for names that sort around the
+    /// PERIOD, names nested in one another and names no field has.
+    #[test]
+    fn names_reach_the_entries_at_and_below_them_once_each() {
+        let texts = [
+            "a", "a b.c", "a-b", "a.", "a.b", "a.b.c", "a.b/c", "a/b", "ab", "b", "b.a.c", "c.d",
+        ];
+        let table: FieldTable = texts
+            .iter()
+            .map(|text| ((*text).to_owned(), Vec::new()))
+            .collect();
+        for names in [
+            vec![],
+            vec!["a"],
+            vec!["a.b"],
+            vec!["b"],
+            vec!["none"],
+            vec![""],
+            vec!["a.b", "a", "a.b.c", "a"],
+            vec!["c", "b.a", "a b"],
+        ] {
+            let asked: Vec<usize> = table
+                .keys()
+                .enumerate()
+                .filter(|(_, key)| names.iter().any(|name| key.is_or_is_below(name)))
+                .map(|(index, _)| index)
+                .collect();
+            assert_eq!(table.at_or_below(names.iter().copied()), asked, "{names:?}");
+        }
+    }
 
     fn name(partials: &[&str]) -> QualifiedName {
         let mut iter = partials.iter();

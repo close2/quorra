@@ -189,13 +189,15 @@ fn run(
                 .replace("{out}", &out.to_string_lossy())
         })
         .collect();
-    let mut child = match Command::new(&request.program)
+    let mut command = Command::new(&request.program);
+    command
         .args(&args)
         .stdin(Stdio::from(from))
         .stdout(Stdio::from(to))
-        .stderr(Stdio::from(errors))
-        .spawn()
-    {
+        .stderr(Stdio::from(errors));
+    // The program may outlive a worker this process has started, and may hold none of its pipes
+    // (ADR 9740).
+    let mut child = match windows_sandbox::spawn_apart(&mut command) {
         Ok(child) => child,
         Err(error) => {
             return Err(format!(
@@ -204,6 +206,8 @@ fn run(
             ));
         }
     };
+    // It holds the three files the program was given, which are the program's alone from here.
+    drop(command);
     let started = Instant::now();
     loop {
         match child.try_wait() {

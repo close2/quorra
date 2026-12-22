@@ -13,6 +13,7 @@
 //! | a connection to a listener on the loopback address | the `AppContainer` with no capability: no network |
 //! | a device context created (`CreateDCW`, a GUI call) | win32k's system calls refused |
 //! | `SeIncreaseWorkingSetPrivilege` enabled | the restricted token, which holds no privilege but the traverse check's |
+//! | a program started | the job object, which admits one process, and the child-process policy |
 //! | more memory committed than the decoder's ceiling | the job object's committed-memory ceiling |
 //!
 //! Every profile is started this way and gets the same pairs (ADR 5309): each runs in a container
@@ -144,6 +145,11 @@ macro_rules! a_profile_s_pairs {
             }
 
             #[test]
+            fn cannot_start_a_program() {
+                assert_refused_and_allowed_under($profile, "process");
+            }
+
+            #[test]
             fn cannot_commit_past_its_ceiling() {
                 let past = pdf_sandbox::lockdown::ceiling_of($profile);
                 assert_refused_and_allowed_under($profile, &format!("commit:{}", past + past / 4));
@@ -190,6 +196,7 @@ fn the_worker_greets_with_every_windows_layer() {
                 app_container: true,
                 win32k_refused: true,
                 restricted_token: true,
+                sole_process: true,
             }),
         }
     );
@@ -223,8 +230,64 @@ fn a_confined_process_cannot_enable_a_privilege() {
 }
 
 #[test]
+fn a_confined_process_cannot_start_a_program() {
+    assert_refused_and_allowed("process");
+}
+
+#[test]
 fn a_confined_process_cannot_commit_past_its_ceiling() {
     assert_refused_and_allowed("commit");
+}
+
+/// A program started beside a worker holds none of the worker's pipes (ADR 9740): each worker's
+/// output ends when the worker does, however many programs that outlive it another thread is
+/// starting. One that held an end would keep [`run_under`]'s read waiting until it closed.
+///
+/// [`run_under`]: pdf_sandbox::lockdown::run_under
+#[test]
+fn a_program_started_beside_a_worker_holds_none_of_its_pipes() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+
+    const SLEEPS: Duration = Duration::from_secs(60);
+    let done = AtomicBool::new(false);
+    let program = this_binary();
+    let waited = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut started = Vec::new();
+            while !done.load(Ordering::Acquire) && started.len() < 200 {
+                let mut sleeper = std::process::Command::new(&program);
+                sleeper
+                    .args(["windows_probe", "--exact", "--test-threads=1"])
+                    .arg(format!("{PROBE}sleep:{}", SLEEPS.as_secs()))
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null());
+                started.push(windows_sandbox::spawn_apart(&mut sleeper).expect("a sleeper"));
+            }
+            while !done.load(Ordering::Acquire) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            for mut sleeper in started {
+                let _ = sleeper.kill();
+                let _ = sleeper.wait();
+            }
+        });
+        let arguments: [&OsStr; 2] = [OsStr::new("no_test_has_this_name"), OsStr::new("--exact")];
+        let longest = (0..20)
+            .map(|_| {
+                let began = Instant::now();
+                let ran = pdf_sandbox::lockdown::run_under(Profile::Decoder, &program, &arguments);
+                (ran.is_ok(), began.elapsed())
+            })
+            .collect::<Vec<_>>();
+        done.store(true, Ordering::Release);
+        longest
+    });
+    assert!(waited.iter().all(|(ran, _)| *ran), "{waited:?}");
+    assert!(
+        waited.iter().all(|(_, took)| *took < SLEEPS / 2),
+        "a worker's output outlived it: {waited:?}"
+    );
 }
 
 /// The child half of the pairs above, and not a test of anything by itself: run without a
@@ -245,6 +308,16 @@ fn windows_probe() {
         windows_sandbox::opens_device_context("DISPLAY", None).is_ok()
     } else if probe == "privilege" {
         windows_sandbox::enables_privilege(INCREASE_WORKING_SET_PRIVILEGE).is_ok()
+    } else if let Some(seconds) = probe.strip_prefix("sleep:") {
+        std::thread::sleep(std::time::Duration::from_secs(seconds.parse().unwrap_or(0)));
+        true
+    } else if probe == "process" {
+        // This program again, which every layer lets the probe read and execute, asked for its list
+        // of tests and nothing else.
+        std::process::Command::new(this_binary())
+            .arg("--list")
+            .output()
+            .is_ok_and(|listed| listed.status.success())
     } else if probe == "commit" {
         // A quarter more than the ceiling, committed by the allocator in one reservation.
         let past = usize::try_from(CEILING + CEILING / 4).unwrap_or(usize::MAX);

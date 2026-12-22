@@ -20,9 +20,6 @@ use super::State;
 use super::bridge::{accessor, data, function};
 use super::members::named;
 
-/// The reference's bounds on `zoom`, in per cent: "between 8.33% and 6400%".
-const ZOOM_PERCENT: std::ops::RangeInclusive<f64> = 8.33..=6400.0;
-
 /// Table 29's six `/PageLayout` names, which are the six values the reference lists for `layout`.
 const LAYOUTS: [(PageLayout, &str); 6] = [
     (PageLayout::SinglePage, "SinglePage"),
@@ -100,7 +97,7 @@ fn write_zoom(_this: &JsValue, arguments: &[JsValue], context: &mut Context) -> 
         .cloned()
         .unwrap_or_default()
         .to_number(context)?;
-    if !ZOOM_PERCENT.contains(&asked) {
+    if !crate::numbers::is_zoom_percent(asked) {
         State::with(context, |record| {
             record.note(&format!(
                 "the script set this.zoom to {asked}, which is outside the 8.33 to 6400 per cent \
