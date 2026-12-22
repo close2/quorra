@@ -4,15 +4,192 @@
 //! The scan conversion itself is `crate::scan`'s and `crate::area`'s; this module decides what is
 //! drawn into it.
 
-use pdf_render::{Paint, Path, Transform};
+use pdf_render::{CollapsedFill, Paint, Path, Transform};
 
 use crate::compose::carries_coverage_as_alpha;
 use crate::mask_cache::crop_to_mask;
-use crate::surface::ToDevice;
-use crate::{CpuRasterError, CpuRasterizer, convert, scan, shading};
+use crate::surface::{Placed, ToDevice};
+use crate::{CpuRasterError, CpuRasterizer, convert, one_object, scan, shading};
+
+/// What a fill's paint is, once it has been asked whether a shader expresses it.
+enum Raster {
+    /// One does, or the paint is no shading.
+    No,
+    /// None does, and the shading paints no pixel of the surface.
+    Empty,
+    /// None does, and these are the shading's samples there.
+    Samples(shading::Samples),
+}
+
+/// The marks one fill is drawn as: ISO 32000-2 §10.7.4's for the subpaths that enclose no area,
+/// and the rest of the path.
+struct Portions {
+    /// One device pixel of thickness for each subpath of no extent along an axis, filled under the
+    /// non-zero rule whatever the command's own is.
+    marks: Option<tiny_skia::Path>,
+    /// What encloses an area.
+    rest: Rest,
+}
+
+/// The part of a fill that encloses an area.
+enum Rest {
+    /// Every subpath collapsed.
+    Nothing,
+    /// Rectangles thinner than this converter's quantum, each as the pixel line it lies in and the
+    /// coverage its area implies there.
+    Bands(Vec<(tiny_skia::Path, f32)>),
+    /// The path, the rectangles it is where it is some, and the command's own rule.
+    Area(tiny_skia::Path, scan::Exact, tiny_skia::FillRule),
+}
+
+/// A brush and whether it is positioned on the surface already, as [`shading::Samples`] are, or
+/// stated in the path's own space, as a colour and a gradient are.
+struct Brush<'a> {
+    /// What the marks are filled with.
+    paint: tiny_skia::Paint<'a>,
+    /// Whether the marks alone are to be placed.
+    on_surface: bool,
+}
+
+impl Portions {
+    /// The marks of `source` under `fill_rule`, `split` its collapsed subpaths taken out of it and
+    /// `whole` the converted path where there are none.
+    ///
+    /// `faint` says whether a coverage may be carried as the paint's alpha, and `exact` whether the
+    /// closed form for rectangles may be asked for.
+    fn of(
+        (source, whole): (&Path, tiny_skia::Path),
+        split: Option<&CollapsedFill>,
+        fill_rule: pdf_render::FillRule,
+        placed: Placed,
+        (faint, exact): (bool, bool),
+    ) -> Result<Self, CpuRasterError> {
+        let marks = split
+            .filter(|split| !split.marks.is_empty())
+            .and_then(|split| convert::path(&split.marks));
+        let remaining = match split {
+            // Every subpath collapsed, so the marks are the whole of the drawing.
+            Some(split) if split.filled.is_empty() => {
+                return Ok(Self {
+                    marks,
+                    rest: Rest::Nothing,
+                });
+            }
+            Some(split) => &split.filled,
+            None => source,
+        };
+        // §10.7.4 again, for a shape this rasteriser's coverage quantum would round to nothing.
+        if faint && let Some(bands) = pdf_render::sub_pixel_bands(remaining, placed.page, fill_rule)
+        {
+            let bands = bands
+                .iter()
+                .map(|band| Some((convert::path(&band.shape)?, band.coverage)))
+                .collect::<Option<Vec<_>>>()
+                .ok_or(CpuRasterError::InvalidPath)?;
+            return Ok(Self {
+                marks,
+                rest: Rest::Bands(bands),
+            });
+        }
+        // §10.7.4 a third time, for the *edge* of a shape thicker than a pixel: an axis-aligned
+        // rectangle's coverage is the product of its two overlaps, which `pdf_render::edge`
+        // derives from the clause's own definition of a pixel and `scan::fill_rectangles` draws
+        // exactly where this converter would round it to a quarter. §11.6.2 is what admits a path
+        // stating *several* — they are portions of one object, so they may be drawn one at a time
+        // only while no device pixel receives two of them (ADR 0583).
+        // Stated on the page's grid and moved by the surface's corner, so a strip's or a window's
+        // closed form is the page's (ADR 2133).
+        let exact = if exact {
+            rectangular_mark(remaining, placed.page).moved(placed.corner)
+        } else {
+            scan::Exact::Unknown
+        };
+        let path = match split {
+            Some(split) => convert::path(&split.filled).ok_or(CpuRasterError::InvalidPath)?,
+            None => whole,
+        };
+        Ok(Self {
+            marks,
+            rest: Rest::Area(path, exact, convert::fill_rule(fill_rule)),
+        })
+    }
+
+    /// Fills every one of them with `brush`, one after another.
+    fn draw(
+        &self,
+        pixmap: &mut tiny_skia::PixmapMut<'_>,
+        brush: &Brush<'_>,
+        placed: Placed,
+        clip: scan::Clip<'_>,
+    ) -> Result<(), CpuRasterError> {
+        // Every vertex on the page's grid, so a strip or a window draws the page's pixels (ADR
+        // 2133).
+        let mut fill = |path: &tiny_skia::Path, paint: &tiny_skia::Paint<'_>, rule| {
+            if brush.on_surface {
+                scan::fill_positioned(pixmap, path, paint, rule, placed, clip)
+            } else {
+                scan::fill_stated(
+                    pixmap,
+                    (path, &scan::Exact::Unknown),
+                    paint,
+                    rule,
+                    placed,
+                    clip,
+                )
+            }
+        };
+        if let Some(marks) = &self.marks {
+            fill(marks, &brush.paint, tiny_skia::FillRule::Winding)?;
+        }
+        match &self.rest {
+            Rest::Nothing => {}
+            Rest::Bands(bands) => {
+                for (shape, coverage) in bands {
+                    let mut faint = brush.paint.clone();
+                    faint.shader.apply_opacity(*coverage);
+                    fill(shape, &faint, tiny_skia::FillRule::Winding)?;
+                }
+            }
+            Rest::Area(path, exact, _) if exact.is_some() => {
+                scan::fill_rectangles(
+                    pixmap,
+                    (path, exact),
+                    &brush.paint,
+                    scan::Place::of(placed),
+                    clip,
+                )?;
+            }
+            Rest::Area(path, _, rule) => fill(path, &brush.paint, *rule)?,
+        }
+        Ok(())
+    }
+}
+
+/// Whether a mark of `split` and the area of the rest may fall in one device pixel, `page` mapping
+/// the path onto the page's grid: whether the pixels their boxes reach meet. It errs to `true`,
+/// which costs a buffer and changes no pixel.
+fn may_share_a_pixel(split: &CollapsedFill, page: Transform) -> bool {
+    let pixels = |path: &Path| {
+        path.bounds(page).map(|on| {
+            (
+                (on.min.x.floor(), on.min.y.floor()),
+                (on.max.x.ceil(), on.max.y.ceil()),
+            )
+        })
+    };
+    match (pixels(&split.marks), pixels(&split.filled)) {
+        (Some((marks, marks_end)), Some((rest, rest_end))) => {
+            marks.0 < rest_end.0
+                && rest.0 < marks_end.0
+                && marks.1 < rest_end.1
+                && rest.1 < marks_end.1
+        }
+        _ => false,
+    }
+}
 
 impl CpuRasterizer {
-    /// Draws `path` with a paint no shader can express, and says whether it did.
+    /// Evaluates a paint no shader can express over `path`, and says whether it is one.
     ///
     /// Three of them, and each is a *paint* that becomes pixels rather than a gradient:
     ///
@@ -33,45 +210,40 @@ impl CpuRasterizer {
     ///   exactly and drawn as a raster; every other radial keeps the native gradient, which
     ///   [`shading::is_a_cone`] proves is enough there.
     ///
-    /// Split out of [`CpuRasterizer::draw_fill`] because it is one question — is this paint a
-    /// raster? — asked twice, and neither answer shares a line with what follows it there.
-    fn filled_as_a_raster(
-        &self,
-        pixmap: &mut tiny_skia::PixmapMut<'_>,
-        (path, fill_rule): (&tiny_skia::Path, pdf_render::FillRule),
-        (paint, blend): (&Paint, tiny_skia::BlendMode),
+    /// The samples are a paint like any other from there on, so §10.7.4's marks and bands are
+    /// drawn in them as in a colour: "no shape ever disappears" is said of the shape and not of
+    /// what fills it (ADR 9687). `path` is therefore every mark the fill makes.
+    fn raster(
+        path: &tiny_skia::Path,
+        paint: &Paint,
         to_device: ToDevice,
-        (transform, clip): (Transform, scan::Clip<'_>),
-    ) -> Result<bool, CpuRasterError> {
+        transform: Transform,
+        target: (u32, u32),
+    ) -> Result<Raster, CpuRasterError> {
         let Paint::Shading(shading) = paint else {
-            return Ok(false);
+            return Ok(Raster::No);
         };
         // The shape's edge is measured on the page's grid and written at the surface's corner,
         // as every other fill's is (ADR 2148).
         let at = to_device.placed(transform);
         // Table 77's `/Background` and `/AntiAlias` are both answered by one shared raster
-        // (`pdf_render::Shading::is_rastered`, ADRs 0529 and 3024).
+        // (`pdf_render::Shading::is_rastered`, ADRs 0529 and 3024). An empty one is a shape
+        // covering no device pixel, and never falls through to a shader, which refuses this paint
+        // (see `shading::shader`) and would turn that into an error on the page.
         if shading.is_rastered() {
-            shading::fill_with_background(
-                pixmap,
+            let samples = shading::background_samples(
                 path,
                 shading,
                 to_device.placed(Transform::IDENTITY),
-                convert::fill_rule(fill_rule),
                 at,
-                clip,
-                blend,
-                self.anti_alias,
+                target,
             )?;
-            // Answered whether or not a raster came back: an empty one is a shape covering no
-            // device pixel, and falling through to a shader that has refused this paint (see
-            // `shading::shader`) would turn that into an error on the page.
-            return Ok(true);
+            return Ok(samples.map_or(Raster::Empty, Raster::Samples));
         }
         // Table 79's coincident axis and Table 80's two zero radii paint nothing, and a gradient
         // library handed either draws a solid colour or refuses it.
         if shading.paints_nothing() {
-            return Ok(true);
+            return Ok(Raster::Empty);
         }
         match shading.kind.as_ref() {
             pdf_render::ShadingKind::Mesh {
@@ -79,20 +251,14 @@ impl CpuRasterizer {
                 patches,
                 ramp,
             } => {
-                shading::fill_mesh(
-                    pixmap,
-                    path,
+                let samples = shading::mesh_samples(
                     triangles,
                     patches.as_ref(),
                     ramp.as_ref(),
                     to_device.placed(shading.transform),
-                    convert::fill_rule(fill_rule),
-                    at,
-                    clip,
-                    blend,
-                    self.anti_alias,
+                    target,
                 )?;
-                Ok(true)
+                Ok(samples.map_or(Raster::Empty, Raster::Samples))
             }
             pdf_render::ShadingKind::Radial {
                 start,
@@ -101,9 +267,8 @@ impl CpuRasterizer {
                 end_radius,
                 ramp,
                 extend,
-            } => Ok(shading::is_a_cone(*start, *start_radius, *end, *end_radius)
-                && shading::fill_radial(
-                    pixmap,
+            } if shading::is_a_cone(*start, *start_radius, *end, *end_radius) => {
+                let samples = shading::cone_samples(
                     path,
                     pdf_render::Radial {
                         start: *start,
@@ -114,13 +279,12 @@ impl CpuRasterizer {
                         extend: *extend,
                     },
                     to_device.placed(shading.transform),
-                    convert::fill_rule(fill_rule),
                     at,
-                    clip,
-                    blend,
-                    self.anti_alias,
-                )?),
-            _ => Ok(false),
+                    target,
+                );
+                Ok(samples.map_or(Raster::No, Raster::Samples))
+            }
+            _ => Ok(Raster::No),
         }
     }
 
@@ -133,6 +297,10 @@ impl CpuRasterizer {
     /// this backend's hairline, so that the two backends cannot answer it differently — and
     /// the marks are filled under the non-zero rule whatever the command's own rule is,
     /// because a mark is a shape in its own right rather than part of the path's winding.
+    ///
+    /// The two are still one object, which §11.6.2 forbids compositing with itself: where a mark
+    /// may fall in a pixel the area reaches and the paint would show it, both are united first and
+    /// the paint is laid down once ([`one_object`], ADR 9686).
     ///
     /// # Errors
     ///
@@ -162,121 +330,121 @@ impl CpuRasterizer {
         };
         let cropped = crop_to_mask(source, transform, to_device, admits);
         let source = cropped.as_ref().unwrap_or(source);
-        let path = convert::path(source).ok_or(CpuRasterError::InvalidPath)?;
-
-        if self.filled_as_a_raster(
-            pixmap,
-            (&path, fill_rule),
-            (paint, blend),
-            to_device,
-            (transform, clip),
-        )? {
-            return Ok(());
-        }
+        let target = (pixmap.width(), pixmap.height());
 
         // §10.7.4's marks and bands are decided on the page's grid, under the page's own matrix,
         // and measured there with only their write moved by the surface's corner: so a window's
         // or a strip's are the page's (ADR 2148).
         let placed = to_device.placed(transform);
+        let split = pdf_render::split_collapsed_fill(source, placed.page);
+        // Every mark the fill makes, which is what a shading's samples have to reach: a mark is up
+        // to a pixel wider than the subpath it stands for.
+        let whole = match &split {
+            Some(split) => {
+                let mut marks = split.filled.clone();
+                marks.extend(split.marks.commands());
+                if marks.is_empty() {
+                    return Ok(());
+                }
+                convert::path(&marks)
+            }
+            None => convert::path(source),
+        };
+        let whole = whole.ok_or(CpuRasterError::InvalidPath)?;
+
+        let raster = Self::raster(&whole, paint, to_device, transform, target)?;
         // A sampled shading's pixels, and an axial or radial ramp's levels, are borrowed by the
-        // shader, so they need somewhere to live for exactly as long as this call. A ramp is
-        // drawn from its own levels, one cell per device pixel, through every converter below
-        // (ADR 2356).
+        // shader, so they need somewhere to live for exactly as long as this call.
         let (mut levels, mut scratch) = (None, None);
+        let mut brush = match &raster {
+            Raster::Empty => return Ok(()),
+            Raster::Samples(samples) => Brush {
+                paint: self.brush(samples.shader(), blend),
+                on_surface: true,
+            },
+            Raster::No => Brush {
+                paint: self.fill_brush(
+                    (paint, blend),
+                    &whole,
+                    (transform, page_to_path, to_device),
+                    target,
+                    (&mut levels, &mut scratch),
+                )?,
+                on_surface: false,
+            },
+        };
+
+        let faint = carries_coverage_as_alpha(self.anti_alias, blend);
+        // A raster's shape is measured by the general converter, which takes a paint positioned on
+        // the surface.
+        let portions = Portions::of(
+            (source, whole),
+            split.as_ref(),
+            fill_rule,
+            placed,
+            (faint, !brush.on_surface),
+        )?;
+        let overlapping = split
+            .as_ref()
+            .is_some_and(|split| may_share_a_pixel(split, placed.page));
+        if !overlapping || one_object::composites_as_one(paint, blend) {
+            return portions.draw(pixmap, &brush, placed, clip);
+        }
+        let shape = one_object::united(pixmap, self.anti_alias, clip, |own, white, unclipped| {
+            let white = Brush {
+                paint: white.clone(),
+                on_surface: false,
+            };
+            portions.draw(own, &white, placed, unclipped)
+        })?;
+        if let Some(shape) = shape {
+            if !brush.on_surface {
+                // The step `fill_path` takes with the surface's matrix before it draws (trap 2).
+                brush.paint.shader.transform(convert::transform(placed.at));
+            }
+            one_object::paint_through(pixmap, &brush.paint, &shape);
+        }
+        Ok(())
+    }
+
+    /// The brush of a fill a shader expresses: an axial or radial ramp's own levels, one cell per
+    /// device pixel through every converter (ADR 2356), and [`CpuRasterizer::paint`]'s otherwise.
+    /// `levels` and `scratch` hold what it borrows.
+    fn fill_brush<'a>(
+        &self,
+        (paint, blend): (&Paint, tiny_skia::BlendMode),
+        path: &tiny_skia::Path,
+        (transform, page_to_path, to_device): (Transform, Transform, ToDevice),
+        target: (u32, u32),
+        (levels, scratch): (
+            &'a mut Option<tiny_skia::Pixmap>,
+            &'a mut Option<tiny_skia::Pixmap>,
+        ),
+    ) -> Result<tiny_skia::Paint<'a>, CpuRasterError> {
         let ramp = match paint {
             Paint::Shading(shading) => shading::ramp_shader(
                 shading,
-                shading::Extent::Filled(&path),
-                (placed, to_device.placed(shading.transform)),
-                (pixmap.width(), pixmap.height()),
-                &mut levels,
+                shading::Extent::Filled(path),
+                (
+                    to_device.placed(transform),
+                    to_device.placed(shading.transform),
+                ),
+                target,
+                levels,
             ),
             _ => None,
         };
-        let brush = match ramp {
-            Some(shader) => self.brush(shader, blend),
+        match ramp {
+            Some(shader) => Ok(self.brush(shader, blend)),
             None => self.paint(
                 paint,
                 blend,
                 page_to_path,
                 to_device.of(Transform::IDENTITY),
-                (pixmap.width(), pixmap.height()),
-                &mut scratch,
-            )?,
-        };
-        let split = pdf_render::split_collapsed_fill(source, placed.page);
-        if let Some(split) = &split
-            && !split.marks.is_empty()
-            && let Some(marks) = convert::path(&split.marks)
-        {
-            scan::fill_stated(
-                pixmap,
-                (&marks, &scan::Exact::Unknown),
-                &brush,
-                tiny_skia::FillRule::Winding,
-                placed,
-                clip,
-            )?;
+                target,
+                scratch,
+            ),
         }
-        let remaining = match &split {
-            // Every subpath collapsed, so the marks are the whole of the drawing.
-            Some(split) if split.filled.is_empty() => return Ok(()),
-            Some(split) => &split.filled,
-            None => source,
-        };
-        // §10.7.4 again, for a shape this rasteriser's coverage quantum would round to nothing.
-        if carries_coverage_as_alpha(brush.anti_alias, brush.blend_mode)
-            && let Some(bands) = pdf_render::sub_pixel_bands(remaining, placed.page, fill_rule)
-        {
-            for band in &bands {
-                let shape = convert::path(&band.shape).ok_or(CpuRasterError::InvalidPath)?;
-                let mut faint = brush.clone();
-                faint.shader.apply_opacity(band.coverage);
-                scan::fill_stated(
-                    pixmap,
-                    (&shape, &scan::Exact::Unknown),
-                    &faint,
-                    tiny_skia::FillRule::Winding,
-                    placed,
-                    clip,
-                )?;
-            }
-            return Ok(());
-        }
-        let path = match &split {
-            Some(split) => convert::path(&split.filled).ok_or(CpuRasterError::InvalidPath)?,
-            None => path,
-        };
-        // §10.7.4 a third time, for the *edge* of a shape thicker than a pixel: an axis-aligned
-        // rectangle's coverage is the product of its two overlaps, which `pdf_render::edge`
-        // derives from the clause's own definition of a pixel and `scan::fill_rectangles` draws
-        // exactly where this converter would round it to a quarter. §11.6.2 is what admits a path
-        // stating *several* — they are portions of one object, so they may be drawn one at a time
-        // only while no device pixel receives two of them (ADR 0583).
-        // Stated on the page's grid and moved by the surface's corner, so a strip's or a window's
-        // closed form is the page's (ADR 2133).
-        let exact = rectangular_mark(remaining, placed.page).moved(placed.corner);
-        if exact.is_some() {
-            scan::fill_rectangles(
-                pixmap,
-                (&path, &exact),
-                &brush,
-                scan::Place::of(placed),
-                clip,
-            )?;
-            return Ok(());
-        }
-        // Its vertices on the page's grid, so a strip or a window draws the page's pixels (ADR
-        // 2133).
-        scan::fill_stated(
-            pixmap,
-            (&path, &scan::Exact::Unknown),
-            &brush,
-            convert::fill_rule(fill_rule),
-            placed,
-            clip,
-        )?;
-        Ok(())
     }
 }
 

@@ -57,6 +57,11 @@ fn zero_height_rectangle(y: f32) -> [Segment; 5] {
 
 /// One scene: the outline filled solid under the non-zero rule, nothing else.
 fn filled(device: &mut Device, outline: &[Segment]) -> Scene {
+    painted(device, outline, INK, Compose::SrcOver)
+}
+
+/// One scene: the outline filled with `ink` under `compose`.
+fn painted(device: &mut Device, outline: &[Segment], ink: Color, compose: Compose) -> Scene {
     let id = device.upload_outline(outline).unwrap();
     let mut builder = SceneBuilder::new();
     builder
@@ -64,10 +69,10 @@ fn filled(device: &mut Device, outline: &[Segment]) -> Scene {
             id,
             Affine::IDENTITY,
             FillRule::NonZero,
-            Paint::Solid(INK),
+            Paint::Solid(ink),
             None,
             BlendMode::Normal,
-            Compose::SrcOver,
+            compose,
             None,
         )
         .unwrap();
@@ -343,4 +348,61 @@ fn a_mixed_path_fills_its_area_and_marks_its_ruling() {
     assert_eq!(alpha(&bytes, 20, 20), 255, "the square fills");
     assert_eq!(alpha(&bytes, 32, 50), 255, "the ruling marks its row");
     assert_eq!(alpha(&bytes, 32, 45), 0, "and nothing between them");
+}
+
+/// ISO 32000-2 §11.6.2: "Portions of an object shall not be composited with one another, even
+/// if they are described in a way that would seem to cause overlaps". A subpath of no height
+/// inside the square it is filled with is a portion of that fill, so a paint of alpha one half
+/// leaves one half everywhere in the square — not the three quarters two composites leave —
+/// and the same where the fill is summed onto the target, which would leave the whole of it.
+#[test]
+fn a_mark_inside_its_own_area_is_composited_once() {
+    let mut device = device();
+    let ruled = [
+        Segment::MoveTo(Point::new(10.0, 10.0)),
+        Segment::LineTo(Point::new(50.0, 10.0)),
+        Segment::LineTo(Point::new(50.0, 50.0)),
+        Segment::LineTo(Point::new(10.0, 50.0)),
+        Segment::Close,
+        Segment::MoveTo(Point::new(20.0, 30.3)),
+        Segment::LineTo(Point::new(60.0, 30.3)),
+        Segment::Close,
+    ];
+    let half = Color::new(0.0, 0.0, 0.0, 0.5);
+    for compose in [Compose::SrcOver, Compose::Plus] {
+        let scene = painted(&mut device, &ruled, half, compose);
+        let bytes = rendered(&mut device, &scene, Affine::IDENTITY);
+        for (x, what) in [(15, "the area"), (30, "both"), (55, "the mark")] {
+            let got = alpha(&bytes, x, 30);
+            assert!(
+                (127..=128).contains(&got),
+                "{what} under {compose:?} at x = {x}: {got}"
+            );
+        }
+        assert_eq!(alpha(&bytes, 55, 29), 0, "the mark is one row");
+    }
+}
+
+/// Two rulings that cross are portions of one fill too, at every viewport the scene is
+/// rendered under.
+#[test]
+fn two_crossing_marks_are_composited_once_at_every_viewport() {
+    let mut device = device();
+    let cross = [
+        Segment::MoveTo(Point::new(10.0, 30.3)),
+        Segment::LineTo(Point::new(50.0, 30.3)),
+        Segment::Close,
+        Segment::MoveTo(Point::new(30.3, 10.0)),
+        Segment::LineTo(Point::new(30.3, 50.0)),
+        Segment::Close,
+    ];
+    let half = Color::new(0.0, 0.0, 0.0, 0.5);
+    let scene = painted(&mut device, &cross, half, Compose::SrcOver);
+    for shift in [0.0f32, 7.0] {
+        let moved = Affine::translate(shift, 0.0);
+        let bytes = rendered(&mut device, &scene, moved);
+        let column = 30 + shift as u32;
+        let got = alpha(&bytes, column, 30);
+        assert!((127..=128).contains(&got), "the crossing: {got}");
+    }
 }

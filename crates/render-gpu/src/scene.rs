@@ -784,7 +784,7 @@ fn stroke_filtered(
     Ok(())
 }
 
-/// Whether drawing a stroke's portions one after another composites them exactly as drawing their
+/// Whether drawing an object's portions one after another composites them exactly as drawing their
 /// union once would: an opaque colour under the Normal blend, for which `(1 − a)(1 − b)` of the
 /// backdrop survives either way (ADR 3006).
 fn composites_as_one(paint: &Paint, blend: BlendMode) -> bool {
@@ -859,29 +859,61 @@ fn encode_fill_command(
     let Some(split) = split else {
         return encode_fill(scene, &bez_path(path), spaces, rule, paint, how, target);
     };
-    if !split.marks.is_empty() {
-        encode_fill(
+    let marks = bez_path(&split.marks);
+    let filled = bez_path(&split.filled);
+    let (compose, blend) = how;
+    // §11.6.2: "\[p]ortions of an object shall not be composited with one another", and the marks
+    // and the area are portions of one fill. Where drawing one over the other would apply the
+    // paint twice, both go into a layer in which the later replaces the earlier within its own
+    // shape, and the layer meets the backdrop once under the command's blend (ADR 9686). An
+    // element of §11.4.6's knockout group replaces what is under it already.
+    let once = compose != Compose::Knockout
+        && !composites_as_one(paint, blend)
+        && share_a_pixel(&marks, &filled, spaces.at);
+    let how = if once {
+        scene.push_layer(
+            peniko::Fill::NonZero,
+            compose.layer(blend).unwrap_or_default(),
+            1.0,
+            kurbo::Affine::IDENTITY,
+            &device_rect(target),
+        );
+        (Compose::Knockout, BlendMode::Normal)
+    } else {
+        how
+    };
+    let mut drawn = Ok(());
+    if !marks.is_empty() {
+        drawn = encode_fill(
             scene,
-            &bez_path(&split.marks),
+            &marks,
             spaces,
             peniko::Fill::NonZero,
             paint,
             how,
             target,
-        )?;
+        );
     }
-    if split.filled.is_empty() {
-        return Ok(());
+    if drawn.is_ok() && !filled.is_empty() {
+        drawn = encode_fill(scene, &filled, spaces, rule, paint, how, target);
     }
-    encode_fill(
-        scene,
-        &bez_path(&split.filled),
-        spaces,
-        rule,
-        paint,
-        how,
-        target,
-    )
+    // Closed whatever the portions answered, so a refusal leaves the scene whole.
+    if once {
+        scene.pop_layer();
+    }
+    drawn
+}
+
+/// Whether two shapes may put coverage in one device pixel when drawn under `at`: their boxes,
+/// rounded out to whole pixels, overlap. Boxes rather than outlines, so a `false` is certain.
+fn share_a_pixel(a: &kurbo::BezPath, b: &kurbo::BezPath, at: kurbo::Affine) -> bool {
+    use kurbo::Shape as _;
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    let pixels = |shape: &kurbo::BezPath| at.transform_rect_bbox(shape.bounding_box()).expand();
+    let (a, b) = (pixels(a), pixels(b));
+    a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1
 }
 
 /// Encodes one shape of a fill command.

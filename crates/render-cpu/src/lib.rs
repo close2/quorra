@@ -49,6 +49,7 @@ mod groups;
 mod image;
 mod live_surfaces;
 mod mask_cache;
+mod one_object;
 mod press;
 mod reduced_images;
 mod scan;

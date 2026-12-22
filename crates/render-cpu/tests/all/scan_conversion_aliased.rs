@@ -413,3 +413,60 @@ fn a_spike_paints_the_pixels_its_line_passes_through() {
         "the square's pixels and the spike's"
     );
 }
+
+/// A circle of radius 100 paints every pixel it reaches a fifth of a pixel into.
+///
+/// The clause speaks of the shape once "curves have been flattened to sequences of straight
+/// lines", and the converter states how far its lines may leave the curve: an eighth of a pixel.
+/// So a square whose nearest point to the centre lies inside radius 99.8 meets the flattened
+/// circle too. Four Bézier quarters leave a true circle by three hundredths of a pixel, outward.
+#[test]
+fn a_circle_paints_every_pixel_it_reaches_into() {
+    /// The circle's radius, its centre along both axes, and the surface's side.
+    const RADIUS: f32 = 100.0;
+    const CENTRE: f32 = 110.0;
+    const SURFACE: u32 = 220;
+    // The control distance at which a cubic quarter meets the circle at its middle.
+    let k = RADIUS * 4.0 * (std::f32::consts::SQRT_2 - 1.0) / 3.0;
+    let at = |x: f32, y: f32| Point::new(CENTRE + x, CENTRE + y);
+    let mut circle = Path::new();
+    circle.push(PathCommand::MoveTo(at(RADIUS, 0.0)));
+    // Each quarter turns the one before it: `(x, y)` to `(-y, x)`.
+    let (mut ux, mut uy) = (1.0_f32, 0.0_f32);
+    for _ in 0..4 {
+        let (vx, vy) = (-uy, ux);
+        circle.push(PathCommand::CurveTo(
+            at(RADIUS * ux + k * vx, RADIUS * uy + k * vy),
+            at(RADIUS * vx + k * ux, RADIUS * vy + k * uy),
+            at(RADIUS * vx, RADIUS * vy),
+        ));
+        (ux, uy) = (vx, vy);
+    }
+    circle.push(PathCommand::Close);
+    let raster = CpuRasterizer::new()
+        .with_anti_alias(false)
+        .rasterize(
+            &page_of(Arc::new(circle), FillRule::NonZero),
+            TargetSpec {
+                width: SURFACE,
+                height: SURFACE,
+                transform: Transform::IDENTITY,
+            },
+        )
+        .expect("the page draws");
+    let painted: std::collections::HashSet<(u32, u32)> = painted(&raster).into_iter().collect();
+    let nearest = |pixel: u32| {
+        let low = f64::from(pixel) - f64::from(CENTRE);
+        if low >= 0.0 {
+            low
+        } else {
+            (low + 1.0).min(0.0)
+        }
+    };
+    let missed: Vec<(u32, u32)> = (0..SURFACE)
+        .flat_map(|row| (0..SURFACE).map(move |column| (column, row)))
+        .filter(|&(column, row)| nearest(column).hypot(nearest(row)) < f64::from(RADIUS) - 0.2)
+        .filter(|pixel| !painted.contains(pixel))
+        .collect();
+    assert!(missed.is_empty(), "{} missed: {missed:?}", missed.len());
+}

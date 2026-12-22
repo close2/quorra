@@ -216,10 +216,12 @@ fn mapped(grid: tiny_skia::Transform, point: tiny_skia::Point) -> (f64, f64) {
     )
 }
 
-/// The number of chords a curve with these control points on the page is flattened into: the
-/// largest second difference of the control polygon bounds a uniform subdivision's distance from
-/// the curve by `difference / (8 n²)` for a quadratic and three quarters of that per difference for
-/// a cubic.
+/// The number of chords a curve with these control points on the page is flattened into, so that
+/// each leaves the curve by at most [`TOLERANCE`].
+///
+/// A chord over an `n`th of the parameter is off its curve by at most `|B''| / (8 n²)`, and a Bézier
+/// curve of degree `d` has `|B''| ≤ d (d − 1) · difference`, the largest second difference of its
+/// control polygon: twice it for a quadratic and six times it for a cubic (ADR 9690).
 fn chords(points: &[(f64, f64)]) -> u32 {
     let largest = points
         .windows(3)
@@ -229,7 +231,9 @@ fn chords(points: &[(f64, f64)]) -> u32 {
             x.hypot(y)
         })
         .fold(0.0_f64, f64::max);
-    let wanted = (largest / (8.0 * TOLERANCE)).sqrt().ceil();
+    // Four control points are a cubic's, and three a quadratic's.
+    let bend = if points.len() > 3 { 6.0 } else { 2.0 } * largest;
+    let wanted = (bend / (8.0 * TOLERANCE)).sqrt().ceil();
     if wanted.is_nan() || wanted >= f64::from(MOST_CHORDS) {
         MOST_CHORDS
     } else {

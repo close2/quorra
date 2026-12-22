@@ -574,9 +574,9 @@ fn boundary_accumulated<'a>(
 /// a mark takes.
 const CLOSED: f32 = 1.0 / 510.0;
 
-/// Whether the rows of the mark **outside** `region` show it overlapping itself — the suspicion
-/// [`Accumulator::measure_overlapping_rows`] takes of a mark as a whole, asked of the rows the
-/// surface clamped away.
+/// Whether the part of the mark **outside** `region` shows it overlapping itself — the suspicion
+/// [`Accumulator::measure_overlapping_rows`] takes of a mark as a whole, asked of the rows and the
+/// columns the surface clamped away.
 ///
 /// A mark is suspect as a whole because an overlap confined to pixels its path only partly covers
 /// shows in no sign of its own row, and the rows beside it are what give it away. So the suspicion
@@ -587,7 +587,14 @@ const CLOSED: f32 = 1.0 / 510.0;
 /// answer the same in every division and on the whole page, where the page's own edge clamps a
 /// mark exactly as a strip's does (ADR 1837).
 ///
-/// Bounded by the cell budget like everything here: a mark whose whole span passes it
+/// **The columns are asked about for the same reason** (ADR 9689). A crossing past the region's last
+/// column folds on to it ([`Accumulator::crossing`]), and there an overlap's deposits cancel: a
+/// surface that cuts off the overlapping part of a mark sees none. So the mark is accumulated from
+/// its own first column to its own last, wherever the surface ends, and where the surface cuts
+/// columns off, its own rows are asked about over all of them too.
+///
+/// Bounded by the cell budget like everything here: a mark whose whole span passes it is asked about
+/// over the region's columns alone, and one whose rows pass it over those
 /// ([`whole_span_fits`]) keeps the suspicion of its own runs, as ADR 1819 §5 leaves it, and
 /// `render_cpu::drawn_row_by_row` keeps such a fill's rows forbidden for that reason. A mark the
 /// surface does not clamp costs one comparison.
@@ -606,9 +613,9 @@ const CLOSED: f32 = 1.0 / 510.0;
 /// **Exact, and not a saving with a departure in it.** [`Accumulator::accumulate`] evaluates each
 /// row from the edge's device coordinates and the row's own device `y` (`first + row`), so a row's
 /// deposits are the same bits whichever span of rows it is accumulated in, and the pieces above
-/// and below a region are the whole span less the region's rows. The columns are not like that —
-/// a crossing past the region's last column folds on to it ([`Accumulator::crossing`]) — so the
-/// answer is kept per `(left, width)`, the two numbers the accumulator's columns are made of.
+/// and below a region are the whole span less the region's rows. The columns are not like that, so
+/// the answer is kept per `(left, width)`, the two numbers the accumulator's columns are made of:
+/// one pair for a mark within the budget, whatever its regions.
 fn suspected_beyond(
     (cells, windows, suspicions): (&mut Vec<f32>, &mut Vec<Window>, &mut Suspicions),
     path: &Path,
@@ -627,16 +634,28 @@ fn suspected_beyond(
         f32_of(region.top),
         f32_of(region.top.saturating_add(region.height)),
     );
-    if top >= own.0 && bottom <= own.1 {
+    // Where [`region`] ends a mark no surface cuts on its right.
+    let right = (bounds.right() + 1.0).floor();
+    let cut_across = right > f32_of(region.left.saturating_add(region.width));
+    if !cut_across && top >= own.0 && bottom <= own.1 {
         return false;
     }
-    if !(bottom - top).is_finite() || !whole_span_fits(bottom - top, region.width) {
+    if !(bottom - top).is_finite() {
         return false;
     }
-    let overlapping = suspicions.rows(path, at, (region.left, region.width), || {
-        overlapping_rows((cells, windows), path, at, (region, top, bottom))
+    let whole = cut_across
+        .then(|| floored(right - f32_of(region.left)))
+        .and_then(|width| u32::try_from(width).ok())
+        .filter(|&width| whole_span_fits(bottom - top, width))
+        .map(|width| Region { width, ..region });
+    if whole.is_none() && !whole_span_fits(bottom - top, region.width) {
+        return false;
+    }
+    let asked = whole.unwrap_or(region);
+    let overlapping = suspicions.rows(path, at, (asked.left, asked.width), || {
+        overlapping_rows((cells, windows), path, at, (asked, top, bottom))
     });
-    overlapping.is_some_and(|(first, last)| first < own.0 || last >= own.1)
+    overlapping.is_some_and(|(first, last)| whole.is_some() || first < own.0 || last >= own.1)
 }
 
 /// Whether `path` holds subpaths wound both ways, each enclosing at least [`RESIDUE`] of a
@@ -3110,7 +3129,7 @@ mod tests {
 
     use super::{
         Accumulator, Region, Suspicions, boundary_accumulated, f32_of, fill, floored, overlaps,
-        prepared, region, suspected_beyond, trace, whole_span_fits,
+        prepared, region, suspected_beyond, trace,
     };
 
     thread_local! {
@@ -3151,9 +3170,10 @@ mod tests {
         SUSPICION_CELLS.with(std::cell::Cell::get)
     }
 
-    /// [`super::suspected_beyond`] as it was before [`Suspicions`]: the rows above the region and
-    /// the rows below it, each accumulated in a piece of its own — the reference the memo is held
-    /// to.
+    /// [`super::suspected_beyond`] without [`Suspicions`]: the rows above the region and the rows
+    /// below it, each accumulated in a piece of its own over every column the mark has, and the
+    /// region's own rows as a third piece where the region cuts columns off — the reference the
+    /// memo is held to.
     fn suspected_in_two_pieces(
         path: &tiny_skia::Path,
         at: tiny_skia::Transform,
@@ -3167,15 +3187,16 @@ mod tests {
             (bounds.bottom() + 1.0).floor(),
         );
         let own = (f32_of(region.top), f32_of(region.top + region.height));
-        if top >= own.0 && bottom <= own.1 {
-            return false;
-        }
-        let columns = region.width as usize + 1;
-        if !whole_span_fits(bottom - top, region.width) {
-            return false;
-        }
+        let right = ((bounds.right() + 1.0).floor() as u32).max(region.left + region.width);
+        let width = right - region.left;
+        let own_rows = if width > region.width {
+            own
+        } else {
+            (own.0, own.0)
+        };
+        let columns = width as usize + 1;
         let (mut cells, mut windows) = (Vec::new(), Vec::new());
-        [(top, own.0), (own.1, bottom)]
+        [(top, own.0), (own.1, bottom), own_rows]
             .into_iter()
             .filter(|(from, until)| until > from)
             .any(|(from, until)| {
@@ -3186,7 +3207,7 @@ mod tests {
                     columns,
                     rows,
                     origin: (f32_of(region.left), from),
-                    limit: f32_of(region.width),
+                    limit: f32_of(width),
                     windows,
                 };
                 trace(&mut accumulator, path, at);
@@ -3196,9 +3217,9 @@ mod tests {
 
     /// The suspicion a mark's rows outside a region carry is the same answer whether the rows are
     /// accumulated in the two pieces around each region or once over the mark's whole span and
-    /// kept: every band of a star whose middle winds twice, at every column span, reads the
-    /// reference's answer, and the memo is asked many times while it accumulates once per span
-    /// (ADR 6309).
+    /// kept: every band of a star whose middle winds twice, wherever its right side is cut off,
+    /// reads the reference's answer, and the memo is asked many times while it accumulates once
+    /// (ADRs 6309, 9689).
     #[test]
     fn a_marks_suspicion_kept_across_regions_is_the_suspicion_found_afresh() {
         let mut star = tiny_skia::PathBuilder::new();
@@ -3221,7 +3242,9 @@ mod tests {
         let before = suspicion_cells();
         for right in [60_u32, 101, 140, 205] {
             for top in (0..200_u32).step_by(7) {
-                for height in [3_u32, 11] {
+                // Two bands with an overlap outside them, and one that reaches the last row, which
+                // holds the whole overlap where it starts high enough and nothing is cut across.
+                for height in [3_u32, 11, 200] {
                     let Some(region) = region(&star, at, (right, height), (0, top)) else {
                         continue;
                     };
@@ -3246,10 +3269,10 @@ mod tests {
             asked > 100 && suspect > 0 && suspect < asked,
             "{suspect} of {asked} suspect"
         );
-        // Four spans, each accumulated once over the star's 163 rows and at most 206 columns.
+        // The star's 163 rows and at most 206 columns, once: the cuts share the mark's own span.
         assert!(
-            suspicion_cells() - before <= 4 * 164 * 206,
-            "{} cells accumulated for {asked} regions over four column spans",
+            suspicion_cells() - before <= 164 * 206,
+            "{} cells accumulated for {asked} regions under four cuts",
             suspicion_cells() - before
         );
     }

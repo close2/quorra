@@ -164,6 +164,59 @@ fn narrow(value: f64) -> f32 {
     value as f32
 }
 
+/// Whether drawing a fill's §10.7.4 marks and its area one after another leaves what their
+/// union drawn once would: an opaque colour under a composite that keeps `1 − coverage` of what
+/// is there, or adds to the `1 − alpha` the backdrop left, so that a second opaque pass over a
+/// whole pixel finds nothing left to change. `Compose::Plus` sums, and is not one of them.
+fn composites_as_one(paint: Paint, compose_mode: Compose) -> bool {
+    matches!(paint, Paint::Solid(color) if color.a >= 1.0) && compose_mode != Compose::Plus
+}
+
+/// The most pairs of marks [`portions_may_meet`] asks about before it answers that they may.
+///
+/// A ruled page is one fill of hundreds of rulings, and a pair is four comparisons; past this many
+/// the layer the answer costs is cheaper than the question.
+const MOST_MARK_PAIRS: usize = 1 << 14;
+
+/// Whether two of a fill's portions — its §10.7.4 marks, and the area of the subpaths that have
+/// one — may put coverage in one device pixel under `to_device`.
+///
+/// Asked of whole-pixel boxes, so a `false` is certain. A mark reaches half a device pixel either
+/// side of the line it stands for, or fills the pixels that line passes through, and the box
+/// here covers both.
+fn portions_may_meet(
+    stored: &crate::resources::StoredOutline,
+    to_device: &DeviceTransform,
+) -> bool {
+    let pixels = |held: [f32; 4], reach: f32| {
+        let (x0, y0, x1, y1) = corner_bounds(held, to_device);
+        [
+            (x0 - reach).floor(),
+            (y0 - reach).floor(),
+            (x1 + reach).ceil(),
+            (y1 + reach).ceil(),
+        ]
+    };
+    let meet =
+        |a: &[f32; 4], b: &[f32; 4]| a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+    let marks: Vec<[f32; 4]> = stored
+        .marks
+        .iter()
+        .map(|mark| pixels([mark.min.x, mark.min.y, mark.max.x, mark.max.y], 0.5))
+        .collect();
+    if let Some(area) = stored.area_box {
+        let area = pixels(area, 0.0);
+        if marks.iter().any(|mark| meet(mark, &area)) {
+            return true;
+        }
+    }
+    marks.len().saturating_mul(marks.len()) / 2 > MOST_MARK_PAIRS
+        || marks
+            .iter()
+            .enumerate()
+            .any(|(i, a)| marks.iter().skip(i.saturating_add(1)).any(|b| meet(a, b)))
+}
+
 /// The linear part of a transform as the bits a census counts by.
 ///
 /// The *scene's* transform, not the device's: the two differ by the viewport, which is
@@ -260,6 +313,17 @@ impl<'a> Encoder<'a> {
                 .fill_through_overprint_group(outline, transform, rule, paint, clip, kept, mask);
         }
         let style = self.style_of(compose_mode);
+        if self.draws_a_portion_twice(stored, style, (paint, compose_mode), &to_device) {
+            return self.fill_as_one_object(
+                outline,
+                transform,
+                rule,
+                paint,
+                clip,
+                compose_mode,
+                mask,
+            );
+        }
         self.distinct_outlines.insert(outline.0);
         self.segments = self.segments.saturating_add(stored.segments.len() as u64);
         let rule = match rule {
@@ -349,6 +413,71 @@ impl<'a> Encoder<'a> {
             // command, in order.
             self.record_slow();
         }
+    }
+
+    /// Whether a fill drawn in `style` as its marks and then its area would lay its paint down
+    /// twice in some pixel, which [`Self::fill_as_one_object`] is for.
+    fn draws_a_portion_twice(
+        &mut self,
+        stored: &crate::resources::StoredOutline,
+        style: DrawStyle,
+        (paint, compose_mode): (Paint, Compose),
+        to_device: &DeviceTransform,
+    ) -> bool {
+        if stored.marks.is_empty()
+            || style == DrawStyle::Knockout
+            || composites_as_one(paint, compose_mode)
+        {
+            return false;
+        }
+        // Whether two portions share a pixel is this viewport's answer, so no record of the fill
+        // holds at another (`replay.rs`).
+        self.unreplayable();
+        portions_may_meet(stored, to_device)
+    }
+
+    /// A fill whose §10.7.4 marks and area share pixels, met with its backdrop once
+    /// (ISO 32000-2 §11.6.2, ADR 9686).
+    ///
+    /// > Portions of an object shall not be composited with one another, even if they are
+    /// > described in a way that would seem to cause overlaps
+    ///
+    /// The marks and the area are portions of one fill, drawn through
+    /// different lanes. Under a translucent paint two draws would apply it twice where they
+    /// overlap, so both go into a layer in the knockout style, where the later replaces the
+    /// earlier within its own coverage (§11.4.6), and the layer meets the backdrop once, under
+    /// the fill's own compose operator and soft mask. The clip stays with the portions, as
+    /// [`Self::fill_through_blend_group`]'s does.
+    #[expect(clippy::too_many_arguments)] // the fill's own parameters, forwarded once
+    fn fill_as_one_object(
+        &mut self,
+        outline: OutlineId,
+        transform: Affine,
+        rule: FillRule,
+        paint: Paint,
+        clip: Option<ClipId>,
+        compose_mode: Compose,
+        mask: Option<u32>,
+    ) -> Result<(), RenderError> {
+        let outer = std::mem::replace(&mut self.style, DrawStyle::Knockout);
+        let child = self.plan_child(|encoder| {
+            encoder.encode_fill(
+                outline,
+                transform,
+                rule,
+                paint,
+                clip,
+                BlendMode::Normal,
+                Compose::SrcOver,
+                None,
+            )
+        });
+        self.style = outer;
+        self.push_op(Op::Child(ChildOp::implicit_object_group(
+            child?,
+            compose_mode,
+            mask,
+        )))
     }
 
     /// The marks ISO 32000-2 §10.7.4 asks for, one per collapsed subpath, placed on

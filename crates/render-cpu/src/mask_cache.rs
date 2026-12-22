@@ -1069,8 +1069,9 @@ impl MaskCache {
         // converted across the surface, each cost three rows of the page's 3371 columns for a cell
         // two pixels across, and the page did not finish in twenty minutes. Exact, and not a
         // saving with a departure in it (ADR 5365): a window of the page is drawn on the page's
-        // grid (ADR 2132), so every column it holds is the column the whole width writes, and a
-        // column outside the bound is one every step's coverage leaves empty, which is what the
+        // grid (ADR 2132), so every column it holds is the column the whole width writes — whether
+        // a step's path overlaps itself is asked of the whole path, not of these columns (ADR
+        // 9689) — and a column outside the bound is one every step's coverage leaves empty, which is what the
         // widened mask holds there.
         let drawn = rounded.map_or(self.surface, |rounded| self.columns_of(rounded));
         #[cfg(test)]

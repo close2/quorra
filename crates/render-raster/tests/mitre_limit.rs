@@ -429,3 +429,62 @@ fn every_backend_draws_the_mitre_of_a_stroke_under_one_device_pixel() {
         }
     }
 }
+
+/// A rectangle whose last line returns to its start before `h` is the rectangle `h` closes.
+///
+/// ISO 32000-2 §8.5.2.1 closes a subpath with "a straight line segment from the current point to
+/// the starting point", and there is no length left to append where the path is back already. So
+/// both corners at the start are one join of two sides at right angles, and no mitre of a segment
+/// without a direction stands out from it — which is what `pdf_render::stroked_bounds` may rest on.
+#[test]
+fn every_backend_makes_one_join_where_a_path_closes_at_its_own_start() {
+    let rectangle = |returned: bool| {
+        let corners = [(60.3, 60.3), (140.3, 60.3), (140.3, 110.3), (60.3, 110.3)];
+        let mut path = Path::new();
+        for (index, (x, y)) in corners.into_iter().enumerate() {
+            let at = Point::new(x, y);
+            path.push(if index == 0 {
+                PathCommand::MoveTo(at)
+            } else {
+                PathCommand::LineTo(at)
+            });
+        }
+        if returned {
+            path.push(PathCommand::LineTo(Point::new(60.3, 60.3)));
+        }
+        path.push(PathCommand::Close);
+        let mut list = DisplayList::new(PAGE);
+        list.push(Command::Stroke {
+            path: Arc::new(path),
+            transform: Transform::IDENTITY,
+            stroke: Stroke {
+                width: WIDTH,
+                join: LineJoin::Miter,
+                miter_limit: 10.0,
+                ..Stroke::default()
+            },
+            paint: Paint::Solid(Color::BLACK),
+            clip: None,
+            mask: None,
+            blend: BlendMode::Normal,
+        });
+        list
+    };
+    for scale in [1.0_f32, 1.5] {
+        let (closed, returned) = (rectangle(false), rectangle(true));
+        let target = TargetSpec::for_page(&closed, scale, 1 << 30).expect("a valid target");
+        for (name, draw) in &mut backends() {
+            let (closed, returned) = (draw(&closed, target), draw(&returned, target));
+            let furthest = closed
+                .data
+                .iter()
+                .zip(&returned.data)
+                .map(|(a, b)| a.abs_diff(*b))
+                .max();
+            assert!(
+                furthest.is_some_and(|levels| levels <= 1),
+                "{name} at scale {scale}: the two rectangles part by {furthest:?} levels"
+            );
+        }
+    }
+}

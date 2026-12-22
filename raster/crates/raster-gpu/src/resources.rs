@@ -105,6 +105,11 @@ pub(crate) struct StoredOutline {
     /// finds them is a second pass rather than a burden on the first: the common
     /// answer allocates nothing.
     pub marks: Box<[CollapsedMark]>,
+    /// The control points' box of the subpaths that are *not* in [`Self::marks`], in
+    /// [`Self::control_box`]'s order, and `None` where there is no such subpath. What the
+    /// encode asks before it draws a mark and the area as two composites: where the two
+    /// cannot share a pixel they are one already (ISO 32000-2 §11.6.2, ADR 9686).
+    pub area_box: Option<[f32; 4]>,
     /// What the segments cost, charged at upload.
     bytes: u64,
     /// What [`Self::quads`] cost, charged when it was converted and zero until then.
@@ -335,8 +340,8 @@ fn exact_products_equal(a: (f64, f64), b: (f64, f64)) -> bool {
     left == right && a.0.mul_add(a.1, -left) == b.0.mul_add(b.1, -right)
 }
 
-/// The collapse table [`StoredOutline::marks`] holds: one entry per subpath that lies
-/// on one line or at one point.
+/// The collapse table [`StoredOutline::marks`] holds — one entry per subpath that lies
+/// on one line or at one point — and [`StoredOutline::area_box`], the box of the others.
 ///
 /// Exact equality rather than a tolerance, deliberately, as in the caller's
 /// `Extent::collapse`: a subpath thinner than a pixel but not *flat* has an area, and
@@ -352,8 +357,9 @@ fn exact_products_equal(a: (f64, f64), b: (f64, f64)) -> bool {
     clippy::float_cmp,
     reason = "exactness is the rule, as in the caller's collapse test: a margin would               claim a shape with an area is flat"
 )]
-fn collapsed_marks(path: &[Segment]) -> Box<[CollapsedMark]> {
+fn collapsed_marks(path: &[Segment]) -> (Box<[CollapsedMark]>, Option<[f32; 4]>) {
     let mut marks = Vec::new();
+    let mut area: Option<[f32; 4]> = None;
     let mut index = 0usize;
     // Where the most recent MoveTo put the current point. A subpath opened by a
     // segment after a Close has no MoveTo of its own and starts here.
@@ -424,12 +430,21 @@ fn collapsed_marks(path: &[Segment]) -> Box<[CollapsedMark]> {
             };
             if let Some(lies) = lies {
                 marks.push(CollapsedMark { min, max, lies });
+            } else {
+                area = Some(area.map_or([min.x, min.y, max.x, max.y], |held| {
+                    [
+                        held[0].min(min.x),
+                        held[1].min(min.y),
+                        held[2].max(max.x),
+                        held[3].max(max.y),
+                    ]
+                }));
             }
         }
         // Bounds-less commands (a stray Close) end no walk: keep going, as the
         // caller's walk does, rather than hiding every subpath after them.
     }
-    marks.into()
+    (marks.into(), area)
 }
 
 /// A validated, resident image.
@@ -625,7 +640,7 @@ impl ResourceStore {
             }
         }
         let rect_hint = axis_aligned_rect(path);
-        let marks = collapsed_marks(path);
+        let (marks, area_box) = collapsed_marks(path);
         // The segments and the collapse table: those are what this call makes resident.
         // The converted form is charged by the frame that converts it, so that the
         // ceiling counts bytes that exist rather than bytes that might (ADR 0075).
@@ -640,6 +655,7 @@ impl ResourceStore {
                 rect_hint,
                 control_box,
                 marks,
+                area_box,
                 quads: OnceLock::new(),
                 segments: path.into(),
                 bytes,

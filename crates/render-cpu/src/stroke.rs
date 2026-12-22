@@ -13,7 +13,7 @@ use pdf_render::{Paint, Path, Stroke, Transform};
 use crate::compose::carries_coverage_as_alpha;
 use crate::shading::Extent;
 use crate::surface::{Placed, ToDevice};
-use crate::{CpuRasterError, CpuRasterizer, convert, scan, thin_segment};
+use crate::{CpuRasterError, CpuRasterizer, convert, one_object, scan, thin_segment};
 use folding::curves_may_fold;
 pub use folding::folding_stroke_outline;
 use sub_pixel_rule::draw_sub_pixel_rule;
@@ -230,12 +230,9 @@ impl CpuRasterizer {
             rest_coverage,
         };
         let site_of_marks = ((transform, page_to_path, to_device), (at, site, placed));
-        // A rest drawn at a pattern's coverage carries it in its own brush, which only the
-        // separate draw has.
         if marks.rest.is_some()
             && marks.dots.is_some()
-            && rest_coverage >= 1.0
-            && !Self::composites_as_one(paint, blend)
+            && !one_object::composites_as_one(paint, blend)
         {
             self.draw_once(
                 pixmap,
@@ -268,28 +265,20 @@ impl CpuRasterizer {
         ((transform, page_to_path, to_device), (at, site, placed)): MarkSite,
         clip: scan::Clip<'_>,
     ) -> Result<(), CpuRasterError> {
-        // §11.6.2: "\[p]ortions of an object shall not be composited with one another", and
-        // the rest of the path and its dots are portions of one stroke. Each is drawn in
-        // opaque white onto a buffer of its own, which leaves the union of their shapes in
-        // that buffer's alpha, and the paint goes through that union once (ADR 3006).
-        let mut own = tiny_skia::Pixmap::new(pixmap.width(), pixmap.height())
-            .ok_or(CpuRasterError::InvalidPath)?;
-        let white = tiny_skia::Paint {
-            shader: tiny_skia::Shader::SolidColor(tiny_skia::Color::WHITE),
-            anti_alias: self.anti_alias,
-            ..tiny_skia::Paint::default()
-        };
-        let unclipped = scan::Clip::Unclipped {
-            scratch: clip.scratch(),
-        };
-        Self::draw_marks(
-            &mut own.as_mut(),
-            marks,
-            (stroke, at, site, placed),
-            (&white, &white),
-            unclipped,
-        )?;
-        let Some(shape) = scan::own_coverage(&own, clip) else {
+        let shape = one_object::united(pixmap, self.anti_alias, clip, |own, white, unclipped| {
+            // Each portion's share of the area it covers, carried into the union (ADR 9686).
+            let (mut rest, mut dots) = (white.clone(), white.clone());
+            rest.shader.apply_opacity(marks.rest_coverage);
+            dots.shader.apply_opacity(marks.coverage);
+            Self::draw_marks(
+                own,
+                marks,
+                (stroke, at, site, placed),
+                (&rest, &dots),
+                unclipped,
+            )
+        })?;
+        let Some(shape) = shape else {
             return Ok(());
         };
         let (mut levels, mut scratch) = (None, None);
@@ -303,25 +292,12 @@ impl CpuRasterizer {
         // The step `fill_path` takes with the surface's matrix before it draws (trap 2): the
         // rectangle below is stated on the surface already.
         brush.shader.transform(convert::transform(placed.at));
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "`rasterize` refuses a surface beyond MAX_EXTENT = 2^24, which f32 holds exactly"
-        )]
-        let surface =
-            tiny_skia::Rect::from_xywh(0.0, 0.0, pixmap.width() as f32, pixmap.height() as f32);
-        if let Some(surface) = surface {
-            pixmap.fill_rect(
-                surface,
-                &brush,
-                tiny_skia::Transform::identity(),
-                Some(&shape),
-            );
-        }
+        one_object::paint_through(pixmap, &brush, &shape);
         Ok(())
     }
 
     /// Draws the rest of a stroke and its dots one after the other, each with its own brush: what
-    /// [`Self::draw_once`] would draw wherever [`Self::composites_as_one`] holds, and the one
+    /// [`Self::draw_once`] would draw wherever [`one_object::composites_as_one`] holds, and the one
     /// construction where only one of the two is present.
     fn draw_apart(
         &self,
@@ -379,14 +355,6 @@ impl CpuRasterizer {
             clip,
         )?;
         Ok(())
-    }
-
-    /// Whether drawing a stroke's portions one after another composites them exactly as drawing
-    /// their union once would: an opaque colour under the normal blend, for which
-    /// `(1 − a)(1 − b)` of the backdrop survives either way.
-    fn composites_as_one(paint: &Paint, blend: tiny_skia::BlendMode) -> bool {
-        blend == tiny_skia::BlendMode::SourceOver
-            && matches!(paint, Paint::Solid(colour) if colour.a >= 1.0)
     }
 
     /// Draws a stroke's ordinary part with `rest_brush` and its §8.5.3.2 dots with `dot_brush`,

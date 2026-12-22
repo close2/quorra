@@ -78,7 +78,8 @@
 //!   both are one point with a segment, so [`segment_ends`] reads either as a segment from the
 //!   point to itself (ADR 1875). **A dot inside a longer path is the same disc** where it is the
 //!   only mark in its pixels: [`thin_dots`] takes a path's dots out of it when every one of them is
-//!   admitted and no two share a pixel, because one fill of their union and one composite of each
+//!   admitted, no two share a pixel, and — under a paint that is not opaque — none shares one with
+//!   the ink of the rest, because one fill of their union and one composite of each
 //!   then put the same area in every pixel. Where two do share one, separate composites would not
 //!   be the union §8.4.3.2's set is, and the whole path stays with [`crate::split_degenerate`].
 //! - **No dash.** §8.4.3.6's pattern cuts the segment into pieces this shape is not.
@@ -94,7 +95,7 @@
 
 use crate::degenerate::subpaths;
 use crate::geom::{Path, PathCommand, Point, Transform};
-use crate::paint::{BlendMode, LineCap, Paint, Stroke};
+use crate::paint::{BlendMode, LineCap, LineJoin, Paint, Stroke};
 
 /// A straight stroke that [`thin_segment`] admitted, in device pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -244,8 +245,13 @@ pub struct ThinDots {
 /// share holds the area of their union in one fill and less than their sum in two composites, so
 /// the separate discs are the set only where they never meet. Admitting some of a path's dots and
 /// leaving the others to a fill would bring the same question back between the two groups, so the
-/// answer is for the whole path. The stroked rest and the dots were two draws before and are two
-/// draws here: the rest first, as [`crate::split_degenerate`]'s callers draw it.
+/// answer is for the whole path.
+///
+/// **Nor may a dot meet the ink of the rest where the paint shows it.** The rest and the dots are
+/// two draws, the rest first, and ISO 32000-2 §11.6.2 says "\[p]ortions of an object shall not be
+/// composited with one another". An opaque colour survives that — `(1 − a)(1 − b)` of the backdrop
+/// is left either way — and a translucent one is laid down twice, so there the answer is `None`
+/// wherever a dot's pixels meet the bounds of a stroked segment (ADR 9686).
 #[must_use]
 pub fn thin_dots(
     path: &Path,
@@ -292,7 +298,92 @@ pub fn thin_dots(
     if taken.windows(2).any(|pair| pair[0] == pair[1]) {
         return None;
     }
+    let opaque = matches!(paint, Paint::Solid(colour) if colour.a >= 1.0);
+    if !opaque
+        && let Some((_, pen)) = dots.first()
+        && ink_may_meet(&rest, stroke, (pen.half_x, pen.half_y), to_device, &taken)
+    {
+        return None;
+    }
     Some(ThinDots { rest, dots })
+}
+
+/// Most pairs of a stroked segment and a dot's pixel [`ink_may_meet`] compares.
+///
+/// A choice. Past it the path is taken to meet its dots, which costs the general construction one
+/// buffer and is right for any path; the comparison itself would be quadratic in the path.
+const MOST_PAIRS: usize = 1 << 16;
+
+/// Whether the stroke of `rest` may put ink in one of `pixels`: whether a pixel meets the box of a
+/// segment, grown by all that §8.4.3's width, caps and joins can add to it.
+///
+/// `half` is the pen's semi-axes on the device, which are the dots' own. A mitre reaches at most
+/// the mitre limit's multiple of the half-width past the vertex (§8.4.3.5), every other join and a
+/// round cap one half-width, and a line under a pixel wide is drawn as wide as one, so a pixel is
+/// added on every side. The answer errs to `true`.
+fn ink_may_meet(
+    rest: &Path,
+    stroke: &Stroke,
+    half: (f32, f32),
+    to_device: Transform,
+    pixels: &[(i64, i64)],
+) -> bool {
+    if rest.commands().len().saturating_mul(pixels.len()) > MOST_PAIRS {
+        return true;
+    }
+    let half_widths = match stroke.join {
+        LineJoin::Miter => stroke.miter_limit.max(1.0),
+        LineJoin::Round | LineJoin::Bevel => 1.0,
+    };
+    let reach = (
+        f64::from(half.0 * half_widths) + 1.0,
+        f64::from(half.1 * half_widths) + 1.0,
+    );
+    let meets = |points: &[Point]| {
+        let (mut low, mut high) = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
+        for point in points {
+            let on = to_device.apply(*point);
+            if !(on.x.is_finite() && on.y.is_finite()) {
+                return true;
+            }
+            low = (low.0.min(on.x.into()), low.1.min(on.y.into()));
+            high = (high.0.max(on.x.into()), high.1.max(on.y.into()));
+        }
+        pixels.iter().any(|&(column, row)| {
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "`pixel_index` admits no index past 9.0e15, which an f64 holds exactly"
+            )]
+            let (left, top) = (column as f64, row as f64);
+            left < high.0 + reach.0
+                && left + 1.0 > low.0 - reach.0
+                && top < high.1 + reach.1
+                && top + 1.0 > low.1 - reach.1
+        })
+    };
+    let (mut start, mut current) = (None, None);
+    rest.commands().iter().any(|command| {
+        let from = current;
+        match *command {
+            PathCommand::MoveTo(at) => {
+                (start, current) = (Some(at), Some(at));
+                false
+            }
+            PathCommand::LineTo(to) => {
+                current = Some(to);
+                from.is_some_and(|from| meets(&[from, to]))
+            }
+            PathCommand::CurveTo(a, b, to) => {
+                current = Some(to);
+                from.is_some_and(|from| meets(&[from, a, b, to]))
+            }
+            PathCommand::Close => {
+                current = start;
+                from.zip(start)
+                    .is_some_and(|(from, start)| meets(&[from, start]))
+            }
+        }
+    })
 }
 
 /// A pixel of a [`PixelBlock`] as whole numbers, or `None` past what an `i64` holds.
@@ -1078,5 +1169,30 @@ mod tests {
         assert!(thin_dots(&lone, &round, &black(), BlendMode::Normal, at).is_none());
         let butt = stroke(0.8, LineCap::Butt);
         assert!(thin_dots(&path, &butt, &black(), BlendMode::Normal, at).is_none());
+    }
+
+    /// ISO 32000-2 §11.6.2: a dot and the line it lies on are portions of one object, so under a
+    /// translucent paint they are not two draws. An opaque paint shows no difference, and a dot
+    /// clear of the line has none.
+    #[test]
+    fn a_translucent_dot_on_its_own_stroke_is_not_taken_out() {
+        let at = Transform::new(1.0, 0.0, 0.0, 1.0, 0.0, 0.0);
+        let round = stroke(1.0, LineCap::Round);
+        let half = Paint::Solid(Color::rgba(0.0, 0.0, 0.0, 0.5));
+        let with_a_dot_at = |x: f32, y: f32| {
+            let mut path = Path::new();
+            path.push(PathCommand::MoveTo(Point::new(20.0, 50.5)));
+            path.push(PathCommand::LineTo(Point::new(40.0, 50.5)));
+            path.push(PathCommand::MoveTo(Point::new(x, y)));
+            path.push(PathCommand::Close);
+            path
+        };
+        let taken = |path: &Path, paint: &Paint| {
+            thin_dots(path, &round, paint, BlendMode::Normal, at).is_some()
+        };
+        assert!(!taken(&with_a_dot_at(30.0, 50.5), &half), "on the line");
+        assert!(!taken(&with_a_dot_at(30.0, 51.2), &half), "beside it");
+        assert!(taken(&with_a_dot_at(30.0, 70.5), &half), "clear of it");
+        assert!(taken(&with_a_dot_at(30.0, 50.5), &black()), "opaque");
     }
 }

@@ -385,7 +385,8 @@ is the part most likely to go stale first: `ls crates/pdf-model/src/content/` is
 - **The device decisions that must not differ between backends** — for example the medium the page
   is imposed on (`crates/pdf-render/src/medium.rs`, ADR 0446), the blending-space helpers
   (`crates/pdf-render/src/blending.rs`) and the transfer function chosen per pixel by shape
-  (`crates/pdf-render/src/transfer_channel.rs`) — so that the rasterisers cannot disagree about them by construction rather than by test.
+  (`crates/pdf-render/src/transfer_channel.rs`, each draw of the shapes answering for as many marks as can be told apart
+  in it, ADR 9688) — so that the rasterisers cannot disagree about them by construction rather than by test.
 - **A limit both processor rasterisers read**, `MOST_PATH_EDGES` (`crates/pdf-render/src/backend.rs`):
   one number, and not one result. Each backend counts its own flattening of a path against it —
   `render-cpu`'s aliased converter a fixed number of chords a curve, raster's processor lane a
@@ -416,7 +417,7 @@ flowchart LR
 
 **Maintenance note.** Depends on: `crates/pdf-render/src/display_list.rs`,
 `crates/pdf-render/src/backend.rs`, `crates/pdf-render/src/medium.rs`,
-`crates/pdf-render/src/blending.rs`, `crates/pdf-render/src/transfer_channel.rs` and ADR 0446. Redraw it when the trait's signature changes, when
+`crates/pdf-render/src/blending.rs`, `crates/pdf-render/src/transfer_channel.rs`, ADR 0446 and ADR 9688. Redraw it when the trait's signature changes, when
 a command kind is added (every backend must then draw it or refuse it out loud), or when a decision
 moves into or out of this crate.
 
@@ -441,8 +442,8 @@ number over §10.7.4's half-open pixel square, in `crates/render-cpu/src/area.rs
 nothing between the geometry and the level. Where a mark may overlap itself, that integral is not yet
 the area of the set the rule fills, so the mark's rows are settled from the set's own boundary
 (ADR 1341); a mark holding subpaths wound both ways is settled so as well, since two portions wound
-against each other in one pixel cancel in the integral where the set holds both (ADR 9096). What a mark overlaps beyond the region being drawn is found once for each mark and span
-of columns, however many regions it is cut into (ADR 6309), and a page composited in four components,
+against each other in one pixel cancel in the integral where the set holds both (ADR 9096). What a mark overlaps beyond the region being drawn is found once for each mark, over all
+its own columns, however many regions it is cut into (ADRs 6309 and 9689), and a page composited in four components,
 whose fourth is a second list over the same geometry, walks each such mark once and reads it back
 the second time (ADR 6421). A copy of a mark a strip has already settled — the cells a tiling
 pattern repeats (§8.7.3.1) — is given the first copy's boundary moved, which differs from the boundary
@@ -464,6 +465,9 @@ That asks `crates/render-cpu/src/scan.rs` for coverage — a rectangle whose sid
 device's axes takes the exact rectangle route (`fill.rs::rectangular_mark`, each pixel's coverage
 the product of its two overlaps), a general path `area.rs::region` — and
 composites the colour into the surface by coverage (`crates/render-cpu/src/surface.rs`).
+A path may also hold a subpath with no area, which §10.7.4 still gives a mark one pixel wide. Those marks and the area
+are portions of one object, which §11.6.2 forbids compositing with one another, so where they may share a pixel and the
+paint would show it, `crates/render-cpu/src/one_object.rs` unites them first and the paint goes through once (ADR 9686).
 When the strips are done, one more pass runs over the whole target's pixels — §14.11.2.1's crop, then
 §11.4.7's medium under the marks — in `crates/render-cpu/src/strips.rs::finish_rows`. It is divided
 across the pool by whole rows only where the target holds `PIXEL_PASS_POOL_PIXELS` pixels, a floor
@@ -541,7 +545,7 @@ flowchart TD
 **Maintenance note.** Depends on: `crates/render-cpu/src/lib.rs`, `crates/render-cpu/src/strips.rs`,
 `crates/render-cpu/src/encode.rs`, `crates/render-cpu/src/fill.rs`, `crates/render-cpu/src/area.rs`,
 `crates/render-cpu/src/area/placed.rs`, `crates/render-cpu/src/scan.rs`, `crates/render-cpu/src/surface.rs`,
-`crates/render-cpu/src/press.rs`,
+`crates/render-cpu/src/press.rs`, `crates/render-cpu/src/one_object.rs`,
 `crates/render-raster/src/lib.rs`, `crates/render-raster/src/scene.rs`,
 `crates/render-raster/src/scene/fills.rs`, `crates/render-raster/src/present.rs`,
 `raster/crates/raster-scene/src/scene/builder.rs`, `raster/crates/raster-gpu/src/device/render.rs`,
@@ -549,7 +553,7 @@ flowchart TD
 `raster/crates/raster-gpu/src/raster.rs`, `raster/crates/raster-gpu/src/compute/price.rs`,
 `crates/viewer-device/src/renderer/sharp.rs`,
 `crates/viewer-device/src/renderer/lanes.rs`, ADR 1201, ADR 1082, ADR 1341, ADR 9096, ADR 6309, ADR 6421, ADR 7949, ADR 8221, ADR 6469, ADR 0139, ADR 1758,
-ADR 0697, ADR 1831, ADR 8801, ADR 9142, ADR 9174, ADR 9206 and `doc/oracle-and-corpus.md`. Redraw it when a rasteriser is added or retired, when the oracle
+ADR 0697, ADR 1831, ADR 8801, ADR 9142, ADR 9174, ADR 9206, ADR 9686, ADR 9689 and `doc/oracle-and-corpus.md`. Redraw it when a rasteriser is added or retired, when the oracle
 changes, when the window's lane changes the order of scene, viewport and device, or when
 ADR 1201 is superseded (it supersedes the *record* of ADR 0002 and is the current account of
 which rasteriser does what).

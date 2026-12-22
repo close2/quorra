@@ -72,7 +72,7 @@ pub(crate) fn shader<'a>(
 
     // Table 77's `/Background` is a colour this shading answers outside its own bounds, and no
     // `tiny-skia` shader can say so: a gradient's spread modes pad, repeat or reflect, and a
-    // pattern's pad the grid's own edge. [`fill_with_background`] is the answer, and it is a
+    // pattern's pad the grid's own edge. [`background_samples`] is the answer, and it is a
     // *fill*'s door — so a shading arriving here with one is a stroke, and refusing it loudly
     // is what keeps the shortfall a report rather than a picture missing its wash (trap 5). A
     // shading stating `/AntiAlias` is filtered by the same raster (ADR 3024), which a stroke takes
@@ -114,7 +114,7 @@ pub(crate) fn shader<'a>(
             sampled_shader(shading, transform, page_to_device, target, scratch)
         }
         // Meshes carry a colour — or §8.7.4.5.5's parametric value — per triangle corner,
-        // which no shader can express; `fill_mesh` rasterises them instead. A kind added
+        // which no shader can express; `mesh_samples` rasterises them instead. A kind added
         // later lands here too, and returning None makes the caller report it rather than
         // draw nothing.
         _ => None,
@@ -185,7 +185,7 @@ pub(crate) fn nearest_level(component: f32) -> u8 {
 /// a component a hair below a half level upwards half the time, and nothing in this tree sees the
 /// value before that store (ADR 2356).
 ///
-/// The cells are on the page's own grid, for [`fill_radial`]'s reason: a window's or a strip's
+/// The cells are on the page's own grid, for [`cone_samples`]' reason: a window's or a strip's
 /// pixel is evaluated at the centre the page's is (ADR 2148). They cover the [`Extent`]'s pixels
 /// on this surface, and the pattern is positioned in the path's space — the surface's matrix
 /// `shape.at` inverted, since every converter `draw_fill` and `draw_stroke` reach moves a paint by
@@ -194,10 +194,10 @@ pub(crate) fn nearest_level(component: f32) -> u8 {
 /// extent holding the ink draws the same pixels, and only the count of cells evaluated depends on
 /// how tight it is.
 ///
-/// `None` where the ramp is not one this draws — a cone, which [`fill_radial`] draws first; an
+/// `None` where the ramp is not one this draws — a cone, which [`cone_samples`] draws first; an
 /// axis of no length, a geometry `tiny-skia` refuses as a gradient, or a ramp below full alpha,
 /// each of which keeps the gradient's answer; a shading with Table 77's `/Background`, which is
-/// [`fill_with_background`]'s — or where the extent covers no pixel of this surface.
+/// [`background_samples`]' — or where the extent covers no pixel of this surface.
 pub(crate) fn ramp_shader<'a>(
     shading: &Shading,
     extent: Extent<'_>,
@@ -262,7 +262,7 @@ pub(crate) fn ramp_shader<'a>(
 
 /// The brush a stroke's marks are painted with where the shading is drawn through
 /// [`pdf_render::ShadingRaster`] ([`Shading::is_rastered`]) — the raster a fill of the same shading
-/// takes in [`fill_with_background`], built over the pixels the [`Extent`] says the marks can reach
+/// takes in [`background_samples`], built over the pixels the [`Extent`] says the marks can reach
 /// rather than over a filled path's (ADR 3074).
 ///
 /// ISO 32000-2 §8.7.4.1 lets a shading pattern paint "with painting operators such as f (fill), S
@@ -291,7 +291,7 @@ pub(crate) fn raster_shader<'a>(
         return Ok(None);
     };
     // A sampled shading's cells are cropped to the target they are handed, so it keeps the
-    // surface's grid, as [`fill_with_background`] keeps it; the extent is moved onto that grid.
+    // surface's grid, as [`background_samples`] keeps it; the extent is moved onto that grid.
     let (grid, within) = if matches!(shading.kind.as_ref(), ShadingKind::Sampled { .. }) {
         let (x, y) = onto_page.corner;
         (
@@ -319,7 +319,7 @@ pub(crate) fn raster_shader<'a>(
 }
 
 /// The brush a stroke's marks are painted with where the shading is a mesh (ISO 32000-2
-/// §8.7.4.5.5 to §8.7.4.5.8) that [`raster_shader`] does not take — the raster [`fill_mesh`] draws
+/// §8.7.4.5.5 to §8.7.4.5.8) that [`raster_shader`] does not take — the raster [`mesh_samples`] draws
 /// a fill of the same mesh through, built over the pixels the stroke's [`Extent`] can reach.
 ///
 /// §8.7.4.1 lets a shading pattern paint with "S (stroke)" as with "f (fill)", and no gradient
@@ -696,70 +696,92 @@ fn sampled_shader<'a>(
     ))
 }
 
-/// Draws a mesh shading's triangles, clipped to a path (ISO 32000-2 §8.7.4.5.5).
+/// A shading evaluated at one sample a device pixel, and the pixel of the surface its first sample
+/// is — what a fill is painted with where no shader expresses the shading.
+///
+/// It is a paint and not a draw, so that every mark a fill is made of takes the same samples: its
+/// area, the marks ISO 32000-2 §10.7.4 asks for where a subpath encloses none, and the bands of a
+/// shape thinner than the converter measures ([`crate::fill`], ADR 9687).
+pub(crate) struct Samples {
+    /// The samples, premultiplied.
+    pixels: tiny_skia::Pixmap,
+    /// Where the first of them lies on the surface.
+    corner: (i32, i32),
+}
+
+impl Samples {
+    /// `image` with its first sample at `corner`, or `None` for an image of no pixels.
+    fn of(image: &pdf_render::Image, corner: (i32, i32)) -> Option<Self> {
+        Some(Self {
+            pixels: premultiplied(image)?,
+            corner,
+        })
+    }
+
+    /// The samples as a shader **positioned on the surface already**, one to a device pixel: a
+    /// shape drawn in it is placed and the shader is not ([`crate::scan::fill_positioned`]).
+    pub(crate) fn shader(&self) -> tiny_skia::Shader<'_> {
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "both are device pixel indices, bounded by `MAX_EXTENT` at 2^24, which f32 \
+                      holds exactly"
+        )]
+        let (left, top) = (self.corner.0 as f32, self.corner.1 as f32);
+        tiny_skia::Pattern::new(
+            self.pixels.as_ref(),
+            tiny_skia::SpreadMode::Pad,
+            // One sample a device pixel at whole pixels: no sample is interpolated, and the filter
+            // cannot change a pixel.
+            tiny_skia::FilterQuality::Nearest,
+            1.0,
+            tiny_skia::Transform::from_translate(left, top),
+        )
+    }
+}
+
+/// A mesh shading's triangles as [`Samples`] over a surface `target` big (ISO 32000-2
+/// §8.7.4.5.5).
 ///
 /// The mesh is rasterised once by [`pdf_render::MeshRaster`] — the clause's own linear
 /// interpolation, evaluated at each device pixel's centre, over the triangles the file states
 /// or over the tessellation the page's matrix says §8.7.4.5.7's patches need (ADR 1217) — and the
 /// result is drawn as an image confined to the shape. So the *colour* is `pdf-render`'s, identically on both
-/// backends, and the *edge* is `tiny-skia`'s, antialiased as every other fill's is.
+/// backends, and the *edge* is the shape's, antialiased as every other fill's is.
 ///
 /// A triangle is not subdivided into flat pieces grown to close their seams; `MeshRaster` says
 /// why (ADR 0051).
-#[expect(
-    clippy::too_many_arguments,
-    reason = "these are the parameters `fill_path` itself takes, threaded through one \
-              level; bundling them into a struct would only move the list"
-)]
-pub(crate) fn fill_mesh(
-    pixmap: &mut tiny_skia::PixmapMut<'_>,
-    path: &tiny_skia::Path,
+///
+/// `None` where the mesh paints no pixel of the surface.
+pub(crate) fn mesh_samples(
     triangles: &[pdf_render::Triangle],
     patches: Option<&pdf_render::PatchMesh>,
     ramp: Option<&Ramp>,
     mesh_to_device: Placed,
-    fill_rule: tiny_skia::FillRule,
-    shape: Placed,
-    clip: crate::scan::Clip<'_>,
-    blend: tiny_skia::BlendMode,
-    anti_alias: bool,
-) -> Result<(), CpuRasterError> {
+    target: (u32, u32),
+) -> Result<Option<Samples>, CpuRasterError> {
     // Evaluated at the page's own pixel centres over the surface's part of the page, the triangles
     // mapped at the page's magnitude, so a window's or a strip's raster is the page's there; the
     // shape's edge is the page's as well (ADRs 2148, 2167).
     let grid = OnSurface::page(mesh_to_device);
     let (left, top) = grid.corner;
-    let (Some(right), Some(bottom)) = (
-        left.checked_add(pixmap.width()),
-        top.checked_add(pixmap.height()),
-    ) else {
-        return Ok(());
+    let (Some(right), Some(bottom)) = (left.checked_add(target.0), top.checked_add(target.1))
+    else {
+        return Ok(None);
     };
-    let Some(raster) = pdf_render::MeshRaster::build_within(
+    let raster = pdf_render::MeshRaster::build_within(
         triangles,
         patches,
         ramp,
         grid.matrix,
         (left, top, right, bottom),
-    )?
-    else {
-        return Ok(());
-    };
-    fill_with_raster(
-        pixmap,
-        (path, shape),
-        &raster.image,
-        grid.onto_surface(raster.left, raster.top),
-        fill_rule,
-        clip,
-        blend,
-        anti_alias,
-    )
+    )?;
+    Ok(raster
+        .and_then(|raster| Samples::of(&raster.image, grid.onto_surface(raster.left, raster.top))))
 }
 
-/// Draws a shading washed with ISO 32000-2 §8.7.4.3 Table 77's `/Background`, clipped to a path.
+/// A shading washed with ISO 32000-2 §8.7.4.3 Table 77's `/Background`, as [`Samples`] over a path.
 ///
-/// The third member of [`fill_mesh`]'s and [`fill_radial`]'s family and the general one:
+/// The third member of [`mesh_samples`]' and [`cone_samples`]' family and the general one:
 /// [`pdf_render::ShadingRaster`] evaluates the shading at each device pixel's centre and answers
 /// the background where the shading's own geometry answers nothing, so the wash and the gradient
 /// are one raster, drawn through the shape's antialiased edge as a single painting operation.
@@ -767,26 +789,19 @@ pub(crate) fn fill_mesh(
 /// before the `sh` — rather than Table 77's NOTE 1, which states the two-operation equivalence
 /// for the *opaque* imaging model only.
 ///
-/// The region is the shape's own device bounds rather than the target's, for [`fill_radial`]'s
+/// The region is the shape's own device bounds rather than the target's, for [`cone_samples`]'
 /// reason: the wash covers "the area to be painted", which is the path, and a page-sized raster
-/// per shading is a cost the shape already rules out.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "these are the parameters `fill_path` itself takes, threaded through one \
-              level; bundling them into a struct would only move the list"
-)]
-pub(crate) fn fill_with_background(
-    pixmap: &mut tiny_skia::PixmapMut<'_>,
+/// per shading is a cost the shape already rules out. `path` is every mark the fill makes, the ones
+/// a collapsed subpath is given included.
+///
+/// `None` where the path covers no pixel of the surface.
+pub(crate) fn background_samples(
     path: &tiny_skia::Path,
     shading: &Shading,
     page_to_device: Placed,
-    fill_rule: tiny_skia::FillRule,
     shape: Placed,
-    clip: crate::scan::Clip<'_>,
-    blend: tiny_skia::BlendMode,
-    anti_alias: bool,
-) -> Result<(), CpuRasterError> {
-    let target = (pixmap.width(), pixmap.height());
+    target: (u32, u32),
+) -> Result<Option<Samples>, CpuRasterError> {
     // A sampled shading's colours are a grid of cells `Shading::sampled_at` crops to the target
     // it is handed, and on the page's grid that target would be every pixel above and left of the
     // surface as well; it keeps the surface's grid. Every other kind is evaluated at the page's
@@ -797,22 +812,11 @@ pub(crate) fn fill_with_background(
         OnSurface::page(page_to_device)
     };
     let Some(within) = grid.bounds(path, shape, target) else {
-        return Ok(());
+        return Ok(None);
     };
-    let Some(raster) = pdf_render::ShadingRaster::build(shading, grid.matrix, within, target)?
-    else {
-        return Ok(());
-    };
-    fill_with_raster(
-        pixmap,
-        (path, shape),
-        &raster.image,
-        grid.onto_surface(raster.left, raster.top),
-        fill_rule,
-        clip,
-        blend,
-        anti_alias,
-    )
+    let raster = pdf_render::ShadingRaster::build(shading, grid.matrix, within, target)?;
+    Ok(raster
+        .and_then(|raster| Samples::of(&raster.image, grid.onto_surface(raster.left, raster.top))))
 }
 
 /// The grid a shading's raster is evaluated on, and where the surface lies on it.
@@ -954,9 +958,9 @@ pub(crate) fn is_a_cone(start: Point, start_radius: f32, end: Point, end_radius:
     dr.mul_add(-dr, dx.mul_add(dx, dy * dy)) > 0.0
 }
 
-/// Draws a radial shading exactly, clipped to a path (ISO 32000-2 §8.7.4.5.4).
+/// A radial shading evaluated exactly, as [`Samples`] over a path (ISO 32000-2 §8.7.4.5.4).
 ///
-/// The counterpart of [`fill_mesh`] one shading type over, and for the same reason: the
+/// The counterpart of [`mesh_samples`] one shading type over, and for the same reason: the
 /// clause states an algorithm the rasteriser's native primitive does not implement, so
 /// [`pdf_render::RadialRaster`] evaluates it at each device pixel's centre and the result is
 /// drawn as an image confined to the shape. [`pdf_render::blend_parameter`] is the algorithm
@@ -965,41 +969,18 @@ pub(crate) fn is_a_cone(start: Point, start_radius: f32, end: Point, end_radius:
 /// The raster covers the shape's own device bounds rather than the target's, because an
 /// extended radial covers everything: `radial_gradients.pdf` puts twenty-four of them on one
 /// page, and a page-sized raster apiece is a cost the shape already rules out.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "these are the parameters `fill_path` itself takes, threaded through one \
-              level; bundling them into a struct would only move the list"
-)]
-pub(crate) fn fill_radial(
-    pixmap: &mut tiny_skia::PixmapMut<'_>,
+pub(crate) fn cone_samples(
     path: &tiny_skia::Path,
     radial: pdf_render::Radial<'_>,
     to_device: Placed,
-    fill_rule: tiny_skia::FillRule,
     shape: Placed,
-    clip: crate::scan::Clip<'_>,
-    blend: tiny_skia::BlendMode,
-    anti_alias: bool,
-) -> Result<bool, CpuRasterError> {
+    target: (u32, u32),
+) -> Option<Samples> {
     // Evaluated at the page's own pixel centres over the surface's part of the page (ADR 2148).
     let grid = OnSurface::page(to_device);
-    let Some(within) = grid.bounds(path, shape, (pixmap.width(), pixmap.height())) else {
-        return Ok(false);
-    };
-    let Some(raster) = pdf_render::RadialRaster::build(radial, grid.matrix, within) else {
-        return Ok(false);
-    };
-    fill_with_raster(
-        pixmap,
-        (path, shape),
-        &raster.image,
-        grid.onto_surface(raster.left, raster.top),
-        fill_rule,
-        clip,
-        blend,
-        anti_alias,
-    )?;
-    Ok(true)
+    let within = grid.bounds(path, shape, target)?;
+    let raster = pdf_render::RadialRaster::build(radial, grid.matrix, within)?;
+    Samples::of(&raster.image, grid.onto_surface(raster.left, raster.top))
 }
 
 /// `image` as a `tiny-skia` pixmap: the boundary conversion `CpuRasterizer::draw_image` makes,
@@ -1007,70 +988,6 @@ pub(crate) fn fill_radial(
 /// for an image of no pixels.
 fn premultiplied(image: &pdf_render::Image) -> Option<tiny_skia::Pixmap> {
     crate::image::premultiplied_pixmap(image)
-}
-
-/// Draws a device-resolution raster through a shape, at whole device pixels.
-///
-/// Shared by [`fill_mesh`] and [`fill_radial`] because the two differ only in what fills the
-/// raster: both evaluate a clause in `pdf-render` so that the backends cannot disagree about
-/// the colour, and both then need the *edge* to be the shape's, antialiased as every other
-/// fill's is.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "these are the parameters `fill_path` itself takes, threaded through one \
-              level; bundling them into a struct would only move the list"
-)]
-fn fill_with_raster(
-    pixmap: &mut tiny_skia::PixmapMut<'_>,
-    (path, shape): (&tiny_skia::Path, Placed),
-    image: &pdf_render::Image,
-    (left, top): (i32, i32),
-    fill_rule: tiny_skia::FillRule,
-    clip: crate::scan::Clip<'_>,
-    blend: tiny_skia::BlendMode,
-    anti_alias: bool,
-) -> Result<(), CpuRasterError> {
-    let Some(samples) = premultiplied(image) else {
-        return Ok(());
-    };
-
-    let paint = tiny_skia::Paint {
-        shader: tiny_skia::Pattern::new(
-            samples.as_ref(),
-            tiny_skia::SpreadMode::Pad,
-            // The raster is already at device resolution and is placed at whole pixels, so
-            // no sample is ever interpolated and the filter cannot change a pixel.
-            tiny_skia::FilterQuality::Nearest,
-            1.0,
-            tiny_skia::Transform::from_translate(
-                // Both are device pixel indices, bounded by `MAX_EXTENT` at 2^24, so the
-                // conversion is exact.
-                #[expect(
-                    clippy::cast_precision_loss,
-                    reason = "a device pixel index is far below f32's exact integer limit"
-                )]
-                {
-                    left as f32
-                },
-                #[expect(
-                    clippy::cast_precision_loss,
-                    reason = "a device pixel index is far below f32's exact integer limit"
-                )]
-                {
-                    top as f32
-                },
-            ),
-        ),
-        blend_mode: blend,
-        anti_alias,
-        force_hq_pipeline: crate::HIGH_PRECISION_PIPELINE,
-        ..tiny_skia::Paint::default()
-    };
-    // The shape carries its own transform; the pattern's is in the surface's *device* space,
-    // which is what a paint is read in — see `shader` above, and trap 2 — so it is moved by no
-    // matrix, and the shape is measured on the page's grid and written at the surface's corner
-    // (ADR 2148).
-    crate::scan::fill_positioned(pixmap, path, &paint, fill_rule, shape, clip)
 }
 
 #[cfg(test)]

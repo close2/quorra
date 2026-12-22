@@ -16,6 +16,10 @@
 //! across it, converted between its corners (ADR 2546) — and every page reporting
 //! `max_mesh_refinement`, because those are the only pages that lattice can move.
 //!
+//! **And it counts the triangles each patch mesh is drawn as** at one device pixel per unit of
+//! the page, which is what `pdf_render::SurfacePatch::steps` answers and what a change to that
+//! derivation costs (ADR 9685). Run it before the change and after, over the same files.
+//!
 //! **The count comes off the display list rather than off the stream**, which is the whole of
 //! why this walks pages instead of objects. §8.6.5.1 resolves a `/ColorSpace` stated as a name
 //! through "the resource dictionary in force", and the space decides how many components a
@@ -56,6 +60,19 @@ struct Mesh {
     page: usize,
     /// Triangles the reader produced.
     triangles: usize,
+    /// Triangles its patches are drawn as at one device pixel per unit, or `None` for a mesh that
+    /// states triangles.
+    drawn: Option<usize>,
+}
+
+/// One mesh of a display list.
+struct Counted {
+    /// Triangles the reader produced, or patches for a patch mesh.
+    stated: usize,
+    /// How many of its patches carry a lattice.
+    lattices: usize,
+    /// [`Mesh::drawn`].
+    drawn: Option<usize>,
 }
 
 /// What one document answered.
@@ -107,9 +124,8 @@ fn paths() -> Vec<PathBuf> {
     found
 }
 
-/// Every mesh a display list paints with, groups included, with how many of its patches carry a
-/// lattice.
-fn meshes_in(commands: &[Command], out: &mut Vec<(usize, usize)>) {
+/// Every mesh a display list paints with, groups included.
+fn meshes_in(commands: &[Command], out: &mut Vec<Counted>) {
     for command in commands {
         match command {
             Command::Fill {
@@ -124,14 +140,20 @@ fn meshes_in(commands: &[Command], out: &mut Vec<(usize, usize)>) {
                     // (ADR 1217), so what this census counts for one is the patches — which is
                     // the number `mesh::MAX_PATCHES` bounds and the one a document decides.
                     out.push(match patches {
-                        Some(mesh) => (
-                            mesh.patches.len(),
-                            mesh.patches
+                        Some(mesh) => Counted {
+                            stated: mesh.patches.len(),
+                            lattices: mesh
+                                .patches
                                 .iter()
                                 .filter(|patch| matches!(patch.corners, PatchCorners::Grid(_)))
                                 .count(),
-                        ),
-                        None => (triangles.len(), 0),
+                            drawn: Some(mesh.tessellate(shading.transform).len()),
+                        },
+                        None => Counted {
+                            stated: triangles.len(),
+                            lattices: 0,
+                            drawn: None,
+                        },
                     });
                 }
             }
@@ -175,15 +197,16 @@ fn examine(path: &Path) -> Finding {
         if reports("max_mesh_refinement") {
             finding.coarse.push(at.clone());
         }
-        let lattices: usize = counts.iter().map(|(_, lattice)| lattice).sum();
+        let lattices: usize = counts.iter().map(|mesh| mesh.lattices).sum();
         if lattices > 0 {
             finding.lattices.push((at, lattices));
         }
-        for (triangles, _) in counts {
+        for counted in counts {
             finding.meshes.push(Mesh {
                 document: name.clone(),
                 page: index.saturating_add(1),
-                triangles,
+                triangles: counted.stated,
+                drawn: counted.drawn,
             });
         }
     }
@@ -221,6 +244,23 @@ fn main() {
             mesh.triangles as f64 * 100.0 / bound as f64,
             mesh.document,
             mesh.page
+        );
+    }
+    let patches = || {
+        meshes
+            .iter()
+            .filter_map(|mesh| mesh.drawn.map(|drawn| (mesh, drawn)))
+    };
+    println!(
+        "{} patch mesh(es) of {} patches are drawn as {} triangles at one pixel a unit",
+        patches().count(),
+        patches().map(|(mesh, _)| mesh.triangles).sum::<usize>(),
+        patches().map(|(_, drawn)| drawn).sum::<usize>()
+    );
+    for (mesh, drawn) in patches() {
+        println!(
+            "  drawn: {drawn:>9} from {:>6} patch(es)  {} page {}",
+            mesh.triangles, mesh.document, mesh.page
         );
     }
     for page in &cut {

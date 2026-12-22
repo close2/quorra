@@ -537,6 +537,98 @@ fn a_window_s_clip_is_measured_on_the_page_s_grid() {
     every_window_is_the_page(&list, magnified(), anti_aliased);
 }
 
+/// `(x0, y0)` to `(x1, y1)` as one closed subpath, every one of them wound the same way.
+fn boxed(path: &mut Path, (x0, y0): (f32, f32), (x1, y1): (f32, f32)) {
+    path.push(PathCommand::MoveTo(Point::new(x0, y0)));
+    path.push(PathCommand::LineTo(Point::new(x1, y0)));
+    path.push(PathCommand::LineTo(Point::new(x1, y1)));
+    path.push(PathCommand::LineTo(Point::new(x0, y1)));
+    path.push(PathCommand::Close);
+}
+
+/// Two bands two fifths of a pixel wide that overlap by three tenths inside column 20, and well to
+/// their right, in the same rows, two squares that overlap in whole pixels.
+///
+/// The bands' set is half a pixel wide and their winding sums to four fifths, and no sign in their
+/// own column tells the two apart: the squares do.
+fn bands_and_squares() -> Path {
+    let mut path = Path::new();
+    boxed(&mut path, (20.2, 20.0), (20.6, 60.0));
+    boxed(&mut path, (20.3, 20.0), (20.7, 60.0));
+    boxed(&mut path, (200.0, 20.0), (230.0, 60.0));
+    boxed(&mut path, (215.0, 20.0), (245.0, 60.0));
+    path
+}
+
+/// A mark is one shape however much of it a surface shows (§10.7.4 paints "any pixel whose
+/// half-open square region intersects the shape"), so whether it is measured as the set it encloses
+/// is decided by the whole of it: a window that ends between the bands and the squares holds the
+/// page's level in the bands' column, which is half (ADR 9689).
+#[test]
+fn a_window_that_cuts_off_a_mark_s_overlap_is_the_page() {
+    let mut list = DisplayList::new(Size::new(WIDE as f32, TALL as f32));
+    list.push(filled(bands_and_squares()));
+    let shown = Shown {
+        left: 0,
+        top: 0,
+        width: 100,
+        height: TALL,
+    };
+    assert_eq!(window_against_page(&list, shown), Vec::new());
+    let page = CpuRasterizer::new()
+        .with_strips(1)
+        .rasterize(&list, page_target())
+        .expect("the page draws");
+    let red = page.data[(50 * WIDE as usize + 20) * 4];
+    assert!(
+        (127..=128).contains(&red),
+        "half the pixel is covered: {red}"
+    );
+}
+
+/// §8.5.4 intersects a clip with the one before it, so nesting a rectangle that holds the bands
+/// whole changes nothing where they lie: the chain is converted over fewer columns and the bands'
+/// step is the same shape (ADR 9689).
+#[test]
+fn a_clip_nested_over_part_of_a_mark_keeps_that_part_s_level() {
+    let drawn = |nested: bool| {
+        let mut list = DisplayList::new(Size::new(WIDE as f32, TALL as f32));
+        let mut clip = |path: Path, parent: Option<ClipId>| {
+            list.add_clip(Clip {
+                path,
+                transform: Transform::IDENTITY,
+                fill_rule: FillRule::NonZero,
+                parent,
+            })
+            .expect("a clip")
+        };
+        let mut chain = clip(bands_and_squares(), None);
+        if nested {
+            let mut left_part = Path::new();
+            boxed(&mut left_part, (10.0, 10.0), (100.0, 80.0));
+            chain = clip(left_part, Some(chain));
+        }
+        let mut cover = Path::new();
+        boxed(&mut cover, (10.0, 10.0), (90.0, 80.0));
+        let mut cover = filled(cover);
+        cover.set_clip(Some(chain));
+        list.push(cover);
+        CpuRasterizer::new()
+            .with_strips(1)
+            .rasterize(&list, page_target())
+            .expect("the page draws")
+            .data
+    };
+    let (alone, nested) = (drawn(false), drawn(true));
+    let red = alone[(50 * WIDE as usize + 20) * 4];
+    assert!(
+        (127..=128).contains(&red),
+        "half the pixel is admitted: {red}"
+    );
+    let parted = alone.iter().zip(&nested).filter(|(a, b)| a != b).count();
+    assert_eq!(parted, 0, "bytes that the nested rectangle moved");
+}
+
 /// A radial shading whose circles do not contain one another, which §8.7.4.5.4's "greatest value
 /// of s" decides per pixel and this backend draws as a raster through the shape, and an axial one
 /// washed with its `/Background`: the raster is evaluated at the page's pixel centres and the

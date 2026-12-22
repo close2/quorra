@@ -132,6 +132,45 @@ impl ChildOp {
             ..Self::implicit_blend_group(layer, BlendMode::Normal, mask)
         }
     }
+
+    /// The composite of the layer one fill's overlapping portions are drawn into, so that the
+    /// object meets its backdrop once (ISO 32000-2 §11.6.2, ADR 9686).
+    ///
+    /// [`ChildOp::implicit_blend_group`]'s fields under Normal, for its reasons, and the
+    /// fill's own `compose` — §11.4.6's two stages and §11.7.4.3's mode included, each of
+    /// which a layer can be composited under.
+    pub(super) fn implicit_object_group(layer: usize, compose: Compose, mask: Option<u32>) -> Self {
+        Self {
+            compose: compose_word(compose),
+            kept: kept_channels(compose),
+            ..Self::implicit_blend_group(layer, BlendMode::Normal, mask)
+        }
+    }
+}
+
+/// `composite.wgsl`'s `compose` word for the operator a layer meets its backdrop under.
+fn compose_word(compose: Compose) -> u32 {
+    match compose {
+        Compose::DestOut => 1,
+        Compose::Plus => 2,
+        // §11.7.4.3's mode on a group is how a caller states it for a stroke or
+        // an image, as an isolated group holding the mark alone (`doc/adr/1295`).
+        Compose::DestOver | Compose::DestOverIn(_) => OVERPRINT_COMPOSE,
+        // §11.4.6's other two are the group's own model rather than a
+        // stage of it: `SrcOver` is the ordinary composite and `Src` is
+        // what `knockout` states, which the builder refuses on a group.
+        Compose::SrcOver | Compose::Src => 0,
+    }
+}
+
+/// `composite.wgsl`'s `kept` word beside [`compose_word`]'s: the channels that keep the
+/// backdrop's value under §11.7.4.3's mode, and none under any other operator.
+fn kept_channels(compose: Compose) -> u32 {
+    match compose {
+        Compose::DestOver => kept_word([true; 3]),
+        Compose::DestOverIn(kept) => kept_word(kept),
+        Compose::SrcOver | Compose::Src | Compose::DestOut | Compose::Plus => 0,
+    }
 }
 
 /// `composite.wgsl`'s `compose` word for §11.7.4.3's special overprinting blend mode.
@@ -238,22 +277,8 @@ impl Encoder<'_> {
             ],
             residue_rect,
             residue_origin,
-            compose: match spec.compose {
-                Compose::DestOut => 1,
-                Compose::Plus => 2,
-                // §11.7.4.3's mode on a group is how a caller states it for a stroke or
-                // an image, as an isolated group holding the mark alone (`doc/adr/1295`).
-                Compose::DestOver | Compose::DestOverIn(_) => OVERPRINT_COMPOSE,
-                // §11.4.6's other two are the group's own model rather than a
-                // stage of it: `SrcOver` is the ordinary composite and `Src` is
-                // what `knockout` states, which the builder refuses on a group.
-                Compose::SrcOver | Compose::Src => 0,
-            },
-            kept: match spec.compose {
-                Compose::DestOver => kept_word([true; 3]),
-                Compose::DestOverIn(kept) => kept_word(kept),
-                Compose::SrcOver | Compose::Src | Compose::DestOut | Compose::Plus => 0,
-            },
+            compose: compose_word(spec.compose),
+            kept: kept_channels(spec.compose),
             mask,
             isolated,
             group_alpha,

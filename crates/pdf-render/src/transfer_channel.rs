@@ -53,7 +53,11 @@
 //!
 //! [`DisplayList::transfers`]: crate::DisplayList::transfers
 
+mod choice;
+
 use std::sync::Arc;
+
+use choice::choose;
 
 use crate::backend::TargetSpec;
 use crate::display_list::{Command, DisplayList};
@@ -561,12 +565,12 @@ fn unit_square() -> crate::Path {
 /// premultiplied-alpha RGBA8 **with no medium under it** — only the alpha channel is read, and the
 /// two spellings of alpha are the same byte.
 ///
-/// # The walk, and why it is one pass per run rather than one per mark
+/// # What `coverage` is asked for
 ///
 /// Run numbers rise with painting order, so the topmost elementary object covering a pixel is the
-/// one in the highest run covering it. The runs are therefore walked from the top down and each
-/// pixel is decided by the *first* run that covers it, which means every mark is rasterised at
-/// most once and a page whose transfer stops being stated half way down stops the walk early.
+/// one in the highest run covering it. Each call costs a whole target, so one call carries every
+/// run that can be told apart in it, and a run that cannot win a pixel is never drawn (`choice`,
+/// ADR 9688).
 ///
 /// "Covers" is §11.7.5.2's own word — a **nonzero** object shape value, not a full one — so the
 /// test is `alpha > 0` and an antialiased edge pixel belongs to the object whose edge it is. That
@@ -781,53 +785,6 @@ fn chosen_maps<'channel>(
             .and_then(TransferRun::map)?;
         Some((index, map))
     })
-}
-
-/// Which run's function each pixel of `target` takes, by §11.7.5.2's topmost object: an index into
-/// `channel.runs()`, or `None` for the page's default. [`resolve_transfers`] says how.
-fn choose<E>(
-    channel: &TransferChannel,
-    list: &DisplayList,
-    target: TargetSpec,
-    mut coverage: impl FnMut(&DisplayList) -> Result<Vec<u8>, E>,
-) -> Result<Vec<Option<u32>>, E> {
-    let pixels = (target.width as usize).saturating_mul(target.height as usize);
-    // Which run each pixel takes, as an index into `channel.runs()`; `None` is the page's
-    // default, which is every pixel no run covers.
-    let mut chosen: Vec<Option<u32>> = vec![None; pixels];
-    let mut decided = 0usize;
-    // §14.11.2.1 stops the page's contents before the target's edge on a window, and a mark
-    // outside that boundary marks nothing — so it chooses nothing either.
-    let crop = crate::crop_area(list, target);
-    for (number, run) in channel.runs().iter().enumerate().rev() {
-        if decided >= pixels {
-            break;
-        }
-        let Ok(number) = u32::try_from(number) else {
-            break;
-        };
-        let shapes = list.shape_list(run.shapes().to_vec());
-        let mut drawn = coverage(&shapes)?;
-        // §14.11.2.1's boundary, cut on the coverage rather than inside the shape list: the
-        // backends apply it to the page's own ink at exactly this point, and a shape that marks
-        // where the page may not show anything chooses nothing.
-        if let Some(crop) = crop {
-            crate::crop_to_page(&mut drawn, target.width, 0, crop);
-        }
-        for (index, slot) in chosen.iter_mut().enumerate() {
-            if slot.is_some() {
-                continue;
-            }
-            let alpha = drawn
-                .get(index.saturating_mul(4).saturating_add(3))
-                .copied();
-            if alpha.is_some_and(|alpha| alpha > 0) {
-                *slot = Some(number);
-                decided = decided.saturating_add(1);
-            }
-        }
-    }
-    Ok(chosen)
 }
 
 #[cfg(test)]

@@ -3,6 +3,7 @@
 Session 2080. Status: **implemented.** Supersedes, for this point, the order ADR 1875 set ("the rest is stroked and the
 dots painted after it") where that order composited the two over each other. Context: review 2038 (finding B39).
 Clauses: ISO 32000-2 §11.6.2, §8.5.3.2.
+Extended by ADR 9686 to a fill's §10.7.4 marks and to the dots `thin_dots` takes out.
 
 §11.6.2: "Portions of an object shall not be composited with one another." A path stroked with `S` is one object.
 `pdf_render::split_degenerate` takes its zero-length round-capped subpaths (and zero-length dashes) out as filled
