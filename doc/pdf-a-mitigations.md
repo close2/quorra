@@ -1154,7 +1154,9 @@ ISO 19005-2 6.2.4.4, ISO 19005-4 6.2.4.4 · all six · **built** (ADR 1188): `re
   losing definition drew: worst tile 39.62 and a maximum channel difference of 242 on
   `6-2-4-4-t03-fail-a`. So `stop` staying the default is the answer rather than caution. The two
   words agree on every witness, because each states each definition once and `most-used` then ties
-  — a fact about the corpus, not about the requirement.
+  — a fact about the corpus, not about the requirement. The shipped profiles named for the window's
+  colours or for losing nothing unsaid (`as-shown`, `no-data-loss`, `state-every-loss`) stop here, and
+  where a configuration supplies a winner the report says that marks change colour (ADR 9555).
 - **Mitigation** — `supply` (section 0.2), and this is the model case. Two `Separation` arrays name
   the same ink and define it differently; nothing in the file says which its producer meant, and the
   two may genuinely render differently. The converter cannot choose and an operator often can — a

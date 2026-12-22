@@ -11,7 +11,7 @@ use super::{
 const ROW: &str = "annotations/appearance-dictionary-holds-only-normal";
 
 /// A circle whose normal appearance paints `normal` and whose down appearance paints `down`.
-fn a_circle_drawn(normal: &[u8], down: &[u8], target: Target) -> Vec<u8> {
+pub(super) fn a_circle_drawn(normal: &[u8], down: &[u8], target: Target) -> Vec<u8> {
     let base = if matches!(target, Target::Two(_)) {
         Conforming::part_two()
     } else {
@@ -31,7 +31,7 @@ fn a_circle_drawn(normal: &[u8], down: &[u8], target: Target) -> Vec<u8> {
     .build()
 }
 
-const RING: &[u8] = b"0 0 1 RG 50 50 m 90 50 l S\n";
+pub(super) const RING: &[u8] = b"0 0 1 RG 50 50 m 90 50 l S\n";
 
 #[test]
 fn a_down_appearance_that_is_the_normal_one_goes_and_nothing_is_lost() {

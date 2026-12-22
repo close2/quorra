@@ -63,10 +63,12 @@ pub(super) fn the_preserved_pages(
     properties: Result<&Cleaned, &Because>,
     fresh: Result<&Fresh, &Because>,
     forbidden: Result<&ForbiddenAnnotations, &Because>,
+    flags: &FlagAnswers<'_>,
     embedded: Result<&sites::EmbeddedFiles, &Because>,
     has_output_intent: bool,
     remedies: &super::super::remedies::Remedies,
     recovery: super::super::recovered::Stated<'_>,
+    met_at_no_cost: &BTreeSet<&'static str>,
     substitutes: Option<&Substitutes>,
     runs: &[super::super::WrittenRun],
     type3_widths: &[super::super::RestatedType3Width],
@@ -179,9 +181,11 @@ pub(super) fn the_preserved_pages(
     let packets = if asked(SCHEMA_REQUIREMENT) {
         // The removal is what makes the file conform; the pages are what keep what it removes. A
         // document whose packet cannot be cut gets neither, and the reason is the cut's own.
+        // Where every property is only restated nothing is cut (ADR 4610), so there is nothing for
+        // a page to keep.
         let cleaned = properties.map_err(Clone::clone)?;
         let mut packets: Vec<(ObjectId, std::sync::Arc<[u8]>)> = Vec::new();
-        for at in cleaned.packets.keys() {
+        for at in cleaned.packets.keys().filter(|_| !cleaned.only_restated()) {
             let Object::Stream(stream) = document.get(*at) else {
                 return Err(Because::NotBuiltYet(NOT_A_PACKET));
             };
@@ -219,13 +223,13 @@ pub(super) fn the_preserved_pages(
                     return Ok(None);
                 }
                 let removals = forbidden.map_err(Clone::clone)?;
-                let Ok((marks, _)) = marks_of(document, removals, false) else {
+                let Ok((marks, _)) = marks_of(document, removals, flags, false) else {
                     return Ok(None);
                 };
                 // A refused relocation leaves the numbers it took unused rather than numbering
                 // objects nothing writes.
                 let before = spare.next;
-                let relocated = relocate_marks(document, site, removals, &marks, spare)?;
+                let relocated = relocate_marks(document, site, removals, flags, &marks, spare)?;
                 if !relocated.fallback.is_empty() {
                     spare.next = before;
                     return Ok(None);
@@ -250,15 +254,16 @@ pub(super) fn the_preserved_pages(
                 // No page this level admits carries marks outside the structure tree, so the
                 // refusal is every annotation's own reason rather than the conversion's.
                 let removals = forbidden.map_err(Clone::clone)?;
-                let (marks, mut unkept) = marks_of(document, removals, true)?;
+                let (marks, mut unkept) = marks_of(document, removals, flags, true)?;
                 unkept.extend(marks.iter().map(|(removed, _)| preserve::UnkeptMarks {
                     at: removed.at,
                     because: tagged::MARKS_IN_A_TAGGED_DOCUMENT,
+                    by_its_flags: false,
                 }));
                 return Ok(Some((site, all_appended(&[], ""), Vec::new(), unkept)));
             }
             let removals = forbidden.map_err(Clone::clone)?;
-            let (marks, unkept) = marks_of(document, removals, discard)?;
+            let (marks, unkept) = marks_of(document, removals, flags, discard)?;
             if tagged {
                 // Stated only where the profile asked for this loss on the statement page
                 // (`doc/adr/3518`); the report and `xmpMM:History` name it either way.
@@ -277,7 +282,7 @@ pub(super) fn the_preserved_pages(
                     unkept,
                 )));
             }
-            relocate_marks(document, site, removals, &marks, spare)
+            relocate_marks(document, site, removals, flags, &marks, spare)
                 .map(|relocated| Some((site, relocated, Vec::new(), unkept)))
         })
         .transpose()?
@@ -359,8 +364,10 @@ pub(super) fn the_preserved_pages(
     let graphics = stated_graphics(plan, document, input, failed);
     let fonts = stated_fonts(plan, substitutes);
     let protection = super::super::SourceProtection::of(document);
+    // A row this document meets at no cost took no loss for the page to state (ADR 9553).
+    let costing: BTreeSet<&'static str> = failed.difference(met_at_no_cost).copied().collect();
     let requirements =
-        stated_requirements(plan, input, failed, raised, decided, protection.as_ref());
+        stated_requirements(plan, input, &costing, raised, decided, protection.as_ref());
     let statement_text = statement_of(
         document,
         plan.target,
@@ -1715,16 +1722,23 @@ fn all_appended(
         rows: Vec::new(),
         fallback: marks
             .iter()
-            .map(|(removed, marks)| (marks.clone(), annotation_subject(removed), reason))
+            .map(|(removed, marks)| (marks.clone(), appended_subject(removed, marks), reason))
             .collect(),
     }
 }
 
 /// One removed annotation's report subject, named as the report names it.
-fn annotation_subject(removed: &RemovedAnnotation) -> String {
+///
+/// Marks an `/OC` decides about say so, because a reader of the page may not be shown them.
+fn annotation_subject(removed: &RemovedAnnotation, marks: &preserve::Marks) -> String {
+    let under = if marks.painted.optional_content.is_some() {
+        ", under the optional content its OC entry names, which shows or hides it as before"
+    } else {
+        ""
+    };
     format!(
         "the normal appearance of the {} annotation object {} {} held on page {}, as the producer \
-         wrote it",
+         wrote it{under}",
         removed.subtype,
         removed.at.number,
         removed.at.generation,
@@ -1732,17 +1746,110 @@ fn annotation_subject(removed: &RemovedAnnotation) -> String {
     )
 }
 
+/// [`annotation_subject`] for marks on an appended page, which has no page content for the
+/// annotation's blend mode to blend with: the mode is not written there, and the row says so.
+fn appended_subject(removed: &RemovedAnnotation, marks: &preserve::Marks) -> String {
+    let subject = annotation_subject(removed, marks);
+    match &marks.painted.blend {
+        Some(mode) => format!(
+            "{subject}, without the annotation's {} blend mode, since nothing is under it there",
+            String::from_utf8_lossy(mode.as_bytes())
+        ),
+        None => subject,
+    }
+}
+
+/// What the configuration's answer at `annotations/printable-and-visible` does to the annotations
+/// whose flags ISO 19005 section 6.3.2 forbids.
+///
+/// An annotation of a subtype section 6.3.1 does not admit fails that row as well where its flags
+/// kept it off a device, and the answer there is what the operator said about such an annotation:
+/// one it removes takes its marks with it, whatever the subtype's row keeps (ADR 9551).
+pub(super) struct FlagAnswers<'a> {
+    /// The population, where the row failed and could be prepared.
+    hidden: Option<&'a super::HiddenAnnotations>,
+    /// Whether the site-wide answer shows each annotation rather than removing it.
+    shown: bool,
+}
+
+impl<'a> FlagAnswers<'a> {
+    /// The answers `plan` gives the population `hidden`.
+    pub(super) fn of(plan: &ArchivePlan, hidden: Option<&'a super::HiddenAnnotations>) -> Self {
+        Self {
+            hidden,
+            shown: plan.preservations.iter().any(|preservation| {
+                preservation.site == super::super::in_place::PRINTABLE_AND_VISIBLE
+                    && preservation.statement.is_none()
+            }),
+        }
+    }
+
+    /// Whether the answer takes the annotation off its page.
+    fn removes(&self, at: ObjectId) -> bool {
+        self.hidden
+            .is_some_and(|hidden| (hidden.kept.is_some() || !self.shown) && hidden.at.contains(&at))
+    }
+
+    /// Whether the answer keeps the annotation on its page, written with flags that show it.
+    fn shows(&self, at: ObjectId) -> bool {
+        self.hidden
+            .is_some_and(|hidden| hidden.written(self.shown).any(|row| row.at == at))
+    }
+}
+
+/// Whether §12.5.3's Table 167 has an annotation drawn at rest on the screen or on paper.
+///
+/// `Hidden` keeps it from both; `NoView` from the screen, whatever `ToggleNoView` shows under a
+/// pointer; a clear `Print` from paper, the annotation asked about being one with an appearance
+/// stream; and `Invisible` from both on a subtype no reader has a handler for.
+fn drawn_somewhere(document: &Document, annotation: &pdf_syntax::object::Dictionary) -> bool {
+    const INVISIBLE: i64 = 1;
+    const PRINT: i64 = 1 << 2;
+    let flags = document
+        .get_key(annotation, "F")
+        .as_integer()
+        .unwrap_or_default();
+    let unknown = || {
+        document
+            .get_key(annotation, "Subtype")
+            .as_name()
+            .is_none_or(|subtype| {
+                !super::super::relocated_by_default::TABLE_171
+                    .iter()
+                    .any(|known| known.as_bytes() == subtype.as_bytes())
+            })
+    };
+    let hidden = flags & HIDDEN != 0 || (flags & INVISIBLE != 0 && unknown());
+    !hidden && (flags & NO_VIEW == 0 || flags & PRINT != 0)
+}
+
+/// Why the marks of an annotation the flag row removes go with it.
+const TAKEN_BY_THE_FLAG_ROW: &str = "its flags kept it from the screen, from paper or from both \
+     (ISO 32000-2 \u{a7}12.5.3's Table 167), and the configuration's answer at \
+     annotations/printable-and-visible removes such an annotation, so painting its marks on a page \
+     would show what the producer hid";
+
+/// Why a kept mark no device drew is refused rather than painted.
+///
+/// Only a configuration that shows the hidden annotations it can reaches this: one that removes them
+/// has [`TAKEN_BY_THE_FLAG_ROW`]'s answer.
+const DRAWN_ON_NO_DEVICE: &str = "an annotation to be removed states flags under which ISO 32000-2 \
+     \u{a7}12.5.3's Table 167 draws it on neither the screen nor paper. Putting its marks in the \
+     page's content would show everybody what its producer showed nobody, so they are not kept, \
+     and this configuration does not accept losing them";
+
 /// Decides, per page, which forbidden-annotation marks relocate onto the producer's page.
 ///
 /// **The construction `doc/adr/1123` builds.** Marks are grouped by the page they were on, because
 /// the `q`-prepend, the closing stream and the `/Contents` array are one edit per page however many
 /// appearances land on it. A page whose producer content is unbalanced or too deeply nested, or
 /// whose `/Contents` this cannot wrap, sends all of its marks to an appended page; a single
-/// appearance a remaining unhidden annotation would sit over sends only itself.
+/// appearance an annotation the output shows would sit over sends only itself.
 fn relocate_marks(
     document: &Document,
     site: &'static str,
     removals: &ForbiddenAnnotations,
+    flags: &FlagAnswers<'_>,
     marks: &[(&RemovedAnnotation, preserve::Marks)],
     spare: &mut Spare,
 ) -> Result<RelocationPlan, Because> {
@@ -1762,8 +1869,8 @@ fn relocate_marks(
     for (page_index, group) in by_page {
         let fall_back = |plan: &mut RelocationPlan, reason: &'static str| {
             for (removed, marks) in group.iter().map(|entry| (entry.0, entry.1.clone())) {
-                plan.fallback
-                    .push((marks, annotation_subject(removed), reason));
+                let subject = appended_subject(removed, &marks);
+                plan.fallback.push((marks, subject, reason));
             }
         };
         // A page the model cannot resolve to an object of its own cannot be the one this edits, so
@@ -1795,7 +1902,11 @@ fn relocate_marks(
             Err(other) => return Err(other),
         };
         let original = page.dict.get("Contents").cloned().unwrap_or(Object::Null);
-        let remaining = remaining_unhidden_rects(document, &page, &removals.at);
+        let Some(original) = preserve::contents_parts(document, &original) else {
+            fall_back(&mut plan, preserve::CONTENTS_NOT_REFERENCED);
+            continue;
+        };
+        let remaining = remaining_unhidden_rects(document, &page, &removals.at, flags);
         let mut on_page: Vec<preserve::OnPage> = Vec::new();
         let mut relocated_rows: Vec<Preserved> = Vec::new();
         let mut taken: BTreeSet<Vec<u8>> = BTreeSet::new();
@@ -1803,8 +1914,8 @@ fn relocate_marks(
             let Some(rect) = annotation_rect(document, removed.at) else {
                 // §12.5.5 fits the appearance to the /Rect, so a mark whose landing rectangle
                 // cannot be read is one whose overlap this cannot judge — it takes the appended page.
-                plan.fallback
-                    .push((marks, annotation_subject(removed), NO_RECTANGLE_TO_JUDGE));
+                let subject = appended_subject(removed, &marks);
+                plan.fallback.push((marks, subject, NO_RECTANGLE_TO_JUDGE));
                 continue;
             };
             let rect = preserve::normalise_rect(rect);
@@ -1812,22 +1923,24 @@ fn relocate_marks(
                 .iter()
                 .any(|other| preserve::overlaps(rect, *other))
             {
+                let subject = appended_subject(removed, &marks);
                 plan.fallback.push((
                     marks,
-                    annotation_subject(removed),
+                    subject,
                     preserve::REMAINING_ANNOTATION_OVER_THE_MARKS,
                 ));
                 continue;
             }
-            let name = preserve::free_xobject_name(document, &page.resources, &mut taken);
-            on_page.push(preserve::OnPage {
-                appearance: marks.appearance,
-                placement: marks.placement,
-                name,
-            });
+            on_page.push(preserve::OnPage::of(
+                document,
+                &page.resources,
+                &marks,
+                rect,
+                &mut taken,
+            ));
             relocated_rows.push(Preserved {
                 site,
-                subject: annotation_subject(removed),
+                subject: annotation_subject(removed, &marks),
                 pages: vec![page_index],
                 placement: preserve::PLACEMENT_ON_PAGE,
                 face: SetIn::NoText,
@@ -1838,14 +1951,8 @@ fn relocate_marks(
         if on_page.is_empty() {
             continue;
         }
-        let (relocated, written) = preserve::relocate_a_page(
-            document,
-            depth,
-            &original,
-            &page.resources,
-            &on_page,
-            spare,
-        )?;
+        let (relocated, written) =
+            preserve::relocate_a_page(document, depth, &original, &page.resources, on_page, spare)?;
         plan.relocations.insert(page_id, relocated);
         plan.written.extend(written);
         plan.rows.extend(relocated_rows);
@@ -1856,14 +1963,16 @@ fn relocate_marks(
 /// The normalised rectangles of the annotations that remain on a page and would draw over marks.
 ///
 /// The population `doc/adr/1120` section 4 fixes: every annotation the removal leaves behind
-/// (`removed` is [`ForbiddenAnnotations::at`]), that §12.5.3's flags do not hide — clear of both
-/// `Hidden` (bit 2) and `NoView` (bit 6) — with a rectangle to read. The standard states no
+/// (`removed` is [`ForbiddenAnnotations::at`], and the flag row's own removal is `flags`'), that
+/// §12.5.3's flags do not hide — clear of both `Hidden` (bit 2) and `NoView` (bit 6), as the output
+/// states them, so one this conversion shows counts — with a rectangle to read. The standard states no
 /// painting order among annotations, so this is the whole of what a converter can know is over the
 /// marks, and it over-refuses rather than guess an order.
 fn remaining_unhidden_rects(
     document: &Document,
     page: &pdf_model::Page,
     removed: &BTreeSet<ObjectId>,
+    flags: &FlagAnswers<'_>,
 ) -> Vec<[f32; 4]> {
     let Some(annots) = pdf_model::page_annots(document, &page.dict)
         .as_array()
@@ -1876,7 +1985,7 @@ fn remaining_unhidden_rects(
         let Some(id) = entry.as_reference() else {
             continue;
         };
-        if removed.contains(&id) {
+        if removed.contains(&id) || flags.removes(id) {
             continue;
         }
         let Some(dict) = document.get(id).as_dict().cloned() else {
@@ -1885,8 +1994,8 @@ fn remaining_unhidden_rects(
         // §12.5.3's Table 167: bit 2 is `Hidden` and bit 6 is `NoView`. An annotation set to
         // either draws nothing a reader sees, so it is not a mark the relocated appearance can go
         // under. An absent or non-integer `/F` states no flags and is neither.
-        let flags = document.get_key(&dict, "F").as_integer().unwrap_or(0);
-        if flags & HIDDEN != 0 || flags & NO_VIEW != 0 {
+        let stated = document.get_key(&dict, "F").as_integer().unwrap_or(0);
+        if (stated & HIDDEN != 0 || stated & NO_VIEW != 0) && !flags.shows(id) {
             continue;
         }
         if let Some(rect) = annotation_rect(document, id) {
@@ -2045,9 +2154,15 @@ fn poster_from_the_movie(document: &Document, annotation: &pdf_syntax::object::D
 /// Where `discard` holds — the row's `on-failure = "discard"` (ADR 8942) — an annotation whose
 /// marks no page can carry is handed to that step with the sentence naming why, and the others'
 /// marks are still returned; otherwise the first such annotation refuses the conversion with it.
+///
+/// **An annotation the flag row removes has no marks to keep** (ADR 9551): §12.5.3's Table 167 kept
+/// it off a device and the configuration's answer to that is its removal, so it is named with that
+/// reason under either step. One drawn on no device under a row that shows it is a loss the step
+/// decides.
 fn marks_of<'a>(
     document: &Document,
     removals: &'a ForbiddenAnnotations,
+    flags: &FlagAnswers<'_>,
     discard: bool,
 ) -> Result<MarksAndUnkept<'a>, Because> {
     let tree = pdf_model::Pages::new(document);
@@ -2057,12 +2172,21 @@ fn marks_of<'a>(
         if drew_nothing(document, removed) {
             continue;
         }
+        if flags.removes(removed.at) {
+            unkept.push(preserve::UnkeptMarks {
+                at: removed.at,
+                because: TAKEN_BY_THE_FLAG_ROW,
+                by_its_flags: true,
+            });
+            continue;
+        }
         match marks_of_one(document, &tree, removed) {
             Ok(marks) => out.push((removed, marks)),
             Err(Because::NotBuiltYet(because)) if discard => {
                 unkept.push(preserve::UnkeptMarks {
                     at: removed.at,
                     because,
+                    by_its_flags: because == DRAWN_ON_NO_DEVICE,
                 });
             }
             Err(because) => return Err(because),
@@ -2097,6 +2221,9 @@ fn marks_of_one(
         .as_stream()
         .map(|stream| stream.dict.clone())
         .ok_or(Because::NotBuiltYet(NO_APPEARANCE_TO_PRESERVE))?;
+    if !drawn_somewhere(document, &annotation) {
+        return Err(Because::NotBuiltYet(DRAWN_ON_NO_DEVICE));
+    }
     let placement = pdf_model::appearance::placement(document, &annotation, &stream)
         .ok_or(Because::NotBuiltYet(NO_PLACEMENT))?;
     let page = tree
@@ -2118,6 +2245,7 @@ fn marks_of_one(
         media_box: page.media_box,
         crop_box: page.crop_box,
         rotate: i64::from(page.rotate),
+        painted: preserve::Painted::by(document, &annotation),
     })
 }
 

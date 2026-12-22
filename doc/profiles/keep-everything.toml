@@ -439,7 +439,8 @@ winner = "first"           # or "most-used"; which of the file's OWN definitions
 # Keeping everything is not available here and the clause is why: one colourant defined two ways
 # has to end up defined one way, so a definition goes whatever is chosen. `first` is the most
 # conservative reading of this profile's purpose — the producer's own first statement of the ink
-# stands, and every byte written is theirs (ADR 1188).
+# stands, and every byte written is theirs (ADR 1188). Marks painted through another definition
+# change colour, which the report says; `stop` is the answer where that may not happen (ADR 9555).
 
 [site."fonts/embedded-cmap-states-its-own-write-mode"]
 remedy = "supply"          # built (ADR 1286): the dictionary is made to state the program's mode

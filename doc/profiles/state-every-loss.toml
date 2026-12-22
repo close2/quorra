@@ -493,9 +493,11 @@ language = ""
 remedy = "supply"
 language = ""
 
+# One ink defined two ways: settling on one repaints every mark painted through the other
+# definition (ISO 32000-2 8.6.6.4), and the statement has no line for a change of colour, so this
+# profile stops rather than take it unsaid (ADR 9555).
 [site."graphics/separations-of-one-name-agree"]
-remedy = "supply"
-winner = "first"
+remedy = "stop"
 
 # A page no font route can carry, photographed as this viewer draws it (A694 item 1, doc/adr/2516),
 # and in a document that states optional content photographed in the configuration this viewer

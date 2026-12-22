@@ -82,14 +82,19 @@ placement = "append"
 on-failure = "stop"
 keep-attachment = true
 
+# The annotation stays with its words and its marks and is given the Print flag; what the page states
+# is that it now prints. Where every annotation stating no F marks nothing (a Link with no /AP whose
+# border is width 0 or whose /C is empty) the row is no refusal and this is not asked: Print is given
+# mechanically, with nothing to state (A2079, ADR 5013).
 [site."annotations/flags-entry-present"]
 try = ["append-statement", "discard"]
-# Where every annotation stating no F marks nothing (a Link with no /AP whose border is width 0 or
-# whose /C is empty) the row is no refusal and this is not asked: the links stay, given Print
-# mechanically, rather than removed and stated (A2079, ADR 5013).
 
+# An annotation holds what somebody wrote, its Contents and its marks, and a statement that one was
+# removed holds neither. So this row is answered as keep-everything answers it: the annotation stays
+# in place with the flags section 6.3.2 requires, and the report names each one its producer had
+# hidden or kept off paper, which is now shown and printed (ADR 1285, ADR 9556).
 [site."annotations/printable-and-visible"]
-try = ["append-statement", "discard"]
+remedy = "preserve"
 
 [site."annotations/appearance-dictionary-holds-only-normal"]
 try = ["append-statement", "discard"]
@@ -319,9 +324,11 @@ language = ""
 remedy = "supply"
 language = ""
 
+# One ink defined two ways: settling on one repaints every mark painted through the other
+# definition (ISO 32000-2 8.6.6.4), a change no appended page shows, so this profile stops
+# (ADR 9555).
 [site."graphics/separations-of-one-name-agree"]
-remedy = "supply"
-winner = "first"
+remedy = "stop"
 
 [site."fonts/embedded-cmap-states-its-own-write-mode"]
 remedy = "supply"

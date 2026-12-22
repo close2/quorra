@@ -702,6 +702,7 @@ fn sweep(root: &Path, part: &str, target: Target, authorised: Authorisations) ->
                 supplies: Vec::new(),
                 preservations: Vec::new(),
                 annotation_flags: None,
+                stopped: BTreeSet::new(),
                 resolutions: Vec::new(),
                 tool_outputs: ToolOutputs::new(),
                 external_data: BTreeMap::new(),
@@ -919,6 +920,7 @@ fn plan_under(
         supplies: contribution.supplies.clone(),
         preservations: contribution.preservations.clone(),
         annotation_flags: contribution.annotation_flags,
+        stopped: contribution.stopped.clone(),
         resolutions: contribution.resolutions.clone(),
         tool_outputs: ToolOutputs::new(),
         external_data: BTreeMap::new(),
@@ -1459,6 +1461,7 @@ fn preserve_sweep(root: &Path, part: &str, target: Target) -> Preserved {
                 derivations: Vec::new(),
                 supplies: Vec::new(),
                 annotation_flags: None,
+                stopped: BTreeSet::new(),
                 preservations: sites
                     .iter()
                     .map(|site| Preservation {
@@ -1615,6 +1618,7 @@ fn separation_sweep(root: &Path, part: &str, target: Target, winner: &str) -> Ag
                 supplies: config.supplies(target),
                 preservations: Vec::new(),
                 annotation_flags: None,
+                stopped: BTreeSet::new(),
                 resolutions: Vec::new(),
                 tool_outputs: ToolOutputs::new(),
                 external_data: BTreeMap::new(),

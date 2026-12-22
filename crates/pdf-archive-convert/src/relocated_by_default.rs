@@ -21,7 +21,7 @@ use pdf_syntax::Document;
 use pdf_syntax::object::Object;
 
 /// ISO 32000-2 Table 171's annotation types: the subtypes a reader has a handler for.
-const TABLE_171: [&str; 28] = [
+pub(super) const TABLE_171: [&str; 28] = [
     "Text",
     "Link",
     "FreeText",

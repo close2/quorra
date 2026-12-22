@@ -326,13 +326,13 @@ remedy = "discard"
 [site."graphics/only-operators-the-base-standard-defines"]
 remedy = "discard"
 
-# One ink defined two ways. On the device this profile is named for the choice is immaterial:
-# ISO 32000-2 8.6.6.4. On a screen the alternate space and tint transform are what draw the ink,
-# so `first` keeps the producer's own first statement of it, which is the one this viewer drew
-# (ADR 1188).
+# One ink defined two ways. A screen draws every tint through the alternate space and the tint
+# transform of the array it is painted in (ISO 32000-2 8.6.6.4), so each definition shows its own
+# colour, and settling on one repaints every mark painted through the other. That is a colour the
+# window did not show, so this profile stops; the choice of an ink's meaning is the operator's, with
+# `supply` and `winner` (ADR 1188, ADR 9555).
 [site."graphics/separations-of-one-name-agree"]
-remedy = "supply"
-winner = "first"
+remedy = "stop"
 
 # An ICC profile this reader draws through and that lacks only its description or copyright tag
 # is given one: no colour transform reads either, so no colour moves, and the words are this

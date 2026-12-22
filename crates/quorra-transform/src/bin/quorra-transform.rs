@@ -1437,6 +1437,7 @@ fn archive_plan(
     // stays the pure function RFC 0002 section 5 tests. What it contributes is the losses its
     // `discard` remedies stand for — folded into the same `Authorisations` the flags build — and
     // the departures it names.
+    let flagged = authorised;
     let read = read_config(io, arguments, target, &mut authorised, announce)?;
     Ok(ArchivePlan {
         source: 0,
@@ -1456,6 +1457,13 @@ fn archive_plan(
         supplies: read.supplies,
         preservations: read.preservations,
         annotation_flags: read.annotation_flags,
+        // A loss the command line names is accepted wherever the document costs it, which is the
+        // person at the call site speaking after the file.
+        stopped: read
+            .stopped
+            .into_iter()
+            .filter(|site| !flagged.grants_the_losses_of(site))
+            .collect(),
         resolutions: read.resolutions,
         tool_outputs: pdf_transform::tool::ToolOutputs::new(),
         // Empty until a pass says which streams keep their data outside the file; `run` resolves
@@ -1579,6 +1587,8 @@ struct FromConfig {
     preservations: Vec<pdf_archive_convert::Preservation>,
     /// Independent answers to bounded annotation flag shapes.
     annotation_flags: Option<pdf_archive_convert::AnnotationFlagAnswers>,
+    /// The sites it answers `stop` though each costs a named loss.
+    stopped: std::collections::BTreeSet<String>,
     /// The `preserve` remedies it names that fetch what a stream keeps outside the file.
     resolutions: Vec<pdf_archive_convert::Resolution>,
     /// The operator's CMYK press its `[profile] press` names, read and checked
@@ -1809,6 +1819,7 @@ fn read_config(
             supplies: Vec::new(),
             preservations: Vec::new(),
             annotation_flags: None,
+            stopped: std::collections::BTreeSet::new(),
             resolutions: Vec::new(),
             press: None,
         });
@@ -1889,6 +1900,7 @@ fn read_config(
         supplies: config.supplies,
         preservations: config.preservations,
         annotation_flags: config.annotation_flags,
+        stopped: config.stopped,
         resolutions: config.resolutions,
     })
 }

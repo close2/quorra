@@ -3050,12 +3050,13 @@ fn count_what_has_no_place(
     {
         applied.insert(Rewrite::HexadecimalDigitCompleted, completed.digits);
     }
-    // The runs rather than the streams, for the same reason (`doc/adr/2638`), and an inline
+    // The runs and the operators added rather than the streams, for the same reason
+    // (`doc/adr/2638`), and an inline
     // image's entries likewise ([`count_inline_entries`]).
     if wanted.contains(&Rewrite::RunWrittenAsDrawn)
         && let Ok(drawn) = &prepared.as_drawn
     {
-        applied.insert(Rewrite::RunWrittenAsDrawn, drawn.runs.len());
+        applied.insert(Rewrite::RunWrittenAsDrawn, drawn.written_as_drawn());
     }
     count_inline_entries(wanted, prepared, applied);
     // The entries rather than the objects: a content stream may respell three property lists'

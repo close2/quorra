@@ -372,6 +372,7 @@ pub(crate) fn plan_from(text: &str, target: Target) -> ArchivePlan {
         supplies: config.supplies(target),
         preservations: config.preservations(target),
         annotation_flags: config.annotation_flags,
+        stopped: config.stopped(target),
         resolutions: config.resolutions(target),
         tool_outputs: ToolOutputs::new(),
         external_data: std::collections::BTreeMap::new(),

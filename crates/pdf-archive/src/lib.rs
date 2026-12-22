@@ -84,9 +84,9 @@ pub use crate::table::fonts::{
     type3_encoding,
 };
 pub use crate::table::graphics::{
-    Beside, CmykProfileUse, IccTagShortfall, cmyk_profile_uses, icc_profile_component_count,
-    icc_tag_shortfall, icc_version_tag_shortfall, icc_written_in_the_1998_edition,
-    reference_xobjects, same_parameter,
+    Beside, CmykProfileUse, IccTagShortfall, blend_mode_defined, cmyk_profile_uses,
+    icc_profile_component_count, icc_tag_shortfall, icc_version_tag_shortfall,
+    icc_written_in_the_1998_edition, reference_xobjects, same_parameter,
 };
 pub use crate::table::interaction::{
     ActionHolder, ActionSite, AdditionalActions, ExtraAppearances, ForbiddenFlags,

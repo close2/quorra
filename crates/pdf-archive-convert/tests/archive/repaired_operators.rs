@@ -353,6 +353,49 @@ fn a_save_left_open_is_balanced_where_its_stream_ends() {
     );
 }
 
+/// §8.4.2 balances `q` and `Q` over "the sequence of streams specified in a page dictionary's
+/// Contents array", so the `Q` goes at the end of the last of them; a stream before it that needs
+/// nothing written is no reason to refuse (ADR 9557).
+#[test]
+fn a_save_left_open_in_one_of_several_streams_is_balanced_at_the_end_of_the_last() {
+    let last = b"q 0 0 10 10 re f";
+    let built = Conforming {
+        contents: Some((String::new(), b"q Q ".to_vec())),
+        binary_objects: vec![stream(&format!("/Length {}", last.len()), last)],
+        ..Conforming::part_two()
+    }
+    .build();
+    let source = String::from_utf8_lossy(&built)
+        .replace("/Contents 4 0 R", "/Contents [4 0 R 6 0 R]")
+        .into_bytes();
+    assert_ne!(source, built, "the page names both streams");
+    for profile in ["as-shown", "as-if-printed"] {
+        for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
+            let (report, output) = convert_with_plan(&source, &under(profile, target));
+            assert!(conversion(&report).photographed.is_empty(), "{profile}");
+            let output = output
+                .unwrap_or_else(|| panic!("{profile} {target}: {}", conversion(&report).render()));
+            assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+            let document = Document::open_with_limits(output, Limits::DEFAULT).expect("it opens");
+            let page = pdf_model::Pages::new(&document).get(0).expect("the page");
+            let contents = document.get_key(&page.dict, "Contents");
+            let last = contents
+                .as_array()
+                .and_then(|streams| streams.iter().next_back())
+                .map(|last| document.resolve(last))
+                .expect("the last of the page's streams");
+            let data = document
+                .decoded_stream_data(last.as_stream().expect("a stream"))
+                .expect("it decodes");
+            assert!(
+                data.ends_with(b"0 0 10 10 re f\nQ"),
+                "{}",
+                String::from_utf8_lossy(&data)
+            );
+        }
+    }
+}
+
 /// **A write that answers one class on a page answers none it left** (`doc/adr/3733`). The page's
 /// `/Contents` is two streams, which §7.8.2 reads as one: the first opens a section and ends with
 /// an operand the `Q` opening the second takes, so that `Q` restores nothing (§8.4.2) and has an

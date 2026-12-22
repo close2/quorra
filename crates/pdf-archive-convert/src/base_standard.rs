@@ -209,8 +209,8 @@ const EXTENT_DEPARTURES: [&str; 2] = [
 ];
 
 /// The answer once the conversion's content rewrites are known: a repair inside a content stream
-/// is answered where the bytes it was made in do not cross — the page is photographed, or every
-/// content stream of the page or form is written again by the run rewrite and the class is one
+/// is answered where the bytes it was made in do not cross — the page is photographed, or the
+/// content of the page or form is written again by the run rewrite and the class is one
 /// that rewrite writes out (`super::as_drawn`), or by the integer rewrite and the class is an
 /// integer too wide for 64 bits (`super::integer_reals`, ADR 3533) — and refused by name, under the fence, everywhere
 /// else (ADR 3521). The output's own check is what holds a rewrite to having written every one.
@@ -244,8 +244,10 @@ pub(super) fn settled(
     for (class, holder) in &answered.content {
         let rewritten = holder.is_some_and(|id| {
             let streams = content_streams_of(document, id);
+            // One of the holder's streams written: a page's other streams may hold nothing to
+            // write, and the output's own check holds the write to having missed none (ADR 9557).
             let written_by = |at: &BTreeMap<ObjectId, Object>| {
-                !streams.is_empty() && streams.iter().all(|stream| at.contains_key(stream))
+                streams.iter().any(|stream| at.contains_key(stream))
             };
             if super::fenced::taken_with_the_photographs(document, id, photographed) {
                 return true;
@@ -254,13 +256,7 @@ pub(super) fn settled(
             // holder the proof's file needs no other repair at (`doc/adr/3733`); the output's own
             // check holds the write to having taken every one.
             if super::as_drawn::WRITTEN_OUT_WHERE_DRAWN_THE_SAME.contains(&class.name)
-                && drawn.is_some_and(|drawn| {
-                    written_by(&drawn.at)
-                        && !drawn.left_repaired(id, class.name)
-                        && streams
-                            .iter()
-                            .any(|stream| drawn.written_out.contains(stream))
-                })
+                && drawn.is_some_and(|drawn| drawn.wrote_out_of(document, id, class.name))
             {
                 operators_written_out = true;
                 return true;

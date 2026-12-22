@@ -165,6 +165,7 @@ fn convert(
             supplies: Vec::new(),
             preservations: Vec::new(),
             annotation_flags: None,
+            stopped: std::collections::BTreeSet::new(),
             resolutions: Vec::new(),
             tool_outputs: ToolOutputs::new(),
             external_data: std::collections::BTreeMap::new(),

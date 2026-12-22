@@ -11,7 +11,7 @@ use super::{
 const ROW: &str = "actions/no-launch-multimedia-or-form-actions";
 
 /// A page with one link whose action is `action`, and `catalog` written into the catalog.
-fn a_link_performing(action: &str, catalog: &str, target: Target) -> Vec<u8> {
+pub(super) fn a_link_performing(action: &str, catalog: &str, target: Target) -> Vec<u8> {
     let base = if matches!(target, Target::Two(_)) {
         Conforming::part_two()
     } else {

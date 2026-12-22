@@ -361,10 +361,11 @@ remedy = "discard"
 [site."graphics/only-operators-the-base-standard-defines"]
 remedy = "discard"
 
-# One ink defined two ways. On the device this profile is named for the choice is immaterial:
-# ISO 32000-2 8.6.6.4 has a subtractive device that has the colourant ignore the alternate space
-# and the tint transform altogether. So `first` keeps the producer's own first statement of the
-# ink, and what changes is only what a screen shows (ADR 1188).
+# One ink defined two ways. A press holding the ink ignores the alternate space and the tint
+# transform altogether (ISO 32000-2 8.6.6.4), so there the choice is immaterial, and `first` keeps
+# the producer's own first statement of it. What changes is what a screen shows, and what a press
+# without the ink prints, both of which paint through the pair: the report says so, and names the ink
+# (ADR 1188, ADR 9555).
 [site."graphics/separations-of-one-name-agree"]
 remedy = "supply"
 winner = "first"

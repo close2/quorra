@@ -1015,6 +1015,13 @@ pub(crate) const BLEND_MODES: [&[u8]; 17] = [
     b"Luminosity",
 ];
 
+/// Whether `name` is one of the blend modes ISO 32000 defines, which the two parts' blend-mode rows
+/// admit in a graphics state parameter dictionary.
+#[must_use]
+pub fn blend_mode_defined(name: &[u8]) -> bool {
+    BLEND_MODES.contains(&name)
+}
+
 /// The four rendering intents ISO 32000 defines, which ISO 19005-2 section 6.2.6 restricts a file
 /// to.
 const RENDERING_INTENTS: [&[u8]; 4] = [

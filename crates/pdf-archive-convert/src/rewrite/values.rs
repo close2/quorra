@@ -870,12 +870,13 @@ impl Rewriter<'_> {
     /// file departs from ISO 32000-2 Table 120 (`super::super::base_standard::descriptor_extents`,
     /// ADR 6494).
     ///
-    /// Part of section 5.1's whole-file rewrite, which loses nothing, and counted as it is; the
-    /// output's own check holds the write to having reached every descriptor the log named.
+    /// Part of section 5.1's whole-file rewrite, which loses nothing, and counted as it is.
+    /// **Written whichever loss the row's decision names beside it**: an operator written as drawn
+    /// or a damaged stream restated answers its own class and leaves the descriptor's (ADR 9557).
+    /// The map is empty where the row did not ask, and a refused row writes no file. The output's own check holds the write to having reached every descriptor the log named.
     pub(super) fn restate_descriptor_extent(&self, id: ObjectId, out: &mut Dictionary) -> bool {
         let Some(entries) = self
             .damaged_data
-            .filter(|_| self.wants(Rewrite::WholeFileRewritten))
             .and_then(|answered| answered.descriptors.get(&id))
         else {
             return false;

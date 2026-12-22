@@ -40,6 +40,7 @@ fn plan(target: Target, authorised: Authorisations) -> ArchivePlan {
         supplies: config.supplies(target),
         preservations: config.preservations(target),
         annotation_flags: config.annotation_flags,
+        stopped: config.stopped(target),
         resolutions: config.resolutions(target),
         tool_outputs: ToolOutputs::new(),
         external_data: std::collections::BTreeMap::new(),

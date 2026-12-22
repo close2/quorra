@@ -774,6 +774,14 @@ pub(crate) struct ExtraAppearanceStates {
     pub(crate) unselected: BTreeSet<ObjectId>,
 }
 
+impl ExtraAppearanceStates {
+    /// Whether the reduction takes nothing a reader draws from any annotation; the decision and the
+    /// page that states losses both read it (ADR 9553).
+    pub(crate) fn loses_nothing(&self) -> bool {
+        self.only_the_normal_again && self.unselected.is_empty()
+    }
+}
+
 /// **A state that draws what the normal appearance draws** (ADR 6103).
 ///
 /// ISO 32000-2 §12.5.5's Table 170 gives `/R` and `/D` the default "the value of the N entry", so

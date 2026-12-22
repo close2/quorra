@@ -283,6 +283,20 @@ pub(super) struct Drawn {
 }
 
 impl Drawn {
+    /// How many times this write made a content stream say what this reader drew: a run written as
+    /// its number, a text object put around operators, a section or a saved state closed, or an
+    /// image's unread data cut.
+    pub(super) fn written_as_drawn(&self) -> usize {
+        [
+            self.text_objects_added,
+            self.sections_closed,
+            self.saves_closed,
+            self.data_cut,
+        ]
+        .into_iter()
+        .fold(self.runs.len(), usize::saturating_add)
+    }
+
     /// Whether every `ri` operand naming no intent ISO 32000-2 defines was written as the intent
     /// §8.6.5.8 draws for it, in streams every one of which the walk read, so that ISO 19005-2
     /// section 6.2.6's operator row holds no page (`doc/adr/3997`).
@@ -380,10 +394,11 @@ impl Drawn {
         self.saves_closed = self.saves_closed.saturating_add(restored);
     }
 
-    /// Whether the repair of `class` at the page or form `holder` is one this write answers: every
-    /// content stream of the holder is one it rewrote, an operator was written out of one of them
-    /// (`doc/adr/3558`), and the holder's content, read from the proof's file, no longer needs
-    /// that repair (`doc/adr/3733`).
+    /// Whether the repair of `class` at the page or form `holder` is one this write answers: an
+    /// operator was written out of one of its content streams (`doc/adr/3558`), so the proof drew
+    /// the holder, and its content, read from the proof's file, no longer needs that repair
+    /// (`doc/adr/3733`). A stream of the page the write had nothing to change in is no reason to
+    /// leave the class unanswered: the proof read the page's streams together (ADR 9557).
     pub(super) fn wrote_out_of(&self, document: &Document, holder: ObjectId, class: &str) -> bool {
         if self.left_repaired(holder, class) {
             return false;
@@ -393,11 +408,9 @@ impl Drawn {
             Object::Dictionary(page) => hexadecimal::contents_of(document, &page),
             _ => Vec::new(),
         };
-        !streams.is_empty()
-            && streams.iter().all(|stream| self.at.contains_key(stream))
-            && streams
-                .iter()
-                .any(|stream| self.written_out.contains(stream))
+        streams
+            .iter()
+            .any(|stream| self.written_out.contains(stream))
     }
 
     /// Whether the content of the page or form `holder`, read from the proof's file, still needed

@@ -462,6 +462,12 @@ pub struct ArchivePlan {
     /// Optional per-object answers for the two bounded annotation flag shapes.
     /// Without shape rows, existing site-wide authorisations and preservation apply unchanged.
     pub annotation_flags: Option<AnnotationFlagAnswers>,
+    /// The sites the caller's configuration answers `stop` though each costs a named loss.
+    ///
+    /// [`Self::authorised`] grants a loss for the whole document and one loss may be several
+    /// sites', so a row accepting it at one site would otherwise answer the site beside it. A site
+    /// named here keeps its refusal whatever another row accepted (ADR 9554).
+    pub stopped: BTreeSet<String>,
     /// The font program the caller states for each `/BaseFont` the document does not embed.
     ///
     /// **`doc/rfc/0007`'s `supply` in its oldest form** (`doc/adr/1200` section 4,
@@ -1261,8 +1267,31 @@ fn decision_for(
         .or_else(|| configured(plan, remedies, judgement.id, prepared))
         .unwrap_or_else(|| {
             let operators = |id| configured(plan, remedies, id, prepared);
-            decide(input, judgement, (plan.authorised, &operators), prepared)
+            as_the_site_was_answered(
+                plan,
+                judgement.id,
+                decide(input, judgement, (plan.authorised, &operators), prepared),
+            )
         })
+}
+
+/// A decision taken on a loss accepted elsewhere, undone where the configuration answers this
+/// site `stop` (ADR 9554).
+///
+/// A stop answers what this site's own remedy costs. A photograph another row grants costs none of
+/// that: it keeps what the requirement forbids as the page's colours, so the page is written under
+/// its own losses (ADR 2889).
+fn as_the_site_was_answered(plan: &ArchivePlan, id: &str, decision: Decision) -> Decision {
+    match decision {
+        Decision::Authorised { losses, rewrite }
+            if plan.stopped.contains(id)
+                && config::losses_at(id)
+                    .is_some_and(|own| losses.iter().any(|loss| own.contains(loss))) =>
+        {
+            Decision::Unauthorised { losses, rewrite }
+        }
+        decision => decision,
+    }
 }
 
 /// The losses this document's decisions take at the rows whose loss each document decides and
@@ -1529,7 +1558,7 @@ fn met_by_the_normal_again(decided: &mut [Decided], prepared: &Prepared) {
     if !prepared
         .extra_appearance_states
         .as_ref()
-        .is_ok_and(|states| states.only_the_normal_again && states.unselected.is_empty())
+        .is_ok_and(prepare::ExtraAppearanceStates::loses_nothing)
     {
         return;
     }
@@ -1607,13 +1636,14 @@ fn preserved_warning(rewrite: Rewrite, composed: &preserve::Composed) -> &'stati
 /// The warning at a forbidden-annotation row whose second step took some annotation's marks.
 ///
 /// Not [`PRESERVED_MARKS_AS_A_PAGE`]'s alone, because an annotation the row's `on-failure =
-/// "discard"` removed loses its marks as well, and the report's list of removed annotations names
+/// "discard"` removed, or one the flag row removes (ADR 9551), loses its marks as well, and the report's list of removed annotations names
 /// each with the reason no page carried them (ADR 8942).
 const MARKS_KEPT_OR_NAMED: &str = "each annotation ISO 19005 does not admit is gone with the sound, \
      movie, rendition or 3D artwork it named; what it drew is kept where ISO 32000-2 \u{a7}12.5.5 \
      had it — on the producer's own page where nothing forbids it and on an appended page \
-     otherwise — and where no page can carry it, it goes with the annotation as the \
-     configuration's on-failure says; the report names each such annotation with its reason";
+     otherwise — and where no page can carry it, or its flags kept it off a device and the \
+     configuration removes such an annotation, it goes with the annotation; the report names each \
+     such annotation with its reason";
 
 /// The decision at a site `derive:<tool>:append` answered, where it answered one.
 ///
@@ -1661,10 +1691,14 @@ fn derived_or_supplied(
     } else {
         // The rewrite is the site's rather than the kind's: `supply` writes an embedded file's
         // media type at one site and a colourant's agreed definition at another.
-        remedies
-            .supply_sites
-            .get(id)
-            .map(|rewrite| (RemedyKind::Supply, *rewrite, SUPPLIED_BY_THE_OPERATOR))
+        remedies.supply_sites.get(id).map(|rewrite| {
+            let warns = if *rewrite == Rewrite::SeparationAgreed {
+                remedies::RECOLOURED_BY_THE_OPERATOR
+            } else {
+                SUPPLIED_BY_THE_OPERATOR
+            };
+            (RemedyKind::Supply, *rewrite, warns)
+        })
     }
 }
 
@@ -2000,11 +2034,14 @@ fn unstated_by(
 /// than a page or a file beside the table's removal — and a preparation that cannot reach the
 /// object refuses with its own sentence rather than falling through to the removal the operator
 /// did not choose.
+///
+/// A row whose own step is `append-statement` keeps nothing: it takes the table's removal and
+/// lists it on the appended page ([`stated_by_its_row`]), so it is not answered here (ADR 9556).
 fn kept_where_it_is(plan: &ArchivePlan, id: &'static str, prepared: &Prepared) -> Option<Decision> {
     if !plan
         .preservations
         .iter()
-        .any(|preservation| preservation.site == id)
+        .any(|preservation| preservation.site == id && preservation.statement.is_none())
     {
         return None;
     }
@@ -2393,6 +2430,11 @@ fn apply_the_decisions(
         // The removed signatures are named in the history where the profile's `record` asked
         // (ADR 9134).
         attachments_recorded
+            // Marks a removed annotation took with it, which the history names (ADR 9551).
+            || prepared
+                .preserved
+                .as_ref()
+                .is_ok_and(|composed| !composed.unkept_marks.is_empty())
             || prepared.permissions_history.is_some()
             || !prepare::signatures_recorded(plan, &prepared.signatures, |preservation| {
                 preservation.claim_in_history
@@ -2618,9 +2660,17 @@ fn apply_the_decisions(
         || wanted.contains(&Rewrite::AnnotationFlagsByShape))
         && let Ok(hidden) = &prepared.hidden_annotations
     {
-        conversion
-            .removed_annotations
-            .extend(hidden.removed.iter().cloned());
+        for gone in &hidden.removed {
+            // One a subtype row names already is one removal, said once with its flags.
+            match conversion
+                .removed_annotations
+                .iter_mut()
+                .find(|named| (named.at, named.page) == (gone.at, gone.page))
+            {
+                Some(named) => named.flags = gone.flags,
+                None => conversion.removed_annotations.push(gone.clone()),
+            }
+        }
     }
     // The other future of the same population: an annotation shown rather than removed is named
     // with the flags it had and the flags it has, because the page now carries a mark its
@@ -2633,6 +2683,14 @@ fn apply_the_decisions(
     {
         conversion.shown_annotations = hidden
             .written(wanted.contains(&Rewrite::HiddenAnnotationShown))
+            // One the subtype rows take off its page is not shown there.
+            .filter(|row| {
+                !wanted.contains(&Rewrite::ForbiddenAnnotationRemoved)
+                    || !prepared
+                        .forbidden_annotations
+                        .as_ref()
+                        .is_ok_and(|forbidden| forbidden.at.contains(&row.at))
+            })
             .filter_map(ShownAnnotation::of)
             .collect();
     }

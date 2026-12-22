@@ -410,6 +410,7 @@ pub(crate) const WIDTHS_AGREE: &str = "fonts/widths-agree-with-the-program";
 /// admit the reading it forbids. The closing gate of ADR 3477 holds this list to every crate's
 /// `bound_classes!` declarations.
 pub static CUTS: &[&str] = &[
+    "archive/field-parent-chain",
     "archive/optional-content-order-depth",
     "archive/optional-content-order-entries",
     "archive/separation-comparison-depth",
@@ -457,6 +458,11 @@ pub static CUTS: &[&str] = &[
 // channel when a walk runs out of it, and so read by [`CUTS`] as "not fully read" like every other
 // crate's (ADR 4393, `doc/questions/A1746`). The figures are argued beside each walk (ADR 5613).
 pdf_syntax::bound_classes! {
+    /// Links of a field's `/Parent` chain climbed for an entry ISO 32000-2 §12.7.4.1 makes
+    /// inheritable (ADR 9558).
+    FIELD_PARENT_CHAIN = "archive/field-parent-chain",
+        "links of the /Parent chain climbed, per field and inheritable entry",
+        "the entry is not looked for past the bound, and the field is taken as inheriting none";
     /// Pairs of indirect objects entered comparing two `Separation` parameters (ISO 19005-2
     /// section 6.2.4.4; review 2500, W09).
     SEPARATION_COMPARISON_PAIRS = "archive/separation-comparison-pairs",

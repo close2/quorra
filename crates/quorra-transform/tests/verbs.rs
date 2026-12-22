@@ -2135,3 +2135,36 @@ fn an_attachment_that_does_not_decode_is_refused_in_a_sentence() {
     assert!(!refused.contains('{'), "no Debug rendering: {stderr}");
     assert_eq!(status, 4, "{stderr}");
 }
+
+/// A configuration's `stop` is the operator's answer about its site, whatever a row beside it
+/// accepts (`doc/rfc/0007` section 1); a loss named on the command line is a person's answer after
+/// it, about the whole document (ADR 9554).
+#[test]
+fn a_stop_in_a_configuration_stands_until_the_command_line_accepts_its_loss() {
+    let dir = scratch();
+    // A link stating no `/F` whose border Table 166's default draws, so giving it the Print flag
+    // section 6.3.2 asks for makes it print.
+    let source = written(&[
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << >> /Annots [4 0 R] >>"
+            .to_owned(),
+        "<< /Type /Annot /Subtype /Link /Rect [10 10 60 30] >>".to_owned(),
+    ]);
+    std::fs::write(dir.join("in.pdf"), source).expect("the source");
+    let config = dir.join("stop.toml");
+    std::fs::write(
+        &config,
+        "[site.\"annotations/flags-entry-present\"]\nremedy = \"stop\"\n",
+    )
+    .expect("the configuration");
+    let config = config.to_str().expect("utf-8");
+    let arguments = [
+        "archive", "in.pdf", "--to", "2b", "--config", config, "-o", "-",
+    ];
+    let (_, stdout, stderr) = run(&dir, &arguments);
+    assert!(stdout.is_empty(), "the stop writes nothing: {stderr}");
+    let flagged = [&arguments[..], &["--authorise", "annotation-printing"]].concat();
+    let (_, stdout, stderr) = run(&dir, &flagged);
+    assert!(stdout.starts_with(b"%PDF-"), "{stderr}");
+}

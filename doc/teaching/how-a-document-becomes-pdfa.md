@@ -83,7 +83,7 @@ and the file's own history.
 flowchart TD
     ASK["quorra-transform archive --to 2b --profile as-if-printed<br/>or a window's archive command"]
     PROFILE["stage 1: the profile, read and checked<br/>pdf-archive-convert/src/profiles.rs, pdf-archive-convert/src/config.rs, pdf-archive-convert/src/toml.rs<br/>ADR 1942, ADR 1954"]
-    PLAN["ArchivePlan: target, authorised, remedies, tools<br/>pdf-archive-convert/src/lib.rs"]
+    PLAN["ArchivePlan: target, authorised, stopped, remedies, tools<br/>pdf-archive-convert/src/lib.rs"]
     CHECK["stage 2: the verdict, then one decision per failure<br/>pdf-archive/src/lib.rs, pdf-archive-convert/src/decision.rs, pdf-archive-convert/src/prepare.rs<br/>ADR 0947"]
     COPY["conforms, structure as written, nothing to cut, no unmet claim: copied byte for byte"]
     REFUSE["a decision that does not proceed: refused by name, nothing written"]
@@ -194,7 +194,9 @@ converter asks, so its answer can be written down in advance**, in a file. That 
    no page carries its marks, ADR 8942, and so is the encryption row's `preserve`, the same removal
    with its claim kept where its `record` names, ADR 9062, and the signature row's, which takes
    `signature-assertion` at every target as its loss is asked there and keeps what each signature
-   stated where its `record` names, ADR 9134), the departures,
+   stated where its `record` names, ADR 9134), `stopped` (the sites the file answers `stop` though
+   each costs a loss: a grant is per loss and for the whole document, so without them a row accepting
+   a loss at one site would answer the site beside it, ADR 9554), the departures,
    the form answers, the per-object `annotation_flags` answers, the `derive`, `supply` and
    `preserve` rows (among them the permissions row's, which takes nothing a reader saw — no
    processor can consult a handler §12.8.6 does not define — and names each removed handler where
@@ -206,7 +208,8 @@ converter asks, so its answer can be written down in advance**, in a file. That 
    row's `preserve` keeps the function as a file, and its `evidence` key asks for a comparison
    nothing draws (ADR 9431).
    `crates/quorra-transform/src/bin/quorra-transform.rs::archive_plan` folds them, and each
-   `--authorise` flag, into one `crates/pdf-archive-convert/src/lib.rs::ArchivePlan`.
+   `--authorise` flag, into one `crates/pdf-archive-convert/src/lib.rs::ArchivePlan`. A loss a flag
+   names is accepted at the stopped sites too, since the flag is a person speaking after the file.
 
 The example's profile answers three of the invoice's sites, each with `discard`. Two of them are
 these:
@@ -238,7 +241,7 @@ flowchart TD
     PARSE["toml.rs::parse: the fixed subset"]
     BASE["base.rs: a shipped profile under the operator's file, one level"]
     READ["Configuration::read against one target<br/>site_identifier, site_remedy, check_rows; qualified rows win<br/>try = [...] resolved per target, pdf-archive-convert/src/config/steps.rs"]
-    CONTRIB["Contribution::read<br/>authorised, departures, forms, annotation_flags, derivations, supplies, preservations, resolutions, unbuilt, tools, press"]
+    CONTRIB["Contribution::read<br/>authorised, stopped, departures, forms, annotation_flags, derivations, supplies, preservations, resolutions, unbuilt, tools, press"]
     FLAGS["--authorise, --font, --output-intent-profile, --no-substitute"]
     PLAN["archive_plan: one ArchivePlan, data only"]
 
@@ -254,7 +257,7 @@ flowchart TD
 `crates/pdf-archive-convert/src/config/steps.rs`, `crates/pdf-archive-convert/src/base.rs`,
 `crates/pdf-archive-convert/src/lib.rs`, `crates/pdf-archive-convert/src/decision/fonts.rs`,
 `doc/profiles/as-if-printed.toml`, `doc/profiles/`, ADR 1942, ADR 1954, ADR 9016, ADR 9062, ADR 9134, ADR 9166,
-ADR 9167, ADR 9407, ADR 9431, ADR 9447 and ADR 9471. Redraw it when a row carries out more than two steps per
+ADR 9167, ADR 9407, ADR 9431, ADR 9447, ADR 9471 and ADR 9554. Redraw it when a row carries out more than two steps per
 object, when a profile can state a `default` other than `stop`, when a remedy word joins `Kind`,
 when a base may name a base, or when the library starts reading the file itself.
 
@@ -317,7 +320,7 @@ rebuilt document to decide over (ADR 9135).
    object number either: `FormReads` (the form's `/NeedAppearances` and `/XFA`, and the reference
    `XObject`s kept), `HistoryReads` (the packet's incomplete history entries cut, the information
    rows read against what that leaves, and the parent tree rebuilt), `FontRestatements` (the
-   identity `CIDToGIDMap` and the font maps as read) and `LastReads` (the structure tree's fence,
+   identity `CIDToGIDMap` and the font maps as read) and `NumberlessReads` (the structure tree's fence,
    the action trees, the external data and the `/ActualText` entries), where the first and the last
    each take in one read from beside an addition, which moves no number (ADR 8879).
    Where a construction was held back only by a loss nobody authorised, `Prepared` says so beside
@@ -369,7 +372,9 @@ rebuilt document to decide over (ADR 9135).
    loss each document decides, at a site whose profile asked that loss stated, is decided by the
    same chain before the rest: where its decision takes the loss, `Prepared` is made again with the
    loss known, so the page it composes lists the row, and the walk then decides every requirement
-   over that preparation (`losses_decided_per_document`, ADR 6973). `decide` takes the validator's
+   over that preparation (`losses_decided_per_document`, ADR 6973). A page listing every loss lists
+   none of the rows the passes below meet at no cost: `Prepared` asks their predicates before it
+   composes the page (`rows_met_at_no_cost`, ADR 9553). `decide` takes the validator's
    report, the failed judgement, the plan's authorisations with the operator's answers, and
    `Prepared`, so its answer depends on this document and not on the identifier alone. It first
    answers the rows a page photograph or a written repair settles, from what `Prepared` built;
@@ -382,7 +387,8 @@ rebuilt document to decide over (ADR 9135).
    answer names: a rewrite that `crates/pdf-archive-convert/src/prepare/named_rewrites.rs::NAMED_HERE` lists, and whose
    `xmpMM:History` entry this document's packet will not take, is `Refused` with that reason however
    the row reached it, because several rows route on a preparation of their own rather than through
-   `Prepared::obstacle` (ADR 9278). The three tables are per-family slices under `crates/pdf-archive-convert/src/decision/`;
+   `Prepared::obstacle` (ADR 9278). And where the profile answered the row's own site `stop`, a loss some other row
+   authorised is unauthorised here (`as_the_site_was_answered`, ADR 9554). The three tables are per-family slices under `crates/pdf-archive-convert/src/decision/`;
    `REMEDIES` and `WRITER_EMITS` are concatenated into one array each, and the refused-by-name rows
    are read through the slices, because a `Because` can carry the error behind it and so is not
    `Copy`, which the concatenation needs (ADR 6653). A
@@ -501,7 +507,7 @@ flowchart TD
 2596, ADR 2670, ADR 5725, ADR 6269, ADR 6597, ADR 6629, ADR 6653, ADR 6686, ADR 6774, ADR 6798
 ADR 6973, ADR 7294, ADR 7382, ADR 7445, ADR 7509, ADR 7621, ADR 7725, ADR 7789, ADR 7853, ADR
 8333, ADR 8437, ADR 8453, ADR 8485, ADR 8621, ADR 8653, ADR 8733, ADR 8768, ADR 8773, ADR 8789, ADR
-8805, ADR 8847, ADR 8863, ADR 8871, ADR 8879, ADR 9134, ADR 9135, ADR 9166, ADR 9167, ADR 9278, ADR 9407, ADR 9431, ADR 9447 and ADR 9471.
+8805, ADR 8847, ADR 8863, ADR 8871, ADR 8879, ADR 9134, ADR 9135, ADR 9166, ADR 9167, ADR 9278, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9553 and ADR 9554.
 Redraw it when a refusal joins or leaves the routes outside the decision list, when the
 decision table stops being one answer per requirement, when a sixth kind of *no* joins `Because`,
 when the configured answer stops coming before the table's, when a fifth place answers a
@@ -611,7 +617,9 @@ The remedies come in five shapes, and they differ by what happens to the documen
    relatives: a producer's appearance put back on its own page where §12.5.5 draws it
    (`crates/pdf-archive-convert/src/preserve.rs`, `crates/pdf-archive-convert/src/rewrite/annotations.rs`,
    ADR 1123; an annotation whose marks no page can carry goes with them where the row's second
-   step is `discard`, named on its line of the report, ADR 8942), an annotation kept where it is
+   step is `discard`, named on its line of the report, ADR 8942; so do marks its flags kept from the
+   people the profile answers for, while marks in a layer stay in that layer and marks painted in a
+   blend mode keep it, ADRs 9551 and 9552), an annotation kept where it is
    with the flags the target asks for
    (`crates/pdf-archive-convert/src/in_place.rs`, ADR 1285), and a page *photographed*
    as the window draws it where no face can carry its text, where the fence keeps a fault of its
@@ -725,7 +733,7 @@ flowchart TD
 `crates/pdf-model/src/appearance.rs`, `crates/pdf-archive-convert/src/inline_filters.rs`,
 `crates/pdf-archive-convert/src/prepare/history_entries.rs`, `crates/pdf-archive-convert/src/xfdf.rs`, ADR 0927, ADR 1014, ADR
 1123, ADR 1285, ADR 2130, ADR 2306, ADR 2394, ADR 2516, ADR 2518, ADR 2562, ADR 2600, ADR 2747, ADR 3358, ADR 4065, ADR 6629,
-ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197, ADR 7229, ADR 7382, ADR 8453, ADR 8501, ADR 8621, ADR 8677, ADR 8701, ADR 8733, ADR 8773, ADR 8878, ADR 9102, ADR 9134, ADR 9166, ADR 9167, ADR 9278, ADR 9407, ADR 9431, ADR 9447, ADR 9601, ADR 9471, ADR 2820 and ADR 9487, `crates/pdf-archive-convert/src/attach.rs`,
+ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197, ADR 7229, ADR 7382, ADR 8453, ADR 8501, ADR 8621, ADR 8677, ADR 8701, ADR 8733, ADR 8773, ADR 8878, ADR 9102, ADR 9134, ADR 9166, ADR 9167, ADR 9278, ADR 9407, ADR 9431, ADR 9447, ADR 9601, ADR 9471, ADR 2820, ADR 9487, ADR 9551 and ADR 9552, `crates/pdf-archive-convert/src/attach.rs`,
 `crates/pdf-archive-convert/src/halftones.rs`, ADR 1270. Redraw it when a page stating a loss may carry text that
 is neither a fact computed from the file nor the fixed vocabulary, when a remedy is carried out
 without an `xmpMM:History` entry, or when `rewrite.rs` starts deciding.

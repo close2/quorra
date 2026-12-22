@@ -13,14 +13,14 @@
 
 use super::Decided;
 use super::decision::Decision;
-use super::prepare::Prepared;
+use super::prepare::{HiddenAnnotations, Prepared};
 use super::relocated_by_default::ONLY_THE_APPEARANCE;
 use super::rewrite::Rewrite;
 use pdf_syntax::Document;
 use pdf_syntax::object::Object;
 
 /// The requirement this file answers.
-const SITE: &str = "annotations/printable-and-visible";
+pub(super) const SITE: &str = "annotations/printable-and-visible";
 
 /// Table 167's `Hidden` flag, bit 2.
 const HIDDEN: i64 = 2;
@@ -110,6 +110,17 @@ fn may_clear(object: &Object, depth: usize) -> bool {
         .any(|(_, value)| may_clear(value, depth.saturating_add(1)))
 }
 
+/// Whether the section 6.3.2 removal takes nothing: every annotation of the population stays, its
+/// one failing bit meaning nothing, and none is kept at a cost (ADR 8621).
+///
+/// The decision and the page that states losses both read it (ADR 9553).
+pub(super) fn removes_nothing(hidden: &HiddenAnnotations) -> bool {
+    hidden.kept.is_none()
+        && hidden.at.is_empty()
+        && !hidden.permitted.is_empty()
+        && hidden.hover.is_empty()
+}
+
 /// The section 6.3.2 row met at no cost where the removal takes nothing (ADR 8621).
 ///
 /// Every annotation of the population states an `Invisible` bit ISO 32000-2 Table 167 gives no
@@ -117,13 +128,10 @@ fn may_clear(object: &Object, depth: usize) -> bool {
 /// printed as its producer had it, with that bit clear, so nothing an operator could authorise or
 /// refuse is lost, whatever the row was answered with.
 pub(super) fn met_by_removing_nothing(decided: &mut [Decided], prepared: &Prepared) {
-    let Ok(hidden) = &prepared.hidden_annotations else {
-        return;
-    };
-    if hidden.kept.is_some()
-        || !hidden.at.is_empty()
-        || hidden.permitted.is_empty()
-        || !hidden.hover.is_empty()
+    if !prepared
+        .hidden_annotations
+        .as_ref()
+        .is_ok_and(removes_nothing)
     {
         return;
     }

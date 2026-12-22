@@ -84,11 +84,19 @@ use pdf_syntax::{Document, text_string};
 
 use super::decision::Because;
 
-/// How deep the field tree and the `/Parent` chain are followed.
+/// How many links of a `/Parent` chain are climbed from one field, the figure every whole-file
+/// writer of this tree walks a form by.
 ///
-/// §12.7.4.2's fully qualified name is built up the chain; a document controls how deep its own
-/// tree is, so the walk is bounded rather than trusted.
-const MAX_DEPTH: usize = 32;
+/// The field tree is walked whole, each object once. A climb is made again from every field, so a
+/// chain as long as the file would cost its square: past this figure a field's type is not known,
+/// and the source is refused by name ([`PARENT_CHAIN_TOO_LONG`], ADR 9558).
+const MAX_PARENT_LINKS: usize = pdf_syntax::serialize::MAX_FIELD_DEPTH;
+
+/// Why a source whose field states its type past [`MAX_PARENT_LINKS`] is refused.
+const PARENT_CHAIN_TOO_LONG: &str = "a form field of this document is more than 256 links of the \
+     Parent chain below the ancestor whose field type it would inherit (ISO 32000-2 §12.7.4.1), \
+     further than this converter climbs, so whether it is a signature field, whose signature the \
+     conversion has to remove and report, is not known";
 
 /// Most signatures one conversion reports and removes.
 ///
@@ -226,7 +234,8 @@ struct Names {
 
 impl Names {
     /// `field`'s fully qualified name, its object being `id` where it has one: each ancestor's
-    /// `/T`, joined with a full stop, up [`MAX_DEPTH`] links of the `/Parent` chain.
+    /// `/T`, joined with a full stop. `None` where neither it nor an ancestor states one, and where
+    /// the chain is longer than [`MAX_PARENT_LINKS`], whose name would lack its beginning.
     fn of(
         &mut self,
         document: &Document,
@@ -237,7 +246,10 @@ impl Names {
         let mut chain: Vec<(Option<ObjectId>, Dictionary)> = Vec::new();
         let mut above: Option<QualifiedName> = None;
         let mut current = (id, field.clone());
-        for _ in 0..MAX_DEPTH {
+        for links in 0.. {
+            if links >= MAX_PARENT_LINKS {
+                return None;
+            }
             if let Some(named) = current.0.and_then(|id| self.of_field.get(&id)) {
                 above.clone_from(named);
                 break;
@@ -390,31 +402,19 @@ impl Walk<'_> {
         }) else {
             return;
         };
-        for field in &fields {
-            self.descend(field, 0, found);
-        }
-    }
-
-    /// One node of the field tree: the signature it holds, and its `/Kids`.
-    fn descend(&mut self, entry: &Object, depth: usize, found: &mut Signatures) {
-        if depth >= MAX_DEPTH {
-            return;
-        }
-        let resolved = self.document.resolve(entry);
-        let Some(dict) = resolved.as_dict() else {
-            return;
-        };
-        if !self.visit(entry, dict, Reached::Field, FIELD_IS_DIRECT, found) {
-            return;
-        }
-        if let Some(kids) = self
-            .document
-            .get_key(dict, "Kids")
-            .as_array()
-            .map(<[Object]>::to_vec)
-        {
-            for kid in &kids {
-                self.descend(kid, depth.saturating_add(1), found);
+        // Depth first in the tree's order, each object once ([`Self::visit`]): §12.7.4.1 sets no
+        // depth, and what is written directly in another is as deep as the file nests it.
+        let mut waiting: Vec<Object> = fields.into_iter().rev().collect();
+        while let Some(entry) = waiting.pop() {
+            let resolved = self.document.resolve(&entry);
+            let Some(dict) = resolved.as_dict() else {
+                continue;
+            };
+            if !self.visit(&entry, dict, Reached::Field, FIELD_IS_DIRECT, found) {
+                continue;
+            }
+            if let Some(kids) = self.document.get_key(dict, "Kids").as_array() {
+                waiting.extend(kids.iter().rev().cloned());
             }
         }
     }
@@ -456,8 +456,13 @@ impl Walk<'_> {
         {
             return false;
         }
-        if inherited_name(self.document, dict, "FT").as_deref() != Some("Sig") {
-            return true;
+        match inherited_name(self.document, dict, "FT") {
+            Ok(Some(kind)) if kind == "Sig" => {}
+            Ok(_) => return true,
+            Err(because) => {
+                found.obstacle.get_or_insert(because);
+                return true;
+            }
         }
         let Some(value) = signed_value(self.document, dict) else {
             return true;
@@ -551,17 +556,32 @@ fn signed_value(document: &Document, field: &Dictionary) -> Option<Signature> {
     signature::read(document, value.as_dict()?)
 }
 
-/// A name entry, on this dictionary or inherited up its `/Parent` chain (§12.7.4.1).
-fn inherited_name(document: &Document, dict: &Dictionary, key: &str) -> Option<String> {
+/// A name entry, on this dictionary or inherited up its `/Parent` chain (§12.7.4.1), or the refusal
+/// where the chain is longer than [`MAX_PARENT_LINKS`].
+fn inherited_name(
+    document: &Document,
+    dict: &Dictionary,
+    key: &str,
+) -> Result<Option<String>, Because> {
     let mut current = dict.clone();
-    for _ in 0..MAX_DEPTH {
+    let mut climbed: BTreeSet<ObjectId> = BTreeSet::new();
+    for _ in 0..MAX_PARENT_LINKS {
         if let Some(name) = document.get_key(&current, key).as_name() {
-            return Some(String::from_utf8_lossy(name.as_bytes()).into_owned());
+            return Ok(Some(String::from_utf8_lossy(name.as_bytes()).into_owned()));
+        }
+        // A chain back to a field already climbed states the entry nowhere.
+        if let Some(id) = current.get("Parent").and_then(Object::as_reference)
+            && !climbed.insert(id)
+        {
+            return Ok(None);
         }
         let parent = document.get_key(&current, "Parent");
-        current = parent.as_dict()?.clone();
+        let Some(parent) = parent.as_dict() else {
+            return Ok(None);
+        };
+        current = parent.clone();
     }
-    None
+    Err(Because::NotBuiltYet(PARENT_CHAIN_TOO_LONG))
 }
 
 /// One signature's report line, computed over the source's bytes.
@@ -834,7 +854,8 @@ fn find_without_verifying(document: &Document) -> Vec<SignatureAt> {
         {
             return;
         }
-        if inherited_name(document, dict, "FT").as_deref() == Some("Sig")
+        // A chain too long to climb is the source's too, which refuses the conversion.
+        if matches!(inherited_name(document, dict, "FT"), Ok(Some(kind)) if kind == "Sig")
             && signed_value(document, dict).is_some()
         {
             out.push(names.of(document, dict, id).map_or_else(
@@ -850,9 +871,12 @@ fn find_without_verifying(document: &Document) -> Vec<SignatureAt> {
             .as_array()
             .map(<[Object]>::to_vec)
     }) {
-        let mut queue: Vec<(Object, usize)> = fields.into_iter().map(|f| (f, 0)).collect();
-        while let Some((entry, depth)) = queue.pop() {
-            if depth >= MAX_DEPTH {
+        let mut entered: BTreeSet<ObjectId> = BTreeSet::new();
+        let mut queue: Vec<Object> = fields;
+        while let Some(entry) = queue.pop() {
+            if let Some(id) = entry.as_reference()
+                && !entered.insert(id)
+            {
                 continue;
             }
             let resolved = document.resolve(&entry);
@@ -865,7 +889,7 @@ fn find_without_verifying(document: &Document) -> Vec<SignatureAt> {
                 .as_array()
                 .map(<[Object]>::to_vec)
             {
-                queue.extend(kids.into_iter().map(|kid| (kid, depth.saturating_add(1))));
+                queue.extend(kids);
             }
         }
     }
@@ -1021,8 +1045,8 @@ mod tests {
 
     /// Review 2496's B01 for this walk (ADR 4959): record 2569's chain — 4096 signed fields, each
     /// the child of the last and each a widget its page lists, each naming itself by one shared
-    /// 64 KiB string. Written out as text per field, each name up the bounded chain is up to 32 of
-    /// those strings, and 4096 of them are 8 GiB; held as links, the string is decoded once and
+    /// 64 KiB string. Written out as text per field, each name is its whole chain of those strings,
+    /// half a tebibyte over the 4096; held as links, the string is decoded once and
     /// every name shares it. The walk's own peak is held under 64 MiB, read from this test's
     /// process (nextest runs each test in one of its own).
     #[test]

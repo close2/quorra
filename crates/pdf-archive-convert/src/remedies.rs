@@ -68,6 +68,13 @@ pub const DERIVED_NOT_ORIGINAL: &str = "this is derived, not original";
 /// cannot get wrong and *the operator* can.
 pub const SUPPLIED_BY_THE_OPERATOR: &str = "this value is the operator's, not the document's";
 
+/// [`SUPPLIED_BY_THE_OPERATOR`] where the fact supplied is which of the document's definitions of
+/// an ink wins: the one supply that repaints marks, which ISO 32000-2 §8.6.6.4 makes certain on a
+/// screen (ADR 9555).
+pub(super) const RECOLOURED_BY_THE_OPERATOR: &str = "this value is the operator's, not the \
+     document's: every mark painted through another definition of the colourant changes colour on \
+     a screen, and on a press without that ink, to the chosen definition's";
+
 /// Why a requirement whose tool has not been run yet is refused for this pass.
 pub(super) const AWAITING_TOOL: &str = "a remedy in this configuration answers this requirement \
      with a program, and that program has not been run yet. `apply` returns the invocation as data \
@@ -673,7 +680,8 @@ impl Remedies {
     ///
     /// **Which definition is right is not in the file**, which is why this is a `supply` and never
     /// a default. What the operator states is *which of the document's own definitions* the
-    /// archive means; every byte written below is the producer's.
+    /// archive means; every byte written below is the producer's, and the report says that marks
+    /// change colour ([`RECOLOURED_BY_THE_OPERATOR`]).
     fn agree_on_one_definition(&mut self, document: &Document, site: &'static str, winner: Winner) {
         let uses = separation_uses(document);
         let mut agreed: BTreeMap<Vec<u8>, (Object, Object)> = BTreeMap::new();
@@ -714,7 +722,8 @@ impl Remedies {
                     distinct(document, &of_this_ink),
                 ),
                 value: format!(
-                    "the {} of them, which every Separation array naming it now states",
+                    "the {} of them, which every Separation array naming it now states, so the \
+                     marks painted through the others take its colour",
                     winner.word()
                 ),
             });

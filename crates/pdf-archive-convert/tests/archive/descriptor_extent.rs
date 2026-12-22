@@ -13,14 +13,16 @@ use pdf_archive::repairs::BASE_STANDARD;
 
 /// One page showing `A` in Liberation Sans, embedded, its descriptor stating `extent`.
 fn a_page_whose_descriptor_states(extent: &str) -> Vec<u8> {
+    a_page_drawing(extent, "/CS0 cs 0 sc BT /F1 12 Tf 10 100 Td (A) Tj ET")
+}
+
+/// [`a_page_whose_descriptor_states`], its content the operators `drawing`.
+fn a_page_drawing(extent: &str, drawing: &str) -> Vec<u8> {
     Conforming {
         resources: "/Font << /F1 6 0 R >> /ColorSpace << /CS0 [/CalGray << /WhitePoint \
                     [0.9505 1.0 1.089] >>] >>"
             .to_owned(),
-        contents: Some((
-            String::new(),
-            b"/CS0 cs 0 sc BT /F1 12 Tf 10 100 Td (A) Tj ET".to_vec(),
-        )),
+        contents: Some((String::new(), drawing.as_bytes().to_vec())),
         objects: vec![
             "<< /Type /Font /Subtype /TrueType /BaseFont /LiberationSans /FirstChar 65 \
              /LastChar 65 /Widths [667] /FontDescriptor 7 0 R /Encoding /WinAnsiEncoding >>"
@@ -221,5 +223,38 @@ fn an_unstated_extent_is_written_as_the_substituted_program_states_it() {
                 std::fs::write(path, &output).expect("the artifact is written");
             }
         }
+    }
+}
+
+/// Two repairs of one row, each answered: a `q` left open is balanced at the loss
+/// `content-as-drawn` (ADR 9511) and the descriptor's depth is written in the same output, which
+/// the row's one decision names by the first (ADR 9557).
+#[test]
+fn a_descent_above_zero_is_written_beside_an_operator_written_as_drawn() {
+    let source = a_page_drawing(
+        "/Ascent 905 /Descent 212",
+        "q /CS0 cs 0 sc BT /F1 12 Tf 10 100 Td (A) Tj ET",
+    );
+    for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
+        let granted = Authorisations {
+            content_as_drawn: true,
+            ..Authorisations::default()
+        };
+        let (report, output) = convert(&source, target, granted);
+        let output = written(&report, output);
+        assert!(
+            matches!(
+                decision(&report, BASE_STANDARD),
+                Decision::Authorised { losses, .. } if losses.iter().eq([Loss::ContentAsDrawn])
+            ),
+            "{target}: {:?}",
+            decision(&report, BASE_STANDARD)
+        );
+        assert_eq!(
+            holds(&output, target).verdict(),
+            Verdict::Conforms,
+            "{target}"
+        );
+        assert_eq!(extent_of(&output), (Some(905.0), Some(-212.0)), "{target}");
     }
 }

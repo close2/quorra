@@ -343,7 +343,7 @@ pub(super) fn met_by_the_removal(
 }
 
 /// The row whose actions include `ResetForm`, the one a reset of no field can leave mechanical.
-const RESET_ROW: &str = "actions/no-launch-multimedia-or-form-actions";
+pub(super) const RESET_ROW: &str = "actions/no-launch-multimedia-or-form-actions";
 
 /// **A reset with nothing to reset, removed at no cost** (ADR 6101).
 ///
@@ -366,35 +366,39 @@ const RESET_ROW: &str = "actions/no-launch-multimedia-or-form-actions";
 /// of. **A `/Fields` entry keeps the loss**: Table 241 lets an element be an indirect reference to
 /// a field dictionary, and a field outside the form is not one this reading speaks for. So does a
 /// place naming no object, a set cut short, and a row some other rule already answered.
+///
+/// The decision and the page that states losses both read it (ADR 9553).
+pub(super) fn resets_nothing(input: &pdf_archive::Report, document: &Document) -> bool {
+    let holds_no_form = document
+        .catalog()
+        .is_ok_and(|catalog| document.get_key(&catalog, "AcroForm").is_null());
+    holds_no_form
+        && input
+            .failures()
+            .filter(|judgement| judgement.id == RESET_ROW)
+            .all(|judgement| {
+                let named = &judgement.named;
+                !named.cut_short()
+                    && !named.elsewhere()
+                    && !named.objects().is_empty()
+                    && named.objects().iter().all(|&id| {
+                        let action = document.get(id);
+                        action.as_dict().is_some_and(|dict| {
+                            document.get_key(dict, "S").as_name().map(Name::as_bytes)
+                                == Some(&b"ResetForm"[..])
+                                && document.get_key(dict, "Fields").is_null()
+                        })
+                    })
+            })
+}
+
+/// The reset row met at no cost where [`resets_nothing`] holds.
 pub(super) fn met_by_resetting_nothing(
     decided: &mut [Decided],
     input: &pdf_archive::Report,
     document: &Document,
 ) {
-    let holds_no_form = document
-        .catalog()
-        .is_ok_and(|catalog| document.get_key(&catalog, "AcroForm").is_null());
-    if !holds_no_form {
-        return;
-    }
-    let resets_nothing = input
-        .failures()
-        .filter(|judgement| judgement.id == RESET_ROW)
-        .all(|judgement| {
-            let named = &judgement.named;
-            !named.cut_short()
-                && !named.elsewhere()
-                && !named.objects().is_empty()
-                && named.objects().iter().all(|&id| {
-                    let action = document.get(id);
-                    action.as_dict().is_some_and(|dict| {
-                        document.get_key(dict, "S").as_name().map(Name::as_bytes)
-                            == Some(&b"ResetForm"[..])
-                            && document.get_key(dict, "Fields").is_null()
-                    })
-                })
-        });
-    if !resets_nothing {
+    if !resets_nothing(input, document) {
         return;
     }
     for row in decided
@@ -416,7 +420,7 @@ pub(super) fn met_by_resetting_nothing(
 }
 
 /// The two rows whose answer is an `/AA` entry, or some of its keys, taken out.
-const ADDITIONAL_ACTION_ROWS: [&str; 2] = [ENTRY_ROWS[0], ENTRY_ROWS[1]];
+pub(super) const ADDITIONAL_ACTION_ROWS: [&str; 2] = [ENTRY_ROWS[0], ENTRY_ROWS[1]];
 
 /// Whether a key of an additional-actions dictionary names a trigger event at this holder.
 ///
@@ -459,8 +463,15 @@ fn fires_at(holder: ActionHolder, key: &[u8]) -> bool {
 /// `/AA` that is not a dictionary, a shape this reading does not speak for. What is read is the
 /// walk's own record of what it took, because the walk visits every holder the validator does
 /// (`pdf_archive::action_sites`) and a catalog's place names the file rather than an object.
+///
+/// The decision and the page that states losses both read it (ADR 9553).
+pub(super) fn never_fired(removals: &Removals) -> bool {
+    !removals.took_a_trigger && removals.places(Rewrite::AdditionalActionsRemoved) != 0
+}
+
+/// The two additional-action rows met at no cost where [`never_fired`] holds.
 pub(super) fn met_by_triggers_that_never_fire(decided: &mut [Decided], removals: &Removals) {
-    if removals.took_a_trigger || removals.places(Rewrite::AdditionalActionsRemoved) == 0 {
+    if !never_fired(removals) {
         return;
     }
     for row in decided

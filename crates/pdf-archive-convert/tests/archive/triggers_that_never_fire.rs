@@ -20,7 +20,7 @@ const GO_TO: &str = "<< /Type /Action /S /GoTo /D [3 0 R /Fit] >>";
 
 /// A one-page document whose catalog carries `catalog` and whose page carries `page`, with the
 /// go-to as object 6 and `more` after it.
-fn a_document(catalog: &str, page: &str, more: &[&str], target: Target) -> Vec<u8> {
+pub(super) fn a_document(catalog: &str, page: &str, more: &[&str], target: Target) -> Vec<u8> {
     let base = if matches!(target, Target::Two(_)) {
         Conforming::part_two()
     } else {

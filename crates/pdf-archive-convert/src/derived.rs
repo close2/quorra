@@ -306,6 +306,7 @@ pub(super) fn import_pages(
             media_box: page.media_box,
             crop_box: page.crop_box,
             rotate: i64::from(page.rotate),
+            painted: super::preserve::Painted::default(),
         });
     }
     importer.drain()?;

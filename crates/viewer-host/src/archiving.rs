@@ -563,6 +563,7 @@ fn planned(asked: &Archiving, lines: &mut Vec<String>) -> Option<Planned> {
         supplies: contribution.supplies,
         preservations: contribution.preservations,
         annotation_flags: contribution.annotation_flags,
+        stopped: contribution.stopped,
         resolutions: contribution.resolutions,
         tool_outputs: ToolOutputs::new(),
         external_data: BTreeMap::new(),

@@ -312,7 +312,7 @@ fn an_actual_text_inside_a_content_stream_is_not_removed_here() {
 }
 
 /// A page whose one graphics state inverts its grey through `/TR`.
-fn an_inverting_transfer_function() -> Vec<u8> {
+pub(super) fn an_inverting_transfer_function() -> Vec<u8> {
     Conforming {
         resources: "/ExtGState << /G1 6 0 R >>".to_owned(),
         objects: vec![

@@ -135,6 +135,7 @@ fn convert_at(
             supplies: Vec::new(),
             preservations: Vec::new(),
             annotation_flags: None,
+            stopped: BTreeSet::new(),
             resolutions: Vec::new(),
             tool_outputs: ToolOutputs::new(),
             external_data: std::collections::BTreeMap::new(),
@@ -4484,6 +4485,7 @@ fn a_supplied_profile_is_the_one_embedded_and_its_copyright_tag_is_reported() {
             supplies: Vec::new(),
             preservations: Vec::new(),
             annotation_flags: None,
+            stopped: BTreeSet::new(),
             resolutions: Vec::new(),
             tool_outputs: ToolOutputs::new(),
             external_data: std::collections::BTreeMap::new(),
@@ -4992,6 +4994,7 @@ fn convert_with_profile(
             supplies: Vec::new(),
             preservations: Vec::new(),
             annotation_flags: None,
+            stopped: BTreeSet::new(),
             resolutions: Vec::new(),
             tool_outputs: ToolOutputs::new(),
             external_data: std::collections::BTreeMap::new(),
@@ -5516,6 +5519,7 @@ fn no_substitute_turns_the_font_back_into_a_refusal_the_caller_can_take_back() {
             supplies: Vec::new(),
             preservations: Vec::new(),
             annotation_flags: None,
+            stopped: BTreeSet::new(),
             resolutions: Vec::new(),
             tool_outputs: ToolOutputs::new(),
             external_data: std::collections::BTreeMap::new(),
@@ -10113,6 +10117,7 @@ fn convert_with_departure(
             supplies: Vec::new(),
             preservations: Vec::new(),
             annotation_flags: None,
+            stopped: BTreeSet::new(),
             resolutions: Vec::new(),
             tool_outputs: ToolOutputs::new(),
             external_data: std::collections::BTreeMap::new(),
@@ -14404,6 +14409,7 @@ fn a_supplied_font(target: Target, base_font: &str, program: &[u8]) -> ArchivePl
         supplies: Vec::new(),
         preservations: Vec::new(),
         annotation_flags: None,
+        stopped: BTreeSet::new(),
         resolutions: Vec::new(),
         tool_outputs: ToolOutputs::new(),
         external_data: std::collections::BTreeMap::new(),
@@ -22068,10 +22074,16 @@ fn the_report_names_the_writings_its_licence_did_not_judge() {
 mod amendment_claims;
 #[path = "archive/associated_files.rs"]
 mod associated_files;
+#[path = "archive/deep_field_trees.rs"]
+mod deep_field_trees;
+#[path = "archive/hidden_marks.rs"]
+mod hidden_marks;
 #[path = "archive/marks_no_page_carries.rs"]
 mod marks_no_page_carries;
 #[path = "archive/named_value_types.rs"]
 mod named_value_types;
+#[path = "archive/no_loss_no_statement.rs"]
+mod no_loss_no_statement;
 #[path = "archive/outright_classes.rs"]
 mod outright_classes;
 #[path = "archive/packet_encodings.rs"]
@@ -22090,3 +22102,5 @@ mod states_drawn_as_normal;
 mod toggle_streams;
 #[path = "archive/triggers_that_never_fire.rs"]
 mod triggers_that_never_fire;
+#[path = "archive/what_a_profile_answers.rs"]
+mod what_a_profile_answers;

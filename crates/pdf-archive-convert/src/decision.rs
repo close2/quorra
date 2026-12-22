@@ -1544,6 +1544,12 @@ impl Authorisations {
         }
     }
 
+    /// Whether every loss the decision table names at `site` is authorised, one at least.
+    #[must_use]
+    pub fn grants_the_losses_of(self, site: &str) -> bool {
+        super::config::losses_at(site).is_some_and(|losses| self.grants_all(losses))
+    }
+
     /// Whether every loss of the set was authorised.
     #[must_use]
     pub fn grants_all(self, losses: Losses) -> bool {

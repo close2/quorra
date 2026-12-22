@@ -2136,6 +2136,36 @@ impl Configuration {
             .collect()
     }
 
+    /// The sites this configuration answers `stop` though the decision table costs each a loss some
+    /// other row may accept (ADR 9554).
+    ///
+    /// `doc/rfc/0007` section 1 makes a stop the operator's answer about that site. Not one of
+    /// them: a site a `text-as-image`, `glyphs-from-to-unicode` or `unreadable-program` key takes a
+    /// loss of apart from its remedy, which stops for the others and not for that one, and a site
+    /// answered by annotation flag shapes.
+    #[must_use]
+    pub fn stopped(&self, target: Target) -> BTreeSet<String> {
+        let losses = loss_sites();
+        self.sites
+            .iter()
+            .filter(|row| {
+                row.remedy == Kind::Stop
+                    && [
+                        row.text_as_image,
+                        row.glyphs_from_to_unicode,
+                        row.unreadable_program,
+                    ]
+                    .iter()
+                    .all(|key| *key != Kind::Discard)
+                    && !(row.site == super::in_place::PRINTABLE_AND_VISIBLE
+                        && self.annotation_flags.is_some())
+                    && losses.contains_key(row.site.as_str())
+                    && requirement_binds(&row.site, target)
+            })
+            .map(|row| row.site.clone())
+            .collect()
+    }
+
     /// The command-line authorisations the built `discard` remedies stand for.
     ///
     /// A `discard` at a site that is one of the seven section 3 losses is exactly
@@ -4085,6 +4115,11 @@ fn loss_sites() -> BTreeMap<&'static str, Losses> {
                 .map(|losses| (remedy.requirement, losses)),
         })
         .collect()
+}
+
+/// The losses [`loss_sites`] names at one site.
+pub(crate) fn losses_at(site: &str) -> Option<Losses> {
+    loss_sites().get(site).copied()
 }
 
 /// Whether a requirement identifier names a requirement the target binds.

@@ -61,6 +61,7 @@ fn archive(target: Target) -> ArchivePlan {
         supplies: Vec::new(),
         preservations: Vec::new(),
         annotation_flags: None,
+        stopped: BTreeSet::new(),
         resolutions: Vec::new(),
         tool_outputs: ToolOutputs::new(),
         external_data: BTreeMap::new(),

@@ -295,6 +295,24 @@ pub(super) struct UnkeptMarks {
     pub(super) at: ObjectId,
     /// Why no page carries its marks: the sentence the step would otherwise have refused with.
     pub(super) because: &'static str,
+    /// Whether its flags are why: §12.5.3's Table 167 kept it from the screen, from paper or from
+    /// both, and the configuration's answer to those flags removes such an annotation (ADR 9551).
+    pub(super) by_its_flags: bool,
+}
+
+impl UnkeptMarks {
+    /// The annotation's part of the `xmpMM:History` entry.
+    pub(super) fn sentence(&self) -> String {
+        let why = if self.by_its_flags {
+            "its flags kept from the screen, from paper or from both"
+        } else {
+            "no page could carry"
+        };
+        format!(
+            "the marks of the annotation object {} {}, which {why}, removed with it",
+            self.at.number, self.at.generation
+        )
+    }
 }
 
 /// The two entries a relocation writes onto the producer's own page.
@@ -357,6 +375,50 @@ pub(super) struct Marks {
     pub(super) crop_box: [f32; 4],
     /// That page's `/Rotate`, after §7.7.3.3's inheritance.
     pub(super) rotate: i64,
+    /// What decided whether and how the marks were painted, beside where.
+    pub(super) painted: Painted,
+}
+
+/// What an annotation dictionary says of painting its appearance beside §12.5.5's placement
+/// (ADRs 9551, 9552); empty for a form no annotation drew.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Painted {
+    /// The `/OC` value, where the document states the `/OCProperties` that give it a meaning.
+    ///
+    /// §8.11.3.3 makes it decide the annotation's visibility with the flags, and §8.11.3.2 gives a
+    /// marked-content sequence tagged `OC` the same meaning, so the marks go on being optional.
+    pub(super) optional_content: Option<Object>,
+    /// Table 166's `/BM`, where it names a blend mode ISO 32000-2 defines other than `Normal`.
+    pub(super) blend: Option<Name>,
+}
+
+impl Painted {
+    /// What `annotation` says, read as this viewer reads it.
+    pub(super) fn by(document: &Document, annotation: &Dictionary) -> Self {
+        let states_groups = document.catalog().is_ok_and(|catalog| {
+            document
+                .get_key(&catalog, "OCProperties")
+                .as_dict()
+                .is_some()
+        });
+        let optional_content = annotation
+            .get("OC")
+            .filter(|oc| states_groups && document.resolve(oc).as_dict().is_some())
+            .cloned();
+        // `Compatible` is ISO 32000-2 §11.3.5's other name for `Normal`.
+        let blend = document
+            .get_key(annotation, "BM")
+            .as_name()
+            .filter(|name| {
+                !matches!(name.as_bytes(), b"Normal" | b"Compatible")
+                    && pdf_archive::blend_mode_defined(name.as_bytes())
+            })
+            .cloned();
+        Self {
+            optional_content,
+            blend,
+        }
+    }
 }
 
 /// Composes the pages one conversion appends, or the reason it will not.
@@ -643,18 +705,60 @@ fn place_the_marks(
     Ok(())
 }
 
-/// One appearance being relocated onto its producer's page, with §12.5.5's matrix and its name.
+/// One appearance being relocated onto its producer's page, with §12.5.5's matrix and its names.
 ///
-/// The name is the one the page's `/Resources` `/XObject` binds the appearance to, chosen not to
-/// collide with anything the effective resources already name.
+/// Each name is one the page's `/Resources` binds, chosen not to collide with anything the
+/// effective resources already name in that category.
 pub(super) struct OnPage {
     /// The form `XObject` the producer wrote, referenced rather than rewritten.
-    pub(super) appearance: ObjectId,
+    appearance: ObjectId,
     /// §12.5.5's matrix `AA`, mapping the appearance's own space onto the annotation's `/Rect`.
-    pub(super) placement: [f32; 6],
+    placement: [f32; 6],
     /// The resource name the closing stream's `Do` invokes.
-    pub(super) name: Vec<u8>,
+    name: Vec<u8>,
+    /// The `/Properties` name of the annotation's `/OC`, and that value.
+    optional_content: Option<(Vec<u8>, Object)>,
+    /// The `/ExtGState` name of the annotation's blend mode, and the mode.
+    blend: Option<(Vec<u8>, Name)>,
+    /// The annotation's normalised `/Rect`, which the appearance is fitted to.
+    rect: [f32; 4],
 }
+
+impl OnPage {
+    /// The appearance `marks` holds, fitted to `rect` on the page whose effective resources these
+    /// are; `taken` holds the names the page's earlier appearances took.
+    pub(super) fn of(
+        document: &Document,
+        effective: &Dictionary,
+        marks: &Marks,
+        rect: [f32; 4],
+        taken: &mut BTreeSet<Vec<u8>>,
+    ) -> Self {
+        let mut free = |category, base| free_name(document, effective, category, base, taken);
+        Self {
+            appearance: marks.appearance,
+            placement: marks.placement,
+            name: free("XObject", PRESERVED_MARKS),
+            optional_content: marks
+                .painted
+                .optional_content
+                .clone()
+                .map(|oc| (free("Properties", PRESERVED_LAYER), oc)),
+            blend: marks
+                .painted
+                .blend
+                .clone()
+                .map(|mode| (free("ExtGState", PRESERVED_BLEND), mode)),
+            rect,
+        }
+    }
+}
+
+/// The `/Properties` name a preserved appearance's optional content is bound to.
+const PRESERVED_LAYER: &[u8] = b"PreservedLayer";
+
+/// The `/ExtGState` name a relocated appearance's blend mode is bound to.
+const PRESERVED_BLEND: &[u8] = b"PreservedBlend";
 
 /// The graphics-state depth a page's own content leaves open, or why it cannot be relocated onto.
 ///
@@ -772,10 +876,14 @@ pub(super) fn overlaps(a: [f32; 4], b: [f32; 4]) -> bool {
 /// `depth + 1` `Q` operators — closing every state the producer left open and the prepended one,
 /// which restores the page's default user space — then draws each appearance under §12.5.5's own
 /// matrix. Every `q`/`Q` written is balanced against another, so §8.4.2 holds across the array.
+///
+/// Around an appearance whose annotation stated an `/OC` go §8.11.3.2's `/OC … BDC` and `EMC`, and
+/// before one stating a blend mode a `gs` setting it, so the marks are shown where and painted how
+/// the annotation was (ADRs 9551, 9552).
 fn relocation_streams(
     document: &Document,
     depth: usize,
-    original: &Object,
+    original: &[Object],
     on_page: &[OnPage],
     spare: &mut Spare,
 ) -> Result<(Vec<(ObjectId, Object)>, Object), Because> {
@@ -790,41 +898,55 @@ fn relocation_streams(
     for _ in 0..depth.saturating_add(1) {
         closing.push_str("Q\n");
     }
+    let written = |name: &[u8]| std::str::from_utf8(name).map(str::to_owned);
     for appearance in on_page {
-        closing.push_str("q\n");
-        for value in appearance.placement {
-            closing.push_str(&widened_operand(value)?);
-            closing.push(' ');
+        if let Some((name, _)) = &appearance.optional_content {
+            closing.push_str("/OC /");
+            closing.push_str(&written(name).map_err(|_| NAME_NOT_UTF8)?);
+            closing.push_str(" BDC\n");
         }
-        closing.push_str("cm\n/");
-        closing.push_str(std::str::from_utf8(&appearance.name).map_err(|_| NAME_NOT_UTF8)?);
-        closing.push_str(" Do\nQ\n");
+        closing.push_str("q\n");
+        if let Some((name, _)) = &appearance.blend {
+            closing.push('/');
+            closing.push_str(&written(name).map_err(|_| NAME_NOT_UTF8)?);
+            closing.push_str(" gs\n");
+        }
+        closing.push_str(&placed(appearance.placement, &appearance.name)?);
+        closing.push_str("Q\n");
+        if appearance.optional_content.is_some() {
+            closing.push_str("EMC\n");
+        }
     }
     let closing =
         content_stream(closing.as_bytes()).ok_or(Because::NotBuiltYet(NO_SPARE_OBJECT))?;
-    // §7.7.3.3's Table 31 admits a single stream or an array of them; a single one is flattened to
-    // the array by reference so the two new streams sit around it without a producer's byte moving.
     let mut contents = vec![Object::Reference(prepend_at)];
-    match original {
-        Object::Reference(_) => contents.push(original.clone()),
-        Object::Array(parts) => {
-            for part in parts.iter() {
-                if part.as_reference().is_none() {
-                    return Err(Because::NotBuiltYet(CONTENTS_NOT_REFERENCED));
-                }
-                contents.push(part.clone());
-            }
-        }
-        // A page stating no `/Contents` drew nothing of its own, so the prepend and closing streams
-        // are the whole of it — the marks are the only content the relocated page carries.
-        Object::Null => {}
-        _ => return Err(Because::NotBuiltYet(CONTENTS_NOT_REFERENCED)),
-    }
+    contents.extend(original.iter().cloned());
     contents.push(Object::Reference(closing_at));
     Ok((
         vec![(prepend_at, prepend), (closing_at, closing)],
         Object::Array(contents.into()),
     ))
+}
+
+/// The references a page's `/Contents` states, in order, for the array a relocation writes, or
+/// `None` where one of them is no reference this construction can carry over.
+///
+/// §7.7.3.3's Table 31 admits a single stream or an array of them, and either may itself be an
+/// object the entry refers to: a stream's reference is the whole list, and an array's parts are the
+/// list whether the array is written in the page or named by it, so that the two new streams sit
+/// around the producer's without a byte of them moving and no array holds an array. A page stating
+/// no `/Contents` drew nothing of its own, and its list is empty.
+pub(super) fn contents_parts(document: &Document, original: &Object) -> Option<Vec<Object>> {
+    let resolved = document.resolve(original);
+    match (&resolved, original) {
+        (Object::Array(parts), _) => parts
+            .iter()
+            .map(|part| part.as_reference().map(Object::Reference))
+            .collect(),
+        (_, Object::Reference(_)) => Some(vec![original.clone()]),
+        (Object::Null, _) => Some(Vec::new()),
+        _ => None,
+    }
 }
 
 /// Why a chosen resource name is not valid UTF-8, which cannot happen for a name this program picks.
@@ -852,78 +974,219 @@ pub(super) fn content_stream(data: &[u8]) -> Option<Object> {
     })))
 }
 
-/// The page's effective resources with each relocated appearance named under `/XObject`.
+/// The page's effective resources with each relocated appearance named under `/XObject`, and its
+/// optional content and blend mode under `/Properties` and `/ExtGState`.
 ///
-/// The effective (post-inheritance) resources are cloned and only `/XObject` is replaced, with a
-/// fresh inline dictionary copying the effective one's entries and adding the appearances — so no
-/// object a producer shares between pages is mutated, and §7.7.3.4's inheritance is written down
-/// identically for this page. `doc/adr/1123`.
+/// The effective (post-inheritance) resources are cloned and only those three are replaced, each
+/// with a fresh inline dictionary copying the effective one's entries and adding this
+/// conversion's — so no object a producer shares between pages is mutated, and §7.7.3.4's
+/// inheritance is written down identically for this page. `doc/adr/1123`.
 fn relocation_resources(document: &Document, effective: &Dictionary, on_page: &[OnPage]) -> Object {
-    let mut xobjects = document
-        .get_key(effective, "XObject")
-        .as_dict()
-        .cloned()
-        .unwrap_or_default();
-    for appearance in on_page {
-        xobjects.insert(
-            Name::new(appearance.name.as_slice()),
-            Object::Reference(appearance.appearance),
-        );
-    }
     let mut resources = effective.clone();
-    resources.insert(Name::new(&b"XObject"[..]), Object::Dictionary(xobjects));
+    let mut add = |category: &[u8], entries: Vec<(&[u8], Object)>| {
+        if entries.is_empty() {
+            return;
+        }
+        let mut names = std::str::from_utf8(category)
+            .ok()
+            .and_then(|key| document.get_key(effective, key).as_dict().cloned())
+            .unwrap_or_default();
+        for (name, value) in entries {
+            names.insert(Name::new(name), value);
+        }
+        resources.insert(Name::new(category), Object::Dictionary(names));
+    };
+    add(
+        b"XObject",
+        on_page
+            .iter()
+            .map(|one| (one.name.as_slice(), Object::Reference(one.appearance)))
+            .collect(),
+    );
+    add(
+        b"Properties",
+        on_page
+            .iter()
+            .filter_map(|one| one.optional_content.as_ref())
+            .map(|(name, oc)| (name.as_slice(), oc.clone()))
+            .collect(),
+    );
+    add(
+        b"ExtGState",
+        on_page
+            .iter()
+            .filter_map(|one| one.blend.as_ref())
+            .map(|(name, mode)| (name.as_slice(), blend_state(mode)))
+            .collect(),
+    );
     Object::Dictionary(resources)
 }
 
-/// A resource name binding the appearance that no name in the effective `/XObject` collides with.
+/// Table 57's graphics state parameter dictionary setting one blend mode and nothing else.
+fn blend_state(mode: &Name) -> Object {
+    let mut dict = Dictionary::new();
+    dict.insert(
+        Name::new(&b"Type"[..]),
+        Object::Name(Name::new(&b"ExtGState"[..])),
+    );
+    dict.insert(Name::new(&b"BM"[..]), Object::Name(mode.clone()));
+    Object::Dictionary(dict)
+}
+
+/// A resource name nothing in the effective `category` already takes.
 ///
-/// [`PRESERVED_MARKS`] first, then `PreservedMarks1`, `PreservedMarks2` and so on — so two
-/// appearances relocated onto one page get names of their own. `taken` grows as each is chosen.
-pub(super) fn free_xobject_name(
+/// `base` first, then `base1`, `base2` and so on — so two appearances relocated onto one page get
+/// names of their own. `taken` grows as each is chosen.
+fn free_name(
     document: &Document,
     effective: &Dictionary,
+    category: &str,
+    base: &[u8],
     taken: &mut BTreeSet<Vec<u8>>,
 ) -> Vec<u8> {
-    let existing = document.get_key(effective, "XObject");
+    let existing = document.get_key(effective, category);
     let existing = existing.as_dict();
     let is_free = |name: &[u8], taken: &BTreeSet<Vec<u8>>| {
         !taken.contains(name)
             && existing
                 .is_none_or(|dict| dict.get(std::str::from_utf8(name).unwrap_or("")).is_none())
     };
-    if is_free(PRESERVED_MARKS, taken) {
-        taken.insert(PRESERVED_MARKS.to_vec());
-        return PRESERVED_MARKS.to_vec();
+    if is_free(base, taken) {
+        taken.insert(base.to_vec());
+        return base.to_vec();
     }
     for suffix in 1..=u32::MAX {
-        let candidate = format!("PreservedMarks{suffix}").into_bytes();
+        let mut candidate = base.to_vec();
+        candidate.extend_from_slice(suffix.to_string().as_bytes());
         if is_free(&candidate, taken) {
             taken.insert(candidate.clone());
             return candidate;
         }
     }
-    // Unreachable in practice: a page cannot name four billion XObjects. Fall back to the base name
+    // Unreachable in practice: a page cannot name four billion resources. Fall back to the base name
     // rather than panicking, and a duplicate key the serializer would resolve to the last written.
-    PRESERVED_MARKS.to_vec()
+    base.to_vec()
+}
+
+/// A form `XObject` drawing `appearance` as one transparency group, where its own dictionary states
+/// no `/Group` that makes it one; `None` where it does.
+///
+/// ISO 32000-2 §12.5.5 composites every appearance as a group with the annotation's blend mode:
+///
+/// > If the appearance's stream dictionary does not contain a Group entry, it shall be treated as a
+/// > non-isolated, non-knockout transparency group.
+///
+/// A form `Do` invokes is a group only where it says so (§11.6.6), and without one the mode would
+/// apply to each of its objects in turn. So the group is written around the producer's stream,
+/// which is invoked and not copied. The `/BBox` is the annotation's rectangle widened by
+/// [`GROUP_MARGIN`]: the appearance's own box is the clip, and this one cuts nothing it does not.
+fn as_one_group(document: &Document, on_page: &OnPage) -> Result<Option<Object>, Because> {
+    let form = document.get(on_page.appearance);
+    let grouped = form.as_stream().is_some_and(|form| {
+        document
+            .get_key(&form.dict, "Group")
+            .as_dict()
+            .is_some_and(|group| {
+                document
+                    .get_key(group, "S")
+                    .as_name()
+                    .is_some_and(|kind| kind.as_bytes() == b"Transparency")
+            })
+    });
+    if grouped {
+        return Ok(None);
+    }
+    let marks = placed(on_page.placement, PRESERVED_MARKS)?;
+    let Some(Object::Stream(stream)) = compressed(&marks) else {
+        return Err(Because::NotBuiltYet(NO_SPARE_OBJECT));
+    };
+    let mut dict = stream.dict.clone();
+    let name = |value: &[u8]| Object::Name(Name::new(value));
+    dict.insert(Name::new(&b"Type"[..]), name(b"XObject"));
+    dict.insert(Name::new(&b"Subtype"[..]), name(b"Form"));
+    let [left, bottom, right, top] = on_page.rect;
+    dict.insert(
+        Name::new(&b"BBox"[..]),
+        Object::Array(
+            [
+                left - GROUP_MARGIN,
+                bottom - GROUP_MARGIN,
+                right + GROUP_MARGIN,
+                top + GROUP_MARGIN,
+            ]
+            .into_iter()
+            .map(|value| Object::Real(f64::from(value)))
+            .collect(),
+        ),
+    );
+    let mut group = Dictionary::new();
+    group.insert(Name::new(&b"S"[..]), name(b"Transparency"));
+    dict.insert(Name::new(&b"Group"[..]), Object::Dictionary(group));
+    let mut xobjects = Dictionary::new();
+    xobjects.insert(
+        Name::new(PRESERVED_MARKS),
+        Object::Reference(on_page.appearance),
+    );
+    let mut resources = Dictionary::new();
+    resources.insert(Name::new(&b"XObject"[..]), Object::Dictionary(xobjects));
+    dict.insert(Name::new(&b"Resources"[..]), Object::Dictionary(resources));
+    Ok(Some(Object::Stream(std::sync::Arc::new(Stream {
+        dict,
+        data: stream.data.clone(),
+        decryption_failed: false,
+    }))))
+}
+
+/// How far [`as_one_group`]'s box stands outside the annotation's rectangle, in default user space
+/// units: enough that no rounding of either box brings the outer clip onto the inner one.
+const GROUP_MARGIN: f32 = 1.0;
+
+/// The matrix that moves nothing, for a form whose own content does the placing.
+const IDENTITY: [f32; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+
+/// The four operators invoking the form `name` binds under `placement`: `q`, `cm`, `Do`, `Q`.
+fn placed(placement: [f32; 6], name: &[u8]) -> Result<String, Because> {
+    let mut content = String::from("q\n");
+    for value in placement {
+        content.push_str(&widened_operand(value)?);
+        content.push(' ');
+    }
+    content.push_str("cm\n/");
+    content.push_str(std::str::from_utf8(name).map_err(|_| NAME_NOT_UTF8)?);
+    content.push_str(" Do\nQ\n");
+    Ok(content)
 }
 
 /// Builds one page's relocation from the appearances that land on it and its own resources.
 ///
-/// The page's `/Contents` and its effective `/Resources` are read by the caller off the model's
-/// [`pdf_model::Page`]; this assembles the two streams, the `/Contents` array and the new
-/// `/Resources`, and hands back the [`RelocatedPage`] the rewrite applies plus the streams the walk
-/// adds. `doc/adr/1123`.
+/// The page's `/Contents`, as [`contents_parts`] lists them, and its effective `/Resources` are
+/// read by the caller off the model's [`pdf_model::Page`]; this assembles the two streams, the
+/// `/Contents` array and the new `/Resources`, and hands back the [`RelocatedPage`] the rewrite
+/// applies plus the objects the walk adds. `doc/adr/1123`.
 pub(super) fn relocate_a_page(
     document: &Document,
     depth: usize,
-    original_contents: &Object,
+    original_contents: &[Object],
     effective_resources: &Dictionary,
-    on_page: &[OnPage],
+    mut on_page: Vec<OnPage>,
     spare: &mut Spare,
 ) -> Result<(RelocatedPage, Vec<(ObjectId, Object)>), Because> {
-    let (written, contents) =
-        relocation_streams(document, depth, original_contents, on_page, spare)?;
-    let resources = relocation_resources(document, effective_resources, on_page);
+    let mut groups = Vec::new();
+    for one in on_page.iter_mut().filter(|one| one.blend.is_some()) {
+        if let Some(group) = as_one_group(document, one)? {
+            let at = spare
+                .take(document)
+                .ok_or(Because::NotBuiltYet(NO_SPARE_OBJECT))?;
+            groups.push((at, group));
+            // The group's own content places the producer's stream, in the page's own space.
+            one.appearance = at;
+            one.placement = IDENTITY;
+        }
+    }
+    let (mut written, contents) =
+        relocation_streams(document, depth, original_contents, &on_page, spare)?;
+    written.extend(groups);
+    let resources = relocation_resources(document, effective_resources, &on_page);
     Ok((
         RelocatedPage {
             contents,
@@ -1009,10 +1272,10 @@ pub(super) const PRODUCER_TOO_DEEP: &str = "the producer's own content leaves th
 ///
 /// §7.7.3.3's Table 31 requires `/Contents` to be an indirect reference or an array of them, so a
 /// relocation flattens the one shape into the other and adds its two streams by reference without
-/// touching a producer's byte. A `/Contents` written as a direct stream is one this construction
-/// cannot wrap, so the marks go onto an appended page.
+/// touching a producer's byte. An array holding a part it does not refer to, or an entry that is
+/// neither shape, is one this construction cannot wrap, so the marks go onto an appended page.
 pub(super) const CONTENTS_NOT_REFERENCED: &str = "the producer's page states its own /Contents as \
-     a direct stream rather than the indirect reference or array of references ISO 32000-2 \
+     something other than the indirect reference or array of references ISO 32000-2 \
      §7.7.3.3's Table 31 requires, so this construction cannot wrap it without rewriting a \
      producer's bytes";
 
@@ -1966,23 +2229,25 @@ const PRESERVED_MARKS: &[u8] = b"PreservedMarks";
 /// written on the page as well (`super::tagged::marks_may_stand_outside`, `doc/adr/3509`). The
 /// sequence encloses whole operators and states no property list, so it changes nothing drawn.
 ///
+/// **Marks whose annotation stated an `/OC` are enclosed in it**, §8.11.3.2's `/OC … BDC` and `EMC`,
+/// so a page of them draws where the group shows them and nothing where it hides them (ADR 9551).
+///
 /// `None` where the stream does not encode; the refusal where an operand is not finite.
 fn marks_stream(marks: &Marks, as_an_artifact: bool) -> Result<Option<Object>, Because> {
-    let mut content = String::from(if as_an_artifact {
-        "/Artifact BMC\nq\n"
-    } else {
-        "q\n"
-    });
-    for value in marks.placement {
-        content.push_str(&widened_operand(value)?);
-        content.push(' ');
+    let mut content = String::new();
+    if as_an_artifact {
+        content.push_str("/Artifact BMC\n");
     }
-    content.push_str("cm\n/");
-    let Ok(name) = std::str::from_utf8(PRESERVED_MARKS) else {
-        return Ok(None);
-    };
-    content.push_str(name);
-    content.push_str(" Do\nQ\n");
+    if marks.painted.optional_content.is_some() {
+        let name = std::str::from_utf8(PRESERVED_LAYER).map_err(|_| NAME_NOT_UTF8)?;
+        content.push_str("/OC /");
+        content.push_str(name);
+        content.push_str(" BDC\n");
+    }
+    content.push_str(&placed(marks.placement, PRESERVED_MARKS)?);
+    if marks.painted.optional_content.is_some() {
+        content.push_str("EMC\n");
+    }
     if as_an_artifact {
         content.push_str("EMC\n");
     }
@@ -2034,6 +2299,14 @@ fn marks_page(document: &Document, marks: &Marks, content: ObjectId) -> Result<O
     );
     let mut resources = Dictionary::new();
     resources.insert(Name::new(&b"XObject"[..]), Object::Dictionary(xobjects));
+    if let Some(oc) = &marks.painted.optional_content {
+        let mut properties = Dictionary::new();
+        properties.insert(Name::new(PRESERVED_LAYER), oc.clone());
+        resources.insert(
+            Name::new(&b"Properties"[..]),
+            Object::Dictionary(properties),
+        );
+    }
     let mut dict = Dictionary::new();
     dict.insert(
         Name::new(&b"Type"[..]),

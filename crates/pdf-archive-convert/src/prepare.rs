@@ -60,12 +60,12 @@ use annotations_and_attachments::{
     prepare_appearances, prepare_extra_appearance_states, prepare_field_appearances,
     prepare_forbidden_annotations, prepare_hidden_annotations, the_attached_files,
 };
-pub(super) use appended_pages::{MOST_ATTACHMENTS_AS_PAGES, SUBTYPE_REQUIREMENTS, attached_bytes};
 use appended_pages::{
-    fonts_may_be_stated, names_discarded, names_removed, packets_may_be_preserved,
+    FlagAnswers, fonts_may_be_stated, names_discarded, names_removed, packets_may_be_preserved,
     runs_may_be_stated, stated_runs, stated_type3_widths, the_preserved_pages,
     type3_widths_may_be_stated,
 };
+pub(super) use appended_pages::{MOST_ATTACHMENTS_AS_PAGES, SUBTYPE_REQUIREMENTS, attached_bytes};
 pub(super) use colour_and_graphics::{
     ASSUMED_INKS, CMYK, DefaultCmyk, Intent, ReplacedDestination, SRGB, SuppliedDestination,
     intent_dictionary, needs_a_profile, output_intent_entries, profile_stream,
@@ -2181,10 +2181,10 @@ impl FontRestatements {
     }
 }
 
-/// The reads left after the constructed appearances — the structure tree's fence, §12.6's action
-/// trees, the streams whose data is kept outside the file, and the `/ActualText` entries removed —
-/// none of which takes an object number from [`Spare`].
-struct LastReads {
+/// Four reads none of which takes an object number from [`Spare`] — the structure tree's fence,
+/// §12.6's action trees, the streams whose data is kept outside the file, and the `/ActualText`
+/// entries removed — made before the pages are composed, which ask what the actions' removal took.
+struct NumberlessReads {
     /// The structure tree's fence: the converter does not invent one.
     structure: Result<(), Because>,
     /// The actions the action rows remove.
@@ -2195,7 +2195,7 @@ struct LastReads {
     actual_texts: Result<super::actual_text::Removed, Because>,
 }
 
-impl LastReads {
+impl NumberlessReads {
     /// The four reads, the actions after the annotations the subtype rows remove
     /// (`forbidden_annotations`), the external data out of what the caller resolved
     /// (`remedies`) and what the plan names.
@@ -2580,6 +2580,12 @@ impl Prepared {
             history: history_cut.as_ref().ok(),
             ..packets
         };
+        let NumberlessReads {
+            structure,
+            actions,
+            external_data,
+            actual_texts,
+        } = NumberlessReads::of(&reads, catalog.as_ref(), remedies, &forbidden_annotations);
         // What the page lists beside the input's failures: the requirements raised in the file
         // this conversion writes, and the encryption of a source rebuilt from its decrypted
         // objects, which `super::raised_judgements` raises from the source (`doc/adr/3995`).
@@ -2596,10 +2602,20 @@ impl Prepared {
             properties.as_ref(),
             fresh.as_ref(),
             forbidden_annotations.as_ref(),
+            &FlagAnswers::of(plan, hidden_annotations.as_ref().ok()),
             embedded_files.as_ref(),
             intent.is_ok() || states_an_output_intent(document, catalog.as_ref()),
             remedies,
             stated,
+            &rows_met_at_no_cost(
+                &failed,
+                input,
+                document,
+                hidden_annotations.as_ref().ok(),
+                extra_appearance_states.as_ref().ok(),
+                actions.as_ref().ok(),
+                properties.as_ref().ok(),
+            ),
             substitutes.as_ref().ok(),
             stated_runs(plan, &failed, as_drawn.as_ref().ok()),
             stated_type3_widths(plan, &failed, type3_widths.as_ref().ok()),
@@ -2708,13 +2724,7 @@ impl Prepared {
             let unkept = composed
                 .unkept_marks
                 .iter()
-                .map(|unkept| {
-                    format!(
-                        "the marks of the annotation object {} {}, which no page could carry, \
-                         removed with it",
-                        unkept.at.number, unkept.at.generation
-                    )
-                })
+                .map(preserve::UnkeptMarks::sentence)
                 .collect::<Vec<_>>();
             let unkept = (!unkept.is_empty()).then(|| unkept.join("; "));
             let parts: Vec<String> = [kept, removed, omitted, entries, unkept, stated]
@@ -3205,12 +3215,6 @@ impl Prepared {
                 Ok(FieldAppearances::default())
             }
         });
-        let LastReads {
-            structure,
-            actions,
-            external_data,
-            actual_texts,
-        } = LastReads::of(&reads, catalog.as_ref(), remedies, &forbidden_annotations);
         // ISO 19005-2 section 6.1.13's page-boundary limit, answered by the entry's own
         // absence: §7.7.3.3's Table 31 makes four of the five boxes optional and §14.11.2.1
         // gives each of those a default that is another box in the same file (`doc/adr/1210`).
@@ -4377,6 +4381,46 @@ impl Spare {
     }
 }
 
+/// The failed requirements whose removal takes nothing from anybody in this document, so that the
+/// conversion decides each [`super::decision::Decision::Mechanical`] and the page stating the
+/// losses taken names none of them (ADR 9553).
+///
+/// Each condition is the one the decision's own step reads: the rollover and down appearances that
+/// are the normal one again (ADR 6103), the reset of no field (ADR 6101), the additional actions
+/// no event reaches (ADR 6125), the flags whose failing bit means nothing (ADR 8621) and the
+/// properties only restated (ADR 4610).
+fn rows_met_at_no_cost(
+    failed: &BTreeSet<&'static str>,
+    input: &pdf_archive::Report,
+    document: &Document,
+    hidden: Option<&HiddenAnnotations>,
+    states: Option<&ExtraAppearanceStates>,
+    actions: Option<&super::actions::Removals>,
+    properties: Option<&Cleaned>,
+) -> BTreeSet<&'static str> {
+    use super::actions::{ADDITIONAL_ACTION_ROWS, RESET_ROW, never_fired, resets_nothing};
+    let normal_again = states.is_some_and(ExtraAppearanceStates::loses_nothing);
+    let mut met = BTreeSet::new();
+    for id in failed.iter().copied() {
+        let free = if id == super::hidden_for_good::SITE {
+            hidden.is_some_and(super::hidden_for_good::removes_nothing)
+        } else if id == RESET_ROW {
+            actions.is_some() && resets_nothing(input, document)
+        } else if ADDITIONAL_ACTION_ROWS.contains(&id) {
+            actions.is_some_and(never_fired)
+        } else if id == SCHEMA_REQUIREMENT {
+            properties.is_some_and(Cleaned::only_restated)
+        } else {
+            normal_again
+                && super::decision::rewrite_for(id) == Some(Rewrite::ExtraAppearanceStatesRemoved)
+        };
+        if free {
+            met.insert(id);
+        }
+    }
+    met
+}
+
 /// How many object numbers [`Spare`] tries before giving up.
 const MAX_SPARE_NUMBERS: usize = 64;
 
@@ -4434,8 +4478,9 @@ pub struct RemovedAnnotation {
     /// what lets a reader see whether the annotation was hidden, kept off paper or kept off the
     /// screen. `None` where the removal was about the subtype rather than the flags.
     pub flags: Option<i64>,
-    /// Why no page carries the marks a `preserve` row was asked to keep, where the row's
-    /// `on-failure = "discard"` took them with the annotation (ADR 8942).
+    /// Why no page carries the marks a `preserve` row was asked to keep: the row's `on-failure =
+    /// "discard"` took them with the annotation (ADR 8942), or its flags kept them from being drawn
+    /// and the configuration's answer to those flags removes it (ADR 9551).
     ///
     /// `None` for an annotation whose marks were kept, one that drew nothing, and every removal no
     /// such row answered.

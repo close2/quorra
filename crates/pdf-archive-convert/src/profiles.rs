@@ -271,6 +271,8 @@ pub struct Contribution {
     pub preservations: Vec<Preservation>,
     /// Per-object annotation flag answers, where the profile names shape rows.
     pub annotation_flags: Option<crate::AnnotationFlagAnswers>,
+    /// The sites it answers `stop` though each costs a named loss (ADR 9554).
+    pub stopped: std::collections::BTreeSet<String>,
     /// The `preserve` remedies it names that fetch what a stream keeps outside the file.
     pub resolutions: Vec<Resolution>,
     /// The sites it answers with a remedy this version does not carry out yet.
@@ -301,6 +303,7 @@ impl Contribution {
             supplies: config.supplies(target),
             preservations: config.preservations(target),
             annotation_flags: config.annotation_flags,
+            stopped: config.stopped(target),
             resolutions: config.resolutions(target),
             unbuilt: config.unbuilt(target),
             tools: config.tools().cloned().collect(),

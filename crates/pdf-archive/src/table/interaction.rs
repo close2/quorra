@@ -880,11 +880,12 @@ static ENGINEERING_ACTIONS: &[&str] = &["SetOCGState", "GoTo3DView"];
 /// a page can hold none of them: Table 199's `/WC` and Table 198's `/O` are not in this list.
 static ANNOTATION_TRIGGERS: &[&str] = &["E", "X", "D", "U", "Fo", "Bl"];
 
-/// How far a `/Parent` chain or a field tree is followed before it is treated as unbounded.
+/// How many links of a `/Parent` chain are climbed for an inheritable entry, per field.
 ///
-/// A field nested thirty-two deep describes no form anybody filled in, and a chain that long
-/// in a hostile file is the shape of an exhaustion attack rather than of a document.
-const MAX_DEPTH: usize = 32;
+/// The field trees and the `/Next` chains are walked whole, each object once, which the file's own
+/// size bounds. A climb is made again from every field, so a chain as long as the file would cost
+/// its square; past this figure the climb is recorded as cut (ADR 9558).
+const MAX_PARENT_LINKS: usize = pdf_syntax::serialize::MAX_FIELD_DEPTH;
 
 // ---------------------------------------------------------------------------------------
 // The walks every predicate below is built from.
@@ -936,37 +937,24 @@ fn for_each_field(document: &Document, mut visit: impl FnMut(&Where, &Dictionary
     let Object::Array(roots) = document.get_key(&form, "Fields") else {
         return;
     };
-    let mut seen = BTreeSet::new();
-    for root in roots.iter() {
-        descend_field(document, root, 0, &mut seen, &mut visit);
-    }
-}
-
-/// One node of the field tree, and its `/Kids`.
-fn descend_field(
-    document: &Document,
-    entry: &Object,
-    depth: usize,
-    seen: &mut BTreeSet<ObjectId>,
-    visit: &mut impl FnMut(&Where, &Dictionary),
-) {
-    if depth >= MAX_DEPTH {
-        return;
-    }
-    if let Some(id) = entry.as_reference()
-        && !seen.insert(id)
-    {
-        return;
-    }
-    let resolved = document.resolve(entry);
-    let Some(dictionary) = resolved.as_dict() else {
-        return;
-    };
-    let place = entry.as_reference().map_or_else(Where::file, Where::object);
-    visit(&place, dictionary);
-    if let Object::Array(kids) = document.get_key(dictionary, "Kids") {
-        for kid in kids.iter() {
-            descend_field(document, kid, depth.saturating_add(1), seen, visit);
+    // Depth first in the tree's order, on a stack of its own: §12.7.4.1 sets no depth, each object
+    // is entered once, and what is written directly in another is as deep as the file nests it.
+    let mut seen: BTreeSet<ObjectId> = BTreeSet::new();
+    let mut waiting: Vec<Object> = roots.iter().rev().cloned().collect();
+    while let Some(entry) = waiting.pop() {
+        if let Some(id) = entry.as_reference()
+            && !seen.insert(id)
+        {
+            continue;
+        }
+        let resolved = document.resolve(&entry);
+        let Some(dictionary) = resolved.as_dict() else {
+            continue;
+        };
+        let place = entry.as_reference().map_or_else(Where::file, Where::object);
+        visit(&place, dictionary);
+        if let Object::Array(kids) = document.get_key(dictionary, "Kids") {
+            waiting.extend(kids.iter().rev().cloned());
         }
     }
 }
@@ -1006,13 +994,30 @@ fn for_each_widget_or_field(exam: &Examination<'_>, mut visit: impl FnMut(&Where
 /// its own and the rules that turn on the field type have to climb to find it.
 fn inherited(document: &Document, dictionary: &Dictionary, key: &str) -> Option<String> {
     let mut node = dictionary.clone();
-    for _ in 0..MAX_DEPTH {
+    let mut climbed: BTreeSet<ObjectId> = BTreeSet::new();
+    for _ in 0..MAX_PARENT_LINKS {
         if let Some(value) = name_at(document, &node, key) {
             return Some(value);
+        }
+        // A chain back to a field already climbed states the entry nowhere.
+        if let Some(id) = node.get("Parent").and_then(Object::as_reference)
+            && !climbed.insert(id)
+        {
+            return None;
         }
         let parent = document.get_key(&node, "Parent");
         node = parent.as_dict()?.clone();
     }
+    let limit = u64::try_from(MAX_PARENT_LINKS).unwrap_or(u64::MAX);
+    document.record_cut(pdf_syntax::Cut {
+        bound: &crate::repairs::FIELD_PARENT_CHAIN,
+        at: dictionary
+            .get("Parent")
+            .and_then(Object::as_reference)
+            .map_or(pdf_syntax::Site::WholeFile, pdf_syntax::Site::Object),
+        spent: limit.saturating_add(1),
+        limit,
+    });
     None
 }
 
@@ -1080,7 +1085,7 @@ fn for_each_action(exam: &Examination<'_>, mut visit: impl FnMut(&Where, &Dictio
 
     let mut seen = BTreeSet::new();
     for (place, root) in &roots {
-        descend_action(document, root, place, 0, &mut seen, &mut visit);
+        follow_actions(document, root, place, &mut seen, &mut visit);
     }
 }
 
@@ -1160,46 +1165,43 @@ fn push_outline_actions(document: &Document, items: &[Item], roots: &mut Vec<(Wh
     }
 }
 
-/// One action, and the `/Next` chain performed after it.
-fn descend_action(
+/// One action, and every action its `/Next` chain performs after it, each object once.
+fn follow_actions(
     document: &Document,
-    entry: &Object,
+    root: &Object,
     place: &Where,
-    depth: usize,
     seen: &mut BTreeSet<ObjectId>,
     visit: &mut impl FnMut(&Where, &Dictionary),
 ) {
-    if depth >= MAX_DEPTH {
-        return;
-    }
-    if let Some(id) = entry.as_reference()
-        && !seen.insert(id)
-    {
-        return;
-    }
-    let here = match entry.as_reference() {
-        Some(id) => Where {
-            object: Some(id),
-            page: place.page,
-            name: place.name.clone(),
-        },
-        None => place.clone(),
-    };
-    let resolved = document.resolve(entry);
-    let Some(dictionary) = resolved.as_dict() else {
-        return;
-    };
-    visit(&here, dictionary);
-    let Some(next) = dictionary.get("Next") else {
-        return;
-    };
-    match document.resolve(next) {
-        Object::Array(items) => {
-            for item in items.iter() {
-                descend_action(document, item, &here, depth.saturating_add(1), seen, visit);
-            }
+    let mut waiting: Vec<(Object, Where)> = vec![(root.clone(), place.clone())];
+    while let Some((entry, place)) = waiting.pop() {
+        if let Some(id) = entry.as_reference()
+            && !seen.insert(id)
+        {
+            continue;
         }
-        _ => descend_action(document, next, &here, depth.saturating_add(1), seen, visit),
+        let here = match entry.as_reference() {
+            Some(id) => Where {
+                object: Some(id),
+                page: place.page,
+                name: place.name.clone(),
+            },
+            None => place,
+        };
+        let resolved = document.resolve(&entry);
+        let Some(dictionary) = resolved.as_dict() else {
+            continue;
+        };
+        visit(&here, dictionary);
+        let Some(next) = dictionary.get("Next") else {
+            continue;
+        };
+        match document.resolve(next) {
+            Object::Array(items) => {
+                waiting.extend(items.iter().rev().map(|item| (item.clone(), here.clone())));
+            }
+            _ => waiting.push((next.clone(), here)),
+        }
     }
 }
 

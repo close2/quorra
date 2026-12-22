@@ -358,6 +358,7 @@ pub(super) fn image_page(
             media_box: page_box,
             crop_box: page_box,
             rotate: 0,
+            painted: super::preserve::Painted::default(),
         }],
     })
 }
