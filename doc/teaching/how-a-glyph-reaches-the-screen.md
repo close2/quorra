@@ -408,9 +408,10 @@ puts those classes into `Interpretation::repaired` wherever the page says its ot
 notes: after a fresh load, after the substitute for an unreadable program, after a metrics-only
 font, and when a font is served from the cache that outlives the page. The fresh load and the
 cache say one list, `Interpreter::say_what_the_font_owes`, so a page served the font says every
-note a page that loaded it says (ADR 6293). The two whose fault this stage's sentences already
-say are left out — the unreadable program, as the refusal naming the substitute face, and the
-`/ToUnicode` bound, as a limit reached (ADR 6261). A Type 3 font says none.
+note a page that loaded it says (ADR 6293). The one class the page already says in words of its
+own, the unreadable program, is left out, as the refusal naming the substitute face (ADR 6261); a
+bound that cut a `/ToUnicode` is no repair, and the page names it as a limit reached (ADR 9630). A
+Type 3 font says none.
 
 ```mermaid
 flowchart TD
