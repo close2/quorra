@@ -1,6 +1,7 @@
 //! One page, its group, and its annotations' appearances: where a walk starts and what it records about a page as a whole.
 
 use crate::finding::Where;
+use crate::repairs;
 use pdf_model::content::grammar::Spaces;
 use pdf_model::content::ledger::Route as Via;
 use pdf_model::content::reader::ContentReader;
@@ -8,6 +9,7 @@ use pdf_model::page::Page;
 use pdf_syntax::Dictionary;
 use pdf_syntax::Object;
 use pdf_syntax::ObjectId;
+use pdf_syntax::Site;
 use std::collections::BTreeMap;
 
 use super::{
@@ -85,6 +87,13 @@ impl Walk<'_> {
         own_resources: bool,
         through_page_table: bool,
     ) -> Origin {
+        if self.survey.streams.len() >= MAX_OBSERVATIONS {
+            self.stop_short(
+                &repairs::SURVEY_OBSERVATIONS,
+                Site::Content(object),
+                MAX_OBSERVATIONS,
+            );
+        }
         let record = (self.survey.streams.len() < MAX_OBSERVATIONS).then(|| {
             self.survey.streams.push(OpenedStream {
                 page,
@@ -103,6 +112,7 @@ impl Walk<'_> {
             what,
             record,
             explicitly_associated: own_resources,
+            object,
         }
     }
 
@@ -125,6 +135,7 @@ impl Walk<'_> {
             index,
             Where::page(index),
             explicitly_associated,
+            None,
         )
     }
 
@@ -137,6 +148,8 @@ impl Walk<'_> {
     }
 
     /// Records one group's `CS` entry and answers with the blending space it establishes.
+    ///
+    /// `enclosing` is the kind of blending space the group is painted into, where there is one.
     pub(super) fn record_group_space(
         &mut self,
         group: &Dictionary,
@@ -144,6 +157,7 @@ impl Walk<'_> {
         page: usize,
         place: Where,
         explicitly_associated: bool,
+        enclosing: Option<SpaceKind>,
     ) -> Blending {
         let Some(stated) = group.get("CS") else {
             return Blending::default();
@@ -155,12 +169,13 @@ impl Walk<'_> {
             _ => None,
         };
         let default = DefaultSpace::read(in_force, explicitly_associated);
-        if self.first_time(Observation::Group(page, kind, default)) {
+        if self.first_time(Observation::Group(page, kind, default, enclosing)) {
             self.survey.groups.push(GroupSpace {
                 kind,
                 page,
                 place: place.named("CS"),
                 default,
+                enclosing,
             });
         }
         Blending {

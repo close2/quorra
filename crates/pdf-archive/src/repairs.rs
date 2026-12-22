@@ -415,6 +415,17 @@ pub static CUTS: &[&str] = &[
     "archive/optional-content-order-entries",
     "archive/separation-comparison-depth",
     "archive/separation-comparison-pairs",
+    "archive/survey-actual-text-bytes",
+    "archive/survey-identifiers",
+    "archive/survey-inline-depth",
+    "archive/survey-mark-depth",
+    "archive/survey-observations",
+    "archive/survey-saved-states",
+    "archive/survey-shown-bytes",
+    "archive/survey-space-depth",
+    "archive/survey-stream-depth",
+    "archive/survey-streams",
+    "archive/survey-tokens",
     "colour/function-program-bytes",
     "colour/function-program-instructions",
     "colour/function-tree-functions",
@@ -485,6 +496,58 @@ pdf_syntax::bound_classes! {
         "levels of nested arrays, per reading of one configuration's /Order",
         "the /Order arrays nested deeper than the bound are not read, and the groups only they \
          reference are not reported missing";
+    /// Content-stream tokens read surveying one document ([`crate::survey`]). ISO 19005-2 section
+    /// 6.2.2 and ISO 19005-4 section 6.2.2 bind every content stream, so a survey this or any
+    /// other bound stopped has not judged the file whole (ADR 9583).
+    SURVEY_TOKENS = "archive/survey-tokens",
+        "content-stream tokens, per survey of one document's pages",
+        "the content past the allowance is not read, and no requirement judges what it does";
+    /// How deep the survey follows a stream one content stream invokes.
+    SURVEY_STREAM_DEPTH = "archive/survey-stream-depth",
+        "levels of forms, patterns and glyph procedures nested, per page",
+        "the streams nested deeper than the bound are not read, and no requirement judges what \
+         they do";
+    /// Nested content streams the survey opens.
+    SURVEY_STREAMS = "archive/survey-streams",
+        "nested content streams opened, per survey of one document's pages",
+        "the nested streams past the allowance are not read, and no requirement judges what they \
+         do";
+    /// Distinct observations the survey keeps.
+    SURVEY_OBSERVATIONS = "archive/survey-observations",
+        "distinct observations kept, per survey of one document's pages",
+        "the observations past the allowance are dropped, and no requirement reads them";
+    /// Graphics states the survey saves in one stream.
+    SURVEY_SAVED_STATES = "archive/survey-saved-states",
+        "graphics states saved by q, per content stream",
+        "the states past the bound are not saved, and what the operators after the q that saved \
+         them do is read in another state than theirs";
+    /// Marked-content sequences the survey keeps open.
+    SURVEY_MARK_DEPTH = "archive/survey-mark-depth",
+        "marked-content sequences open at once, per survey of one document's pages",
+        "the sequences nested deeper than the bound are not followed, and the text they enclose \
+         is taken as covered by replacement text";
+    /// Bytes of distinct shown strings the survey keeps.
+    SURVEY_SHOWN_BYTES = "archive/survey-shown-bytes",
+        "bytes of distinct shown strings kept, per survey of one document's pages",
+        "the strings past the allowance are not kept, and no requirement judges the codes only \
+         they show";
+    /// Bytes of distinct `/ActualText` strings the survey keeps.
+    SURVEY_ACTUAL_TEXT_BYTES = "archive/survey-actual-text-bytes",
+        "bytes of distinct ActualText strings kept, per survey of one document's pages",
+        "the entries past the allowance are not kept, and no requirement judges their characters";
+    /// How deep the survey reads a dictionary written into a content stream's operands.
+    SURVEY_INLINE_DEPTH = "archive/survey-inline-depth",
+        "levels of arrays and dictionaries nested, per dictionary written inline",
+        "the values nested deeper than the bound are not read";
+    /// How deep the survey reads a colour space.
+    SURVEY_SPACE_DEPTH = "archive/survey-space-depth",
+        "levels of colour spaces nested, per colour space",
+        "the spaces nested deeper than the bound are not read, and no requirement judges their \
+         use";
+    /// Marked-content identifiers kept for one shown string, where a requirement asks for them.
+    SURVEY_IDENTIFIERS = "archive/survey-identifiers",
+        "marked-content identifiers kept, per shown string holding a private-use character",
+        "the showings past the bound are not asked for replacement text";
 }
 
 /// What a cut means to a verdict: the requirements were judged over a reading that stopped at one

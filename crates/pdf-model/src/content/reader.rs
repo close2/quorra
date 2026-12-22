@@ -938,8 +938,10 @@ impl<const KEEPS_LEXING: bool> ContentReader<'_, KEEPS_LEXING> {
     }
 
     /// How far into the stream the cursor is, counting the white space Table 31 puts between a
-    /// page's parts — the coordinates [`Record`] keeps its places in.
-    fn offset(&self) -> usize {
+    /// page's parts — the coordinates `Record` keeps its places in, and what a caller that reads
+    /// one stream many times is charged for a reading of it.
+    #[must_use]
+    pub fn offset(&self) -> usize {
         match &self.held {
             Held::Whole { at, .. } => *at,
             Held::Window(window) => window.offset(),

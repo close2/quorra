@@ -2,10 +2,14 @@
 
 use pdf_syntax::Dictionary;
 use pdf_syntax::Object;
+use pdf_syntax::Site;
 use std::borrow::Cow;
 
+use crate::repairs;
+
 use super::{
-    Context, MAX_MARK_DEPTH, Mark, MarkedLanguage, Observation, Operands, PropertyList, Walk,
+    Context, MAX_MARK_DEPTH, Mark, MarkedIdentifier, MarkedLanguage, Observation, Operands,
+    PropertyList, Walk,
 };
 
 impl Walk<'_> {
@@ -17,7 +21,7 @@ impl Walk<'_> {
             PropertyList::Absent => Mark::default(),
             PropertyList::Unreadable => Mark {
                 settles: true,
-                mcid: None,
+                identifier: None,
                 suppressed: 0,
             },
             PropertyList::Read(list) => {
@@ -28,7 +32,15 @@ impl Walk<'_> {
                     // here: whether it is a text string or a name is that rule's question, and
                     // this one is only whether the entry stands.
                     settles: !self.document.get_key(&list, "ActualText").is_null(),
-                    mcid: self.document.get_key(&list, "MCID").as_integer(),
+                    identifier: self
+                        .document
+                        .get_key(&list, "MCID")
+                        .as_integer()
+                        .map(|mcid| MarkedIdentifier {
+                            page: context.page,
+                            stream: context.object,
+                            mcid,
+                        }),
                     suppressed: 0,
                 }
             }
@@ -38,6 +50,11 @@ impl Walk<'_> {
         } else if let Some(top) = self.marks.last_mut() {
             top.suppressed = top.suppressed.saturating_add(1);
             top.settles = true;
+            self.cut(
+                &repairs::SURVEY_MARK_DEPTH,
+                Site::Content(context.object),
+                MAX_MARK_DEPTH,
+            );
         }
     }
 
@@ -73,8 +90,17 @@ impl Walk<'_> {
         let Some(found) = found else {
             return PropertyList::Unreadable;
         };
+        let direct = found.as_reference().is_none();
         match self.document.resolve(&found) {
-            Object::Dictionary(dict) => PropertyList::Read(Cow::Owned(dict)),
+            Object::Dictionary(dict) => {
+                // A list written straight into the `Properties` table is no object, so nothing
+                // that walks the cross-reference table reads its `/ActualText` (ADR 9587).
+                if direct && let Some(text) = self.document.get_key(&dict, "ActualText").as_string()
+                {
+                    self.note_actual_text(text, context.page);
+                }
+                PropertyList::Read(Cow::Owned(dict))
+            }
             _ => PropertyList::Unreadable,
         }
     }

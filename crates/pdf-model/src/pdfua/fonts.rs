@@ -38,8 +38,8 @@ use std::collections::BTreeSet;
 
 use pdf_font::stated::{
     self, CidToGidMap, ToUnicodeOwed, TrueTypeEncoding, UseCMap, cid_to_gid_map,
-    collection_disagreements, descendant, owes_a_cid_to_gid_map, to_unicode_owed, undefined_cmap,
-    unlisted_differences, use_cmap, write_modes,
+    collection_disagreements, collection_omissions, descendant, owes_a_cid_to_gid_map,
+    to_unicode_owed, undefined_cmap, unlisted_differences, use_cmap, write_modes,
 };
 use pdf_syntax::{Dictionary, Document, Object, ObjectId};
 
@@ -60,6 +60,10 @@ pub enum FontRule {
     /// The `CMap` and the `CIDFont` state different `Registry` or `Ordering` strings.
     #[error("states a CMap and a CIDFont of different {0} strings")]
     CollectionDisagrees(&'static str),
+    /// The embedded `CMap` or the `CIDFont` states no `CIDSystemInfo`, or one without its
+    /// `Registry` or `Ordering`, so the two are not the same.
+    #[error("states a CMap and a CIDFont of which one states no {0}")]
+    CollectionUnstated(&'static str),
     /// An embedded Type 2 `CIDFont` states no `CIDToGIDMap`, or one that is neither a stream nor
     /// `Identity`.
     #[error("is an embedded Type 2 CIDFont whose CIDToGIDMap is not a stream or Identity")]
@@ -146,7 +150,7 @@ impl FontRule {
     #[must_use]
     pub fn clause(&self, part: u32) -> &'static str {
         let (one, two) = match self {
-            Self::CollectionDisagrees(_) => ("7.21.3.1", "8.4.5.3.1"),
+            Self::CollectionDisagrees(_) | Self::CollectionUnstated(_) => ("7.21.3.1", "8.4.5.3.1"),
             Self::CidToGidMap => ("7.21.3.2", "8.4.5.3.2"),
             Self::CMapNotEmbedded(_) | Self::WriteMode(..) | Self::UseCMap => {
                 ("7.21.3.3", "8.4.5.4")
@@ -191,6 +195,12 @@ pub(super) fn fonts(document: &Document, part: u32, unmet: &mut Vec<Unmet>) {
         for key in collection_disagreements(document, &dict) {
             found(FontRule::CollectionDisagrees(key));
         }
+        for (_, key) in collection_omissions(document, &dict) {
+            // The supplements are not compared here; see the module documentation.
+            if key != "Supplement" {
+                found(FontRule::CollectionUnstated(key));
+            }
+        }
         if let Some(name) = undefined_cmap(document, &dict) {
             found(FontRule::CMapNotEmbedded(name));
         }
@@ -207,7 +217,7 @@ pub(super) fn fonts(document: &Document, part: u32, unmet: &mut Vec<Unmet>) {
                 {
                     found(FontRule::WriteMode(stated, program));
                 }
-                if use_cmap(document, &cmap.dict) != UseCMap::Permitted {
+                if use_cmap(document, &cmap) != UseCMap::Permitted {
                     found(FontRule::UseCMap);
                 }
             }

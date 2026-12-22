@@ -3693,10 +3693,12 @@ fn blending_wanted(family: DeviceFamily) -> String {
 /// the family is tested rather than the blending space alone: a grey colour under an ICC grey
 /// blending space is still a grey colour the clause asks an output intent for.
 fn licensed_by_blending(colour: &DeviceColour) -> bool {
-    colour.family != DeviceFamily::Gray
-        && colour
-            .blending
-            .is_some_and(|kind| kind.is_independent_family(colour.family))
+    licensed_in(colour.blending, colour.family)
+}
+
+/// [`licensed_by_blending`] for a use of `family` where the current blending space is `blending`.
+fn licensed_in(blending: Option<SpaceKind>, family: DeviceFamily) -> bool {
+    family != DeviceFamily::Gray && blending.is_some_and(|kind| kind.is_independent_family(family))
 }
 
 /// ISO 19005-2 section 6.2.4.4, third paragraph.
@@ -5204,8 +5206,11 @@ fn group_colour_spaces_obey_the_colour_rules_under_part_two(
 
 /// ISO 19005-4 section 6.2.9, third paragraph.
 ///
-/// The one difference from part 2's row is which output intent counts: ISO 19005-4 admits a
-/// page-level one, so a group on a page that states its own is judged against that.
+/// Two differences from part 2's row. ISO 19005-4 admits a page-level output intent, so a group on
+/// a page that states its own is judged against that; and section 6.2.9 sends the `CS` to section
+/// 6.2.4, whose 6.2.4.3 also licenses a `DeviceRGB` or `DeviceCMYK` in a blending space of its own
+/// family. The space current where a nested group's `CS` is stated is read as the one the group is
+/// painted into, so an enclosing ICC RGB group licenses a nested `DeviceRGB` one (ADR 9589).
 fn group_colour_spaces_obey_the_colour_rules_under_part_four(
     exam: &Examination<'_>,
     findings: &mut Findings,
@@ -5220,16 +5225,19 @@ fn group_colour_spaces_obey_the_colour_rules_under_part_four(
         if licensed_by_default_under_part_four(group.default) {
             continue;
         }
-        if current_intent(document_level, pages.get(group.page)).licenses(family) {
+        if licensed_in(group.enclosing, family)
+            || current_intent(document_level, pages.get(group.page)).licenses(family)
+        {
             continue;
         }
         findings.record(
             group.place.clone(),
             format!(
-                "a transparency group blends in {}, and neither a device-independent {} nor a \
-                 current PDF/A output intent {} licenses it",
+                "a transparency group blends in {}: no device-independent {} is in force, {}and \
+                 no PDF/A output intent {} is current",
                 family.name(),
                 family.default_key(),
+                blending_wanted(family),
                 intent_wanted(family),
             ),
         );

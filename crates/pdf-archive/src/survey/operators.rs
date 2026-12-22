@@ -2,11 +2,14 @@
 
 use pdf_model::content::grammar::{Grammar, Operand};
 use pdf_model::content::reader::ContentReader;
-use pdf_syntax::{Dictionary, Object};
+use pdf_syntax::{Dictionary, Object, Site};
+
+use crate::repairs;
 
 use super::{
     Context, DefaultSpace, DeviceFamily, Extent, Leading, MAX_NESTING, MOST_SAVED_LEADINGS,
-    Observation, Operands, Operator, Origin, PropertyList, Selected, State, Step, Walk, next_step,
+    Observation, Operands, Operator, Origin, PropertyList, SHOWN_BUDGET, Selected, State, Step,
+    TOKEN_BUDGET, Walk, next_step,
 };
 
 /// What a step is as an operand of the grammar's operators, or `None` for one that is not an
@@ -61,6 +64,7 @@ impl Walk<'_> {
         // the operator decide is what makes those three the same case here.
         let mut strings: Vec<Vec<u8>> = Vec::new();
         let mut numbers = Numbers::default();
+        let mut held_bytes = 0_usize;
         let mut strings_complete = true;
         // A show that moved where the reader did not: [`Self::place_from`], ISO 32000-2 §9.4.4.
         let mut displaced: Option<super::MovingShow> = None;
@@ -97,7 +101,11 @@ impl Walk<'_> {
         }
         loop {
             if self.budget == 0 {
-                self.survey.stopped_short = true;
+                self.stop_short(
+                    &repairs::SURVEY_TOKENS,
+                    Site::Content(origin.object),
+                    usize::try_from(TOKEN_BUDGET).unwrap_or(usize::MAX),
+                );
                 self.marks.truncate(base);
                 return;
             }
@@ -164,7 +172,7 @@ impl Walk<'_> {
                 }
                 Step::Text(text) => {
                     self.note_length(text.len(), page, Extent::String);
-                    strings_complete &= self.keep_string(text, &mut strings);
+                    strings_complete &= keep_string(text, &mut strings, &mut held_bytes);
                 }
                 Step::Unlisted(word) => {
                     // A run the drawing reader salvages is an operand to the operator it draws;
@@ -180,6 +188,7 @@ impl Walk<'_> {
                     self.note_unlisted_operator(&word, page, origin);
                     names.clear();
                     strings.clear();
+                    held_bytes = 0;
                     strings_complete = true;
                     numbers = Numbers::default();
                     property = None;
@@ -217,6 +226,7 @@ impl Walk<'_> {
                         depth,
                         what: origin.what,
                         record: origin.record,
+                        object: origin.object,
                         marks_base: base,
                     };
                     // §14.6.2's named property list, which the grammar asks the resources for
@@ -259,6 +269,7 @@ impl Walk<'_> {
                     displaced = displaced.or(self.displacing.take());
                     names.clear();
                     strings.clear();
+                    held_bytes = 0;
                     strings_complete = true;
                     numbers = Numbers::default();
                     property = None;
@@ -281,18 +292,6 @@ impl Walk<'_> {
         }
         let entry = self.peek("ColorSpace", name, context)?;
         pdf_model::content::grammar::components(self.document, &entry)
-    }
-
-    /// Keeps a string operand where the budget allows, and says whether it did.
-    ///
-    /// Bounded by the same budget the kept strings are, so a stream of literals between two
-    /// operators cannot grow the vector without one.
-    fn keep_string(&self, text: Vec<u8>, strings: &mut Vec<Vec<u8>>) -> bool {
-        let kept = text.len() <= self.shown_budget;
-        if kept {
-            strings.push(text);
-        }
-        kept
     }
 
     /// Settles the pending show a spacing moved, for the operator about to run (`doc/adr/2746`).
@@ -365,6 +364,12 @@ impl Walk<'_> {
                 }
                 if stack.len() < MAX_NESTING {
                     stack.push(state.clone());
+                } else {
+                    self.cut(
+                        &repairs::SURVEY_SAVED_STATES,
+                        Site::Content(context.object),
+                        MAX_NESTING,
+                    );
                 }
                 // After the push, so that the first `q` of a stream counts as one level deep.
                 self.note_nesting(stack.len(), context.page);
@@ -453,7 +458,7 @@ impl Walk<'_> {
                 }
             }
             Operator::Paint { fill, stroke } => self.paint(fill, stroke, state, context),
-            Operator::InlineImage => self.inline_image(reader, context),
+            Operator::InlineImage => self.inline_image(reader, state, context),
             Operator::BeginMarked => self.begin_marked(operands, context),
             Operator::EndMarked => {
                 if let Some(top) = self.marks.last_mut()
@@ -477,6 +482,21 @@ impl Walk<'_> {
             | Operator::Other => {}
         }
     }
+}
+
+/// Keeps a string operand where the budget allows, and says whether it did.
+///
+/// One operator's strings are held to the whole of [`SHOWN_BUDGET`] rather than to what is left of
+/// it, so that a stream of literals between two operators cannot grow the vector without a bound
+/// and a string a font has already shown is still seen to be shown again once the budget is spent.
+fn keep_string(text: Vec<u8>, strings: &mut Vec<Vec<u8>>, held: &mut usize) -> bool {
+    let after = held.saturating_add(text.len());
+    let kept = after <= SHOWN_BUDGET;
+    if kept {
+        *held = after;
+        strings.push(text);
+    }
+    kept
 }
 
 /// The numeric operands standing before an operator, as far as the walk reads them.

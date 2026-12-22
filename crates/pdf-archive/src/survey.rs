@@ -139,15 +139,17 @@
 //!
 //! A content stream is untrusted input. Three bounds keep a hostile document from turning this
 //! walk into an unbounded one: a token budget, a form nesting depth, and a cap on how many
-//! streams one walk opens. Reaching any of them stops the walk, which under-reports in the same
-//! direction as everything else.
+//! streams one walk opens. Reaching any of them stops the walk, and reaching these or any other
+//! bound of this module is recorded on the document as a cut, so that a report says it did not
+//! read the file whole rather than calling every row over the unread part met (ADR 9583).
 //!
 //! # Where the walk's concerns live
 //!
 //! This file keeps [`Survey`], the observation types a requirement reads, the walk's state
 //! (`Walk`, `State`, `Context`) and the tests. The walk's methods are one module per concern
 //! under `survey/`: `pages` (a page, its group, its annotations), `operators` (the stream loop),
-//! `fonts`, `xobjects` (forms, images, nested streams), `graphics_state`, `colour_spaces`,
+//! `fonts`, `xobjects` (forms, images, nested streams), `begun` (which starts of a nested stream
+//! are the same), `graphics_state`, `colour_spaces`,
 //! `painting`, `patterns`, `records` (an observation recorded once), `literals` (values inside
 //! the stream) and `marked_content`. ADR 2176 gives the cut.
 
@@ -159,10 +161,12 @@ use pdf_model::Pages;
 use pdf_model::content::grammar::Spaces;
 use pdf_model::content::ledger::Ledger;
 use pdf_model::content::reader::{ContentReader, PartLexing};
-use pdf_syntax::{Dictionary, Document, Name, Object, ObjectId, Stream, Token};
+use pdf_syntax::{Cut, Dictionary, Document, Name, Object, ObjectId, Site, Stream, Token};
 
 use crate::finding::Where;
+use crate::repairs;
 
+mod begun;
 mod colour_spaces;
 mod fonts;
 pub use fonts::standard_font_definition;
@@ -180,14 +184,32 @@ mod xobjects;
 ///
 /// `examples/token_window_census` counted 225 775 555 content-stream tokens across 39 976
 /// documents, so this is four orders of magnitude above what an ordinary document costs and is
-/// here to stop a hostile one, not a large one.
+/// here to stop a hostile one, not a large one. Reaching it, or any bound below, is recorded as
+/// a cut ([`Walk::cut`]).
 const TOKEN_BUDGET: u64 = 20_000_000;
 
-/// How deep a chain of form `XObject`s, patterns and glyph procedures is followed.
-const MAX_FORM_DEPTH: u32 = 8;
+/// How many bytes of a nested stream cost its walk what one token does.
+///
+/// A stream is walked once in each state it is begun in, and one that is almost all white space
+/// states few tokens however long it is: charged by the token alone, a megabyte of spaces invoked
+/// under twenty thousand marked-content identifiers cost 181 thousand million instructions, nine a
+/// byte, and no bound saw them. Charged for its length as well, the whole budget is at most 640 MB
+/// of any content (ADR 9583).
+const BYTES_PER_TOKEN: usize = 32;
+
+/// How deep a chain of form `XObject`s, patterns and glyph procedures is followed: as deep as
+/// this project's interpreter draws one (`pdf_model::content`'s `MAX_FORM_DEPTH`), so that no
+/// stream the reader paints is one the survey passes over.
+const MAX_FORM_DEPTH: u32 = 64;
 
 /// How many nested content streams one document's walk may open.
-const MAX_STREAMS: usize = 4096;
+///
+/// A stream is counted each time it is walked: once a page, and again on a page that begins it in
+/// a state its walk can tell from an earlier one ([`Walk::visited`]). So the count grows with the
+/// pages of an ordinary file — a Type 3 font of sixty glyphs shown on seventy pages is over four
+/// thousand walks — and the figure is what ISO 32000-2's own 1 023 pages would come to with over
+/// a hundred nested streams on each (ADR 9583).
+const MAX_STREAMS: usize = 1 << 17;
 
 /// How deep a `q` stack is kept. ISO 19005-2 section 6.1.13 limits a conforming file to 28.
 const MAX_NESTING: usize = 512;
@@ -200,9 +222,9 @@ const MAX_SPACE_DEPTH: usize = 16;
 /// [`SelectedFont::shown`] is what the two rules about a *code* rest on — ISO 19005-2 section
 /// 6.2.11.8 and section 6.2.11.4.1, and their part 4 numbers — and it is the one thing this walk
 /// keeps that a document can make large honestly rather than only maliciously. So it is bounded in
-/// bytes, and a font whose strings did not fit says so ([`SelectedFont::shown_complete`]) instead
-/// of being reported on a prefix: a rule that asked "does any code reach `.notdef`" of half a
-/// page's text would answer *no* about a page it had not finished reading.
+/// bytes, and a font whose strings did not fit says so ([`SelectedFont::shown_complete`]) and is
+/// recorded as a cut: a rule that asked "does any code reach `.notdef`" of half a page's text
+/// may answer *yes*, and its silence is no answer about the page.
 ///
 /// Four mebibytes is two orders of magnitude above what an ordinary document's *distinct*
 /// strings come to — they are deduplicated, and a page of prose repeats itself heavily — and it
@@ -240,17 +262,17 @@ const MAX_INLINE_DEPTH: u32 = 8;
 /// How many marked-content sequences one walk keeps open at once.
 ///
 /// §14.6.1 makes `BMC`/`BDC` … `EMC` nest, and a hostile stream can open them and never close
-/// one. A sequence opened past this is read for its property list like any other and then
-/// forgotten, which loses a coverage that would have made a rule *quieter* — so the bound
-/// under-reports in the same direction as everything else here.
+/// one. A sequence opened past this is not followed: the text it encloses is taken as covered by
+/// replacement text, and the bound is recorded as a cut, so the rule that reads the coverage is
+/// not reported met over it (ADR 9583).
 const MAX_MARK_DEPTH: usize = 64;
 
 /// How many marked-content identifiers one shown string keeps.
 ///
-/// [`Replacement::identifiers`] is a list the rule reading it must have **whole**: it stays
-/// silent where any one of them reaches §14.9.4's entry, so a prefix would make it speak where
-/// the entry it did not keep was the covering one. A string shown under more sequences than
-/// this therefore records [`Replacement::elided`] and is not reported at all.
+/// Each identifier kept is one showing, and one showing no replacement text covers is a failure
+/// whatever the others had, so a prefix can fail a file and cannot pass it. A string shown under
+/// more sequences than this therefore records [`Replacement::elided`], which the rule reading the
+/// list turns into a cut where the prefix shows nothing ([`identifiers_dropped`]).
 const MAX_IDENTIFIERS: usize = 8;
 
 /// How many *distinct* observations of one kind a survey keeps.
@@ -457,6 +479,10 @@ pub struct GroupSpace {
     pub place: Where,
     /// §8.6.5.6's matching default colour space, where the entry names a device space.
     pub default: DefaultSpace,
+    /// The transparency blending space current where the group is painted: the enclosing group's
+    /// or the page group's. `None` for the page group itself, and for a soft mask's group, which
+    /// is painted into no other (§11.5.3).
+    pub enclosing: Option<SpaceKind>,
 }
 
 /// A resource a content stream named that the resource dictionary in force does not define.
@@ -821,10 +847,20 @@ pub struct SelectedFont {
     pub shown: BTreeMap<Vec<u8>, Replacement>,
     /// Whether [`Self::shown`] is all of what was drawn, or a prefix cut off by `SHOWN_BUDGET`.
     ///
-    /// A rule that asks whether *any* shown code is faulty may read a prefix; a rule that asks
-    /// whether *every* shown code is sound may not. This is the flag that tells the second kind
-    /// to stay silent.
+    /// A rule may fail a font on a prefix, since a fault in it is a fault of the font; what it
+    /// may not do is call the font sound, and the cut the survey records at the budget is what
+    /// says so in the report. A rewrite that has to know every code asks this flag.
     pub shown_complete: bool,
+}
+
+impl SelectedFont {
+    /// The strings of [`Self::shown`] that some showing drew in a rendering mode other than 3.
+    pub fn painted(&self) -> impl Iterator<Item = &Vec<u8>> {
+        self.shown
+            .iter()
+            .filter(|(_, replacement)| replacement.painted)
+            .map(|(text, _)| text)
+    }
 }
 
 /// What stood between one string a font drew and ISO 32000-2 §14.9.4's replacement text.
@@ -838,22 +874,40 @@ pub struct SelectedFont {
 /// **A showing an enclosing sequence covered outright contributes nothing.** Where an open
 /// sequence stated `/ActualText` in its property list — or stated a property list this walk
 /// could not read, which is the same answer for the purpose of not inventing a failure — that
-/// showing of the string is settled where it stands and is not recorded here.
+/// showing of the string is settled where it stands and adds only [`Self::painted`] here.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Replacement {
+    /// Whether some showing of the string was in a text rendering mode other than 3.
+    ///
+    /// Kept for each string and not for the font alone, because a font may paint one string and
+    /// lay another down invisibly, and ISO 19005-2 section 6.2.11.4.1 and ISO 19005-4 sections
+    /// 6.2.10.4.1 and 6.2.10.5 excuse the glyphs referenced in mode 3 only (ADR 9585).
+    pub painted: bool,
     /// Whether some showing of the string stood inside no marked-content sequence at all.
     ///
     /// The one case no later lookup can change: nothing encloses the string, so no property
     /// list and no structure element is attached to it.
     pub bare: bool,
     /// The `/MCID`s of the sequences enclosing the showings that were not settled inline, each
-    /// with the page whose parent tree indexes it.
-    ///
-    /// The page travels with the identifier because §14.7.5.4 makes the identifier an index
-    /// into *a page's* parent tree entry, and one font is shown on many pages.
-    pub identifiers: Vec<(usize, i64)>,
+    /// with the content stream whose parent tree entry it indexes.
+    pub identifiers: Vec<MarkedIdentifier>,
     /// Whether an identifier was dropped for `MAX_IDENTIFIERS`, so the list above is a prefix.
     pub elided: bool,
+}
+
+/// One `/MCID`, and the content stream it stands in.
+///
+/// The stream travels with the identifier because ISO 32000-2 §14.7.5.4 makes the identifier an
+/// index into the parent tree entry of the content stream the sequence stands in: a page's own
+/// `StructParents`, and a form `XObject`'s own where the sequence is inside one (ADR 9586).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct MarkedIdentifier {
+    /// The zero-based index of the page the sequence was drawn on.
+    pub page: usize,
+    /// The nested stream the sequence stands in; `None` for the page's own content.
+    pub stream: Option<ObjectId>,
+    /// The identifier.
+    pub mcid: i64,
 }
 
 /// How one selected font is told from another.
@@ -867,6 +921,16 @@ pub enum FontKey {
     Indirect(ObjectId),
     /// A font written directly into a resource dictionary, on this page under this name.
     Direct(usize, Vec<u8>),
+}
+
+/// What a walk keeps about itself while it runs, which no requirement reads.
+#[derive(Debug, Default)]
+struct Running {
+    /// The bounds already recorded as cuts, so that each is recorded once, where the walk first
+    /// reached it ([`Walk::cut`]).
+    cuts: BTreeSet<&'static str>,
+    /// Whether the stream being walked, or one it invoked, has shown text so far.
+    shows_text: bool,
 }
 
 /// What one document's content streams do, as the requirements that read content need it.
@@ -887,6 +951,8 @@ pub struct Survey {
     /// (ADR 6390). The tree is what every reader of a survey takes, so the walk hands each map to
     /// it once, when it is done.
     shown_index: BTreeMap<FontKey, HashMap<Vec<u8>, Replacement>>,
+    /// What the walk keeps about itself while it runs.
+    running: Running,
     /// [`Self::shown_index`] for the fonts nothing defines, by resource name.
     undefined_index: BTreeMap<Vec<u8>, HashMap<Vec<u8>, Replacement>>,
     /// Every device colour space selection the walk reached.
@@ -1180,8 +1246,9 @@ impl Survey {
     /// Whether a bound — the token budget, the form depth, the count of streams or of
     /// observations — stopped the walk before it had read everything.
     ///
-    /// The walk under-reports when that happens, which is the safe direction for a requirement
-    /// and the unsafe one for a caller who reads an empty list as an absence.
+    /// The walk under-reports when that happens. Each such bound is recorded on the document as a
+    /// cut, which is how a report says so; this is the same answer for a caller that reads an
+    /// empty list as an absence.
     #[must_use]
     pub const fn stopped_short(&self) -> bool {
         self.stopped_short
@@ -1287,7 +1354,7 @@ impl Survey {
 }
 
 /// Who wrote a stream the walk reads.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 enum WrittenBy {
     /// The document: every stream it holds.
     #[default]
@@ -1352,10 +1419,6 @@ struct State {
     /// written, and once a stack deeper than the reader's has lost it.
     leading: Leading,
 }
-
-/// One walk of a stream ([`Walk::visited`]): the page, the stream, the route, and the stroking
-/// and non-stroking component counts of the colour spaces it began in.
-type Visit = (usize, ObjectId, Within, (Option<usize>, Option<usize>));
 
 /// A nested stream one stream's walk reached ([`Walk::reached`]).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -1483,7 +1546,7 @@ impl State {
 ///
 /// The two are exclusive: an `ICCBased` space is reached at the top or as an `Indexed` base, and
 /// `DeviceCMYK` by name, so no space is both.
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 enum Cmyk {
     /// Neither: the mode reaches no mark painted in it.
     #[default]
@@ -1503,7 +1566,7 @@ enum Cmyk {
 ///
 /// [`Default`] is §8.4.1's Table 51: the overprint parameters start false and the overprint mode
 /// starts at 0, so a stream that never runs `gs` paints with all three at their initial values.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 struct Overprint {
     /// Table 58's `OP`, the overprint parameter for stroking.
     stroke: bool,
@@ -1534,7 +1597,7 @@ struct Blending {
 /// Three cases rather than the space itself, because only three things are asked of it: whether
 /// a `scn` operand names a pattern, whether a painting operator is painting in ISO 32000-2
 /// §8.6.8's initial `DeviceGray`, and — recorded at selection time — which device space it was.
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 enum Selected {
     /// The initial colour space of §8.4.1's graphics state, which no operator has replaced.
     ///
@@ -1868,8 +1931,8 @@ struct Mark {
     /// that is no dictionary. The two are one field because they have one consequence: a rule
     /// that may not invent a failure has to stay silent for both.
     settles: bool,
-    /// §14.7.5.4's `/MCID`, where the property list states one.
-    mcid: Option<i64>,
+    /// §14.7.5.4's `/MCID`, where the property list states one, with the stream it stands in.
+    identifier: Option<MarkedIdentifier>,
     /// How many sequences opened under this one were not given a stack entry of their own.
     ///
     /// [`MAX_MARK_DEPTH`] bounds the stack, and a bound that simply dropped an open sequence
@@ -1896,29 +1959,16 @@ enum Glyph {
 struct Walk<'a> {
     /// The document being walked.
     document: &'a Document,
-    /// Which nested streams have been opened on which page, so one reached twice is read once.
+    /// Which nested streams have been walked, on which page and in which starting state, so one
+    /// reached twice in the same state is read once ([`begun`]).
     ///
-    /// Keyed by page as well as by object, because a form placed on two pages puts its
-    /// transparency and its colours on *both* of them, and a set keyed by object alone would
-    /// report the second page as if the form were not there.
-    ///
-    /// Keyed by route as well — whether the stream was reached inside a soft mask's group — because
-    /// the two are different walks of the same stream: what the mask's walk finds is taken back
-    /// from the page (ADR 2994), so a form it opened and the page then draws itself must be walked
-    /// again for the page, or its content is never the page's (ADR 3790).
-    ///
-    /// Keyed by the colour spaces the stream begins in as well, because a stream begun in other
-    /// spaces is judged again: ISO 32000-2 §8.10.1 has a form inherit the spaces in force at its
-    /// `Do`, so whether its colour operators fit (§8.6.8) is a question of each start, and a
-    /// repair the interpreter makes under the second is one only a second walk finds (ADR 4111).
     /// Each record keeps the spaces its own walk began in, and `as_drawn` judges a stream begun
-    /// in two in neither (ADR 3697). The spaces are held as their stroking and non-stroking
-    /// component counts, which is all [`Spaces`] is.
-    visited: BTreeMap<Visit, Option<usize>>,
+    /// in two in neither (ADR 3697).
+    visited: BTreeMap<begun::Visit, begun::Visited>,
     /// For each record of [`Survey::streams`], the nested streams its walk reached, opened or
     /// met again, and whether each began in its starting leading.
     ///
-    /// A stream invoked a second time on one page in the same colour spaces is not walked again
+    /// A stream invoked a second time on one page in the same starting state is not walked again
     /// ([`Self::visited`]), so what the second invocation changes about the leading it starts
     /// in is also a change for every stream it reached in that leading, and this is how the
     /// revisit finds them (2391-Y19).
@@ -1995,7 +2045,7 @@ enum Observation {
         Option<SpaceKind>,
     ),
     /// A transparency group's colour space.
-    Group(usize, SpaceKind, DefaultSpace),
+    Group(usize, SpaceKind, DefaultSpace, Option<SpaceKind>),
     /// A named resource the resources in force did not define.
     Missing(usize, &'static str, String),
     /// The same, for one content stream: the page, the category, the name and the stream object.
@@ -2049,16 +2099,18 @@ struct Origin {
     /// Whether the resources [`Walk::run`] reads it against are its own explicitly associated
     /// dictionary rather than one it fell back on. See [`DefaultSpace`].
     explicitly_associated: bool,
+    /// The stream object, where it is one; `None` for a page's own content.
+    object: Option<ObjectId>,
 }
 
 /// Widens what is known about one string by one showing of it.
 ///
-/// A showing an enclosing sequence settled contributes nothing at all: `bare` is false and
-/// `identifiers` is empty, so this leaves the record as it found it. See [`Replacement`].
-fn widen(replacement: &mut Replacement, bare: bool, enclosing: &[Mark], page: usize) {
+/// A showing an enclosing sequence settled contributes its rendering mode alone: `bare` is false
+/// and `enclosing` is empty. See [`Replacement`].
+fn widen(replacement: &mut Replacement, painted: bool, bare: bool, enclosing: &[Mark]) {
+    replacement.painted |= painted;
     replacement.bare |= bare;
-    for identifier in enclosing.iter().filter_map(|mark| mark.mcid) {
-        let identifier = (page, identifier);
+    for identifier in enclosing.iter().filter_map(|mark| mark.identifier) {
         if replacement.identifiers.contains(&identifier) {
             continue;
         }
@@ -2067,6 +2119,22 @@ fn widen(replacement: &mut Replacement, bare: bool, enclosing: &[Mark], page: us
             break;
         }
         replacement.identifiers.push(identifier);
+    }
+}
+
+/// The cut a requirement records where it needed the identifiers [`MAX_IDENTIFIERS`] dropped from
+/// one string ([`Replacement::elided`]).
+///
+/// Not recorded by the walk, because most strings shown under that many sequences — a bullet, a
+/// page number — hold no character any requirement asks an identifier for.
+pub(crate) fn identifiers_dropped() -> Cut {
+    // not a repair: a bound of this crate's own, and a usize past u64 does not exist on any target.
+    let limit = u64::try_from(MAX_IDENTIFIERS).unwrap_or(u64::MAX);
+    Cut {
+        bound: &repairs::SURVEY_IDENTIFIERS,
+        at: Site::WholeFile,
+        spent: limit.saturating_add(1),
+        limit,
     }
 }
 
@@ -2142,6 +2210,8 @@ struct Context<'a> {
     what: &'static str,
     /// The stream's entry in [`Survey::streams`], for [`Walk::look_up`] to mark.
     record: Option<usize>,
+    /// The stream object, where it is one; `None` for a page's own content.
+    object: Option<ObjectId>,
     /// How deep [`Walk::marks`] was when this content stream began; see [`Walk::run`].
     marks_base: usize,
 }
@@ -2184,6 +2254,22 @@ fn below_one(object: &Object) -> bool {
     object.as_number().is_some_and(|value| value < 1.0)
 }
 
+/// Whether a colour space nests past [`MAX_SPACE_DEPTH`], which is recorded as a cut.
+fn space_too_deep(document: &Document, depth: usize) -> bool {
+    let deep = depth > MAX_SPACE_DEPTH;
+    if deep {
+        document.record_cut(Cut {
+            bound: &repairs::SURVEY_SPACE_DEPTH,
+            at: Site::WholeFile,
+            // not a repair: both are this walk's own counts, never a value the file states, and a
+            // usize past u64 does not exist on any target.
+            spent: u64::try_from(depth).unwrap_or(u64::MAX),
+            limit: u64::try_from(MAX_SPACE_DEPTH).unwrap_or(u64::MAX),
+        });
+    }
+    deep
+}
+
 /// Resolves a colour space operand to the object that defines it.
 ///
 /// A `cs` operand is either one of §8.6.8's four family names — which name the space directly —
@@ -2194,7 +2280,7 @@ fn resolve_space(
     resources: &Dictionary,
     depth: usize,
 ) -> Object {
-    if depth > MAX_SPACE_DEPTH {
+    if space_too_deep(document, depth) {
         return Object::Null;
     }
     let resolved = document.resolve(object);
@@ -2244,7 +2330,7 @@ pub(crate) fn classify(
     resources: &Dictionary,
     depth: usize,
 ) -> SpaceKind {
-    if depth > MAX_SPACE_DEPTH {
+    if space_too_deep(document, depth) {
         return SpaceKind::Unknown;
     }
     let space = resolve_space(document, space, resources, 0);
@@ -2356,7 +2442,7 @@ fn collect_uses(
     depth: usize,
     found: &mut Vec<(DeviceFamily, Route)>,
 ) {
-    if depth > MAX_SPACE_DEPTH {
+    if space_too_deep(document, depth) {
         return;
     }
     let space = resolve_space(document, space, resources, 0);
@@ -2493,7 +2579,7 @@ fn collect_icc(
     depth: usize,
     found: &mut Vec<(IccProfile, Route)>,
 ) {
-    if depth > MAX_SPACE_DEPTH {
+    if space_too_deep(document, depth) {
         return;
     }
     let space = resolve_space(document, space, resources, 0);
@@ -2557,7 +2643,7 @@ fn icc_profile(
     resources: &Dictionary,
     depth: usize,
 ) -> Option<IccProfile> {
-    if depth > MAX_SPACE_DEPTH {
+    if space_too_deep(document, depth) {
         return None;
     }
     let space = resolve_space(document, space, resources, 0);
@@ -2603,7 +2689,7 @@ const fn blends_in_four_components(blending: &Blending) -> bool {
 /// reverts where the device lacks its colourants, which is a fact about the device, so it is
 /// (ADR 1978).
 fn reaches_process_cmyk(document: &Document, space: &Object, depth: usize) -> bool {
-    if depth > MAX_SPACE_DEPTH {
+    if space_too_deep(document, depth) {
         return false;
     }
     let space = document.resolve(space);
@@ -3183,7 +3269,8 @@ mod tests {
     /// other colour spaces is walked again, and so is a form it invokes in spaces that differ
     /// from the first walk's — here the stroking space the outer form leaves inherited while it
     /// sets its own fill — so each start is judged and recorded. A form begun twice in the same
-    /// spaces is walked once.
+    /// spaces is walked once. The space a page begins in is another start than the same one
+    /// selected by an operator, since only the first is recorded where it paints (ADR 9584).
     #[test]
     fn a_form_begun_in_other_spaces_is_walked_again_with_what_it_hands_them_to() {
         let (outer, inner) = (
@@ -3205,7 +3292,10 @@ mod tests {
             "the inner form strokes in DeviceGray and then in DeviceCMYK"
         );
         assert_eq!(
-            nested_spaces("/DeviceRGB cs /In Do", "/Out Do /DeviceGray CS /Out Do"),
+            nested_spaces(
+                "/DeviceRGB cs /In Do",
+                "/DeviceGray CS /Out Do /DeviceGray CS /Out Do"
+            ),
             [(outer, spaces(1, 1)), (inner, spaces(1, 3))],
             "one space twice is one walk"
         );
@@ -3898,6 +3988,15 @@ mod tests {
     /// §14.6.1's sequences nest, and what encloses a shown string is what may replace it.
     #[test]
     fn a_shown_string_carries_the_marked_content_that_encloses_it() {
+        let settled = Replacement {
+            painted: true,
+            ..Replacement::default()
+        };
+        let page_identifier = |mcid| super::MarkedIdentifier {
+            page: 0,
+            stream: None,
+            mcid,
+        };
         let font = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>";
         let resources = "/Resources << /Font << /F1 5 0 R >> \
                          /Properties << /P0 << /MCID 7 >> /P1 << /ActualText (ab) >> >> >>";
@@ -3913,6 +4012,7 @@ mod tests {
         assert_eq!(
             shown("(x) Tj"),
             vec![Replacement {
+                painted: true,
                 bare: true,
                 identifiers: Vec::new(),
                 elided: false,
@@ -3922,8 +4022,9 @@ mod tests {
         assert_eq!(
             shown("/Span << /MCID 3 >> BDC (x) Tj EMC"),
             vec![Replacement {
+                painted: true,
                 bare: false,
-                identifiers: vec![(0, 3)],
+                identifiers: vec![page_identifier(3)],
                 elided: false,
             }],
             "§14.7.5.4's identifier is the route to the structure element, and it is kept"
@@ -3931,31 +4032,33 @@ mod tests {
         assert_eq!(
             shown("/Span /P0 BDC (x) Tj EMC"),
             vec![Replacement {
+                painted: true,
                 bare: false,
-                identifiers: vec![(0, 7)],
+                identifiers: vec![page_identifier(7)],
                 elided: false,
             }],
             "§14.6.2's property list may be named through the resources instead"
         );
         assert_eq!(
             shown("/Span << /ActualText (ab) >> BDC /Span << /MCID 3 >> BDC (x) Tj EMC EMC"),
-            vec![Replacement::default()],
+            vec![settled.clone()],
             "an enclosing sequence states the entry, so the showing is settled where it stands"
         );
         assert_eq!(
             shown("/Span /P1 BDC (x) Tj EMC"),
-            vec![Replacement::default()],
+            vec![settled.clone()],
             "and the same where that sequence named its property list"
         );
         assert_eq!(
             shown("/Span /Absent BDC (x) Tj EMC"),
-            vec![Replacement::default()],
+            vec![settled.clone()],
             "a property list this walk cannot read settles it too, because a rule that may not \
              invent a failure has to stay silent for both"
         );
         assert_eq!(
             shown("/Artifact BMC (x) Tj EMC"),
             vec![Replacement {
+                painted: true,
                 bare: true,
                 identifiers: Vec::new(),
                 elided: false,
@@ -3965,6 +4068,7 @@ mod tests {
         assert_eq!(
             shown("/Span << /MCID 3 >> BDC EMC (x) Tj"),
             vec![Replacement {
+                painted: true,
                 bare: true,
                 identifiers: Vec::new(),
                 elided: false,

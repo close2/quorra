@@ -54,13 +54,61 @@ fn an_embedded_type2_cid_font_owes_a_cid_to_gid_map() {
 
 #[test]
 fn use_cmap_names_only_a_predefined_cmap() {
-    let (document, cmap) = font_dictionary("/UseCMap /Private-H");
+    let judged = |entry: &str, program: &str| {
+        let (document, cmap) = document_of(&[format!(
+            "1 0 obj\n<< /Type /CMap {entry} /Length {} >>\nstream\n{program}\nendstream\nendobj",
+            program.len()
+        )
+        .as_bytes()]);
+        let id = ObjectId::new(1, 0);
+        let Object::Stream(stream) = document.get(id) else {
+            unreachable!("object 1 is the stream: {cmap:?}");
+        };
+        use_cmap(&document, &stream)
+    };
+    let private = UseCMap::Unpredefined("Private-H".into());
+    assert_eq!(judged("/UseCMap /Private-H", ""), private);
+    assert_eq!(judged("/UseCMap /UniJIS-UCS2-H", ""), UseCMap::Permitted);
+    // The operator builds on what it names whether or not the dictionary says so.
+    assert_eq!(judged("", "/Private-H usecmap"), private);
+    assert_eq!(judged("/UseCMap /H", "/Private-H usecmap"), private);
     assert_eq!(
-        use_cmap(&document, &cmap),
-        UseCMap::Unpredefined("Private-H".into())
+        judged("", "/H usecmap /Private-H 1 def"),
+        UseCMap::Permitted
     );
-    let (document, cmap) = font_dictionary("/UseCMap /UniJIS-UCS2-H");
-    assert_eq!(use_cmap(&document, &cmap), UseCMap::Permitted);
+}
+
+/// Table 115 and Table 118 require a `/CIDSystemInfo` of the `CIDFont` and of the embedded `CMap`,
+/// and Table 114 its three entries; an identity `CMap` leaves nothing to compare.
+#[test]
+fn a_side_that_states_no_collection_is_named() {
+    let omitted = |encoding: &str, info: &str| {
+        let (document, font) = document_of(&[
+            format!(
+                "1 0 obj\n<< /Type /Font /Subtype /Type0 /BaseFont /F /Encoding {encoding} \
+                 /DescendantFonts [2 0 R] >>\nendobj"
+            )
+            .as_bytes(),
+            format!(
+                "2 0 obj\n<< /Type /Font /Subtype /CIDFontType0 /BaseFont /F {info} >>\nendobj"
+            )
+            .as_bytes(),
+            b"3 0 obj\n<< /Type /CMap /CIDSystemInfo << /Registry (Adobe) /Ordering (GB1) >> \
+              /Length 0 >>\nstream\n\nendstream\nendobj",
+        ]);
+        collection_omissions(&document, &font)
+    };
+    let whole = "/CIDSystemInfo << /Registry (Adobe) /Ordering (GB1) /Supplement 0 >>";
+    assert_eq!(omitted("/Identity-H", ""), []);
+    assert_eq!(omitted("/GBK-EUC-H", whole), []);
+    assert_eq!(
+        omitted("/GBK-EUC-H", ""),
+        [(CollectionSide::CidFont, "CIDSystemInfo")]
+    );
+    assert_eq!(
+        omitted("3 0 R", whole),
+        [(CollectionSide::CMap, "Supplement")]
+    );
 }
 
 /// What [`use_cmap`] makes of a `CMap` whose program builds on `parent` with `usecmap` and whose
@@ -76,7 +124,10 @@ fn building_on_a_stream_named(parent: Option<&str>) -> UseCMap {
     );
     let parent =
         format!("2 0 obj\n<< /Type /CMap {named}/Length 0 >>\nstream\n\nendstream\nendobj");
-    let (document, cmap) = document_of(&[child.as_bytes(), parent.as_bytes()]);
+    let (document, _) = document_of(&[child.as_bytes(), parent.as_bytes()]);
+    let Object::Stream(cmap) = document.get(ObjectId::new(1, 0)) else {
+        unreachable!("object 1 is the child's stream");
+    };
     use_cmap(&document, &cmap)
 }
 

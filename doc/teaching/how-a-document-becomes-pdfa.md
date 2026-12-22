@@ -283,7 +283,9 @@ rebuilt document to decide over (ADR 9135).
    every requirement that needs it, and every requirement `table::binding` yields for the target
    becomes a `crates/pdf-archive/src/report.rs::Judgement` whose `Outcome` is `Met`, `Failed` (with
    its places), or one of three ways of *not* being checked — and those are named in the verdict,
-   never dropped. A failed place may carry the ecosystem's tolerance of it (`Finding::tolerated`:
+   never dropped. That walk has bounds of its own, and one that stopped it is a cut the report
+   prints as "not fully read" beside the verdict, since what lies past it was judged by no
+   requirement (ADR 9583). A failed place may carry the ecosystem's tolerance of it (`Finding::tolerated`:
    a later edition of the base standard admits it, or another validator passes it, ADR 7509). That
    is evidence about other readers and not about the standard, so neither the verdict nor `decide`
    reads it, and a tolerated failure is decided like any other; the decision carries it into the
@@ -507,7 +509,7 @@ flowchart TD
 2596, ADR 2670, ADR 5725, ADR 6269, ADR 6597, ADR 6629, ADR 6653, ADR 6686, ADR 6774, ADR 6798
 ADR 6973, ADR 7294, ADR 7382, ADR 7445, ADR 7509, ADR 7621, ADR 7725, ADR 7789, ADR 7853, ADR
 8333, ADR 8437, ADR 8453, ADR 8485, ADR 8621, ADR 8653, ADR 8733, ADR 8768, ADR 8773, ADR 8789, ADR
-8805, ADR 8847, ADR 8863, ADR 8871, ADR 8879, ADR 9134, ADR 9135, ADR 9166, ADR 9167, ADR 9278, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9553 and ADR 9554.
+8805, ADR 8847, ADR 8863, ADR 8871, ADR 8879, ADR 9134, ADR 9135, ADR 9166, ADR 9167, ADR 9278, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9553, ADR 9554 and ADR 9583.
 Redraw it when a refusal joins or leaves the routes outside the decision list, when the
 decision table stops being one answer per requirement, when a sixth kind of *no* joins `Because`,
 when the configured answer stops coming before the table's, when a fifth place answers a

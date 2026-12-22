@@ -3,6 +3,7 @@
 use pdf_model::content::ledger::Route as Via;
 use pdf_syntax::Dictionary;
 use pdf_syntax::Object;
+use pdf_syntax::Site;
 use pdf_syntax::object::Name;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
@@ -11,9 +12,11 @@ use std::collections::BTreeSet;
 
 use pdf_syntax::object::ObjectId;
 
+use crate::repairs;
+
 use super::{
-    Context, FontKey, Glyph, GlyphsShown, Mark, Operands, Replacement, SelectedFont, State, Walk,
-    WrittenBy, widen,
+    Context, FontKey, Glyph, GlyphsShown, Mark, Operands, Replacement, SHOWN_BUDGET, SelectedFont,
+    State, Walk, WrittenBy, widen,
 };
 
 impl Walk<'_> {
@@ -38,17 +41,22 @@ impl Walk<'_> {
         }
     }
 
+    /// Records the cut where a font's strings did not all fit the budget for them.
+    fn note_shown_budget(&mut self, kept: bool, context: &Context<'_>) {
+        if !kept {
+            self.cut(
+                &repairs::SURVEY_SHOWN_BYTES,
+                Site::Content(context.object),
+                SHOWN_BUDGET,
+            );
+        }
+    }
+
     /// A text-showing operator: the font it ran with, and the marks it made.
     pub(super) fn show(&mut self, state: &State, operands: &Operands<'_>, context: &Context<'_>) {
+        self.survey.running.shows_text = true;
         if let Some((font, id, set_by)) = &state.font_set_by_gs {
-            self.select_stated(
-                font,
-                *id,
-                set_by,
-                context,
-                state.mode != 3,
-                operands.strings,
-            );
+            self.select_stated(font, *id, set_by, context, state.mode != 3, operands);
             let fills = matches!(state.mode, 0 | 2 | 4 | 6);
             let strokes = matches!(state.mode, 1 | 2 | 5 | 6);
             self.paint(fills, strokes, state, context);
@@ -78,10 +86,10 @@ impl Walk<'_> {
             &name,
             context,
             (state.mode != 3, state.written_by),
-            operands.strings,
+            operands,
         );
         if font.is_none() {
-            self.select_undefined(&name, context, state.mode != 3, operands.strings);
+            self.select_undefined(&name, context, state.mode != 3, operands);
             // Whether an empty font would have done more than the reader did without one: see
             // [`MovingShow`]. A clipping mode adds the glyphs to the clip, and an empty set of
             // glyphs is not the clip the reader kept, so it is recorded at once; a spacing moves
@@ -120,7 +128,7 @@ impl Walk<'_> {
         set_by: &[u8],
         context: &Context<'_>,
         rendered: bool,
-        strings: &[Vec<u8>],
+        operands: &Operands<'_>,
     ) {
         let name = format!("ExtGState /{}", String::from_utf8_lossy(set_by));
         let key = id.map_or_else(
@@ -141,15 +149,15 @@ impl Walk<'_> {
                 shown: BTreeMap::new(),
                 shown_complete: true,
             });
-        note_shown(
+        let kept = note_shown(
             entry,
             shown,
             rendered,
-            strings,
+            operands,
             &self.marks,
-            context.page,
             &mut self.shown_budget,
         );
+        self.note_shown_budget(kept, context);
     }
 
     /// Records that a content stream selected the font a resource name stands for.
@@ -158,7 +166,7 @@ impl Walk<'_> {
         name: &[u8],
         context: &Context<'_>,
         (rendered, written_by): (bool, WrittenBy),
-        strings: &[Vec<u8>],
+        operands: &Operands<'_>,
     ) -> Option<(Dictionary, Option<ObjectId>)> {
         let entry = self.look_up("Font", name, context, context.what)?;
         let id = entry.as_reference();
@@ -192,15 +200,15 @@ impl Walk<'_> {
                 shown: BTreeMap::new(),
                 shown_complete: true,
             });
-        note_shown(
+        let kept = note_shown(
             entry,
             shown,
             rendered,
-            strings,
+            operands,
             &self.marks,
-            context.page,
             &mut self.shown_budget,
         );
+        self.note_shown_budget(kept, context);
         Some((dict, id))
     }
 
@@ -217,7 +225,7 @@ impl Walk<'_> {
         name: &[u8],
         context: &Context<'_>,
         rendered: bool,
-        strings: &[Vec<u8>],
+        operands: &Operands<'_>,
     ) {
         if self.peek("Font", name, context).is_some() {
             return;
@@ -243,15 +251,15 @@ impl Walk<'_> {
                 shown: BTreeMap::new(),
                 shown_complete: true,
             });
-        note_shown(
+        let kept = note_shown(
             entry,
             shown,
             rendered,
-            strings,
+            operands,
             &self.marks,
-            context.page,
             &mut self.shown_budget,
         );
+        self.note_shown_budget(kept, context);
     }
 
     /// Records which glyph procedures of a Type 3 font stating no `/Resources` this show
@@ -439,32 +447,37 @@ pub fn standard_font_definition(name: &[u8]) -> Option<Dictionary> {
 /// into a list, because collecting one would be a heap allocation per text-showing operator on a
 /// tagged page — which is most of them. The strings go to the walk's hash map for the font, which
 /// `Walk::settle_shown` hands to [`SelectedFont::shown`] when the walk is done.
+///
+/// Answers whether every string was kept: `false` where the budget dropped one.
 fn note_shown(
     entry: &mut SelectedFont,
     shown: &mut HashMap<Vec<u8>, Replacement>,
     rendered: bool,
-    strings: &[Vec<u8>],
+    operands: &Operands<'_>,
     marks: &[Mark],
-    page: usize,
     budget: &mut usize,
-) {
+) -> bool {
     let settled = marks.iter().any(|mark| mark.settles);
-    let bare = !settled && !marks.iter().any(|mark| mark.mcid.is_some());
+    let bare = !settled && !marks.iter().any(|mark| mark.identifier.is_some());
     let enclosing: &[Mark] = if settled { &[] } else { marks };
     entry.rendered |= rendered;
-    for text in strings {
+    let mut kept = operands.strings_complete;
+    entry.shown_complete &= kept;
+    for text in operands.strings {
         if let Some(replacement) = shown.get_mut(text) {
-            widen(replacement, bare, enclosing, page);
+            widen(replacement, rendered, bare, enclosing);
             continue;
         }
         if text.len() > *budget {
             // The font is not reported on a prefix of its text; see `SHOWN_BUDGET`.
             entry.shown_complete = false;
+            kept = false;
             continue;
         }
         *budget = budget.saturating_sub(text.len());
         let mut replacement = Replacement::default();
-        widen(&mut replacement, bare, enclosing, page);
+        widen(&mut replacement, rendered, bare, enclosing);
         shown.insert(text.clone(), replacement);
     }
+    kept
 }

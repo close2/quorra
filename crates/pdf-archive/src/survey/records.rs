@@ -1,8 +1,8 @@
 //! Recording an observation, once: a colour, a space or a profile, and the resource lookups that feed them.
 
 use crate::finding::Where;
-use pdf_syntax::Name;
-use pdf_syntax::Object;
+use crate::repairs;
+use pdf_syntax::{BoundClass, Cut, Name, Object, Site};
 
 use super::{
     Context, DeviceColour, DeviceFamily, IccProfile, IccSelection, MAX_OBSERVATIONS,
@@ -193,12 +193,45 @@ impl Walk<'_> {
     }
 
     /// Whether an observation is new, and worth the entry it would cost.
+    ///
+    /// One already kept is a repeat however full the set is, so only an observation the bound
+    /// drops is a cut.
     pub(super) fn first_time(&mut self, observation: Observation) -> bool {
-        if self.seen.len() >= MAX_OBSERVATIONS {
-            self.survey.stopped_short = true;
-            return false;
+        if self.seen.len() < MAX_OBSERVATIONS {
+            return self.seen.insert(observation);
         }
-        self.seen.insert(observation)
+        if !self.seen.contains(&observation) {
+            self.stop_short(
+                &repairs::SURVEY_OBSERVATIONS,
+                Site::WholeFile,
+                MAX_OBSERVATIONS,
+            );
+        }
+        false
+    }
+
+    /// Records that `bound` cut this walk at `at`, once a bound: a bound reached is reached again
+    /// by everything after it, and one site is what a report prints.
+    pub(super) fn cut(&mut self, bound: &'static BoundClass, at: Site, limit: usize) {
+        if !self.survey.running.cuts.insert(bound.name) {
+            return;
+        }
+        // not a repair: a bound of this crate's own, and a usize past u64 does not exist on any
+        // target.
+        let limit = u64::try_from(limit).unwrap_or(u64::MAX);
+        self.document.record_cut(Cut {
+            bound,
+            at,
+            spent: limit.saturating_add(1),
+            limit,
+        });
+    }
+
+    /// [`Self::cut`] for a bound that left content unread or an observation unkept, so that no
+    /// list of the survey is an absence ([`super::Survey::stopped_short`]).
+    pub(super) fn stop_short(&mut self, bound: &'static BoundClass, at: Site, limit: usize) {
+        self.survey.stopped_short = true;
+        self.cut(bound, at, limit);
     }
 
     /// One named resource as the resources in force define it, with no side effect.

@@ -127,6 +127,7 @@
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use pdf_font::LoadedFont;
 use pdf_font::shown::{
@@ -135,10 +136,11 @@ use pdf_font::shown::{
     unlisted_glyph_name,
 };
 use pdf_font::stated::{
-    CidToGidMap, ToUnicodeOwed, TrueTypeEncoding, UseCMap, base_encoding_name, carries_a_program,
-    cid_to_gid_map, cmap_collection, collection_disagreements, descendant, descriptor, is_symbolic,
-    non_symbolic_truetype_encoding, subtype, symbolic_truetype_states_encoding, to_unicode_owed,
-    undefined_cmap, unlisted_differences, unusable_to_unicode_values, use_cmap, write_modes,
+    CidToGidMap, CollectionSide, ToUnicodeOwed, TrueTypeEncoding, UseCMap, base_encoding_name,
+    carries_a_program, cid_to_gid_map, cmap_collection, collection_disagreements,
+    collection_omissions, descendant, descriptor, is_symbolic, non_symbolic_truetype_encoding,
+    subtype, symbolic_truetype_states_encoding, to_unicode_owed, undefined_cmap,
+    unlisted_differences, unusable_to_unicode_values, use_cmap, write_modes,
 };
 pub use pdf_font::stated::{cmap_is_predefined, owes_a_cid_to_gid_map};
 // One reading of a Type 3 font's encoding, `/Differences` over its base as ISO 32000-2 §9.6.4's
@@ -147,12 +149,12 @@ pub use pdf_font::stated::{cmap_is_predefined, owes_a_cid_to_gid_map};
 pub use pdf_font::shown::type3_encoding;
 use pdf_font::tounicode::{Mapping, SourceCode, ToUnicode};
 use pdf_model::structure::ParentTree;
-use pdf_syntax::{Dictionary, Document, Lexer, Name, Object, ObjectId, Token, text_string};
+use pdf_syntax::{Dictionary, Document, Lexer, Name, Object, ObjectId, Stream, Token, text_string};
 
 use crate::Examination;
 use crate::finding::{Findings, Where};
 use crate::requirement::{Applies, Check, Clauses, Requirement};
-use crate::survey::SelectedFont;
+use crate::survey::{MarkedIdentifier, SelectedFont};
 use crate::table::states;
 use crate::target::{Level, Part};
 
@@ -288,7 +290,8 @@ pub(super) static REQUIREMENTS: &[Requirement] = &[
         id: "fonts/simple-font-states-its-widths",
         asks: "A Type 1, multiple master or TrueType font dictionary shall state FirstChar, \
                LastChar, Widths and FontDescriptor; under part 2 a Type 1 font named for one of \
-               the standard 14 may instead leave all four out, and only all four.",
+               the standard 14 may instead leave all four out, and only all four. The descriptor \
+               shall state its Flags.",
         clauses: Clauses::both("6.2.11.2", "6.2.10.2"),
         applies: Applies::Always,
         check: Check::Implemented(simple_font_states_its_widths),
@@ -596,7 +599,32 @@ fn for_each_font(exam: &Examination<'_>, mut visit: impl FnMut(FontSite, &Dictio
     }
 }
 
-/// Where the font population's walk found one font dictionary.
+/// The streams font descriptors file under `key`, each once: the ones a descriptor that is an
+/// object of its own names, and the ones a descriptor written directly in its font names. ISO
+/// 32000-2 §7.3.8.1 makes every stream indirect, so the program itself is always an object.
+fn programs_filed_under(exam: &Examination<'_>, key: &str) -> BTreeSet<ObjectId> {
+    let document = exam.document;
+    let mut programs = BTreeSet::new();
+    for (_, object) in exam.objects() {
+        let dict = match object {
+            Object::Dictionary(dict) => dict,
+            Object::Stream(stream) => &stream.dict,
+            _ => continue,
+        };
+        programs.extend(dict.get(key).and_then(Object::as_reference));
+    }
+    for_each_font(exam, |_, font| {
+        let direct_descendant = descendant(document, font).filter(|(id, _)| id.is_none());
+        for holder in std::iter::once(font).chain(direct_descendant.as_ref().map(|(_, dict)| dict))
+        {
+            if let Some(descriptor) = descriptor(document, holder) {
+                programs.extend(descriptor.get(key).and_then(Object::as_reference));
+            }
+        }
+    });
+    programs
+}
+
 /// The objects `of` names for each font a content stream renders — for a Type 0 font, of its
 /// descendant, which holds the descriptor and the widths — where the reader's log places a repair
 /// of that font (ADR 3565).
@@ -951,14 +979,16 @@ fn font_dictionary_states_its_subtype(exam: &Examination<'_>, findings: &mut Fin
 fn cidfonttype0_glyphs_selected_by_cid(exam: &Examination<'_>, findings: &mut Findings) {
     let document = exam.document;
     let mut read = BTreeSet::new();
-    for_each_font(exam, |_, font| {
+    for_each_font(exam, |site, font| {
         if subtype(document, font).as_deref() != Some("Type0") {
             return;
         }
-        let Some((Some(id), cidfont)) = descendant(document, font) else {
+        let Some((id, cidfont)) = descendant(document, font) else {
             return;
         };
-        if subtype(document, &cidfont).as_deref() != Some("CIDFontType0") || !read.insert(id) {
+        if subtype(document, &cidfont).as_deref() != Some("CIDFontType0")
+            || id.is_some_and(|id| !read.insert(id))
+        {
             return;
         }
         if !matches!(document.get_key(&cidfont, "CIDToGIDMap"), Object::Stream(_)) {
@@ -980,7 +1010,10 @@ fn cidfonttype0_glyphs_selected_by_cid(exam: &Examination<'_>, findings: &mut Fi
         };
         if pdf_font::cff::name_keyed_cff(&data).is_some() {
             findings.record(
-                Where::object(id).named("CIDToGIDMap"),
+                id.map_or_else(
+                    || site.place_named("CIDToGIDMap"),
+                    |id| Where::object(id).named("CIDToGIDMap"),
+                ),
                 "a CIDFontType0 whose CFF program does not use CIDFont operators states a \
                  CIDToGIDMap stream, where ISO 32000-2 section 9.7.4.2 uses the CIDs directly \
                  as glyph indices"
@@ -1116,23 +1149,11 @@ fn compact_font_reals_state_a_number(exam: &Examination<'_>, findings: &mut Find
 /// layout's before the charstrings'.
 fn compact_font_programs_follow_their_format(exam: &Examination<'_>, findings: &mut Findings) {
     let document = exam.document;
-    let mut read = BTreeSet::new();
-    for (_, object) in exam.objects() {
-        let dict = match object {
-            Object::Dictionary(dict) => dict,
-            Object::Stream(stream) => &stream.dict,
-            _ => continue,
-        };
-        let Some(Object::Reference(at)) = dict.get("FontFile3") else {
-            continue;
-        };
-        if !read.insert(*at) {
+    for at in programs_filed_under(exam, "FontFile3") {
+        if !filed_as_bare_compact(document, at) {
             continue;
         }
-        if !filed_as_bare_compact(document, *at) {
-            continue;
-        }
-        let Object::Stream(stream) = document.get(*at) else {
+        let Object::Stream(stream) = document.get(at) else {
             continue;
         };
         // A stream that decodes to nothing holds no program at all, which is
@@ -1146,7 +1167,7 @@ fn compact_font_programs_follow_their_format(exam: &Examination<'_>, findings: &
         let judged = pdf_font::cff::conformance::judge(&data);
         if let Some(first) = judged.departures.first() {
             findings.record(
-                Where::object(*at),
+                Where::object(at),
                 format!(
                     "the embedded CFF program departs from the layout Adobe Technical Note \
                      #5176 gives the format in {} place(s); the first: {first}",
@@ -1158,7 +1179,7 @@ fn compact_font_programs_follow_their_format(exam: &Examination<'_>, findings: &
         let charstrings = pdf_font::cff::conformance::charstrings::judge(&data);
         if let Some(first) = charstrings.departures.first() {
             findings.record(
-                Where::object(*at),
+                Where::object(at),
                 format!(
                     "the embedded CFF program's Type 2 charstrings depart from Adobe Technical \
                      Note #5177 in {} place(s); the first: {first}",
@@ -1191,20 +1212,8 @@ fn compact_font_programs_follow_their_format(exam: &Examination<'_>, findings: &
 /// structure's before the charstrings'.
 fn type1_programs_follow_their_format(exam: &Examination<'_>, findings: &mut Findings) {
     let document = exam.document;
-    let mut read = BTreeSet::new();
-    for (_, object) in exam.objects() {
-        let dict = match object {
-            Object::Dictionary(dict) => dict,
-            Object::Stream(stream) => &stream.dict,
-            _ => continue,
-        };
-        let Some(Object::Reference(at)) = dict.get("FontFile") else {
-            continue;
-        };
-        if !read.insert(*at) {
-            continue;
-        }
-        let Object::Stream(stream) = document.get(*at) else {
+    for at in programs_filed_under(exam, "FontFile") {
+        let Object::Stream(stream) = document.get(at) else {
             continue;
         };
         let Some(data) = document
@@ -1220,7 +1229,7 @@ fn type1_programs_follow_their_format(exam: &Examination<'_>, findings: &mut Fin
         let judged = pdf_font::type1::conformance::judge(&program, portions);
         if let Some(first) = judged.departures.first() {
             findings.record(
-                Where::object(*at),
+                Where::object(at),
                 format!(
                     "the embedded Type 1 program departs from the structure Adobe Type 1 Font \
                      Format gives the format in {} place(s); the first: {first}",
@@ -1232,7 +1241,7 @@ fn type1_programs_follow_their_format(exam: &Examination<'_>, findings: &mut Fin
         let charstrings = pdf_font::type1::conformance::charstrings::judge(&program, portions);
         if let Some(first) = charstrings.departures.first() {
             findings.record(
-                Where::object(*at),
+                Where::object(at),
                 format!(
                     "the embedded Type 1 program's charstrings depart from the commands Adobe \
                      Type 1 Font Format's chapters 6 and 8 give the format in {} place(s); the \
@@ -1266,24 +1275,16 @@ fn type1_programs_follow_their_format(exam: &Examination<'_>, findings: &mut Fin
 fn sfnt_programs_follow_their_format(exam: &Examination<'_>, findings: &mut Findings) {
     let document = exam.document;
     let mut read = BTreeSet::new();
-    for (_, object) in exam.objects() {
-        let dict = match object {
-            Object::Dictionary(dict) => dict,
-            Object::Stream(stream) => &stream.dict,
-            _ => continue,
-        };
-        for key in ["FontFile2", "FontFile3"] {
-            let Some(Object::Reference(at)) = dict.get(key) else {
-                continue;
-            };
-            if !read.insert(*at) {
+    for key in ["FontFile2", "FontFile3"] {
+        for at in programs_filed_under(exam, key) {
+            if !read.insert(at) {
                 continue;
             }
-            let Some(data) = sfnt_data(document, key, *at) else {
+            let Some(data) = sfnt_data(document, key, at) else {
                 continue;
             };
             if let Some(departure) = sfnt_departure(&data) {
-                findings.record(Where::object(*at), departure);
+                findings.record(Where::object(at), departure);
             }
         }
     }
@@ -1350,7 +1351,7 @@ fn sfnt_data(document: &Document, key: &str, at: ObjectId) -> Option<Vec<u8>> {
 /// read unframed and divided where its own structure divides it, and those are not repeated.
 fn type1_divided<'d>(
     document: &Document,
-    stream: &pdf_syntax::Stream,
+    stream: &Stream,
     data: &'d [u8],
 ) -> (Cow<'d, [u8]>, pdf_font::type1::conformance::Portions) {
     // §9.9's Table 125: a `/Length3` of 0 says the zeros and `cleartomark` were left out, for the
@@ -1486,6 +1487,10 @@ fn widths_array_covers_character_range(exam: &Examination<'_>, findings: &mut Fi
 /// interactive form's `/DR` routinely names `/Helvetica` and `/ZapfDingbats` with no entry but
 /// `/BaseFont`, and no content draws with them; this tree's part 4 outputs carry such fonts and
 /// veraPDF 1.30.3 passes them, and they are no font the file uses in the clause's sense.
+///
+/// **A descriptor stating no `/Flags` is reported here too.** ISO 32000-2 Table 120 requires the
+/// entry of every descriptor, and the rows on a `TrueType` font's encoding ask it whether the font
+/// is symbolic; without it none of them can judge the font, so this row says why (ADR 9590).
 fn simple_font_states_its_widths(exam: &Examination<'_>, findings: &mut Findings) {
     const ENTRIES: [&str; 4] = ["FirstChar", "LastChar", "Widths", "FontDescriptor"];
     let document = exam.document;
@@ -1509,6 +1514,23 @@ fn simple_font_states_its_widths(exam: &Examination<'_>, findings: &mut Findings
             .into_iter()
             .filter(|key| document.get_key(font, key).is_null())
             .collect();
+        let place = || {
+            used.id.map_or_else(
+                || Where::page(used.page).named(used.name.clone()),
+                |id| Where::object(id).named(used.name.clone()),
+            )
+        };
+        if descriptor(document, font)
+            .is_some_and(|stated| document.get_key(&stated, "Flags").as_integer().is_none())
+        {
+            findings.record(
+                place(),
+                format!(
+                    "the font descriptor of a {kind} font states no integer Flags, which ISO \
+                     32000-2 Table 120 requires and which says whether the font is symbolic"
+                ),
+            );
+        }
         if missing.is_empty() {
             continue;
         }
@@ -1541,11 +1563,7 @@ fn simple_font_states_its_widths(exam: &Examination<'_>, findings: &mut Findings
                 listed(missing.iter().copied()),
             ),
         };
-        let place = used.id.map_or_else(
-            || Where::page(used.page).named(used.name.clone()),
-            |id| Where::object(id).named(used.name.clone()),
-        );
-        findings.record(place, said);
+        findings.record(place(), said);
     }
 }
 
@@ -1664,6 +1682,19 @@ fn cid_system_info_agrees_with_the_cmap(exam: &Examination<'_>, findings: &mut F
     for_each_font(exam, |site, font| {
         if subtype(document, font).as_deref() != Some("Type0") {
             return;
+        }
+        for (side, key) in collection_omissions(document, font) {
+            let side = match side {
+                CollectionSide::CMap => "embedded CMap",
+                CollectionSide::CidFont => "CIDFont",
+            };
+            findings.record(
+                site.place_named(key),
+                format!(
+                    "a composite font's {side} states no {key}, so its character collection is \
+                     not the other's"
+                ),
+            );
         }
         for key in collection_disagreements(document, font) {
             findings.record(
@@ -1897,30 +1928,54 @@ fn cmap_embedded_or_predefined(exam: &Examination<'_>, findings: &mut Findings) 
     });
 }
 
+/// The `CMap`s a file embeds: every stream the cross-reference table reaches that states
+/// `/Type /CMap`, every stream a font names as its `/Encoding`, and every stream one of either
+/// builds on.
+///
+/// The font's entry makes a stream its `CMap` whatever the stream says of itself, and ISO 32000-2
+/// Table 118 requires the `/Type` it may have left out (ADR 9590). The table's streams are read as
+/// well, because a chain of `/UseCMap` entries reaches a `CMap` no font mentions.
+fn embedded_cmaps(exam: &Examination<'_>) -> BTreeMap<ObjectId, Arc<Stream>> {
+    let document = exam.document;
+    let mut wanted: Vec<ObjectId> = Vec::new();
+    for (id, object) in exam.objects() {
+        if let Object::Stream(stream) = object
+            && named(document.get_key(&stream.dict, "Type").as_name()).as_deref() == Some("CMap")
+        {
+            wanted.push(*id);
+        }
+    }
+    for_each_font(exam, |_, font| {
+        if subtype(document, font).as_deref() == Some("Type0") {
+            wanted.extend(font.get("Encoding").and_then(Object::as_reference));
+        }
+    });
+    let mut cmaps = BTreeMap::new();
+    while let Some(id) = wanted.pop() {
+        if cmaps.contains_key(&id) {
+            continue;
+        }
+        let Object::Stream(stream) = document.get(id) else {
+            continue;
+        };
+        wanted.extend(stream.dict.get("UseCMap").and_then(Object::as_reference));
+        cmaps.insert(id, stream);
+    }
+    cmaps
+}
+
 /// ISO 19005-2 section 6.2.11.3.3, ISO 19005-4 section 6.2.10.3.3, second paragraph.
 ///
-/// Read over every `CMap` stream the cross-reference table holds, rather than only the ones a
-/// composite font names, because a chain of `/UseCMap` entries puts the offending reference in
-/// a `CMap` the font never mentions.
-///
-/// **What it checks is the dictionary's `/UseCMap`, not the program's `usecmap` operator.** A
-/// `CMap` program can name its parent in its own syntax, and reading that would mean parsing the
-/// program — see `fonts/embedded-cmap-states-its-own-write-mode` for why this crate does not.
-/// A `/UseCMap` stream is the `CMap` its `/CMapName` identifies ([`use_cmap`], ISO 32000-2
-/// §9.7.5.4 a)), so a stream carrying a predefined `CMap` under its name is one the clause lists.
+/// Read over every one of [`embedded_cmaps`], for the dictionary's `/UseCMap` and the program's
+/// `usecmap` operator alike. A `/UseCMap` stream is the `CMap` its `/CMapName` identifies
+/// ([`use_cmap`], ISO 32000-2 §9.7.5.4 a)), so a stream carrying a predefined `CMap` under its
+/// name is one the clause lists.
 ///
 /// The predefined `CMap`s are ISO 32000-2 §9.7.5.2's.
 fn cmap_uses_only_predefined_cmaps(exam: &Examination<'_>, findings: &mut Findings) {
     let document = exam.document;
-    for number in document.xref().object_numbers() {
-        let id = document.defined_id(number);
-        let Object::Stream(stream) = document.get(id) else {
-            continue;
-        };
-        if named(document.get_key(&stream.dict, "Type").as_name()).as_deref() != Some("CMap") {
-            continue;
-        }
-        match use_cmap(document, &stream.dict) {
+    for (id, stream) in embedded_cmaps(exam) {
+        match use_cmap(document, &stream) {
             UseCMap::Permitted => {}
             UseCMap::Unpredefined(name) => findings.record(
                 Where::object(id).named(name.clone()),
@@ -1950,19 +2005,11 @@ fn cmap_uses_only_predefined_cmaps(exam: &Examination<'_>, findings: &mut Findin
 /// dictionary claiming 1 over a silent program is the mismatch this clause is about, not a
 /// silence to be excused.
 ///
-/// The population is every `CMap` stream the cross-reference table reaches, for the reason
-/// [`cmap_uses_only_predefined_cmaps`] gives: a `CMap` a font reaches only through a `/UseCMap`
-/// chain is embedded in the file just the same.
+/// The population is [`embedded_cmaps`]: one a font reaches only through a `/UseCMap` chain is
+/// embedded in the file just the same.
 fn embedded_cmap_states_its_own_write_mode(exam: &Examination<'_>, findings: &mut Findings) {
     let document = exam.document;
-    for number in document.xref().object_numbers() {
-        let id = document.defined_id(number);
-        let Object::Stream(stream) = document.get(id) else {
-            continue;
-        };
-        if named(document.get_key(&stream.dict, "Type").as_name()).as_deref() != Some("CMap") {
-            continue;
-        }
+    for (id, stream) in embedded_cmaps(exam) {
         // A stream this tree cannot decode is not a stream whose write mode disagrees.
         let Some((stated, programs)) = write_modes(document, &stream) else {
             continue;
@@ -2251,7 +2298,7 @@ pub fn program_stopping_short(
 #[must_use]
 pub fn program_stream_stopping_short(
     document: &Document,
-    stream: &pdf_syntax::Stream,
+    stream: &Stream,
 ) -> Option<pdf_syntax::filter::Damage> {
     let damage = match document.decoded_stream_data_reported(stream) {
         Ok(decoded) => decoded.damage?,
@@ -2972,18 +3019,13 @@ fn font_place(used: &SelectedFont) -> Where {
 /// embedding-rights field is evidence of what a vendor asserted rather than of what the
 /// copyright holder permits. It is defensible and it is not derived, so it is named as a
 /// judgement here rather than presented as a reading.
-///
-/// Either way the row stays where it is, on a third ground that needs neither: the field that
-/// would carry the evidence is defined by ISO/IEC 14496-22, which this project cites and does
-/// not hold, so `CLAUDE.md` principle 5 forbids implementing a test on it from anywhere else.
 const EMBEDDING_PERMISSION_IS_A_LICENCE: &str = "the clause states a condition on a licence rather than on the file: a font program may be \
      used only if it may lawfully be embedded for unlimited, universal rendering, and each \
      part's note explains that in terms of a special agreement with the copyright holder. \
      Nothing in either part makes a font program's own embedding-rights field the test — and \
      the judgement that such a field is evidence of a vendor's assertion rather than of what the \
      copyright holder permits is this crate's rather than the standard's, so it is named as a \
-     judgement. The independent ground is that the field is defined by ISO/IEC 14496-22, which \
-     this project cites and does not hold";
+     judgement";
 
 /// ISO 19005-2 section 6.2.11.6, ISO 19005-4 section 6.2.10.6 — the last sentence of each.
 ///
@@ -3182,19 +3224,17 @@ fn type3_notdef_shown(document: &Document, used: &SelectedFont, findings: &mut F
 /// widths are not asked of it: the program states no width for a glyph it does not hold, so the
 /// failure is this clause's, whatever a validator also prints under that one.
 ///
-/// # The two places this is less exact than the clause
+/// **A glyph referenced only in rendering mode 3 is excused**, as the clause has it, so the codes
+/// judged are those of the strings some showing painted ([`SelectedFont::painted`]); a font that
+/// paints one string and lays another down invisibly answers for the first alone (ADR 9585).
 ///
-/// - **Mode 3 is excused per font rather than per string.** The clause exempts a glyph referenced
-///   only in rendering mode 3, and [`SelectedFont`] records the mode against the font rather than
-///   against each string, so a font drawn in both modes has all of its codes judged. Recording
-///   the mode per string in [`crate::survey`] is what would close it.
-/// - **A font whose strings did not fit the survey's budget is passed over**
-///   ([`SelectedFont::shown_complete`]), because this rule asks something of *every* code shown
-///   and a prefix cannot answer it.
+/// **A font whose strings did not fit the survey's budget is judged on the ones that did.** A
+/// prefix cannot show the clause met and can show it broken, and where it shows nothing the cut
+/// the survey recorded says the file was not fully read (ADR 9583).
 fn embedded_programs_define_every_glyph_shown(exam: &Examination<'_>, findings: &mut Findings) {
     let document = exam.document;
     for used in exam.survey().fonts() {
-        if !used.rendered || !used.shown_complete {
+        if !used.rendered {
             continue;
         }
         if subtype(document, &used.dict).as_deref() == Some("Type3") {
@@ -3206,7 +3246,7 @@ fn embedded_programs_define_every_glyph_shown(exam: &Examination<'_>, findings: 
         };
         let glyphs = program_glyph_count(document, &used.dict);
         let mut reported = BTreeSet::new();
-        for text in used.shown.keys() {
+        for text in used.painted() {
             for code in font.decode(text) {
                 let defined = pdf_font::shown::defines(&font, glyphs, code);
                 if defined || !reported.insert(code.value()) {
@@ -3253,7 +3293,7 @@ fn type3_glyphs_shown_are_described(
     };
     let names: BTreeMap<i64, String> = type3_encoding(document, &used.dict).into_iter().collect();
     let mut reported = BTreeSet::new();
-    for text in used.shown.keys() {
+    for text in used.painted() {
         // A Type 3 font is a simple font, so each byte a string shows is one code (§9.6.4).
         for &byte in text {
             let code = i64::from(byte);
@@ -3293,16 +3333,33 @@ fn type3_glyphs_shown_are_described(
 /// once per glyph.
 const GLYPH_PROCEDURE_TOKENS: usize = 64;
 
-/// The horizontal scale of a Type 3 font's `/FontMatrix`, which maps glyph space to text space.
+/// The length in text space of one unit along the glyph x axis of a Type 3 font, by its
+/// `/FontMatrix`.
 ///
 /// ISO 32000-2 §9.6.4 makes the matrix required and arbitrary for a Type 3 font — that is the
 /// whole of what distinguishes it from the 1/1000 every other font type is fixed at — so the
-/// tolerance has to be applied after it rather than before. `None` where the entry is absent or
-/// unreadable, because a rule stated in text-space units cannot be applied to a font whose
-/// mapping into text space the file never gave.
+/// tolerance has to be applied after it rather than before. Both widths compared are displacements
+/// along the glyph x axis, which the matrix takes to the vector (`a`, `b`): a matrix that turns
+/// the glyph a quarter has a zero first element and still gives every glyph its width. `None`
+/// where the entry is absent or unreadable, because a rule stated in text-space units cannot be
+/// applied to a font whose mapping into text space the file never gave.
 fn font_matrix_scale(document: &Document, font: &Dictionary) -> Option<f64> {
     let matrix = document.get_key(font, "FontMatrix");
-    document.resolve(matrix.as_array()?.first()?).as_number()
+    let mut elements = matrix.as_array()?.iter();
+    let mut next = || document.resolve(elements.next()?).as_number();
+    Some(next()?.hypot(next()?))
+}
+
+/// What a Type 3 glyph procedure states as its glyph's width.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum ProcedureWidth {
+    /// The `w_x` operand, with which of `d0` and `d1` states it.
+    Stated(&'static str, f64),
+    /// The first operator is neither, or there is none, or it has no operand.
+    Unstated,
+    /// The procedure's first operator stands past what is read of it, or its operand is one no
+    /// `i32` can hold.
+    Unread,
 }
 
 /// The `w_x` operand of a glyph procedure's `d0` or `d1`, with which of the two it was.
@@ -3310,29 +3367,30 @@ fn font_matrix_scale(document: &Document, font: &Dictionary) -> Option<f64> {
 /// ISO 32000-2 §9.6.4's Table 111 gives both operators the same first two operands — the glyph's
 /// horizontal and vertical displacement in glyph space — so the width is the first number either
 /// way, and `d1` differs only by the bounding box after it.
-///
-/// `None` where the procedure's first operator is neither, which is a base-standard fault rather
-/// than this clause's, and where it states no operands at all.
-fn glyph_procedure_width(bytes: &[u8]) -> Option<(&'static str, f64)> {
+fn glyph_procedure_width(bytes: &[u8]) -> ProcedureWidth {
     let mut lexer = Lexer::new(bytes);
     let mut first: Option<f64> = None;
+    let stated = |operator, first: Option<f64>| {
+        first.map_or(ProcedureWidth::Unstated, |width| {
+            ProcedureWidth::Stated(operator, width)
+        })
+    };
     for _ in 0..GLYPH_PROCEDURE_TOKENS {
-        match lexer.next_token()? {
+        match lexer.next_token() {
             // An operand no `i32` can hold is not a width; the procedure is read no further
             // rather than having the *next* number taken for its first one.
-            Token::Integer(value) => {
-                if first.is_none() {
-                    first = Some(f64::from(i32::try_from(value).ok()?));
-                }
-            }
-            Token::Real(value) => first = first.or(Some(value)),
-            Token::Keyword(b"d0") => return Some(("d0", first?)),
-            Token::Keyword(b"d1") => return Some(("d1", first?)),
-            Token::Keyword(_) => return None,
-            _ => {}
+            Some(Token::Integer(value)) if first.is_none() => match i32::try_from(value) {
+                Ok(value) => first = Some(f64::from(value)),
+                Err(_) => return ProcedureWidth::Unread,
+            },
+            Some(Token::Real(value)) => first = first.or(Some(value)),
+            Some(Token::Keyword(b"d0")) => return stated("d0", first),
+            Some(Token::Keyword(b"d1")) => return stated("d1", first),
+            Some(Token::Keyword(_)) | None => return ProcedureWidth::Unstated,
+            Some(_) => {}
         }
     }
-    None
+    ProcedureWidth::Unread
 }
 
 /// ISO 19005-4 section 6.2.10.5, second paragraph; ISO 19005-2 section 5.1, through ISO 32000-1
@@ -3355,9 +3413,9 @@ fn glyph_procedure_width(bytes: &[u8]) -> Option<(&'static str, f64)> {
 /// **The population is the fonts a content stream rendered**, which is the clause's own
 /// condition, so a Type 3 font that is merely present in a resource dictionary is not reported.
 ///
-/// A glyph whose procedure opens with something other than `d0` or `d1` is passed over: that is
-/// ISO 32000-2 §9.6.4 being broken rather than this clause, and reporting it here would file the
-/// fault under the wrong requirement.
+/// **A procedure opening with neither `d0` nor `d1` is reported**: Table 110 requires one of the two
+/// as its first operator, and without it the font program states no width for the dictionary's to
+/// agree with (ADR 9590).
 fn type3_glyph_procedures_state_their_width(exam: &Examination<'_>, findings: &mut Findings) {
     let document = exam.document;
     for used in exam.survey().fonts() {
@@ -3392,15 +3450,29 @@ fn type3_glyph_procedures_state_their_width(exam: &Examination<'_>, findings: &m
             let Some(bytes) = document.decoded_stream_data(&procedure) else {
                 continue;
             };
-            let Some((operator, drawn)) = glyph_procedure_width(&bytes) else {
-                continue;
+            let place = || {
+                used.id.map_or_else(
+                    || Where::page(used.page).named(name.clone()),
+                    |id| Where::object(id).named(name.clone()),
+                )
+            };
+            let (operator, drawn) = match glyph_procedure_width(&bytes) {
+                ProcedureWidth::Stated(operator, drawn) => (operator, drawn),
+                ProcedureWidth::Unread => continue,
+                ProcedureWidth::Unstated => {
+                    findings.record(
+                        place(),
+                        format!(
+                            "the Type 3 glyph procedure /{name} at code {code} opens with neither \
+                             d0 nor d1 and a width, which ISO 32000-2 Table 110 requires"
+                        ),
+                    );
+                    continue;
+                }
             };
             if ((stated - drawn) * scale).abs() > CONSISTENT {
                 findings.record(
-                    used.id.map_or_else(
-                        || Where::page(used.page).named(name.clone()),
-                        |id| Where::object(id).named(name.clone()),
-                    ),
+                    place(),
                     format!(
                         "the Type 3 glyph /{name} at code {code} is {stated} wide in the font's \
                          Widths array and {drawn} wide in its own {operator} operator"
@@ -3430,19 +3502,11 @@ fn type3_glyph_procedures_state_their_width(exam: &Examination<'_>, findings: &m
 /// The parts disagree about *which* glyphs, and part 4 is the weaker: section 6.2.11.5 says only
 /// "embedded … and used for rendering" and puts no condition on the glyph, while section 6.2.10.5
 /// narrows it to the glyphs referenced for rendering and exempts those referenced only in text
-/// rendering mode 3. This checks the narrower population — the codes the survey saw shown, in a
-/// font a content stream rendered — which is exactly part 4's and a subset of part 2's. Part 2
-/// is therefore under-reported by the glyphs no page draws, which is the direction of error this
-/// module always takes.
-///
-/// **One gap inside that, named rather than papered over.**
-/// [`SelectedFont::rendered`](crate::survey::SelectedFont::rendered) is a fact about the *font*
-/// — whether any text-showing operator ran with it outside mode 3 — and
-/// [`SelectedFont::shown`](crate::survey::SelectedFont::shown) does not say which mode each byte
-/// string was drawn in. So a part 4 font drawn in both modes has its mode-3 codes judged too,
-/// where the clause exempts them. Closing it needs the survey to keep the two populations apart;
-/// until it does, the exposure is a font that is rendered *and* draws a different, inconsistent
-/// glyph invisibly.
+/// rendering mode 3. So a part 4 file is asked about the strings some showing painted
+/// ([`SelectedFont::painted`]), and a part 2 file about every string shown in a font a content
+/// stream rendered, whatever the mode it was shown in (ADR 9585). That is a subset of part 2's
+/// population: the glyphs no page draws are not asked about, which is the direction of error
+/// this module always takes.
 ///
 /// # What is passed over, and why each one would otherwise accuse a sound file
 ///
@@ -3504,7 +3568,10 @@ fn widths_agree_with_the_program(exam: &Examination<'_>, findings: &mut Findings
             continue;
         };
         let mut reported = BTreeSet::new();
-        for text in used.shown.keys() {
+        for (text, replacement) in &used.shown {
+            if exam.target.part() == Part::Four && !replacement.painted {
+                continue;
+            }
             for code in font.decode(text) {
                 if !reported.insert(code.value()) {
                     continue;
@@ -3573,7 +3640,7 @@ fn vertical_metrics_agree_with_the_program(exam: &Examination<'_>, findings: &mu
             continue;
         }
         let mut reported = BTreeSet::new();
-        for text in used.shown.keys() {
+        for text in used.painted() {
             for code in font.decode(text) {
                 if !reported.insert(code.value()) {
                     continue;
@@ -3838,20 +3905,12 @@ fn non_symbolic_truetype_differences_need_the_unicode_cmap(
 // 6.2.11.7 / 6.2.10.7 and 6.2.10.8 — Unicode, which is where the parts separate.
 // --------------------------------------------------------------------------------------------
 
-/// The character collections ISO 19005-2 section 6.2.11.7.2 and ISO 19005-4 section 6.2.10.7
-/// exempt.
+/// The orderings of the four Adobe character collections ISO 19005-2 section 6.2.11.7.2 exempts:
+/// Adobe-GB1, Adobe-CNS1, Adobe-Japan1 and Adobe-Korea1.
 ///
-/// **The union of the two lists, deliberately.** Part 2 names Adobe-Korea1 and part 4 names
-/// Adobe-KR. Exempting on either keeps the check from reporting a font one of the parts would
-/// have excused — the module's standing direction of error.
-///
-/// **The reason recorded here used to be that a predicate could not know which part it was
-/// judging, and that has not been true since [`Examination::target`] arrived**; the rules under
-/// Section 6.2.11.6 / section 6.2.10.6 read it. So the union is a choice rather than a limit, and
-/// it is the looser of the two available answers: narrowing it to the part's own list would report
-/// a part 2 file whose `CIDFont` states Adobe-KR, an ordering ISO 19005-2 predates. Whether that is
-/// the right reading of section 6.2.11.7.2 is a question for the clause, and it is open.
-static EXEMPT_ORDERINGS: &[&str] = &["GB1", "CNS1", "Japan1", "Korea1", "KR"];
+/// The list is closed, and Adobe-KR, which ISO 19005-4 names, is not in it; the rows reading this
+/// bind part 2 alone (ADR 9590).
+static EXEMPT_ORDERINGS: &[&str] = &["GB1", "CNS1", "Japan1", "Korea1"];
 
 /// Whether a Type 1, multiple-master or Type 3 font draws a glyph whose name is in neither list.
 ///
@@ -3872,12 +3931,14 @@ fn references_an_unlisted_glyph_name(
     // The survey names an indirect font by its object and a direct one by nothing, so a direct
     // font is matched by its dictionary, which is all that identifies it.
     let own = site.own_object();
-    let Some(used) = exam.survey().fonts().find(|used| {
-        used.shown_complete && used.id == own && (own.is_some() || used.dict == *font)
-    }) else {
+    let Some(used) = exam
+        .survey()
+        .fonts()
+        .find(|used| used.id == own && (own.is_some() || used.dict == *font))
+    else {
         // A font no content stream selected references no glyph, so nothing rules the
-        // exemption out; a font whose strings overran the survey's budget is not one whose
-        // referenced names are all known.
+        // exemption out. One whose strings overran the survey's budget is asked about those
+        // kept, since one unlisted name among them already rules it out.
         return false;
     };
     unlisted_glyph_name(
@@ -4112,40 +4173,42 @@ const fn is_private_use(character: char) -> bool {
         '\u{E000}'..='\u{F8FF}' | '\u{F0000}'..='\u{FFFFD}' | '\u{100000}'..='\u{10FFFD}')
 }
 
-/// The Private Use Area codes one font's `/ToUnicode` states, and where the first of each is.
+/// The codes of `shown` that one font's `/ToUnicode` maps into the Private Use Area, each with the
+/// private-use scalar it stands for.
 ///
-/// Returns the character code and the private-use scalar it stands for, one pair per statement
-/// the `CMap` makes that reaches the area — a `beginbfrange` span contributes the first of its
-/// codes that does, rather than every one, because a span onto the area is one thing the
-/// producer wrote.
-fn private_use_codes(map: &ToUnicode) -> Vec<(u32, u32)> {
-    /// Bounds what one font contributes, so a `CMap` mapping the whole area cannot fill a report.
-    const MAX_PER_FONT: usize = 64;
-
-    let mut out = Vec::new();
+/// Every code of a `beginbfrange` span that lands in the area counts, because the clause asks about
+/// each character shown and a span is only how the producer wrote the map (ADR 9590). A span is
+/// intersected with the codes rather than walked, and a code is settled by the first statement
+/// that maps it there, so the work is bounded by the statements and the codes, not their product.
+fn private_use_codes(map: &ToUnicode, mut shown: BTreeSet<u32>) -> BTreeMap<u32, u32> {
+    let mut out = BTreeMap::new();
     for mapping in map.mappings() {
-        if out.len() >= MAX_PER_FONT {
-            break;
-        }
         match mapping {
             Mapping::Single { code, text, .. } => {
-                if let Some(character) = text.chars().find(|it| is_private_use(*it)) {
-                    out.push((code, u32::from(character)));
+                if let Some(character) = text.chars().find(|it| is_private_use(*it))
+                    && shown.remove(&code)
+                {
+                    out.insert(code, u32::from(character));
                 }
             }
             Mapping::Span {
                 low, high, first, ..
             } => {
                 let last = first.saturating_add(high.saturating_sub(low));
-                if let Some(value) = PRIVATE_USE_AREAS
-                    .iter()
-                    .filter_map(|(area_low, area_high)| {
-                        let start = first.max(*area_low);
-                        (start <= last.min(*area_high)).then_some(start)
-                    })
-                    .min()
-                {
-                    out.push((low.saturating_add(value.saturating_sub(first)), value));
+                for (area_low, area_high) in PRIVATE_USE_AREAS {
+                    let (start, end) = (first.max(area_low), last.min(area_high));
+                    if start > end {
+                        continue;
+                    }
+                    let code_of = |value: u32| low.saturating_add(value.saturating_sub(first));
+                    let held: Vec<u32> = shown
+                        .range(code_of(start)..=code_of(end))
+                        .copied()
+                        .collect();
+                    for code in held {
+                        shown.remove(&code);
+                        out.insert(code, first.saturating_add(code.saturating_sub(low)));
+                    }
                 }
             }
         }
@@ -4227,7 +4290,8 @@ fn states_any_actual_text(exam: &Examination<'_>) -> bool {
 ///   §14.9.4 answers it in two places: the property list of the marked-content sequence
 ///   enclosing the string, and the dictionary of the structure element that sequence belongs
 ///   to. [`crate::survey::Replacement`] is the first, recorded as the content walk passes; the
-///   second is [`ParentTree`] and `/P` upward from there, because Table 355 makes a structure
+///   second is [`ParentTree`], read at the entry of the content stream the sequence stands in
+///   ([`crate::survey::MarkedIdentifier`]), and `/P` upward from there, because Table 355 makes a structure
 ///   element's entry a replacement for "the content enclosed by the structure element and its
 ///   children" — so an ancestor's entry covers a descendant's content.
 ///
@@ -4246,7 +4310,8 @@ fn states_any_actual_text(exam: &Examination<'_>) -> bool {
 ///   crate did not follow, and a validator that reported it would be inventing a failure.
 /// - A showing past the identifiers the survey kept ([`crate::survey::Replacement::elided`]):
 ///   it is not judged, though the kept showings are — each on its own, because each is a
-///   character the clause asks about (ADR 5858).
+///   character the clause asks about (ADR 5858). Where they show nothing the drop is recorded as
+///   a cut, so the report says the file was not fully read.
 /// - A showing enclosed by no marked-content sequence at all, in a file that states an
 ///   `ActualText` *somewhere*. §14.7.5.4 lets a structure element own whole objects as content
 ///   items rather than only marked-content sequences, and text drawn inside such an object is
@@ -4259,38 +4324,43 @@ fn states_any_actual_text(exam: &Examination<'_>) -> bool {
 /// under-report.
 fn actual_text_covers_private_use_characters(exam: &Examination<'_>, findings: &mut Findings) {
     let document = exam.document;
-    let mut trees: BTreeMap<usize, ParentTree> = BTreeMap::new();
+    let mut trees = BTreeMap::new();
     // Kept apart because the second list is reported only where the document states no entry
-    // at all; see the silences above.
-    let mut marked: Vec<(ObjectId, u32, u32)> = Vec::new();
-    let mut unenclosed: Vec<(ObjectId, u32, u32)> = Vec::new();
-    for used in exam.survey().fonts() {
-        let Some(id) = used.id else {
-            continue;
-        };
+    // at all; see the silences above. Each font is named by where the survey holds it, because a
+    // font written directly in a resource dictionary has no object (ADR 9590).
+    let mut marked: Vec<(usize, u32, u32)> = Vec::new();
+    let mut unenclosed: Vec<(usize, u32, u32)> = Vec::new();
+    let fonts: Vec<&SelectedFont> = exam.survey().fonts().collect();
+    for (at, used) in fonts.iter().enumerate() {
         let Object::Stream(stream) = document.get_key(&used.dict, "ToUnicode") else {
             continue;
         };
         let Some(bytes) = document.decoded_stream_data(&stream) else {
             continue;
         };
-        let private = private_use_codes(&ToUnicode::parse(&bytes));
-        if private.is_empty() {
+        let map = ToUnicode::parse(&bytes);
+        if !reaches_private_use(&map) {
             continue;
         }
         let Some(reader) = ShownCodes::of(document, used) else {
             continue;
         };
-        for (text, replacement) in &used.shown {
-            let codes: BTreeSet<u32> = reader
+        let codes_of = |text: &[u8]| -> BTreeSet<u32> {
+            reader
                 .codes(text)
                 .into_iter()
                 .map(|code| code.value)
-                .collect();
-            let held: Vec<(ObjectId, u32, u32)> = private
-                .iter()
-                .filter(|(code, _)| codes.contains(code))
-                .map(|(code, value)| (id, *code, *value))
+                .collect()
+        };
+        let all = used.shown.keys().flat_map(|text| codes_of(text)).collect();
+        let private = private_use_codes(&map, all);
+        if private.is_empty() {
+            continue;
+        }
+        for (text, replacement) in &used.shown {
+            let held: Vec<(usize, u32, u32)> = codes_of(text)
+                .into_iter()
+                .filter_map(|code| Some((at, code, *private.get(&code)?)))
                 .collect();
             if held.is_empty() {
                 continue;
@@ -4302,9 +4372,11 @@ fn actual_text_covers_private_use_characters(exam: &Examination<'_>, findings: &
             if replacement
                 .identifiers
                 .iter()
-                .any(|(page, mcid)| !reaches_replacement_text(exam, &mut trees, *page, *mcid))
+                .any(|identifier| !reaches_replacement_text(exam, &mut trees, *identifier))
             {
                 marked.extend(held.iter().copied());
+            } else if replacement.elided {
+                document.record_cut(crate::survey::identifiers_dropped());
             }
             if replacement.bare {
                 unenclosed.extend(held);
@@ -4316,19 +4388,38 @@ fn actual_text_covers_private_use_characters(exam: &Examination<'_>, findings: &
     if !unenclosed.is_empty() && !states_any_actual_text(exam) {
         marked.append(&mut unenclosed);
     }
-    let mut reported: BTreeSet<(ObjectId, u32)> = BTreeSet::new();
-    for (id, code, value) in marked {
-        if !reported.insert((id, code)) {
+    let mut reported: BTreeSet<(usize, u32)> = BTreeSet::new();
+    for (at, code, value) in marked {
+        if !reported.insert((at, code)) {
             continue;
         }
+        let Some(used) = fonts.get(at) else {
+            continue;
+        };
         findings.record(
-            Where::object(id).named("ToUnicode"),
+            font_place(used).named("ToUnicode"),
             format!(
                 "code {code} is shown and maps to U+{value:04X}, which is in the Unicode Private \
                  Use Area, and no ActualText entry covers the text it was shown in"
             ),
         );
     }
+}
+
+/// Whether a `/ToUnicode` maps any code at all into the Private Use Area, which is what a font owes
+/// before its strings are decoded.
+fn reaches_private_use(map: &ToUnicode) -> bool {
+    map.mappings().any(|mapping| match mapping {
+        Mapping::Single { text, .. } => text.chars().any(is_private_use),
+        Mapping::Span {
+            low, high, first, ..
+        } => {
+            let last = first.saturating_add(high.saturating_sub(low));
+            PRIVATE_USE_AREAS
+                .iter()
+                .any(|(area_low, area_high)| first.max(*area_low) <= last.min(*area_high))
+        }
+    })
 }
 
 /// Whether one marked-content identifier reaches §14.9.4's entry on a structure element.
@@ -4342,19 +4433,27 @@ fn actual_text_covers_private_use_characters(exam: &Examination<'_>, findings: &
 /// what tells the top of the chain from the rest of it.
 fn reaches_replacement_text(
     exam: &Examination<'_>,
-    trees: &mut BTreeMap<usize, ParentTree>,
-    page: usize,
-    mcid: i64,
+    trees: &mut BTreeMap<(usize, Option<ObjectId>), ParentTree>,
+    identifier: MarkedIdentifier,
 ) -> bool {
     /// How far the `/P` chain is followed. §14.7.2's hierarchy is a tree and real ones are a
     /// handful of levels deep; a file may state a chain that is neither.
     const MAX_ANCESTRY: usize = 64;
 
     let document = exam.document;
-    let tree = trees.entry(page).or_insert_with(|| {
-        exam.pages()
+    // ISO 32000-2 §14.7.5.4 takes the parent tree's key from "the page object or other content
+    // stream in which the sequence resides", so a sequence inside a form is looked up by the
+    // form's own `StructParents` (ADR 9586).
+    let MarkedIdentifier { page, stream, mcid } = identifier;
+    let tree = trees.entry((page, stream)).or_insert_with(|| match stream {
+        Some(id) => match document.get(id) {
+            Object::Stream(stream) => ParentTree::for_page(document, &stream.dict),
+            _ => ParentTree::default(),
+        },
+        None => exam
+            .pages()
             .get(page)
-            .map_or_default(|sheet| ParentTree::for_page(document, &sheet.dict))
+            .map_or_default(|sheet| ParentTree::for_page(document, &sheet.dict)),
     });
     let Some(element) = tree.element(document, mcid) else {
         return true;
@@ -4448,7 +4547,7 @@ mod tests {
     use pdf_syntax::Document;
 
     use super::{
-        Findings, REQUIREMENTS, actual_text_covers_private_use_characters,
+        Findings, ProcedureWidth, REQUIREMENTS, actual_text_covers_private_use_characters,
         actual_text_states_no_private_use, cid_system_info_agrees_with_the_cmap,
         cid_to_gid_map_only_on_embedded_type2, cid_to_gid_map_present,
         cidfonttype0_glyphs_selected_by_cid, cmap_embedded_or_predefined,
@@ -4584,7 +4683,7 @@ mod tests {
         let source = page_with(
             "BT /F1 12 Tf (AB) Tj ET",
             "5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Symbol /FontDescriptor 6 0 R \
-             >>\nendobj\n6 0 obj\n<< /Type /FontDescriptor /FontName /Symbol >>\nendobj\n",
+             >>\nendobj\n6 0 obj\n<< /Type /FontDescriptor /FontName /Symbol /Flags 4 >>\nendobj\n",
         );
         let mut found = Findings::default();
         simple_font_states_its_widths(
@@ -4712,18 +4811,32 @@ mod tests {
     /// A Type 0 font whose `CIDFontType0` holds a one-glyph name-keyed CFF and states `map` as
     /// its `/CIDToGIDMap`.
     fn cidfonttype0_with_map(map: &str) -> Document {
+        cidfonttype0_document(map, false)
+    }
+
+    /// [`cidfonttype0_with_map`]'s document, its `CIDFont` written into `/DescendantFonts` itself
+    /// where `direct`.
+    fn cidfonttype0_document(map: &str, direct: bool) -> Document {
         // Header, Name INDEX ("F"), Top DICT INDEX (`25 CharStrings`), empty String and Global
         // Subr INDEXes, and a CharStrings INDEX of one `endchar` (Adobe Technical Note #5176).
         let cff = "01000401 000101010246 00010101071D0000001911 0000 0000 00010101020E>";
         let stream = "00000001>";
+        let cid_font = format!(
+            "<< /Type /Font /Subtype /CIDFontType0 /BaseFont /F /CIDSystemInfo << /Registry \
+             (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor 7 0 R /CIDToGIDMap \
+             {map} >>"
+        );
+        let (named, own) = if direct {
+            (cid_font.as_str(), "null")
+        } else {
+            ("6 0 R", cid_font.as_str())
+        };
         page_with(
             "BT /F1 12 Tf <0001> Tj ET",
             &format!(
                 "5 0 obj\n<< /Type /Font /Subtype /Type0 /BaseFont /F /Encoding /Identity-H \
-                 /DescendantFonts [6 0 R] >>\nendobj\n\
-                 6 0 obj\n<< /Type /Font /Subtype /CIDFontType0 /BaseFont /F /CIDSystemInfo \
-                 << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor 7 0 R \
-                 /CIDToGIDMap {map} >>\nendobj\n\
+                 /DescendantFonts [{named}] >>\nendobj\n\
+                 6 0 obj\n{own}\nendobj\n\
                  7 0 obj\n<< /Type /FontDescriptor /FontName /F /Flags 4 /FontBBox [0 0 1 1] \
                  /ItalicAngle 0 /Ascent 1 /Descent 0 /CapHeight 1 /StemV 1 /FontFile3 9 0 R \
                  >>\nendobj\n\
@@ -4745,6 +4858,11 @@ mod tests {
             cidfonttype0_glyphs_selected_by_cid,
         );
         assert_eq!(mapped.len(), 1, "{mapped:?}");
+        let direct = findings(
+            &cidfonttype0_document("8 0 R", true),
+            cidfonttype0_glyphs_selected_by_cid,
+        );
+        assert_eq!(direct.len(), 1, "written into the array: {direct:?}");
         assert_eq!(
             findings(
                 &cidfonttype0_with_map("/Identity"),
@@ -6202,18 +6320,24 @@ mod tests {
 
     #[test]
     fn a_glyph_procedures_width_is_the_first_operand_of_its_first_operator() {
-        assert_eq!(glyph_procedure_width(b"750 0 d0\n"), Some(("d0", 750.0)));
+        assert_eq!(
+            glyph_procedure_width(b"750 0 d0\n"),
+            ProcedureWidth::Stated("d0", 750.0)
+        );
         assert_eq!(
             glyph_procedure_width(b"1000 0 0 0 750 750 d1\n0 0 750 750 re\nf\n"),
-            Some(("d1", 1000.0))
+            ProcedureWidth::Stated("d1", 1000.0)
         );
         assert_eq!(
             glyph_procedure_width(b"0 0 750 750 re f"),
-            None,
-            "a procedure whose first operator is neither d0 nor d1 breaks ISO 32000-2 §9.6.4 \
-             rather than this clause"
+            ProcedureWidth::Unstated,
+            "Table 110 has the first operator be d0 or d1"
         );
-        assert_eq!(glyph_procedure_width(b"d0"), None, "d0 states two operands");
+        assert_eq!(
+            glyph_procedure_width(b"d0"),
+            ProcedureWidth::Unstated,
+            "d0 states two operands"
+        );
     }
 
     /// A one-page document drawing `a` and `b` in a Type 3 font whose glyphs are `wide` wide.
@@ -6888,37 +7012,50 @@ mod tests {
         );
     }
 
-    /// The codes a `CMap` sends into the Private Use Area, which is what ISO 19005-2 section
-    /// 6.2.11.7.3 is about. A span is answered by its first offending code rather than all of them,
-    /// because one `bfrange` line is one thing the producer wrote.
+    /// The shown codes a `CMap` sends into the Private Use Area, which is what ISO 19005-2 section
+    /// 6.2.11.7.3 is about: each code of a span that lands there, because the clause asks about
+    /// each character.
     #[test]
     fn the_private_use_codes_are_read_off_the_statements() {
-        let plain = ToUnicode::parse(b"1 beginbfchar\n<41> <0041>\nendbfchar\n");
-        assert_eq!(private_use_codes(&plain), [] as [(u32, u32); 0]);
-
-        let single = ToUnicode::parse(b"1 beginbfchar\n<01> <e020>\nendbfchar\n");
-        assert_eq!(private_use_codes(&single), vec![(1, 0xE020)]);
+        let held = |map: &[u8]| -> Vec<(u32, u32)> {
+            private_use_codes(&ToUnicode::parse(map), (0..=0xFF).collect())
+                .into_iter()
+                .collect()
+        };
+        assert_eq!(held(b"1 beginbfchar\n<41> <0041>\nendbfchar\n"), []);
+        assert_eq!(
+            held(b"1 beginbfchar\n<01> <e020>\nendbfchar\n"),
+            [(1, 0xE020)]
+        );
 
         // A surrogate pair, which is how a `CMap` states a value outside the basic plane:
         // U+10016D is in Supplementary Private Use Area-B.
-        let supplementary = ToUnicode::parse(b"1 beginbfchar\n<03> <DBC0DD6D>\nendbfchar\n");
-        assert_eq!(private_use_codes(&supplementary), vec![(3, 0x10_016D)]);
+        assert_eq!(
+            held(b"1 beginbfchar\n<03> <DBC0DD6D>\nendbfchar\n"),
+            [(3, 0x10_016D)]
+        );
 
-        // A span onto the area is one statement, reported by its first code. Its destination's
-        // last byte may not pass 255 (ISO 32000-2 section 9.10.3), so the span's defined codes
-        // are 0x10 to 0x1F, not 0x10 to 0x20.
-        let span = ToUnicode::parse(b"1 beginbfrange\n<10> <20> <E0F0>\nendbfrange\n");
-        assert_eq!(span.mappings().count(), 1);
-        assert_eq!(private_use_codes(&span), vec![(0x10, 0xE0F0)]);
+        // Its destination's last byte may not pass 255 (ISO 32000-2 section 9.10.3), so the
+        // span's defined codes are 0x10 to 0x1F, not 0x10 to 0x20.
+        let span = b"1 beginbfrange\n<10> <20> <E0F0>\nendbfrange\n";
+        let expected: Vec<(u32, u32)> = (0..16).map(|at| (0x10 + at, 0xE0F0 + at)).collect();
+        assert_eq!(held(span), expected);
+        assert_eq!(
+            private_use_codes(&ToUnicode::parse(span), [0x0F, 0x15, 0x20].into())
+                .into_iter()
+                .collect::<Vec<_>>(),
+            [(0x15, 0xE0F5)],
+            "only the codes shown"
+        );
 
         // A span from U+EFFF8 would reach Supplementary Private Use Area-A at U+F0000 only by
         // carrying out of its last byte, which the clause leaves undefined and the parser does
         // not map (ADR 8799), so it states nothing about the area.
-        let carried = ToUnicode::parse(b"1 beginbfrange\n<10> <20> <DB7FDFF8>\nendbfrange\n");
-        assert_eq!(private_use_codes(&carried), [] as [(u32, u32); 0]);
-
-        let missing = ToUnicode::parse(b"1 beginbfrange\n<10> <20> <0041>\nendbfrange\n");
-        assert_eq!(private_use_codes(&missing), [] as [(u32, u32); 0]);
+        assert_eq!(
+            held(b"1 beginbfrange\n<10> <20> <DB7FDFF8>\nendbfrange\n"),
+            []
+        );
+        assert_eq!(held(b"1 beginbfrange\n<10> <20> <0041>\nendbfrange\n"), []);
     }
 
     #[test]

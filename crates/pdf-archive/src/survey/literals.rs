@@ -5,7 +5,14 @@ use pdf_syntax::Dictionary;
 use pdf_syntax::Name;
 use pdf_syntax::Object;
 
-use super::{Extent, Extreme, MAX_INLINE_DEPTH, Observation, Origin, UnlistedOperator, Walk};
+use pdf_syntax::Site;
+
+use crate::repairs;
+
+use super::{
+    ACTUAL_TEXT_BUDGET, Extent, Extreme, MAX_INLINE_DEPTH, Observation, Origin, UnlistedOperator,
+    Walk,
+};
 
 impl Walk<'_> {
     /// Widens [`super::ContentLiterals`]' two integer extremes by one operand.
@@ -80,10 +87,20 @@ impl Walk<'_> {
     ///
     /// The budget is spent rather than compared, so a document cannot make this vector large by
     /// stating many distinct entries any more than by stating one enormous one.
-    fn note_actual_text(&mut self, text: &[u8], page: usize) {
-        if text.len() > self.actual_text_budget
-            || !self.first_time(Observation::ActualText(page, text.to_vec()))
-        {
+    pub(super) fn note_actual_text(&mut self, text: &[u8], page: usize) {
+        let observation = Observation::ActualText(page, text.to_vec());
+        if self.seen.contains(&observation) {
+            return;
+        }
+        if text.len() > self.actual_text_budget {
+            self.cut(
+                &repairs::SURVEY_ACTUAL_TEXT_BYTES,
+                Site::WholeFile,
+                ACTUAL_TEXT_BUDGET,
+            );
+            return;
+        }
+        if !self.first_time(observation) {
             return;
         }
         self.actual_text_budget = self.actual_text_budget.saturating_sub(text.len());
@@ -117,7 +134,16 @@ impl Walk<'_> {
 
     /// One value inside a dictionary a content stream wrote inline; see above.
     fn note_inline_object(&mut self, object: &Object, page: usize, key: Option<&Name>, depth: u32) {
-        if depth >= MAX_INLINE_DEPTH || self.budget == 0 {
+        if depth >= MAX_INLINE_DEPTH {
+            self.cut(
+                &repairs::SURVEY_INLINE_DEPTH,
+                Site::WholeFile,
+                usize::try_from(MAX_INLINE_DEPTH).unwrap_or(usize::MAX),
+            );
+            return;
+        }
+        // An empty budget is recorded by the stream's loop, which asks it before the next token.
+        if self.budget == 0 {
             return;
         }
         self.budget = self.budget.saturating_sub(1);

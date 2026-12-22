@@ -1,6 +1,7 @@
 //! Nested content: a `Do` operator, a form, an image, an inline image, and the one place a nested stream is opened.
 
 use crate::finding::Where;
+use crate::repairs;
 use pdf_model::content::ledger::Route as Via;
 use pdf_model::content::reader::ContentReader;
 use pdf_model::content::reader::LOOKAHEAD;
@@ -9,11 +10,14 @@ use pdf_model::content::reader::WINDOW;
 use pdf_syntax::Dictionary;
 use pdf_syntax::Object;
 use pdf_syntax::ObjectId;
+use pdf_syntax::Site;
 use pdf_syntax::Stream;
+use std::collections::BTreeMap;
 
+use super::begun::{Answer, TextStart, Visit, Visited};
 use super::{
-    Context, Leading, MAX_FORM_DEPTH, MAX_OBSERVATIONS, MAX_STREAMS, Reached, Route, State, Walk,
-    jpeg2000_device_family,
+    BYTES_PER_TOKEN, Context, Leading, MAX_FORM_DEPTH, MAX_OBSERVATIONS, MAX_STREAMS, Reached,
+    Route, State, Walk, jpeg2000_device_family,
 };
 
 impl Walk<'_> {
@@ -48,7 +52,7 @@ impl Walk<'_> {
                     page_table,
                 );
             }
-            Some(b"Image") => self.image(&stream, id, context),
+            Some(b"Image") => self.image(&stream, id, state, context),
             _ => {}
         }
     }
@@ -96,7 +100,14 @@ impl Walk<'_> {
         {
             self.survey.transparent.insert(page);
             let place = id.map_or_else(|| Where::page(page), Where::object);
-            let stated = self.record_group_space(group, &resources, page, place, stated_resources);
+            let stated = self.record_group_space(
+                group,
+                &resources,
+                page,
+                place,
+                stated_resources,
+                state.blending.kind,
+            );
             let isolated = self.document.get_key(group, "I") == Object::Boolean(true);
             if (isolated || route == Via::SoftMask) && stated.kind.is_some() {
                 state.blending = stated;
@@ -135,47 +146,30 @@ impl Walk<'_> {
         route: Via,
         through_page_table: bool,
     ) {
-        if depth >= MAX_FORM_DEPTH || self.opened >= MAX_STREAMS {
-            self.survey.stopped_short = true;
-            return;
-        }
-        // A stream reached twice on one page in the same spaces draws the same marks twice, and
-        // following it once is what stops a `/Resources` cycle from becoming an unbounded walk;
-        // one begun in other spaces is judged again (`Walk::visited`, ADR 4111).
-        let key = |id| {
-            (
-                page,
-                id,
-                state.within,
-                (state.spaces.stroke, state.spaces.fill),
-            )
-        };
         // A form `XObject` reached by `Do` inherits the leading in force there (§8.10.1); every
         // other stream starts from one the walk does not state (`doc/adr/3893`).
         let leading = state.leading.stated().filter(|_| route == Via::Form);
-        if let Some(id) = id {
-            if let Some(&earlier) = self.visited.get(&key(id)) {
-                // The second route to the stream is not followed again, but it is remembered:
-                // a stream also reached some other way has another name for it to be changed at,
-                // and one invoked again under another leading starts from neither.
-                let Some(at) = earlier else {
-                    return;
-                };
-                self.note_reached(at, state);
-                let mut other_leading = false;
-                if let Some(record) = self.survey.streams.get_mut(at) {
-                    if !through_page_table {
-                        record.through_page_table = false;
-                    }
-                    other_leading = record.leading != leading;
-                }
-                if other_leading {
-                    self.clear_leading(at);
-                }
-                return;
-            }
-            self.visited.insert(key(id), None);
+        // A stream reached twice on one page in the same state draws the same marks twice, and
+        // following it once is what stops a `/Resources` cycle from becoming an unbounded walk;
+        // one begun in another state is judged again (`survey::begun`).
+        let key = id.map(|id| Visit::of(page, id, state));
+        if key.is_some_and(|key| self.revisits(key, state, leading, through_page_table)) {
+            return;
         }
+        if depth >= MAX_FORM_DEPTH {
+            self.stop_short(
+                &repairs::SURVEY_STREAM_DEPTH,
+                Site::Content(id),
+                usize::try_from(MAX_FORM_DEPTH).unwrap_or(usize::MAX),
+            );
+            return;
+        }
+        if self.opened >= MAX_STREAMS {
+            self.stop_short(&repairs::SURVEY_STREAMS, Site::Content(id), MAX_STREAMS);
+            return;
+        }
+        let begun = key.map(|key| (key, TextStart::of(state, &self.marks)));
+        self.note_begun(begun.as_ref(), None);
         let Ok(content) = NestedContent::of(self.document, stream, description.to_owned()) else {
             return;
         };
@@ -189,9 +183,7 @@ impl Walk<'_> {
             own_resources,
             through_page_table,
         );
-        if let Some(id) = id {
-            self.visited.insert(key(id), origin.record);
-        }
+        self.note_begun(begun.as_ref(), origin.record);
         if let Some(record) = origin.record.and_then(|at| self.survey.streams.get_mut(at)) {
             record.leading = leading;
         }
@@ -227,6 +219,7 @@ impl Walk<'_> {
             ledger.enter(route, frame);
         }
         self.walking.push((origin.record, state.leading));
+        let shown_before = std::mem::replace(&mut self.survey.running.shows_text, false);
         self.run(
             &mut reader,
             resources,
@@ -236,14 +229,70 @@ impl Walk<'_> {
             origin,
         );
         self.walking.pop();
+        let length = u64::try_from(reader.offset() / BYTES_PER_TOKEN).unwrap_or(u64::MAX);
+        self.budget = self.budget.saturating_sub(length);
+        if let Some(visited) = key.and_then(|key| self.visited.get_mut(&key)) {
+            visited.shows_text = self.survey.running.shows_text;
+        }
+        self.survey.running.shows_text |= shown_before;
         self.survey.keep_lexing(&mut reader, self.document);
         // As for a page's content (ADR 3477).
-        let site = pdf_syntax::Site::Content(id);
+        let site = Site::Content(id);
         for class in reader.lexical_repairs() {
             self.document.record_repair(class, site);
         }
         if let Some(ledger) = &mut self.ledger {
             ledger.leave();
+        }
+    }
+
+    /// Whether an earlier walk of the stream answers for this invocation of it too.
+    ///
+    /// The second route to the stream is then not followed again, but it is remembered: a stream
+    /// also reached some other way has another name for it to be changed at, and one invoked
+    /// again under another leading starts from neither.
+    fn revisits(
+        &mut self,
+        key: Visit,
+        state: &State,
+        leading: Option<f32>,
+        through_page_table: bool,
+    ) -> bool {
+        let Some(visited) = self.visited.get(&key) else {
+            return false;
+        };
+        self.survey.running.shows_text |= visited.shows_text;
+        let Answer::Walked(earlier) = visited.answers(state, &self.marks) else {
+            return false;
+        };
+        let Some(at) = earlier else {
+            return true;
+        };
+        self.note_reached(at, state);
+        let mut other_leading = false;
+        if let Some(record) = self.survey.streams.get_mut(at) {
+            if !through_page_table {
+                record.through_page_table = false;
+            }
+            other_leading = record.leading != leading;
+        }
+        if other_leading {
+            self.clear_leading(at);
+        }
+        true
+    }
+
+    /// Notes that a stream's walk began in one state, and the record it was given.
+    fn note_begun(&mut self, begun: Option<&(Visit, TextStart)>, record: Option<usize>) {
+        if let Some((key, text)) = begun {
+            self.visited
+                .entry(*key)
+                .or_insert_with(|| Visited {
+                    shows_text: true,
+                    begun: BTreeMap::new(),
+                })
+                .begun
+                .insert(text.clone(), record);
         }
     }
 
@@ -275,8 +324,8 @@ impl Walk<'_> {
     /// Clears the leading the stream at `record` records, and every stream reached from it in
     /// its starting leading, once a second invocation of `record` began it in another. ISO
     /// 32000-2 §8.10.1 has each such stream draw under the leading at the invocation, and the
-    /// walk did not follow the second one. A second invocation in other colour spaces is walked
-    /// again instead ([`Walk::visited`]), and reaches each stream under the spaces it hands on.
+    /// walk did not follow the second one. A second invocation in another state its walk reads is
+    /// walked again instead ([`Walk::visited`]), and reaches each stream under what it hands on.
     ///
     /// A record already clear is not walked from: every stream it reached in its start was
     /// cleared with it, or by [`Self::note_reached`] since. So each record is cleared once, and
@@ -303,7 +352,15 @@ impl Walk<'_> {
         }
     }
 
-    fn image(&mut self, stream: &Stream, id: Option<ObjectId>, context: &Context<'_>) {
+    /// One image `XObject`: the space its samples are in, or the current colour a stencil mask
+    /// paints with.
+    fn image(
+        &mut self,
+        stream: &Stream,
+        id: Option<ObjectId>,
+        state: &State,
+        context: &Context<'_>,
+    ) {
         let place = id.map_or_else(|| Where::page(context.page), Where::object);
         if matches!(
             self.document.get_key(&stream.dict, "SMask"),
@@ -316,7 +373,8 @@ impl Walk<'_> {
         {
             self.survey.transparent.insert(context.page);
         }
-        self.image_space(&stream.dict, &place, context, "an image XObject");
+        self.stencil_mask(&stream.dict, state, context);
+        self.image_space(&stream.dict, &place, state, context, "an image XObject");
         if stream.dict.get("ColorSpace").is_none()
             && let Some(family) = jpeg2000_device_family(self.document, stream)
         {
@@ -325,7 +383,7 @@ impl Walk<'_> {
                 place,
                 context,
                 "a JPEG 2000 image's own data",
-                None,
+                state.blending.kind,
             );
         }
     }
@@ -338,6 +396,7 @@ impl Walk<'_> {
         &mut self,
         dict: &Dictionary,
         place: &Where,
+        state: &State,
         context: &Context<'_>,
         what: &'static str,
     ) {
@@ -345,13 +404,30 @@ impl Walk<'_> {
             return;
         };
         let stated = self.document.resolve(stated);
-        self.record_space(&stated, place, context, what, None, None);
+        self.record_space(
+            &stated,
+            place,
+            context,
+            what,
+            state.blending.kind,
+            state.blending.profile.as_ref(),
+        );
+    }
+
+    /// The paint an image makes where its `/ImageMask` is true: ISO 32000-2 §8.9.6.2 has a stencil
+    /// mask mark the page with the current non-stroking colour, as a fill does, so it uses the
+    /// space that colour is in — the initial `DeviceGray` where no operator set one (ADR 9588).
+    fn stencil_mask(&mut self, dict: &Dictionary, state: &State, context: &Context<'_>) {
+        if self.document.get_key(dict, "ImageMask") == Object::Boolean(true) {
+            self.paint(true, false, state, context);
+        }
     }
 
     /// ISO 32000-2 §8.9.7's inline image: its colour space, and then the bytes stepped over.
     pub(super) fn inline_image(
         &mut self,
         reader: &mut ContentReader<'_, true>,
+        state: &State,
         context: &Context<'_>,
     ) {
         let bound = LOOKAHEAD.min(self.document.limits().max_stream_len);
@@ -392,11 +468,18 @@ impl Walk<'_> {
                 reader.skip(resume);
                 if let Some(image) = image {
                     let place = Where::page(context.page);
-                    self.image_space(&image.dict, &place, context, "an inline image");
+                    self.stencil_mask(&image.dict, state, context);
+                    self.image_space(&image.dict, &place, state, context, "an inline image");
                     if self.survey.inline_images.len() < MAX_OBSERVATIONS {
                         self.survey
                             .inline_images
                             .push((context.page, image.dict.clone()));
+                    } else {
+                        self.stop_short(
+                            &repairs::SURVEY_OBSERVATIONS,
+                            Site::Content(context.object),
+                            MAX_OBSERVATIONS,
+                        );
                     }
                 }
                 return;
