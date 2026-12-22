@@ -490,3 +490,97 @@ fn a_resize_to_nothing_is_refused() {
     );
     assert_eq!(view.placement(SQUARE), None, "nothing was placed");
 }
+
+/// One page with one text note named `a`, Table 166's `/NM`.
+fn named_note() -> Document {
+    Document::open(assembled(
+        "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n\
+         2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n\
+         3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Annots [4 0 R] >> endobj\n\
+         4 0 obj << /Type /Annot /Subtype /Text /Rect [10 260 30 280] /NM (a) \
+         /Contents (asked) >> endobj\n",
+    ))
+    .expect("the fixture opens")
+}
+
+/// The `/Rect` of an annotation this session added.
+fn added_rect(view: &ViewState, reply: ObjectId) -> Vec<f64> {
+    view.additions()
+        .iter()
+        .find(|added| added.id == reply)
+        .and_then(|added| added.dict.get("Rect"))
+        .and_then(Object::as_array)
+        .map(|edges| edges.iter().filter_map(Object::as_number).collect())
+        .expect("the reply is an addition with a rectangle")
+}
+
+/// A reply's icon hangs from the upper-left corner of what it answers, so a reply to a note a
+/// person moved by (100, 50) stands (100, 50) from where a reply to the note unmoved does.
+#[test]
+fn a_reply_to_a_moved_note_is_placed_by_where_the_note_now_is() {
+    let document = named_note();
+    let mut unmoved = ViewState::of(&document);
+    let reply = unmoved
+        .add_reply(&document, id(4), "answered")
+        .expect("a note is answered");
+    let before = added_rect(&unmoved, reply);
+
+    let mut moved = ViewState::of(&document);
+    moved
+        .move_annotation(&document, id(4), [100.0, 50.0])
+        .expect("the note moves");
+    let reply = moved
+        .add_reply(&document, id(4), "answered")
+        .expect("a moved note is answered");
+    let after = added_rect(&moved, reply);
+    assert_eq!((before.len(), after.len()), (4, 4));
+    for ((from, to), by) in before.iter().zip(&after).zip([100.0, 50.0, 100.0, 50.0]) {
+        assert!((to - from - by).abs() < 1e-3, "{before:?} {after:?}");
+    }
+}
+
+/// Table 172's `/IRT`: "Both annotations shall be on the same page of the document." A note a
+/// person deleted is on no page, and the save that writes an imported reply to it frees it, so the
+/// reply is placed without `/IRT` and the import says so.
+#[test]
+fn an_imported_reply_to_a_deleted_note_is_said_to_answer_nothing() {
+    let document = named_note();
+    let fdf = Document::open(
+        b"%FDF-1.2\n1 0 obj\n<< /FDF << /Annots [2 0 R] >> >>\nendobj\n\
+          2 0 obj\n<< /Type /Annot /Subtype /Text /Page 0 /Rect [60 10 80 30] /IRT (a) /RT /R \
+          /Contents (answered) >>\nendobj\n\
+          trailer\n<< /Root 1 0 R >>\n%%EOF\n"
+            .to_vec(),
+    )
+    .expect("an FDF file is opened by the PDF reader");
+    let data = pdf_model::forms_data::FormsData::read(&fdf).expect("an FDF catalog");
+
+    let mut kept = ViewState::of(&document);
+    let outcome = kept.place_imported(&document, &data);
+    assert_eq!(outcome.refused, Vec::<String>::new(), "control");
+    assert!(
+        kept.additions()
+            .iter()
+            .any(|added| added.dict.get("IRT") == Some(&Object::Reference(id(4)))),
+        "control: the reply answers the note while it is there"
+    );
+
+    let mut deleted = ViewState::of(&document);
+    deleted
+        .remove_annotation(&document, id(4))
+        .expect("the note is deleted");
+    let outcome = deleted.place_imported(&document, &data);
+    assert!(
+        outcome.refused.iter().any(|said| said.contains("/IRT")),
+        "{:?}",
+        outcome.refused
+    );
+    assert_eq!(deleted.additions().len(), 1, "the reply is still placed");
+    assert!(
+        deleted
+            .additions()
+            .iter()
+            .all(|added| added.dict.get("IRT").is_none()),
+        "and names no object the save frees"
+    );
+}

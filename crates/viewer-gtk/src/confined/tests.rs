@@ -255,6 +255,14 @@ fn both_payload_arms_reach_the_screen_and_a_key_turns_the_page() {
     let _ = std::fs::remove_file(&path);
 }
 
+/// The loop turned until the title says that the wait is long, which is what makes Escape end it
+/// (ADR 9747).
+fn until_the_wait_is_said(window: &Rc<RefCell<ConfinedWindow>>) {
+    turn_until(window, "said that the wait is long", |window| {
+        window.waiting() == viewer_host::Waiting::Warned
+    });
+}
+
 /// **Escape ends a worker busy drawing a page that will not finish, without waiting for it**: the
 /// key returns at once, the window takes no more commands and says why, and the worker is killed
 /// and reaped behind it (ADRs 0241, 0729). The page is the fan-out that never finishes, so no
@@ -272,6 +280,7 @@ fn escape_ends_a_busy_worker_without_blocking() {
                 .is_some_and(|worker| worker.canceller.process_id().is_some())
     });
     let pid = the_workers_process(&window.borrow()).expect("the worker is running");
+    until_the_wait_is_said(&window);
     let pressed = Instant::now();
     window
         .borrow_mut()
@@ -310,6 +319,7 @@ fn escape_takes_the_drawing_thread_back() {
     turn_until(&window, "began drawing the page's marks", |window| {
         window.drawing.inside().is_some()
     });
+    until_the_wait_is_said(&window);
     let pressed = Instant::now();
     window
         .borrow_mut()
@@ -392,6 +402,7 @@ fn a_worker_killed_mid_page_is_replaced_at_the_readers_view() {
     );
     turn_until(&window, "let the killed worker be reaped", |_| gone(pid));
     let second = the_workers_process(&window.borrow()).expect("the second worker is running");
+    until_the_wait_is_said(&window);
     window
         .borrow_mut()
         .pressed(gtk4::gdk::Key::Escape, gtk4::gdk::ModifierType::empty());

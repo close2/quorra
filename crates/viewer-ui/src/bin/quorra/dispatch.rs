@@ -331,7 +331,7 @@ impl App {
             if viewer_accessibility::republishes(&command) {
                 self.spoken = None;
             }
-            let supplied = matches!(command, Command::Supply { .. });
+            let supplied = matches!(command, Command::Supply { .. } | Command::SupplyFor { .. });
             let events: Vec<Event> = if turn {
                 self.turn(command)
             } else {
@@ -504,7 +504,8 @@ impl App {
             }
             viewer_host::Sending::Refuse(why) => {
                 println!("{}", viewer_host::fetch_note(&url, Some(&why)));
-                queue.push_back(Command::Supply {
+                queue.push_back(Command::SupplyFor {
+                    document,
                     purpose: Purpose::ImportData,
                     bytes: None,
                 });
@@ -897,6 +898,9 @@ answers in two places"
                 // `/NewWindow true` is a *second* document rather than this one reopened, so it
                 // gets a tab of its own before anything else is said about it (ADR 1263).
                 let behind = self.opened_beside(document);
+                if document == self.documents.focused() {
+                    self.let_go_of_the_document();
+                }
                 println!("{}: {pages} page(s)", self.title);
                 if pages == 0 {
                     let said = viewer_host::no_pages(&self.title);
@@ -957,12 +961,7 @@ answers in two places"
             }
             // A card a document raises waits while the window presents (ADR 2329).
             Event::PasswordRequired { document } => {
-                if self
-                    .hold_while_presenting(crate::presentation::HeldCard::Password { document })
-                    .is_some()
-                {
-                    self.ask_again(document, queue);
-                }
+                self.ask_or_hold(crate::presentation::Card::Password { document });
             }
             // A file held for a §12.7.8 named page's password is read and put down again, and the
             // name it was asked under is closed so this window stops holding it (ADR 1335).
@@ -1050,7 +1049,7 @@ answers in two places"
                 beside,
             } => {
                 if viewer_host::under_remote_documents(purpose) {
-                    self.remote(purpose, &name, beside, queue);
+                    self.remote(document, purpose, &name, beside, queue);
                     return;
                 }
                 if purpose == Purpose::ImportData && viewer_host::import_is_fetched(&name) {
@@ -1067,11 +1066,16 @@ answers in two places"
                         if let Some(warned) = warned {
                             println!("note: {warned}");
                         }
-                        let bytes = self.supply(purpose, &name);
-                        queue.push_back(Command::Supply { purpose, bytes });
+                        let bytes = self.supply(document, purpose, &name);
+                        queue.push_back(Command::SupplyFor {
+                            document,
+                            purpose,
+                            bytes,
+                        });
                     }
                     viewer_host::Importing::Ask(question) => self.put_a_question(
                         crate::app::Pending::Import {
+                            document,
                             purpose,
                             name: name.clone(),
                         },
@@ -1079,7 +1083,8 @@ answers in two places"
                     ),
                     viewer_host::Importing::Refuse(why) => {
                         println!("note: {why}");
-                        queue.push_back(Command::Supply {
+                        queue.push_back(Command::SupplyFor {
+                            document,
                             purpose,
                             bytes: None,
                         });
@@ -1219,7 +1224,7 @@ answers in two places"
             // keys for the buttons the script asked for or an entry holding its default, and
             // titled with the document that asks (ADR 1628).
             Event::ScriptAsking { document, question } => {
-                self.put_script_question(document, question);
+                self.ask_or_hold(crate::presentation::Card::Script { document, question });
             }
             // The question's wait ran out and the runner answered it as a closed dialogue does, so
             // the card it is on comes down and a key pressed at it afterwards answers nothing (ADR
@@ -1277,7 +1282,7 @@ answers in two places"
             // Withdrawn while held, it leaves the hold and is said withdrawn as one on the card is
             // (ADR 2329).
             Event::ScriptQuestionWithdrawn { document } => {
-                self.withdraw_held_script(document);
+                self.held.withdraw_script(document);
                 if matches!(
                     &self.asked,
                     Some(crate::app::Pending::Script { document: asked, .. }) if *asked == document
@@ -1344,11 +1349,7 @@ impl App {
     ///
     /// The *policy* is [`viewer_host::password`]'s and is shared with those two: how many attempts,
     /// what to say when they are used up, and that an empty entry is a decline.
-    pub(crate) fn ask_again(
-        &mut self,
-        document: viewer_core::DocumentId,
-        _queue: &mut VecDeque<Command>,
-    ) {
+    pub(crate) fn ask_again(&mut self, document: viewer_core::DocumentId) {
         if !viewer_host::documents::may_ask_about(&mut self.arrivals, document, crate::DOCUMENT) {
             println!("note: {}", viewer_host::documents::not_asked(document));
             return;
@@ -1574,17 +1575,19 @@ impl App {
                             ))
                         )
                     );
-                    self.dispatch(Command::Supply {
+                    self.dispatch(Command::SupplyFor {
+                        document,
                         purpose: Purpose::ImportData,
                         bytes: None,
                     });
                 }
             }
             crate::app::Pending::RemoteDocument {
+                document,
                 purpose,
                 name,
                 path,
-            } => self.remote_answered(purpose, &name, &path, proceed),
+            } => self.remote_answered(document, purpose, &name, &path, proceed),
             crate::app::Pending::LaunchedDocument { name, path } => {
                 Self::launch_answered(&name, &path, proceed);
             }
@@ -1595,7 +1598,8 @@ impl App {
                 println!("note: {}", self.converter.answer_unconfined(proceed, wake));
             }
             // §12.7.6.4's file and Table 29's full screen, the two acts ADR 3991 gave levels to.
-            about @ (crate::app::Pending::Import { .. } | crate::app::Pending::FullScreen) => {
+            about @ (crate::app::Pending::Import { .. }
+            | crate::app::Pending::FullScreen { .. }) => {
                 self.acted(about, proceed);
             }
             // Clause 13: handing a clip to this machine's player is the host's own act, so the
@@ -1612,22 +1616,37 @@ impl App {
     fn acted(&mut self, about: crate::app::Pending, proceed: bool) {
         match about {
             // §12.7.6.4: a `no` reads nothing and the core says the import declined.
-            crate::app::Pending::Import { purpose, name } => {
-                let bytes = if proceed {
-                    self.supply(purpose, &name)
-                } else {
+            crate::app::Pending::Import {
+                document,
+                purpose,
+                name,
+            } => {
+                let bytes = if !proceed {
                     println!("note: {}", viewer_host::policy::import_declined(&name));
                     None
+                } else if self.is_open(document) {
+                    self.supply(document, purpose, &name)
+                } else {
+                    println!("note: {}", viewer_host::policy::asker_closed(&name));
+                    None
                 };
-                self.dispatch(Command::Supply { purpose, bytes });
+                self.dispatch(Command::SupplyFor {
+                    document,
+                    purpose,
+                    bytes,
+                });
             }
-            // Table 29: a `yes` presents the document full screen as its catalog asked.
-            crate::app::Pending::FullScreen => {
-                if proceed {
+            // Table 29: a `yes` presents the document full screen as its catalog asked, in front
+            // because it is the page being looked at (ADR 9742).
+            crate::app::Pending::FullScreen { document } => {
+                if !proceed {
+                    println!("note: {}", viewer_host::policy::full_screen_declined());
+                } else if self.is_open(document) {
+                    self.show_document(document);
                     self.presenting.enter();
                     self.begin_presentation();
                 } else {
-                    println!("note: {}", viewer_host::policy::full_screen_declined());
+                    println!("note: {}", viewer_host::policy::PRESENTED_DOCUMENT_CLOSED);
                 }
             }
             _ => {}
@@ -1891,12 +1910,25 @@ impl App {
 
     /// §12.6.4.3's question answered: the act is opening a document in place of this one, so a
     /// `no` supplies nothing and the core says the link declined (ADR 1227).
-    fn remote_answered(&mut self, purpose: Purpose, name: &str, path: &Path, proceed: bool) {
-        if proceed {
-            self.supply_remote(purpose, name, path);
+    fn remote_answered(
+        &mut self,
+        document: viewer_core::DocumentId,
+        purpose: Purpose,
+        name: &str,
+        path: &Path,
+        proceed: bool,
+    ) {
+        if proceed && self.is_open(document) {
+            self.supply_remote(document, purpose, name, path);
         } else {
-            println!("note: {}", viewer_host::remote_declined(purpose, name));
-            self.dispatch(Command::Supply {
+            let said = if proceed {
+                viewer_host::policy::asker_closed(name)
+            } else {
+                viewer_host::remote_declined(purpose, name)
+            };
+            println!("note: {said}");
+            self.dispatch(Command::SupplyFor {
+                document,
                 purpose,
                 bytes: None,
             });
@@ -1967,13 +1999,14 @@ impl App {
     /// the sentence is printed (ADR 1227).
     fn remote(
         &mut self,
+        document: viewer_core::DocumentId,
         purpose: Purpose,
         name: &str,
         beside: bool,
         queue: &mut VecDeque<Command>,
     ) {
         match viewer_host::remote(
-            self.directory.as_deref(),
+            self.directory_of(document).as_deref(),
             name,
             self.restrictions.remote_documents(),
             purpose,
@@ -1988,6 +2021,7 @@ impl App {
                     if purpose == Purpose::LaunchDocument {
                         self.launched_elsewhere(name, &path, bytes.as_deref().unwrap_or_default());
                     }
+                    self.bring_forward_for(document, purpose);
                     let name = self.arrivals.offer(
                         &mut self.documents,
                         path,
@@ -1996,11 +2030,16 @@ impl App {
                     );
                     queue.push_back(Command::Beside(Some(name)));
                 }
-                queue.push_back(Command::Supply { purpose, bytes });
+                queue.push_back(Command::SupplyFor {
+                    document,
+                    purpose,
+                    bytes,
+                });
             }
             viewer_host::Remote::Ask { path, question } => {
                 self.put_a_question(
                     crate::app::Pending::RemoteDocument {
+                        document,
                         purpose,
                         name: name.to_owned(),
                         path,
@@ -2010,7 +2049,8 @@ impl App {
             }
             viewer_host::Remote::Refuse(why) => {
                 println!("note: {why}");
-                queue.push_back(Command::Supply {
+                queue.push_back(Command::SupplyFor {
+                    document,
                     purpose,
                     bytes: None,
                 });
@@ -2019,9 +2059,16 @@ impl App {
     }
 
     /// The bytes of a file this window has just been given leave to open.
-    fn supply_remote(&mut self, purpose: Purpose, name: &str, path: &Path) {
+    fn supply_remote(
+        &mut self,
+        document: viewer_core::DocumentId,
+        purpose: Purpose,
+        name: &str,
+        path: &Path,
+    ) {
         let bytes = App::read_remote(purpose, name, path);
         if bytes.is_some() {
+            self.bring_forward_for(document, purpose);
             // Table 203's `/NewWindow true` opens the destination beside this document rather
             // than in place of it, where this window has a name free for one (ADR 1263).
             self.offer_a_name(path, bytes.as_deref().unwrap_or_default(), purpose);
@@ -2029,22 +2076,29 @@ impl App {
                 self.launched_elsewhere(name, path, bytes.as_deref().unwrap_or_default());
             }
         }
-        self.dispatch(Command::Supply { purpose, bytes });
+        self.dispatch(Command::SupplyFor {
+            document,
+            purpose,
+            bytes,
+        });
+    }
+
+    /// Brings `document`'s tab to the front where a file supplied to it for `purpose` moves the
+    /// page being looked at ([`Purpose::is_a_jump`], ADR 9742).
+    fn bring_forward_for(&mut self, document: viewer_core::DocumentId, purpose: Purpose) {
+        if purpose.is_a_jump() && self.documents.focused() != document {
+            self.show_document(document);
+        }
     }
 
     /// A script's question on the card: its title names the document, and its last line the keys
-    /// (ADR 1628).
-    pub(crate) fn put_script_question(
+    /// (ADR 1628). [`App::put_up_what_was_held`]'s, which knows that no card is up.
+    pub(crate) fn show_script_question(
         &mut self,
         document: viewer_core::DocumentId,
         question: viewer_core::ScriptQuestion,
     ) {
         use viewer_host::script_asks;
-        let Some(crate::presentation::HeldCard::Script { document, question }) = self
-            .hold_while_presenting(crate::presentation::HeldCard::Script { document, question })
-        else {
-            return;
-        };
         let name = self.documents.label_of(document);
         println!("note: {}", script_asks::put(&name, &question));
         let (label, entry) = match &question {
@@ -2219,25 +2273,29 @@ impl App {
         }
     }
 
-    /// Puts one question on the card, whatever it is about.
-    ///
-    /// One place rather than two, so that a subject added here cannot arrive without the card
-    /// going up or without the repaint that shows it.
+    /// Puts one question to the person, whatever it is about, once the card is free for it
+    /// ([`App::ask_or_hold`]).
     pub(crate) fn put_a_question(
         &mut self,
         about: crate::app::Pending,
         words: &viewer_host::Question,
     ) {
-        // Held while the window presents full screen: the card is Table 29's other window (ADR
-        // 2329).
-        let Some(crate::presentation::HeldCard::Question { about, .. }) = self
-            .hold_while_presenting(crate::presentation::HeldCard::Question {
-                about,
-                words: words.clone(),
-            })
-        else {
-            return;
-        };
+        self.ask_or_hold(crate::presentation::Card::Question {
+            about,
+            words: words.clone(),
+        });
+    }
+
+    /// Draws one question on the card, for [`App::put_up_what_was_held`], which knows that no card
+    /// is up.
+    ///
+    /// One place, so that a subject added to `Pending` cannot arrive without the card going up or
+    /// without the repaint that shows it.
+    pub(crate) fn show_the_question(
+        &mut self,
+        about: crate::app::Pending,
+        words: &viewer_host::Question,
+    ) {
         self.asked = Some(about);
         self.question.ask(words);
         self.redraw();

@@ -47,8 +47,10 @@
 //! script's `app.alert`, §7.6.4.1's password prompt — is not put up over the presentation:
 //! [`PresentationPump::put_up`] holds it, says on the terminal that it waits, and
 //! [`PresentationPump::put_up_what_was_held`] puts it up once the window has left full screen, in
-//! the order it was asked (ADR 2309). A script's question the core withdraws while it is held is
-//! taken out of the hold and said withdrawn, as one on the screen would be.
+//! the order it was asked (ADR 2309). The queue it waits in is [`crate::question_queue`]'s, where a
+//! question also waits for the answer to the one before it (ADR 9741). A script's question the core
+//! withdraws while it is held is taken out of the hold and said withdrawn, as one on the screen
+//! would be.
 //!
 //! # What is chosen rather than derived
 //!
@@ -74,7 +76,8 @@ use pdf_render::{Raster, Rasterizer, TargetSpec, Transform};
 use render_cpu::CpuRasterizer;
 use viewer_core::{Command, DocumentId};
 
-use crate::native_window::{Asked, NativeWindow};
+use crate::native_window::NativeWindow;
+use crate::question_queue::{Held, Kind, QuestionQueue};
 use crate::trace::Topic;
 
 /// The pump's own state, one per window, beside the clock it turns
@@ -92,54 +95,8 @@ pub struct Pump {
     /// What a transition's frames are rasterised with, made at the first frame: a window that never
     /// presents never makes one (`CLAUDE.md` principle 2's "nothing eager").
     rasterizer: Option<CpuRasterizer>,
-    /// The dialogues a document raised while the window presented, in the order they were raised.
-    held: VecDeque<Held>,
-}
-
-/// A dialogue a document raised, as [`PresentationPump::put_up`] puts it up or holds it.
-#[derive(Debug)]
-pub enum Held {
-    /// A question at `CLAUDE.md`'s *ask* level ([`NativeWindow::put_the_question`]).
-    Question {
-        /// What it is about, carried back with the answer.
-        about: Asked,
-        /// What it says.
-        words: crate::Question,
-    },
-    /// RFC 0008 section 4.2's `app.alert` or `app.response` ([`NativeWindow::ask_for_a_script`]).
-    Script {
-        /// The document whose script asks.
-        document: DocumentId,
-        /// What it asks.
-        question: viewer_core::ScriptQuestion,
-    },
-    /// §7.6.4.1's prompt ([`NativeWindow::password_required`]).
-    Password {
-        /// The document the prompt is about.
-        document: DocumentId,
-    },
-}
-
-/// What the terminal is told while a question at the *ask* level waits — in every window, `quorra`'s
-/// cards among them (ADR 2329).
-pub const QUESTION_WAITS: &str = "a question waits until the presentation ends: Table 29's full \
-                                  screen shows no other window";
-/// What the terminal is told while a script's `app.alert` or `app.response` waits.
-pub const SCRIPT_WAITS: &str = "a script's question waits until the presentation ends: Table 29's \
-                                full screen shows no other window";
-/// What the terminal is told while §7.6.4.1's password prompt waits.
-pub const PASSWORD_WAITS: &str = "the password prompt waits until the presentation ends: Table \
-                                  29's full screen shows no other window";
-
-impl Held {
-    /// What the terminal is told while it waits.
-    const fn waiting(&self) -> &'static str {
-        match self {
-            Self::Question { .. } => QUESTION_WAITS,
-            Self::Script { .. } => SCRIPT_WAITS,
-            Self::Password { .. } => PASSWORD_WAITS,
-        }
-    }
+    /// The dialogues documents raised and this window has not put up yet.
+    held: QuestionQueue,
 }
 
 impl Pump {
@@ -168,20 +125,16 @@ impl Pump {
         owed
     }
 
-    /// How many dialogues are held until the presentation ends.
+    /// How many dialogues wait: for the presentation to end, or for the answer to the one up.
     #[must_use]
     pub fn held(&self) -> usize {
         self.held.len()
     }
 
-    /// Takes a held script question of `document`'s out of the hold, answering whether there was
-    /// one: the core withdrew it before anybody saw it.
+    /// Takes a waiting script question of `document`'s out of the queue, answering whether there
+    /// was one: the core withdrew it before anybody saw it.
     pub fn withdraw_held_script(&mut self, document: DocumentId) -> bool {
-        let before = self.held.len();
-        self.held.retain(
-            |held| !matches!(held, Held::Script { document: asked, .. } if *asked == document),
-        );
-        self.held.len() != before
+        self.held.withdraw_script(document)
     }
 }
 
@@ -352,24 +305,33 @@ pub trait PresentationPump: NativeWindow {
         self.apply_the_chrome();
     }
 
-    /// Puts `dialogue` in front of the person, or holds it while the window presents full screen
-    /// and says that it waits (Table 29, ADR 2309) — on a status line full screen would otherwise
-    /// hide, because an `ask` held unseen is an `ask` the reader never knew was waiting (ADR 3981).
+    /// Puts `dialogue` in front of the person, or holds it and says that it waits: while the window
+    /// presents full screen (Table 29, ADR 2309), and behind a dialogue of its own kind that is
+    /// already up, whose answer would otherwise be spent on this one (ADR 9741). Said on a status
+    /// line full screen would hide, because an `ask` held unseen is an `ask` the reader never knew
+    /// was waiting (ADR 3981).
     fn put_up(&mut self, dialogue: Held) {
-        if self.state().presenting.full_screen() {
-            self.tell(dialogue.waiting());
-            self.state_mut().pump.held.push_back(dialogue);
-            return;
+        let presenting = self.state().presenting.full_screen();
+        let standing = standing(self);
+        if let Some(waits) = self
+            .state_mut()
+            .pump
+            .held
+            .raise(dialogue, presenting, standing)
+        {
+            self.tell(waits);
         }
-        show(self, dialogue);
+        self.put_up_what_was_held();
     }
 
-    /// Puts up what was held, in the order it was raised, once the window is out of full screen —
-    /// one at a time where the toolkit has one dialogue for a question and one is waiting, the
-    /// rest following the answer ([`NativeWindow::answer_the_question`]).
+    /// Puts up what waits, in the order it was raised, once the window is out of full screen — one
+    /// at a time where the toolkit has one dialogue for a kind and one of it is up, the rest
+    /// following the answer ([`NativeWindow::answer_the_question`]).
     fn put_up_what_was_held(&mut self) {
-        while !self.state().presenting.full_screen() && !self.question_waiting() {
-            let Some(dialogue) = self.state_mut().pump.held.pop_front() else {
+        loop {
+            let presenting = self.state().presenting.full_screen();
+            let standing = standing(self);
+            let Some(dialogue) = self.state_mut().pump.held.take_next(presenting, standing) else {
                 return;
             };
             show(self, dialogue);
@@ -378,6 +340,19 @@ pub trait PresentationPump: NativeWindow {
 }
 
 impl<W: NativeWindow + ?Sized> PresentationPump for W {}
+
+/// Which kinds of dialogue `window` has up in a place a second of the kind would take. A password
+/// prompt never is: it is put about a document that is opening, and the documents open one at a
+/// time ([`crate::Arrivals`]).
+fn standing<W: NativeWindow + ?Sized>(window: &W) -> impl Fn(Kind) -> bool + use<W> {
+    let question = window.question_waiting();
+    let script = window.script_question_waiting();
+    move |kind| match kind {
+        Kind::Question => question,
+        Kind::Script => script,
+        Kind::Password => false,
+    }
+}
 
 /// The toolkit's own dialogue for `dialogue`.
 fn show<W: NativeWindow + ?Sized>(window: &mut W, dialogue: Held) {

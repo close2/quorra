@@ -941,7 +941,16 @@ impl Viewer {
             }
             Command::SetGroup { group, on } => self.set_group(group, on, events),
             Command::Pointer { at, action } => self.pointer(at, action, events),
-            Command::Supply { purpose, bytes } => self.supply(purpose, bytes.as_deref(), events),
+            Command::Supply { purpose, bytes } => {
+                if let Some(id) = self.focused {
+                    self.supply(id, purpose, bytes.as_deref(), events);
+                }
+            }
+            Command::SupplyFor {
+                document,
+                purpose,
+                bytes,
+            } => self.supply(document, purpose, bytes.as_deref(), events),
             Command::Respond {
                 document,
                 answers,

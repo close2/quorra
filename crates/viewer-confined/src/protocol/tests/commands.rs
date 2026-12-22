@@ -516,6 +516,17 @@ fn every_carried_command_round_trips() {
             purpose: Purpose::LaunchDocument,
             bytes: None,
         },
+        // A file supplied to the document that asked, by name, in both of its answers (ADR 9742).
+        Command::SupplyFor {
+            document: DocumentId(4),
+            purpose: Purpose::ImportData,
+            bytes: Some(b"%FDF-1.2".to_vec()),
+        },
+        Command::SupplyFor {
+            document: DocumentId(5),
+            purpose: Purpose::NamedPage,
+            bytes: None,
+        },
         // §10.8.3's simulation, in both of its answers: one bit, and a bit is where an
         // encoding that wrote the wrong byte would look like the other answer.
         Command::Separations(true),

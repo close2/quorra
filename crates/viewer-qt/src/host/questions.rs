@@ -43,6 +43,7 @@ impl Host {
         let name = self.state.documents.label_of(document);
         self.say(&viewer_host::script_asks::put(&name, &question));
         self.script_question = Some((document, name, question));
+        self.script_dialogue = true;
         self.update.script_question = true;
     }
 
@@ -180,9 +181,13 @@ impl Host {
 
     /// What the person answered: the index of the button pressed into
     /// [`Self::script_question_buttons`], or a negative number for a dialogue closed without one,
-    /// with the entry's text beside it.
+    /// with the entry's text beside it. Called once for every dialogue, one whose question was
+    /// withdrawn included, because it is what says that the dialogue has come down.
     pub(crate) fn answer_script_question(&mut self, button: i32, typed: &str) {
+        self.script_dialogue = false;
         let Some((document, _, question)) = self.script_question.take() else {
+            // Withdrawn while the dialogue was up: what waited for the dialogue has it now.
+            viewer_host::PresentationPump::put_up_what_was_held(self);
             return;
         };
         let pressed = usize::try_from(button)
@@ -205,7 +210,7 @@ impl Host {
             viewer_core::ScriptQuestion::Response { password: true, .. }
         );
         self.say(&viewer_host::script_asks::answered(&answer, password));
-        self.dispatch(Command::AnswerScript { document, answer });
+        self.answer_the_script(document, answer);
     }
 
     /// What the button that lets the operation go ahead says.

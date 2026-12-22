@@ -111,12 +111,14 @@ impl Window {
     /// [`Self::detach_offered`] and their count answered. None is the in-process windows'
     /// sentence, said, and a count of zero (ADR 8494).
     pub fn offer_detach(&mut self) -> usize {
-        self.shown.offered_removal = attaching::detachable(&self.state.viewer);
-        if self.shown.offered_removal.is_empty() {
+        let names = attaching::detachable(&self.state.viewer);
+        let count = names.len();
+        self.shown.offered_removal = (count > 0).then(|| (self.state.showing.sitting(), names));
+        if count == 0 {
             self.say(attaching::NOTHING_TO_DETACH);
             self.settle();
         }
-        self.shown.offered_removal.len()
+        count
     }
 
     /// The name at `index` of what [`Self::offer_detach`] offered.
@@ -127,24 +129,33 @@ impl Window {
     pub fn detachable(&self, index: usize) -> Result<&str, Status> {
         self.shown
             .offered_removal
-            .get(index)
+            .as_ref()
+            .and_then(|(_, names)| names.get(index))
             .map(String::as_str)
             .ok_or(Status::OutOfRange)
     }
 
     /// The file at `index` of what [`Self::offer_detach`] offered, taken out of the document as
     /// `Edit::Detach` — §7.7.4's tree, at the next save §7.5.6's update — and the offer closed.
+    /// Where another file is in front by now nothing is removed, which is said.
     ///
     /// # Errors
     ///
     /// [`Status::NoAnswer`] where nothing is offered, [`Status::OutOfRange`] past the names.
     pub fn detach_offered(&mut self, index: usize) -> Result<(), Status> {
-        if self.shown.offered_removal.is_empty() {
-            return Err(Status::NoAnswer);
+        let (sitting, names) = self
+            .shown
+            .offered_removal
+            .as_ref()
+            .ok_or(Status::NoAnswer)?;
+        let sitting = *sitting;
+        let name = names.get(index).ok_or(Status::OutOfRange)?.to_owned();
+        self.shown.offered_removal = None;
+        if sitting == self.state.showing.sitting() {
+            self.dispatch(attaching::detach(&name));
+        } else {
+            self.say(attaching::OFFERED_BY_ANOTHER);
         }
-        let name = self.detachable(index)?.to_owned();
-        self.shown.offered_removal.clear();
-        self.dispatch(attaching::detach(&name));
         self.settle();
         Ok(())
     }

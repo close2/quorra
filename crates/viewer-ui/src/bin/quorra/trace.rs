@@ -485,6 +485,17 @@ pub(crate) fn describe_command(command: &Command) -> String {
                 .as_ref()
                 .map_or_else(|| "declined".to_owned(), |b| format!("{} bytes", b.len()))
         ),
+        Command::SupplyFor {
+            document,
+            purpose,
+            bytes,
+        } => format!(
+            "supply {purpose:?} for document {}, {}",
+            document.0,
+            bytes
+                .as_ref()
+                .map_or_else(|| "declined".to_owned(), |b| format!("{} bytes", b.len()))
+        ),
         Command::Find(find) => format!("find {find:?}"),
         Command::RenderReady { token, .. } => format!("render ready {token:?}"),
         Command::Declined { page, declined, .. } => format!(

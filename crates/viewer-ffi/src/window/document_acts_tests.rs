@@ -88,9 +88,10 @@ fn import(window: &mut Window) -> VecDeque<Command> {
 /// Whether the queue supplies the import with the file's bytes, without them, or not at all.
 fn supplied(queue: &VecDeque<Command>) -> Option<bool> {
     queue.iter().find_map(|command| match command {
-        Command::Supply {
+        Command::SupplyFor {
             purpose: Purpose::ImportData,
             bytes,
+            ..
         } => Some(bytes.is_some()),
         _ => None,
     })
@@ -125,7 +126,7 @@ fn the_import_beside_the_document_at_each_level() {
             .any(|(kind, text)| *kind == OwedKind::Question && text.contains("data.fdf")),
         "{asked:?}"
     );
-    asking.answer(false).expect("a question waits");
+    asking.answer_what_waits(false).expect("a question waits");
     let declined = owed(&mut asking);
     assert!(
         declined
@@ -179,7 +180,7 @@ fn a_document_asking_for_full_screen_at_each_level() {
             .any(|(kind, text)| *kind == OwedKind::Question && text.contains("Table 29")),
         "{asked:?}"
     );
-    asking.answer(true).expect("a question waits");
+    asking.answer_what_waits(true).expect("a question waits");
     assert!(asking.state.presenting.full_screen(), "a yes presents it");
     assert_eq!(
         asking.state.presenting.on_exit(),

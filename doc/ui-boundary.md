@@ -159,11 +159,11 @@ What follows is why each later addition passed the test.
   `FRAME_FORM_ANSWER` (ADR 5501).
 
 Each of these crosses the confined window's wire, whose greeting moves whenever the wire's shape
-does: it is `PDFVCF31`, the `MAGIC` in `crates/viewer-confined/src/protocol.rs`, and
+does: it is `PDFVCF32`, the `MAGIC` in `crates/viewer-confined/src/protocol.rs`, and
 `tools/conformance/tests/greetings.rs` holds this sentence to it. It last moved when a
+file supplied gained the name of the document that asked for it (ADR 9742); it moved before that when a
 form's refusal of a script's question gained a relative index in a qualified reference and the bound on
-looking names up (ADR 9648); it moved before that when a worker's script relay gained the call that lets
-the window's runner go with its document (ADR 9571).
+looking names up (ADR 9648).
 
 #### Capabilities that added nothing
 

@@ -986,12 +986,18 @@ pub trait NativeWindow {
         );
     }
 
+    /// Brings `document`'s tab to the front, as choosing the tab does, the core's
+    /// `viewer_core::Command::Focus` put on `queue`: for an act a person allowed `document` that
+    /// happens on the page being looked at, where another tab took the front meanwhile (ADR 9742).
+    fn bring_to_front(&mut self, document: DocumentId, queue: &mut VecDeque<Command>);
+
     /// One question at `CLAUDE.md`'s *ask* level, put to the person now — or held while the window
-    /// presents full screen and put once it has left (`crate::presentation_pump`, ADR 2309).
+    /// presents full screen and put once it has left (`crate::presentation_pump`, ADR 2309), and
+    /// behind a question that waits for its answer until that is given (ADR 9741).
     fn ask(&mut self, about: Asked, words: &crate::Question) {
         crate::PresentationPump::put_up(
             self,
-            crate::presentation_pump::Held::Question {
+            crate::question_queue::Held::Question {
                 about,
                 words: words.clone(),
             },
@@ -1008,12 +1014,24 @@ pub trait NativeWindow {
     /// the place of; `false` for a toolkit that puts each question in a window of its own.
     fn question_waiting(&self) -> bool;
 
+    /// Whether a script's question is up in a dialogue a second one — another document's script's —
+    /// would take the place of; `false` for a toolkit that puts each in a window of its own.
+    fn script_question_waiting(&self) -> bool;
+
     /// What the person answered to the question [`Self::put_the_question`] put, carried out the
     /// way every window carries it out (ADR 2105).
     fn answer_the_question(&mut self, about: Asked, proceed: bool) {
         requests::answer(self, about, proceed);
-        // A toolkit with one dialogue puts up a second held question only once the first is
-        // answered (ADR 2309).
+        // A toolkit with one dialogue puts up the next question only once the answer to this one
+        // has been carried out (ADR 9741).
+        crate::PresentationPump::put_up_what_was_held(self);
+    }
+
+    /// What the person answered to the question of `document`'s script that
+    /// [`Self::ask_for_a_script`] put, sent to the script; another document's script's question,
+    /// which waited for the one dialogue, goes up next (ADR 9741).
+    fn answer_the_script(&mut self, document: DocumentId, answer: viewer_core::ScriptAnswer) {
+        self.dispatch(Command::AnswerScript { document, answer });
         crate::PresentationPump::put_up_what_was_held(self);
     }
 
@@ -1104,7 +1122,7 @@ pub trait NativeWindow {
             // A dialogue a document raises waits while the window presents (ADR 2309).
             Event::PasswordRequired { document } => crate::PresentationPump::put_up(
                 self,
-                crate::presentation_pump::Held::Password { document },
+                crate::question_queue::Held::Password { document },
             ),
             // A file held for a §12.7.8 named page's password is read and put down again, and the
             // name it was asked under is closed so the window stops holding it (ADR 1335).
@@ -1200,7 +1218,7 @@ pub trait NativeWindow {
             } => self.ask_whether_to_run_scripts(document, &script, &first_line),
             Event::ScriptAsking { document, question } => crate::PresentationPump::put_up(
                 self,
-                crate::presentation_pump::Held::Script { document, question },
+                crate::question_queue::Held::Script { document, question },
             ),
             // Withdrawn before anybody saw it, it leaves the hold and is said withdrawn as one on
             // the screen would be.
@@ -1210,7 +1228,10 @@ pub trait NativeWindow {
                 let name = self.state().documents.label_of(document);
                 self.say(&crate::script_asks::withdrawn(&name));
             }
-            Event::ScriptQuestionWithdrawn { document } => self.withdraw_script_question(document),
+            Event::ScriptQuestionWithdrawn { document } => {
+                self.withdraw_script_question(document);
+                crate::PresentationPump::put_up_what_was_held(self);
+            }
             Event::Beep { document, sound } => self.beep(document, sound),
             Event::Console { document, request } => self.console(document, request),
             // A sound's own samples are for a window that plays it here; one that does not hands
@@ -2009,7 +2030,8 @@ pub trait NativeWindow {
                     | crate::policy::Entering::Stay(said),
                 ) => self.tell(&said),
                 Some(crate::policy::Entering::Ask(question)) => {
-                    self.ask(Asked::FullScreen, &question);
+                    let document = self.state().documents.focused();
+                    self.ask(Asked::FullScreen { document }, &question);
                 }
             }
         }

@@ -35,8 +35,9 @@ pub(super) struct Shown {
     /// `quorra_window_set_free_text` names back (ADR 8430), with the file it is an object of.
     pub(super) typing_into: Option<(viewer_host::native_window::Sitting, ObjectId)>,
     /// The names `quorra_window_offer_detach` offered, which `quorra_window_detach` chooses from by
-    /// position (ADR 8494).
-    pub(super) offered_removal: Vec<String>,
+    /// position (ADR 8494), with the file whose they are: a name alone is another file's
+    /// attachment as soon as that file is in front (ADR 9743).
+    pub(super) offered_removal: Option<(viewer_host::native_window::Sitting, Vec<String>)>,
     /// The controls placed over the page, by the two names that identify one between two frames:
     /// the field's qualified name and its widget, as `viewer-qt`'s `Placement::key` names them.
     controls: Vec<(pdf_model::view::QualifiedName, ObjectId)>,

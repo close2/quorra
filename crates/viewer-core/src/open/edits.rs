@@ -20,15 +20,16 @@ impl Open {
     /// request this crate cannot turn into an annotation, and adding an empty one would be worse
     /// than doing nothing.
     ///
-    /// `drag` is [`crate::Edit::FreeText`]'s two corners, **already in default user space**, and
-    /// it is a parameter rather than something read here because the map from the viewport is the
-    /// *viewer's*: it needs the viewport's size and the display's scale, which are properties of
+    /// `drag` is a drag's two ends with the page both are on, and `dropped` a point with its page,
+    /// **already in default user space**; they are parameters rather than something read here
+    /// because the map from the viewport is the *viewer's*: it needs the viewport's size and the
+    /// display's scale, which are properties of
     /// the window and not of an open document. Everything else a resolution needs — the page, the
     /// selection, the page transform — is this type's.
     pub(crate) fn resolve(
         &self,
         edit: crate::command::Edit,
-        drag: Option<[(f32, f32); 2]>,
+        drag: Option<(usize, [(f32, f32); 2])>,
         dropped: Option<(usize, (f32, f32))>,
     ) -> Option<Done> {
         match edit {
@@ -89,7 +90,7 @@ impl Open {
             crate::command::Edit::Move { annotation, .. } => {
                 // The drag's two ends, already in the page's default user space: their
                 // difference is the translation.
-                let [from, to] = drag?;
+                let (_, [from, to]) = drag?;
                 Some(Done::Move {
                     annotation,
                     by: [to.0 - from.0, to.1 - from.1],
@@ -99,7 +100,7 @@ impl Open {
                 // The drag's two corners, already in the page's default user space; a rectangle
                 // the model would decline — no width or no height — logs nothing, as a drag off
                 // the page does.
-                let [from, to] = drag?;
+                let (_, [from, to]) = drag?;
                 let to = [from.0, from.1, to.0, to.1];
                 self.view.resizing(&self.document, annotation, to).ok()?;
                 Some(Done::Resize { annotation, to })
@@ -115,8 +116,10 @@ impl Open {
                 })
             }
             crate::command::Edit::FreeText { colour, .. } => {
-                let [from, to] = drag?;
-                let page = self.page(self.page_index)?;
+                // The page the box was drawn on, for `Note`'s reason: Table 29's arrangements put
+                // pages other than the current one on the screen.
+                let (index, [from, to]) = drag?;
+                let page = self.page(index)?;
                 Some(Done::FreeText {
                     page: page.id?,
                     rect: [from.0, from.1, to.0, to.1],

@@ -183,14 +183,17 @@ pub struct Host {
     press_print: Option<viewer_host::print_route::PressPrint>,
     /// `CLAUDE.md`'s *ask* level: what the standing question is about, and what it says.
     ///
-    /// One at a time, which is `viewer_core::Command::Answer`'s own rule — a second question
-    /// replaces the first — and `None` while nothing is outstanding, so that a dialogue closed
-    /// twice answers once.
+    /// One at a time — the next is put up once this one is answered (ADR 9741) — and `None` while
+    /// nothing is outstanding, so that a dialogue closed twice answers once.
     question: Option<(Asked, String)>,
     /// RFC 0008 section 4.2's `app.alert` or `app.response` a script is waiting on: which
     /// document's, what that document is called, and what it asks — taken once, by the answer,
     /// so that a dialogue closed twice answers once (ADR 1628).
     script_question: Option<(DocumentId, String, viewer_core::ScriptQuestion)>,
+    /// The script's dialogue is up, or asked for: it outlives a question withdrawn from under it
+    /// until C++ has closed it, and its answer would be the next question's if that were put up
+    /// meanwhile (ADR 9741).
+    script_dialogue: bool,
     /// What to put above the entry, worded when the prompt is asked for and read once by C++.
     prompt: String,
     /// The most recent sentence for a person.
@@ -281,6 +284,8 @@ pub struct Host {
     /// Ctrl + V pastes into a field — and this host pastes with `QLineEdit`'s own binding, so
     /// there is nothing here to keep.
     clipboard: String,
+    /// The file whose attachments the removal dialogue lists, while it is up (ADR 9743).
+    removing_from: Option<viewer_host::native_window::Sitting>,
     /// §12.5.6.6's annotation the free text editor is up on, and what it said when the editor
     /// opened, which the editor starts from (ADR 4148), with the file it is an object of: the
     /// editor's text goes to no other file's annotation of the same number (ADR 9603).
@@ -446,6 +451,7 @@ impl Host {
             sheet: None,
             question: None,
             script_question: None,
+            script_dialogue: false,
             prompt: String::new(),
             message: String::new(),
             trees: std::array::from_fn(|_| Vec::new()),
@@ -473,6 +479,7 @@ impl Host {
             // Table 147's and Table 29's own defaults, replaced by what the catalog states the
             // moment the document opens.
             clipboard: String::new(),
+            removing_from: None,
             free_text: None,
         })
     }
@@ -539,9 +546,21 @@ impl NativeWindow for Host {
         Self::put_the_question(self, about, words);
     }
 
+    fn bring_to_front(&mut self, document: DocumentId, queue: &mut VecDeque<Command>) {
+        if self.take_the_front(document, false) {
+            queue.push_back(Command::Focus(document));
+            self.panels_due = true;
+        }
+    }
+
     /// One dialogue, so one question at a time.
     fn question_waiting(&self) -> bool {
         self.question.is_some()
+    }
+
+    /// One dialogue for the scripts of every document, so one of their questions at a time.
+    fn script_question_waiting(&self) -> bool {
+        self.script_dialogue
     }
 
     fn withdraw_script_question(&mut self, document: DocumentId) {

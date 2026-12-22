@@ -273,7 +273,12 @@ impl Host {
                 self.update.chrome = true;
             }
             viewer_host::WindowAct::DeleteHeld => {
-                match self.state.showing.annotating.delete_held() {
+                match self
+                    .state
+                    .showing
+                    .annotating
+                    .delete_held(&self.state.viewer)
+                {
                     Some(command) => self.dispatch(command),
                     None => self.say(viewer_host::annotating::NOTHING_HELD),
                 }

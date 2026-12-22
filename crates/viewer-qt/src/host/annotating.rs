@@ -36,6 +36,7 @@ impl Host {
             self.say(attaching::NOTHING_TO_DETACH);
             return;
         }
+        self.removing_from = (files == Files::Detach).then(|| self.state.showing.sitting());
         self.update.files = files_code(files);
     }
 
@@ -74,10 +75,18 @@ impl Host {
         attaching::detachable(&self.state.viewer)
     }
 
-    /// The name a person chose in the removal dialogue.
+    /// The name a person chose in the removal dialogue, taken out of the file the dialogue was
+    /// opened over: the dialogue runs an event loop of its own, in which another can take the front
+    /// (ADR 9743).
     pub(crate) fn detach_chosen(&mut self, name: &str) {
-        if !name.is_empty() {
+        let asked_of = self.removing_from.take();
+        if name.is_empty() {
+            return;
+        }
+        if asked_of == Some(self.state.showing.sitting()) {
             self.dispatch(attaching::detach(name));
+        } else {
+            self.say(attaching::OFFERED_BY_ANOTHER);
         }
     }
 

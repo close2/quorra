@@ -351,13 +351,12 @@ pub fn hover_changes_appearance(
 /// user", and for a widget the field's Table 227 `ReadOnly` says it, since it "subsumes" the
 /// widget's own bit 7. What is withdrawn from a person altogether — the focus, an assistive
 /// technology's tree — is [`annotation_present`]'s narrower question. `false` for an object that
-/// is not a dictionary. ADRs 1369, 3413.
+/// is not a dictionary or that a person deleted, and an annotation they added is asked as one of
+/// the file's is. ADRs 1369, 3413.
 #[must_use]
 pub fn annotation_interacts(document: &Document, annotation: ObjectId, view: &ViewState) -> bool {
-    let resolved = document.get(annotation);
-    resolved
-        .as_dict()
-        .is_some_and(|dict| passes(Gate::Responds, document, Some(annotation), dict, view))
+    view.dictionary_shown(document, annotation)
+        .is_some_and(|dict| passes(Gate::Responds, document, Some(annotation), &dict, view))
 }
 
 /// Whether an annotation is there for a person at all — [`annotation_interacts`] but for a
@@ -367,10 +366,33 @@ pub fn annotation_interacts(document: &Document, annotation: ObjectId, view: &Vi
 /// read and announced, and a click on it is refused by name (ADR 3413).
 #[must_use]
 pub fn annotation_present(document: &Document, annotation: ObjectId, view: &ViewState) -> bool {
-    let resolved = document.get(annotation);
-    resolved
-        .as_dict()
-        .is_some_and(|dict| passes(Gate::Present, document, Some(annotation), dict, view))
+    view.dictionary_shown(document, annotation)
+        .is_some_and(|dict| passes(Gate::Present, document, Some(annotation), &dict, view))
+}
+
+/// Table 166's `/Rect` of `annotation`, normalised, where `page` shows it: moved where a person
+/// moved it, one they added included, and `None` for one they deleted or that `page` does not
+/// list.
+#[must_use]
+pub fn rectangle_on(
+    document: &Document,
+    page: &crate::Page,
+    view: &ViewState,
+    annotation: ObjectId,
+) -> Option<[f32; 4]> {
+    let listed = view.added_on(page.id).any(|added| added.id == annotation)
+        || crate::annotation::page_annots(document, &page.dict)
+            .as_array()
+            .is_some_and(|entries| {
+                entries
+                    .iter()
+                    .any(|entry| entry.as_reference() == Some(annotation))
+            });
+    if !listed {
+        return None;
+    }
+    let shown = view.dictionary_shown(document, annotation)?;
+    crate::annotation::rectangle(document, &shown, "Rect")
 }
 
 /// Which of the two questions of Table 167's interaction bits a route asks (ADR 3413).

@@ -191,7 +191,7 @@ impl OpenFile {
     #[must_use]
     pub fn carries_a_file(&self, command: &Command) -> bool {
         match command {
-            Command::Supply { purpose, bytes } => {
+            Command::Supply { purpose, bytes } | Command::SupplyFor { purpose, bytes, .. } => {
                 bytes.is_some() && *purpose != Purpose::ImportData
             }
             Command::Open { .. } => true,
@@ -207,7 +207,10 @@ impl OpenFile {
     pub fn is_for_the_last_worker(command: &Command) -> bool {
         matches!(
             command,
-            Command::Supply { .. } | Command::Open { .. } | Command::Answer { .. }
+            Command::Supply { .. }
+                | Command::SupplyFor { .. }
+                | Command::Open { .. }
+                | Command::Answer { .. }
         )
     }
 

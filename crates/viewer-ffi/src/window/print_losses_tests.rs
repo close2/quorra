@@ -135,13 +135,13 @@ fn a_mark_the_page_cannot_draw_is_asked_about_before_the_print_record_and_a_no_p
         question.contains("page 1") && question.contains("object 4"),
         "{question}"
     );
-    window.answer(false).expect("the question waits");
+    window.answer_what_waits(false).expect("the question waits");
     let after = owed(&mut window);
     assert!(!printed(&after), "a no prints nothing: {after:?}");
     assert!(window.state.printing.is_none(), "and the print is over");
     assert!(not_printed(&after), "{after:?}");
     assert_eq!(
-        window.answer(true),
+        window.answer_what_waits(true),
         Err(crate::Status::NoAnswer),
         "answered once"
     );
@@ -156,7 +156,7 @@ fn a_mark_the_page_cannot_draw_is_asked_about_before_the_print_record_and_a_no_p
     );
     print(&mut window);
     assert!(!printed(&owed(&mut window)));
-    window.answer(true).expect("the question waits");
+    window.answer_what_waits(true).expect("the question waits");
     assert!(printed(&owed(&mut window)), "a yes prints the job as it is");
     assert!(window.state.printing.is_some(), "and the print stands");
     drop(window);

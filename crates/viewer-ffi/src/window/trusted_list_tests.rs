@@ -220,7 +220,9 @@ fn ask_puts_the_question_and_a_no_fetches_nothing() {
         "{asked:?}"
     );
     assert!(window.state.refresher.interval().is_none(), "nothing yet");
-    window.answer(false).expect("a question was waiting");
+    window
+        .answer_what_waits(false)
+        .expect("a question was waiting");
     let (said, _) = owed(&mut window);
     assert!(
         said.iter()
@@ -240,7 +242,9 @@ fn ask_answered_yes_fetches_from_the_configured_location() {
     let directory = configured("ask-yes", &format!("{base}/eu-lotl.xml"));
     let (mut window, path) = window("ask-yes", Some(&directory), Submissions::Ask);
     press(&mut window);
-    window.answer(true).expect("a question was waiting");
+    window
+        .answer_what_waits(true)
+        .expect("a question was waiting");
     let said = refreshed(&mut window);
     assert_eq!(
         server.join().expect("the server ran"),
@@ -367,7 +371,7 @@ fn a_bound_policy_s_reference_goes_with_shift_t_to_the_refresh() {
     }
     // The window's own report, once the read is in, asks whether to fetch the policy the signature
     // names, and Shift + T is declined while that question waits; the person answers it no.
-    let _ = window.answer(false);
+    let _ = window.answer_what_waits(false);
     let _ = owed(&mut window);
     press(&mut window);
     let (said, asked) = owed(&mut window);
@@ -376,7 +380,9 @@ fn a_bound_policy_s_reference_goes_with_shift_t_to_the_refresh() {
         !asked[0].contains(signed_under_a_policy::REFERENCE),
         "an unbound policy is nobody's agreement: {asked:?}"
     );
-    window.answer(false).expect("a question was waiting");
+    window
+        .answer_what_waits(false)
+        .expect("a question was waiting");
     let _ = owed(&mut window);
 
     let document = window.state.documents.focused();
@@ -392,7 +398,9 @@ fn a_bound_policy_s_reference_goes_with_shift_t_to_the_refresh() {
         asked[0].contains(signed_under_a_policy::REFERENCE),
         "the question names the referenced list: {asked:?}"
     );
-    window.answer(true).expect("a question was waiting");
+    window
+        .answer_what_waits(true)
+        .expect("a question was waiting");
     let (said, _) = owed(&mut window);
     assert!(
         said.iter()

@@ -364,6 +364,7 @@ pub fn republishes(command: &viewer_core::Command) -> bool {
         | Command::Focus(..)
         | Command::Recipient(..)
         | Command::Supply { .. }
+        | Command::SupplyFor { .. }
         | Command::OpenSignedRevision { .. }
         // §12.7's field values and states, directly or through the scripts §12.6.3's triggers run.
         | Command::Edit(..)

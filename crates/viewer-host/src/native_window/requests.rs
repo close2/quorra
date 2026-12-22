@@ -81,6 +81,8 @@ pub enum Asked {
     },
     /// A file a document named, answered by reading it and supplying it (ADRs 1227, 1239).
     RemoteDocument {
+        /// The document that named it, which the file is supplied to.
+        document: DocumentId,
         /// Which of the three purposes asked, so that the answer goes back to the right one.
         purpose: Purpose,
         /// The file as the *document* named it, for the sentence a decline says.
@@ -118,6 +120,9 @@ pub enum Asked {
     },
     /// §12.7.6.4's file beside the document, answered by reading it and supplying it (ADR 3991).
     Import {
+        /// The document that asked, whose directory the file is looked for in and whose fields it
+        /// fills.
+        document: DocumentId,
         /// Which purpose asked, so that the answer goes back to it: §12.7.6.4's import is the one
         /// [`crate::policy::importing`] puts a question about.
         purpose: Purpose,
@@ -125,7 +130,10 @@ pub enum Asked {
         name: String,
     },
     /// Table 29's `/PageMode /FullScreen`, answered by presenting full screen (ADR 3991).
-    FullScreen,
+    FullScreen {
+        /// The document whose catalog asked.
+        document: DocumentId,
+    },
     /// A request whose host resolved to an address on this machine or its network, answered by
     /// sending it again to those addresses (`doc/questions/A1755`, ADR 4436).
     Reach {
@@ -164,7 +172,7 @@ impl Asked {
             Self::Scripts { .. } => crate::Subject::Scripts,
             Self::Media { .. } => crate::Subject::Media,
             Self::Import { .. } => crate::Subject::Import,
-            Self::FullScreen => crate::Subject::FullScreen,
+            Self::FullScreen { .. } => crate::Subject::FullScreen,
             Self::Reach { unreached } => unreached.subject(),
             Self::Unconfined { .. } => crate::Subject::Unconfined,
         }
@@ -237,7 +245,8 @@ pub(super) fn answer<W: NativeWindow + ?Sized>(window: &mut W, about: Asked, pro
                 start_fetch(window, document, url, None);
             } else {
                 window.say(&crate::fetch_note(&url, Some(&refused())));
-                window.dispatch(Command::Supply {
+                window.dispatch(Command::SupplyFor {
+                    document,
                     purpose: Purpose::ImportData,
                     bytes: None,
                 });
@@ -257,24 +266,26 @@ pub(super) fn answer<W: NativeWindow + ?Sized>(window: &mut W, about: Asked, pro
         // §12.6.4.3: the act is opening a document in place of this one, so a `no` supplies
         // nothing and the core says the link declined (ADR 1227).
         Asked::RemoteDocument {
+            document,
             purpose,
             name,
             path,
         } => {
             let mut queue = VecDeque::new();
-            let bytes = if proceed {
-                read_remote(window, purpose, &name, &path)
+            if proceed && is_open(window, document) {
+                supply_remote(window, document, purpose, &name, &path, None, &mut queue);
             } else {
-                window.say(&crate::remote_declined(purpose, &name));
-                None
-            };
-            if let Some(read) = bytes.as_deref() {
-                window.offer_a_name(&path, read, purpose, &mut queue);
-                if purpose == Purpose::LaunchDocument {
-                    launched_elsewhere(window, &name, &path, read);
-                }
+                window.say(&if proceed {
+                    crate::policy::asker_closed(&name)
+                } else {
+                    crate::remote_declined(purpose, &name)
+                });
+                queue.push_back(Command::SupplyFor {
+                    document,
+                    purpose,
+                    bytes: None,
+                });
             }
-            queue.push_back(Command::Supply { purpose, bytes });
             window.drain(queue);
         }
         // §12.6.4.6: the act is the host's own, handing a file to another program, so the answer
@@ -285,7 +296,7 @@ pub(super) fn answer<W: NativeWindow + ?Sized>(window: &mut W, about: Asked, pro
         // §12.7.6.4's file and Table 29's full screen (ADR 3991), the two fetches a reader starts
         // with a key (ADRs 2886, 4216) and the question about a reserved address (ADR 4436).
         about @ (Asked::Import { .. }
-        | Asked::FullScreen
+        | Asked::FullScreen { .. }
         | Asked::TrustedLists { .. }
         | Asked::Revocation { .. }
         | Asked::Reach { .. }) => acted(window, about, proceed),
@@ -592,11 +603,11 @@ pub(super) fn needs_file<W: NativeWindow + ?Sized>(
     queue: &mut VecDeque<Command>,
 ) {
     if crate::under_remote_documents(purpose) {
-        remote(window, purpose, name, beside, queue);
+        remote(window, document, purpose, name, beside, queue);
     } else if purpose == Purpose::ImportData && crate::import_is_fetched(name) {
         fetch_import(window, document, name.to_owned(), queue);
     } else {
-        import(window, purpose, name, queue);
+        import(window, document, purpose, name, queue);
     }
 }
 
@@ -664,7 +675,8 @@ fn fetch_import<W: NativeWindow + ?Sized>(
         }
         crate::Sending::Refuse(why) => {
             window.tell(&crate::fetch_note(&url, Some(&why)));
-            queue.push_back(Command::Supply {
+            queue.push_back(Command::SupplyFor {
+                document,
                 purpose: Purpose::ImportData,
                 bytes: None,
             });
@@ -739,6 +751,7 @@ fn start_fetch<W: NativeWindow + ?Sized>(
 /// swallowed (trap 5), so it reaches the status line in full screen too (ADR 3981).
 fn import<W: NativeWindow + ?Sized>(
     window: &mut W,
+    document: DocumentId,
     purpose: Purpose,
     name: &str,
     queue: &mut VecDeque<Command>,
@@ -748,10 +761,11 @@ fn import<W: NativeWindow + ?Sized>(
             if let Some(warned) = warned {
                 window.tell(&warned);
             }
-            read_and_supply(window, purpose, name, queue);
+            read_and_supply(window, document, purpose, name, queue);
         }
         crate::policy::Importing::Ask(question) => window.ask(
             Asked::Import {
+                document,
                 purpose,
                 name: name.to_owned(),
             },
@@ -759,7 +773,8 @@ fn import<W: NativeWindow + ?Sized>(
         ),
         crate::policy::Importing::Refuse(why) => {
             window.tell(&why);
-            queue.push_back(Command::Supply {
+            queue.push_back(Command::SupplyFor {
+                document,
                 purpose,
                 bytes: None,
             });
@@ -773,10 +788,14 @@ fn acted<W: NativeWindow + ?Sized>(window: &mut W, about: Asked, proceed: bool) 
     match about {
         // §12.7.6.4: the act is reading a file on this machine, so a `no` supplies nothing and the
         // core says the import declined.
-        Asked::Import { purpose, name } => import_answered(window, purpose, &name, proceed),
+        Asked::Import {
+            document,
+            purpose,
+            name,
+        } => import_answered(window, document, purpose, &name, proceed),
         // Table 29: a `yes` presents the document full screen as the catalog asked, and a `no`
         // leaves it in the window.
-        Asked::FullScreen => full_screen_answered(window, proceed),
+        Asked::FullScreen { document } => full_screen_answered(window, document, proceed),
         Asked::TrustedLists { references } => {
             trusted_lists_answered(window, references, proceed);
         }
@@ -796,16 +815,22 @@ fn acted<W: NativeWindow + ?Sized>(window: &mut W, about: Asked, proceed: bool) 
 /// the core says the import declined (ADR 3991).
 fn import_answered<W: NativeWindow + ?Sized>(
     window: &mut W,
+    document: DocumentId,
     purpose: Purpose,
     name: &str,
     proceed: bool,
 ) {
     let mut queue = VecDeque::new();
-    if proceed {
-        read_and_supply(window, purpose, name, &mut queue);
+    if proceed && is_open(window, document) {
+        read_and_supply(window, document, purpose, name, &mut queue);
     } else {
-        window.say(&crate::policy::import_declined(name));
-        queue.push_back(Command::Supply {
+        window.say(&if proceed {
+            crate::policy::asker_closed(name)
+        } else {
+            crate::policy::import_declined(name)
+        });
+        queue.push_back(Command::SupplyFor {
+            document,
             purpose,
             bytes: None,
         });
@@ -815,23 +840,68 @@ fn import_answered<W: NativeWindow + ?Sized>(
 
 /// The person's answer to Table 29's question: a `yes` presents the document full screen, a `no`
 /// leaves it in the window and says so (ADR 3991).
-fn full_screen_answered<W: NativeWindow + ?Sized>(window: &mut W, proceed: bool) {
-    if proceed {
-        window.enter_the_documents_full_screen();
-    } else {
+///
+/// What is presented is the document that asked, so it comes to the front to be (ADR 9742).
+fn full_screen_answered<W: NativeWindow + ?Sized>(
+    window: &mut W,
+    document: DocumentId,
+    proceed: bool,
+) {
+    if !proceed {
         window.say(&crate::policy::full_screen_declined());
+        return;
     }
+    if !is_open(window, document) {
+        window.say(crate::policy::PRESENTED_DOCUMENT_CLOSED);
+        return;
+    }
+    let mut queue = VecDeque::new();
+    bring_forward(window, document, &mut queue);
+    window.drain(queue);
+    window.enter_the_documents_full_screen();
+}
+
+/// Whether a tab still holds `document`: a question waits for its answer longer than a tab need
+/// stand.
+fn is_open<W: NativeWindow + ?Sized>(window: &W, document: DocumentId) -> bool {
+    window.state().documents.index_of(document).is_some()
+}
+
+/// Brings `document`'s tab to the front where another stands there, because what is about to
+/// happen to it happens on the page the reader is looking at.
+fn bring_forward<W: NativeWindow + ?Sized>(
+    window: &mut W,
+    document: DocumentId,
+    queue: &mut VecDeque<Command>,
+) {
+    if window.state().documents.focused() != document {
+        window.bring_to_front(document, queue);
+    }
+}
+
+/// The directory `document`'s own file is in, which a file it names is resolved against — the
+/// asking document's, whichever is in front (§7.11.2's relative file specifications).
+fn directory_of<W: NativeWindow + ?Sized>(window: &mut W, document: DocumentId) -> Option<PathBuf> {
+    let state = window.state_mut();
+    if state.documents.focused() == document {
+        return state.showing.directory.clone();
+    }
+    state
+        .documents
+        .parked_mut(document)
+        .and_then(|showing| showing.directory.clone())
 }
 
 /// Reads §12.7.6.4's file under `crate::policy::read_import`'s rule and supplies it, or says why
 /// not and supplies nothing.
 fn read_and_supply<W: NativeWindow + ?Sized>(
     window: &mut W,
+    document: DocumentId,
     purpose: Purpose,
     name: &str,
     queue: &mut VecDeque<Command>,
 ) {
-    let read = crate::policy::read_import(window.state().showing.directory.as_deref(), name);
+    let read = crate::policy::read_import(directory_of(window, document).as_deref(), name);
     let bytes = match read {
         Ok(bytes) => Some(bytes),
         Err(refusal) => {
@@ -839,7 +909,11 @@ fn read_and_supply<W: NativeWindow + ?Sized>(
             None
         }
     };
-    queue.push_back(Command::Supply { purpose, bytes });
+    queue.push_back(Command::SupplyFor {
+        document,
+        purpose,
+        bytes,
+    });
 }
 
 /// §12.6.4.3's file, under the level the window holds now (ADR 6693).
@@ -848,13 +922,14 @@ fn read_and_supply<W: NativeWindow + ?Sized>(
 /// windows' worth of editing — ADR 1079's shape and ADR 1155's, one clause along (ADR 1227).
 fn remote<W: NativeWindow + ?Sized>(
     window: &mut W,
+    document: DocumentId,
     purpose: Purpose,
     name: &str,
     beside: bool,
     queue: &mut VecDeque<Command>,
 ) {
     let decided = crate::remote(
-        window.state().showing.directory.as_deref(),
+        directory_of(window, document).as_deref(),
         name,
         window.state().restrictions.remote_documents(),
         purpose,
@@ -862,20 +937,11 @@ fn remote<W: NativeWindow + ?Sized>(
     );
     match decided {
         crate::Remote::Supply { path, note } => {
-            let bytes = read_remote(window, purpose, name, &path);
-            if let Some(read) = bytes.as_deref() {
-                if let Some(note) = note {
-                    window.warn(&note);
-                }
-                window.offer_a_name(&path, read, purpose, queue);
-                if purpose == Purpose::LaunchDocument {
-                    launched_elsewhere(window, name, &path, read);
-                }
-            }
-            queue.push_back(Command::Supply { purpose, bytes });
+            supply_remote(window, document, purpose, name, &path, note.as_ref(), queue);
         }
         crate::Remote::Ask { path, question } => window.ask(
             Asked::RemoteDocument {
+                document,
                 purpose,
                 name: name.to_owned(),
                 path,
@@ -884,12 +950,45 @@ fn remote<W: NativeWindow + ?Sized>(
         ),
         crate::Remote::Refuse(why) => {
             window.tell(&why);
-            queue.push_back(Command::Supply {
+            queue.push_back(Command::SupplyFor {
+                document,
                 purpose,
                 bytes: None,
             });
         }
     }
+}
+
+/// Reads the file at `path` that `document` named as `name` and supplies it to that document,
+/// saying `note` once it was read. A jump brings the document to the front first, and the name
+/// Table 203's `/NewWindow` may open under is offered beside it there (ADRs 1263, 9742).
+fn supply_remote<W: NativeWindow + ?Sized>(
+    window: &mut W,
+    document: DocumentId,
+    purpose: Purpose,
+    name: &str,
+    path: &Path,
+    note: Option<&crate::Warning>,
+    queue: &mut VecDeque<Command>,
+) {
+    let bytes = read_remote(window, purpose, name, path);
+    if let Some(read) = bytes.as_deref() {
+        if let Some(note) = note {
+            window.warn(note);
+        }
+        if purpose.is_a_jump() {
+            bring_forward(window, document, queue);
+        }
+        window.offer_a_name(path, read, purpose, queue);
+        if purpose == Purpose::LaunchDocument {
+            launched_elsewhere(window, name, path, read);
+        }
+    }
+    queue.push_back(Command::SupplyFor {
+        document,
+        purpose,
+        bytes,
+    });
 }
 
 /// §12.6.4.6's launched file once read: where it is not a PDF, what the reader's level does with it

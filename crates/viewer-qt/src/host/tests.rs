@@ -16,6 +16,7 @@ mod print_losses;
 mod reaches_every_edit;
 mod shown_here;
 mod trusted_lists_shift_t;
+mod two_questions;
 mod window_checks;
 /// The check a test makes before it spawns another package's worker program (trap 10, ADR 4750).
 #[path = "../../../../tools/conformance/test-support/worker_programs.rs"]

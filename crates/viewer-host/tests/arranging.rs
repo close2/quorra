@@ -17,8 +17,8 @@
 use pdf_model::restriction::Operation;
 use pdf_syntax::ObjectId;
 use viewer_core::{
-    Answer, Command, DocumentId, Edit, Event, Holding, PointerAction, Query, RestrictionLevel,
-    RestrictionPolicy, RestrictionScope, Viewer,
+    Answer, Command, DocumentId, Edit, Event, Holding, PageTarget, PointerAction, Query,
+    RestrictionLevel, RestrictionPolicy, RestrictionScope, Viewer,
 };
 use viewer_host::{Annotating, Placed};
 
@@ -28,9 +28,7 @@ const LOCKED: i64 = 1 << 7;
 
 /// One page with one text note of the producer's, its `/F` as given.
 fn fixture(flags: i64) -> Vec<u8> {
-    use std::fmt::Write as _;
-
-    let body = format!(
+    assembled(&format!(
         "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
          2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
          3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] \
@@ -38,7 +36,13 @@ fn fixture(flags: i64) -> Vec<u8> {
          4 0 obj\n<< /Length 0 >>\nstream\n\nendstream\nendobj\n\
          5 0 obj\n<< /Type /Annot /Subtype /Text /Rect [100 100 160 160] \
          /Contents (a note of its own) /F {flags} >>\nendobj\n"
-    );
+    ))
+}
+
+/// `body`'s objects, numbered from 1 in order, as a file with §7.5.4's cross-reference table.
+fn assembled(body: &str) -> Vec<u8> {
+    use std::fmt::Write as _;
+
     let mut out = String::from("%PDF-1.7\n");
     let mut offsets = Vec::new();
     for object in body.split_inclusive("endobj\n") {
@@ -178,7 +182,9 @@ fn a_drag_from_a_corner_resizes_with_the_opposite_corner_kept() {
 fn delete_deletes_the_held_annotation() {
     let mut viewer = opened(0, None);
     let (mut annotating, _) = holding(&viewer);
-    let command = annotating.delete_held().expect("a held note to delete");
+    let command = annotating
+        .delete_held(&viewer)
+        .expect("a held note to delete");
     assert!(matches!(
         command,
         Command::Edit(Edit::Delete { annotation: NOTE })
@@ -186,7 +192,7 @@ fn delete_deletes_the_held_annotation() {
     viewer.handle(command).for_each(drop);
     assert_eq!(quad(&viewer), None, "the note left its page");
     assert_eq!(annotating.held(), None);
-    assert!(annotating.delete_held().is_none());
+    assert!(annotating.delete_held(&viewer).is_none());
     assert!(annotating.let_go(), "Escape leaves the mode");
     assert!(!annotating.is_arranging());
 }
@@ -213,4 +219,44 @@ fn a_locked_annotation_is_refused_by_name_at_on() {
         "{events:?}"
     );
     assert_eq!(quad(&viewer), before, "a refused move moves nothing");
+}
+
+/// A page turned away from the held note takes its outline off the screen, so Delete there has
+/// nothing to delete, and the note is still on its page when the person comes back (ADR 9746).
+#[test]
+fn delete_leaves_a_held_annotation_whose_page_is_no_longer_shown() {
+    let mut viewer = Viewer::new(400, 400, 1.0);
+    viewer
+        .handle(Command::Open {
+            id: DocumentId(1),
+            bytes: assembled(
+                "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
+                 2 0 obj\n<< /Type /Pages /Kids [3 0 R 6 0 R] /Count 2 >>\nendobj\n\
+                 3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] \
+                 /Resources << >> /Annots [5 0 R] >>\nendobj\n\
+                 4 0 obj\nnull\nendobj\n\
+                 5 0 obj\n<< /Type /Annot /Subtype /Text /Rect [100 100 160 160] \
+                 /Contents (a note of its own) >>\nendobj\n\
+                 6 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] \
+                 /Resources << >> >>\nendobj\n",
+            )
+            .into(),
+            password: None,
+            fragment: None,
+        })
+        .for_each(drop);
+    let (mut annotating, (left, top, right, bottom)) = holding(&viewer);
+    let middle = (f32::midpoint(left, right), f32::midpoint(top, bottom));
+    annotating.pointer(&viewer, middle, PointerAction::Released);
+    viewer
+        .handle(Command::GoTo(PageTarget::Next))
+        .for_each(drop);
+    assert_eq!(annotating.outline(&viewer), None, "control");
+
+    assert!(annotating.delete_held(&viewer).is_none());
+    assert_eq!(annotating.held(), None, "and it is let go of");
+    viewer
+        .handle(Command::GoTo(PageTarget::Previous))
+        .for_each(drop);
+    assert!(quad(&viewer).is_some(), "the note is on its page");
 }

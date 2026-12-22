@@ -282,25 +282,20 @@ impl ViewState {
         self.answerable(document, to).err()
     }
 
-    /// The page `to` is on, and its Table 166 `/Rect`, where it is a markup annotation with a
-    /// rectangle that a reply can answer.
+    /// The page `to` is on, and its Table 166 `/Rect` as this session shows it, where it is a
+    /// markup annotation with a rectangle that a reply can answer.
     fn answerable(
         &self,
         document: &Document,
         to: ObjectId,
     ) -> Result<(ObjectId, [f32; 4]), ReplyRefusal> {
-        let (page, answered) = if let Some(added) = self.added.iter().find(|added| added.id == to) {
-            (added.page, added.dict.clone())
-        } else if self.removed.contains_key(&to) {
-            return Err(ReplyRefusal::NotOnAPage);
-        } else {
-            let page = page_holding(document, to).ok_or(ReplyRefusal::NotOnAPage)?;
-            let dict = document
-                .get(to)
-                .as_dict()
-                .cloned()
-                .ok_or(ReplyRefusal::NotOnAPage)?;
-            (page, dict)
+        // As shown, so a reply is placed by where the annotation it answers now is.
+        let answered = self
+            .dictionary_shown(document, to)
+            .ok_or(ReplyRefusal::NotOnAPage)?;
+        let page = match self.added.iter().find(|added| added.id == to) {
+            Some(added) => added.page,
+            None => page_holding(document, to).ok_or(ReplyRefusal::NotOnAPage)?,
         };
         if !crate::submission::is_markup(document, &answered) {
             return Err(ReplyRefusal::NotMarkup);
@@ -809,6 +804,28 @@ impl ViewState {
             Some(map) => std::borrow::Cow::Owned(placed(document, dict, *map)),
             None => std::borrow::Cow::Borrowed(dict),
         })
+    }
+
+    /// One annotation named by its object, as this session shows it: the dictionary of one a person
+    /// added, [`Self::as_shown`] of one the file states, and `None` for one they deleted or an
+    /// object that is no dictionary. [`Self::as_shown`] for a reader that holds no dictionary.
+    pub(crate) fn dictionary_shown(
+        &self,
+        document: &Document,
+        annotation: ObjectId,
+    ) -> Option<Dictionary> {
+        if let Some(added) = self.added.iter().find(|added| added.id == annotation) {
+            return Some(added.dict.clone());
+        }
+        let stated = document.get(annotation);
+        self.as_shown(document, Some(annotation), stated.as_dict()?)
+            .map(std::borrow::Cow::into_owned)
+    }
+
+    /// Whether a person deleted `annotation`, which the file states, in this session.
+    #[must_use]
+    pub fn is_removed(&self, annotation: ObjectId) -> bool {
+        self.removed.contains_key(&annotation)
     }
 
     /// The page an annotation is on and its dictionary, as this session shows it.

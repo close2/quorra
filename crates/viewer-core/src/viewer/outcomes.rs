@@ -38,14 +38,25 @@ impl Place {
 }
 
 impl Viewer {
-    /// Takes the bytes a host was asked for, or says that it declined.
+    /// Takes the bytes a host was asked for on `id`'s behalf, or says that it declined.
+    ///
+    /// The document in front takes the whole of what follows. One behind it takes form data, a
+    /// named page and a decline where it stands ([`Self::deliver`]); a jump moves what the reader
+    /// sees, so the document comes to the front to make one (ADR 9742).
     pub(super) fn supply(
         &mut self,
+        id: DocumentId,
         purpose: Purpose,
         bytes: Option<&[u8]>,
         events: &mut Vec<Event>,
     ) {
-        let Some(id) = self.focused else { return };
+        if !self.documents.contains_key(&id) {
+            return;
+        }
+        if bytes.is_some() && purpose.is_a_jump() && self.focused != Some(id) {
+            self.focused = Some(id);
+            self.announce_page(events);
+        }
         // A decline that finds a file held for §7.6.4.1's password is about that file: its prompt
         // was cancelled or ran out of attempts, and the hold ends here rather than waiting for
         // the next open of any name (ADR 1345).
@@ -57,7 +68,7 @@ impl Viewer {
             self.withdraw(&hold, events);
             return;
         }
-        let Some(open) = self.focused_mut() else {
+        let Some(open) = self.documents.get_mut(&id) else {
             return;
         };
         let outcome = match (purpose, bytes) {
@@ -96,7 +107,7 @@ impl Viewer {
             (Purpose::ThreadDocument, Some(bytes)) => interact::resume_threaded(open, bytes),
             (Purpose::ThreadDocument, None) => interact::decline_threaded(open),
         };
-        self.apply(id, outcome, events);
+        self.deliver(id, outcome, events);
     }
 
     /// Applies §12.7.8's form data a server answered a submission or a fetched import with —
@@ -317,9 +328,8 @@ impl Viewer {
     /// What an outcome about a document behind the one in front can still do: its values, its
     /// sentences, and a redraw when it next comes to the front.
     ///
-    /// Table 253's second file is declined out loud rather than asked for, because
-    /// [`Command::Supply`] answers the document in front and a question on behalf of a document
-    /// nobody is looking at is one nobody can place.
+    /// Table 253's second file is declined out loud rather than asked for, because a question on
+    /// behalf of a document nobody is looking at is one nobody can place.
     fn apply_behind(
         document: DocumentId,
         open: &mut Open,

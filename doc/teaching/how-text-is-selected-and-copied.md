@@ -410,7 +410,7 @@ drag. No host computes a character. Two gestures take the press before the selec
 kept by `viewer_host::Annotating`. With `e`'s arranging mode on, a press and its drag are an
 annotation held, moved or resized (`Query::Annotation`, ADR 8389). With `t`'s rectangle armed or a
 chosen file carried, the press and its drag are §12.5.6.6's free text drawn or §12.5.6.15's icon
-placed, and a press on a free text annotation this session made puts its editor up
+placed, and a press on a free text annotation puts its editor up
 (`Query::FreeTextAt`, ADR 4148). Neither sends a `Command::Pointer` that anchors a selection — in
 every window, the confined one over its worker's answers (ADRs 8397, 8429) and a `quorra_window` for
 its caller (ADRs 8398, 8430) included.

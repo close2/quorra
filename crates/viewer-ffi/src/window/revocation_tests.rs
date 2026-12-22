@@ -117,7 +117,9 @@ fn ask_names_every_location_and_a_no_fetches_nothing() {
     };
     assert!(question.contains(DISTRIBUTION_POINT), "{question}");
     assert!(question.contains(RESPONDER), "{question}");
-    window.answer(false).expect("a question was waiting");
+    window
+        .answer_what_waits(false)
+        .expect("a question was waiting");
     let (said, _) = owed(&mut window);
     assert!(
         said.iter()

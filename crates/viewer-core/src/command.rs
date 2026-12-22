@@ -1030,6 +1030,27 @@ pub enum Command {
         /// The file, or nothing.
         bytes: Option<Vec<u8>>,
     },
+    /// The bytes `document` asked for with [`crate::Event::NeedsFile`], whichever document is in
+    /// front by now.
+    ///
+    /// [`Self::Supply`]'s answer with the event's own name on it, for a host with more than one
+    /// document open: a file is asked for at one moment and answered at another — at `CLAUDE.md`'s
+    /// *ask* level after a person has read a question, and for a document opened behind the front
+    /// after the front was given back — and a file answered to whichever document is in front is
+    /// lost where that one asked for nothing, and is the wrong one's where it did (ADR 9742).
+    ///
+    /// Form data, a named page and a decline reach the document where it stands. A file that is a
+    /// jump ([`Purpose::is_a_jump`]) brings the document to the front first, because what it
+    /// changes is what the reader is looking at. A name no document is open under is answered with
+    /// nothing, as [`Self::Respond`]'s is.
+    SupplyFor {
+        /// The document whose event asked.
+        document: DocumentId,
+        /// What the bytes were wanted for.
+        purpose: Purpose,
+        /// The file, or nothing, as [`Self::Supply`]'s.
+        bytes: Option<Vec<u8>>,
+    },
     /// §12.7.8's form data a server answered [`crate::Event::Submit`]'s request with.
     ///
     /// §12.7.8.1 says FDF "can be used when submitting form data to a server, receiving the
@@ -2097,6 +2118,21 @@ pub enum Purpose {
     /// never, or a document handed to this machine's own handler at the reader's level (ADRs 1368,
     /// 1358, 2171).
     LaunchDocument,
+}
+
+impl Purpose {
+    /// Whether a file supplied for this moves what the reader is looking at: every purpose but the
+    /// two whose file is read *into* the document, §12.7.6.4's form data and §12.7.8's named page.
+    #[must_use]
+    pub const fn is_a_jump(self) -> bool {
+        match self {
+            Self::ImportData | Self::NamedPage => false,
+            Self::TargetRoot
+            | Self::RemoteDocument
+            | Self::ThreadDocument
+            | Self::LaunchDocument => true,
+        }
+    }
 }
 
 /// What a host does with a page whose whole raster would be past [`crate::MAX_PIXELS`] —

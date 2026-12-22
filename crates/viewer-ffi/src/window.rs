@@ -42,6 +42,8 @@ mod archive_tests;
 mod arranging;
 #[cfg(test)]
 mod arranging_tests;
+#[cfg(test)]
+mod asker_tests;
 mod chrome;
 #[cfg(test)]
 mod chrome_tests;
@@ -63,6 +65,8 @@ mod placement;
 mod preferences_tests;
 #[cfg(test)]
 mod print_losses_tests;
+#[cfg(test)]
+mod question_tests;
 mod repainted;
 mod restrictions;
 #[cfg(test)]
@@ -117,6 +121,8 @@ const SIZING: Sizing = Sizing {
 /// the `PRINT` record would carry, and what a "Do not" says (ADR 4829).
 #[derive(Debug)]
 struct HeldPrint {
+    /// The number its question was owed under, which the answer names back (ADR 9741).
+    number: u64,
     /// The document's page count, which the record carries.
     pages: usize,
     /// The fidelity the core granted (ADR 1180).
@@ -142,9 +148,12 @@ pub struct Window {
     scale: f32,
     /// The sentence the status line now says.
     status: String,
-    /// The one question at the *ask* level that is waiting for its answer: one at a time, which
-    /// is `viewer_core::Command::Answer`'s own rule, so a second question replaces the first.
-    question: Option<Asked>,
+    /// The one question at the *ask* level that is waiting for its answer, by the number it was
+    /// owed under: the next is owed once this one is answered, and an answer to another number
+    /// finds nothing here (ADR 9741).
+    question: Option<(u64, Asked)>,
+    /// How many questions this window has owed, which numbers the next.
+    questions_owed: u64,
     /// A granted print held on its losses at the *ask* level, waiting for the answer before its
     /// `PRINT` record is owed (ADR 4829); `None` while no such question is out.
     print_question: Option<HeldPrint>,
@@ -240,6 +249,7 @@ impl Window {
             scale: 1.0,
             status: String::new(),
             question: None,
+            questions_owed: 0,
             print_question: None,
             prompting: None,
             keys_told: pdf_model::view::Keys::default(),
@@ -732,28 +742,60 @@ impl Window {
         Ok(())
     }
 
-    /// The person answered the one question at the *ask* level, carried out as every window
-    /// carries it out (ADR 2105); taking the question is what makes a dialogue closed twice
-    /// answer once.
+    /// The person answered the question owed as `question` at the *ask* level, carried out as
+    /// every window carries it out (ADR 2105); taking the question is what makes a dialogue closed
+    /// twice answer once.
+    ///
+    /// **By number, because the next question is owed before this call returns** (ADR 9741): a
+    /// dialogue answered twice — a click the toolkit delivered late — would otherwise spend its
+    /// second answer on words the person has not read.
     ///
     /// # Errors
     ///
-    /// [`Status::NoAnswer`] where no question is waiting.
-    pub fn answer(&mut self, proceed: bool) -> Result<(), Status> {
-        // The shared half's question first: it puts none while the print's is out
-        // ([`NativeWindow::question_waiting`]), so where both stand, its was owed first.
-        if let Some(about) = self.question.take() {
+    /// [`Status::NoAnswer`] where no question of that number is waiting.
+    pub fn answer_question(&mut self, question: u64, proceed: bool) -> Result<(), Status> {
+        if let Some((_, about)) = self.question.take_if(|(number, _)| *number == question) {
             NativeWindow::answer_the_question(self, about, proceed);
         } else {
-            let held = self.print_question.take().ok_or(Status::NoAnswer)?;
+            let held = self
+                .print_question
+                .take_if(|held| held.number == question)
+                .ok_or(Status::NoAnswer)?;
             if proceed {
                 self.owe_the_print(held.pages, held.fidelity, held.scaling_held);
             } else {
                 self.print_not_sent(&held.declined);
             }
+            viewer_host::PresentationPump::put_up_what_was_held(self);
         }
         self.settle();
         Ok(())
+    }
+
+    /// [`Self::answer_question`] for whichever question is waiting, for a test about what an answer
+    /// does rather than about which question it is for.
+    #[cfg(test)]
+    fn answer_what_waits(&mut self, proceed: bool) -> Result<(), Status> {
+        let print = self.print_question.as_ref().map(|held| held.number);
+        let shared = self.question.as_ref().map(|(number, _)| *number);
+        let number = shared.or(print).ok_or(Status::NoAnswer)?;
+        self.answer_question(number, proceed)
+    }
+
+    /// Owes `text` as the next question, answering the number it is owed under.
+    fn owe_a_question(&mut self, text: String) -> u64 {
+        self.questions_owed = self.questions_owed.saturating_add(1);
+        let number = self.questions_owed;
+        self.owing.owe(Owed::Question { number, text });
+        number
+    }
+
+    /// Lets go of the losses' question of a print that has ended: a yes given later would owe a
+    /// `PRINT` for no standing job (ADR 4829). What waited behind it is owed now.
+    fn forget_the_print_question(&mut self) {
+        if self.print_question.take().is_some() {
+            viewer_host::PresentationPump::put_up_what_was_held(self);
+        }
     }
 
     /// The person chose in ISO 19005's chooser: the target and the profile at these indices, or —
@@ -802,10 +844,7 @@ impl Window {
             viewer_core::ScriptQuestion::Response { password: true, .. }
         );
         self.say(&viewer_host::script_asks::answered(&answer, password));
-        self.dispatch(Command::AnswerScript {
-            document: asked,
-            answer,
-        });
+        NativeWindow::answer_the_script(self, asked, answer);
         self.settle();
         Ok(())
     }
@@ -832,9 +871,8 @@ impl Window {
         if self.state.printing.is_none() {
             return Err(Status::NoAnswer);
         }
-        // A print ended before its losses were answered leaves no question to answer later.
-        self.print_question = None;
         self.finish_the_print();
+        self.forget_the_print_question();
         // An arrival that waited for the job opens now (ADR 4363).
         self.open_the_next();
         self.settle();
@@ -1055,6 +1093,7 @@ impl Window {
                 viewer_host::PrintKey::Ask(command) => self.dispatch(command),
                 viewer_host::PrintKey::End(said) => {
                     self.finish_the_print();
+                    self.forget_the_print_question();
                     self.say(said);
                     self.open_the_next();
                 }
@@ -1103,7 +1142,7 @@ impl Window {
 
     /// One command through the viewer, with what it produced put back on the queue.
     fn run(&mut self, command: Command, queue: &mut VecDeque<Command>) {
-        let supplied = matches!(command, Command::Supply { .. });
+        let supplied = matches!(command, Command::Supply { .. } | Command::SupplyFor { .. });
         // A command that waits behind a turn's read is handed on when the read is in (ADR 2344).
         let Some(events) = self.through_the_viewer(command) else {
             return;
@@ -1387,6 +1426,13 @@ impl NativeWindow for Window {
         }
     }
 
+    fn bring_to_front(&mut self, document: DocumentId, queue: &mut VecDeque<Command>) {
+        if self.take_the_front(document, false) {
+            queue.push_back(Command::Focus(document));
+            self.owing.owe(Owed::Panels);
+        }
+    }
+
     fn password_required(&mut self, document: DocumentId) {
         if !viewer_host::documents::may_ask_about(&mut self.state.arrivals, document, DOCUMENT) {
             self.say(&viewer_host::documents::not_asked(document));
@@ -1426,7 +1472,8 @@ impl NativeWindow for Window {
     /// GTK's rule where its dialogue chose no range. The decision is
     /// [`viewer_host::printing::hold`], the one every print route takes (ADR 4797), at the level
     /// the restrictions menu and `QUORRA_POLICY_PRINT_LOSSES` set. An *ask* is owed as a question
-    /// and the record waits for [`Window::answer`]; a refusal, or a "Do not", ends the print here.
+    /// and the record waits for [`Window::answer_question`]; a refusal, or a "Do not", ends the
+    /// print here.
     fn print(
         &mut self,
         pages: usize,
@@ -1446,18 +1493,19 @@ impl NativeWindow for Window {
                 self.owe_the_print(pages, fidelity, scaling_held);
             }
             viewer_host::printing::Held::Ask { question, declined } => {
+                let number = self.owe_a_question(format!(
+                    "{}\n\n{}\n\n{}",
+                    viewer_host::printing::PRINT_LOSSES_TITLE,
+                    question.reasons,
+                    question.choice
+                ));
                 self.print_question = Some(HeldPrint {
+                    number,
                     pages,
                     fidelity,
                     scaling_held,
                     declined,
                 });
-                self.owing.owe(Owed::Question(format!(
-                    "{}\n\n{}\n\n{}",
-                    viewer_host::printing::PRINT_LOSSES_TITLE,
-                    question.reasons,
-                    question.choice
-                )));
             }
             viewer_host::printing::Held::Refuse(said) => self.print_not_sent(&said),
         }
@@ -1472,16 +1520,22 @@ impl NativeWindow for Window {
     fn look_for_answers(&mut self) {}
 
     /// Held, and owed as one record: its two paragraphs joined by an empty line, as `viewer-qt`
-    /// joins them for its one label; answered with `quorra_window_answer`.
+    /// joins them for its one label; answered with `quorra_window_answer_question`.
     fn put_the_question(&mut self, about: Asked, words: &viewer_host::Question) {
         let text = format!("{}\n\n{}", words.reasons, words.choice);
-        self.question = Some(about);
-        self.owing.owe(Owed::Question(text));
+        let number = self.owe_a_question(text);
+        self.question = Some((number, about));
     }
 
     /// One question at a time, as `viewer-qt`'s one dialogue holds it.
     fn question_waiting(&self) -> bool {
         self.question.is_some() || self.print_question.is_some()
+    }
+
+    /// One script's question at a time: the record names its document, and the window holds the
+    /// one the answer to it is for.
+    fn script_question_waiting(&self) -> bool {
+        self.script.is_some()
     }
 
     /// Held, and owed as one record in Adobe's numbers (ADR 2060 decision 5): a dialogue of its

@@ -136,7 +136,7 @@ internal sealed class WindowDialogs
                 card.Content = Text(record.Text);
                 card.PrimaryButtonText = "Allow";
                 card.CloseButtonText = "Decline";
-                answer = (open, result) => open.Answer(result == ContentDialogResult.Primary);
+                answer = (open, result) => open.Answer(record.Question, result == ContentDialogResult.Primary);
                 break;
             case Native.QUORRA_OWED_ARCHIVE:
                 ArchiveChoice choice = record.Archive ?? throw new QuorraException("an archive card has no choices");
@@ -320,7 +320,7 @@ internal sealed class WindowDialogs
         switch (record.Kind)
         {
             case Native.QUORRA_OWED_PASSWORD: open.Password(record.Document, null); break;
-            case Native.QUORRA_OWED_QUESTION: open.Answer(false); break;
+            case Native.QUORRA_OWED_QUESTION: open.Answer(record.Question, false); break;
             case Native.QUORRA_OWED_ARCHIVE: open.Archive(-1, -1); break;
             case Native.QUORRA_OWED_SCRIPT:
                 open.AnswerScript(record.Document, Native.QUORRA_SCRIPT_ANSWER_UNANSWERABLE); break;

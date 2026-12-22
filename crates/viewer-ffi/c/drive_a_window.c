@@ -95,6 +95,7 @@ struct seen {
     char title[256];
     char said[512];
     char question[512];
+    uint64_t question_number;
     /* How many sentences said that a held print sent nothing (ADR 4829). */
     int not_printed;
     /* A window of this program's own for Table 147's placement: its inner size, which is the
@@ -171,6 +172,12 @@ static int act_on_what_is_owed(quorra_window *window, struct seen *seen)
             break;
         }
         case QUORRA_OWED_QUESTION:
+            if (!check("quorra_owed_question",
+                       quorra_owed_question(owed, index, &seen->question_number))) {
+                free(text);
+                quorra_owed_free(owed);
+                return 0;
+            }
             seen->questions += 1;
             snprintf(seen->question, sizeof seen->question, "%s", text);
             break;
@@ -872,13 +879,14 @@ static int the_form(const char *path)
     /* The question's two paragraphs, the reasons and the choice, joined by an empty line. */
     const char *choice = strstr(seen.question, "\n\n");
     printf("window question: %.50s | %.60s\n", seen.question, choice == NULL ? "" : choice + 2);
-    if (!check("quorra_window_answer", quorra_window_answer(window, false))
+    if (!check("quorra_window_answer_question",
+                  quorra_window_answer_question(window, seen.question_number, false))
         || !act_on_what_is_owed(window, &seen)) {
         quorra_window_free(window);
         return 0;
     }
     printf("window answered no: %s\n", seen.said);
-    int32_t again = quorra_window_answer(window, false);
+    int32_t again = quorra_window_answer_question(window, seen.question_number, false);
     printf("a second answer: %s\n", quorra_status_message(again));
     int32_t unasked = quorra_window_password(window, 1, "secret");
     printf("a password nobody asked for: %s\n", quorra_status_message(unasked));
@@ -1439,7 +1447,8 @@ static int the_held_question(const char *path)
     bool after = true;
     if (!press(window, QUORRA_KEY_ESCAPE, false, &act, &seen)
         || !check("quorra_window_full_screen", quorra_window_full_screen(window, &after))
-        || !check("quorra_window_answer", quorra_window_answer(window, false))
+        || !check("quorra_window_answer_question",
+                  quorra_window_answer_question(window, seen.question_number, false))
         || !act_on_what_is_owed(window, &seen)) {
         quorra_window_free(window);
         return 0;
@@ -1478,7 +1487,8 @@ static int enforced_window(const char *path, uint32_t level, const char *name, i
     }
     int asked = seen.questions;
     if (answer >= 0
-        && (!check("quorra_window_answer", quorra_window_answer(window, answer == 1))
+        && (!check("quorra_window_answer_question",
+                   quorra_window_answer_question(window, seen.question_number, answer == 1))
             || !act_on_what_is_owed(window, &seen))) {
         quorra_window_free(window);
         return 0;
@@ -1689,7 +1699,8 @@ static int held_window(const char *path, uint32_t level, const char *name, int a
     int before = seen.prints;
     int names = asked > 0 && strstr(seen.question, "object 4") != NULL;
     if (answer >= 0 && asked > 0
-        && (!check("quorra_window_answer", quorra_window_answer(window, answer == 1))
+        && (!check("quorra_window_answer_question",
+                   quorra_window_answer_question(window, seen.question_number, answer == 1))
             || !act_on_what_is_owed(window, &seen))) {
         quorra_window_free(window);
         return 0;

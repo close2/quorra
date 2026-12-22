@@ -316,6 +316,10 @@ private:
     bool was_;
 };
 
+/// How long a question waits before it is put again where the host is in use: short enough not to be
+/// seen, and not a spin while a nested event loop holds the host.
+constexpr int kAskAgainMs = 50;
+
 /// One quadrilateral as a closed path, in the logical pixels Qt paints in.
 QPainterPath pathOf(const QtQuad& quad, qreal scale)
 {
@@ -4495,6 +4499,9 @@ void MainWindow::placeControls()
 void MainWindow::askAQuestion()
 {
     if (busy_) {
+        // Asked again rather than dropped: the host holds the question until it is answered, and
+        // every later one waits behind it (ADR 9741).
+        QTimer::singleShot(kAskAgainMs, this, [this] { askAQuestion(); });
         return;
     }
     QDialog dialog(this);
@@ -4599,6 +4606,15 @@ void MainWindow::chooseAnArchive()
 void MainWindow::askForAScript()
 {
     if (busy_) {
+        // For `askAQuestion`'s reason.
+        QTimer::singleShot(kAskAgainMs, this, [this] { askForAScript(); });
+        return;
+    }
+    if (host_->script_question_buttons().empty()) {
+        // Withdrawn before this dialogue could go up; the host is told that it is not (ADR 9741).
+        Busy guard(busy_);
+        host_->answer_script_question(-1, rust::Str());
+        applyUpdates();
         return;
     }
     QDialog dialog(this);
@@ -4770,6 +4786,8 @@ void MainWindow::buildRestrictionsMenu()
 void MainWindow::askForAPassword()
 {
     if (busy_) {
+        // For `askAQuestion`'s reason: the document waits for its password.
+        QTimer::singleShot(kAskAgainMs, this, [this] { askForAPassword(); });
         return;
     }
     QDialog dialog(this);
@@ -5058,6 +5076,40 @@ rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen)
             fail(QStringLiteral("a dropped file left %1 documents open, not %2")
                      .arg(static_cast<qulonglong>(window.host_->documents().size()))
                      .arg(static_cast<qulonglong>(before + 1)));
+        }
+    }
+
+    // A dialogue whose turn comes while a call into the host runs goes up once the host is free: a
+    // question dropped here would hold every later one behind it (ADR 9741). A script's question
+    // withdrawn by then leaves no dialogue to put up.
+    {
+        const auto wentUp = [&window](void (MainWindow::*ask)()) {
+            window.busy_ = true;
+            (window.*ask)();
+            window.busy_ = false;
+            bool up = false;
+            QTimer look;
+            look.setInterval(10);
+            QEventLoop waiting;
+            QObject::connect(&look, &QTimer::timeout, &waiting, [&up] {
+                if (auto* dialogue = qobject_cast<QDialog*>(QApplication::activeModalWidget())) {
+                    up = true;
+                    dialogue->reject();
+                }
+            });
+            look.start();
+            QTimer::singleShot(500, &waiting, &QEventLoop::quit);
+            waiting.exec();
+            return up;
+        };
+        if (!wentUp(&MainWindow::askAQuestion)) {
+            fail(QStringLiteral("a question asked while the host was in use never went up"));
+        }
+        if (!wentUp(&MainWindow::askForAPassword)) {
+            fail(QStringLiteral("a password asked for while the host was in use never went up"));
+        }
+        if (wentUp(&MainWindow::askForAScript)) {
+            fail(QStringLiteral("a script's question that was withdrawn went up empty"));
         }
     }
 

@@ -89,14 +89,59 @@ fn a_close_over_unsaved_work_is_said() {
     let _ = std::fs::remove_file(&second_path);
 }
 
-/// **Escape's abort says what went with the worker** (review 3174's H04), and the mark, which would
+/// **Escape over an idle worker ends nothing**: no wait is said to be long, so the key has its
+/// shared meaning, and the worker that holds the edit is still there with it (ADR 9747).
+#[gtk4::test]
+fn escape_with_nothing_drawing_keeps_the_worker_and_the_edit() {
+    let (window, path) = an_edited_window("unsaved-escape");
+    let pid = the_workers_process(&window.borrow()).expect("it has a worker");
+    window
+        .borrow_mut()
+        .pressed(Key::Escape, ModifierType::empty());
+    settled(&window);
+    assert!(
+        window.borrow().stopped.is_none(),
+        "{:?}",
+        window.borrow().stopped
+    );
+    assert_eq!(the_workers_process(&window.borrow()), Some(pid));
+    assert!(window.borrow().edits.unsaved(), "the edit is still there");
+    let _ = std::fs::remove_file(&path);
+}
+
+/// **`z` undoes and `y` does again**, as in every other window (ADR 9748): the worker's log goes
+/// back to the file as it was, which has nothing unsaved, and forward to the edit.
+#[gtk4::test]
+fn undo_and_redo_reach_the_worker() {
+    let (window, path) = an_edited_window("unsaved-undo");
+    assert!(window.borrow().edits.unsaved(), "control");
+    assert!(window.borrow_mut().pressed(Key::z, ModifierType::empty()));
+    settled(&window);
+    assert!(!window.borrow().edits.unsaved(), "undone");
+    assert!(window.borrow_mut().pressed(Key::y, ModifierType::empty()));
+    settled(&window);
+    assert!(window.borrow().edits.unsaved(), "done again");
+    let _ = std::fs::remove_file(&path);
+}
+
+/// A key the shared table binds and this window does not carry out is said, not passed over
+/// (ADR 9748): `m`, §12.9's measuring.
+#[gtk4::test]
+fn a_key_this_window_does_not_carry_out_is_said() {
+    let (window, path) = an_edited_window("unsaved-measure");
+    window.borrow_mut().said = None;
+    assert!(window.borrow_mut().pressed(Key::m, ModifierType::empty()));
+    let said = said(&window).expect("the window says something");
+    assert!(said.contains("does not do"), "{said}");
+    let _ = std::fs::remove_file(&path);
+}
+
+/// **The abort says what went with the worker** (review 3174's H04), and the mark, which would
 /// claim work that is no longer anywhere, comes off.
 #[gtk4::test]
 fn an_abort_over_unsaved_work_says_it_is_lost() {
     let (window, path) = an_edited_window("unsaved-abort");
-    window
-        .borrow_mut()
-        .pressed(Key::Escape, ModifierType::empty());
+    window.borrow_mut().abort();
     assert!(window.borrow().stopped.is_some());
     assert_eq!(said(&window).as_deref(), Some(unsaved::LOST));
     let title = title(&window);

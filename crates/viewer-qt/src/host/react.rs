@@ -105,7 +105,7 @@ impl Host {
         if viewer_accessibility::republishes(&command) {
             self.spoken = None;
         }
-        let supplied = matches!(command, Command::Supply { .. });
+        let supplied = matches!(command, Command::Supply { .. } | Command::SupplyFor { .. });
         // A command that waits behind a turn's read is handed on when the read is in (ADR 2344).
         let Some(events) = self.through_the_viewer(command) else {
             return;

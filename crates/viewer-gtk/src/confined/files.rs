@@ -188,6 +188,7 @@ impl ConfinedWindow {
             viewer_host::Remote::Ask { path, question } => {
                 let me = self.me.clone();
                 let asked = Asked::RemoteDocument {
+                    document: super::DOCUMENT,
                     purpose,
                     name: name.to_owned(),
                     path: path.clone(),
@@ -478,6 +479,7 @@ impl ConfinedWindow {
             viewer_host::policy::Importing::Ask(question) => {
                 let me = self.me.clone();
                 let asked = Asked::Import {
+                    document: super::DOCUMENT,
                     purpose,
                     name: name.to_owned(),
                 };

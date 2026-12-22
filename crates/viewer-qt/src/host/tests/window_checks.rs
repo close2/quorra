@@ -23,6 +23,8 @@ fn one_application_at_a_time() -> MutexGuard<'static, ()> {
 /// chooser is open is not written to; a sentence quoting a document is shown as the characters it
 /// is; a right or a middle button presses nothing; the toolbar's buttons have names (ADRs
 /// 4043–4046); a dropped file opens and a dropped web address is refused by name (ADR 4149).
+/// And a question or a password prompt whose turn comes while the host is in use goes up when it is
+/// free, where a script's question withdrawn by then does not (ADR 9741).
 #[test]
 fn the_window_holds_no_dead_field_and_reads_no_document_as_markup() {
     // Canonical, because a file dialogue reads `..` in a selected name as a name of its own.

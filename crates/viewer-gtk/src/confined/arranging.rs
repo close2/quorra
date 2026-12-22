@@ -50,7 +50,7 @@ impl ConfinedWindow {
 
     /// Delete: the held annotation's `Edit::Delete`, or the sentence that nothing is held.
     pub(super) fn delete_held(&mut self) {
-        match self.arranging.annotating.delete_held() {
+        match self.arranging.annotating.delete_held(&self.heard) {
             Some(command) => self.dispatch(command),
             None => self.say(viewer_host::annotating::NOTHING_HELD),
         }

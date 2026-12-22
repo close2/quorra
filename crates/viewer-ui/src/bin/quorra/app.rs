@@ -91,6 +91,8 @@ pub(crate) enum Pending {
     },
     /// A file a document named, answered by reading it and supplying it (ADRs 1227, 1239).
     RemoteDocument {
+        /// The document that named it, which the file is supplied to.
+        document: viewer_core::DocumentId,
         /// Which of the three purposes asked, so that the answer goes back to the right one.
         purpose: viewer_core::Purpose,
         /// The file as the *document* named it, for the sentence a decline prints.
@@ -108,13 +110,19 @@ pub(crate) enum Pending {
     },
     /// §12.7.6.4's file beside the document, read and supplied on a `yes` (ADR 3991).
     Import {
+        /// The document that asked, whose directory the file is looked for in and whose fields it
+        /// fills.
+        document: viewer_core::DocumentId,
         /// Which purpose asked, so that the answer goes back to the right one.
         purpose: viewer_core::Purpose,
         /// The file as the *document* named it.
         name: String,
     },
     /// Table 29's `/PageMode /FullScreen`, presented on a `yes` (ADR 3991).
-    FullScreen,
+    FullScreen {
+        /// The document whose catalog asked.
+        document: viewer_core::DocumentId,
+    },
     /// A conversion to ISO 19005 whose confined worker is missing, run in this process on a
     /// `yes` and not at all on a `no`; the conversion is held by the window's converter (ADR 4443).
     Unconfined,
@@ -216,6 +224,17 @@ pub(crate) struct Showing {
     pub(crate) choosing: Option<Choosing>,
     /// The drop-down list asked for and not yet granted.
     pub(crate) list_asked: Option<Choosing>,
+    /// `e`'s mode and the annotation held in it. An annotation is held by its object number, and
+    /// two documents of one producer number theirs alike, so what is held in this one is never
+    /// moved or deleted in another (ADR 9746).
+    pub(crate) arranging: viewer_host::Annotating,
+    /// The free text rectangle being drawn on this document's page.
+    pub(crate) drawing: Option<Drawing>,
+    /// The line a file is attached to this document or removed from it by.
+    pub(crate) filing: crate::filing::Filing,
+    /// How many of this document's signed revisions Shift with `o` has opened, which says which
+    /// signature the next press takes (ADR 3992).
+    pub(crate) signed_shown: usize,
 }
 
 #[expect(
@@ -234,8 +253,8 @@ pub(crate) struct App {
     /// The documents a reader named that are still to open beside this one — the command line's
     /// later paths and the ones typed after Ctrl + O — one at a time (`viewer_host::Arrivals`).
     pub(crate) arrivals: viewer_host::Arrivals,
-    /// How many signed revisions Shift with `o` has opened in this window, which says which
-    /// signature the next press takes (ADR 3992).
+    /// How many signed revisions Shift with `o` has opened of the document in front, which says
+    /// which signature the next press takes (ADR 3992).
     pub(crate) signed_shown: usize,
     /// Whether the next of [`App::arrivals`] may start, which the loop answers when it next waits.
     ///
@@ -574,9 +593,9 @@ pub(crate) struct App {
     /// the event loop than the one that put it up — and `None` while nothing is outstanding, so
     /// that a card dismissed twice answers once.
     pub(crate) asked: Option<Pending>,
-    /// The cards a document raised while the window presented full screen, in the order raised,
-    /// put up once it has left ([`crate::presentation::HeldCard`], ADR 2329).
-    pub(crate) held: std::collections::VecDeque<crate::presentation::HeldCard>,
+    /// The cards documents raised and this window has not put up yet, in the order raised: held
+    /// while it presents full screen (ADR 2329) and while another card is up (ADR 9741).
+    pub(crate) held: viewer_host::question_queue::QuestionQueue<Pending>,
     /// When a script's question on the card stops being asked if nobody answers it, where one is
     /// up: the loop wakes then and sends a tick of no time, so that the viewer asks and the card
     /// is dropped as the wait runs out rather than at the person's next key (ADR 1643).
@@ -1039,7 +1058,7 @@ impl App {
             typing_language,
             refresher: viewer_host::trusted_list_fetch::Refresher::new(),
             asked: None,
-            held: std::collections::VecDeque::new(),
+            held: viewer_host::question_queue::QuestionQueue::default(),
             script_wait: None,
             script_ticker: viewer_host::script_timers::Ticker::default(),
             refused: viewer_ui::chrome::Refusal::default(),
@@ -1225,6 +1244,10 @@ impl App {
             obscured: self.obscured.take(),
             choosing: self.choosing.take(),
             list_asked: self.list_asked.take(),
+            arranging: std::mem::take(&mut self.arranging),
+            drawing: self.drawing.take(),
+            filing: std::mem::take(&mut self.filing),
+            signed_shown: std::mem::take(&mut self.signed_shown),
         }
     }
 
@@ -1251,6 +1274,10 @@ impl App {
             obscured,
             choosing,
             list_asked,
+            arranging,
+            drawing,
+            filing,
+            signed_shown,
         } = showing;
         self.presenting = presenting;
         self.uncentred = uncentred;
@@ -1272,19 +1299,36 @@ impl App {
         self.obscured = obscured;
         self.choosing = choosing;
         self.list_asked = list_asked;
+        self.arranging = arranging;
+        self.drawing = drawing;
+        self.filing = filing;
+        self.signed_shown = signed_shown;
     }
 
     /// Takes the keyboard out of whatever field of the document in front had it, and what was
-    /// typed into a password field with it.
+    /// typed into a password field with it; the line a file is attached or removed by; and what
+    /// the find bar says of the document it searched.
     ///
     /// Every one of these is found again by a field's name or by an index into one document's
     /// lists, and two documents may name a field alike, so none may outlive its document's turn
-    /// in front (ADR 9603).
+    /// in front (ADR 9603). A file's line names an attached file of one document, or places a
+    /// chosen one on it, and a count of matches is one document's (ADR 9746).
     fn put_the_keyboard_away(&mut self) {
         self.typing = None;
         self.obscured = None;
         self.choosing = None;
         self.list_asked = None;
+        self.filing = crate::filing::Filing::default();
+        self.find.note.clear();
+    }
+
+    /// Lets go of what a person held of the page and of how far its signed revisions were gone
+    /// through, where another document takes this one's place in its tab: a held annotation is an
+    /// object number, and the number is another annotation's there (ADR 9746).
+    pub(crate) fn let_go_of_the_document(&mut self) {
+        self.arranging = viewer_host::Annotating::default();
+        self.drawing = None;
+        self.signed_shown = 0;
     }
 
     /// Brings the strip's own picture level with what this window holds.
@@ -1321,6 +1365,23 @@ impl App {
         self.take_the_lists();
         self.retitle();
         self.redraw();
+    }
+
+    /// Whether a tab still holds `document`: a question waits for its answer longer than a tab
+    /// need stand.
+    pub(crate) fn is_open(&self, document: viewer_core::DocumentId) -> bool {
+        self.documents.index_of(document).is_some()
+    }
+
+    /// The directory `document`'s own file is in, which a file it names is resolved against — the
+    /// asking document's, whichever is in front (§7.11.2's relative file specifications).
+    pub(crate) fn directory_of(&mut self, document: viewer_core::DocumentId) -> Option<PathBuf> {
+        if self.documents.focused() == document {
+            return self.directory.clone();
+        }
+        self.documents
+            .parked_mut(document)
+            .and_then(|showing| showing.directory.clone())
     }
 
     /// Whether the strip of tabs may be shown: not under Table 29's `FullScreen`.
@@ -1427,6 +1488,10 @@ impl App {
             obscured: None,
             choosing: None,
             list_asked: None,
+            arranging: viewer_host::Annotating::default(),
+            drawing: None,
+            filing: crate::filing::Filing::default(),
+            signed_shown: 0,
         };
         // One opened behind gives the front back in this same turn, and a person typing in the
         // front one goes on typing.
@@ -1483,6 +1548,7 @@ impl App {
             viewer_host::Close::Unknown => self.unpark(parked),
             viewer_host::Close::Done { state, focused } => {
                 self.unpark(parked);
+                self.find.note.clear();
                 let label = viewer_host::documents::label(&state.path);
                 drop(state);
                 self.kept.forget(closing);
@@ -1859,7 +1925,8 @@ impl App {
         }
         self.report_unobeyable_chrome();
         if let Some(question) = asked {
-            self.put_a_question(Pending::FullScreen, &question);
+            let document = self.documents.focused();
+            self.put_a_question(Pending::FullScreen { document }, &question);
         } else if self.presenting.full_screen()
             || opening.mode != pdf_model::viewer_preferences::PageMode::FullScreen
         {

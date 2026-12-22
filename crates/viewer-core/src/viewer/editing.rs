@@ -418,8 +418,17 @@ impl Viewer {
             events.push(refused);
             return;
         }
-        let Some((drag, dropped)) = self.mapped(&edit) else {
-            return;
+        let (drag, dropped) = match self.mapped(&edit) {
+            Ok(mapped) => mapped,
+            Err(Unplaced::OffThePages) => return,
+            Err(Unplaced::OnTwoPages(note)) => {
+                events.push(Event::Reported {
+                    document: id,
+                    page: None,
+                    notes: vec![note.to_owned()],
+                });
+                return;
+            }
         };
         let Some(open) = self.focused_mut() else {
             return;
@@ -482,50 +491,47 @@ impl Viewer {
         }
     }
 
-    /// The viewport points an edit names, mapped into the page's default user space: a drag's two
-    /// ends and a dropped point, each `None` for an edit that names neither. `None` altogether where
-    /// a point the edit needs is on no page, or a move's ends are on two.
-    fn mapped(&self, edit: &crate::command::Edit) -> Option<Mapped> {
+    /// The viewport points an edit names, mapped into the default user space of the page they are
+    /// on: a drag's two ends and a dropped point, each `None` for an edit that names neither.
+    ///
+    /// A drag is one page's or it is refused: two ends on two pages are in two spaces, and a
+    /// rectangle or a displacement between them is on neither page.
+    ///
+    /// # Errors
+    ///
+    /// [`Unplaced`] where a point the edit needs is on no page, or a drag's two ends are on two.
+    fn mapped(&self, edit: &crate::command::Edit) -> Result<Mapped, Unplaced> {
         // §12.5.6.6's rectangle and §12.5.6.15's point are measured in the viewport, and the map
         // out of it needs the viewport's size and the display's scale — this type's rather than
         // an open document's. Taken before the mutable borrow, because the two cannot be held at
         // once.
-        Some(match edit {
-            crate::command::Edit::FreeText { from, to, .. } => {
-                let open = self.focused()?;
-                let (Some((_, from)), Some((_, to))) =
-                    (self.user_space(open, *from), self.user_space(open, *to))
-                else {
-                    return None;
-                };
-                (Some([from, to]), None)
-            }
-            // A move's two ends, each into the page's default user space; a drag that leaves the
-            // page it began on moves nothing, since the two ends are then in two spaces.
-            crate::command::Edit::Move { from, to, .. }
-            | crate::command::Edit::Resize { from, to, .. } => {
-                let open = self.focused()?;
-                let (Some((from_page, from)), Some((to_page, to))) =
-                    (self.user_space(open, *from), self.user_space(open, *to))
-                else {
-                    return None;
-                };
-                if from_page != to_page {
-                    return None;
-                }
-                (Some([from, to]), None)
-            }
+        let (from, to, two_pages) = match edit {
+            crate::command::Edit::FreeText { from, to, .. } => (*from, *to, BOX_ON_TWO_PAGES),
+            crate::command::Edit::Move { from, to, .. } => (*from, *to, MOVE_ACROSS_PAGES),
+            crate::command::Edit::Resize { from, to, .. } => (*from, *to, SIZE_ACROSS_PAGES),
             crate::command::Edit::Attach {
                 home: crate::command::AttachHome::Page { at },
                 ..
             }
             | crate::command::Edit::Note { at, .. } => {
-                let open = self.focused()?;
-                let dropped = self.user_space(open, *at)?;
-                (None, Some(dropped))
+                let dropped = self
+                    .focused()
+                    .and_then(|open| self.user_space(open, *at))
+                    .ok_or(Unplaced::OffThePages)?;
+                return Ok((None, Some(dropped)));
             }
-            _ => (None, None),
-        })
+            _ => return Ok((None, None)),
+        };
+        let open = self.focused().ok_or(Unplaced::OffThePages)?;
+        let (Some((page, from)), Some((other, to))) =
+            (self.user_space(open, from), self.user_space(open, to))
+        else {
+            return Err(Unplaced::OffThePages);
+        };
+        if page != other {
+            return Err(Unplaced::OnTwoPages(two_pages));
+        }
+        Ok((Some((page, [from, to])), None))
     }
 
     /// [`Command::Answer`]: settles the edit [`Event::Asking`] held.
@@ -1379,9 +1385,32 @@ pub(super) fn stricter(
     }
 }
 
-/// An edit's drag, already in default user space, and its dropped point with the page's index —
-/// what `Open::resolve` takes beside the edit.
-type Mapped = (Option<[(f32, f32); 2]>, Option<(usize, (f32, f32))>);
+/// An edit's drag and its dropped point, already in default user space, each with the index of the
+/// page it is on — what `Open::resolve` takes beside the edit.
+type Mapped = (
+    Option<(usize, [(f32, f32); 2])>,
+    Option<(usize, (f32, f32))>,
+);
+
+/// Why an edit's points place nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unplaced {
+    /// A point the edit needs is on no page. A host that offers the gesture sees the pointer leave
+    /// the page, so nothing is said here.
+    OffThePages,
+    /// The drag's two ends are on two pages, and the sentence that says what was not done.
+    OnTwoPages(&'static str),
+}
+
+/// What is said of a free text box drawn over two pages.
+const BOX_ON_TWO_PAGES: &str = "the two corners of the text box are on two pages, and an \
+     annotation belongs to one page (ISO 32000-2 §12.5.2) — nothing was added";
+/// What is said of an annotation dragged from one page onto another.
+const MOVE_ACROSS_PAGES: &str = "the annotation was dragged onto another page, and a move keeps \
+     it on its own — nothing was moved";
+/// What is said of an annotation's corner dragged onto another page.
+const SIZE_ACROSS_PAGES: &str = "the annotation's corner was dragged onto another page, and its \
+     rectangle is on one — nothing was resized";
 
 /// Which of §7.6.4.1's operations an [`crate::Edit`] is.
 ///

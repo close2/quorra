@@ -848,6 +848,9 @@ pub(super) fn attached_files(
     open: &Open,
     annotation: ObjectId,
 ) -> Vec<pdf_model::attachment::Attachment> {
+    if open.view.is_removed(annotation) {
+        return Vec::new();
+    }
     let object = open.document.get(annotation);
     let Some(dict) = object.as_dict() else {
         return Vec::new();

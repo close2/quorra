@@ -32,7 +32,8 @@ pub enum OwedKind {
     /// a line feed, then the attempt counted); answered with `quorra_window_password`.
     Password = 3,
     /// The one question at `CLAUDE.md`'s *ask* level, worded as `quorra_owed_text` (the reasons,
-    /// an empty line, then the choice); answered with `quorra_window_answer`.
+    /// an empty line, then the choice) and numbered by `quorra_owed_question`; answered with
+    /// `quorra_window_answer_question`.
     Question = 4,
     /// `quorra_owed_text` is to be put on the platform's clipboard.
     Clipboard = 5,
@@ -201,7 +202,12 @@ pub(crate) enum Owed {
         words: String,
     },
     /// The one question at the *ask* level.
-    Question(String),
+    Question {
+        /// The number the answer names it by (ADR 9741).
+        number: u64,
+        /// What it says.
+        text: String,
+    },
     /// Text for the clipboard.
     Clipboard(String),
     /// The system sound.
@@ -279,7 +285,7 @@ impl Owed {
             Self::Repaint(_) => OwedKind::Repaint,
             Self::Title(_) => OwedKind::Title,
             Self::Password { .. } => OwedKind::Password,
-            Self::Question(_) => OwedKind::Question,
+            Self::Question { .. } => OwedKind::Question,
             Self::Clipboard(_) => OwedKind::Clipboard,
             Self::Beep => OwedKind::Beep,
             Self::Panels => OwedKind::Panels,
@@ -308,7 +314,6 @@ impl Owed {
         match self {
             Self::Said(text)
             | Self::Title(text)
-            | Self::Question(text)
             | Self::Clipboard(text)
             | Self::OpenFile(text)
             | Self::OpenUri(text)
@@ -316,6 +321,7 @@ impl Owed {
             | Self::FreshCopy(text)
             | Self::TypingLanguage(text)
             | Self::FreeText(text)
+            | Self::Question { text, .. }
             | Self::Password { words: text, .. }
             | Self::Script { title: text, .. }
             | Self::Print { words: text, .. }
@@ -478,6 +484,19 @@ impl Owing {
             Some(Owed::Archive {
                 target, profile, ..
             }) => Ok((*target, *profile)),
+            Some(_) => Err(crate::Status::WrongKind),
+        }
+    }
+
+    /// The number of the question at `index`, which `quorra_window_answer_question` names it by.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::document`], for a kind that is not a question at the *ask* level.
+    pub fn question(&self, index: usize) -> Result<u64, crate::Status> {
+        match self.records.get(index) {
+            None => Err(crate::Status::OutOfRange),
+            Some(Owed::Question { number, .. }) => Ok(*number),
             Some(_) => Err(crate::Status::WrongKind),
         }
     }

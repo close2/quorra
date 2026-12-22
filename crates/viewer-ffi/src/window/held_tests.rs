@@ -90,7 +90,9 @@ fn a_question_raised_while_presenting_waits_until_the_presentation_ends() {
         1,
         "one dialogue: the second waits for the first's answer"
     );
-    window.answer(false).expect("a question was waiting");
+    window
+        .answer_what_waits(false)
+        .expect("a question was waiting");
     assert_eq!(questions(&mut window), 1, "the second follows the answer");
     assert_eq!(window.state.pump.held(), 0);
     std::fs::remove_file(&path).expect("the fixture is removed");

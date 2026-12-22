@@ -36,6 +36,11 @@ mod keyed_on_no_id;
 )]
 mod pcm_stream;
 
+#[path = "headless/held_annotation.rs"]
+mod held_annotation;
+#[path = "headless/two_questions.rs"]
+mod two_questions;
+
 /// A file under the system's temporary directory, named for this process and `name`.
 fn temporary(name: &str) -> PathBuf {
     std::env::temp_dir().join(format!("quorra-headless-{}-{name}", std::process::id()))

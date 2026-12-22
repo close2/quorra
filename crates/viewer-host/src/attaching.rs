@@ -155,6 +155,11 @@ pub fn names_of<A: ListedFile>(files: &[A]) -> Vec<String> {
 pub const NOTHING_TO_DETACH: &str =
     "this document has no attached file to remove (ISO 32000-2 §7.11.4)";
 
+/// Said where a removal is answered after another file took the front: the list was the first
+/// file's, and a file of the same name attached to this one was never offered (ADR 9743).
+pub const OFFERED_BY_ANOTHER: &str = "nothing was removed: the list was of the files attached \
+                                       to a document that is no longer in front";
+
 /// The edit that takes the file filed under `name` out of the document.
 #[must_use]
 pub fn detach(name: &str) -> Command {

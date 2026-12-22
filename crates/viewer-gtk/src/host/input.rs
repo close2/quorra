@@ -419,10 +419,7 @@ impl Host {
                 self.refresh_chrome();
             }
             viewer_host::WindowAct::DeleteHeld => {
-                match self.state.showing.annotating.delete_held() {
-                    Some(command) => self.dispatch(command),
-                    None => self.say(viewer_host::annotating::NOTHING_HELD),
-                }
+                self.delete_held();
                 self.refresh_chrome();
             }
             viewer_host::WindowAct::Print => self.ask_to_print(),

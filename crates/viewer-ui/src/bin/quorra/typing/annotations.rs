@@ -78,7 +78,7 @@ impl App {
                 let middle = (f32::midpoint(from.0, at.0), f32::midpoint(from.1, at.1));
                 self.typing = self.aim_at_free_text(middle);
                 if self.typing.is_none() {
-                    println!("note: that rectangle has no area, so there is nothing to type in");
+                    println!("note: {}", viewer_host::annotating::NO_FREE_TEXT);
                 }
                 self.redraw();
             }

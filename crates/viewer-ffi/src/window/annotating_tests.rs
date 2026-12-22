@@ -163,6 +163,43 @@ fn a_carried_file_is_placed_where_the_next_press_is_through_the_window() {
     );
 }
 
+/// **A removal is answered for the file it was offered for** (ADR 9743): two documents each with an
+/// attachment of one name, the first's offered and answered once the second is in front, lose
+/// nothing and the window says why.
+#[test]
+fn a_removal_offered_for_one_document_takes_nothing_out_of_another() {
+    let mut window = opened("detach-first");
+    let filed = std::env::temp_dir().join(format!("quorra-both-{}.txt", std::process::id()));
+    std::fs::write(&filed, b"attached to both\n").expect("the test's file writes");
+    window.attach_chosen(&filed, false);
+    let beside = std::env::temp_dir().join(format!(
+        "quorra-annotating-detach-second-{}.pdf",
+        std::process::id()
+    ));
+    document(&beside);
+    window.open_beside(&beside);
+    window.attach_chosen(&filed, false);
+    window.choose_document(0).expect("the first tab");
+    assert_eq!(window.offer_detach(), 1);
+    window.choose_document(1).expect("the second tab");
+    let _ = said(&mut window);
+    window.detach_offered(0).expect("the offer is answered");
+    assert_eq!(
+        said(&mut window),
+        viewer_host::attaching::OFFERED_BY_ANOTHER
+    );
+    for tab in [1, 0] {
+        window.choose_document(tab).expect("a tab");
+        assert_eq!(
+            viewer_host::attaching::detachable(&window.state.viewer).len(),
+            1,
+            "tab {tab} keeps its file"
+        );
+    }
+    let _ = std::fs::remove_file(&filed);
+    let _ = std::fs::remove_file(&beside);
+}
+
 /// **A removal is offered as the window's list and answered by position** (ADR 8494): the names
 /// offered are the ones an in-process viewer given the same edit lists, a position past them is
 /// out of range, the one chosen is `Edit::Detach` — after which the window's list is the in-process

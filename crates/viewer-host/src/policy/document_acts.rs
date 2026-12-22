@@ -202,6 +202,17 @@ pub fn import_declined(name: &str) -> String {
     )
 }
 
+/// What a window says after a yes to reading the file `name` for a document that closed while the
+/// question waited: there is no form left to fill and no link left to follow (ADR 9742).
+#[must_use]
+pub fn asker_closed(name: &str) -> String {
+    format!("{name} was not read: the document that asked for it was closed before you answered")
+}
+
+/// What a window says after a yes to presenting a document that closed while the question waited.
+pub const PRESENTED_DOCUMENT_CLOSED: &str =
+    "nothing is presented full screen: the document that asked was closed before you answered";
+
 /// What a window does with Table 29's `/PageMode /FullScreen` at the level it holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Entering {

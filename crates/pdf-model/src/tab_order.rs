@@ -394,7 +394,7 @@ fn structure(document: &Document, annots: &[ObjectId], page_id: ObjectId) -> Vec
 }
 
 /// Whether the keyboard's focus stops at `annotation`: one a person may interact with that the
-/// page is showing.
+/// page is showing, one they added this session included.
 ///
 /// Table 167's `Hidden` and `NoView` forbid an annotation "to interact with the user", and taking
 /// the focus is interaction, so [`crate::view::annotation_present`]'s gate comes first. A popup
@@ -408,18 +408,17 @@ pub fn takes_focus(document: &Document, view: &ViewState, annotation: ObjectId) 
     if !crate::view::annotation_present(document, annotation, view) {
         return false;
     }
-    let object = document.get(annotation);
-    let Some(dict) = object.as_dict() else {
-        return true;
+    let Some(dict) = view.dictionary_shown(document, annotation) else {
+        return false;
     };
     let popup = document
-        .get_key(dict, "Subtype")
+        .get_key(&dict, "Subtype")
         .as_name()
         .is_some_and(|subtype| subtype.as_bytes() == b"Popup");
     // not a repair: Table 186 gives /Open the default "false (closed)"; a view's act outranks it.
     let opened = view
         .popup_opened(annotation)
-        .unwrap_or_else(|| document.get_key(dict, "Open") == pdf_syntax::Object::Boolean(true));
+        .unwrap_or_else(|| document.get_key(&dict, "Open") == pdf_syntax::Object::Boolean(true));
     !popup || opened
 }
 

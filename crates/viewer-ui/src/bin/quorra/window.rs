@@ -48,7 +48,7 @@ impl App {
     /// `e`, and Delete: the mode toggled, or the held annotation deleted.
     fn arranging_act(&mut self, act: viewer_host::WindowAct) {
         if matches!(act, viewer_host::WindowAct::DeleteHeld) {
-            match self.arranging.delete_held() {
+            match self.arranging.delete_held(&self.viewer) {
                 Some(command) => self.dispatch(command),
                 None => println!("note: {}", viewer_host::annotating::NOTHING_HELD),
             }

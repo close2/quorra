@@ -19,8 +19,10 @@ namespace Quorra.App;
 /// <param name="Archive">The archive chooser's starting selections and choices.</param>
 /// <param name="Panel">A one-shot CHROME panel request: null preserves choice, -1 closes, otherwise selects a tab.</param>
 /// <param name="Print">The print preview's page count and quality restriction.</param>
+/// <param name="Question">The number a QUESTION record is answered by; zero for others.</param>
 internal readonly record struct Owed(uint Kind, string Text, ulong Document, uint Changed, IReadOnlyList<bool> Fresh,
-    ScriptQuestion? Script, ArchiveChoice? Archive, PrintGrant? Print, int? Panel = null);
+    ScriptQuestion? Script, ArchiveChoice? Archive, PrintGrant? Print, int? Panel = null,
+    ulong Question = 0);
 
 /// <summary>One picture the page area shows, its pixels QUORRA_FORMAT_RGBA8 with straight alpha.</summary>
 /// <param name="Width">The raster's width in pixels.</param>
@@ -327,9 +329,10 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
     internal void Password(ulong document, string? password) =>
         Library.Check("quorra_window_password", Native.quorra_window_password(handle, document, password));
 
-    /// <summary>The answer to a QUESTION record.</summary>
-    internal void Answer(bool proceed) =>
-        Library.Check("quorra_window_answer", Native.quorra_window_answer(handle, proceed));
+    /// <summary>The answer to the QUESTION record numbered <paramref name="question"/>.</summary>
+    internal void Answer(ulong question, bool proceed) =>
+        Library.Check("quorra_window_answer_question",
+            Native.quorra_window_answer_question(handle, question, proceed));
 
     /// <summary>The answer to an ARCHIVE record: a negative index is a chooser closed with nothing chosen.</summary>
     internal void Archive(int target, int profile) =>
@@ -446,6 +449,11 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
         {
             Library.Check("quorra_owed_document", Native.quorra_owed_document(owed, index, &document));
         }
+        ulong question = 0;
+        if (kind == Native.QUORRA_OWED_QUESTION)
+        {
+            Library.Check("quorra_owed_question", Native.quorra_owed_question(owed, index, &question));
+        }
         uint changed = 0;
         var fresh = new List<bool>();
         if (kind == Native.QUORRA_OWED_REPAINT)
@@ -478,7 +486,7 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
         return new Owed(kind, text, document, changed, fresh,
             kind == Native.QUORRA_OWED_SCRIPT ? ReadScript(owed, at) : null,
             kind == Native.QUORRA_OWED_ARCHIVE ? ReadArchive(owed, at) : null,
-            kind == Native.QUORRA_OWED_PRINT ? ReadPrint(owed, at) : null, panel);
+            kind == Native.QUORRA_OWED_PRINT ? ReadPrint(owed, at) : null, panel, question);
     }
 
     /// <summary>The pictures the page area shows: the viewer's frames and the stand-ins.</summary>

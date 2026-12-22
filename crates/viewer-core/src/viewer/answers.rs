@@ -611,7 +611,11 @@ pub(super) fn attachments_in_view(open: &Open) -> Vec<pdf_model::attachment::Att
         .iter()
         // A `/Subtype` and an `/AF` lookup per annotation the first frame has already resolved,
         // and a walk only of a `RichMedia` one's tree: the cost this adds to the launch path's
-        // `Query::Attachments`.
+        // `Query::Attachments`. One a person deleted carries nothing the page still offers.
+        .filter(|item| {
+            item.as_reference()
+                .is_none_or(|annotation| !open.view.is_removed(annotation))
+        })
         .flat_map(|item| match open.document.resolve(item).as_dict() {
             Some(annotation) => carried_by(open, annotation),
             None => Vec::new(),

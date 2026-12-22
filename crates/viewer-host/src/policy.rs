@@ -97,8 +97,9 @@ mod words;
 
 pub use document_acts::{
     Entering, FULL_SCREEN, FullScreen, IMPORT_DATA, ImportedData, Importing,
-    asked_to_enter_full_screen, asked_to_import, entering_full_screen, full_screen,
-    full_screen_declined, import_declined, imported_data, importing,
+    PRESENTED_DOCUMENT_CLOSED, asked_to_enter_full_screen, asked_to_import, asker_closed,
+    entering_full_screen, full_screen, full_screen_declined, import_declined, imported_data,
+    importing,
 };
 pub use errors::{
     ChooserRefusal, ExtractionRefusal, HandOverError, PortalError, ReadRefusal, Setting,

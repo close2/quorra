@@ -129,7 +129,7 @@ fn at_ask_the_clip_is_owed_only_after_a_yes() {
         "{asked:?}"
     );
     assert!(!asked.iter().any(|(kind, _)| *kind == OwedKind::OpenFile));
-    window.answer(true).expect("a question waits");
+    window.answer_what_waits(true).expect("a question waits");
     let records = owed(&mut window);
     let written = records
         .iter()

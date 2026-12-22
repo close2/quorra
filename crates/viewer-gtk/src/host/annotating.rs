@@ -71,11 +71,32 @@ impl Host {
         }
     }
 
-    /// [`choose_a_file_to_remove`] over `names`; the choice is `Edit::Detach`.
+    /// Delete: the held annotation's `Edit::Delete`, or the sentence that nothing is held.
+    pub(super) fn delete_held(&mut self) {
+        match self
+            .state
+            .showing
+            .annotating
+            .delete_held(&self.state.viewer)
+        {
+            Some(command) => self.dispatch(command),
+            None => self.say(annotating::NOTHING_HELD),
+        }
+    }
+
+    /// [`choose_a_file_to_remove`] over `names`; the choice is `Edit::Detach`, in the file whose
+    /// names they are and in no other that took the front while the list was up (ADR 9743).
     fn choose_a_file_to_remove(&self, names: &[String]) {
         let me = self.me.clone();
+        let sitting = self.state.showing.sitting();
         choose_a_file_to_remove(self.ui.window.upcast_ref(), names, move |name| {
-            with(&me, |host| host.dispatch(attaching::detach(&name)));
+            with(&me, |host| {
+                if host.state.showing.sitting() == sitting {
+                    host.dispatch(attaching::detach(&name));
+                } else {
+                    host.say(attaching::OFFERED_BY_ANOTHER);
+                }
+            });
         });
     }
 

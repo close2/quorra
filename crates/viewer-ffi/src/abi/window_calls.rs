@@ -865,19 +865,24 @@ pub unsafe extern "C" fn quorra_window_password(
     }
 }
 
-/// The answer to the question a `QUORRA_OWED_QUESTION` put: `proceed` for the window's go-ahead,
-/// false for its "do not". `QUORRA_NO_ANSWER` where no question is waiting, which is a dialogue
-/// closed twice answering once.
+/// The answer to the `QUORRA_OWED_QUESTION` that [`quorra_owed_question`] numbered `question`:
+/// `proceed` for the window's go-ahead, false for its "do not". `QUORRA_NO_ANSWER` where that
+/// question is not waiting, which is a dialogue closed twice answering once — and never answering
+/// the question that followed it (ADR 9741).
 ///
 /// # Safety
 ///
 /// See the module documentation.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn quorra_window_answer(window: *mut Window, proceed: bool) -> c_int {
+pub unsafe extern "C" fn quorra_window_answer_question(
+    window: *mut Window,
+    question: u64,
+    proceed: bool,
+) -> c_int {
     let Some(window) = window.as_mut() else {
         return Status::NullArgument.code();
     };
-    match window.answer(proceed) {
+    match window.answer_question(question, proceed) {
         Ok(()) => Status::Ok.code(),
         Err(status) => status.code(),
     }
@@ -1504,6 +1509,30 @@ pub unsafe extern "C" fn quorra_owed_text(
     }
     match owed.text(index) {
         Ok(text) => copy_out(text, out, cap, needed),
+        Err(status) => status.code(),
+    }
+}
+
+/// The number of a `QUESTION` record, which [`quorra_window_answer_question`] answers by;
+/// `QUORRA_WRONG_KIND` for any other record.
+///
+/// # Safety
+///
+/// See the module documentation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_owed_question(
+    owed: *const Owing,
+    index: usize,
+    question: *mut u64,
+) -> c_int {
+    let (Some(owed), Some(question)) = (owed.as_ref(), question.as_mut()) else {
+        return Status::NullArgument.code();
+    };
+    match owed.question(index) {
+        Ok(number) => {
+            *question = number;
+            Status::Ok.code()
+        }
         Err(status) => status.code(),
     }
 }

@@ -210,6 +210,8 @@ pub(super) mod command_kind {
     // The host's word that a save's bytes are on disk, which is when the worker's viewer takes
     // the unsaved mark off (ADR 8415).
     pub(in crate::protocol) const WRITTEN: u8 = 70;
+    // A file supplied to the document that asked for it, by name (ADR 9742).
+    pub(in crate::protocol) const SUPPLY_FOR: u8 = 71;
 }
 
 /// How [`Command::Open`]'s document is held, on the wire.
@@ -765,22 +767,18 @@ pub(crate) fn encode_command(command: &Command) -> Result<Vec<u8>, Uncarried> {
             });
         }
         Command::Supply { purpose, bytes } => {
-            writer.u8(k::SUPPLY).u8(match purpose {
-                Purpose::ImportData => 0,
-                Purpose::TargetRoot => 1,
-                Purpose::RemoteDocument => 2,
-                Purpose::NamedPage => 3,
-                Purpose::ThreadDocument => 4,
-                Purpose::LaunchDocument => 5,
-            });
-            match bytes {
-                Some(bytes) => {
-                    writer.u8(1).bytes(bytes);
-                }
-                None => {
-                    writer.u8(0);
-                }
-            }
+            writer.u8(k::SUPPLY);
+            encode_supplied(&mut writer, *purpose, bytes.as_deref());
+        }
+        // The document is named because the answer may be given after another took the front (ADR
+        // 9742).
+        Command::SupplyFor {
+            document,
+            purpose,
+            bytes,
+        } => {
+            writer.u8(k::SUPPLY_FOR).document(*document);
+            encode_supplied(&mut writer, *purpose, bytes.as_deref());
         }
         // Table 194's percentages are of the media's dimensions and the scale is pixels per unit,
         // so all five numbers are the sender's and none is derived on this side.
@@ -1507,27 +1505,19 @@ pub(crate) fn decode_command_holding(
                 }
             },
         },
-        k::SUPPLY => Command::Supply {
-            purpose: match reader.u8("a purpose")? {
-                0 => Purpose::ImportData,
-                1 => Purpose::TargetRoot,
-                2 => Purpose::RemoteDocument,
-                3 => Purpose::NamedPage,
-                4 => Purpose::ThreadDocument,
-                5 => Purpose::LaunchDocument,
-                value => {
-                    return Err(ProtocolError::Unrecognised {
-                        what: "a purpose",
-                        value: u32::from(value),
-                    });
-                }
-            },
-            bytes: if reader.bool("a supplied file")? {
-                Some(reader.owned_bytes("a supplied file")?)
-            } else {
-                None
-            },
-        },
+        k::SUPPLY => {
+            let (purpose, bytes) = decode_supplied(&mut reader)?;
+            Command::Supply { purpose, bytes }
+        }
+        k::SUPPLY_FOR => {
+            let document = reader.document(what)?;
+            let (purpose, bytes) = decode_supplied(&mut reader)?;
+            Command::SupplyFor {
+                document,
+                purpose,
+                bytes,
+            }
+        }
         value => {
             return Err(ProtocolError::Unrecognised {
                 what,
@@ -1537,4 +1527,48 @@ pub(crate) fn decode_command_holding(
     };
     reader.end(what)?;
     Ok(command)
+}
+
+/// What a supplied file was wanted for and the file, or its absence: both supply commands' tail.
+fn encode_supplied(writer: &mut Writer, purpose: Purpose, bytes: Option<&[u8]>) {
+    writer.u8(match purpose {
+        Purpose::ImportData => 0,
+        Purpose::TargetRoot => 1,
+        Purpose::RemoteDocument => 2,
+        Purpose::NamedPage => 3,
+        Purpose::ThreadDocument => 4,
+        Purpose::LaunchDocument => 5,
+    });
+    match bytes {
+        Some(bytes) => {
+            writer.u8(1).bytes(bytes);
+        }
+        None => {
+            writer.u8(0);
+        }
+    }
+}
+
+/// What [`encode_supplied`] wrote.
+fn decode_supplied(reader: &mut Reader<'_>) -> Result<(Purpose, Option<Vec<u8>>), ProtocolError> {
+    let purpose = match reader.u8("a purpose")? {
+        0 => Purpose::ImportData,
+        1 => Purpose::TargetRoot,
+        2 => Purpose::RemoteDocument,
+        3 => Purpose::NamedPage,
+        4 => Purpose::ThreadDocument,
+        5 => Purpose::LaunchDocument,
+        value => {
+            return Err(ProtocolError::Unrecognised {
+                what: "a purpose",
+                value: u32::from(value),
+            });
+        }
+    };
+    let bytes = if reader.bool("a supplied file")? {
+        Some(reader.owned_bytes("a supplied file")?)
+    } else {
+        None
+    };
+    Ok((purpose, bytes))
 }

@@ -179,15 +179,20 @@ impl App {
     ///
     /// - the name must be a relative path to a file in or below the document's directory, so `../…`
     ///   and any absolute path are refused (§7.11.2.2, ADR 1369);
-    /// - it is resolved against the directory the open document is in, and nowhere else.
+    /// - it is resolved against the directory `document` is in, and nowhere else.
     ///
     /// Both rules are `viewer_host::resolve_import`, which is where the three hosts keep the one
     /// decision rather than three copies of it; what is this window's is the sentence below,
     /// because a terminal is the only place this host has to say anything.
     ///
     /// Every refusal is printed, which is trap 5 on the one path where a click can decline.
-    pub(crate) fn supply(&self, purpose: Purpose, name: &str) -> Option<Vec<u8>> {
-        let path = match viewer_host::resolve_import(self.directory.as_deref(), name) {
+    pub(crate) fn supply(
+        &mut self,
+        document: viewer_core::DocumentId,
+        purpose: Purpose,
+        name: &str,
+    ) -> Option<Vec<u8>> {
+        let path = match viewer_host::resolve_import(self.directory_of(document).as_deref(), name) {
             Ok(path) => path,
             Err(
                 refusal @ (ImportRefusal::NoDirectory

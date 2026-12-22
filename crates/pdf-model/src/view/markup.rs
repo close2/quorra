@@ -315,9 +315,9 @@ impl ViewState {
     /// being replied to" — and a PDF file the other: "\[a] reference to the annotation that this
     /// annotation is "in reply to." Both annotations shall be on the same page of the document."
     /// So the name is looked for among what this import places on the same page, then among what
-    /// was added to that page before it, then among the page's own `/Annots`. One found nowhere
-    /// on the page is refused by name, and `/RT` with it, which the same table makes meaningful
-    /// only where `/IRT` is present.
+    /// was added to that page before it, then among the page's own `/Annots` less what a person
+    /// deleted from it. One found nowhere on the page is refused by name, and `/RT` with it, which
+    /// the same table makes meaningful only where `/IRT` is present.
     fn link_reply(
         &self,
         document: &Document,
@@ -353,10 +353,11 @@ impl ViewState {
             let annots = crate::annotation::page_annots(document, stated.as_dict()?);
             annots.as_array()?.iter().find_map(|entry| {
                 let id = entry.as_reference()?;
-                document
-                    .resolve(entry)
-                    .as_dict()
-                    .is_some_and(named)
+                let resolved = document.resolve(entry);
+                // As shown: an annotation a person deleted is on the page no longer, and the save
+                // that writes the reply frees it.
+                self.as_shown(document, Some(id), resolved.as_dict()?)
+                    .is_some_and(|shown| named(&shown))
                     .then_some(id)
             })
         };
@@ -731,7 +732,7 @@ impl ViewState {
         self.retyped.get(&annotation).map(String::as_str)
     }
 
-    /// The free text annotation a person added at a point, and what it says now.
+    /// The free text annotation at a point, and what it says now.
     ///
     /// The point is in **default user space**, as every other question here takes it, and the
     /// answer is the **last** annotation covering it — §12.5.2 draws them in the order they were
@@ -792,25 +793,30 @@ impl ViewState {
                 continue;
             };
             let resolved = document.resolve(entry);
-            let Some(dict) = resolved.as_dict() else {
+            // As shown (ADR 8165): a deleted one opens no editor, and a moved one is where it now
+            // is.
+            let Some(dict) = resolved
+                .as_dict()
+                .and_then(|dict| self.as_shown(document, Some(id), dict))
+            else {
                 continue;
             };
             // §12.5.3's Hidden, NoView and ReadOnly each say "interact with the user", and a
             // keyboard aimed at an annotation is interaction — so the gate and the active area
             // that decide whether a click reaches one decide whether it can be typed into.
-            if !is_free_text(document, dict)
+            if !is_free_text(document, &dict)
                 || !super::annotations::reaches(
                     super::annotations::Gate::Responds,
                     document,
                     page,
                     self,
-                    (Some(id), dict),
+                    (Some(id), dict.as_ref()),
                     (x, y),
                 )
             {
                 continue;
             }
-            found = Some((id, dict.clone()));
+            found = Some((id, dict.into_owned()));
         }
         found
     }

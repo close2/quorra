@@ -760,6 +760,10 @@ impl NativeWindow for Host {
         self.put_up_the_typing_question(question);
     }
 
+    fn bring_to_front(&mut self, document: DocumentId, queue: &mut VecDeque<Command>) {
+        self.show_document(document, queue, false);
+    }
+
     fn opened(&mut self, document: DocumentId, pages: usize, queue: &mut VecDeque<Command>) {
         Self::opened(self, document, pages, queue);
     }
@@ -775,6 +779,12 @@ impl NativeWindow for Host {
     /// Each question is a window of its own, so none waits behind another.
     fn question_waiting(&self) -> bool {
         false
+    }
+
+    /// A window of its own too, and one at a time: the window it withdraws when a script's wait
+    /// runs out is the one it holds, so a second script's question waits for the first's answer.
+    fn script_question_waiting(&self) -> bool {
+        self.script_dialogue.is_some()
     }
 
     fn withdraw_script_question(&mut self, document: DocumentId) {

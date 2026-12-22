@@ -38,7 +38,7 @@ impl Host {
                 with(&me, |host| {
                     host.script_dialogue = None;
                     host.say(&script_asks::answered(&answer, password));
-                    host.dispatch(Command::AnswerScript { document, answer });
+                    host.answer_the_script(document, answer);
                 });
             }),
         );

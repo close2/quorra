@@ -2336,7 +2336,8 @@ typedef struct quorra_owed quorra_owed;
 #define QUORRA_OWED_TITLE      2u  /* quorra_owed_text: the title bar */
 #define QUORRA_OWED_PASSWORD   3u  /* §7.6.4.1's prompt for quorra_owed_document; the question, a
                                     * line feed, the attempt counted; quorra_window_password */
-#define QUORRA_OWED_QUESTION   4u  /* the reasons, an empty line, the choice; quorra_window_answer */
+#define QUORRA_OWED_QUESTION   4u  /* the reasons, an empty line, the choice; numbered by
+                                    * quorra_owed_question, quorra_window_answer_question */
 #define QUORRA_OWED_CLIPBOARD  5u  /* quorra_owed_text, for the platform's clipboard */
 #define QUORRA_OWED_BEEP       6u  /* app.beep: the display's one system sound */
 #define QUORRA_OWED_PANELS     7u  /* the panels, built again */
@@ -2580,9 +2581,11 @@ int32_t quorra_window_close_document(quorra_window *window, bool *last);
 /* The answer to a QUORRA_OWED_PASSWORD: the password typed, or null for a prompt closed without
  * one. QUORRA_NO_ANSWER where no prompt is out for `document`. */
 int32_t quorra_window_password(quorra_window *window, uint64_t document, const char *password);
-/* The answer to a QUORRA_OWED_QUESTION: true to go ahead — for a print held on its losses, the
- * QUORRA_OWED_PRINT then owed (ADR 4829). QUORRA_NO_ANSWER where none waits. */
-int32_t quorra_window_answer(quorra_window *window, bool proceed);
+/* The answer to the QUORRA_OWED_QUESTION quorra_owed_question numbered `question`: true to go
+ * ahead — for a print held on its losses, the QUORRA_OWED_PRINT then owed (ADR 4829).
+ * QUORRA_NO_ANSWER where that question is not waiting: a second answer to one question never
+ * answers the next, which is owed once this one is answered (ADR 9741). */
+int32_t quorra_window_answer_question(quorra_window *window, uint64_t question, bool proceed);
 /* The answer to a QUORRA_OWED_ARCHIVE: the target and the profile at these indices into
  * quorra_archive_target's list and quorra_archive_profile's, or either negative for a chooser
  * closed with nothing chosen. The window keeps the choice for its life and converts.
@@ -2711,6 +2714,9 @@ int32_t quorra_owed_text(const quorra_owed *owed, size_t index, char *out, size_
                          size_t *needed);
 /* A PASSWORD, SCRIPT or SCRIPT_WITHDRAWN record's document; QUORRA_WRONG_KIND for others. */
 int32_t quorra_owed_document(const quorra_owed *owed, size_t index, uint64_t *document);
+/* A QUESTION record's number, which quorra_window_answer_question names it by;
+ * QUORRA_WRONG_KIND for others. */
+int32_t quorra_owed_question(const quorra_owed *owed, size_t index, uint64_t *question);
 /* An ARCHIVE record's starting target and profile, as indices into quorra_archive_target's and
  * quorra_archive_profile's lists. */
 int32_t quorra_owed_archive(const quorra_owed *owed, size_t index, size_t *target,

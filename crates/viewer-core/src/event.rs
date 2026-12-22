@@ -123,7 +123,8 @@ pub enum Event {
         /// The request, composed: where to, how, in what format, and the bytes.
         submission: Box<pdf_model::submission::Submission>,
     },
-    /// The document asks for a file. Answer with [`crate::Command::Supply`].
+    /// The document asks for a file. Answer with [`crate::Command::SupplyFor`] and its name, or
+    /// with [`crate::Command::Supply`] where one document is all a host opens.
     ///
     /// The name is the document's own words and is **not** a path: resolving it — or refusing
     /// to — is the host's decision, because a document naming a file is a document asking this

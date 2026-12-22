@@ -8,10 +8,9 @@
 //! alike (review 2392-Q08, ADR 4148); `quorra` keeps its own, because its editor is drawn on its own
 //! page.
 //!
-//! **A press on a free text annotation this session added is the way back into it.**
-//! `viewer_core::Query::FreeTextAt` answers only for one of those — a file's own free text is the
-//! producer's object and `doc/todo/33`'s — so the press is taken for typing exactly where typing can
-//! do something, and every other press goes to the page as before.
+//! **A press on a free text annotation is the way back into it**, the file's own as well as
+//! one this session added: `viewer_core::Query::FreeTextAt` answers for both, where the page now
+//! shows them, so the press is taken for typing exactly where typing can do something.
 //!
 //! **An annotation already on the page is taken hold of in a mode of its own** (`e`, ADR 8389):
 //! a press there is otherwise the annotation's — a link followed, a note's window opened — so the
@@ -114,7 +113,8 @@ pub enum Placed {
     /// What is held, or where it is, changed: send `command` if there is one — `Edit::Move` or
     /// `Edit::Resize` — then draw [`Annotating::outline`] again.
     Arranged(Option<Command>),
-    /// The press landed on a free text annotation this session added: put the editor up on it.
+    /// The press landed on a free text annotation, the file's or this session's: put the editor up
+    /// on it.
     Retype {
         /// The annotation, which `Edit::SetFreeText` names back.
         annotation: ObjectId,
@@ -177,11 +177,16 @@ impl Annotating {
 
     /// Delete: the edit that deletes the held annotation, with its popup and its replies, or
     /// `None` where nothing is held. The mode stays on with nothing held.
-    pub fn delete_held(&mut self) -> Option<Command> {
+    ///
+    /// **One held on a page no longer placed is let go of and not deleted**: it has no
+    /// [`Self::outline`], so no window shows that anything is held, and a deletion there would
+    /// change work the person cannot see (ADR 9746).
+    pub fn delete_held(&mut self, viewer: &dyn Answering) -> Option<Command> {
         let State::Arranging(Some(annotation)) = self.state else {
             return None;
         };
         self.state = State::Arranging(None);
+        quad_of(viewer, annotation)?;
         Some(Command::Edit(Edit::Delete { annotation }))
     }
 
@@ -348,7 +353,7 @@ impl Annotating {
     }
 }
 
-/// §12.5.6.6's annotation this session added under `at`, and what it says now, or `None`.
+/// §12.5.6.6's annotation under `at`, as the page now shows it, and what it says now, or `None`.
 #[must_use]
 pub fn free_text_at(viewer: &dyn Answering, at: (f32, f32)) -> Option<(ObjectId, String)> {
     match viewer.query(Query::FreeTextAt { at }) {
@@ -429,8 +434,8 @@ pub const TYPED_FOR_ANOTHER: &str =
 
 /// What the window says where a rectangle made no annotation to type into.
 pub const NO_FREE_TEXT: &str = "no free text annotation was made there: a rectangle with no area \
-                                makes none, and a restriction the document asserts may be holding \
-                                it (ISO 32000-2 §12.5.6.6)";
+                                or with its corners on two pages makes none, and a restriction \
+                                the document asserts may be holding it (ISO 32000-2 §12.5.6.6)";
 
 /// The edit that says what a free text annotation says.
 #[must_use]

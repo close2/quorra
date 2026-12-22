@@ -48,6 +48,9 @@
 //!   which each window used to write for itself: what a tick tells the core, when a transition's
 //!   frame is due, and the two states that park a presentation without ending it — a hidden
 //!   window, and another document in front (ADR 2300).
+//! - [`question_queue`] — the dialogues a document raises, one after another: a second question
+//!   waits for the answer to the first rather than taking its place, and all of them wait while the
+//!   window presents full screen (ADRs 2309, 9741).
 //! - [`documents`] — the documents one window has open, in the order it shows them, and which of
 //!   them is in front. `viewer_core` has held a map of them since it existed and every window put
 //!   one name in it; what a second tab needs is the bookkeeping no toolkit supplies — which names
@@ -185,6 +188,7 @@ pub mod presentation_pump;
 pub mod print_route;
 pub mod print_submission;
 pub mod printing;
+pub mod question_queue;
 pub mod reader;
 pub mod report;
 pub mod restriction;

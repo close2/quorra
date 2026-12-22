@@ -13,8 +13,10 @@
 //! # What it does, and what it does not yet
 //!
 //! It is `quorra-confined`'s charter in GTK (ADR 0713): open, turn, scroll, zoom, report and
-//! abort. **Escape is the abort** (ADR 0729): it kills the worker with a kill the document cannot
-//! decline and raises the drawing thread's interrupt, and neither waits — the worker's exchange is
+//! abort. **Escape is the abort while the title says a wait is long**, and clears the selection
+//! otherwise, since the worker it ends holds every change not saved (ADRs 0729, 9747): it kills the
+//! worker with a kill the document cannot decline and raises the drawing thread's interrupt, and
+//! neither waits — the worker's exchange is
 //! on a thread of its own ([`courier`]), so GTK's thread is never inside a read the key would have
 //! to interrupt. **A worker that dies unasked is one page's breach** (ADR 0734): the window starts
 //! another, opens the file again and goes back to the reader's view, exactly (ADR 0737), with
@@ -103,15 +105,13 @@ use std::path::Path;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gtk4::glib;
 use gtk4::prelude::*;
 use pdf_render::{DisplayList, Raster, TargetSpec};
 use viewer_confined::{Canceller, ConfinedError, Framed, Payload, Reopen, Resume, Resuming};
-use viewer_core::{
-    Command, DocumentId, Event, Find, PageTarget, PointerAction, Rendered, Selection, Zoom,
-};
+use viewer_core::{Command, DocumentId, Event, Find, PointerAction, Rendered, Selection};
 use viewer_device::renderer::ReadBack;
 use viewer_host::drawing::{DrawRequest, Drawing, Finished, PageLane, SETTLE};
 use viewer_host::open_file::OpenFile;
@@ -142,9 +142,13 @@ use heard::Heard;
 /// The one document this window holds.
 const DOCUMENT: DocumentId = DocumentId(0);
 
-/// How far one arrow key or wheel notch moves the page, in device pixels: three text lines'
-/// worth, `quorra-confined`'s documented choice, since no clause states a distance.
+/// How far one wheel notch moves the page, in device pixels: three text lines' worth, a documented
+/// choice, since no clause states a distance.
 const NOTCH: f32 = 48.0;
+
+/// What the window says of a key whose act it does not carry out.
+const NOT_IN_THIS_WINDOW: &str = "that key asks for something this confined window does not do: the \
+                                  window that is not confined carries it";
 
 /// How often the window looks at the courier and the drawing thread while either has work out.
 ///
@@ -280,6 +284,8 @@ struct Worker {
     canceller: Canceller,
     /// A batch is out and not yet answered.
     busy: bool,
+    /// When the batch that is out went, which says how long the reader has waited for it.
+    asked: Instant,
 }
 
 /// What the window is told at its start, besides the file.
@@ -441,6 +447,8 @@ pub struct ConfinedWindow {
     poll: Option<glib::SourceId>,
     /// The sentence the title carries about a long draw or a stopped one.
     drawing_said: Option<String>,
+    /// §12.5.1's tab walk was sent and where it came to is not yet answered.
+    walked: bool,
     /// How many pages have crossed as pixels and as marks, in that order: what the window tests
     /// read to know both of ADR 0607's arms were taken.
     crossed: [usize; 2],
@@ -598,6 +606,7 @@ impl ConfinedWindow {
                 said: None,
                 poll: None,
                 drawing_said: None,
+                walked: false,
                 crossed: [0, 0],
                 on_the_device: 0,
                 workers: 0,
@@ -912,6 +921,7 @@ impl ConfinedWindow {
             told,
             canceller,
             busy: true,
+            asked: Instant::now(),
         });
         self.keep_polling();
     }
@@ -1015,6 +1025,7 @@ impl ConfinedWindow {
             return;
         }
         worker.busy = true;
+        worker.asked = Instant::now();
         self.screens_asked = screens;
         self.keep_polling();
     }
@@ -1031,114 +1042,176 @@ impl ConfinedWindow {
             self.say(held);
             return true;
         }
-        if modifiers.contains(gtk4::gdk::ModifierType::CONTROL_MASK) {
-            match key {
-                // `viewer_host::WindowAct::Print`'s key, through the worker (ADR 5261).
-                Key::p => self.ask_to_print(),
-                Key::a => self.dispatch(Command::Select(Selection::All)),
-                Key::c => self.copy(),
-                Key::f => {
-                    self.find.0.set_search_mode(true);
-                    self.find.1.grab_focus();
-                }
-                Key::g => self.find_next(modifiers.contains(gtk4::gdk::ModifierType::SHIFT_MASK)),
-                // §7.5.6's save, on the key every window binds it to (ADR 5167).
-                Key::s => self.save(),
-                // The archive chooser again, `viewer_host::WindowAct::ChooseArchive` (ADR 5413).
-                Key::A if modifiers.contains(gtk4::gdk::ModifierType::SHIFT_MASK) => {
-                    self.archive_key(true);
-                }
-                // §7.11.4's file commands on `viewer_host::WindowAct::Files`' chords, the Edit
-                // menu's dialogues (ADR 8887).
-                Key::d | Key::D if modifiers.contains(gtk4::gdk::ModifierType::SHIFT_MASK) => {
-                    self.ask_for_files(viewer_host::Files::AttachToPage);
-                }
-                Key::d | Key::D => self.ask_for_files(viewer_host::Files::AttachToDocument),
-                Key::Delete => self.ask_for_files(viewer_host::Files::Detach),
-                _ => return false,
+        let held = viewer_host::Modifiers {
+            shift: modifiers.contains(gtk4::gdk::ModifierType::SHIFT_MASK),
+            ctrl: modifiers.contains(gtk4::gdk::ModifierType::CONTROL_MASK),
+        };
+        // What is running or held here takes its key first, as in the in-process window.
+        let taken = match key {
+            Key::Escape if !held.ctrl => self.escape_ends_something(held.shift),
+            // A clip held at its start or paused shows again before the key turns the page (ADR
+            // 3545).
+            Key::space if !held.ctrl => self.resume_the_clip(),
+            // This window's own three keys, which the shared table binds to nothing.
+            Key::q if !held.ctrl => {
+                self.window.close();
+                true
             }
+            Key::a if held.ctrl => {
+                self.dispatch(Command::Select(Selection::All));
+                true
+            }
+            Key::g | Key::G if held.ctrl => {
+                self.find_next(held.shift);
+                true
+            }
+            _ => false,
+        };
+        if taken {
             return true;
         }
-        let command = match key {
-            // A clip held at its start or paused shows again before the key turns the page, as in
-            // the in-process window (ADR 3545).
-            Key::space if self.resume_the_clip() => return true,
-            Key::Right | Key::Page_Down | Key::space => Command::GoTo(PageTarget::Next),
-            Key::Left | Key::Page_Up => Command::GoTo(PageTarget::Previous),
-            Key::Home => Command::GoTo(PageTarget::First),
-            Key::End => Command::GoTo(PageTarget::Last),
-            Key::Down => Command::Scroll { dx: 0.0, dy: NOTCH },
-            Key::Up => Command::Scroll {
-                dx: 0.0,
-                dy: -NOTCH,
-            },
-            Key::plus | Key::equal | Key::KP_Add => Command::Zoom {
-                zoom: Zoom::In,
-                at: None,
-            },
-            Key::minus | Key::KP_Subtract => Command::Zoom {
-                zoom: Zoom::Out,
-                at: None,
-            },
-            Key::s => {
-                self.save();
-                return true;
-            }
-            // ISO 19005's conversion, `viewer_host::WindowAct::Archive`, and Shift+Escape's stop
-            // of one running (ADR 5413).
-            Key::A => {
-                self.archive_key(false);
-                return true;
-            }
-            Key::Escape
-                if modifiers.contains(gtk4::gdk::ModifierType::SHIFT_MASK)
-                    && self.stop_archiving() =>
-            {
-                return true;
-            }
-            // `viewer_host::WindowAct::Arrange` and `DeleteHeld`'s keys, and Escape letting go of
-            // what is held before it means anything else, as in the in-process window (ADR 8397).
-            Key::e | Key::E => {
-                self.toggle_arranging();
-                return true;
-            }
-            // `viewer_host::WindowAct::FreeText`'s key, unshifted as the table binds it (ADR 8429).
-            Key::t => {
-                self.toggle_free_text();
-                return true;
-            }
-            Key::Delete | Key::KP_Delete => {
-                self.delete_held();
-                return true;
-            }
-            Key::Escape if self.let_go() => {
-                self.say("the page's annotations are let go");
-                return true;
-            }
-            // A page drawing for the printer is stopped first, and the worker kept (ADR 4127).
-            // A sound that sounds is stopped first, as in the in-process window (ADR 3329).
-            // A clip's pictures stop with its sound, and a silent clip's take the key alone (ADR
-            // 3545, ADR 5357).
-            Key::Escape => {
-                if !self.stop_the_printing() && !self.stop_the_clip() {
-                    self.abort();
-                }
-                return true;
-            }
-
-            // `viewer_host::WindowAct::Panel`'s key (ADR 5189).
-            Key::o => {
-                self.toggle_panels();
-                return true;
-            }
-            Key::q => {
-                self.window.close();
-                return true;
-            }
-            _ => return false,
+        let Some(stated) = crate::host::key_pressed(key) else {
+            return false;
         };
-        self.dispatch(command);
+        // This window runs no presentation, so a key is always one of a window being read in.
+        match viewer_host::meaning(stated, held, viewer_host::Mode::Reading, self.waiting()) {
+            Some(viewer_host::Meaning::Send(Command::Save)) => self.save(),
+            Some(viewer_host::Meaning::Send(command @ Command::Focused(_))) => {
+                self.walked = true;
+                self.dispatch(command);
+                // GTK moves its own focus on the same key, and `follow_the_walk` corrects it once
+                // the worker has said where the walk came to.
+                return false;
+            }
+            Some(viewer_host::Meaning::Send(command)) => self.dispatch(command),
+            Some(viewer_host::Meaning::Window(act)) => return self.window_act(act),
+            None => return false,
+        }
         true
+    }
+
+    /// Escape, where something it ends is running or held: a conversion, with Shift (ADR 5413);
+    /// the annotation held (ADR 8397); a page drawing for the printer, the worker kept (ADR 4127);
+    /// or a sound and a clip's pictures (ADRs 3329, 3545, 5357).
+    fn escape_ends_something(&mut self, shift: bool) -> bool {
+        if shift && self.stop_archiving() {
+            return true;
+        }
+        if self.let_go() {
+            self.say("the page's annotations are let go");
+            return true;
+        }
+        self.stop_the_printing() || self.stop_the_clip()
+    }
+
+    /// The half of the shared table that is a window's rather than the document's; whether the key
+    /// was taken.
+    ///
+    /// **Matched with no catch-all arm**, so that a binding added to `viewer_host::keys` fails to
+    /// compile here as in every other window. An act this window does not carry out is said by
+    /// name rather than passed over (ADR 9748).
+    fn window_act(&mut self, act: viewer_host::WindowAct) -> bool {
+        use viewer_host::WindowAct;
+        match act {
+            WindowAct::ScrollBy(by) => {
+                let scale = self.viewport.map_or(1.0, |viewport| viewport.2);
+                self.dispatch(viewer_host::scroll_by(by, scale));
+            }
+            WindowAct::Copy => self.copy(),
+            WindowAct::Find => {
+                self.find.0.set_search_mode(true);
+                self.find.1.grab_focus();
+            }
+            WindowAct::Panel => self.toggle_panels(),
+            WindowAct::Print => self.ask_to_print(),
+            WindowAct::Archive => self.archive_key(false),
+            WindowAct::ChooseArchive => self.archive_key(true),
+            // `escape_ends_something` has found no conversion to stop, so the key is Escape's own.
+            WindowAct::StopArchive => self.dispatch(Command::Select(Selection::None)),
+            WindowAct::FreeText => self.toggle_free_text(),
+            WindowAct::Arrange => self.toggle_arranging(),
+            WindowAct::DeleteHeld => self.delete_held(),
+            WindowAct::Files(files) => self.ask_for_files(files),
+            WindowAct::AbortDrawing => self.abort(),
+            // The strip's own rows, which it takes before a document is given the key.
+            WindowAct::NextDocument | WindowAct::CloseDocument | WindowAct::OpenDocument => {
+                return false;
+            }
+            WindowAct::Restrictions
+            | WindowAct::Notices
+            | WindowAct::Present
+            | WindowAct::Preferences
+            | WindowAct::LeaveFullScreen
+            | WindowAct::NextLayout
+            | WindowAct::FitControls
+            | WindowAct::Measure
+            | WindowAct::Separations
+            | WindowAct::Guidelines
+            | WindowAct::TrustedLists
+            | WindowAct::FetchRevocation
+            | WindowAct::SaveRevocation
+            | WindowAct::SignedRevision => self.say(NOT_IN_THIS_WINDOW),
+        }
+        true
+    }
+
+    /// Whether the title says a wait is long, which is what makes Escape end it: the key means the
+    /// abort only while the window offers it (ADR 0729).
+    fn waiting(&self) -> viewer_host::Waiting {
+        if self.stopped.is_none() && self.drawing_said.is_some() {
+            viewer_host::Waiting::Warned
+        } else {
+            viewer_host::Waiting::Nothing
+        }
+    }
+
+    /// The sentence for a wait that has outlasted [`viewer_host::drawing::WARN`]: a page's marks
+    /// drawing on this side, or a batch the worker has not answered. It says what the abort costs
+    /// here, where the process it ends holds the document.
+    fn long_wait(&self) -> Option<String> {
+        let page = self.drawing.overlong().map(Some).or_else(|| {
+            self.worker
+                .as_ref()
+                .filter(|worker| {
+                    worker.busy && worker.asked.elapsed() >= viewer_host::drawing::WARN
+                })
+                .map(|_| self.at.as_ref().map(|at| at.0))
+        })?;
+        Some(format!(
+            "{}, which ends this confined viewer with every change not saved",
+            viewer_host::status::still_drawing(page)
+        ))
+    }
+
+    /// Gives GTK's keyboard to the control over what §12.5.1's tab walk came to, once the worker
+    /// has answered where that is, and to the page where no control stands over it.
+    fn follow_the_walk(&mut self) {
+        // A walk still held behind the batch just answered has moved nothing yet.
+        let held = self
+            .held
+            .iter()
+            .any(|command| matches!(command, Command::Focused(_)));
+        if held || !std::mem::take(&mut self.walked) {
+            return;
+        }
+        let control = match viewer_host::answering::Answering::query(
+            &self.heard,
+            viewer_core::Query::Focus,
+        ) {
+            viewer_core::Answer::Focus { object, .. } => self
+                .placed
+                .iter()
+                .find(|placed| placed.key.1 == object)
+                .map(|placed| placed.widget.clone()),
+            _ => None,
+        };
+        let area = self.area.clone();
+        glib::idle_add_local_once(move || match control {
+            Some(control) => crate::controls::give_the_keyboard(&control),
+            None => {
+                area.grab_focus();
+            }
+        });
     }
 
     /// The pointer, in logical pixels of the page area, told to the worker's viewer in device
@@ -1468,6 +1541,7 @@ impl ConfinedWindow {
         self.mark();
         self.show_what_is_under();
         self.place_fields();
+        self.follow_the_walk();
         self.place_popups();
         self.build_panels();
         self.hold_the_miniatures();
@@ -1844,10 +1918,7 @@ impl ConfinedWindow {
             };
             changed = true;
         }
-        let said = self
-            .drawing
-            .overlong()
-            .map(|page| viewer_host::status::still_drawing(Some(page)));
+        let said = self.long_wait();
         if said.is_some() && said != self.drawing_said {
             self.drawing_said = said;
             self.retitle();
