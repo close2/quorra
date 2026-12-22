@@ -1,5 +1,7 @@
 # 3041 — A file-select control's file is read at its commit: ADR 3021 §1 built
 
+> **Amended by ADR 9603**: the paths typed and not committed are the document's, not the window's.
+
 Session 2086. Status: **accepted, built.** Builds ADR 3021 §1, whose record stays as written ("accepted, not built").
 Context: review 2038 (finding D55). Clauses: ISO 32000-2 §12.7.5.3 (`FileSelect`), §12.7.6.3.
 

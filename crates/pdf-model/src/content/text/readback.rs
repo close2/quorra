@@ -391,13 +391,25 @@ impl Interpreter<'_> {
         // **Half the larger of the two sizes either side of the step** (ADR 9482): a superscript
         // or a footnote mark set smaller and raised by moving the pen, not by `Ts`, rises by more
         // than half its own size and less than half its line's, and the return to the body does
-        // the same. The larger size is the line's, and a step under half of it stays on it.
+        // the same. The larger size is the line's, and a step under half of it stays on it —
+        // where the pen goes on along the line. A step that also goes back, to where the last run
+        // began or before it, is a line of its own, however large the one above it: it is held to
+        // half its own size (ADR 9608).
         let height = previous_height
             .filter(|_| across_unit > 0.0)
             .map_or(size.abs(), |previous| {
                 (previous / across_unit).max(size.abs())
             });
-        if across.abs() > height * 0.5 {
+        let goes_back = || {
+            previous_start.is_some_and(|start| {
+                let (back_x, back_y) =
+                    Self::text_space_step(to_page, scale, (start.0 - here.0, start.1 - here.1));
+                let back = if vertical { -back_y } else { back_x };
+                back * forward >= 0.0
+            })
+        };
+        let step = across.abs();
+        if step > height * 0.5 || (step > size.abs() * 0.5 && goes_back()) {
             if joins_line {
                 return;
             }

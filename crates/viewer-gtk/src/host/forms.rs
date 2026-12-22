@@ -44,7 +44,8 @@ impl Host {
 
     /// §12.7's controls, built once and moved thereafter.
     ///
-    /// Rebuilt only when the set of fields and widgets on the page changes, because rebuilding
+    /// Rebuilt only when the set of fields and widgets on the page changes or another file takes
+    /// the front, because rebuilding
     /// takes the keyboard away from whatever a person is typing into and the page moves under
     /// them on every scroll.
     pub(super) fn place_fields(&mut self, fields: &[FormField]) {
@@ -53,7 +54,10 @@ impl Host {
             .accessibility
             .as_ref()
             .is_some_and(viewer_accessibility::Bridge::attended);
-        if described != self.placed_described || controls::stale(&self.placed, fields) {
+        let sitting = Some(self.state.showing.sitting());
+        let another = sitting != self.placed_in && !self.placed.is_empty();
+        self.placed_in = sitting;
+        if described != self.placed_described || another || controls::stale(&self.placed, fields) {
             self.placed_described = described;
             for placed in self.placed.drain(..) {
                 self.ui.fixed.remove(&placed.widget);
@@ -168,7 +172,11 @@ impl Host {
                     // field takes text, and it takes it at the commit below rather than here:
                     // a read per keystroke is the one ADR 1216 rules out (ADR 3041).
                     let control = host.control_of(&field);
-                    let edit = host.typed_paths.typed(control.as_ref(), &field, value);
+                    let edit =
+                        host.state
+                            .showing
+                            .typed_paths
+                            .typed(control.as_ref(), &field, value);
                     host.dispatch(Command::Edit(edit));
                 }
                 FieldChange::Commit { field, enter } => {
@@ -178,7 +186,11 @@ impl Host {
                         viewer_core::Committing::Unstated
                     };
                     let control = host.control_of(&field);
-                    let commit = host.typed_paths.commit(control.as_ref(), &field, by);
+                    let commit =
+                        host.state
+                            .showing
+                            .typed_paths
+                            .commit(control.as_ref(), &field, by);
                     if let Some(refusal) = &commit.refusal {
                         host.say(&refusal.to_string());
                     }
@@ -201,7 +213,7 @@ impl Host {
                 // since nothing typed is left (ADR 2756).
                 FieldChange::ListShown { field } => host.list_shown(field),
                 FieldChange::Cancel { field } => {
-                    host.typed_paths.cancel(&field);
+                    host.state.showing.typed_paths.cancel(&field);
                     host.dispatch(Command::CancelField { field });
                     let page = host.ui.page_area.clone();
                     glib::idle_add_local_once(move || {

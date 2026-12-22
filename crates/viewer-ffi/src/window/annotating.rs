@@ -68,7 +68,7 @@ impl Window {
 
     /// The editor owed on `annotation`, which says `text` now.
     fn owe_the_editor(&mut self, annotation: ObjectId, text: String) {
-        self.shown.typing_into = Some(annotation);
+        self.shown.typing_into = Some((self.state.showing.sitting(), annotation));
         self.owing.owe(Owed::FreeText(text));
     }
 
@@ -79,9 +79,13 @@ impl Window {
     ///
     /// [`Status::NoAnswer`] where no editor is owed or up.
     pub fn free_text_typed(&mut self, text: Option<&str>) -> Result<(), Status> {
-        let annotation = self.shown.typing_into.take().ok_or(Status::NoAnswer)?;
-        if let Some(text) = text {
-            self.dispatch(annotating::set_free_text(annotation, text));
+        let (sitting, annotation) = self.shown.typing_into.take().ok_or(Status::NoAnswer)?;
+        match text {
+            Some(text) if sitting == self.state.showing.sitting() => {
+                self.dispatch(annotating::set_free_text(annotation, text));
+            }
+            Some(_) => self.say(annotating::TYPED_FOR_ANOTHER),
+            None => {}
         }
         self.settle();
         Ok(())

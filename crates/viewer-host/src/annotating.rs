@@ -422,6 +422,11 @@ fn spanned(a: (f32, f32), b: (f32, f32)) -> [f32; 8] {
 pub const NOTHING_HELD: &str = "no annotation is held: press `e`, then press the annotation to \
                                 delete";
 
+/// Said where the free text editor is accepted after another file took the front: `Edit::SetFreeText`
+/// names an object, and the file in front now may have one of the same number (ADR 9603).
+pub const TYPED_FOR_ANOTHER: &str =
+    "the text was not set: it was typed for a document that is no longer in front";
+
 /// What the window says where a rectangle made no annotation to type into.
 pub const NO_FREE_TEXT: &str = "no free text annotation was made there: a rectangle with no area \
                                 makes none, and a restriction the document asserts may be holding \

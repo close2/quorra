@@ -457,9 +457,19 @@ struct OnTheContext {
     /// Where the raster goes, in points from the context's top-left corner: `x`, `y`, width and
     /// height; `None` for the context's corner at the page's own size.
     into: Option<[f64; 4]>,
-    /// Whether the page is larger than the context at the scaling chosen, so that its edges are
-    /// cut — which is said, never left to be found on the paper.
+    /// Whether the page is larger at the scaling chosen than what the printer can mark, so that
+    /// its edges are cut — which is said, never left to be found on the paper.
     overhangs: bool,
+}
+
+/// The strips along a sheet's edges its printer cannot mark, in points: none for a file, a few
+/// millimetres for most printers.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+struct HardMargins {
+    top: f32,
+    bottom: f32,
+    left: f32,
+    right: f32,
 }
 
 /// Where a page of `size` lands on `context` at `scaling`: centred, and scaled as the mode says.
@@ -468,8 +478,11 @@ struct OnTheContext {
 /// `/PrintScaling` names "the interactive PDF processor's default print scaling" and states none,
 /// and nothing in ISO 32000-2 says where on a sheet of paper a page goes; Qt's window and the
 /// windowless printer place by `print_job::sheet`'s arithmetic, which centres, so this one does too
-/// and the same document prints alike from all three (ADRs 1204, 4869, 7863). A page whose size the
-/// viewer cannot answer keeps the context's corner at its own size, which is
+/// and the same document prints alike from all three (ADRs 1204, 4869, 7863). *Fit* is to the part
+/// of the sheet the printer can mark, since a page fitted to the whole of it loses what lies in the
+/// printer's hard margins; the media the viewer is told stays the whole sheet, which is what
+/// §12.5.6.22's Table 194 takes its percentages of (ADR 9605). A page whose size the viewer cannot
+/// answer keeps the context's corner at its own size, which is
 /// [`sheet_of_context`]'s sheet.
 fn placed_on_the_context(
     context: &gtk4::PrintContext,
@@ -487,23 +500,37 @@ fn placed_on_the_context(
         context.height() as f32,
         context.dpi_x() as f32,
     );
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "margins in points, tens each, which an f32 resolves exactly enough"
+    )]
+    let margins = context
+        .hard_margins()
+        .map_or_default(|(top, bottom, left, right)| HardMargins {
+            top: top as f32,
+            bottom: bottom as f32,
+            left: left as f32,
+            right: right as f32,
+        });
     placed_on(
         (width, height),
+        margins,
         size,
         scaling,
         viewer_host::printing::scale_at(fidelity, Some(dpi)),
     )
 }
 
-/// [`placed_on_the_context`]'s arithmetic, on a context of `paper` points at `scale` pixels per
-/// point.
+/// [`placed_on_the_context`]'s arithmetic, on a context of `paper` points whose printer cannot
+/// mark `margins`, at `scale` pixels per point.
 fn placed_on(
     paper: (f32, f32),
+    margins: HardMargins,
     size: Option<pdf_render::Size>,
     scaling: viewer_host::printing::Scaling,
     scale: f32,
 ) -> OnTheContext {
-    use viewer_host::printing::PagesPerSheet;
+    use viewer_host::printing::{PagesPerSheet, Placement, Scaling, placement};
 
     // [`sheet_of_context`]'s sheet: the context's corner, at the page's own size.
     let corner = OnTheContext {
@@ -518,30 +545,60 @@ fn placed_on(
     let Some(page) = size.map(|size| (size.width, size.height)) else {
         return corner;
     };
-    let Some(cell) = viewer_host::printing::cell(paper, page, scaling, PagesPerSheet::One, 0)
-    else {
+    let marked = (
+        paper.0 - margins.left - margins.right,
+        paper.1 - margins.top - margins.bottom,
+    );
+    // What the page is fitted into and where that starts: at its own size a page is not moved off
+    // the sheet's centre for a printer's margins, which are rarely alike on both sides.
+    let fitted = match scaling {
+        Scaling::ActualSize => None,
+        Scaling::ShrinkToFit | Scaling::FitToPage => {
+            placement(marked, page, scaling, PagesPerSheet::One)
+                .map(|within| (within, (margins.left, margins.bottom)))
+        }
+    };
+    let unfitted = fitted.is_none();
+    let Some((within, start)) = fitted.or_else(|| {
+        placement(paper, page, scaling, PagesPerSheet::One).map(|within| (within, (0.0, 0.0)))
+    }) else {
         return corner;
     };
-    // The cell's origin is its lower-left corner on paper whose origin is its own lower-left;
-    // cairo's runs down from the top-left.
-    let top = paper.1 - (cell.origin.1 + cell.extent.1);
+    let extent = within.extent;
+    let on_the_sheet = Placement {
+        cell: paper,
+        inset: (within.inset.0 + start.0, within.inset.1 + start.1),
+        ..within
+    };
+    let (left, bottom) = on_the_sheet.inset;
+    let (right, top) = (paper.0 - left - extent.0, paper.1 - bottom - extent.1);
     OnTheContext {
-        sheet: viewer_host::printing::placed(paper, page, scaling, PagesPerSheet::One, scale),
+        sheet: viewer_core::Sheet {
+            media: Some(on_the_sheet.media_in_page_space()),
+            scale: scale * within.page_scale,
+            page_scale: within.page_scale,
+        },
+        // The inset runs up from the sheet's lower-left corner; cairo's down from the top-left.
         into: Some([
-            f64::from(cell.origin.0),
+            f64::from(left),
             f64::from(top),
-            f64::from(cell.extent.0),
-            f64::from(cell.extent.1),
+            f64::from(extent.0),
+            f64::from(extent.1),
         ]),
-        overhangs: cell.extent.0 > paper.0 || cell.extent.1 > paper.1,
+        overhangs: unfitted
+            && (left < margins.left
+                || right < margins.right
+                || top < margins.top
+                || bottom < margins.bottom),
     }
 }
 
-/// What the window says of page `page` (zero-based) where it is larger than the paper.
+/// What the window says of page `page` (zero-based) where it is larger than what the printer marks
+/// of the sheet.
 fn overhanging(page: i32) -> String {
     format!(
-        "page {} is larger than the paper at the scaling chosen, and is printed centred with its \
-         edges cut",
+        "page {} is larger at the scaling chosen than the part of the sheet the printer can mark, \
+         and is printed centred with its edges cut",
         page.saturating_add(1)
     )
 }
@@ -1871,7 +1928,14 @@ mod tests {
 mod placement_tests {
     use viewer_host::printing::Scaling;
 
-    use super::{opening_scaling, placed_on};
+    use super::{HardMargins, opening_scaling, placed_on};
+
+    const NONE: HardMargins = HardMargins {
+        top: 0.0,
+        bottom: 0.0,
+        left: 0.0,
+        right: 0.0,
+    };
 
     const A4: (f32, f32) = (595.0, 842.0);
 
@@ -1885,7 +1949,7 @@ mod placement_tests {
     fn an_a3_page_on_a4_paper_shrinks_and_is_centred() {
         let scaling = opening_scaling(pdf_model::viewer_preferences::PrintScaling::AppDefault);
         assert_eq!(scaling, Scaling::ShrinkToFit);
-        let placed = placed_on(A4, Some(size(842.0, 1191.0)), scaling, 2.0);
+        let placed = placed_on(A4, NONE, Some(size(842.0, 1191.0)), scaling, 2.0);
         assert!(placed.sheet.page_scale < 1.0, "shrunk: {placed:?}");
         assert!(!placed.overhangs, "nothing cut");
         let [x, y, width, height] = placed.into.expect("a placement");
@@ -1906,10 +1970,10 @@ mod placement_tests {
     fn no_scaling_keeps_the_size_and_says_when_it_overhangs() {
         let scaling = opening_scaling(pdf_model::viewer_preferences::PrintScaling::NoScaling);
         assert_eq!(scaling, Scaling::ActualSize);
-        let placed = placed_on(A4, Some(size(842.0, 1191.0)), scaling, 2.0);
+        let placed = placed_on(A4, NONE, Some(size(842.0, 1191.0)), scaling, 2.0);
         assert!((placed.sheet.page_scale - 1.0).abs() < f32::EPSILON);
         assert!(placed.overhangs, "the A3 page overhangs A4");
-        let fits = placed_on(A4, Some(size(595.0, 842.0)), scaling, 2.0);
+        let fits = placed_on(A4, NONE, Some(size(595.0, 842.0)), scaling, 2.0);
         assert_eq!(
             fits.into,
             Some([0.0, 0.0, 595.0, 842.0]),
@@ -1918,10 +1982,52 @@ mod placement_tests {
         assert!(!fits.overhangs);
     }
 
+    /// A printer cannot mark its hard margins, so a page fitted to the sheet is fitted inside
+    /// them, while the media the viewer is told is the sheet, since §12.5.6.22's Table 194 states
+    /// a watermark's `/H` and `/V` as percentages of the target media (ADR 9605). At its own size the page stays where it is and the cut
+    /// is said.
+    #[test]
+    fn a_page_is_fitted_inside_the_printers_hard_margins() {
+        let margins = HardMargins {
+            top: 12.0,
+            bottom: 36.0,
+            left: 12.0,
+            right: 18.0,
+        };
+        let page = Some(size(A4.0, A4.1));
+        for scaling in [Scaling::ShrinkToFit, Scaling::FitToPage] {
+            let placed = placed_on(A4, margins, page, scaling, 2.0);
+            let [x, y, width, height] = placed.into.expect("a placement");
+            let near = 1e-3;
+            assert!(
+                x >= 12.0 - near
+                    && y >= 12.0 - near
+                    && x + width <= f64::from(A4.0) - 18.0 + near
+                    && y + height <= f64::from(A4.1) - 36.0 + near,
+                "inside what the printer marks: {placed:?}"
+            );
+            assert!(!placed.overhangs, "nothing cut: {placed:?}");
+            let shrink = placed.sheet.page_scale;
+            let [left, bottom, right, top] = placed.sheet.media.expect("a medium");
+            let near = 1e-2;
+            assert!(
+                ((right - left) * shrink - A4.0).abs() < near
+                    && ((top - bottom) * shrink - A4.1).abs() < near,
+                "the medium is the whole sheet: {placed:?}"
+            );
+            #[expect(clippy::cast_possible_truncation, reason = "a few points")]
+            let x = x as f32;
+            assert!((left * shrink + x).abs() < near, "from its corner");
+        }
+        let placed = placed_on(A4, margins, page, Scaling::ActualSize, 2.0);
+        assert_eq!(placed.into, Some([0.0, 0.0, 595.0, 842.0]));
+        assert!(placed.overhangs, "and what the margins take is said");
+    }
+
     /// A page whose size the viewer did not answer keeps the context's corner at its own size.
     #[test]
     fn an_unknown_page_keeps_the_corner() {
-        let placed = placed_on(A4, None, Scaling::ShrinkToFit, 2.0);
+        let placed = placed_on(A4, NONE, None, Scaling::ShrinkToFit, 2.0);
         assert_eq!(placed.into, None);
         assert!((placed.sheet.page_scale - 1.0).abs() < f32::EPSILON);
     }

@@ -510,9 +510,11 @@ pub struct Host {
     /// Whether [`Self::placed`] were built with their names as their descriptions, for an
     /// assistive technology that was listening (ADR 4762); one arriving later has them placed again.
     placed_described: bool,
-    /// The paths typed into §12.7.5.3's file-select controls since each one's commit, which is
-    /// where the file is read (ADR 1216, ADR 3041).
-    typed_paths: viewer_host::TypedPaths,
+    /// The file [`Self::placed`] and [`Self::popups`] were built for. A control holds what was
+    /// typed into it and two documents may have the same fields, so another file's are other
+    /// controls however alike (ADR 9603).
+    placed_in: Option<viewer_host::native_window::Sitting>,
+    popups_in: Option<viewer_host::native_window::Sitting>,
     /// The field whose drop-down list the core granted and this window is displaying: its
     /// popover's showing is then the display rather than a person asking for one (ADR 2791).
     list_granted: Option<pdf_model::view::QualifiedName>,
@@ -669,7 +671,8 @@ impl Host {
                 previews: Rc::new(RefCell::new(panel::Previews::new())),
                 placed: Vec::new(),
                 placed_described: false,
-                typed_paths: viewer_host::TypedPaths::default(),
+                placed_in: None,
+                popups_in: None,
                 list_granted: None,
                 popups: Vec::new(),
                 popups_shown: Vec::new(),

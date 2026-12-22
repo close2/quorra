@@ -1,5 +1,7 @@
 # 9447 — A halftone's name is kept as a file of its own entry at 4f and 4e
 
+> **Amended by ADR 9607**: a name stated by reference is kept with the object it reaches.
+
 Status: accepted. Session 3156. A follow-on to ADR 1965, ADR 2693, ADR 1270 and ADR 9431. Clauses: ISO
 19005-2 and ISO 19005-4 section 6.2.5 (paraphrased: a halftone states no `HalftoneName`), ISO 19005-2 section
 6.8, ISO 19005-4 section 6.9 and Annexes A and B (paraphrased: only a PDF/A-4f or PDF/A-4e file holds an

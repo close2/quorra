@@ -201,9 +201,9 @@ pub struct Host {
     fields: Vec<FormField>,
     /// One entry per control, in the order the C++ side placed them.
     placed: Vec<Placement>,
-    /// The paths typed into §12.7.5.3's file-select controls since each one's commit, which is
-    /// where the file is read (ADR 1216, ADR 3041).
-    typed_paths: viewer_host::TypedPaths,
+    /// The file the controls were placed for: another file's are other controls, however alike
+    /// its fields (ADR 9603).
+    placed_in: Option<viewer_host::native_window::Sitting>,
     /// §12.5.6.14's open windows, as `Query::Popups` last answered.
     ///
     /// Kept rather than asked for twice: `refresh` compares this against the new answer to decide
@@ -282,8 +282,13 @@ pub struct Host {
     /// there is nothing here to keep.
     clipboard: String,
     /// §12.5.6.6's annotation the free text editor is up on, and what it said when the editor
-    /// opened, which the editor starts from (ADR 4148).
-    free_text: Option<(pdf_syntax::ObjectId, String)>,
+    /// opened, which the editor starts from (ADR 4148), with the file it is an object of: the
+    /// editor's text goes to no other file's annotation of the same number (ADR 9603).
+    free_text: Option<(
+        viewer_host::native_window::Sitting,
+        pdf_syntax::ObjectId,
+        String,
+    )>,
 }
 
 impl std::fmt::Debug for Host {
@@ -446,7 +451,7 @@ impl Host {
             trees: std::array::from_fn(|_| Vec::new()),
             fields: Vec::new(),
             placed: Vec::new(),
-            typed_paths: viewer_host::TypedPaths::default(),
+            placed_in: None,
             popups_shown: Vec::new(),
             under: viewer_host::Under::Nothing,
             pointer_at: None,

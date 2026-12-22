@@ -73,7 +73,11 @@ impl Host {
         // §12.7.5.3's file-select control: the file its typed path names is read here, once,
         // rather than per keystroke (ADR 1216, ADR 3041).
         let kind = placed.kind.clone();
-        let commit = self.typed_paths.commit(Some(&kind), &field, by);
+        let commit = self
+            .state
+            .showing
+            .typed_paths
+            .commit(Some(&kind), &field, by);
         if let Some(refusal) = &commit.refusal {
             self.say(&refusal.to_string());
         }
@@ -89,7 +93,7 @@ impl Host {
             return;
         };
         let field = placed.name.qualified.clone();
-        self.typed_paths.cancel(&field);
+        self.state.showing.typed_paths.cancel(&field);
         self.dispatch(Command::CancelField { field });
     }
 
@@ -138,9 +142,11 @@ impl Host {
         // and it takes it at `commit_control` rather than here: a read per keystroke is the one
         // ADR 1216 rules out (ADR 3041).
         let kind = placed.kind.clone();
-        let edit = self
-            .typed_paths
-            .typed(Some(&kind), &field, Entered::Text(value.to_owned()));
+        let edit = self.state.showing.typed_paths.typed(
+            Some(&kind),
+            &field,
+            Entered::Text(value.to_owned()),
+        );
         self.dispatch(Command::Edit(edit));
     }
 

@@ -978,13 +978,20 @@ pub(super) fn named_field(document: &Document, widget: ObjectId) -> ObjectId {
 ///
 /// One more refuses a value of its own type: Table 229 bit 15 `NoToggleToOff`, "(Radio buttons
 /// only) If set, exactly one radio button shall be selected at all times", so a radio set with the
-/// flag takes neither §12.7.5.2.3's `Off` nor a clear, which would leave no button selected. The
+/// flag takes only the on-state name of one of its buttons, `taking`: §12.7.5.2.3's `Off`, a clear
+/// and any name no button answers to would each leave none selected. The
 /// hosts' `viewer_host::form::toggling` refuses the click first; this is the core's own refusal,
 /// which a host sending the value directly meets as well.
 ///
 /// Every other shape is the field's own, and what the field then does with it is
 /// [`ViewState::set_field`]'s.
-fn takes(document: &Document, widget: ObjectId, scripted: &[Property], value: &Entered) -> bool {
+fn takes(
+    document: &Document,
+    taking: &[ObjectId],
+    widget: ObjectId,
+    scripted: &[Property],
+    value: &Entered,
+) -> bool {
     use crate::appearance::{FLAG_EDIT, FLAG_NO_TOGGLE_TO_OFF, FLAG_RADIO, Field, FieldKind};
     let object = document.get(widget);
     let Some(stored) = object.as_dict() else {
@@ -997,7 +1004,16 @@ fn takes(document: &Document, widget: ObjectId, scripted: &[Property], value: &E
         (Some(FieldKind::Button { toggling: true }), Entered::Text(_) | Entered::Cleared)
             if field.flags & FLAG_RADIO != 0 && field.flags & FLAG_NO_TOGGLE_TO_OFF != 0 =>
         {
-            matches!(value, Entered::Text(text) if text.as_bytes() != crate::appearance::OFF)
+            let Entered::Text(text) = value else {
+                return false;
+            };
+            taking.iter().any(|button| {
+                let button = document.get(*button);
+                button
+                    .as_dict()
+                    .and_then(|button| crate::form::on_state(document, button))
+                    .is_some_and(|name| name == *text)
+            })
         }
         (Some(FieldKind::Choice { combo }), Entered::Text(text))
             if !(combo && field.flags & FLAG_EDIT != 0) =>
@@ -1031,7 +1047,7 @@ fn admitted<'s>(
     //   not a value the file states.
     let shape = selection.as_ref().unwrap_or(value);
     match taking.first() {
-        Some(widget) if !takes(document, *widget, scripted(*widget), shape) => None,
+        Some(widget) if !takes(document, taking, *widget, scripted(*widget), shape) => None,
         _ => Some((selection, selected)),
     }
 }

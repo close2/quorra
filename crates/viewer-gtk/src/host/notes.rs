@@ -20,6 +20,12 @@ impl Host {
     /// — so there is nothing in one to lose. A page states as many windows as it has open comments,
     /// which is few, and the comparison below means a scroll that moves nothing rebuilds nothing.
     pub(super) fn place_popups(&mut self, popups: &[viewer_core::PopupWindow]) {
+        // An editor's note is an object of the file it was opened on (ADR 9603).
+        let sitting = Some(self.state.showing.sitting());
+        if sitting != self.popups_in {
+            self.popups_in = sitting;
+            self.end_note();
+        }
         if self.popups_shown == popups {
             return;
         }

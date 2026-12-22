@@ -1,5 +1,8 @@
 # 7863 — The GTK window places a printed page as the other printers do
 
+> **Amended by ADR 9605**: a fitted page is fitted inside the printer's hard margins; the media stays the
+> whole sheet.
+
 Session 2957, an audit round (review 2372, finding R03). Status: **accepted and built**
 (`placed_on_the_context`, `placed_on`, `opening_scaling` and the scaling list on `the_paper_tab` in
 `crates/viewer-gtk/src/host/printing.rs`; `placement_tests` beside them).

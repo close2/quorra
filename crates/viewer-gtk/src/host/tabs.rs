@@ -96,9 +96,9 @@ impl Host {
         self.bring_the_presentation_forward(temporary);
         self.hold_the_view(self.state.documents.focused_index());
         // §12.7's controls and §12.5.6.14's windows are **not** taken down here. Each is rebuilt
-        // from the answer that follows `Command::Focus`, and both rebuilds are guarded by a
-        // comparison against what is on the screen — so a document whose fields and popups differ
-        // gets new widgets and one whose do not keeps the widgets it would have been given.
+        // from the answer that follows `Command::Focus`, whose placement compares the file they
+        // were built for with this one's `Showing::sitting` (ADR 9603) — so a document opened
+        // behind, which gives the front back before anything is placed, costs nobody their widget.
         queue.push_back(Command::Focus(id));
         self.retitle();
         self.panels_due = true;

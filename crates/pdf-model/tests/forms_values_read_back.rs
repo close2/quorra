@@ -199,8 +199,8 @@ fn the_button_selected_is_the_one_shown_and_saved() {
 }
 
 /// Table 229 bit 15 `NoToggleToOff`: "If set, exactly one radio button shall be selected at all
-/// times". The core refuses `Off` and a clear for such a set, whichever host sent them; with the
-/// flag clear both are the field's to take.
+/// times". The core refuses `Off`, a clear and a name no button of the set answers to, whichever
+/// host sent them; with the flag clear each is the field's to take.
 #[test]
 fn a_set_that_keeps_one_button_on_takes_no_off() {
     let radio = 49_152; // Table 229 bits 15 and 16: NoToggleToOff, Radio.
@@ -210,7 +210,12 @@ fn a_set_that_keeps_one_button_on_takes_no_off() {
         view.set_field(&document, "r", &Entered::Selected(ObjectId::new(5, 0))),
         2
     );
-    for off in [Entered::Text("Off".to_owned()), Entered::Cleared] {
+    for off in [
+        Entered::Text("Off".to_owned()),
+        Entered::Text("nobody".to_owned()),
+        Entered::Text(String::new()),
+        Entered::Cleared,
+    ] {
         assert_eq!(view.set_field(&document, "r", &off), 0, "{off:?} refused");
         assert_eq!(buttons_on(&document, &view), vec![true, false], "{off:?}");
     }

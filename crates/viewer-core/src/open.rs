@@ -175,6 +175,9 @@ pub(crate) struct Open {
     /// The pages Table 197's `/PV` has been raised for and `/PI` not since, in page order: the
     /// pages the window's arrangement shows, as of the last time it was settled.
     pub(crate) visible: Vec<usize>,
+    /// What the events of the command being performed may still carry out of the document, in
+    /// decoded bytes (ADR 9604).
+    pub(crate) allowance: crate::viewer::allowance::Allowance,
     /// The movie annotations whose Table 306 `/Poster` `true` has been raised as
     /// [`crate::Event::Poster`] or said, so that each crosses once while the document is open
     /// (ADR 3609).
@@ -1475,6 +1478,7 @@ impl Open {
 
     /// [`Self::around`], for a document already shared — a parent §12.6.4.4's walk returned to.
     pub(crate) fn around_shared(document: Arc<Document>) -> Self {
+        let allowance = crate::viewer::allowance::Allowance::of(&document);
         let pages = Pages::new(&document);
         let page_count = pages.len();
         // §12.3.2.1: "the optional OpenAction entry in a document's catalog dictionary may
@@ -1519,6 +1523,7 @@ impl Open {
             retained_corner: None,
             retained_magnification: None,
             visible: Vec::new(),
+            allowance,
             posters_raised: std::collections::BTreeSet::new(),
             history: crate::history::History::default(),
             scroll: (0.0, 0.0),

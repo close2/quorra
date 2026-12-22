@@ -32,8 +32,8 @@ use crate::{Matches, Reads, Status};
 #[derive(Debug, Default)]
 pub(super) struct Shown {
     /// The free text annotation whose editor the window owes or the caller has up, which
-    /// `quorra_window_set_free_text` names back (ADR 8430).
-    pub(super) typing_into: Option<ObjectId>,
+    /// `quorra_window_set_free_text` names back (ADR 8430), with the file it is an object of.
+    pub(super) typing_into: Option<(viewer_host::native_window::Sitting, ObjectId)>,
     /// The names `quorra_window_offer_detach` offered, which `quorra_window_detach` chooses from by
     /// position (ADR 8494).
     pub(super) offered_removal: Vec<String>,
@@ -47,9 +47,9 @@ pub(super) struct Shown {
     /// The magnification at which every control on the page fits its `/Rect`, from what the
     /// caller last measured, where they do not fit now (ADR 2169).
     pub(super) fit: Option<f32>,
-    /// The paths typed into §12.7.5.3's file-select controls since each one's commit, which is
-    /// where the file is read (ADR 1216, ADR 3041).
-    typed_paths: viewer_host::TypedPaths,
+    /// The file the two above were told of: another file's are other controls, however alike its
+    /// fields, and the caller is told so (ADR 9603).
+    told_of: Option<viewer_host::native_window::Sitting>,
 }
 
 impl Window {
@@ -105,10 +105,11 @@ impl Window {
     pub fn set_field_text(&mut self, field: &str, text: String) -> Result<(), Status> {
         let found = self.field(field)?;
         let kind = viewer_host::control_kind(&found.control);
-        let edit =
-            self.shown
-                .typed_paths
-                .typed(Some(&kind), &found.name.qualified, Entered::Text(text));
+        let edit = self.state.showing.typed_paths.typed(
+            Some(&kind),
+            &found.name.qualified,
+            Entered::Text(text),
+        );
         self.dispatch(Command::Edit(edit));
         self.settle();
         Ok(())
@@ -161,7 +162,8 @@ impl Window {
         // 3041), and a refusal abandons the typing rather than committing a path with nothing
         // behind it.
         let commit = self
-            .shown
+            .state
+            .showing
             .typed_paths
             .commit(Some(&kind), &found.name.qualified, by);
         if let Some(refusal) = &commit.refusal {
@@ -183,7 +185,7 @@ impl Window {
     pub fn cancel_field(&mut self, field: &str) -> Result<(), Status> {
         // The field found is named by the field tree's link, which the command carries (ADR 4933).
         let field = self.field(field)?.name.qualified;
-        self.shown.typed_paths.cancel(&field);
+        self.state.showing.typed_paths.cancel(&field);
         self.dispatch(Command::CancelField { field });
         self.settle();
         Ok(())
@@ -312,7 +314,10 @@ impl Window {
                     .map(|widget| (field.name.qualified.clone(), widget.annotation))
             })
             .collect();
-        if controls != self.shown.controls {
+        let sitting = Some(self.state.showing.sitting());
+        let another = self.shown.told_of != sitting;
+        self.shown.told_of = sitting;
+        if controls != self.shown.controls || another && !controls.is_empty() {
             self.shown.controls = controls;
             self.owing.owe(Owed::Controls);
         }
@@ -320,7 +325,7 @@ impl Window {
             Answer::Popups(windows) => windows,
             _ => Vec::new(),
         };
-        if popups != self.shown.popups {
+        if popups != self.shown.popups || another && !popups.is_empty() {
             self.shown.popups = popups;
             self.owing.owe(Owed::Popups);
         }

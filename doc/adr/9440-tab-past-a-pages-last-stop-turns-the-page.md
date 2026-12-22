@@ -1,5 +1,8 @@
 # 9440 — Tab past a page's last stop turns to the next page that has one
 
+> **Amended by ADR 9606**: past the neighbouring page the walk reads every page from one walk of the page
+> tree.
+
 Status: accepted. Session 3155. Answers review 2375's F12. Clauses: ISO 32000-2 §12.5.1, Table 31's
 `/Tabs`, Table 197's `/Bl`, `/PC`, `/PO` and `/Fo`.
 

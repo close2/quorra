@@ -1,5 +1,8 @@
 # 9482 — A line break is a step across of half the larger of the two sizes
 
+> **Amended by ADR 9608**: a step that also goes back to where the last run began is held to half its own
+> size.
+
 Status: accepted. Session 3160. Answers review 2368's X12. Clauses: ISO 32000-2 §14.8.2.6.2
 (which calls any untagged word or line reading a heuristic); ADR 1490 is the reading it refines.
 

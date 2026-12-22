@@ -1345,6 +1345,14 @@ fn the_grant_opens_the_print_panel_which_takes_the_keys_until_escape() {
 /// A window on a form of one password field named `pin`, stated by `entries`, and a button that
 /// submits it as §12.7.6.2's HTML form (Table 239, `/Flags` 4).
 fn password_form(name: &str, entries: &str) -> App {
+    let document = password_file(name, entries);
+    let app = window_on(&document, viewer_host::ReaderWords::default());
+    let _ = std::fs::remove_file(&document);
+    app
+}
+
+/// The file [`password_form`] opens.
+fn password_file(name: &str, entries: &str) -> PathBuf {
     let document = temporary(name);
     let field = format!(
         "<< /Type /Annot /Subtype /Widget /P 3 0 R /FT /Tx /T (pin) /DA (/Helv 12 Tf 0 g) \
@@ -1365,9 +1373,7 @@ fn password_form(name: &str, entries: &str) -> App {
         ]),
     )
     .expect("write the form");
-    let app = window_on(&document, viewer_host::ReaderWords::default());
-    let _ = std::fs::remove_file(&document);
-    app
+    document
 }
 
 /// What the document answers the password field holds: its bullets.
@@ -1487,4 +1493,71 @@ fn a_full_password_field_keeps_what_it_took() {
     app.pressed(&Key::Named(NamedKey::Backspace));
     let kept = typed.get(..took - 1).expect("ASCII");
     assert_eq!(sent_password(&mut app), format!("pin={kept}"));
+}
+
+/// The rectangle and flag of a password field the two tests below press at.
+const PRESSED_PASSWORD: &str = "/Ff 8192 /Rect [20 300 220 330]";
+
+/// Clicks the password field.
+fn press_the_password(app: &mut App) {
+    let field = at(app, 120.0, 315.0);
+    app.click_page(field, ElementState::Pressed);
+    app.click_page(field, ElementState::Released);
+}
+
+/// Opens `document` in this window beside what it shows, in front or `behind` it.
+fn open_beside(app: &mut App, document: &Path, behind: bool) {
+    app.arrivals
+        .wait(viewer_host::Named::file(document.to_path_buf()), behind);
+    app.open_the_next();
+    let _ = std::fs::remove_file(document);
+    assert_eq!(app.documents.len(), 2, "the second file has its tab");
+}
+
+/// ISO 32000-2 §12.7.5.3, Table 231 bit 14: what is typed into a password field is that field's,
+/// and "pin" in another document is another field. A person who changes the tab while typing and
+/// types on in the second copy of the form writes there only what they typed there (ADR 9603).
+#[test]
+fn a_password_typed_in_one_tab_stays_out_of_the_other() {
+    let mut app = password_form("tab-one.pdf", PRESSED_PASSWORD);
+    let second = password_file("tab-two.pdf", &format!("/V (wxyz) {PRESSED_PASSWORD}"));
+    open_beside(&mut app, &second, true);
+    let (first, second) = (
+        app.documents.id_at(0).expect("the first tab"),
+        app.documents.id_at(1).expect("the second tab"),
+    );
+    app.show_document(first);
+    press_the_password(&mut app);
+    for character in ["a", "b", "c", "d"] {
+        app.pressed(&Key::Character(character));
+    }
+
+    app.show_document(second);
+    assert!(app.typing.is_none(), "the keyboard is back on the page");
+    press_the_password(&mut app);
+    app.pressed(&Key::Named(NamedKey::ArrowLeft));
+    app.pressed(&Key::Character("z"));
+    assert_eq!(sent_password(&mut app), "pin=z");
+
+    app.show_document(first);
+    assert!(app.obscured.is_none(), "and nothing typed comes back");
+    assert_eq!(sent_password(&mut app), "pin=abcd");
+}
+
+/// A document that opens *behind* the one being typed in takes the front for a moment and gives
+/// it back: the keyboard stays where the person has it (ADR 9603).
+#[test]
+fn a_document_opening_behind_leaves_the_typing_alone() {
+    let mut app = password_form("typed-in-front.pdf", PRESSED_PASSWORD);
+    press_the_password(&mut app);
+    app.pressed(&Key::Character("a"));
+    app.pressed(&Key::Character("b"));
+    open_beside(
+        &mut app,
+        &password_file("opened-behind.pdf", PRESSED_PASSWORD),
+        true,
+    );
+    app.pressed(&Key::Character("c"));
+    app.pressed(&Key::Character("d"));
+    assert_eq!(sent_password(&mut app), "pin=abcd");
 }

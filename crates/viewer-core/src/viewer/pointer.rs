@@ -781,20 +781,18 @@ fn exhibit(id: DocumentId, open: &mut Open, annotation: ObjectId, events: &mut V
             notes: assets.departures,
         });
     }
-    for file in attached_files(open, annotation)
-        .into_iter()
-        .chain(assets.files)
-    {
-        // Extracted and offered, never stored: the store is the person's next act (ADR 4032).
-        deliver(
-            id,
-            open,
-            &file,
-            (Extraction::Activated, None),
-            Some(annotation),
-            events,
-        );
-    }
+    let mut files = attached_files(open, annotation);
+    files.extend(assets.files);
+    // Extracted and offered, never stored: the store is the person's next act (ADR 4032). One
+    // click is one act, so its files share one budget however many the annotation names (ADR 9604).
+    deliver(
+        id,
+        open,
+        &files,
+        &(Extraction::Activated, None),
+        Some(annotation),
+        events,
+    );
     toggled
 }
 

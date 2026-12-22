@@ -32,44 +32,80 @@ use std::sync::Arc;
 
 use pdf_syntax::{Credential, FileBytes, SyntaxError};
 
+use super::allowance::KeptBack;
 use super::media::{Handed, hand_over, undecodable};
 use super::{DocumentId, Viewer};
 use crate::event::{Event, Extraction};
 use crate::open::{Open, Withheld};
 
-/// Hands one embedded file a person reached to the host, or holds it for the credential its
-/// crypt filter wants and asks for that credential.
+/// Hands the embedded files one act of a person reached to the host, in order, within the one
+/// budget of the command (`super::allowance`), and says how many were kept back past it.
+pub(super) fn deliver(
+    id: DocumentId,
+    open: &mut Open,
+    files: &[pdf_model::attachment::Attachment],
+    reached: &(Extraction, Option<String>),
+    carried_by: Option<pdf_syntax::ObjectId>,
+    events: &mut Vec<Event>,
+) {
+    let mut kept = KeptBack::default();
+    for file in files {
+        let handed = deliver_one(id, open, file, reached.clone(), carried_by, events);
+        kept.count(handed == Handed::Past, || shown(file));
+    }
+    kept.said(id, ASKED_FOR, &open.allowance, events);
+}
+
+/// What the sentence about files kept back calls them.
+const ASKED_FOR: &str = "embedded files asked for";
+
+/// The name a person knows `file` by.
+fn shown(file: &pdf_model::attachment::Attachment) -> String {
+    file.file_name.clone().unwrap_or_else(|| file.name.clone())
+}
+
+/// Hands one embedded file to the host, or holds it for the credential its crypt filter wants and
+/// asks for that credential. [`Handed::Past`] is the caller's to say.
 ///
 /// A file from the document's list decodes under the container's security handler where the list
 /// is a collection's around the document shown (ADR 3040), and a file an annotation carries under
 /// the handler of the document the annotation is in. It is held only where that is this
 /// document's own: the container's bytes are not what a retry under this name supplies, so such a
 /// file is said as a stream that did not decode.
-pub(super) fn deliver(
+fn deliver_one(
     id: DocumentId,
     open: &mut Open,
     file: &pdf_model::attachment::Attachment,
-    reached: (Extraction, Option<String>),
+    (asked, fragment): (Extraction, Option<String>),
     carried_by: Option<pdf_syntax::ObjectId>,
     events: &mut Vec<Event>,
-) {
-    let (asked, fragment) = reached;
+) -> Handed {
+    // Lent out while the document it is kept beside is read.
+    let mut allowance = std::mem::take(&mut open.allowance);
     let frame = match carried_by {
         Some(_) => None,
         None => super::answers::collection_frame(open),
     };
     let holder = frame.unwrap_or(&open.document);
-    let handed = hand_over(id, asked, holder, file, fragment.clone(), events);
+    let handed = hand_over(
+        id,
+        (asked, fragment.clone()),
+        (holder, &mut allowance),
+        file,
+        events,
+    );
+    let in_frame = frame.is_some();
+    open.allowance = allowance;
     let Handed::Withheld(credential) = handed else {
-        return;
+        return handed;
     };
-    if frame.is_some() {
+    if in_frame {
         events.push(undecodable(
             id,
             file,
             &pdf_syntax::StreamRefusal::DecryptionFailed,
         ));
-        return;
+        return handed;
     }
     // One prompt for the lot: a second file reached while the first waits joins it.
     if open.authorizing.is_empty() {
@@ -81,6 +117,7 @@ pub(super) fn deliver(
         fragment,
         carried_by,
     });
+    handed
 }
 
 /// The prompt for `credential`, about the document `id`.
@@ -166,19 +203,47 @@ impl Viewer {
         // What was read of the document before the credential is read again from the one it
         // opened: the threads' strings may be under the key that was withheld.
         open.articles = std::sync::OnceLock::new();
+        let mut kept = KeptBack::default();
+        let mut listed = None;
         for held in std::mem::take(&mut open.authorizing) {
-            replay(id, open, held, events);
+            let name = held.name.clone();
+            let handed = replay(id, open, held, &mut listed, events);
+            kept.count(handed == Handed::Past, || name);
         }
+        kept.said(id, ASKED_FOR, &open.allowance, events);
     }
 }
 
-/// One held file, found again in the authorized document by the route that reached it.
-fn replay(id: DocumentId, open: &mut Open, held: Withheld, events: &mut Vec<Event>) {
-    let files = match held.carried_by {
-        Some(annotation) => super::pointer::carried_files(open, annotation),
-        None => super::answers::attachments_in_view(open),
-    };
-    let Some(file) = files.into_iter().find(|file| file.name == held.name) else {
+/// The files one route reaches: the annotation they are carried by, or the document's list.
+type Listed = (
+    Option<pdf_syntax::ObjectId>,
+    Vec<pdf_model::attachment::Attachment>,
+);
+
+/// One held file, found again in the authorized document by the route that reached it. `listed`
+/// keeps the files of the last route asked, since one click may have held every file of a long
+/// `/AF` and the list is the same for each.
+fn replay(
+    id: DocumentId,
+    open: &mut Open,
+    held: Withheld,
+    listed: &mut Option<Listed>,
+    events: &mut Vec<Event>,
+) -> Handed {
+    if listed
+        .as_ref()
+        .is_none_or(|(route, _)| *route != held.carried_by)
+    {
+        let files = match held.carried_by {
+            Some(annotation) => super::pointer::carried_files(open, annotation),
+            None => super::answers::attachments_in_view(open),
+        };
+        *listed = Some((held.carried_by, files));
+    }
+    let found = listed
+        .as_ref()
+        .and_then(|(_, files)| files.iter().find(|file| file.name == held.name));
+    let Some(file) = found else {
         events.push(reported(
             id,
             format!(
@@ -187,16 +252,16 @@ fn replay(id: DocumentId, open: &mut Open, held: Withheld, events: &mut Vec<Even
                 held.name
             ),
         ));
-        return;
+        return Handed::Done;
     };
-    deliver(
+    deliver_one(
         id,
         open,
-        &file,
+        file,
         (held.asked, held.fragment),
         held.carried_by,
         events,
-    );
+    )
 }
 
 /// Whether two handles hold the same bytes: the same allocation or open file, or equal contents.

@@ -155,7 +155,9 @@ the font and the paint for the whole string (ADR 8645).
 
    A step across the line by more than half the larger of this string's font size and the last
    string's is a line break — the larger, so that a smaller mark raised by moving the pen stays on
-   its line (ADR 9482) — and one along it wider
+   its line (ADR 9482). A step of more than half this string's own size is one too where it also
+   goes back to where the last run began: a small line under a large title (ADR 9608). A step along
+   the line wider
    than a quarter of the font's space leaves a **provisional** space. A step *back* along the line
    is measured from the end of this string to the start of the last one, and leaves a space by the
    same rule where the two do not overlap — right-to-left words stored in reading order (ADR 7823);
@@ -261,7 +263,7 @@ flowchart LR
 `crates/pdf-model/src/content/report.rs`, `crates/pdf-font/src/loading/codes.rs`,
 `crates/pdf-font/src/loading/opening.rs`, `crates/pdf-model/src/type3.rs`, `crates/pdf-transform/src/redact.rs`,
 `crates/pdf-transform/tests/redact.rs`, `crates/pdf-model/tests/text_layer.rs`, ADR 0118,
-ADR 1490, ADR 1502, ADR 1515, ADR 2304, ADR 2320, ADR 3356, ADR 5557, ADR 8709, ADR 8758, ADR 9322 and ADR 9423. Redraw it when the readback stops being written by the drawing
+ADR 1490, ADR 1502, ADR 1515, ADR 2304, ADR 2320, ADR 3356, ADR 5557, ADR 8709, ADR 8758, ADR 9322, ADR 9423, ADR 9482 and ADR 9608. Redraw it when the readback stops being written by the drawing
 pass, when §9.10.2's methods change order, when the word gap stops being decided per font at the
 page's end, or when the text layer stops carrying one entry per code.
 

@@ -208,6 +208,14 @@ pub(crate) struct Showing {
     /// again for a page it was told is on the screen, so a list left in the window's fields when a
     /// tab went behind would be drawn under the next tab's name (ADR 1275).
     pub(crate) requests: Vec<viewer_core::RenderRequest>,
+    /// Which of its fields or annotations has the keyboard.
+    pub(crate) typing: Option<Typing>,
+    /// What has been typed into the password field that has it.
+    pub(crate) obscured: Option<Obscured>,
+    /// §12.7.5.4's choice field whose options are on the screen.
+    pub(crate) choosing: Option<Choosing>,
+    /// The drop-down list asked for and not yet granted.
+    pub(crate) list_asked: Option<Choosing>,
 }
 
 #[expect(
@@ -1213,6 +1221,10 @@ impl App {
             layout: self.layout,
             departures: self.restrictions.document(),
             requests: std::mem::take(&mut self.requests),
+            typing: self.typing.take(),
+            obscured: self.obscured.take(),
+            choosing: self.choosing.take(),
+            list_asked: self.list_asked.take(),
         }
     }
 
@@ -1235,6 +1247,10 @@ impl App {
             layout,
             departures,
             requests,
+            typing,
+            obscured,
+            choosing,
+            list_asked,
         } = showing;
         self.presenting = presenting;
         self.uncentred = uncentred;
@@ -1252,6 +1268,23 @@ impl App {
         self.layout = layout;
         self.restrictions.depart(departures);
         self.requests = requests;
+        self.typing = typing;
+        self.obscured = obscured;
+        self.choosing = choosing;
+        self.list_asked = list_asked;
+    }
+
+    /// Takes the keyboard out of whatever field of the document in front had it, and what was
+    /// typed into a password field with it.
+    ///
+    /// Every one of these is found again by a field's name or by an index into one document's
+    /// lists, and two documents may name a field alike, so none may outlive its document's turn
+    /// in front (ADR 9603).
+    fn put_the_keyboard_away(&mut self) {
+        self.typing = None;
+        self.obscured = None;
+        self.choosing = None;
+        self.list_asked = None;
     }
 
     /// Brings the strip's own picture level with what this window holds.
@@ -1270,6 +1303,10 @@ impl App {
     /// about the document ([`Showing`]), and the document scope of the restriction menu — which
     /// `viewer_core` already keeps beside the document it is about (ADR 1145).
     pub(crate) fn show_document(&mut self, id: viewer_core::DocumentId) {
+        if id != self.documents.focused() && self.documents.index_of(id).is_some() {
+            self.leave_field(None);
+            self.put_the_keyboard_away();
+        }
         let mut parked = self.park();
         if !self.documents.focus(id, &mut parked) {
             self.unpark(parked);
@@ -1362,6 +1399,7 @@ impl App {
                 self.directory = path.parent().map(std::path::Path::to_path_buf);
                 self.path = path;
                 self.fragment = None;
+                self.put_the_keyboard_away();
             }
             self.restrip();
             self.retitle();
@@ -1385,7 +1423,16 @@ impl App {
             layout: pdf_model::viewer_preferences::PageLayout::SinglePage,
             departures: viewer_core::RestrictionOverride::NONE,
             requests: Vec::new(),
+            typing: None,
+            obscured: None,
+            choosing: None,
+            list_asked: None,
         };
+        // One opened behind gives the front back in this same turn, and a person typing in the
+        // front one goes on typing.
+        if behind.is_none() {
+            self.put_the_keyboard_away();
+        }
         // Added parked and then focused, which is the one order that keeps `Documents`' invariant:
         // the state of the document in front lives in this window's fields and nowhere else.
         self.documents.add(id, label.clone(), fresh);

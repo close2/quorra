@@ -887,6 +887,8 @@ pub struct Pages<'a> {
     /// reference — a walk apiece, or one map — is a number a test can count where a clock under
     /// load would lie about it (ADR 3420). Atomic so that `Pages` stays `Sync`.
     searches: AtomicUsize,
+    /// What the document's one page tree has cost so far, which [`Self::nodes_visited`] answers.
+    read: Arc<PageTreeRead>,
 }
 
 impl<'a> Pages<'a> {
@@ -903,8 +905,8 @@ impl<'a> Pages<'a> {
     /// second `Pages::new` costs a lookup and a copy of the root. ADR 4459.
     #[must_use]
     pub fn new(document: &'a Document) -> Self {
-        let read = document.derived::<PageTreeRead>();
-        let read = read.0.get_or_init(|| Read::of(document));
+        let shared = document.derived::<PageTreeRead>();
+        let read = shared.read.get_or_init(|| Read::of(document));
         Self {
             document,
             root: read.root.clone(),
@@ -913,15 +915,23 @@ impl<'a> Pages<'a> {
             boundaries: read.boundaries,
             scanned: Arc::clone(&read.scanned),
             searches: AtomicUsize::new(0),
+            read: Arc::clone(&shared),
         }
     }
 }
 
 /// What [`Pages::new`] reads of one document, kept beside it (ADR 4459).
-#[derive(Default)]
-struct PageTreeRead(OnceLock<Read>);
+#[derive(Debug, Default)]
+struct PageTreeRead {
+    /// The tree as every [`Pages`] over the document starts from it.
+    read: OnceLock<Read>,
+    /// How many nodes [`Pages::get`] and [`Pages::every`] have visited, over every [`Pages`] of
+    /// the document: one relaxed addition a walk, for the reason [`Pages::searches`] counts.
+    visited: AtomicUsize,
+}
 
 /// The catalogue's page tree as [`Pages::new`] reads it: [`Pages`]' own fields but the document.
+#[derive(Debug)]
 struct Read {
     root: Option<Dictionary>,
     root_id: Option<ObjectId>,
@@ -1205,15 +1215,29 @@ impl Pages<'_> {
         }
         let root = self.root.as_ref()?;
         let mut remaining = index;
-        find_leaf(
+        let mut walk = Walk::default();
+        let found = find_leaf(
             self.document,
             Node::Direct(root, self.root_id),
             &Inherited::default(),
             &mut remaining,
-            &mut Walk::default(),
+            &mut walk,
             0,
             self.boundaries,
-        )
+        );
+        self.read.visited.fetch_add(walk.visited, Ordering::Relaxed);
+        found
+    }
+
+    /// How many nodes of the tree [`Self::get`] and [`Self::every`] have visited since the
+    /// document was opened, whichever [`Pages`] asked.
+    ///
+    /// What an operation over a document's pages costs, as a number that does not move with the
+    /// machine's load: an operation that asks page after page by index visits a flat tree's nodes
+    /// a quadratic number of times, and this says so.
+    #[must_use]
+    pub fn nodes_visited(&self) -> usize {
+        self.read.visited.load(Ordering::Relaxed)
     }
 
     /// Every page the tree holds, in order, from one walk of the tree instead of one walk per page.
@@ -1241,15 +1265,17 @@ impl Pages<'_> {
             && let Some(root) = self.root.as_ref()
         {
             let mut every = Every::default();
+            let mut walk = Walk::default();
             every_leaf(
                 self.document,
                 Node::Direct(root, self.root_id),
                 &Inherited::default(),
                 &mut every,
-                &mut Walk::default(),
+                &mut walk,
                 0,
                 self.boundaries,
             );
+            self.read.visited.fetch_add(walk.visited, Ordering::Relaxed);
             if !every.bounded {
                 return every.pages.into_iter().map(Some).collect();
             }

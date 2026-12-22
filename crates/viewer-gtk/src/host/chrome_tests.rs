@@ -390,6 +390,74 @@ fn a_free_text_accepted_after_the_focus_moved_is_refused_and_edits_neither() {
     );
 }
 
+/// A form of one page with a password field and a file-select field.
+fn two_field_form() -> Vec<u8> {
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 5 0 R] \
+         /DA (/Helv 12 Tf 0 g) /DR << /Font << /Helv 6 0 R >> >> >> >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Annots [4 0 R 5 0 R] >>",
+        "<< /Type /Annot /Subtype /Widget /P 3 0 R /FT /Tx /T (pin) /Ff 8192 \
+         /Rect [20 300 220 330] >>",
+        "<< /Type /Annot /Subtype /Widget /P 3 0 R /FT /Tx /T (upload) /Ff 1048576 \
+         /Rect [20 200 220 230] >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+    ];
+    let mut bytes = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::with_capacity(objects.len());
+    for (number, object) in (1..).zip(objects) {
+        offsets.push(bytes.len());
+        bytes.extend(format!("{number} 0 obj\n{object}\nendobj\n").bytes());
+    }
+    let xref = bytes.len();
+    let size = 7;
+    bytes.extend(format!("xref\n0 {size}\n0000000000 65535 f \n").bytes());
+    for offset in offsets {
+        bytes.extend(format!("{offset:010} 00000 n \n").bytes());
+    }
+    bytes.extend(
+        format!("trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").bytes(),
+    );
+    bytes
+}
+
+/// **What a person typed into one copy of a form stays out of the other** (ADR 9603): the two
+/// have the same fields under the same objects, and a password's characters are nowhere but in
+/// the control, so the second document's control is another control and holds none of them; a
+/// path typed and not committed stays with the document it was typed in.
+#[gtk4::test]
+fn a_second_copy_of_a_form_gets_controls_of_its_own() {
+    let directory =
+        std::env::temp_dir().join(format!("quorra-gtk-two-forms-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).expect("a temporary directory");
+    let paths = [directory.join("first.pdf"), directory.join("second.pdf")];
+    for path in &paths {
+        std::fs::write(path, two_field_form()).expect("a form is written");
+    }
+    let host = a_window_on(&paths[0]);
+    turn_until(&host, "placed the first form's controls", |host| {
+        !host.placed.is_empty()
+    });
+    let password = |host: &Rc<RefCell<Host>>| {
+        let fixed = host.borrow().ui.fixed.clone();
+        descendant::<gtk4::PasswordEntry>(fixed.upcast_ref(), &|_| true).expect("a password entry")
+    };
+    let typed = password(&host);
+    typed.set_text("abcd");
+    let first = host.borrow().state.documents.focused();
+    host.borrow_mut()
+        .dropped(&gio::File::for_path(&paths[1]).uri());
+    turn_until(&host, "opened the second form", |host| {
+        host.state.documents.len() == 2
+            && host.state.documents.focused() != first
+            && host.placed_in == Some(host.state.showing.sitting())
+    });
+    let second = password(&host);
+    assert!(second != typed, "the second form has a control of its own");
+    assert_eq!(second.text(), "", "which holds nothing of the first's");
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
 /// **A dropped file opens beside the document; a dropped address is refused by name** (review
 /// 2392-Q12, ADR 4149).
 #[gtk4::test]

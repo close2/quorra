@@ -159,6 +159,15 @@ pub fn order(
     }
 }
 
+/// Whether the keyboard's focus stops anywhere on a page: whether [`order`] holds an annotation
+/// [`takes_focus`] admits, asked without putting them in order, for a walk over many pages.
+#[must_use]
+pub fn has_stop(document: &Document, view: &ViewState, page: &crate::Page) -> bool {
+    annotations(document, view, page)
+        .iter()
+        .any(|(id, _)| takes_focus(document, view, *id))
+}
+
 /// One annotation as this session shows it: its object and its dictionary, moved where a person
 /// moved it.
 type Shown = (ObjectId, Dictionary);
@@ -166,17 +175,12 @@ type Shown = (ObjectId, Dictionary);
 /// The page's annotations as shown, de-duplicated, in the array's own order and then the order
 /// they were added.
 fn annotations(document: &Document, view: &ViewState, page: &crate::Page) -> Vec<Shown> {
-    let mut out: Vec<Shown> = Vec::new();
-    for (id, dict) in view
-        .seen_on(document, page)
+    let mut seen = BTreeSet::new();
+    view.seen_on(document, page)
         .into_iter()
         .take(MAX_ANNOTATIONS)
-    {
-        if !out.iter().any(|(seen, _)| *seen == id) {
-            out.push((id, dict));
-        }
-    }
-    out
+        .filter(|(id, _)| seen.insert(*id))
+        .collect()
 }
 
 /// Table 147's `/Direction`, whose default is `L2R`.

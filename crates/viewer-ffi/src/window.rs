@@ -73,6 +73,8 @@ mod trusted_list_tests;
 #[cfg(test)]
 mod turn_tests;
 #[cfg(test)]
+mod twin_forms_tests;
+#[cfg(test)]
 mod typing_tests;
 #[cfg(test)]
 mod warning_tests;

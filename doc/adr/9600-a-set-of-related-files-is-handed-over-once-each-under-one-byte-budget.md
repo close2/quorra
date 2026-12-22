@@ -1,5 +1,8 @@
 # 9600 — A set of related files is handed over once each, under one byte budget
 
+> **Amended by ADR 9604**: the budget is one command's, over every file its events carry, and not one
+> extraction's.
+
 Status: accepted. Session 3187. Amends ADR 9399, decision 3 and its Consequences. Answers review 3185's K08
 and K09. Clause: ISO 32000-2 §7.11.4.2. Code: `hand_over_related` in `crates/viewer-core/src/viewer/media.rs`.
 

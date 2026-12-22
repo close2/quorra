@@ -72,6 +72,14 @@ pub(super) const STATEMENT_TOO_LONG: &str = "the statement of what this conversi
      be longer than the 64 KiB of text one statement is laid out from (MOST_STATEMENT_BYTES), so \
      no statement page is composed";
 
+/// The bounds of one removed entry's value on the page, which are the page's own.
+const VALUE_BOUNDS: super::transfer::Bounds = super::transfer::Bounds {
+    most_bytes: MOST_STATEMENT_BYTES,
+    most_objects: 1024,
+    not_decoded: NOT_IN_THE_SOURCE,
+    past: STATEMENT_TOO_LONG,
+};
+
 /// Why a value holding a real number §7.3.3 cannot spell is not stated: an infinity or a NaN,
 /// which `pdf_syntax::write::object` refuses rather than write a number nobody stated (ADR 6925).
 pub(super) const UNWRITABLE_REAL: &str = "a value this conversion would state holds a real \
@@ -963,10 +971,29 @@ fn graphics_entry(
         _ => return Err(NOT_IN_THE_SOURCE),
     };
     let value = dict.get(taken.key).ok_or(NOT_IN_THE_SOURCE)?;
-    // The value is the source's own object, already held whole, so writing it costs what the
-    // file already cost; the bound is checked before it joins the text.
-    let mut written = Vec::new();
-    pdf_syntax::write::object(value, &mut written).map_err(|_| UNWRITABLE_REAL)?;
+    let written = if taken.written.is_none() {
+        // What the archive no longer states is stated here with every object it reaches: the page
+        // is read without the source, where an object number says nothing (ADR 9607).
+        super::transfer::entry_and_reach(
+            document,
+            taken.key,
+            value,
+            &mut BTreeSet::new(),
+            &mut super::transfer::Budget::default(),
+            &VALUE_BOUNDS,
+        )
+        .map_err(|why| match why {
+            super::decision::Because::NotBuiltYet(why) => why,
+            _ => NOT_IN_THE_SOURCE,
+        })?
+        .split_off(taken.key.len().saturating_add(2))
+        .into_bytes()
+    } else {
+        // Which halftone the entry named; the objects it reaches are the screen's own data.
+        let mut written = Vec::new();
+        pdf_syntax::write::object(value, &mut written).map_err(|_| UNWRITABLE_REAL)?;
+        written
+    };
     if written.len() > MOST_STATEMENT_BYTES {
         return Err(STATEMENT_TOO_LONG);
     }
@@ -1219,8 +1246,8 @@ mod tests {
     use super::super::config::Statement;
     use super::super::report::{AttachmentAnswer, AttachmentOutcome};
     use super::{
-        MOST_STATED_OBJECTS, MOST_VISITS, PAGES_NOT_WALKED, STATEMENT_TOO_LONG, TOO_MANY_STATED,
-        escaped, pages_naming_within, text,
+        GraphicsEntry, MOST_STATED_OBJECTS, MOST_VISITS, PAGES_NOT_WALKED, STATEMENT_TOO_LONG,
+        TOO_MANY_STATED, escaped, graphics_entry, pages_naming_within, text,
     };
 
     fn a_document() -> Document {
@@ -1333,5 +1360,31 @@ mod tests {
     #[test]
     fn a_character_outside_printable_ascii_is_written_as_its_code_point() {
         assert_eq!(escaped("Grün\tdatei.txt"), "Gr<U+00FC>n<U+0009>datei.txt");
+    }
+
+    /// An entry stated by reference (ISO 32000-2 §7.3.10) is on the page with what it reaches,
+    /// since the page is read without the source (ADR 9607).
+    #[test]
+    fn a_removed_entry_stated_by_reference_is_stated_as_its_value() {
+        let document = Document::open(
+            b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n2 0 obj\n<< /Type /Halftone \
+              /HalftoneType 1 /HalftoneName 3 0 R >>\nendobj\n3 0 obj\n(Default)\nendobj\n\
+              trailer\n<< /Root 1 0 R >>\n%%EOF\n"
+                .to_vec(),
+        )
+        .expect("the fixture opens");
+        let stated = GraphicsEntry {
+            site: "graphics/no-halftone-name",
+            requirement: "graphics/no-halftone-name",
+            object: ObjectId::new(2, 0),
+            asked: &NOTHING_TRIED,
+        };
+        let mut out = String::new();
+        graphics_entry(&mut out, &document, Target::Two(Level::B), 0, &stated, &[])
+            .expect("the entry is stated");
+        assert!(
+            out.contains("Value in the source: 3 0 R, where 3 0 obj <44656661756C74>\n"),
+            "{out}"
+        );
     }
 }

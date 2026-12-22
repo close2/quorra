@@ -123,6 +123,20 @@ const FILE_BOUNDS: Bounds = Bounds {
     past: SCREEN_PAST_THE_BOUND,
 };
 
+/// Why the names of halftones past the file's bound, or not to be decoded, are not removed where
+/// their file is asked for.
+const NAMES_NOT_KEPT: &str = "a HalftoneName this conversion would remove reaches a stream this \
+     tree cannot decode, or the names together reach more than the file it keeps them in holds \
+     (16 MiB of decoded data across 1 024 objects), so none is removed rather than removed \
+     without its file (doc/adr/9607)";
+
+/// [`FILE_BOUNDS`] for the file of names.
+const NAME_BOUNDS: Bounds = Bounds {
+    not_decoded: NAMES_NOT_KEPT,
+    past: NAMES_NOT_KEPT,
+    ..FILE_BOUNDS
+};
+
 /// The sentence a `preserve` by attachment at `row` is owed, where `row` is one of [`ROWS`].
 pub(super) fn preserved(row: &str) -> Option<&'static str> {
     match row {
@@ -136,38 +150,59 @@ pub(super) fn preserved(row: &str) -> Option<&'static str> {
 /// The file a `preserve` by attachment keeps for `row`, or `None` where its removal takes nothing
 /// or `row` is none of [`ROWS`].
 ///
-/// The name row's is [`name_file`]. The other two hold one line for each graphics state the
-/// removal writes: its `HT` or `HTO` as stated, then every object that reaches, as
-/// `graphics state 6 0 R: /HT 7 0 R, where 7 0 obj << … >> decoded data <…>`. An object two
-/// states reach is written once, under the first. **The format is `doc/adr/9431`'s choice**, made
-/// again by `doc/adr/9471`: no held text defines a file format for a halftone or an origin.
+/// One line for each object the removal writes — the halftone whose `HalftoneName` goes, the
+/// graphics state whose `HT` or `HTO` does: the entry as stated, then every object that reaches, as
+/// `graphics state 6 0 R: /HT 7 0 R, where 7 0 obj << … >> decoded data <…>`. An object two of them
+/// reach is written once, under the first. An entry stated by reference is worth what the
+/// reference reaches (ISO 32000-2 §7.3.10), and an object number means nothing in a file of its
+/// own, so none of the three is ever kept as the reference alone (`doc/adr/9607`). **The format is
+/// `doc/adr/9431`'s choice**, made again by `doc/adr/9447` and `doc/adr/9471`: ISO 32000-2 defines
+/// these entries only inside their dictionaries, and no held text defines a file format for one.
 pub(super) fn file_for(
     row: &str,
     document: &Document,
     input: &pdf_archive::Report,
 ) -> Result<Option<Vec<u8>>, Because> {
-    let (states, key, refused) = match row {
-        SITE => return name_file(document, input),
-        TYPE_SITE => (defaults(document, input)?, "HT", TYPE_NOT_REACHED),
-        ORIGIN_SITE => (origins(document, input)?, "HTO", KEY_NOT_REACHED),
+    let state = "graphics state";
+    let (sites, holder, key, refused, bounds) = match row {
+        SITE => (
+            removal(document, input)?,
+            "halftone",
+            "HalftoneName",
+            HALFTONE_NOT_REACHED,
+            NAME_BOUNDS,
+        ),
+        TYPE_SITE => (
+            defaults(document, input)?,
+            state,
+            "HT",
+            TYPE_NOT_REACHED,
+            FILE_BOUNDS,
+        ),
+        ORIGIN_SITE => (
+            origins(document, input)?,
+            state,
+            "HTO",
+            KEY_NOT_REACHED,
+            FILE_BOUNDS,
+        ),
         _ => return Ok(None),
     };
     let mut out = String::new();
     let mut seen = BTreeSet::new();
     let mut budget = Budget::default();
-    for id in &states.at {
+    for id in &sites.at {
         let object = document.get(*id);
-        let state = match &object {
+        let dict = match &object {
             Object::Dictionary(dict) => dict,
             Object::Stream(stream) => &stream.dict,
             _ => return Err(Because::NotBuiltYet(refused)),
         };
-        let value = state.get(key).ok_or(Because::NotBuiltYet(refused))?;
-        let statement =
-            entry_and_reach(document, key, value, &mut seen, &mut budget, &FILE_BOUNDS)?;
+        let value = dict.get(key).ok_or(Because::NotBuiltYet(refused))?;
+        let statement = entry_and_reach(document, key, value, &mut seen, &mut budget, &bounds)?;
         let _ = writeln!(
             out,
-            "graphics state {} {} R: {statement}",
+            "{holder} {} {} R: {statement}",
             id.number, id.generation
         );
     }
@@ -261,7 +296,8 @@ const LONGEST_NAME: usize = 64;
 /// out, with the name it stated: `None` where it takes out none.
 ///
 /// The name is the producer's instruction to a press holding a halftone of that name (§10.6.5.1),
-/// so the file keeps what it said after the key goes (`doc/adr/2693`), as `doc/adr/2498` keeps the
+/// so the file keeps what it said after the key goes (`doc/adr/2693`), read through a reference
+/// where the halftone states one, as `doc/adr/2498` keeps the
 /// images whose smoothing was turned off.
 pub(super) fn name_history(document: &Document, input: &pdf_archive::Report) -> Option<String> {
     let sites = removal(document, input).ok()?;
@@ -288,8 +324,8 @@ pub(super) fn name_history(document: &Document, input: &pdf_archive::Report) -> 
             _ => None,
         };
         let named = halftone
-            .and_then(|halftone| halftone.get("HalftoneName"))
-            .map_or_default(written_name);
+            .map(|halftone| document.get_key(halftone, "HalftoneName"))
+            .map_or_default(|name| written_name(&name));
         let _ = write!(
             out,
             "{lead} {} {} R named {named}",
@@ -304,45 +340,6 @@ pub(super) fn name_history(document: &Document, input: &pdf_archive::Report) -> 
         );
     }
     Some(out)
-}
-
-/// The file a `preserve` by attachment keeps for the halftone-name row: one line for each halftone
-/// whose `HalftoneName` [`removal`] takes out, the entry as the halftone stated it, or `None` where
-/// it takes out none.
-///
-/// **The format is a choice, and `doc/adr/9447` makes it.** ISO 32000-2 §10.6.5.1 defines
-/// `HalftoneName` only as an entry of a halftone dictionary, and no text this tree holds defines a
-/// file format for one, so the file holds the entry in clause 7's own syntax beside the halftone it
-/// stood in, as `doc/adr/9431` chose for a transfer function. Every byte is ASCII, because
-/// `pdf_syntax::write` escapes every name and writes every string in hexadecimal.
-pub(super) fn name_file(
-    document: &Document,
-    input: &pdf_archive::Report,
-) -> Result<Option<Vec<u8>>, Because> {
-    let sites = removal(document, input)?;
-    let mut out = String::new();
-    for id in &sites.at {
-        let object = document.get(*id);
-        let halftone = match &object {
-            Object::Dictionary(dict) => dict,
-            Object::Stream(stream) => &stream.dict,
-            _ => return Err(Because::NotBuiltYet(HALFTONE_NOT_REACHED)),
-        };
-        let name = halftone
-            .get("HalftoneName")
-            .ok_or(Because::NotBuiltYet(HALFTONE_NOT_REACHED))?;
-        let mut written = Vec::new();
-        pdf_syntax::write::object(name, &mut written)
-            .map_err(|_| Because::NotBuiltYet(super::statement::UNWRITABLE_REAL))?;
-        let _ = writeln!(
-            out,
-            "halftone {} {} R: /HalftoneName {}",
-            id.number,
-            id.generation,
-            String::from_utf8_lossy(&written)
-        );
-    }
-    Ok((!out.is_empty()).then(|| out.into_bytes()))
 }
 
 /// A halftone's name as the history writes it: a string of printable ASCII in parentheses, a name
@@ -588,5 +585,64 @@ fn names_any(value: &Object, halftones: &BTreeSet<ObjectId>, depth: usize) -> Op
             Some(false)
         }
         _ => Some(false),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pdf_archive::{Flavour, Target};
+
+    use super::*;
+
+    /// A page drawn under a type 1 halftone whose `HalftoneName` is stated by reference.
+    fn named_by_reference() -> Document {
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R \
+             /Resources << /ExtGState << /G0 5 0 R >> >> >>",
+            "<< /Length 32 >>\nstream\n/G0 gs 0 0 1 rg 10 10 50 50 re f\nendstream",
+            "<< /Type /ExtGState /HT 6 0 R >>",
+            "<< /Type /Halftone /HalftoneType 1 /HalftoneName 7 0 R /Frequency 60 /Angle 45 \
+             /SpotFunction /Round >>",
+            "(Default)",
+        ];
+        let mut out = String::from("%PDF-2.0\n");
+        let mut offsets = Vec::new();
+        for (number, object) in (1..).zip(objects) {
+            offsets.push(out.len());
+            let _ = write!(out, "{number} 0 obj\n{object}\nendobj\n");
+        }
+        let xref = out.len();
+        let _ = write!(out, "xref\n0 8\n0000000000 65535 f \n");
+        for offset in offsets {
+            let _ = writeln!(out, "{offset:010} 00000 n ");
+        }
+        let _ = write!(
+            out,
+            "trailer\n<< /Size 8 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n"
+        );
+        Document::open(out.into_bytes()).expect("the fixture opens")
+    }
+
+    /// ISO 32000-2 §7.3.10 lets any object value be stated by reference, so a halftone's
+    /// `HalftoneName` may be `7 0 R`. The file and the history record keep the name that
+    /// reaches, which is what a person reading either without the source can use (ADR 9607).
+    #[test]
+    fn a_halftone_name_stated_by_reference_is_kept_as_the_name() {
+        let document = named_by_reference();
+        let input = pdf_archive::check(&document, Target::Four(Flavour::F));
+        let file = file_for(SITE, &document, &input)
+            .expect("the name is written")
+            .expect("one name goes");
+        assert_eq!(
+            String::from_utf8_lossy(&file),
+            "halftone 6 0 R: /HalftoneName 7 0 R, where 7 0 obj <44656661756C74>\n"
+        );
+        let history = name_history(&document, &input).expect("one name goes");
+        assert!(
+            history.ends_with(": halftone 6 0 R named (Default)"),
+            "{history}"
+        );
     }
 }

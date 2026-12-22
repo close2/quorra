@@ -192,9 +192,38 @@ pub struct Showing {
     /// How many of this document's signed revisions Shift with `o` has opened, which says which
     /// signature the next press takes (ADR 3992).
     pub signed_shown: usize,
+    /// The paths typed into this document's file-select fields and not yet committed, by the
+    /// field's name — which is this document's name for it, and another document may hold a field
+    /// of the same one (ADR 9603).
+    pub typed_paths: crate::TypedPaths,
+    /// Which file of all the files this program has shown this is ([`Self::sitting`]).
+    sitting: Sitting,
+}
+
+/// One file's stay in a window: no two [`Showing`]s share one, whatever their names or tabs.
+///
+/// A window keeps the controls it placed for as long as the fields on the page are the same, and
+/// *the same* is asked by a field's name and its widget's object, which two copies of one form
+/// share. A control keeps what a person typed into it, and a password field's characters are
+/// nowhere else, so the controls are one sitting's as well (ADR 9603).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sitting(u64);
+
+impl Sitting {
+    /// One that no [`Showing`] has had.
+    fn next() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        Self(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    }
 }
 
 impl Showing {
+    /// Which file this is, for a window to hold beside what it built for that file.
+    #[must_use]
+    pub const fn sitting(&self) -> Sitting {
+        self.sitting
+    }
+
     /// A document this window has just been handed, before anything has been read from it.
     #[must_use]
     pub fn new(path: PathBuf, bytes: pdf_syntax::FileBytes, fragment: Option<String>) -> Self {
@@ -217,6 +246,8 @@ impl Showing {
             declined: std::collections::BTreeSet::new(),
             uncentred: false,
             signed_shown: 0,
+            typed_paths: crate::TypedPaths::default(),
+            sitting: Sitting::next(),
         }
     }
 }

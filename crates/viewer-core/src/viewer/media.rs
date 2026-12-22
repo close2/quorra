@@ -1,9 +1,7 @@
 //! A rendition's clip, a movie's file and a sound's file, asked of the reader's level and handed to
 //! the host.
 
-use std::collections::HashMap;
-use std::sync::Arc;
-
+use super::allowance::{Allowance, KeptBack, Untaken};
 use super::editing::ask;
 use super::{DocumentId, Viewer};
 #[cfg(doc)]
@@ -13,16 +11,22 @@ use crate::event::{Event, Extraction};
 impl Viewer {
     /// A chain's media requests in its order: each clip through [`Self::media`], and each of
     /// §12.6.4.14's stop, pause and resume to the window that holds the association (ADR 3433).
+    ///
+    /// The clips' files share one [`Allowance`], and those past it are said once with their count:
+    /// a chain may name one clip in thousands of actions (ADR 9604).
     pub(super) fn media_requests(
         &mut self,
         id: DocumentId,
         requests: Vec<crate::interact::MediaRequest>,
         events: &mut Vec<Event>,
     ) {
+        let mut kept = KeptBack::default();
         for request in requests {
             match request {
                 crate::interact::MediaRequest::Play(clip, rendition) => {
-                    self.media(id, *clip, rendition, events);
+                    let name = clip_name(&clip);
+                    let past = self.media(id, *clip, rendition, events);
+                    kept.count(past, || name);
                 }
                 crate::interact::MediaRequest::Operate(annotation, operation) => {
                     if !self.operate_form_clip(id, annotation, operation, events) {
@@ -35,6 +39,9 @@ impl Viewer {
                 }
             }
         }
+        if let Some(open) = self.documents.get(&id) {
+            kept.said(id, "media clips", &open.allowance, events);
+        }
     }
 
     /// §13.2.4.2's clip, asked of the reader's level for Table 286's `/TF` and handed over if it is
@@ -43,18 +50,22 @@ impl Viewer {
     /// **Only an embedded clip asks**: `/TF` governs "a temporary file in order to play a media
     /// clip", a player handed a URL or a named file is given no file this program wrote, and a
     /// movie's or a sound's file has no Table 286 standing over it at all (ADRs 1961, 2382).
-    pub(super) fn media(
+    ///
+    /// Answers whether the clip was kept back for want of what the document's [`Allowance`] has
+    /// left, which the caller says.
+    fn media(
         &mut self,
         id: DocumentId,
         clip: pdf_model::media::Clip,
         rendition: Option<crate::Associated>,
         events: &mut Vec<Event>,
-    ) {
+    ) -> bool {
         use crate::notes::{Standing as Worded, restricted};
         use pdf_model::restriction::{Operation, Verdict};
         if matches!(clip.data, pdf_model::media::Data::Form(_)) {
             // Nothing is handed over and no file is written, so no level is asked (ADR 4179).
-            return self.play_form_clip(id, &clip, rendition, events);
+            self.play_form_clip(id, &clip, rendition, events);
+            return false;
         }
         // Table 218's `/OP` 0 stops the rendition already associated with the annotation, and a
         // form clip's is this crate's to stop.
@@ -66,7 +77,7 @@ impl Viewer {
         let operation = Operation::HandOverMedia;
         let level = self.restrictions;
         let Some(open) = self.documents.get_mut(&id) else {
-            return;
+            return false;
         };
         let level = level.under(open.restrictions).level(operation).level();
         let asserted = match (&clip.data, clip.temporary_file) {
@@ -82,10 +93,13 @@ impl Viewer {
                 operation,
                 notes: restricted(operation, &restrictions, Worded::Refused),
             });
-            return;
+            return false;
         }
-        let Some((media, sound)) = media_of(id, &open.document, &clip, rendition, events) else {
-            return;
+        let from = (&*open.document, &mut open.allowance);
+        let (media, sound) = match media_of(id, from, &clip, rendition, events) {
+            Clip::Given(media, sound) => (media, sound),
+            Clip::Said => return false,
+            Clip::Past => return true,
         };
         let content_type = clip.content_type;
         match verdict {
@@ -124,6 +138,27 @@ impl Viewer {
                 );
             }
         }
+        false
+    }
+}
+
+/// What [`media_of`] made of one clip.
+enum Clip {
+    /// What [`Event::Media`] carries.
+    Given(crate::Media, Option<Box<crate::SoundData>>),
+    /// Nothing, and why was said.
+    Said,
+    /// Nothing, and nothing said: its file would pass what the command may still hand over.
+    Past,
+}
+
+/// What a sentence calls a clip kept back: its file's name where it has one.
+fn clip_name(clip: &pdf_model::media::Clip) -> String {
+    use pdf_model::media::Data;
+    match &clip.data {
+        Data::Embedded(file) => file.file_name.clone().unwrap_or_else(|| file.name.clone()),
+        Data::Samples(samples) => samples.name.clone(),
+        _ => clip.describe(),
     }
 }
 
@@ -327,20 +362,21 @@ fn damaged_attachment(name: &str, damage: pdf_syntax::Damage, kept: usize) -> St
 /// plays the sound itself (ADR 3301).
 fn media_of(
     id: DocumentId,
-    document: &pdf_syntax::Document,
+    (document, allowance): (&pdf_syntax::Document, &mut Allowance),
     clip: &pdf_model::media::Clip,
     rendition: Option<crate::Associated>,
     events: &mut Vec<Event>,
-) -> Option<(crate::Media, Option<Box<crate::SoundData>>)> {
+) -> Clip {
     use pdf_model::media::Data;
     let media = match &clip.data {
         Data::Embedded(file) => {
             let name = file.file_name.clone().unwrap_or_else(|| file.name.clone());
             // Trap 5, as `hand_over` has it: a stream that will not decode is said, never handed
             // over empty.
-            let bytes = match document.decoded_stream_data_reported(&file.stream) {
+            let bytes = match allowance.take(document, &file.stream) {
                 Ok(decoded) => decoded.data,
-                Err(refusal) => {
+                Err(Untaken::Past) => return Clip::Past,
+                Err(Untaken::Refused(refusal)) => {
                     events.push(Event::Reported {
                         document: id,
                         page: None,
@@ -349,7 +385,7 @@ fn media_of(
                             refused(&refusal)
                         )],
                     });
-                    return None;
+                    return Clip::Said;
                 }
             };
             if clip.played_here {
@@ -394,7 +430,7 @@ fn media_of(
                     name,
                     bytes: bytes.to_vec(),
                 };
-                return Some((media, Some(Box::new(sound))));
+                return Clip::Given(media, Some(Box::new(sound)));
             }
             crate::Media::Embedded {
                 name,
@@ -402,7 +438,15 @@ fn media_of(
             }
         }
         Data::Samples(samples) => {
-            let (wave, data) = wrapped(id, document, samples, events)?;
+            let decoded = match allowance.take(document, &samples.stream) {
+                Ok(decoded) => Some(decoded.data),
+                Err(Untaken::Past) => return Clip::Past,
+                Err(Untaken::Refused(_)) => None,
+            };
+            let most = document.limits().max_stream_len;
+            let Some((wave, data)) = wrapped(id, samples, decoded, most, events) else {
+                return Clip::Said;
+            };
             let sound = crate::SoundData {
                 recording: crate::Recording::Samples {
                     format: samples.format,
@@ -417,26 +461,28 @@ fn media_of(
                 name: samples.name.clone(),
                 bytes: wave,
             };
-            return Some((media, Some(Box::new(sound))));
+            return Clip::Given(media, Some(Box::new(sound)));
         }
         Data::Url(url) => crate::Media::Url(url.clone()),
         Data::File(name) => crate::Media::File(name.clone()),
         // `Viewer::media` plays a form XObject clip itself before anything is handed over.
-        Data::Form(_) => return None,
+        Data::Form(_) => return Clip::Said,
     };
-    Some((media, None))
+    Clip::Given(media, None)
 }
 
-/// §13.3's samples, decoded and written as the RIFF WAVE file a player is handed (ADR 2398), with
-/// the stream's data after its filters, which a window playing the sound itself decodes (ADR 3301).
+/// §13.3's samples as `decoded`, written as the RIFF WAVE file of at most `most` bytes a player is
+/// handed (ADR 2398), with the stream's data after its filters, which a window playing the sound
+/// itself decodes (ADR 3301).
 ///
 /// Here rather than in the judgement for [`media_of`]'s reason: the stream is decoded only once
 /// the reader's level has let the file through. Every sentence the writer owes is reported, and a
-/// stream that will not decode or will not wrap hands nothing over and says why (trap 5).
+/// stream that did not decode or will not wrap hands nothing over and says why (trap 5).
 fn wrapped(
     id: DocumentId,
-    document: &pdf_syntax::Document,
     samples: &pdf_model::media::Samples,
+    decoded: Option<std::sync::Arc<[u8]>>,
+    most: usize,
     events: &mut Vec<Event>,
 ) -> Option<(Vec<u8>, Vec<u8>)> {
     let report = |notes: Vec<String>, events: &mut Vec<Event>| {
@@ -446,7 +492,7 @@ fn wrapped(
             notes,
         });
     };
-    let Some(decoded) = document.decoded_stream_data(&samples.stream) else {
+    let Some(decoded) = decoded else {
         report(
             vec![
                 "the sound object's samples state a filter or an encryption this program cannot \
@@ -457,7 +503,7 @@ fn wrapped(
         );
         return None;
     };
-    match pdf_model::media::wave(&samples.format, &decoded, document.limits().max_stream_len) {
+    match pdf_model::media::wave(&samples.format, &decoded, most) {
         Ok(wave) => {
             if !wave.notes.is_empty() {
                 report(wave.notes, events);
@@ -478,25 +524,26 @@ fn wrapped(
 /// `/AF`, §13.7.2.3.2's rich media assets (ADR 2399). Every route owes the same three statements,
 /// which is why this is one function rather than several that drifted.
 ///
-/// [`Handed::Withheld`] where the stream refused because the document opened without the key its
+/// [`Handed::Past`] where the file would pass what the command may still hand over, which the
+/// caller says once for all the files it hands on. [`Handed::Withheld`] where the stream refused because the document opened without the key its
 /// crypt filter wants (§7.6.6's `EFOpen`): nothing is said, because the caller asks for the
 /// credential instead, or says [`undecodable`] where it cannot hold the file for the answer.
 #[must_use]
 pub(super) fn hand_over(
     id: DocumentId,
-    asked: Extraction,
-    document: &pdf_syntax::Document,
+    (asked, fragment): (Extraction, Option<String>),
+    (document, allowance): (&pdf_syntax::Document, &mut Allowance),
     file: &pdf_model::attachment::Attachment,
-    fragment: Option<String>,
     events: &mut Vec<Event>,
 ) -> Handed {
     let name = file.file_name.clone().unwrap_or_else(|| file.name.clone());
     // Trap 5 on the one path where a *stream* can refuse: §7.6.6 makes a crypt filter's absent
     // key the stream's answer rather than the file's, and two of the corpus's twenty-three
     // attachments are exactly that. A silent empty file would be worse than none.
-    let decoded = match document.decoded_stream_data_reported(&file.stream) {
+    let decoded = match allowance.take(document, &file.stream) {
         Ok(decoded) => decoded,
-        Err(refusal) => {
+        Err(Untaken::Past) => return Handed::Past,
+        Err(Untaken::Refused(refusal)) => {
             if refusal == pdf_syntax::StreamRefusal::DecryptionFailed
                 && let Some(credential) = document.key_withheld()
             {
@@ -559,7 +606,7 @@ pub(super) fn hand_over(
         // §O.2.1's remaining parameters, for the one caller that has a URI behind it.
         fragment,
     });
-    hand_over_related(id, asked, document, (&name, bytes.len()), file, events);
+    hand_over_related(id, asked, (document, allowance), (&name, file), events);
     Handed::Done
 }
 
@@ -575,88 +622,52 @@ pub(super) fn hand_over(
 /// the file the specification names, as its first pair — so a pair under the named file's own name
 /// is the file already handed over, and is passed over.
 ///
-/// **The set has one byte budget, the document's own
-/// [`max_stream_len`](pdf_syntax::Limits::max_stream_len)**, the named file included. The clause lets
+/// **The set shares the command's one [`Allowance`]**, the named file included: the clause lets
 /// thousands of pairs name one stream, so a bound on each stream bounds nothing the set does (ADR
-/// 9600). Each stream is decoded within what is left, and once however many names share it, so the
-/// events and the decodes behind them cost no more together than one stream decoded to the bound.
-/// The first file past the budget ends the set, and what was left out is said with its count.
+/// 9600). The first file past the budget ends the set, and what was left out is said with its count.
 fn hand_over_related(
     id: DocumentId,
     asked: Extraction,
-    document: &pdf_syntax::Document,
-    named: (&str, usize),
-    file: &pdf_model::attachment::Attachment,
+    (document, allowance): (&pdf_syntax::Document, &mut Allowance),
+    (name, file): (&str, &pdf_model::attachment::Attachment),
     events: &mut Vec<Event>,
 ) {
-    use pdf_syntax::{FilterRefusal, StreamRefusal};
-    let (name, length) = named;
-    let report = |note: String, events: &mut Vec<Event>| {
-        events.push(Event::Reported {
+    let mut kept = KeptBack::default();
+    for (related, stream) in file.related.iter().filter(|(related, _)| related != name) {
+        let taken = allowance.take(document, stream);
+        kept.count(matches!(taken, Err(Untaken::Past)), || related.clone());
+        let (note, bytes) = match taken {
+            Ok(whole) => (
+                whole
+                    .damage
+                    .map(|damage| damaged_attachment(related, damage, whole.data.len())),
+                Some(whole.data),
+            ),
+            Err(Untaken::Past) => (None, None),
+            Err(Untaken::Refused(refusal)) => (
+                Some(format!(
+                    "the file {related:?}, related to the embedded file {name:?} (§7.11.4.2), {}, \
+                     so it was not handed over beside it",
+                    refused(&refusal)
+                )),
+                None,
+            ),
+        };
+        events.extend(note.map(|note| Event::Reported {
             document: id,
             page: None,
             notes: vec![note],
-        });
-    };
-    let beside: Vec<_> = file
-        .related
-        .iter()
-        .filter(|(related, _)| related != name)
-        .collect();
-    let budget = document.limits().max_stream_len;
-    let mut left = budget.saturating_sub(length);
-    // By the stream's allocation, which is one for each object of the file and which
-    // `file.related` holds for as long as this map does.
-    let mut decoded = HashMap::new();
-    for (index, (related, stream)) in beside.iter().enumerate() {
-        let answer = decoded
-            .entry(Arc::as_ptr(stream))
-            .or_insert_with(|| document.decoded_within(stream, left));
-        match answer {
-            Ok(whole) if whole.data.len() <= left => {
-                left = left.saturating_sub(whole.data.len());
-                if let Some(damage) = whole.damage {
-                    report(
-                        damaged_attachment(related, damage, whole.data.len()),
-                        events,
-                    );
-                }
-                events.push(Event::Extracted {
-                    document: id,
-                    asked,
-                    name: related.clone(),
-                    bytes: whole.data.to_vec(),
-                    fragment: None,
-                });
-            }
-            Ok(_)
-            | Err(StreamRefusal::Filter {
-                why: FilterRefusal::TooLarge { .. },
-                ..
-            }) => {
-                report(
-                    format!(
-                        "{} of the {} files related to the embedded file {name:?} (§7.11.4.2) were \
-                         not handed over beside it, from {related:?} on: one extraction hands over \
-                         at most {budget} byte(s) of decoded data, this program's stream budget, \
-                         and that file would pass it",
-                        beside.len().saturating_sub(index),
-                        beside.len(),
-                    ),
-                    events,
-                );
-                return;
-            }
-            Err(refusal) => report(
-                format!(
-                    "the file {related:?}, related to the embedded file {name:?} (§7.11.4.2), {}, \
-                     so it was not handed over beside it",
-                    refused(refusal)
-                ),
-                events,
-            ),
-        }
+        }));
+        events.extend(bytes.map(|bytes| Event::Extracted {
+            document: id,
+            asked,
+            name: related.clone(),
+            bytes: bytes.to_vec(),
+            fragment: None,
+        }));
     }
+    let files = format!("files related to the embedded file {name:?} (§7.11.4.2)");
+    kept.said(id, &files, allowance, events);
 }
 
 /// What [`hand_over`] did with one file.
@@ -667,6 +678,8 @@ pub(super) enum Handed {
     /// Nothing was handed over or said: the stream is under a crypt filter whose key the
     /// document opened without, and this is the credential that authorizes it.
     Withheld(pdf_syntax::Credential),
+    /// Nothing was handed over or said: the file would pass what the command may still hand over.
+    Past,
 }
 
 /// The sentence for an embedded file whose stream this program did not decode, by its cause.
@@ -737,6 +750,7 @@ mod tests {
 
     use crate::DocumentId;
     use crate::event::{Event, Extraction};
+    use crate::viewer::allowance::Allowance;
 
     /// Review 2378's A08: a stream declined at this program's budget is said as that budget, and
     /// not as a filter or an encryption this program lacks — `FilterRefusal::TooLarge` is a stream
@@ -802,10 +816,9 @@ mod tests {
         let mut events = Vec::new();
         let handed = super::hand_over(
             DocumentId(1),
-            Extraction::Asked,
-            document,
+            (Extraction::Asked, None),
+            (document, &mut Allowance::of(document)),
             file,
-            None,
             &mut events,
         );
         assert_eq!(handed, super::Handed::Done);

@@ -9,6 +9,7 @@ use std::time::Instant;
 use super::Host;
 use pdf_model::view::WidgetAppearances;
 use viewer_core::{Answer, Query};
+use viewer_host::native_window::NativeWindow as _;
 use viewer_host::{ReaderWords, Scripts, Settings, trace::Trace};
 
 /// A one-page form whose one field is a single-line text field with Table 231 bit 21 set.
@@ -124,4 +125,52 @@ fn a_typed_path_is_read_once_when_the_field_is_committed() {
         Some(path.as_str()),
         "the path is the field's text"
     );
+}
+
+/// Table 231 bit 21 beside §12.7.4.2: a field's name is its document's. A path typed into one
+/// copy of a form and not committed is not the other copy's, whose own commit reads no file; and
+/// the other copy's controls are built afresh, since a widget keeps what was typed (ADR 9603).
+#[test]
+fn a_path_typed_in_one_document_is_not_committed_in_another() {
+    let directory =
+        std::env::temp_dir().join(format!("quorra-qt-two-forms-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).expect("a temporary directory");
+    let (first, second) = (directory.join("first.pdf"), directory.join("second.pdf"));
+    let chosen = directory.join("chosen.txt");
+    std::fs::write(&first, file_select_form()).expect("the first form is written");
+    std::fs::write(&second, file_select_form()).expect("the second form is written");
+    std::fs::write(&chosen, b"typed").expect("the chosen file is written");
+    let mut host = super::opened(&first);
+    host.state
+        .arrivals
+        .wait(viewer_host::Named::file(second), true);
+    host.open_the_next();
+    super::drawn(&mut host);
+    assert_eq!(host.documents().len(), 2, "the second form has its tab");
+
+    let index = host.control_named("upload").expect("the first's control");
+    host.set_control(index, &chosen.to_string_lossy());
+    let _ = host.take_update();
+    host.choose_document(1);
+    super::drawn(&mut host);
+    assert!(host.take_update().controls, "the second's own controls");
+    let before = viewer_host::chosen_reads();
+    let index = host.control_named("upload").expect("the second's control");
+    host.commit_control(index, true);
+    assert_eq!(
+        viewer_host::chosen_reads(),
+        before,
+        "nothing was typed here"
+    );
+
+    host.choose_document(0);
+    super::drawn(&mut host);
+    let index = host.control_named("upload").expect("the first's control");
+    host.commit_control(index, true);
+    assert_eq!(
+        viewer_host::chosen_reads(),
+        before.saturating_add(1),
+        "the first form still has the path typed into it"
+    );
+    let _ = std::fs::remove_dir_all(&directory);
 }

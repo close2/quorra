@@ -29,7 +29,9 @@ pub use losses::{
     Held, PRINT_LOSSES, PRINT_LOSSES_TITLE, PrintLosses, counted, hold, hold_counted, print_losses,
 };
 pub use print_job::job::Loss;
-pub use print_job::sheet::{Cell, PagePaper, PagesPerSheet, Scaling, cell, paper_for_page};
+pub use print_job::sheet::{
+    Cell, PagePaper, PagesPerSheet, Placement, Scaling, cell, paper_for_page, placement,
+};
 pub use sheet_drawing::{Drawn, POLL, PrintedSheet, PrintingPage, SheetDrawing};
 
 use pdf_model::page::Boundary;
@@ -197,7 +199,7 @@ pub fn placed(
     per_sheet: PagesPerSheet,
     scale: f32,
 ) -> Sheet {
-    let Some(placement) = print_job::sheet::placement(paper, page, scaling, per_sheet) else {
+    let Some(placement) = placement(paper, page, scaling, per_sheet) else {
         return Sheet {
             media: Some([0.0, 0.0, paper.0.max(0.0), paper.1.max(0.0)]),
             scale,

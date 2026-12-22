@@ -382,7 +382,14 @@ impl Viewer {
         };
         // The file's stream is the container's where the panel lists a collection around the
         // document shown, and it decodes under the container's own security handler (ADR 3040).
-        deliver(id, open, &file, (asked, fragment), None, events);
+        deliver(
+            id,
+            open,
+            std::slice::from_ref(&file),
+            &(asked, fragment),
+            None,
+            events,
+        );
     }
 
     /// Resolves one edit, asks the policy once, and does what the verdict says.
@@ -992,22 +999,9 @@ impl Viewer {
         let order = stops(open, &pages, here);
         let edge = if forward { order.last() } else { order.first() };
         let leaving = open.focus.is_some() && open.focus.as_ref() == edge;
-        let elsewhere = if leaving {
-            (1..open.page_count).find_map(|step| {
-                let index = if forward {
-                    here.checked_add(step)?.checked_rem(open.page_count)?
-                } else {
-                    here.checked_add(open.page_count)?
-                        .checked_sub(step)?
-                        .checked_rem(open.page_count)?
-                };
-                let there = stops(open, &pages, index);
-                let first = if forward { there.first() } else { there.last() };
-                first.map(|_| index)
-            })
-        } else {
-            None
-        };
+        let elsewhere = leaving
+            .then(|| next_page_with_a_stop(open, &pages, here, forward))
+            .flatten();
         let Some(index) = elsewhere else {
             let wants = if forward {
                 pdf_model::tab_order::next(&order, open.focus)
@@ -1367,8 +1361,8 @@ fn extract_granted(document: DocumentId, open: &mut Open, name: &str, events: &m
     deliver(
         document,
         open,
-        &file,
-        (Extraction::Asked, None),
+        std::slice::from_ref(&file),
+        &(Extraction::Asked, None),
         None,
         events,
     );
@@ -2142,11 +2136,59 @@ fn with_fetched_store(open: &Open, saved: Vec<u8>) -> (Vec<u8>, Option<StoreSaid
     }
 }
 
+/// The next page after `here`, or before it, the keyboard's focus stops on, going round past the
+/// document's end.
+///
+/// The neighbour is asked for alone, since a form's next page is where most walks end; past it
+/// every page is read by one walk of the page tree, because a page asked for by its index walks
+/// the tree from its root and a key press over a long document would do that once a page
+/// (ADR 9606).
+fn next_page_with_a_stop(
+    open: &Open,
+    pages: &pdf_model::Pages,
+    here: usize,
+    forward: bool,
+) -> Option<usize> {
+    let count = open.page_count;
+    let at = |step: usize| {
+        if forward {
+            here.checked_add(step)?.checked_rem(count)
+        } else {
+            here.checked_add(count)?
+                .checked_sub(step)?
+                .checked_rem(count)
+        }
+    };
+    let stops_on = |page: &pdf_model::Page| {
+        page.id.is_some() && pdf_model::tab_order::has_stop(&open.document, &open.view, page)
+    };
+    if count < 2 {
+        return None;
+    }
+    let neighbour = at(1)?;
+    if pages.get(neighbour).as_ref().is_some_and(stops_on) {
+        return Some(neighbour);
+    }
+    if count == 2 {
+        return None;
+    }
+    let every = pages.every();
+    (2..count).filter_map(at).find(|index| {
+        every
+            .get(*index)
+            .and_then(Option::as_ref)
+            .is_some_and(stops_on)
+    })
+}
+
 /// The annotations on page `index` the keyboard's focus stops at, in §12.5.1's order: Table 31's
 /// `/Tabs` over what `pdf_model::tab_order::takes_focus` admits. A read-only field's widget keeps
 /// the focus, since Table 227 withholds only the pointer's response from it (ADR 3413).
 fn stops(open: &Open, pages: &pdf_model::Pages, index: usize) -> Vec<ObjectId> {
-    let (Some(page), Some(page_id)) = (pages.get(index), page_object(pages, index)) else {
+    let Some(page) = pages.get(index) else {
+        return Vec::new();
+    };
+    let Some(page_id) = page.id else {
         return Vec::new();
     };
     let mut order = pdf_model::tab_order::order(&open.document, &open.view, &page, page_id);

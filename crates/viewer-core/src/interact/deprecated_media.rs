@@ -19,6 +19,7 @@ use pdf_syntax::{Dictionary, Document, ObjectId};
 
 use super::Outcome;
 use crate::open::Open;
+use crate::viewer::allowance::{KeptBack, Untaken};
 
 /// What activating a movie, a sound or a rich media annotation hands over, what activating a 3D
 /// annotation says, and `None` for every other subtype.
@@ -78,6 +79,10 @@ fn artwork_not_rendered() -> String {
 /// Only a host whose player shows video is raised one. For it, a poster that cannot be shown —
 /// the movie is not an embedded MP4 file of `video/` type, or its file will not decode — is said
 /// once, because the page's own report says only that the page renderer drew none (trap 5).
+///
+/// The movies share the command's one budget (`crate::viewer::allowance`), because no click is
+/// needed and a page may name one movie in thousands of annotations. One kept back past it is
+/// counted in one sentence and is raised when its page next comes onto the screen (ADR 9604).
 pub(crate) fn posters(
     open: &mut Open,
     id: crate::DocumentId,
@@ -87,6 +92,7 @@ pub(crate) fn posters(
     if open.view.players() != pdf_model::media::Players::AlsoVideoHere {
         return;
     }
+    let mut kept = KeptBack::default();
     for &annotation in annotations {
         if open.posters_raised.contains(&annotation) {
             continue;
@@ -108,19 +114,27 @@ pub(crate) fn posters(
         else {
             continue;
         };
-        open.posters_raised.insert(annotation);
         let subject = format!("the poster of this {}", movie_name(&open.document, dict));
+        let mut past = false;
         let movie = match clip {
             Ok(clip) if clip.played_here => match &clip.data {
-                pdf_model::media::Data::Embedded(file) => open
-                    .document
-                    .decoded_stream_data(&file.stream)
-                    .map(|bytes| (bytes.to_vec(), clip.playing.fit, clip.playing.quarter_turns))
-                    .ok_or_else(|| {
-                        "its movie file states a filter or an encryption this program cannot \
-                         undo"
-                            .to_owned()
-                    }),
+                pdf_model::media::Data::Embedded(file) => {
+                    match open.allowance.take(&open.document, &file.stream) {
+                        Ok(whole) => Ok((
+                            whole.data.to_vec(),
+                            clip.playing.fit,
+                            clip.playing.quarter_turns,
+                        )),
+                        Err(untaken) => {
+                            past = untaken == Untaken::Past;
+                            Err(
+                                "its movie file states a filter or an encryption this program \
+                                 cannot undo"
+                                    .to_owned(),
+                            )
+                        }
+                    }
+                }
                 // `played_here` admits an embedded file alone (ADR 3594).
                 _ => Err("its movie file is not embedded".to_owned()),
             },
@@ -132,6 +146,11 @@ pub(crate) fn posters(
             )),
             Err(why) => Err(why),
         };
+        kept.count(past, || subject.clone());
+        if past {
+            continue;
+        }
+        open.posters_raised.insert(annotation);
         match movie {
             Ok((movie, fit, quarter_turns)) => events.push(crate::Event::Poster {
                 document: id,
@@ -147,6 +166,7 @@ pub(crate) fn posters(
             }),
         }
     }
+    kept.said(id, "movie posters", &open.allowance, events);
 }
 
 /// §12.6.4.10's action: the movie annotation found, and its movie handed over where the action

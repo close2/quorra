@@ -227,7 +227,10 @@ impl Host {
             placed.iter().map(Placement::key).collect();
         let was: Vec<(pdf_model::view::QualifiedName, pdf_syntax::ObjectId)> =
             self.placed.iter().map(Placement::key).collect();
-        if keys != was {
+        let sitting = Some(self.state.showing.sitting());
+        let another = sitting != self.placed_in && !placed.is_empty();
+        self.placed_in = sitting;
+        if keys != was || another {
             self.update.controls = true;
             self.state.trace.say(
                 Topic::Panel,

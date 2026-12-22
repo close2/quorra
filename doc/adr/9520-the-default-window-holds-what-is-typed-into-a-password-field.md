@@ -1,5 +1,8 @@
 # 9520 — The default window holds what is typed into a password field
 
+> **Amended by ADR 9603**: what is typed into a password field is parked with its document's tab, and put away
+> when the tab changes.
+
 Session 3165. Status: **accepted, built** (`viewer-ui`'s `typing/obscured.rs`). Context: review 2375
 finding F13; ISO 32000-2 §12.7.5.3, Table 231 bits 14 and 24, Table 232 `/MaxLen`; supersedes ADR
 0247's third amendment for `viewer-ui`; ADRs 0201, 0225.

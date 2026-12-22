@@ -1,5 +1,7 @@
 # 2693 — Two press statements go under `as-if-printed`, each named in the file's history
 
+> **Amended by ADR 9607**: the record names the halftone by the resolved value of its entry.
+
 Session 1939, a single archive round.
 Status: accepted and built: `doc/profiles/as-if-printed.toml` (two entries); `pdf-transform`'s
 `archive/halftones.rs` (`name_history`), `archive/overprint.rs` (`zeroed_history`),

@@ -142,7 +142,7 @@ impl Host {
                 annotation.number, annotation.generation
             ),
         );
-        self.free_text = Some((annotation, text));
+        self.free_text = Some((self.state.showing.sitting(), annotation, text));
         self.update.free_text = true;
     }
 
@@ -150,13 +150,17 @@ impl Host {
     pub(crate) fn free_text(&self) -> String {
         self.free_text
             .as_ref()
-            .map_or_default(|(_, text)| text.clone())
+            .map_or_default(|(_, _, text)| text.clone())
     }
 
     /// The editor was accepted: the annotation says `text` (§12.5.6.6, Table 166's `/Contents`).
     pub(crate) fn set_free_text(&mut self, text: &str) {
-        if let Some((annotation, _)) = self.free_text.take() {
-            self.dispatch(annotating::set_free_text(annotation, text));
+        match self.free_text.take() {
+            Some((sitting, annotation, _)) if sitting == self.state.showing.sitting() => {
+                self.dispatch(annotating::set_free_text(annotation, text));
+            }
+            Some(_) => self.say(annotating::TYPED_FOR_ANOTHER),
+            None => {}
         }
     }
 

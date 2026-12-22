@@ -234,9 +234,18 @@ sends `Command::Focused` for Tab itself, whatever has the keyboard
 `crates/viewer-core/src/viewer/editing.rs`'s `move_focus` commits the field it leaves as the focus
 moves on. §12.5.1 states the order "on a page" and nothing about a document, so what follows a
 page's last stop is a choice (ADR 9440): the walk goes on to the next page that has a stop, turning
-the page, and a form that spans pages is filled by Tab alone. The stops are the annotations
+the page, and a form that spans pages is filled by Tab alone. The search reads the page tree once
+for all the pages it passes (`editing.rs::next_page_with_a_stop`, ADR 9606). The stops are the annotations
 `crates/pdf-model/src/tab_order.rs::takes_focus` admits — one a person may interact with that the
 page shows, a closed popup being none.
+
+**What is typed belongs to the document it was typed in.** A window shows several documents, and two
+of them can hold a field of the same name and the same object number — two copies of one form do. So
+what a window holds for a field is kept with the tab: `quorra`'s typing and its hidden characters
+(`crates/viewer-ui/src/bin/quorra/app.rs::Showing`), and the native windows' uncommitted pathnames
+(`crates/viewer-host/src/native_window.rs::Showing`'s `typed_paths`). A native window's placed
+controls carry the `Sitting` they were built for, and controls of another sitting are built again
+rather than updated, even where every name and object matches (ADR 9603).
 
 ```mermaid
 flowchart TD
@@ -271,7 +280,7 @@ flowchart TD
 `crates/viewer-ui/src/bin/quorra/window.rs`, `crates/viewer-ui/src/winit_input.rs`,
 `crates/viewer-ui/src/bin/quorra-confined/typing.rs`, `crates/viewer-gtk/src/controls.rs`, `crates/viewer-qt/src/host/forms.rs`,
 `crates/viewer-qt/cpp/window.cpp`, `crates/viewer-core/src/command.rs`, ADR 0244, ADR 0245,
-ADR 0526, ADR 0713, ADR 1216, ADR 1592, ADR 2092, ADR 2756, ADR 3041, ADR 9086, ADR 9326, ADR 9440 and ADR 9520, and `crates/viewer-ui/src/bin/quorra/typing/keys.rs`,
+ADR 0526, ADR 0713, ADR 1216, ADR 1592, ADR 2092, ADR 2756, ADR 3041, ADR 9086, ADR 9326, ADR 9440, ADR 9520, ADR 9603 and ADR 9606, `crates/viewer-ui/src/bin/quorra/app.rs`, and `crates/viewer-ui/src/bin/quorra/typing/keys.rs`,
 `crates/viewer-ui/src/bin/quorra/typing/obscured.rs`, `crates/pdf-model/src/tab_order.rs` and
 `crates/viewer-core/src/viewer/editing.rs`. Redraw it when a host stops sending whole values, when
 `quorra` places a toolkit control, when a field starts taking Tab, when Tab stops crossing pages, when a new host joins — the .NET host of
@@ -318,7 +327,8 @@ finds nothing left to release says so rather than doing nothing (ADR 9199). Neit
 3. **The view state takes the value.** `crates/pdf-model/src/view/fields.rs::set_field` first asks
    `fields.rs::takes` whether a field of this type can take a value of this shape from a person at
    all: a push button takes nothing, a list box takes only its own options, and a radio set with
-   Table 229's `NoToggleToOff` takes neither `Off` nor a clear, because "exactly one radio button
+   Table 229's `NoToggleToOff` takes only the on-state name of one of its buttons — not `Off`, a
+   clear, or a name no button answers to — because "exactly one radio button
    shall be selected at all times" (the hosts' `crates/viewer-host/src/form.rs::toggling` refuses the click first;
    this is the core's own refusal, which a host sending the value directly meets too). It then
    finds every widget of the field by name (stage 1), drops the ones Table 227's bit 1 (or a script's

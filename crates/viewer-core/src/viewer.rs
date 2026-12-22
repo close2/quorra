@@ -32,6 +32,7 @@ use crate::interact;
 use crate::open::{Chosen, Open};
 
 mod accessibility;
+pub(crate) mod allowance;
 mod answers;
 mod anticipation;
 mod authorizing;
@@ -457,6 +458,9 @@ impl Viewer {
         self.put_script_questions(&mut events);
         self.ask_for_sounds(&mut events);
         self.settle(&mut events);
+        for open in self.documents.values_mut() {
+            open.allowance.renew();
+        }
         events.into_iter()
     }
 

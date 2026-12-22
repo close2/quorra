@@ -564,4 +564,17 @@ mod tests {
         );
         assert_eq!(lines, "Smith\n1");
     }
+
+    /// A small line close under a large title is a line: the pen goes back to where the title
+    /// began, which no superscript does, so the step across is held to half the small line's own
+    /// size and not to half the title's (ADR 9608).
+    #[test]
+    fn a_small_line_under_a_large_title_is_a_line_of_its_own() {
+        assert_eq!(
+            readback(
+                "BT /F1 48 Tf 1 0 0 1 20 100 Tm (Title) Tj /F1 12 Tf 1 0 0 1 20 80 Tm (by) Tj ET",
+            ),
+            "Title\nby"
+        );
+    }
 }
