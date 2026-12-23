@@ -24,9 +24,10 @@
 //! Neither needs anything recorded in `xmpMM:History`. The permissions that make a record a
 //! condition, `doc/questions/A55` for a derived file and `doc/adr/1014` for an appended page,
 //! are about content this program made or placed, and neither site has any. The report is where
-//! each change is named, as for the removals these replace. The one exception is the flag
-//! shape `hidden-on-hover` (`doc/questions/A2551`, ADR 8677): the owner asked that its loss be
-//! named in the history as well, and an annotation kept at it is kept on that condition.
+//! each change is named, as for the removals these replace. The exceptions are the flag shapes
+//! `hidden-on-hover` (`doc/questions/A2551`, ADR 8677) and `hidden-on-screen`
+//! (`doc/questions/A2683`, ADR 9848): the owner asked that their losses be named in the history as
+//! well, and an annotation kept at one is kept on that condition.
 
 use std::collections::BTreeSet;
 
@@ -48,6 +49,10 @@ pub(super) const PRINTABLE_AND_VISIBLE: &str = "annotations/printable-and-visibl
 /// The shape word, and the loss's name in the report and in `xmpMM:History`, of an annotation
 /// [`hidden_on_hover`] reads (ADR 8677).
 pub(super) const HIDDEN_ON_HOVER: &str = "hidden-on-hover";
+
+/// The shape word, and the loss's name in the report and in `xmpMM:History`, of an annotation
+/// [`hidden_on_screen`] reads (ADR 9848).
+pub(super) const HIDDEN_ON_SCREEN: &str = "hidden-on-screen";
 
 /// The requirement whose `preserve` keeps an annotation that stated no flags and gives it `Print`.
 pub(super) const FLAGS_ENTRY_PRESENT: &str = "annotations/flags-entry-present";
@@ -120,6 +125,12 @@ impl ShownAnnotation {
     /// the hiding under the pointer or while selected was lost (ADR 8677).
     pub(super) fn only_hidden_on_hover(&self) -> bool {
         hidden_on_hover(flags_read(&self.subtype, self.stated))
+    }
+
+    /// Whether its stated `/F` was the `hidden-on-screen` shape ([`hidden_on_screen`]), so that a
+    /// mark its producer printed and kept off the screen is now on both (ADR 9848).
+    pub(super) fn only_hidden_on_screen(&self) -> bool {
+        hidden_on_screen(flags_read(&self.subtype, self.stated))
     }
 
     /// One shown annotation as JSON.
@@ -226,8 +237,9 @@ pub(super) const BY_SHAPE: &str = "each annotation is answered by its flag shape
 /// its own flags may conform, so no row names it, and it is still nothing a reader can show.
 ///
 /// **A `hidden-on-hover` annotation answered `preserve` arrives split off as `hover`** (ADR 8677),
-/// kept and written with `ToggleNoView` clear; answered otherwise, it is in `rows` and its answer
-/// is asked as any shape's is.
+/// kept and written with `ToggleNoView` clear, and a `hidden-on-screen` one as `on_screen`
+/// (ADR 9848), written with `NoView` clear; answered otherwise, each is in `rows` and its answer is
+/// asked as any shape's is.
 ///
 /// **A shape section 6.3.2 already permits is kept, whatever the shapes answer** (ADRs 8605,
 /// 8621): `permitted` arrives split off by [`already_permitted`], and no configured shape is asked
@@ -239,23 +251,25 @@ pub(super) fn partition_flags(
     rows: Vec<RemovedAnnotation>,
     permitted: Vec<RemovedAnnotation>,
     hover: Vec<RemovedAnnotation>,
+    (on_screen, popups): (Vec<RemovedAnnotation>, Vec<RemovedAnnotation>),
     failing: &BTreeSet<ObjectId>,
 ) -> Result<super::prepare::HiddenAnnotations, Because> {
     use super::config::Kind;
-    const STOP: &str = "the annotation flag shape is stopped or outside the configured Hidden/NoView, \
-        visible-nonprinting and hidden-on-hover shapes; Invisible, ToggleNoView beside another \
-        forbidden bit and malformed flags need their own answer";
+    let answers = answers.after_the_split();
     let mut at = BTreeSet::new();
     let mut removed = Vec::new();
     let mut kept = Vec::new();
     for row in rows {
-        match shape_flags(&row).and_then(|flags| answers.for_flags(flags)) {
-            Some(Kind::Preserve) => kept.push(row),
-            Some(Kind::Discard) => {
+        // Flags no shape reads have the site's own remedy; a population it discards is not
+        // partitioned ([`super::config::AnnotationFlagAnswers::partitions`]).
+        let answer = shape_flags(&row).and_then(|flags| answers.for_flags(flags));
+        match answer.unwrap_or(answers.rest) {
+            Kind::Preserve => kept.push(row),
+            Kind::Discard => {
                 at.insert(row.at);
                 removed.push(row);
             }
-            _ => return Err(Because::NotBuiltYet(STOP)),
+            _ => return Err(Because::NotBuiltYet(SHAPE_STOPPED)),
         }
     }
     for companion in linked_popups::prove(document, &removed, failing)? {
@@ -267,6 +281,8 @@ pub(super) fn partition_flags(
         .iter()
         .chain(&permitted)
         .chain(&hover)
+        .chain(&on_screen)
+        .chain(&popups)
         .any(|row| at.contains(&row.at))
     {
         return Err(Because::NotBuiltYet(
@@ -279,26 +295,98 @@ pub(super) fn partition_flags(
         kept: Some(kept),
         permitted,
         hover,
+        on_screen,
+        beside: popups,
     })
 }
 
-/// The most annotations [`hover_history`] names one by one.
-const MOST_HOVER_NAMED: usize = 16;
+/// The section 6.3.2 population once the `hidden-on-screen` shape has been answered `preserve`.
+pub(super) struct OnScreen {
+    /// The annotations of the shape, kept at the loss it names.
+    pub(super) kept: Vec<RemovedAnnotation>,
+    /// The popups of those annotations, kept with them.
+    pub(super) popups: Vec<RemovedAnnotation>,
+    /// The rest, for the other shapes and the site's own remedy.
+    pub(super) rest: Vec<RemovedAnnotation>,
+}
+
+/// Splits off the annotations of the `hidden-on-screen` shape a configuration keeps (ADR 9848).
+///
+/// **A popup goes where its annotation goes.** ISO 32000-2 Table 172's `/Popup` and Table 186's
+/// `/Parent` tie the two, and a popup is the window its annotation opens. So a popup of a kept
+/// annotation stays with it though its own flags have a shape that is discarded, and a popup of
+/// this shape whose annotation leaves is not kept without it. A popup the configuration stops at
+/// is left to stop it.
+pub(super) fn split_on_screen(
+    document: &Document,
+    answers: super::config::AnnotationFlagAnswers,
+    rows: Vec<RemovedAnnotation>,
+) -> OnScreen {
+    use super::config::Kind;
+    let link = |row: &RemovedAnnotation, key: &str| {
+        document
+            .get(row.at)
+            .as_dict()
+            .and_then(|dict| dict.get(key))
+            .and_then(Object::as_reference)
+    };
+    let answer = |row: &RemovedAnnotation| {
+        shape_flags(row)
+            .and_then(|flags| answers.for_flags(flags))
+            .unwrap_or(answers.rest)
+    };
+    let not_kept: BTreeSet<ObjectId> = rows
+        .iter()
+        .filter(|row| answer(row) != Kind::Preserve)
+        .map(|row| row.at)
+        .collect();
+    let (kept, rest): (Vec<_>, Vec<_>) = rows.into_iter().partition(|row| {
+        is_hidden_on_screen(row)
+            && link(row, "Parent").is_none_or(|parent| !not_kept.contains(&parent))
+    });
+    let theirs: BTreeSet<ObjectId> = kept.iter().filter_map(|row| link(row, "Popup")).collect();
+    let (popups, rest) = rest
+        .into_iter()
+        .partition(|row| theirs.contains(&row.at) && answer(row) == Kind::Discard);
+    OnScreen { kept, popups, rest }
+}
+
+/// The most annotations [`hover_history`] and [`on_screen_history`] name one by one.
+const MOST_NAMED: usize = 16;
 
 /// The `xmpMM:History` entry naming each annotation kept at the loss `hidden-on-hover`, with the
 /// `/F` its producer wrote and the one written; `None` where none was (ADR 8677).
 pub(super) fn hover_history(kept: &[RemovedAnnotation], citation: &str) -> Option<String> {
+    (!kept.is_empty()).then(|| {
+        let mut out = format!(
+            "{citation}: {} annotation(s) whose ToggleNoView was set with NoView clear written with \
+             it clear, each drawn at rest and printed as before and now drawn too under the pointer \
+             or while selected; loss {HIDDEN_ON_HOVER}",
+            kept.len()
+        );
+        name_each(&mut out, kept);
+        out
+    })
+}
+
+/// The `xmpMM:History` entry naming each annotation kept at the loss `hidden-on-screen`, with the
+/// `/F` its producer wrote and the one written; `None` where none was (ADR 9848).
+pub(super) fn on_screen_history(kept: &[RemovedAnnotation], citation: &str) -> Option<String> {
+    (!kept.is_empty()).then(|| {
+        let mut out = format!(
+            "{citation}: {} annotation(s) whose NoView was set with Print set written with it clear, \
+             each printed as before and now drawn on the screen too; loss {HIDDEN_ON_SCREEN}",
+            kept.len()
+        );
+        name_each(&mut out, kept);
+        out
+    })
+}
+
+/// Names each kept annotation with the `/F` stated and the one written, [`MOST_NAMED`] at most.
+fn name_each(out: &mut String, kept: &[RemovedAnnotation]) {
     use std::fmt::Write as _;
-    if kept.is_empty() {
-        return None;
-    }
-    let mut out = format!(
-        "{citation}: {} annotation(s) whose ToggleNoView was set with NoView clear written with it \
-         clear, each drawn at rest and printed as before and now drawn too under the pointer or \
-         while selected; loss {HIDDEN_ON_HOVER}",
-        kept.len()
-    );
-    for (index, row) in kept.iter().take(MOST_HOVER_NAMED).enumerate() {
+    for (index, row) in kept.iter().take(MOST_NAMED).enumerate() {
         let lead = if index == 0 { ": " } else { "; " };
         let stated = row.flags.unwrap_or_default();
         let _ = write!(
@@ -311,20 +399,47 @@ pub(super) fn hover_history(kept: &[RemovedAnnotation], citation: &str) -> Optio
             pdf_archive::flags_permitting(stated)
         );
     }
-    if kept.len() > MOST_HOVER_NAMED {
-        let _ = write!(
-            out,
-            "; and {} more",
-            kept.len().saturating_sub(MOST_HOVER_NAMED)
-        );
+    if kept.len() > MOST_NAMED {
+        let _ = write!(out, "; and {} more", kept.len().saturating_sub(MOST_NAMED));
     }
-    Some(out)
 }
+
+/// Why an annotation whose flag shape the configuration stops at, or names in no shape, refuses.
+pub(super) const SHAPE_STOPPED: &str = "the annotation flag shape is stopped or outside the \
+     configured Hidden/NoView, visible-nonprinting, hidden-on-hover and hidden-on-screen shapes; \
+     Invisible, ToggleNoView beside another forbidden bit and malformed flags need their own answer";
 
 /// Why a profile answering `hidden-on-hover` with `stop`, and the rest site-wide, refuses.
 pub(super) const HOVER_STOPPED: &str = "an annotation's flags set ToggleNoView with NoView clear, \
      which hides it only under the pointer or while selected, and the configuration answers that \
      hidden-on-hover shape with stop";
+
+/// Why a profile answering `hidden-on-screen` with `stop`, and the rest site-wide, refuses.
+pub(super) const ON_SCREEN_STOPPED: &str = "an annotation's flags set NoView and Print with Hidden \
+     clear, which keeps it off the screen and prints it, and the configuration answers that \
+     hidden-on-screen shape with stop";
+
+/// Whether flags as [`shape_flags`] reads them are the `hidden-on-screen` shape (ADR 9848):
+/// `NoView` and `Print` set, and `Hidden` and `Invisible` clear.
+///
+/// ISO 32000-2 Table 167 keeps such an annotation off the screen and lets it print. Section 6.3.2
+/// admits no such state, so the archive either shows it or loses it; clearing `NoView` keeps the
+/// mark, and what goes is that the screen did not have it. `ToggleNoView` beside it shows the
+/// annotation under the pointer (ADR 0177), which is a state nothing holds either, so it is the
+/// same shape and the bit goes with `NoView`.
+pub(super) fn hidden_on_screen(flags: i64) -> bool {
+    const INVISIBLE: i64 = 1;
+    const HIDDEN: i64 = 1 << 1;
+    const PRINT: i64 = 1 << 2;
+    const NO_VIEW: i64 = 1 << 5;
+    flags >= 0 && flags & NO_VIEW != 0 && flags & PRINT != 0 && flags & (INVISIBLE | HIDDEN) == 0
+}
+
+/// Whether an annotation of the population is [`hidden_on_screen`]'s shape, its flags read as
+/// [`shape_flags`] reads them.
+pub(super) fn is_hidden_on_screen(row: &RemovedAnnotation) -> bool {
+    shape_flags(row).is_some_and(hidden_on_screen)
+}
 
 /// Whether flags as [`shape_flags`] reads them are the `hidden-on-hover` shape (ADR 8677):
 /// `ToggleNoView` set, `Print` set, and `Hidden`, `Invisible` and `NoView` clear.

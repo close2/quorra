@@ -2377,6 +2377,9 @@ pub(super) struct Recording<'a> {
     /// Which annotations of the `hidden-on-hover` shape were kept with `ToggleNoView` written
     /// clear (ADR 8677).
     pub(super) hidden_on_hover: Option<&'a str>,
+    /// Which annotations of the `hidden-on-screen` shape were kept with `NoView` written clear
+    /// (ADR 9848).
+    pub(super) hidden_on_screen: Option<&'a str>,
     /// Which graphics states had overprint mode 1 written 0 where a `DeviceCMYK` mark was painted
     /// under it (`doc/adr/2693`).
     pub(super) overprint_modes: Option<&'a str>,
@@ -2536,7 +2539,7 @@ fn recorded_events<'a>(recording: &Recording<'a>) -> Vec<xmp::Event<'a>> {
         .edited
         .described
         .and_then(|described| described.history.as_deref());
-    let actions: [(&'a str, Option<&'a str>); 35] = [
+    let actions: [(&'a str, Option<&'a str>); 36] = [
         (DEFAULT_CMYK_ACTION, recording.default_cmyk),
         (REMOVED_PROPERTIES_ACTION, non_empty(recording.removals)),
         (REMOVED_PROPERTIES_ACTION, non_empty(recording.discards)),
@@ -2558,6 +2561,7 @@ fn recorded_events<'a>(recording: &Recording<'a>) -> Vec<xmp::Event<'a>> {
         (SMOOTHING_OFF_ACTION, recording.halftone_names),
         (SMOOTHING_OFF_ACTION, recording.unselected),
         (SMOOTHING_OFF_ACTION, recording.hidden_on_hover),
+        (SMOOTHING_OFF_ACTION, recording.hidden_on_screen),
         (SMOOTHING_OFF_ACTION, recording.overprint_modes),
         (SMOOTHING_OFF_ACTION, recording.default_overprint_modes),
         (SMOOTHING_OFF_ACTION, recording.as_drawn),

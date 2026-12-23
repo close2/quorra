@@ -368,7 +368,7 @@ mod tests {
         );
         let chosen = card.take().expect("shown").chosen();
         assert_eq!(chosen.target.to_string(), "PDF/A-4");
-        assert_eq!(chosen.profile, "as-if-printed");
+        assert_eq!(chosen.profile, "at-least-a-scan");
         assert!(!card.shown());
     }
 }

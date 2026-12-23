@@ -1,40 +1,20 @@
-# as-if-printed — archive what a printed copy would have carried.
+# at-least-a-scan — convert whenever a mitigation exists; keep at least what a scan of the pages would.
 #
-# doc/rfc/0007 section 5a.3's second profile, and the project owner's own motivation for it:
+# doc/profiles/README.md says what a problem, a mitigation and a profile are, and what this profile is
+# for: the lowest bar, for an archive that would otherwise print the document, scan the print and
+# file the scan. It is not an imitation of printing. What the output shows is what the screen
+# shows, and where a mitigation keeps more at no other cost, this file names that one.
 #
-#   this is a replacement for a previous paper archive. The logical structure is a nice to have,
-#   but I would rather lose information I wouldn't have had as paper archive anyway, if this means
-#   that I can convert this input file.
+# doc/pdf-a-mitigations.md lists every mitigation of every problem answered here, with its cost.
 #
-# Read that beside what a profile *is*, because the two together are the whole design. A profile
-# is a list of refusal sites with an answer beside each — nothing more. It is not a mode in which
-# the converter inspects each annotation's Print flag or each optional-content group's PrintState
-# and decides per document what paper would have shown; that would be new behaviour. The printing
-# question is the *author's yardstick*, asked once per class of thing while writing this file:
-# would printing have lost this anyway? Attachments, scripts, multimedia, the metadata packet —
-# each answered once, written down, and thereafter the converter does what it does for any other
-# configuration.
-#
-# So the two choices compose rather than conflict. Choosing PDF/A-2a says: I want the logical
-# structure where it exists. Choosing this profile says: do not refuse the whole document over
-# something paper would have lost anyway. **It works with all six targets**, because every answer
-# below leaves the output conforming to the target asked for, and because nothing here removes
-# anything a document was not already being refused over.
-#
-# **"As if printed" is "as if printed and scanned"** (doc/questions/A694): this profile is a lower bound
-# on what may be lost if a company printed the document and scanned the print, and it is never an
-# instruction to imitate printing. The press is assumed, not simulated: it does not try to print
-# correctly, it does not reproduce a halftone, and the one place it names a press at all is below
-# (`press-assumed`).
-#
-# What is deliberately NOT here, and is a known, declined refinement: a narrowing predicate in
-# doc/rfc/0007 section 4.7.2's sense — "discard only the annotations whose Print flag is clear".
-# That is per-document behaviour. It belongs after the mechanism exists and somebody has asked.
+# It is as-shown with a slightly lower bar. Every answer in which the two files differ is listed with
+# its reason in crates/pdf-archive-convert/tests/profiles.rs, and a difference nobody listed fails
+# there. It works with all six targets, because every answer below leaves the output conforming to
+# the target asked for.
 
 [profile]
-name = "as-if-printed"
-sentence = "Discard what printing would not have carried; touch nothing it would. A print scanned back in, not an imitation of printing."
-catalogue = "doc/pdf-a-mitigations.md"
+name = "at-least-a-scan"
+sentence = "Convert whenever a mitigation exists. Keep at least what a scan of the pages would keep, and more wherever that costs nothing."
 default = "stop"
 # A document whose trailer, catalog or page tree node states no page tree is written out as the
 # structure this viewer recovered, the loss `recovered-structure`: a catalog and one page tree node listing the
@@ -45,45 +25,39 @@ recovered-structure = "discard"
 # A rebuilt source whose page tree root's /Count (or linearization /N) states more pages than the
 # file holds where its cross-reference information places them is written with the pages it holds,
 # the loss `page-not-held`: nothing is drawn for the page that is not there, and the report and the
-# file's history state the count the source states and the count carried. A print of the file has
-# those pages and no others. A /Kids entry naming no object is no page and costs no loss
+# file's history state the count the source states and the count carried. A /Kids entry naming no object is no page and costs no loss
 # (doc/questions/A727, ADR 2596).
 page-not-held = "discard"
 # A PDF 2.0 element no mapping brings to a type ISO 32000-1 defines keeps its /S and /NS at
 # PDF/A-2, the loss `unmapped-structure-type` (ADR 4815): a PDF 1.7 reader's reading of a
-# structure type, which a printed page never carried. Taken, named in the report and
+# structure type, which nothing on the page shows. Taken, named in the report and
 # xmpMM:History; level A refuses it whatever this says (ADR 4919).
 unmapped-structure-type = "discard"
 # A PDF 2.0 source's associated files - /AF in the catalog or a structure element, /AFRelationship
 # and /Thumb in a file specification - are kept byte for byte when the file is written at PDF/A-2,
 # the loss `associated-file-relationship` (doc/questions/A2332, ADR 7029): what goes is a PDF 1.7
 # reader's reading of which attached file is the document's source or data, and the thumbnail,
-# which no printed page shows. This profile keeps what paper shows, so it
-# takes the loss, named in the report and xmpMM:History.
+# which no page shows. The loss is taken, named in the report and xmpMM:History.
 associated-file-relationship = "discard"
 # A tagged document's annotation marks, kept on an appended page by the annotation rows' preserve
 # below, stand outside its structure tree, enclosed as an artifact (ISO 32000-2 14.8.2.2.2), the
-# loss `tagging-of-preserved-marks`: a print carries the marks and no structure tree, so the tree
-# is the only thing lost, and paper never had it. The appended page is named in the report and
+# loss `tagging-of-preserved-marks`: the page draws what the window drew, and a reader that reads by
+# structure passes over it. The appended page is named in the report and
 # xmpMM:History, and a PDF/UA claim the document made goes with it, named there too. Taken at
 # PDF/A-2b and every PDF/A-4 flavour; Level A and Level U keep the refusal whatever this says
 # (doc/questions/A1011, doc/questions/A2596, ADR 3509, ADR 9358).
 tagging-of-preserved-marks = "discard"
 
-# A part 4 file that draws in DeviceCMYK beside an RGB destination profile has one licence left,
-# ISO 19005-4 section 6.2.4.3's device independent DefaultCMYK, and an ICC CMYK profile states a
-# press that nothing in the file names. A print was made on some press; this profile assumes the
-# CMYK profile this program ships and says so: the loss `press-assumed`, with the profile named in
-# the report and in xmpMM:History. A press the operator supplies outranks it (ADR 2130). The
-# presentation loss is bounded by what a print scanned back in would have shown (A694 item 2,
-# doc/adr/2518). It binds part 4 alone: part 2's other licence, the DeviceN default, states no press.
-[site."graphics/device-cmyk-needs-a-default-a-blending-space-or-a-cmyk-output-intent"]
-remedy = "discard"
+# DeviceCMYK nobody characterised needs no answer: the profile stated for it is the inks this viewer
+# draws it through, so the archive shows what the window showed and nothing is lost (ADR 2700,
+# ADR 2747). The other mitigation states a real press, the loss `press-assumed`, for an archive kept
+# for print: `[profile] press = "<file.icc>"` in an operator's file names theirs and takes it (ADR 9846).
 
-# A grey beside the CMYK intent this conversion adds, where the DefaultGray of the window's neutral
-# grey is withheld because grey composites in four components there: the intent alone answers the
-# grey rows, and a conforming reader draws the grey as that press's black ink, which is what a print
-# on that press would have shown. The loss `grey-as-the-press-black` (ADR 4146).
+# A grey beside the CMYK intent this conversion adds, where it is composited in four components: no
+# DefaultGray is written there, so the intent alone answers the grey rows and the grey is drawn as
+# that profile's black ink, the loss `grey-as-the-press-black` (ADR 4146). It moves a colour the
+# window showed. A DefaultGray beside such a group, or the page's picture, would keep the colour and is owed;
+# until one is built the only other answer is to refuse the document (ADR 9846).
 [site."graphics/device-gray-needs-a-default-or-an-output-intent"]
 remedy = "discard"
 
@@ -91,13 +65,11 @@ remedy = "discard"
 remedy = "discard"
 
 # ---------------------------------------------------------------------------------------------
-# Attachments. Paper carries none. Note that the answer is still `preserve` wherever preserving is
-# free: a PDF attachment that converts costs nothing to keep, and this profile is about not being
-# stopped, not about throwing things away.
+# Attachments. The first step keeps the file wherever the target admits it or a page can carry it; it
+# goes, and is named, only where neither holds.
 # ---------------------------------------------------------------------------------------------
 
-# An attachment the target does not admit (R15, doc/adr/2490): a company prints the attachment and files it behind the letter.
-# Each file is its own answer (doc/adr/2536): one this reader can set as text is laid out on
+# An attachment the target does not admit (R15, doc/adr/2490). Each file is its own answer (doc/adr/2536): one this reader can set as text is laid out on
 # appended pages (attachment-as-pages), and one it cannot is removed and named (embedded-file).
 [site."embedded-files/embedded-file-is-itself-pdfa"]
 remedy = "preserve"
@@ -111,24 +83,20 @@ on-failure = "discard"
 
 [site."embedded-files/embedded-file-is-itself-pdfa-in-the-plain-profile".target."4f"]
 remedy = "preserve"
-placement = "attach"        # 4f holds the original unchanged; nothing is lost, so nothing is
-                           # discarded, and the yardstick never comes into it
+placement = "attach"        # 4f holds the original unchanged; nothing is lost
 
 [site."embedded-files/associated-file-media-type"]
 remedy = "discard"         # a type nobody stated is written application/octet-stream, as
                            # ISO 32000-2 14.13.2 says, losing nothing (ADR 3357)
 
 # ---------------------------------------------------------------------------------------------
-# Annotations. Table 167 bit 3 is the anchor: an annotation the file marks unprinted is something
-# the user already accepted losing when they pressed print. Applied here once, per class.
+# Annotations. What the window draws of one is kept, in its place where ISO 19005 admits the
+# annotation and on an appended page where it does not.
 # ---------------------------------------------------------------------------------------------
 
-# A profile is a lower bound (ADR 1942): where the standard leaves a lossless answer and a lossy
-# one, this file picks the lossless one even inside its bound. The annotation ISO 19005 does not
-# admit has to go, but what it drew need not: its normal appearance is kept where ISO 32000-2
-# 12.5.5 had it, as as-shown keeps it, and an annotation whose marks no page can carry goes with
-# them, named for itself, which is what paper would have allowed anyway (ADR 8942).
-
+# The annotation ISO 19005 does not admit has to go, but what it drew need not: its normal appearance
+# is kept where ISO 32000-2 12.5.5 had it. An annotation whose marks no page can carry goes with
+# them, named for itself: the document converts without it rather than not at all (ADR 8942).
 [site."annotations/subtype-defined-in-iso-32000-1"]
 remedy = "preserve"
 placement = "append"
@@ -150,29 +118,44 @@ placement = "append"
 on-failure = "discard"
 keep-attachment = true     # the annotation goes; its file stays in the name tree (ADR 2067)
 
+# An annotation whose flags ISO 19005 section 6.3.2 forbids, answered by what the window drew of it.
+# What it drew stays, with the flags the clause requires; what it never drew goes, named in the
+# report. The site's own `discard` answers every combination no shape below names - Invisible on a
+# subtype no reader knows, or an F that is no flags at all - where as-shown stops (ADR 9848).
 [site."annotations/printable-and-visible"]
 remedy = "discard"
-# The profile's clearest case. A hidden or non-printing annotation is exactly what paper lost.
+
+[site."annotations/printable-and-visible".shape."hidden-at-rest"]
+remedy = "discard"
+# Hidden, or NoView without Print: neither the screen nor paper had it. `preserve` would show it.
+
+[site."annotations/printable-and-visible".shape."visible-nonprinting"]
+remedy = "preserve"
+# Print clear and nothing else wrong: the window drew it, so it stays, Print written set.
+
+[site."annotations/printable-and-visible".shape."hidden-on-screen"]
+remedy = "preserve"
+# NoView with Print set: printed, and kept off the screen. The archive either shows it or loses it,
+# and it is shown, NoView written clear, named per annotation in the report and in xmpMM:History
+# (doc/questions/A2683, ADR 9848). `discard` removes it.
 
 [site."annotations/printable-and-visible".shape."hidden-on-hover"]
 remedy = "preserve"
-# ToggleNoView with NoView clear: printed, and drawn at rest. Paper had it, so it stays,
-# ToggleNoView written clear; what goes is the hiding under the pointer, named per annotation in
-# the report and in xmpMM:History (A2551, ADR 8677). Every other shape is still removed site-wide.
+# ToggleNoView with NoView clear: printed, and drawn at rest. It stays, ToggleNoView written clear;
+# what goes is the hiding under the pointer, named per annotation in the report and in
+# xmpMM:History (A2551, ADR 8677).
 
 [site."annotations/flags-entry-present"]
 remedy = "preserve"
 # An annotation that states no F at all is kept and given the Print bit ISO 19005 section 6.3.2
-# requires. Paper would have lost it (Table 167, Print clear), so discarding it is inside this
-# profile's bound — but a profile is a lower bound on what may be lost, never an instruction to
-# lose it, and keeping it is the closer copy: nothing on the screen changes (ADR 1942).
+# requires. Nothing on the screen changes (ADR 1942).
 # Where every such annotation marks nothing (a Link with no /AP whose border is width 0 or whose /C is
 # empty) the row is no refusal and this answer is not asked: Print is written mechanically (A2079,
 # ADR 5013).
 
 # An annotation stating no appearance whose /DA names a font the form's /DR does not define
-# (ISO 32000-2 12.7.4.3 says it "shall match a resource name" there) is drawn by the window, and
-# printed, in the stand-in ADR 0112 makes for the name. The converter writes that drawing as its
+# (ISO 32000-2 12.7.4.3 says it "shall match a resource name" there) is drawn by the window in the
+# stand-in ADR 0112 makes for the name. The converter writes that drawing as its
 # appearance, the loss `stand-in-face`, named in the report beside the face embedded for it
 # (ADR 2858).
 [site."annotations/appearance-dictionary-present"]
@@ -183,19 +166,19 @@ remedy = "discard"
 
 [site."annotations/appearance-dictionary-holds-only-normal"]
 remedy = "discard"
-# Rollover and pressed appearances never reached paper and never will reach an archive reader.
+# A page at rest shows neither the rollover nor the pressed appearance.
 
 [site."annotations/normal-appearance-shape"]
 remedy = "discard"
 # An annotation whose appearance dictionary selects no stream (no /AS where /N keys by state, an
 # /AS naming no state it holds, or no /N at all where the viewer constructs no mark) is drawn as
-# nothing, and nothing is what a print carried. Its /AP is written as one empty normal appearance over
+# nothing. Its /AP is written as one empty normal appearance over
 # its /Rect, and the streams nothing selected leave the file: the loss `unselected-appearance`
 # (doc/questions/A2328, ADR 7093). Its other loss, `field-appearances`, the need-appearances site
 # below takes already.
 
 # ---------------------------------------------------------------------------------------------
-# Behaviour. None of it prints.
+# Behaviour. None of it is drawn on a page at rest.
 # ---------------------------------------------------------------------------------------------
 
 [site."forms/no-action-on-widget-or-field"]
@@ -203,12 +186,13 @@ remedy = "discard"
 
 [site."forms/need-appearances-absent-or-false"]
 remedy = "discard"
-construct = true           # build the field appearances first, so the file shows what it shows;
-                           # a printed form showed the reader's generated appearances
+construct = true           # build the field appearances first, so the file shows what
+                           # the window showed
 
 [site."forms/no-xfa-key"]
 remedy = "discard"
-dynamic = "stop"           # a dynamic form's pages are generated; paper had pages, and we do not
+dynamic = "stop"           # a dynamic form's real pages are laid out from its template, which
+                           # no conversion does yet
 
 [site."forms/no-needs-rendering"]
 remedy = "discard"
@@ -238,36 +222,34 @@ remedy = "discard"
 remedy = "discard"
 
 # ---------------------------------------------------------------------------------------------
-# The document's own restrictions. A printed page carries no encryption and asserts no
+# The document's own restrictions. A page drawn in the window shows neither its encryption nor its
 # permissions. The password is not expressible here (doc/pdf-a-mitigations.md section 14, point
 # 8): this site needs a per-document input, so it stops when one is not supplied.
 # ---------------------------------------------------------------------------------------------
 
 [site."file-structure/no-encryption"]
 remedy = "discard"
-on-missing-password = "stop"
 
 [site."file-structure/crypt-filter-is-identity"]
 remedy = "discard"
 
 # An image's /Interpolate true. ISO 32000-2 8.9.5.3 says "this is only a hint, and a PDF processor
-# may ignore it", and a printed page was made by a device that sampled every image as it came, so
-# writing the entry false changes nothing a print carried. The loss is named all the same: the
-# report and xmpMM:History say that smoothing was turned off (ADR 2490, ADR 2498). An inline
-# image's /I is inside a content stream, which this converter does not edit, and stays refused.
+# may ignore it", but this viewer honours the hint: a low-resolution image magnified in its window
+# is drawn smoothed, and in the output, with the entry false, from the nearest sample. The loss is
+# named in the report and in xmpMM:History (ADR 2490, ADR 2498), and covers an inline image's /I.
 [site."graphics/image-interpolation-is-off"]
 remedy = "discard"
 
 # A reference XObject (ISO 32000-2 8.10.4): the form carrying /Ref is the proxy "processed by a
-# PDF processor when the referenced content is not available", and a page this viewer prints
+# PDF processor when the referenced content is not available", and this viewer's window
 # draws it, since no host supplies a referenced file by default (doc/adr/1101). The Ref entry goes
-# and the form stays with the producer's bytes, so the page prints as it printed; the report
+# and the form stays with the producer's bytes, so the page is drawn as it was; the report
 # names every file and page that was named (doc/adr/1285, doc/adr/8903).
 [site."graphics/no-reference-xobjects"]
 remedy = "preserve"
 
 # A stream whose filter is neither one of ISO 32000-2 7.4's nor an abbreviation Table 92 gives one
-# (R07, ADR 2490): no reader of the standard decodes it (7.4, ADR 2679), so no print carried it.
+# (R07, ADR 2490): no reader of the standard decodes it (7.4, ADR 2679), so the window drew without it.
 # What this viewer drew without it is written: an image or a form as a form that draws nothing, a
 # page's content stream as one holding no operator, a font program left out so the font takes the
 # routes every font with no program takes, and an object or cross-reference stream not written. A
@@ -354,18 +336,18 @@ remedy = "discard"
 
 # A content stream run such as 33600.272.58 is one token (ISO 32000-2 7.2.3) and no number (7.3.3,
 # one period), so it is the operator ISO 19005-2 section 6.2.2 forbids; this viewer draws the number
-# it reads off the run's front (ADR 1004), and a print carried that number. Where every such
+# it reads off the run's front (ADR 1004). Where every such
 # operator is a run of that kind, the number is written in its place, the loss `content-as-drawn`:
 # the page converts as text, drawing what it drew before, and the report and xmpMM:History name
 # each run. Any other operator keeps the page's photograph above (ADR 2638).
 [site."graphics/only-operators-the-base-standard-defines"]
 remedy = "discard"
 
-# One ink defined two ways. A press holding the ink ignores the alternate space and the tint
-# transform altogether (ISO 32000-2 8.6.6.4), so there the choice is immaterial, and `first` keeps
-# the producer's own first statement of it. What changes is what a screen shows, and what a press
-# without the ink prints, both of which paint through the pair: the report says so, and names the ink
-# (ADR 1188, ADR 9555).
+# One ink defined two ways. A screen draws every tint through the alternate space and the tint
+# transform of the array it is painted in (ISO 32000-2 8.6.6.4), so settling on the producer's first
+# definition repaints every mark painted through the other. The report says so and names the ink
+# (ADR 1188, ADR 9555). A changed colour, named, is better than no archive; keeping both definitions
+# under two names would keep every colour, and is owed.
 [site."graphics/separations-of-one-name-agree"]
 remedy = "supply"
 winner = "first"
@@ -401,21 +383,19 @@ remedy = "discard"
 remedy = "discard"
 
 # ---------------------------------------------------------------------------------------------
-# Metadata. A printed page carries none of it. `preserve` is still chosen where it is free.
+# Metadata. No page shows any of it. `preserve` is still chosen where it is free.
 # ---------------------------------------------------------------------------------------------
 
 # **Built**: ISO 19005-2 clause 6.6.2.3.1's property comes out of the packet, which is
-# `--authorise metadata-property` under another name. A printed page carries no XMP at all, so
-# this profile's yardstick answers it without hesitating — and an archive that would rather keep
-# the property should read `only-metadata-loss`, which sets the producer's packet on a page.
+# `--authorise metadata-property` under another name. No page shows it. An archive that would rather
+# keep the property should read `only-metadata-loss`, which sets the producer's packet on a page.
 [site."metadata/properties-use-known-schemas"]
 remedy = "discard"
 
 # A packet the fresh one replaces is laid out on an appended page where a page can carry it, and
-# the rows' second step answers the rest by the yardstick above (ADR 3141): a packet whose data
+# the rows' second step answers the rest (ADR 3141): a packet whose data
 # is not UTF-8 text is removed, and a C0 control character no face draws is left off its page
-# (ADRs 2678 and 2682). Each is named in the report and in xmpMM:History; no statement page is
-# appended, since a printed copy would have carried none of the packet.
+# (ADRs 2678 and 2682). Each is named in the report and in xmpMM:History.
 [site."metadata/xmp-packets-well-formed"]
 remedy = "preserve"
 original = "page"
@@ -443,8 +423,8 @@ remedy = "discard"
 
 # ISO 19005-4 section 6.7.5: a recorded action of the history stating no action or no time is
 # removed, the loss `metadata-property`, each entry named in the report and in this conversion's own
-# history entry. A printed page carries no XMP history, and completing the entry would write down a
-# provenance nobody has (doc/questions/A48), so this profile takes the removal (ADRs 7471 and 8501).
+# history entry. Completing the entry would write down a provenance nobody has (doc/questions/A48),
+# so this profile takes the removal (ADRs 7471 and 8501).
 [site."metadata/provenance-recorded-action-fields-four"]
 remedy = "discard"
 
@@ -453,8 +433,7 @@ remedy = "discard"
 
 # The packet's xmp:ModifyDate where it names another instant than the ModDate ISO 19005-4
 # section 6.1.3 keeps beside a PieceInfo: restated from the dictionary's, which ISO 32000-2 14.5
-# compares LastModified against, the value that went in the file's history. Paper carries no
-# packet (doc/adr/2748).
+# compares LastModified against, the value that went in the file's history (doc/adr/2748).
 [site."file-structure/document-information-dictionary-holds-only-a-modification-date"]
 remedy = "preserve"
 unmapped = "discard"
@@ -481,40 +460,36 @@ remedy = "discard"
 remedy = "discard"
 
 # ---------------------------------------------------------------------------------------------
-# Optional content. What printed is one state, and the document keeps the default configuration
-# both parts require a reader to render anyway.
+# Optional content. The window drew the default configuration's view state, which both parts require
+# a reader to render anyway.
 # ---------------------------------------------------------------------------------------------
 
 [site."optional-content/no-automatic-states"]
 remedy = "discard"
 
 # ---------------------------------------------------------------------------------------------
-# Transfer functions. Printing WOULD have carried one: ISO 32000-2 8.4.1's Table 52 has a reader
-# initialise the transfer to a device dependent value, a graphics state's TR or TR2 replaces that
-# value on a printer exactly as on a screen, and 10.5 has a halftone's TransferFunction override it
-# for its component. The corpus's one witness, issue6931_reduced.pdf, draws its logo as a
-# near-black negative without its function. So removing the function stays at `stop`: a file whose
-# every function is Identity converts with nothing moved, and an operator who accepts the loss says
-# --authorise transfer-function, and the converter writes each function into the output's own
-# xmpMM:History before removing it (doc/adr/1964). Where a page's resources reach a TR, a TR2 other
-# than Default or a halftone's function, the `discard` at fonts/font-programs-embedded below
-# photographs the page as this reader draws it, the function applied - what a scan of the print
-# shows (doc/adr/2889, doc/adr/2893).
+# Transfer functions. ISO 32000-2 10.5's function decides the colour the window shows, so removing one
+# moves what was shown, and the removal stays at `stop`: a file whose every function is Identity
+# converts with nothing moved, and an operator who accepts the loss says --authorise
+# transfer-function, which writes each function into the output's own xmpMM:History before removing
+# it (doc/adr/1964). Where a page's resources reach a TR, a TR2 other than Default or a halftone's
+# function, the `discard` at fonts/font-programs-embedded below photographs the page as this reader
+# draws it, the function applied, so the archive shows the colours the window showed
+# (doc/adr/2889, doc/adr/2893).
 # ---------------------------------------------------------------------------------------------
 
 [site."graphics/no-transfer-function-in-a-graphics-state"]
 remedy = "stop"
 
 # ---------------------------------------------------------------------------------------------
-# Two press statements (R17, doc/adr/2490). A print scanned back in was screened by the printer
-# that made it, and its colours were mixed on that printer: neither is the producer's press.
-# A halftone's HalftoneName is a pointer into a press's own halftones (ISO 32000-2 10.6.5.1): it
-# goes, and the screen the dictionary defines stays (doc/adr/1965). Overprint mode 1 over
-# DeviceCMYK marks painted with overprinting on decides what a CMYK device leaves of the backdrop
-# (8.6.7), which a device whose colourants are not CMYK ignores; it is written 0 (doc/adr/1978),
-# and a mark this reader composites by the mode, inside a group blending in four components, stays
-# refused under every profile. Each is the loss as-shown takes - halftone-name, overprint-mode -
-# and the file's own xmpMM:History names where each was stated (doc/adr/2693).
+# Halftones and overprint. ISO 32000-2 10.6.1 needs no halftoning on a device that shows continuous
+# tone, and the window is one, so nothing a halftone states decides what it shows. A HalftoneName is
+# a pointer into a press's own halftones (10.6.5.1): it goes, and the screen the dictionary defines
+# stays (doc/adr/1965). Overprint mode 1 over DeviceCMYK marks painted with overprinting on decides
+# what a CMYK device leaves of the backdrop (8.6.7); it is written 0 (doc/adr/1978). A page with a
+# mark this reader composites by the mode, inside a group blending in four components, is
+# photographed (doc/adr/3358). The file's own xmpMM:History names where each was stated
+# (doc/adr/2693).
 # ---------------------------------------------------------------------------------------------
 
 [site."graphics/no-halftone-name"]
@@ -523,14 +498,38 @@ remedy = "discard"
 [site."graphics/no-overprint-mode-one-under-icc-cmyk"]
 remedy = "discard"
 
+# A halftone of a type other than 1 or 5 is a whole threshold screen: the graphics states naming it
+# set Default, the device's own halftone, and a part 4 graphics state's halftone origin goes. The
+# window halftones nothing, so nothing it showed moves (doc/adr/2034).
+[site."graphics/halftone-type-is-one-or-five"]
+remedy = "discard"
+
+[site."graphics/no-halftone-origin-in-a-graphics-state"]
+remedy = "discard"
+
+# An image whose Alternates the window drew one way and paper another (ISO 32000-2 8.9.5.4 steps c
+# and d): the archive holds the image the window drew at the base's object, and the one the source
+# would have printed in its place is the loss `printed-rendition` (doc/adr/4187).
+[site."graphics/no-image-alternates-or-opi"]
+remedy = "discard"
+
+# A crop, bleed, trim or art box outside the 3 to 14 400 units ISO 19005-2 section 6.1.13 admits. A
+# crop box is what the window shows of the page, so it is written again as the window has it, its
+# intersection with the media box; one under 3 units becomes the least box the limit admits around
+# it, so up to 3 units of the page are seen beside it. A bleed, trim or art box decides nothing the
+# window shows: the entry goes and the box is the one ISO 32000-2 14.11.2.1 gives a page without it.
+# Both are the loss `page-boundary` (ADR 1210), each entry named in the report. The other mitigation
+# is `stop`, which refuses the document over a box.
+[site."implementation-limits/page-boundary-sizes"]
+remedy = "discard"
+
 # ---------------------------------------------------------------------------------------------
-# A font this viewer draws from a face of this machine's. ADR 0270 takes a machine's face of the
-# same family where the document's encoding names characters the shipped face lacks; the file
-# carries no face, ISO 32000-2 9.5's NOTE 5 leaves the face of such a font to the processor, and a
-# printed copy is drawn in whatever face the machine that printed it had. So where the shipped face
-# has a glyph for every code the pages show, embedding it keeps every character at its width and
-# changes only the shapes, which paper made from another machine would have changed anyway. A
-# shown code the shipped face lacks is still refused: that is a mark (doc/adr/2162).
+# A font this viewer draws from a face of this machine's. ADR 0270 takes a machine's face of the same
+# family where the document's encoding names characters the shipped face lacks; the file carries no
+# face, and ISO 32000-2 9.5's NOTE 5 leaves the face of such a font to the processor. Where the
+# shipped face has a glyph for every code the pages show, embedding it keeps every character at its
+# width and changes only the shapes, the loss `machine-face`: the text stays text. A shown code the
+# shipped face lacks is still refused by this route: that is a mark (doc/adr/2162).
 #
 # And a font this viewer draws from the face this program ships, narrowed to the file's widths
 # (ADR 0358): embedding the face unmodified keeps every position and every glyph and draws each at
@@ -540,21 +539,23 @@ remedy = "discard"
 # (doc/questions/A687, doc/adr/2504, doc/questions/A859, doc/adr/2898). One decision carries every loss the
 # embedding incurs, so this one `discard` authorises them all, and the report and the file's own
 # xmpMM:History name each font with what it lost and the scale it was drawn at (doc/adr/2262).
-# The same `discard` carries the photographed page: `text-as-image` for the page of an
-# Adobe-Identity font no reader can name (A570, doc/adr/2394) and `page-as-image` for any page that
-# shows a font no route can carry or holds a fault of its content stream the target refuses,
-# whatever text it also shows - what a company does when it prints a letter and scans the print
-# (A694 item 1, doc/adr/2516). The page's text is named in the report and in the history. In a
-# document that states a structure tree it also carries `tagging-of-photographed-pages`: the
-# tree's leaves that name a photographed page are taken out of it and the rest is kept (A707). In
-# a document that states optional content it carries `optional-content-of-photographed-pages`: the
-# page is photographed in the configuration this viewer shows, never the Print usage, and the
-# groups it fixed are named with the state drawn; the other pages keep their layers (A717).
-# A font whose program this viewer could not read is printed from the substitute face the window
+#
+# The same `discard` carries the picture of a page, this profile's last resort: `text-as-image` for
+# the page of an Adobe-Identity font no reader can name (A570, doc/adr/2394) and `page-as-image` for
+# any page that shows a font no route can carry or holds a fault of its content stream the target
+# refuses, whatever text it also shows (A694 item 1, doc/adr/2516). The page's text is named in the
+# report and in the history. In a document that states a structure tree it also carries
+# `tagging-of-photographed-pages`: the tree's leaves that name a photographed page are taken out of
+# it and the rest is kept (A707). In a document that states optional content it carries
+# `optional-content-of-photographed-pages`: the page is photographed in the configuration this
+# viewer shows, never the Print usage, and the groups it fixed are named with the state drawn; the
+# other pages keep their layers (A717).
+#
+# A font whose program this viewer could not read is embedded from the substitute face the window
 # draws it from, and takes the route of a font naming no program (doc/adr/2870); one for which the
-# window reaches no substitute was printed as nothing, and is embedded with a program that draws
-# that nothing at the file's widths, never with a face that would print text the print did not
-# carry: the loss `unreadable-program` (doc/adr/2830).
+# window reaches no substitute is drawn as nothing, and is embedded with a program that draws that
+# nothing at the file's widths, never with a face that would show text the window did not: the loss
+# `unreadable-program` (doc/adr/2830).
 # ---------------------------------------------------------------------------------------------
 
 [site."fonts/font-programs-embedded"]
@@ -562,13 +563,13 @@ remedy = "discard"
 
 # A simple font outside the standard 14 that states a descriptor and no /Widths, which ISO 32000-2
 # Table 109 requires of it, is given the widths this viewer lays it out by: the published metrics
-# of the standard font its name resembles, else its /MissingWidth. A print carries that layout, so this profile takes it, the loss
-# `layout-from-this-viewer` (doc/questions/A859, doc/adr/2898).
+# of the standard font its name resembles, else its /MissingWidth. The window
+# showed that layout: the loss `layout-from-this-viewer` (doc/questions/A859, doc/adr/2898).
 [site."fonts/simple-font-states-its-widths"]
 remedy = "discard"
 
 # An ActualText entry holding a Unicode Private Use character, which ISO 19005-4 section 6.2.10.8
-# forbids. A print carried no ActualText: it is a
+# forbids. No page shows an ActualText: it is a
 # replacement for extracting the text, not a mark, and a Private Use value is one no reader knows the meaning of. Where an object
 # states it (a structure element, a property list resource) the entry is removed and the content is
 # read as its own text, the loss `actual-text-private-use`, each object and its value in the report;
@@ -577,7 +578,7 @@ remedy = "discard"
 remedy = "discard"
 
 # A Type 3 glyph procedure whose d0 or d1 width disagrees with its font's Widths, which ISO 19005-4
-# section 6.2.10.5 forbids. A print lays a Type 3 glyph out by its font's Widths (ISO 32000-2 9.2.4), never by
+# section 6.2.10.5 forbids. The window lays a Type 3 glyph out by its font's Widths (ISO 32000-2 9.2.4), never by
 # the operand, so the operand is written as the Widths entry and no mark moves; a procedure two fonts
 # reach at two widths is copied for the second. The loss `type3-width-as-drawn`: the operand the
 # producer wrote is kept in the file's xmpMM:History and the report (doc/adr/2907, doc/questions/A865).
@@ -588,7 +589,7 @@ remedy = "discard"
 # JPEG 2000 images outside the JPX baseline. A codestream with no boxes around it is given the JP2
 # file structure ISO 32000-2 7.4.9 has the filter expect, its bytes kept (doc/adr/2695); any other
 # shape whose dictionary states its ColorSpace is decoded and written again losslessly in that
-# space (doc/adr/1400, doc/adr/2484). Either way the image is drawn as it was printed, sample for sample,
+# space (doc/adr/1400, doc/adr/2484). Either way the image is drawn as it was shown, sample for sample,
 # so nothing is lost and the answer is `preserve` (doc/adr/2694). An image whose colour comes
 # from its data keeps its refusal.
 # ---------------------------------------------------------------------------------------------
@@ -605,26 +606,29 @@ remedy = "preserve"
 [site."graphics/jpeg2000-no-ciejab-colour-space"]
 remedy = "preserve"
 
+# A JPEG 2000 image stating several colour space specifications with none, or more than one, marked
+# as the best, or one whose method the part does not admit: the specification this viewer draws the
+# image by is kept and the others go, the loss `jpeg2000-colour-fallback`. No sample is touched and
+# the image is drawn as it was; what goes is what another reader would have fallen back to.
+[site."graphics/jpeg2000-one-best-colour-space-specification"]
+remedy = "discard"
+
+[site."graphics/jpeg2000-colour-specification-method"]
+remedy = "discard"
+
 # ---------------------------------------------------------------------------------------------
-# What this profile deliberately leaves at `stop`, because printing WOULD have carried it:
+# What still stops a document here. None of it is wanted: each has a mitigation that is not built, or
+# one an operator can name.
 #
 #   graphics/no-transfer-function-in-a-graphics-state, second-transfer-function-is-default,
-#   halftone-transfer-function-only-where-required,
-#   halftone-type-is-one-or-five, no-halftone-origin-in-a-graphics-state
-#                                  a press applies these; an archived print master is kept for it
-#                                  (TR above, whose pages are photographed). A halftone phase HTP converts as a statement under
-#                                  every profile: no base standard defines it (doc/adr/2035). A
-#                                  halftone's name is answered above (doc/adr/2693)
-#   graphics/rendering-intent-*    decides printed colour
-#   graphics/destination-profile-* the output intent is the statement of what was printed to
-#   fonts/*                        a printed page carried glyphs; every font refusal stays but
-#                                  the machine's face above, which loses shapes and no glyph, and
-#                                  the photographed page its discard also carries: a print had no
-#                                  text layer either (text-as-image, A570, doc/adr/2394).
-#                                  A TrueType code reached only by a mapping of the reader's
-#                                  choosing needs no answer here: the converter names its glyph in
-#                                  the encoding where the file says which it is (ADR 1942)
-#   graphics/jpeg2000-*            answered above: the image prints as it did (doc/adr/2694)
+#   halftone-transfer-function-only-where-required
+#                                  where no page of the document can be photographed for it (above)
+#   forms/no-xfa-key               a dynamic form, whose real pages nothing here lays out yet
+#   file-structure/no-encryption   a document whose password was not given
+#   annotations/three-dimensional-stream-format, and every site this file does not name
+#                                  doc/pdf-a-mitigations.md says of each what would answer it; the
+#                                  page's picture is the last resort and is owed at most of them
 #
-# And the entries that need no answer at all, because their right answer loses nothing and is
-# owed code rather than a choice: doc/pdf-a-mitigations.md section 13.3.
+# A refusal whose right answer loses nothing needs no choice here:
+# doc/pdf-a-mitigations.md section 13.3.
+# ---------------------------------------------------------------------------------------------

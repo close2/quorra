@@ -23,14 +23,13 @@
 //!   convert the same document identically.
 //!   **A `discard` at the part 4 `DeviceCMYK` row is the loss `press-assumed`**: the CMYK profile
 //!   this program ships is written as the file's `/DefaultCMYK` where the operator named no
-//!   press. The shipped `as-if-printed` carries it, and that profile's name means "as if printed
-//!   and scanned" — a lower bound on what may be lost, never an instruction to imitate printing
-//!   (`doc/questions/A694`, `doc/adr/2518`).
+//!   press (`doc/adr/2518`). No shipped profile takes it: it favours the press, and what an
+//!   archive shows is what the screen shows (`doc/profiles/README.md`, `doc/adr/9846`).
 //!   **`[profile] press = "<file.icc>"` names the operator's own CMYK press once**, a path the
-//!   caller resolves against the configuration file's directory and reads: it stands in for the
-//!   shipped press wherever `press-assumed` is taken, and a file naming a press while taking no
-//!   such loss is refused, because the key would do nothing (`doc/questions/A784`,
-//!   `doc/adr/2704`, `doc/adr/2705`).
+//!   caller resolves against the configuration file's directory and reads. Naming it takes
+//!   `press-assumed`: the press stands in for the inks this renderer draws through, and there is
+//!   no other reason to name one. A file that names a press and stops at that row is refused,
+//!   because the key would do nothing (`doc/questions/A784`, `doc/adr/2704`, `doc/adr/9846`).
 //! - **`derive`** at [`DERIVABLE`]'s two sites: an embedded file the target refuses becomes what a
 //!   program the configuration declares made from it. `A55` is the permission and its four terms;
 //!   [`super::remedies`] carries them out and `A54`'s request-and-executor shape is why nothing
@@ -170,13 +169,12 @@ pub enum ConfigError {
     /// The file is not the subset of TOML a configuration is written in.
     #[error("the configuration is not readable: {0}")]
     Toml(String),
-    /// `[profile] press` names a press the configuration never lets a conversion use, because no
-    /// site it answers grants the loss `press-assumed` (`doc/adr/2705`).
+    /// `[profile] press` names a press the configuration never lets a conversion use, because it
+    /// answers the row whose loss is `press-assumed` with `stop` (`doc/adr/9846`).
     #[error(
         "line {line}: [profile] press names the operator's CMYK press, and this configuration \
-         authorises the loss press-assumed at no site, so no conversion would use it; the press \
-         stands in only for the one this program ships where that loss is taken (base the file \
-         on as-if-printed, or answer that site with discard)"
+         stops at {row}, so no conversion would use it; remove that row, or the press",
+        row = PRESS_ROW
     )]
     PressNeverAssumed {
         /// The 1-based line of the `[profile]` table.
@@ -1756,10 +1754,19 @@ pub struct AnnotationFlagAnswers {
     /// no row names the shape, which leaves it where it was: refused beside the other two shapes,
     /// and removed with the rest by a site-wide removal.
     pub hover: Option<Kind>,
+    /// `NoView` and `Print` set and `Hidden` clear: kept off the screen and printed (ADR 9848).
+    /// `None` where no row names the shape, which leaves it where [`Self::hidden`] has it.
+    pub on_screen: Option<Kind>,
     /// Whether a row names `hidden-at-rest` or `visible-nonprinting`. Where none does, the
-    /// population the hover shape leaves is answered by the site's one remedy, site-wide, exactly
-    /// as it is with no shape row at all (ADR 8677).
+    /// population the two shapes above leave is answered by the site's one remedy, site-wide,
+    /// exactly as it is with no shape row at all (ADR 8677).
     pub by_shape: bool,
+    /// The site's own remedy, which answers what no shape is named for: flags outside every shape,
+    /// and a value that is no flags at all. `stop` refuses them; `preserve` keeps them with
+    /// section 6.3.2's flags; `discard` removes them with the
+    /// annotations a shape discards, so naming a shape to keep never costs a document the
+    /// conversion the site's `discard` gave it (ADR 9848).
+    pub rest: Kind,
 }
 
 impl AnnotationFlagAnswers {
@@ -1767,6 +1774,8 @@ impl AnnotationFlagAnswers {
     pub(super) fn for_flags(self, flags: i64) -> Option<Kind> {
         if super::in_place::hidden_on_hover(flags) {
             self.hover
+        } else if super::in_place::hidden_on_screen(flags) && self.on_screen.is_some() {
+            self.on_screen
         } else if flags < 0 || flags & ((1 << 0) | (1 << 8)) != 0 {
             None
         } else if flags & ((1 << 1) | (1 << 5)) != 0 {
@@ -1776,6 +1785,34 @@ impl AnnotationFlagAnswers {
         } else {
             None
         }
+    }
+
+    /// The answers left once [`super::in_place::split_on_screen`] has taken what `hidden-on-screen`
+    /// keeps: an annotation of that shape still in the population stayed with a popup or a parent
+    /// that leaves, so it has the answer it has where no row names the shape (ADR 9848).
+    pub(super) fn after_the_split(self) -> Self {
+        Self {
+            on_screen: self.on_screen.filter(|answer| *answer != Kind::Preserve),
+            ..self
+        }
+    }
+
+    /// The answers a configuration with no `hidden-on-screen` row gives, which take back what that
+    /// row kept where the file's history will not name it (ADR 9848).
+    pub(super) fn with_no_row_for_the_screen(self) -> Self {
+        Self {
+            on_screen: None,
+            ..self
+        }
+    }
+
+    /// Whether every annotation of the population needs an answer of its own, because the site's
+    /// one remedy is not what some shape is answered with: a site that discards takes what its
+    /// shapes discard and leaves what they keep, and one that keeps or stops can remove nothing.
+    pub(super) fn partitions(self) -> bool {
+        let removes = |shape| shape == Some(Kind::Discard);
+        self.rest != Kind::Discard
+            && (self.by_shape || removes(self.hover) || removes(self.on_screen))
     }
 }
 
@@ -1905,6 +1942,8 @@ enum FlagShape {
     VisibleNonprinting,
     /// `hidden-on-hover` (ADR 8677).
     HiddenOnHover,
+    /// `hidden-on-screen` (ADR 9848).
+    HiddenOnScreen,
 }
 
 /// The per-shape answers the qualified rows give, each unnamed shape taking the site's own remedy;
@@ -1924,15 +1963,21 @@ fn flag_answers(
         hidden: fallback,
         visible: fallback,
         hover: None,
+        on_screen: None,
         by_shape: false,
+        rest: fallback,
     };
     for (shape, row) in flag_shapes {
         match shape {
             FlagShape::HiddenAtRest => answers.hidden = row.remedy,
             FlagShape::VisibleNonprinting => answers.visible = row.remedy,
             FlagShape::HiddenOnHover => answers.hover = Some(row.remedy),
+            FlagShape::HiddenOnScreen => answers.on_screen = Some(row.remedy),
         }
-        answers.by_shape |= shape != FlagShape::HiddenOnHover;
+        answers.by_shape |= matches!(
+            shape,
+            FlagShape::HiddenAtRest | FlagShape::VisibleNonprinting
+        );
     }
     Some(answers)
 }
@@ -1970,6 +2015,7 @@ fn flag_shape(
         Qualifier::Shape("hidden-at-rest") => Ok(Some(FlagShape::HiddenAtRest)),
         Qualifier::Shape("visible-nonprinting") => Ok(Some(FlagShape::VisibleNonprinting)),
         Qualifier::Shape(super::in_place::HIDDEN_ON_HOVER) => Ok(Some(FlagShape::HiddenOnHover)),
+        Qualifier::Shape(super::in_place::HIDDEN_ON_SCREEN) => Ok(Some(FlagShape::HiddenOnScreen)),
         Qualifier::Shape(shape) => Err(ConfigError::UnknownShapeQualifier {
             line: tbl.line,
             site: row.site.clone(),
@@ -2098,6 +2144,13 @@ impl Configuration {
         self.inherited
             .as_ref()
             .map(|inherited| inherited.base.as_str())
+    }
+
+    /// What a face says where `[profile] base` gives a shipped profile a name it no longer has
+    /// ([`crate::profiles::renamed`], ADR 9845).
+    #[must_use]
+    pub fn renamed(&self) -> Option<String> {
+        crate::profiles::renamed(&self.inherited.as_ref()?.stated)
     }
 
     /// Every site that answers this target, with its remedy and the file it was read from.
@@ -2252,6 +2305,16 @@ impl Configuration {
         // A fifth, the header rewrite's too, at every level of part 2 (ADR 7029).
         if self.associated_file_relationship {
             authorised.authorise(Loss::AssociatedFileRelationship);
+        }
+        // A sixth, the operator's own: a press is named only to stand where this renderer's inks
+        // would, so naming one takes the loss, and only a `stop` at its row says otherwise
+        // (`doc/adr/9846`).
+        let stops_at_the_press = self
+            .sites
+            .iter()
+            .any(|row| row.site == PRESS_ROW && row.remedy == Kind::Stop);
+        if self.press.is_some() && !stops_at_the_press {
+            authorised.authorise(Loss::PressAssumed);
         }
         authorised
     }
@@ -2800,6 +2863,30 @@ pub(crate) fn stated_by_its_decision(site: &str) -> Option<Losses> {
         .filter(|losses| !losses.is_empty())
 }
 
+/// The row granting a loss that `site`'s decision takes and `site`'s own answer does not grant,
+/// with that loss.
+///
+/// Two families do, and each is stated by the `append-statement` of the row that grants it, under
+/// the row that took it (ADR 9849):
+///
+/// - ISO 19005-2 and ISO 19005-4 section 6.2.4.3's `DeviceCMYK` rows, answered with a
+///   `/DefaultCMYK`, make a mark `ICCBased`, and section 6.2.4.2 then holds only with the overprint
+///   mode written 0 (`doc/adr/2749`).
+/// - Section 6.3.3's appearance rows write a check box's states with no mark of the state, under the
+///   loss section 6.4.1's `/NeedAppearances` row grants (`doc/adr/3340`).
+pub(crate) fn granted_elsewhere(site: &str) -> Option<(&'static str, Loss)> {
+    if super::prepare::DEVICE_CMYK_ROWS.contains(&site) {
+        Some((super::overprint::SITE, Loss::OverprintMode))
+    } else if decision::APPEARANCE_ROWS.contains(&site) {
+        Some((
+            "forms/need-appearances-absent-or-false",
+            Loss::FieldAppearances,
+        ))
+    } else {
+        None
+    }
+}
+
 /// The two answers `doc/adr/1285` and `doc/adr/1286` refuse by name rather than read and ignore.
 ///
 /// A `preserve` that keeps the object where it is has no second mechanism, so a row naming a
@@ -3267,11 +3354,16 @@ fn check_profile_default(tbl: &toml::Table) -> Result<(), ConfigError> {
     }
 }
 
-/// A configuration naming a press shall take the loss the press stands behind.
+/// The row whose loss is [`Loss::PressAssumed`]: part 4's, for `DeviceCMYK` beside a destination
+/// profile of another family (ISO 19005-4 section 6.2.4.3).
+const PRESS_ROW: &str =
+    "graphics/device-cmyk-needs-a-default-a-blending-space-or-a-cmyk-output-intent";
+
+/// A configuration naming a press shall not stop at the row whose loss the press stands behind.
 ///
-/// A key that does nothing is the silent failure section 4.6 of RFC 0007 refuses: the press is read
-/// only where `press-assumed` is taken, and that loss is asked at every target
-/// (`ASKED_AT_EVERY_TARGET`), so this target's answer is every target's (`doc/adr/2704`).
+/// A key that does nothing is the silent failure section 4.6 of RFC 0007 refuses. The loss is asked
+/// at every target (`ASKED_AT_EVERY_TARGET`), so this target's answer is every target's
+/// (`doc/adr/2704`, `doc/adr/9846`).
 fn press_is_assumed(
     read: &Configuration,
     line: Option<usize>,
@@ -4290,7 +4382,7 @@ pub struct Site {
     /// who met the distinction only in the error naming a shape had answered the half they did
     /// not mean before learning there were two.
     pub shapes: Vec<SiteShape>,
-    /// Whether `as-if-printed`'s photograph answers this site: a content-stream fault the
+    /// Whether `at-least-a-scan`'s photograph answers this site: a content-stream fault the
     /// converter never edits, whose page is drawn as this reader draws it where `page-as-image`
     /// is authorised and every place the validator keeps names a page (`doc/adr/2516`). The
     /// route is taken before the decision table is read, so no row of the table shows it.
@@ -4434,6 +4526,32 @@ mod tests {
     use pdf_archive::{Flavour, Level};
 
     const TWO_B: Target = Target::Two(Level::B);
+
+    #[test]
+    fn no_shipped_profile_states_a_key_the_reader_does_not_read() {
+        // A profile documents what can be chosen and what each choice costs, so a key nothing reads
+        // tells an operator of an answer they do not get (`doc/adr/9850`).
+        let mut unread = Vec::new();
+        for shipped in crate::profiles::SHIPPED {
+            let _ = toml::asked::take();
+            for target in Target::ALL {
+                Configuration::read(shipped.text, target)
+                    .unwrap_or_else(|error| panic!("{} at {target}: {error}", shipped.name));
+            }
+            let asked = toml::asked::take();
+            for table in toml::parse(shipped.text).expect("a shipped profile parses") {
+                for entry in &table.entries {
+                    if !asked.contains(&(table.path.clone(), entry.key.clone())) {
+                        unread.push(format!(
+                            "{} line {}: {}",
+                            shipped.name, entry.line, entry.key
+                        ));
+                    }
+                }
+            }
+        }
+        assert_eq!(unread, Vec::<String>::new());
+    }
 
     #[test]
     fn the_sentences_about_attachments_and_outside_data_name_the_answers_that_exist() {

@@ -218,7 +218,7 @@ fn a_discarded_signature_row_authorises_the_signature_loss_at_every_target() {
     // `record` names (ADR 9134), so the three profiles stating one authorise it too.
     let loss = pdf_archive_convert::Loss::SignatureAssertion;
     for name in [
-        "as-if-printed",
+        "at-least-a-scan",
         "as-shown",
         "keep-everything",
         "no-data-loss",
@@ -242,7 +242,7 @@ fn a_discarded_signature_row_authorises_the_signature_loss_at_every_target() {
     let kept_at_four = format!(
         "{}\n[site.\"file-structure/document-signature-states-no-digest\".target.\"4\"]\nremedy = \
          \"stop\"\n",
-        profile("as-if-printed")
+        profile("at-least-a-scan")
     );
     let four = Target::Four(Flavour::Plain);
     let config = Configuration::read(&kept_at_four, four).expect("it loads");
@@ -330,7 +330,7 @@ fn state_every_loss_photographs_a_page_of_a_layered_document_where_as_if_printed
         pdf_archive_convert::Loss::OptionalContentOfPhotographedPages,
     ];
     for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
-        for name in ["as-if-printed", "state-every-loss"] {
+        for name in ["at-least-a-scan", "state-every-loss"] {
             let config = Configuration::read(&profile(name), target).expect("it loads");
             for loss in losses {
                 assert!(
@@ -383,4 +383,207 @@ fn state_every_loss_says_why_it_stops_at_a_cmap_chain() {
         reason.contains("ADR 1286") && reason.contains("fence") && reason.contains("ADR 9513"),
         "the stop states its reason above the row: {reason:?}"
     );
+}
+
+/// Every answer `at-least-a-scan` and `as-shown` give differently, each with its reason
+/// (`doc/adr/9851`): the table's header, the key, what each states, and why.
+///
+/// The two keep what the window showed, and the second takes no answer that shows something else, so
+/// the owner's words for the distance between them are that it is very little. An absent key is `-`.
+const DIFFERENCES: &[(&str, &str, &str, &str, &str)] = &[
+    (
+        "site.\"annotations/appearance-dictionary-present\"",
+        "remedy",
+        "discard",
+        "-",
+        STAND_IN,
+    ),
+    (
+        "site.\"annotations/appearance-dictionary-present-from-base-standard\"",
+        "remedy",
+        "discard",
+        "-",
+        STAND_IN,
+    ),
+    (
+        "site.\"annotations/file-attachment-only-in-embedded-file-files\"",
+        "on-failure",
+        "discard",
+        "stop",
+        UNCARRIED_MARKS,
+    ),
+    (
+        "site.\"annotations/subtype-defined-in-iso-32000-1\"",
+        "on-failure",
+        "discard",
+        "stop",
+        UNCARRIED_MARKS,
+    ),
+    (
+        "site.\"annotations/subtype-defined-in-iso-32000-2\"",
+        "on-failure",
+        "discard",
+        "stop",
+        UNCARRIED_MARKS,
+    ),
+    (
+        "site.\"annotations/three-dimensional-only-in-engineering-files\"",
+        "on-failure",
+        "discard",
+        "stop",
+        UNCARRIED_MARKS,
+    ),
+    (
+        "site.\"annotations/printable-and-visible\"",
+        "remedy",
+        "discard",
+        "stop",
+        "flags no shape names, on an annotation the window may have drawn: removed by name for the \
+         lowest bar, refused where what the window showed is the promise",
+    ),
+    (
+        "site.\"fonts/font-programs-embedded\"",
+        "remedy",
+        "discard",
+        "stop",
+        FACES,
+    ),
+    (
+        "site.\"fonts/font-programs-embedded\"",
+        "glyphs-from-to-unicode",
+        "-",
+        "discard",
+        FACES,
+    ),
+    (
+        "site.\"fonts/font-programs-embedded\"",
+        "text-as-image",
+        "-",
+        "discard",
+        FACES,
+    ),
+    (
+        "site.\"fonts/font-programs-embedded\"",
+        "unreadable-program",
+        "-",
+        "discard",
+        FACES,
+    ),
+    (
+        "site.\"graphics/device-gray-needs-a-default-or-a-current-output-intent\"",
+        "remedy",
+        "discard",
+        "-",
+        GREY,
+    ),
+    (
+        "site.\"graphics/device-gray-needs-a-default-or-an-output-intent\"",
+        "remedy",
+        "discard",
+        "-",
+        GREY,
+    ),
+    (
+        "site.\"graphics/separations-of-one-name-agree\"",
+        "remedy",
+        "supply",
+        "stop",
+        ONE_INK,
+    ),
+    (
+        "site.\"graphics/separations-of-one-name-agree\"",
+        "winner",
+        "first",
+        "-",
+        ONE_INK,
+    ),
+];
+
+/// Why `as-shown` does not take the loss `stand-in-face`.
+const STAND_IN: &str = "the drawing written for a font the form does not define is made in this \
+     viewer's stand-in, and some outputs carrying it did not pass the font rows (ADR 2858)";
+
+/// Why an annotation whose marks no page can carry stops `as-shown`.
+const UNCARRIED_MARKS: &str = "an annotation whose marks no page can carry goes with marks the \
+     window drew (ADR 8942)";
+
+/// Why `as-shown` answers the font row key by key.
+const FACES: &str = "the site-wide answer embeds a machine's face or a stretched one, which may draw \
+     another shape than the window did; the keys as-shown names draw the window's own (ADR 2162)";
+
+/// Why `as-shown` does not take the loss `grey-as-the-press-black`.
+const GREY: &str = "a grey composited in four components moves to the press's black ink, a colour the \
+     window did not show (ADR 4146, ADR 9846)";
+
+/// Why `as-shown` does not settle one ink's two definitions.
+const ONE_INK: &str = "settling on one definition repaints the marks of the other in a colour the \
+     window did not show (ADR 9555)";
+
+/// Every `key = value` of a profile file under its table's header, comments and the two keys that
+/// say who the profile is left out.
+///
+/// Read from the text rather than from a [`Configuration`], so that a key of any kind is compared,
+/// one the reader gains later included. The shipped profiles state each value on one line.
+fn stated_answers(text: &str) -> std::collections::BTreeMap<(String, String), String> {
+    let mut answers = std::collections::BTreeMap::new();
+    let mut table = String::new();
+    for line in text.lines() {
+        let mut quoted = false;
+        let end = line
+            .char_indices()
+            .find(|&(_, character)| {
+                quoted ^= character == '"';
+                character == '#' && !quoted
+            })
+            .map_or(line.len(), |(at, _)| at);
+        let line = line[..end].trim();
+        if let Some(header) = line
+            .strip_prefix('[')
+            .and_then(|line| line.strip_suffix(']'))
+        {
+            header.clone_into(&mut table);
+        } else if let Some((key, value)) = line.split_once('=') {
+            let (key, value) = (key.trim(), value.trim().trim_matches('"'));
+            if table != "profile" || !["name", "sentence"].contains(&key) {
+                answers.insert((table.clone(), key.to_owned()), value.to_owned());
+            }
+        }
+    }
+    answers
+}
+
+#[test]
+fn every_difference_between_the_two_profiles_for_the_screen_is_listed_with_its_reason() {
+    let scan = stated_answers(&profile("at-least-a-scan"));
+    let shown = stated_answers(&profile("as-shown"));
+    assert!(scan.len() > 50 && shown.len() > 50, "both files were read");
+    let answer = |answers: &std::collections::BTreeMap<(String, String), String>,
+                  at: &(String, String)| {
+        answers.get(at).cloned().unwrap_or_else(|| "-".to_owned())
+    };
+    let keys: std::collections::BTreeSet<_> = scan.keys().chain(shown.keys()).collect();
+    let found: std::collections::BTreeSet<[String; 4]> = keys
+        .into_iter()
+        .map(|at| {
+            [
+                at.0.clone(),
+                at.1.clone(),
+                answer(&scan, at),
+                answer(&shown, at),
+            ]
+        })
+        .filter(|[_, _, scan, shown]| scan != shown)
+        .collect();
+    let listed: std::collections::BTreeSet<[String; 4]> = DIFFERENCES
+        .iter()
+        .map(|&(table, key, scan, shown, _)| [table, key, scan, shown].map(str::to_owned))
+        .collect();
+    let unlisted: Vec<_> = found.difference(&listed).collect();
+    let gone: Vec<_> = listed.difference(&found).collect();
+    assert!(
+        unlisted.is_empty() && gone.is_empty(),
+        "at-least-a-scan and as-shown differ without a reason at {unlisted:#?}, and no longer \
+         differ at {gone:#?}: list the first in DIFFERENCES with why, and delete the second"
+    );
+    assert!(DIFFERENCES.iter().all(|(.., reason)| !reason.is_empty()));
 }

@@ -73,7 +73,7 @@ fn said_starting(window: &super::ConfinedWindow, start: &str) -> bool {
 fn shift_a_chooses_and_the_grant_converts_beside_the_document() {
     crate::worker_programs::require(&crate::worker_programs::TRANSFORM);
     let document = the_application_note("archive-chosen");
-    let target = chosen("2b:as-if-printed")
+    let target = chosen("2b:at-least-a-scan")
         .expect("a shipped profile")
         .target;
     let _ = std::fs::remove_file(viewer_host::archiving::beside(&document, target));
@@ -138,7 +138,7 @@ pub(super) fn ended(process: u32) -> bool {
 #[gtk4::test]
 fn shift_escape_stops_the_conversion_and_nothing_is_written() {
     let document = the_application_note("archive-stopped");
-    let asked = chosen("2b:as-if-printed").expect("a shipped profile");
+    let asked = chosen("2b:at-least-a-scan").expect("a shipped profile");
     let beside = viewer_host::archiving::beside(&document, asked.target);
     let _ = std::fs::remove_file(&beside);
     let mut confining = nothing_restricted();

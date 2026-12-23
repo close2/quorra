@@ -41,8 +41,11 @@ pub enum ReadFrom {
 /// The base a configuration was read over, and the sites taken from it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Inherited {
-    /// The shipped profile `[profile] base` names.
+    /// The shipped profile `[profile] base` names, by the name it has.
     pub(super) base: String,
+    /// The name the file wrote, which may be one the profile no longer has
+    /// ([`crate::profiles::FORMER_NAMES`]).
+    pub(super) stated: String,
     /// The sites whose tables came from the base, by identifier.
     pub(super) sites: BTreeSet<String>,
 }
@@ -105,7 +108,8 @@ fn inherit_from(
     }
     let stated_here: BTreeSet<(String, String)> = tables.iter().filter_map(identifier).collect();
     let mut inherited = Inherited {
-        base: name,
+        base: crate::profiles::current_name(&name).to_owned(),
+        stated: name,
         sites: BTreeSet::new(),
     };
     for tbl in base_tables {

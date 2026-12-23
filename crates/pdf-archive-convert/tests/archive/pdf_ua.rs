@@ -166,7 +166,7 @@ fn a_photographed_page_takes_the_claim_and_names_the_photograph() {
     let source =
         photographed::tagged_with_a_fault(target, Packet::Stated(claiming_part_one(target)));
     let (report, output) =
-        convert_with_plan(&source, &photographed::printing("as-if-printed", target));
+        convert_with_plan(&source, &photographed::printing("at-least-a-scan", target));
     let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
     assert_eq!(conversion(&report).photographed.len(), 1);
     let held = Document::open_with_limits(output, Limits::DEFAULT).expect("it opens");
@@ -370,7 +370,7 @@ fn tagged_with_a_sound(target: Target) -> Vec<u8> {
     .build()
 }
 
-/// `as-if-printed` keeps a forbidden annotation's marks in a tagged document on an appended page
+/// `at-least-a-scan` keeps a forbidden annotation's marks in a tagged document on an appended page
 /// that the structure tree does not describe (`doc/questions/A2596`, ADR 3509), so a reader of the
 /// tree no longer meets the whole page's content (ISO 14289-1 section 7.1): the claim goes, and the
 /// report names the appended page as the reason.
@@ -378,7 +378,7 @@ fn tagged_with_a_sound(target: Target) -> Vec<u8> {
 fn a_tagged_documents_marks_kept_by_as_if_printed_take_the_claim() {
     let target = Target::Two(Level::B);
     let source = tagged_with_a_sound(target);
-    let text = pdf_archive_convert::profiles::named("as-if-printed")
+    let text = pdf_archive_convert::profiles::named("at-least-a-scan")
         .expect("shipped")
         .text;
     let mut plan = plan_from(text, target);

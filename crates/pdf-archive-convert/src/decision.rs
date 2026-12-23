@@ -285,9 +285,8 @@ pub enum Loss {
     /// whose stored appearance shows another value than the field holds goes on showing it,
     /// because nothing is left to tell a reader to draw it.
     ///
-    /// That is the loss, and it is the second answer only. A printed copy of the same form showed
-    /// the same empty boxes, which is what makes it an operator's choice rather than a defect;
-    /// `construct = true` is what a caller who says nothing gets.
+    /// That is the loss, and it is the second answer only: an operator's choice, which no shipped
+    /// profile makes. `construct = true` is what a caller who says nothing gets.
     FieldAppearances,
     /// ISO 19005-2 section 6.4.2, ISO 19005-4 section 6.4.2: the XFA resource, removed with the
     /// key that named it.
@@ -435,9 +434,8 @@ pub enum Loss {
     /// independent `DefaultCMYK`, and an ICC CMYK profile states a press. ISO 32000-2 §8.6.4.1
     /// gives the device spaces no colorimetric meaning, so which press the four numbers were
     /// separated for is not in the file; the conversion states one, and what is lost is the
-    /// certainty that it is the producer's. `as-if-printed` is "as if printed and scanned": a
-    /// lower bound on what may be lost, never an instruction to imitate a press
-    /// (`doc/questions/A694`, `doc/adr/2518`). An operator's own press profile, supplied with
+    /// certainty that it is the producer's. It is the press's mitigation, and the window's is the
+    /// assumed inks (`doc/adr/2518`, `doc/adr/9846`). An operator's own press profile, supplied with
     /// `--output-intent-profile`, outranks it and costs nothing (`doc/adr/2130`).
     ///
     /// ISO 19005-2 section 6.2.4.3 takes it too: that part also admits a `DeviceN` default, but
@@ -464,7 +462,7 @@ pub enum Loss {
     /// does the photograph. What is lost is the page as content — its vector marks, its text in
     /// every other font, its resolution independence — and **nothing a reader could extract**: the
     /// owner's gate admits only a page whose readback names no character (`doc/questions/A570`,
-    /// `doc/adr/2394`). A print never had a text layer either, so both shipped profiles carry it.
+    /// `doc/adr/2394`), so both shipped profiles carry it.
     TextAsImage,
     /// ISO 19005-2 section 6.2.11.4.1, ISO 19005-4 section 6.2.10.4.1 and the content-stream rows
     /// the fence stops at: a page is replaced by a photograph of itself as this viewer's window
@@ -473,9 +471,8 @@ pub enum Loss {
     ///
     /// The wider gate of [`Self::TextAsImage`], and a loss of its own because what it takes is
     /// different in kind: the narrow gate admits only a page with nothing a reader could extract,
-    /// and this one turns a page's extractable text into pixels. It is what a company does when it
-    /// prints a letter and scans the print; `as-if-printed` means exactly that lower bound on what
-    /// may be lost, and never an instruction to imitate a press (`doc/questions/A694`,
+    /// and this one turns a page's extractable text into pixels. It is the last resort of
+    /// `doc/profiles/README.md`, granted by `at-least-a-scan` (`doc/questions/A694`,
     /// `doc/adr/2516`). The text each such page held is named in the report and in the file's
     /// history.
     PageAsImage,
@@ -926,10 +923,10 @@ impl Loss {
                  report names every action that went"
             }
             Self::PageBoundary => {
-                "an out-of-range crop, bleed, trim or art box entry is removed from the page, \
-                 and ISO 32000-2 \u{a7}14.11.2.1's default for it \u{2014} the media box for a \
-                 crop box, the crop box for the other three \u{2014} names a different region \
-                 from the one that entry named. No mark moves and nothing is deleted; what \
+                "an out-of-range bleed, trim or art box entry is removed from the page, and ISO \
+                 32000-2 \u{a7}14.11.2.1's default for it, the crop box, names a different region \
+                 from the one that entry named; or a crop box under 3 units is widened to them, \
+                 because the limit admits no narrower one. No mark moves and nothing is deleted; what \
                  changes is the region a reader clips to or a production process trims to. The \
                  report names every entry that went, the page it was on, and the rectangle a \
                  conforming reader computed before and after"
@@ -1070,9 +1067,8 @@ impl Loss {
                  licence for DeviceCMYK there: ISO 19005-4 admits only a device independent one, \
                  and the DeviceN one ISO 19005-2 also admits would draw every such colour through \
                  ISO 32000-2 10.4.2.5's formula, the loss cmyk-by-formula. Every DeviceCMYK colour is now read as \
-                 that press prints it, which may not be the press the producer used. This is the \
-                 lower bound of a print scanned back in, not an attempt to imitate printing; \
-                 supply the producer's own press profile with --output-intent-profile to state \
+                 that press prints it, which may not be the press the producer used, and is \
+                 not what this viewer's window showed; supply the producer's own press profile with --output-intent-profile to state \
                  it instead"
             }
             Self::RecoveredStructure => {
@@ -2489,7 +2485,7 @@ fn only_on_fonts_photographed_away(
 
 /// The two rows asking an annotation for an appearance dictionary (ISO 19005-2 section 6.3.3,
 /// ISO 19005-4 section 6.3.3).
-const APPEARANCE_ROWS: [&str; 2] = [
+pub(crate) const APPEARANCE_ROWS: [&str; 2] = [
     "annotations/appearance-dictionary-present",
     "annotations/appearance-dictionary-present-from-base-standard",
 ];
@@ -2952,8 +2948,8 @@ fn appearance_answer(
             authorised,
             prepared,
         ),
-        // A toggle written drawing nothing is a field whose appearance its producer never wrote
-        // left blank in the archive, which is `field-appearances`' own sentence (ADR 3340).
+        // A toggle written with no mark of its state is a field whose appearance its producer never
+        // wrote left without one in the archive, which is `field-appearances`' own sentence (ADR 3340).
         Ok(appearances) if !appearances.blank_toggles.is_empty() => {
             let stood_in = appearances
                 .constructed

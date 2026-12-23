@@ -231,32 +231,28 @@ fn where_the_screen_draws_the_base_and_paper_an_alternate_the_base_is_kept_at_th
 }
 
 #[test]
-fn as_shown_and_state_every_loss_take_the_printed_rendition_and_as_if_printed_does_not() {
-    // `as-shown` keeps what the window showed, which is what the archive keeps; `as-if-printed`
-    // keeps what paper carried, which is what is lost (`doc/adr/4187`).
-    for (name, text, takes) in [
+fn three_shipped_profiles_take_the_printed_rendition() {
+    // The archive keeps the image the window drew, and the one paper would have had is what goes
+    // (`doc/adr/4187`, `doc/adr/9847`).
+    for (name, text) in [
         (
             "as-shown",
             include_str!("../../../../doc/profiles/as-shown.toml"),
-            true,
         ),
         (
             "state-every-loss",
             include_str!("../../../../doc/profiles/state-every-loss.toml"),
-            true,
         ),
         (
-            "as-if-printed",
-            include_str!("../../../../doc/profiles/as-if-printed.toml"),
-            false,
+            "at-least-a-scan",
+            include_str!("../../../../doc/profiles/at-least-a-scan.toml"),
         ),
     ] {
         let target = Target::Four(Flavour::Plain);
         let config =
             pdf_archive_convert::Configuration::read(text, target).expect("the profile reads");
-        assert_eq!(
+        assert!(
             config.authorisations(target).grants(Loss::PrintedRendition),
-            takes,
             "{name}"
         );
     }

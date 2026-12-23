@@ -4,7 +4,7 @@
 //! ISO 32000-2 §8.9.5.3 calls the entry "only a hint", which a processor may ignore; ISO 19005-2
 //! section 6.2.8.1 and ISO 19005-4 section 6.2.7.1 require it false where an image states it. An
 //! inline image's `/I` sits in a content stream, which this converter carries byte for byte
-//! (`doc/adr/0816`): `as-shown` keeps that refusal, and `as-if-printed` photographs the page, so
+//! (`doc/adr/0816`): `as-shown` keeps that refusal, and `at-least-a-scan` photographs the page, so
 //! that the output holds no inline image to state the key (`doc/adr/2516`).
 
 use super::*;
@@ -60,7 +60,7 @@ fn authorised_by(profile: &str, target: Target) -> Authorisations {
 
 #[test]
 fn both_shipped_profiles_authorise_image_smoothing_at_both_parts() {
-    for profile in ["as-if-printed", "as-shown"] {
+    for profile in ["at-least-a-scan", "as-shown"] {
         for target in TARGETS {
             assert!(
                 authorised_by(profile, target).grants(Loss::ImageSmoothing),
@@ -72,7 +72,7 @@ fn both_shipped_profiles_authorise_image_smoothing_at_both_parts() {
 
 #[test]
 fn a_smoothed_image_converts_under_each_profile_with_the_loss_named() {
-    for profile in ["as-if-printed", "as-shown"] {
+    for profile in ["at-least-a-scan", "as-shown"] {
         for target in TARGETS {
             let source = a_smoothed_image(target);
             let (report, output) = convert(&source, target, authorised_by(profile, target));
@@ -147,9 +147,12 @@ fn an_inline_images_interpolation_is_written_false_under_as_shown() {
 fn an_inline_images_interpolation_is_photographed_under_as_if_printed() {
     for target in TARGETS {
         let source = an_inline_smoothed_image(target);
-        let (report, output) = convert(&source, target, authorised_by("as-if-printed", target));
+        let (report, output) = convert(&source, target, authorised_by("at-least-a-scan", target));
         let Decision::Authorised { losses, .. } = decision(&report, INLINE) else {
-            panic!("as-if-printed at {target}: {:?}", decision(&report, INLINE));
+            panic!(
+                "at-least-a-scan at {target}: {:?}",
+                decision(&report, INLINE)
+            );
         };
         assert!(
             losses.iter().eq([Loss::TextAsImage, Loss::PageAsImage]),

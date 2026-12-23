@@ -1,4 +1,4 @@
-//! Two press statements `as-if-printed` takes out as `as-shown` does, each a loss named in the report
+//! Two press statements `at-least-a-scan` takes out as `as-shown` does, each a loss named in the report
 //! and in the file's own `xmpMM:History` (R17 of `doc/adr/2490`, `doc/adr/2693`).
 //!
 //! ISO 19005-2 and ISO 19005-4 section 6.2.5 forbid a halftone's `HalftoneName`, and section 6.2.4.2
@@ -15,8 +15,9 @@ use super::{
     Verdict, conversion, convert_with_plan, decision, document_packet, holds, plan_from,
 };
 
-const AS_IF_PRINTED: &str = include_str!("../../../../doc/profiles/as-if-printed.toml");
+const AS_IF_PRINTED: &str = include_str!("../../../../doc/profiles/at-least-a-scan.toml");
 const AS_SHOWN: &str = include_str!("../../../../doc/profiles/as-shown.toml");
+const KEEP_EVERYTHING: &str = include_str!("../../../../doc/profiles/keep-everything.toml");
 const NO_DATA_LOSS: &str = include_str!("../../../../doc/profiles/no-data-loss.toml");
 
 const HALFTONE_NAME: &str = "graphics/no-halftone-name";
@@ -66,15 +67,17 @@ fn a_named_halftone(target: Target) -> Vec<u8> {
 #[test]
 fn as_if_printed_authorises_both_press_losses_as_as_shown_does_at_every_target() {
     for target in TARGETS {
-        for (name, text) in [("as-if-printed", AS_IF_PRINTED), ("as-shown", AS_SHOWN)] {
+        for (name, text) in [("at-least-a-scan", AS_IF_PRINTED), ("as-shown", AS_SHOWN)] {
             let authorised = planned(text, target).authorised;
             for loss in [Loss::HalftoneName, Loss::OverprintMode] {
                 assert!(authorised.grants(loss), "{name} at {target}: {loss:?}");
             }
         }
-        // `no-data-loss` takes no loss a statement cannot carry: the halftone's name is stated on
-        // the page it appends, and the overprint mode, which that page cannot carry, stays a stop.
+        // `no-data-loss` keeps every information and states what a page looks different for, so it
+        // takes the mode too (ADR 9849); `keep-everything` takes no loss at all.
         let authorised = planned(NO_DATA_LOSS, target).authorised;
+        assert!(authorised.grants(Loss::OverprintMode), "at {target}");
+        let authorised = planned(KEEP_EVERYTHING, target).authorised;
         assert!(!authorised.grants(Loss::OverprintMode), "at {target}");
     }
 }
@@ -190,10 +193,10 @@ fn an_overprint_mode_governing_only_icc_marks_is_stated_and_recorded_nowhere() {
 }
 
 #[test]
-fn no_data_loss_keeps_refusing_the_overprint_mode_by_name() {
+fn keep_everything_keeps_refusing_the_overprint_mode_by_name() {
     let target = Target::Two(Level::B);
     let source = super::an_overprint_mode("0 0 0 1 k 20 20 5 5 re f", "");
-    let (report, output) = convert_with_plan(&source, &planned(NO_DATA_LOSS, target));
+    let (report, output) = convert_with_plan(&source, &planned(KEEP_EVERYTHING, target));
     assert!(matches!(
         decision(&report, OVERPRINT_MODE),
         Decision::Unauthorised { losses, .. } if losses == Losses::one(Loss::OverprintMode)

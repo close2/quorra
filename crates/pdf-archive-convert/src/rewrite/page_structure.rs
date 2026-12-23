@@ -162,7 +162,8 @@ impl Rewriter<'_> {
         changed
     }
 
-    /// The out-of-range optional page boundary entries one page loses.
+    /// The out-of-range optional page boundary entries one page loses, and the crop box it is
+    /// written with where that one narrows the page.
     ///
     /// ISO 19005-2 section 6.1.13's limit, answered by ISO 32000-2 §7.7.3.3's Table 31 and
     /// §14.11.2.1's defaults: an entry Table 31 marks optional and whose default is another box
@@ -175,15 +176,22 @@ impl Rewriter<'_> {
         out: &mut Dictionary,
         applied: &mut BTreeMap<Rewrite, usize>,
     ) -> bool {
-        let Some(keys) = self
+        let Some(removals) = self
             .boundaries
             .filter(|_| self.wants(Rewrite::PageBoundaryRemoved))
-            .and_then(|removals| removals.at.get(&id))
         else {
             return false;
         };
         let mut changed = false;
-        for key in keys {
+        if let Some(crop) = removals.crops.get(&id) {
+            out.insert(
+                Name::new(&b"CropBox"[..]),
+                super::super::boundaries::rectangle(*crop),
+            );
+            count(applied, Rewrite::PageBoundaryRemoved);
+            changed = true;
+        }
+        for key in removals.at.get(&id).into_iter().flatten() {
             if out.remove(key).is_some() {
                 count(applied, Rewrite::PageBoundaryRemoved);
                 changed = true;

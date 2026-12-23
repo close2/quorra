@@ -111,10 +111,38 @@ impl Table {
     /// The value of a key, if the table has it.
     #[must_use]
     pub(crate) fn get(&self, key: &str) -> Option<&Value> {
+        #[cfg(test)]
+        asked::note(&self.path, key);
         self.entries
             .iter()
             .find(|entry| entry.key == key)
             .map(|entry| &entry.value)
+    }
+}
+
+/// Which keys of which tables the reader asked for on this thread.
+///
+/// A key a configuration states and no code asks for is an answer nobody carries out, and reads as
+/// though somebody did (`doc/adr/9850`). The test that holds the shipped profiles to none reads this.
+#[cfg(test)]
+pub(crate) mod asked {
+    use std::cell::RefCell;
+    use std::collections::BTreeSet;
+
+    thread_local! {
+        static ASKED: RefCell<BTreeSet<(Vec<String>, String)>> = const { RefCell::new(BTreeSet::new()) };
+    }
+
+    /// Records that the table headed `path` was asked for `key`.
+    pub(crate) fn note(path: &[String], key: &str) {
+        ASKED.with_borrow_mut(|asked| {
+            asked.insert((path.to_vec(), key.to_owned()));
+        });
+    }
+
+    /// Everything asked since the last call.
+    pub(crate) fn take() -> BTreeSet<(Vec<String>, String)> {
+        ASKED.with_borrow_mut(std::mem::take)
     }
 }
 
@@ -487,7 +515,7 @@ mod tests {
         let text = "\
 # a comment
 [profile]
-name = \"as-if-printed\"   # trailing comment
+name = \"at-least-a-scan\"   # trailing comment
 default = \"stop\"
 
 [site.\"embedded-files/x\".target.\"4f\"]
@@ -502,7 +530,7 @@ media-types = { \".xml\" = \"application/xml\", \".csv\" = \"text/csv\" }
         assert_eq!(tables[0].path, vec!["profile".to_owned()]);
         assert_eq!(
             tables[0].get("name").and_then(Value::as_text),
-            Some("as-if-printed")
+            Some("at-least-a-scan")
         );
         assert_eq!(
             tables[1].path,

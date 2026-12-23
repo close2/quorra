@@ -387,10 +387,10 @@ fn what_it_printed(said: &str) {
         // ISO 19005's conversion asked for at the reader's default level, granted once, and its
         // report's first line naming the profile the library listed second (ADR 1954), and that
         // profile's own sentence as the windows offer it (ADR 1966).
-        "archive: 8 profile(s), the second as-if-printed: Discard what printing would not have \
-         carried; touch nothing it would. A print scanned back in, not an imitation of printing.",
+        "archive: 8 profile(s), the second at-least-a-scan: Convert whenever a mitigation exists. \
+         Keep at least what a scan of the pages would keep, and more wherever that costs nothing.",
         "archive: 1 grant(s), ",
-        "line(s), the first: converting to PDF/A-2b under the profile \"as-if-printed\"",
+        "line(s), the first: converting to PDF/A-2b under the profile \"at-least-a-scan\"",
         // Converted in the worker, and the file and the JSON both handed back (ADR 4553).
         "JSON report present",
         "Opened says document 1 has 5 page(s)",

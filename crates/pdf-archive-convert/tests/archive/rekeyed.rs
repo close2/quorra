@@ -6,7 +6,7 @@
 //! 115 (a Type 2 `CIDFont`'s `/CIDToGIDMap` stream stores the glyph index for CID *c* in bytes
 //! 2*c* and 2*c* + 1) and Table 124 (a TrueType program goes under `/FontFile2`); and from A570's
 //! reading that the shipped face's glyphs chosen by those characters are two losses,
-//! `machine-face` and `glyphs-from-to-unicode`, which `as-if-printed` discards and `as-shown`
+//! `machine-face` and `glyphs-from-to-unicode`, which `at-least-a-scan` discards and `as-shown`
 //! does not.
 use super::{Conforming, Decision, Level, Target, a_supplied_font, convert_with_plan, decision};
 use super::{font_resource, stream};

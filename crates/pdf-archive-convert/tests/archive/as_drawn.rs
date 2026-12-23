@@ -83,7 +83,7 @@ fn holds_bytes(haystack: &[u8], needle: &[u8]) -> bool {
 fn a_run_the_window_draws_as_a_number_is_written_as_that_number_and_the_page_stays_text() {
     let source = a_page_drawing(b"q 33600.272.58 0 m 10 10 l S Q");
     for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
-        let (report, output) = convert_with_plan(&source, &under("as-if-printed", target));
+        let (report, output) = convert_with_plan(&source, &under("at-least-a-scan", target));
         let Decision::Authorised { losses, .. } = decision(&report, OPERATORS) else {
             panic!("{:?}", decision(&report, OPERATORS));
         };
@@ -129,7 +129,7 @@ fn a_run_the_window_draws_as_a_number_is_written_as_that_number_and_the_page_sta
 fn a_stray_delimiter_after_an_operand_keeps_its_page_photographed() {
     let source = a_page_drawing(b"q 33600.272.58 0 m 10 10 l 1 ) S Q");
     let target = Target::Two(Level::B);
-    let (report, output) = convert_with_plan(&source, &under("as-if-printed", target));
+    let (report, output) = convert_with_plan(&source, &under("at-least-a-scan", target));
     let Decision::Authorised { losses, .. } = decision(&report, OPERATORS) else {
         panic!("{:?}", decision(&report, OPERATORS));
     };
@@ -158,7 +158,7 @@ fn a_stray_delimiter_after_an_operand_keeps_its_page_photographed() {
 fn a_lone_delimiter_where_no_operand_stands_is_written_as_white_space() {
     let source = a_page_drawing(b"BT /F1 12 Tf 10 80 Td (World) Tj > ET");
     for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
-        let (report, output) = convert_with_plan(&source, &under("as-if-printed", target));
+        let (report, output) = convert_with_plan(&source, &under("at-least-a-scan", target));
         let Decision::Authorised { losses, .. } = decision(&report, OPERATORS) else {
             panic!("{:?}", decision(&report, OPERATORS));
         };
@@ -196,7 +196,7 @@ fn a_lone_delimiter_where_no_operand_stands_is_written_as_white_space() {
 fn a_lone_delimiter_beside_an_unanswered_operator_is_left_with_its_page() {
     let source = a_page_drawing(b"q 33600.272.58 0 m 10 10 l S Q ) 1 Frobnicate");
     let target = Target::Two(Level::B);
-    let (report, output) = convert_with_plan(&source, &under("as-if-printed", target));
+    let (report, output) = convert_with_plan(&source, &under("at-least-a-scan", target));
     let output = output.expect("a file is written");
     assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
     let conversion = conversion(&report);
@@ -215,7 +215,7 @@ fn a_lone_delimiter_beside_an_unanswered_operator_is_left_with_its_page() {
 fn an_undefined_operator_where_no_operand_stands_is_written_as_white_space() {
     let source = a_page_drawing(b"BT /F1 12 Tf 10 80 Td (Hello) Tj ETBT 0 -14 Td (World) Tj ET");
     for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
-        let (report, output) = convert_with_plan(&source, &under("as-if-printed", target));
+        let (report, output) = convert_with_plan(&source, &under("at-least-a-scan", target));
         let Decision::Authorised { losses, .. } = decision(&report, OPERATORS) else {
             panic!("{:?}", decision(&report, OPERATORS));
         };
@@ -268,7 +268,7 @@ fn an_undefined_operator_inside_a_compatibility_section_is_written_out_with_its_
     let source =
         a_page_drawing(b"BT /F1 12 Tf 10 80 Td (Hello) Tj ET BX 1 2 /Frame frob EX 0 0 m 5 5 l S");
     for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
-        let (report, output) = convert_with_plan(&source, &under("as-if-printed", target));
+        let (report, output) = convert_with_plan(&source, &under("at-least-a-scan", target));
         let Decision::Authorised { losses, .. } = decision(&report, OPERATORS) else {
             panic!("{:?}", decision(&report, OPERATORS));
         };
@@ -344,7 +344,7 @@ fn a_run_ending_a_damaged_stream_is_written_as_the_number_it_draws() {
     let cut = a_stored_block_cut_after(&whole, front.len());
     let source = a_page_whose_stream_is("/Filter /FlateDecode".to_owned(), cut);
     let target = Target::Two(Level::B);
-    let (report, output) = convert_with_plan(&source, &under("as-if-printed", target));
+    let (report, output) = convert_with_plan(&source, &under("at-least-a-scan", target));
     let Decision::Authorised { losses, .. } = decision(&report, OPERATORS) else {
         panic!("{:?}", decision(&report, OPERATORS));
     };
@@ -432,7 +432,7 @@ fn the_runs_one_conversion_writes_are_bounded_and_tested_at_the_bound() {
     assert!(MOST_RUNS <= at_the_bound.len() / 2);
     let (report, output) = convert_with_plan(
         &a_page_drawing(&at_the_bound),
-        &under("as-if-printed", target),
+        &under("at-least-a-scan", target),
     );
     let output = output.expect("a file is written");
     assert_eq!(conversion(&report).runs_written_as_drawn.len(), MOST_RUNS);
@@ -443,7 +443,7 @@ fn the_runs_one_conversion_writes_are_bounded_and_tested_at_the_bound() {
         &packet[..packet.len().min(4000)]
     );
     let past = b"1.2.3 ".repeat(MOST_RUNS + 1);
-    let (report, _) = convert_with_plan(&a_page_drawing(&past), &under("as-if-printed", target));
+    let (report, _) = convert_with_plan(&a_page_drawing(&past), &under("at-least-a-scan", target));
     assert_eq!(
         conversion(&report).runs_written_as_drawn,
         [] as [pdf_archive_convert::WrittenRun; 0]
@@ -500,7 +500,7 @@ fn a_form_whose_bytes_are_written_as_drawn_keeps_its_cid_font_s_identity_map() {
     }
     .build();
     for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
-        let (report, output) = convert_with_plan(&source, &under("as-if-printed", target));
+        let (report, output) = convert_with_plan(&source, &under("at-least-a-scan", target));
         let mapped = decision(&report, "fonts/cid-to-gid-map-present");
         assert_eq!(
             mapped.rewrite(),
@@ -606,7 +606,7 @@ fn a_run_in_a_file_already_claiming_its_target_is_named_in_its_history() {
             ..base
         }
         .build();
-        let (report, output) = convert_with_plan(&source, &under("as-if-printed", target));
+        let (report, output) = convert_with_plan(&source, &under("at-least-a-scan", target));
         let Decision::Authorised { losses, .. } = decision(&report, OPERATORS) else {
             panic!("{target}: {:?}", decision(&report, OPERATORS));
         };

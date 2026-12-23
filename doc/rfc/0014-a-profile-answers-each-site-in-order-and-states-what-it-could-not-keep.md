@@ -47,7 +47,7 @@ profile for the company that must archive every document it can see (section 7).
 ## 2. Motivation — the owner's words, and what the format cannot say
 
 The owner, 2026-10-27: "I think we need more profiles. Like no-data-loss, which would (contrary to
-as-if-printed) document metadata losses,..."; "these profiles are only configuration files, which
+at-least-a-scan) document metadata losses,..."; "these profiles are only configuration files, which
 choose mitigations for every possible departure / failure / loss. I should be able to create my own
 profile with other configurations. Every possible remedy must be choosable in a profile and we
 likely should implement multiple different remedies for the same problem. I also forgot, that I
@@ -201,7 +201,7 @@ proposal of this RFC; it is **Q706 item 3**, because two of the profiles below a
 |---|---|---|
 | `refuse-any-loss` | every site stops; the lossless rewrites still run | nothing |
 | `only-metadata-loss` | metadata may be discarded, nothing else | nothing |
-| `as-if-printed` | discard what a print-and-scan would not carry (A694) | `append-statement` never; ADR 2490's remedies as they land |
+| `at-least-a-scan` | convert whenever a mitigation exists; keep at least what a scan would (`doc/profiles/README.md`) | `append-statement` never; ADR 2490's remedies as they land |
 | `as-shown` | keep what the window showed | as today |
 | `keep-everything` | `try` in place of every `prefer`; never `discard` | the `NOT-YET-IN-FORMAT` keys become `try` |
 | `derive-attachments`, `factur-x` | single-purpose, as today | `derive` gains stages 2 and 3 |
@@ -221,7 +221,7 @@ documents; `only-metadata-loss` discards metadata, which `no-data-loss` writes o
 takes no loss at all.
 
 **`state-every-loss`**, the owner's ~20:25 sentence made a profile. Its list at every site is
-`no-data-loss`'s keeping steps, then `as-if-printed`'s answer with `append-statement` in place of
+`no-data-loss`'s keeping steps, then `at-least-a-scan`'s answer with `append-statement` in place of
 `discard`, so the document converts wherever the window drew a page and every removal is on the
 page an auditor reads. It stops only at `doc/pdfa-blocking-issues.md` section 7's exceptions — the
 dynamic XFA form, the document with no page drawn, the unreadable — and at section 8's defects.

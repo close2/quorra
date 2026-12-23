@@ -126,7 +126,7 @@ pub(super) fn zeroing(document: &Document, survey: &Survey) -> Result<OverprintM
 }
 
 /// The requirement [`zeroing`] answers, by the identifier the validator reports it under.
-const SITE: &str = "graphics/no-overprint-mode-one-under-icc-cmyk";
+pub(super) const SITE: &str = "graphics/no-overprint-mode-one-under-icc-cmyk";
 
 /// How many graphics states and pages the history entry names before it counts the rest.
 const MOST_NAMED: usize = 20;
@@ -167,7 +167,7 @@ pub(super) fn zeroed_history(
 /// and the window would move (`doc/adr/1978`, `doc/adr/2749`). Every state found governs a
 /// `DeviceCMYK` mark, so the result always costs [`super::Loss::OverprintMode`].
 ///
-/// A mark on a page of `photographed` is passed over: that page is photographed (`as-if-printed`,
+/// A mark on a page of `photographed` is passed over: that page is photographed (`at-least-a-scan`,
 /// [`blended_pages`]), so neither the mark nor the state reaching it through that page is drawn
 /// from the output's content.
 ///
@@ -208,10 +208,9 @@ pub(super) fn under_a_default(
 ///
 /// There ISO 32000-2 §11.7.4.3 composites the mark in the group's own components and this reader
 /// composites by the mode, so writing the mode 0 would move the window, and a `/DefaultCMYK` that
-/// left it 1 would make an `ICCBased` mark either part's section 6.2.4.2 forbids it for. What a
-/// company would do with such a page is print it and scan the print: `as-if-printed` photographs
-/// these pages as this reader draws them, the composite by the mode included, and the default and
-/// [`under_a_default`] answer the marks on every other page.
+/// left it 1 would make an `ICCBased` mark either part's section 6.2.4.2 forbids it for. So
+/// `at-least-a-scan` photographs these pages as this reader draws them, the composite by the mode
+/// included, and the default and [`under_a_default`] answer the marks on every other page.
 pub(super) fn blended_pages(survey: &Survey) -> BTreeSet<usize> {
     survey
         .process_cmyk_overprints()

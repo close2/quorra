@@ -1,33 +1,19 @@
 # as-shown — archive what this viewer's window showed of each page.
 #
-# The project owner's proposal of 2026-10-15, weighed beside as-if-printed: "maybe we should have
-# a profile: 'like shown' for pdf/a conversion?" Both are lower bounds on what a conversion may
-# lose, never instructions to lose it (the owner, the same day: the profiles "specify what
-# information we would accept to lose without declining"). The yardstick here is asked once per
-# class of thing, as as-if-printed's is: would a page drawn at rest in the window have lost this?
+# doc/profiles/README.md says what a problem, a mitigation and a profile are. This file is for an
+# archive that would lose nothing the window showed of a page at rest, its text as text included.
+# Attachments, actions, scripts, metadata and the rollover and down appearances are not drawn on a
+# page at rest, so what goes of them is named and the document converts.
 #
-# The two profiles differ exactly where ISO 32000-2 lets the screen and paper differ, and nowhere
-# else (ADR 1942):
+# doc/pdf-a-mitigations.md lists every mitigation of every problem answered here, with its cost.
 #
-#   - Table 167's Print bit and NoView bit. An annotation that is visible but does not print is
-#     what paper lost and the window showed, so as-if-printed may remove it and this profile may
-#     not. A hidden or NoView annotation is what both lost.
-#   - An annotation of a subtype ISO 19005 does not admit draws its normal appearance in the
-#     window; both profiles keep those marks (preserve, ADR 1123), and where no page can carry
-#     them this profile stops where as-if-printed discards them with the annotation (ADR 8942).
-#
-# Attachments, actions, scripts, metadata and the rollover and down appearances are not drawn on
-# a page at rest, so the two profiles answer them alike.
-#
-# The site where the two genuinely need a per-annotation answer is
-# annotations/printable-and-visible: one remedy covers both a hidden annotation (discarding it is
-# inside this bound) and a visible, non-printing one (discarding it is not). The two explicit
-# flag shapes below preserve that distinction; other flag combinations remain stopped.
+# The profile below it is at-least-a-scan, which converts where this one stops. Every answer in
+# which the two files differ is listed with its reason in
+# crates/pdf-archive-convert/tests/profiles.rs.
 
 [profile]
 name = "as-shown"
 sentence = "Discard what this viewer's window would not have shown of a page; touch nothing it would."
-catalogue = "doc/pdf-a-mitigations.md"
 default = "stop"
 # A document whose trailer, catalog or page tree node states no page tree is written out as the
 # structure this viewer recovered, the loss `recovered-structure`: a catalog and one page tree node listing the
@@ -35,6 +21,11 @@ default = "stop"
 # loss by name and not a repair, and both profiles carry it because both draw the pages the
 # viewer found (ADR 2490, ADR 2502). It is no site's key: the refusal it lifts is the source's.
 recovered-structure = "discard"
+# A rebuilt source whose page tree root's /Count (or linearization /N) states more pages than the
+# file holds is written with the pages it holds, the loss `page-not-held`: the window showed those
+# pages and no other, and the report and the file's history state both counts (doc/questions/A727,
+# ADR 2596, ADR 9849).
+page-not-held = "discard"
 # A tagged document's annotation marks, kept on an appended page by the annotation rows' preserve
 # below, stand outside its structure tree, enclosed as an artifact (ISO 32000-2 14.8.2.2.2), the
 # loss `tagging-of-preserved-marks`: the page draws what the window drew, and a reader that reads
@@ -57,9 +48,8 @@ unmapped-structure-type = "discard"
 associated-file-relationship = "discard"
 
 # ---------------------------------------------------------------------------------------------
-# Attachments. Paper carries none. Note that the answer is still `preserve` wherever preserving is
-# free: a PDF attachment that converts costs nothing to keep, and this profile is about not being
-# stopped, not about throwing things away.
+# Attachments. The first step keeps the file wherever the target admits it or a page can carry it; it
+# goes, and is named, only where neither holds.
 # ---------------------------------------------------------------------------------------------
 
 # An attachment the target does not admit (R15, doc/adr/2490): what a reader can read of an attachment is kept where the window shows it.
@@ -77,8 +67,7 @@ on-failure = "discard"
 
 [site."embedded-files/embedded-file-is-itself-pdfa-in-the-plain-profile".target."4f"]
 remedy = "preserve"
-placement = "attach"        # 4f holds the original unchanged; nothing is lost, so nothing is
-                           # discarded, and the yardstick never comes into it
+placement = "attach"        # 4f holds the original unchanged; nothing is lost
 
 [site."embedded-files/associated-file-media-type"]
 remedy = "discard"         # a type nobody stated is written application/octet-stream, as
@@ -118,10 +107,16 @@ remedy = "discard"
 
 [site."annotations/printable-and-visible".shape."visible-nonprinting"]
 remedy = "preserve"
-# Where the two profiles part. A visible annotation that does not print was shown; one that is
-# hidden or NoView was not. Explicit shapes keep or remove each independently; combinations
-# involving Invisible, or ToggleNoView beside another forbidden bit, remain stopped, as do
-# unsupported removal structures.
+# A visible annotation that does not print was shown, so it stays, Print written set; one that is
+# hidden was not, and goes. A combination no shape names - Invisible on a subtype no reader knows,
+# or an F that is no flags at all - states no screen this profile can read, so it stops, where
+# at-least-a-scan removes the annotation; so does a removal whose linked annotations do not leave whole.
+
+[site."annotations/printable-and-visible".shape."hidden-on-screen"]
+remedy = "preserve"
+# NoView with Print set: printed, and kept off the screen. The archive either shows it or loses it,
+# and it is shown, NoView written clear, named per annotation in the report and in xmpMM:History
+# (doc/questions/A2683, ADR 9848). `discard` removes it.
 
 [site."annotations/printable-and-visible".shape."hidden-on-hover"]
 remedy = "preserve"
@@ -143,13 +138,12 @@ remedy = "preserve"
 # stand-in ADR 0112 makes for the name, which the converter can write under the loss
 # `stand-in-face` (ADR 2858). This profile does not take it: the stand-in is a font the file does
 # not embed and whose name no face matches, so the face the window draws it in is this machine's,
-# and embedding a face for it is `machine-face` and `layout-from-this-viewer`, at which the fonts row
-# below stops. Taking the appearance would leave an output that fails the fonts rows; the
+# and embedding a face for it is `machine-face`, at which the fonts row below stops. Taking the appearance would leave an output that fails the fonts rows; the
 # appearance row asks for the loss instead.
 
 [site."annotations/appearance-dictionary-holds-only-normal"]
 remedy = "discard"
-# Rollover and pressed appearances never reached paper and never will reach an archive reader.
+# A page at rest shows neither the rollover nor the pressed appearance.
 
 [site."annotations/normal-appearance-shape"]
 remedy = "discard"
@@ -169,12 +163,13 @@ remedy = "discard"
 
 [site."forms/need-appearances-absent-or-false"]
 remedy = "discard"
-construct = true           # build the field appearances first, so the file shows what it shows;
-                           # a printed form showed the reader's generated appearances
+construct = true           # build the field appearances first, so the file shows what
+                           # the window showed
 
 [site."forms/no-xfa-key"]
 remedy = "discard"
-dynamic = "stop"           # a dynamic form's pages are generated; paper had pages, and we do not
+dynamic = "stop"           # a dynamic form's real pages are laid out from its template, which
+                           # no conversion does yet
 
 [site."forms/no-needs-rendering"]
 remedy = "discard"
@@ -211,7 +206,6 @@ remedy = "discard"
 
 [site."file-structure/no-encryption"]
 remedy = "discard"
-on-missing-password = "stop"
 
 [site."file-structure/crypt-filter-is-identity"]
 remedy = "discard"
@@ -220,8 +214,7 @@ remedy = "discard"
 # may ignore it", but this viewer honours the hint: a low-resolution image magnified in its window
 # is drawn smoothed, and in the output, with the entry false, it is drawn from the nearest sample.
 # The loss is real under this profile and is named in the report and in xmpMM:History (ADR 2490,
-# ADR 2498). An inline image's /I is inside a content stream, which this converter does not edit,
-# and stays refused.
+# ADR 2498), and it covers an inline image's /I.
 [site."graphics/image-interpolation-is-off"]
 remedy = "discard"
 
@@ -374,20 +367,26 @@ remedy = "discard"
 [site."metadata/properties-use-known-schemas"]
 remedy = "discard"
 
+# A packet the fresh one replaces is laid out on an appended page where a page can carry it, and
+# what no page can carry goes, named in the report and in xmpMM:History (ADR 3141): the window shows
+# no packet.
 [site."metadata/xmp-packets-well-formed"]
 remedy = "preserve"
 original = "page"
 fresh-packet = true
+on-failure = "discard"
 
 [site."metadata/xmp-packets-state-one-rdf-element"]
 remedy = "preserve"
 original = "page"
 fresh-packet = true
+on-failure = "discard"
 
 [site."metadata/xmp-packets-meet-the-xmp-data-model"]
 remedy = "preserve"
 original = "page"
 fresh-packet = true
+on-failure = "discard"
 
 [site."metadata/extension-schemas-embedded"]
 remedy = "preserve"
@@ -514,6 +513,15 @@ text-as-image = "discard"
 glyphs-from-to-unicode = "discard"
 unreadable-program = "discard"
 
+# A simple font outside the standard 14 that states a descriptor and no /Widths, which ISO 32000-2
+# Table 109 requires of it, is given the widths this viewer lays it out by: its embedded program's
+# own advances, else the published metrics of the standard font its name resembles, else its
+# /MissingWidth. The window showed that layout, so no glyph moves: the loss `layout-from-this-viewer`,
+# which is also what a font the file describes by nothing costs where the face the window drew it
+# from is the one this program ships (doc/questions/A859, doc/adr/2898, ADR 9849).
+[site."fonts/simple-font-states-its-widths"]
+remedy = "discard"
+
 # An ActualText entry holding a Unicode Private Use character, which ISO 19005-4 section 6.2.10.8
 # forbids. The window shows no ActualText: it is a
 # replacement for extracting the text, not a mark, and a Private Use value is one no reader knows the meaning of. Where an object
@@ -541,6 +549,16 @@ remedy = "discard"
 [site."graphics/no-image-alternates-or-opi"]
 remedy = "discard"
 
+# A crop, bleed, trim or art box outside the 3 to 14 400 units ISO 19005-2 section 6.1.13 admits. A
+# crop box is what the window shows of the page, so it is written again as the window has it, its
+# intersection with the media box; one under 3 units becomes the least box the limit admits around
+# it, so up to 3 units of the page are seen beside it. A bleed, trim or art box decides nothing the
+# window shows: the entry goes and the box is the one ISO 32000-2 14.11.2.1 gives a page without it.
+# Both are the loss `page-boundary` (ADR 1210), each entry named in the report. The other mitigation
+# is `stop`, which refuses the document over a box.
+[site."implementation-limits/page-boundary-sizes"]
+remedy = "discard"
+
 # ---------------------------------------------------------------------------------------------
 # JPEG 2000 images outside the JPX baseline. A codestream with no boxes around it is given the JP2
 # file structure ISO 32000-2 7.4.9 has the filter expect, its bytes kept (doc/adr/2695); any other
@@ -562,6 +580,16 @@ remedy = "preserve"
 [site."graphics/jpeg2000-no-ciejab-colour-space"]
 remedy = "preserve"
 
+# A JPEG 2000 image stating several colour space specifications with none, or more than one, marked
+# as the best, or one whose method the part does not admit: the specification this viewer draws the
+# image by is kept and the others go, the loss `jpeg2000-colour-fallback`. No sample is touched and
+# the image is drawn as it was; what goes is what another reader would have fallen back to.
+[site."graphics/jpeg2000-one-best-colour-space-specification"]
+remedy = "discard"
+
+[site."graphics/jpeg2000-colour-specification-method"]
+remedy = "discard"
+
 # ---------------------------------------------------------------------------------------------
 # What this profile deliberately leaves at `stop`, because the window WOULD have shown it:
 #
@@ -578,12 +606,6 @@ remedy = "preserve"
 #                                  cannot be written, the unmodified face draws each glyph wider
 #                                  than the window did, the loss substitute-stretch (A566,
 #                                  doc/adr/2262), and the stop stays;
-#                                  where it set a font the file describes by nothing at the metrics
-#                                  its name resembles, the widths written are the viewer's, the loss
-#                                  layout-from-this-viewer (A687, doc/adr/2504), and the default stop
-#                                  holds the same loss at fonts/simple-font-states-its-widths, for a
-#                                  font outside the fourteen that states a descriptor and no /Widths
-#                                  (A859, doc/adr/2898);
 #                                  a page photographed for text no reader can name is answered
 #                                  above, by text-as-image alone (doc/adr/2394), and an
 #                                  Adobe-Identity font proved to draw as the window drew it by

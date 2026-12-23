@@ -28,7 +28,7 @@
 //! # And where the operator names none
 //!
 //! Under a profile that authorises [`Loss::PressAssumed`](super::decision::Loss::PressAssumed) —
-//! `as-if-printed` does — a part 4 file with `DeviceCMYK` beside an RGB intent takes the CMYK
+//! an operator's own, for no shipped one does (`doc/adr/9846`) — a part 4 file with `DeviceCMYK` beside an RGB intent takes the CMYK
 //! profile this program ships as the press instead of being refused. The profile is still a
 //! statement the file's own bytes do not make, so it is a named loss rather than a
 //! `Decision::Stated`, reported with the profile's own description and recorded in the file's
@@ -38,8 +38,7 @@
 //!
 //! # And where nobody accepts an assumed press
 //!
-//! Every other profile at part 4 — `as-shown`, `no-data-loss`, `state-every-loss`, and a run with
-//! none — takes the profile of this renderer's own assumed inks (`doc/adr/2700`) as the default.
+//! Every other profile at part 4, each shipped one among them, and a run with none takes the profile of this renderer's own assumed inks (`doc/adr/2700`) as the default.
 //! With no CMYK intent this reader draws an uncharacterised `DeviceCMYK` value through those inks,
 //! and the profile's `A2B` is that drawing sampled, so the default states what the window already
 //! showed rather than a press the file never named: a `Decision::Stated` carrying

@@ -112,7 +112,7 @@ pub(super) fn assert_requirement_stated(
 
 #[test]
 fn a_widgets_script_is_removed_and_both_requirements_it_failed_are_stated_on_the_page() {
-    // 2320-L06 and L07: the profile discards a widget's action as `as-if-printed` does, and states
+    // 2320-L06 and L07: the profile discards a widget's action as `at-least-a-scan` does, and states
     // it, where it used to stop at the widget row and pass the statement over at the action row.
     let source = a_widget_running_a_script();
     let target = Target::Two(Level::B);

@@ -137,12 +137,14 @@ fn shape_configuration_preserves_unqualified_policy_and_order() {
         target,
     )
     .expect("shipped");
-    // The shipped profile names the third shape as well (A2551, ADR 8677).
-    assert_eq!(answers.hover, None);
+    // The shipped profile names the third and the fourth shape as well (A2551, ADR 8677; A2683,
+    // ADR 9848).
+    assert_eq!((answers.hover, answers.on_screen), (None, None));
     assert_eq!(
         shipped.annotation_flags,
         Some(pdf_archive_convert::AnnotationFlagAnswers {
             hover: Some(RemedyKind::Preserve),
+            on_screen: Some(RemedyKind::Preserve),
             ..answers
         })
     );
@@ -561,10 +563,10 @@ fn invisible_on_a_standard_subtype_is_read_as_the_flags_beside_it() {
     }
 }
 
-/// The plan the shipped `as-if-printed` profile makes for `target`, with the authorisations its
+/// The plan the shipped `at-least-a-scan` profile makes for `target`, with the authorisations its
 /// `discard` steps stand for.
 fn as_if_printed(target: Target) -> pdf_archive_convert::ArchivePlan {
-    shipped("as-if-printed", target)
+    shipped("at-least-a-scan", target)
 }
 
 /// The plan the shipped profile `name` makes for `target`, with the authorisations its `discard`
@@ -582,7 +584,7 @@ fn shipped(name: &str, target: Target) -> pdf_archive_convert::ArchivePlan {
 
 #[test]
 fn a_printed_line_stays_under_the_site_wide_removal() {
-    // `as-if-printed` removes what paper lost, and a Line stating /F 5 or /F 21 prints: Print is
+    // `at-least-a-scan` removes what no shape keeps, and a Line stating /F 5 or /F 21 prints: Print is
     // set, and the Invisible beside it is a bit ISO 32000-2 Table 167 says "[a]pplies only to
     // annotations which do not belong to one of the standard annotation types" (Line is one,
     // Table 171). So it stays, written with that bit clear (4, or 20 with NoRotate), and since
@@ -683,7 +685,7 @@ fn a_line_hidden_only_on_hover_stays_under_both_shipped_profiles() {
     // that shape `preserve` (A2551, ADR 8677): the line stays, written 12 (ToggleNoView clear, the
     // producer's NoZoom kept), and the report and the file's xmpMM:History name the loss
     // `hidden-on-hover`. Beside it, a Square with /F 2 (Hidden) still leaves under both.
-    for profile in ["as-shown", "as-if-printed"] {
+    for profile in ["as-shown", "at-least-a-scan"] {
         for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
             for hidden_beside in [false, true] {
                 let base = if matches!(target, Target::Two(_)) {
@@ -780,6 +782,369 @@ fn a_line_hidden_only_on_hover_stays_under_both_shipped_profiles() {
                     "{at}"
                 );
             }
+        }
+    }
+}
+
+/// A one-page file whose annotations are the Squares `squares`, each `(flags, more)`, objects 6 on.
+fn squares(target: Target, squares: &[(i64, &str)]) -> Vec<u8> {
+    let base = if matches!(target, Target::Two(_)) {
+        Conforming::part_two()
+    } else {
+        Conforming::default()
+    };
+    let drawn = squares.len().saturating_add(6);
+    let listed: Vec<String> = (6..drawn).map(|number| format!("{number} 0 R")).collect();
+    Conforming {
+        page: format!("/Annots [{}]", listed.join(" ")),
+        objects: squares
+            .iter()
+            .map(|(flags, more)| {
+                // A popup has no appearance of its own (ISO 32000-2 Table 186).
+                let appearance = if more.contains("/Subtype /Popup") {
+                    String::new()
+                } else {
+                    format!("/AP << /N {drawn} 0 R >>")
+                };
+                format!("<< /Type /Annot /Rect [20 30 60 70] /F {flags} {appearance} {more} >>")
+            })
+            .collect(),
+        binary_objects: vec![stream(
+            "/Type /XObject /Subtype /Form /BBox [0 0 40 40]",
+            b"0 0 m 40 40 l S",
+        )],
+        ..base
+    }
+    .build()
+}
+
+/// Each annotation the first page of `output` holds: its object number's order and its `/F`.
+fn flags_written(output: &[u8]) -> Vec<Object> {
+    let document = Document::open_with_limits(output.to_vec(), Limits::DEFAULT).expect("output");
+    let page = pdf_model::Pages::new(&document).get(0).expect("page");
+    let annotations = document.get_key(&page.dict, "Annots");
+    annotations
+        .as_array()
+        .unwrap_or_default()
+        .iter()
+        .map(|annotation| {
+            let annotation = document.resolve(annotation);
+            document.get_key(annotation.as_dict().expect("annotation"), "F")
+        })
+        .collect()
+}
+
+#[test]
+fn what_the_window_drew_and_paper_did_not_stays_under_the_lowest_bar_too() {
+    // ISO 32000-2 Table 167's Print, clear at /F 0: "If clear, never print the annotation". The
+    // window drew it, so an archive that shows what the screen shows keeps it, Print (4) set as ISO
+    // 19005 section 6.3.2 requires (ADR 9848), beside a Hidden one (2) that leaves.
+    for profile in ["as-shown", "at-least-a-scan"] {
+        for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
+            let at = format!("{profile} {target}");
+            let source = squares(target, &[(0, "/Subtype /Square"), (2, "/Subtype /Square")]);
+            let (report, output) = convert_with_plan(&source, &shipped(profile, target));
+            let text = conversion(&report).render();
+            let output = output.unwrap_or_else(|| panic!("{at}: {text}"));
+            assert_eq!(holds(&output, target).verdict(), Verdict::Conforms, "{at}");
+            assert_eq!(flags_written(&output), [Object::Integer(4)], "{at}: {text}");
+            assert!(text.contains("whose F was 0 and is 4"), "{at}: {text}");
+            assert_eq!(conversion(&report).removed_annotations.len(), 1, "{at}");
+        }
+    }
+}
+
+#[test]
+fn an_annotation_printed_and_kept_off_the_screen_is_shown_and_named() {
+    // Table 167: NoView (32) with Print (4) is off the screen and on paper, a state section 6.3.2
+    // admits nowhere. The owner's A2683: a shape of its own, `preserve` or `discard`, and both
+    // shipped profiles show it. NoRotate (16) is the producer's and stays.
+    for profile in ["as-shown", "at-least-a-scan"] {
+        for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
+            let at = format!("{profile} {target}");
+            let source = squares(target, &[(52, "/Subtype /Square")]);
+            let (report, output) = convert_with_plan(&source, &shipped(profile, target));
+            let text = conversion(&report).render();
+            let output = output.unwrap_or_else(|| panic!("{at}: {text}"));
+            assert_eq!(holds(&output, target).verdict(), Verdict::Conforms, "{at}");
+            assert_eq!(
+                flags_written(&output),
+                [Object::Integer(20)],
+                "{at}: {text}"
+            );
+            assert!(
+                text.contains(
+                    "kept whose NoView was set with Print set, written clear at \
+                     the loss hidden-on-screen"
+                ) && text.contains("whose F was 52 and is 20"),
+                "{at}: {text}"
+            );
+            let packet =
+                String::from_utf8(super::document_packet(&output)).expect("the packet is UTF-8");
+            assert!(
+                packet.contains(
+                    "loss hidden-on-screen: annotation 6 0 R (Square on page 1, F 52 written 20)"
+                ),
+                "{at}: {packet}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_shape_answered_with_discard_or_stop_is_removed_or_refused() {
+    let target = Target::Four(Flavour::Plain);
+    let source = squares(target, &[(36, "/Subtype /Square")]);
+    let answering = |site: &str, shape: &str| {
+        let text = format!(
+            "[site.\"{SITE}\"]\nremedy = \"{site}\"\n\
+             [site.\"{SITE}\".shape.\"hidden-on-screen\"]\nremedy = \"{shape}\"\n"
+        );
+        let config = Configuration::read(&text, target).expect("it reads");
+        convert_with_plan(
+            &source,
+            &pdf_archive_convert::ArchivePlan {
+                authorised: config.authorisations(target),
+                ..plan_from(&text, target)
+            },
+        )
+    };
+    let (report, output) = answering("discard", "discard");
+    let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+    assert_eq!(flags_written(&output), []);
+    let (report, output) = answering("discard", "stop");
+    assert!(output.is_none(), "{}", conversion(&report).render());
+    let (report, output) = answering("discard", "preserve");
+    let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+    assert_eq!(flags_written(&output), [Object::Integer(4)]);
+}
+
+#[test]
+fn a_popup_kept_off_the_screen_leaves_with_the_hidden_annotation_it_belongs_to() {
+    // Tables 172 and 186 tie the two, and a popup shows nothing its annotation does not open: the
+    // Text's /F 2 is Hidden, so the pair leaves, the popup's own NoView and Print (36) or not.
+    for profile in ["as-shown", "at-least-a-scan"] {
+        for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
+            let source = squares(
+                target,
+                &[
+                    (2, "/Subtype /Text /Popup 7 0 R"),
+                    (36, "/Subtype /Popup /Parent 6 0 R /Open false"),
+                ],
+            );
+            let (report, output) = convert_with_plan(&source, &shipped(profile, target));
+            let text = conversion(&report).render();
+            let output = output.unwrap_or_else(|| panic!("{profile} {target}: {text}"));
+            assert!(
+                flags_written(&output).is_empty(),
+                "{profile} {target}: {text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_shape_that_keeps_costs_no_document_the_conversion_the_site_s_removal_gave_it() {
+    // 258 is Hidden with ToggleNoView, outside every shape. Under a site that stops, `as-shown`
+    // refuses it; under one that discards it goes, as it went before a shape was named (ADR 9848).
+    for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
+        let source = squares(
+            target,
+            &[(0, "/Subtype /Square"), (258, "/Subtype /Square")],
+        );
+        let (report, output) = convert_with_plan(&source, &shipped("at-least-a-scan", target));
+        let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+        assert_eq!(flags_written(&output), [Object::Integer(4)], "{target}");
+        let (_, output) = convert_with_plan(&source, &shipped("as-shown", target));
+        assert!(output.is_none(), "{target}");
+    }
+}
+
+/// What a configuration does with one Square stating `flags`, read off ISO 32000-2 Table 167 and
+/// the four shapes' definitions: the shape's own answer where it has one, else the site's.
+///
+/// `shapes` answers `hidden-at-rest`, `visible-nonprinting`, `hidden-on-hover` and
+/// `hidden-on-screen`, in that order. `None` is an annotation section 6.3.2 permits already.
+fn expected<'a>(flags: i64, site: &'a str, shapes: [Option<&'a str>; 4]) -> Option<&'a str> {
+    let (hidden, print) = (flags & 2 != 0, flags & 4 != 0);
+    let (no_view, toggles) = (flags & 32 != 0, flags & 256 != 0);
+    let [at_rest, nonprinting, on_hover, on_screen] = shapes;
+    if print && !hidden && !no_view && !toggles {
+        return None;
+    }
+    let shape = if print && !hidden && no_view {
+        // A configuration that does not name the shape has it where it was: with what is hidden,
+        // or outside every shape where ToggleNoView is set.
+        on_screen.or(if toggles { None } else { at_rest })
+    } else if toggles {
+        if print && !hidden { on_hover } else { None }
+    } else if hidden || no_view {
+        at_rest
+    } else {
+        nonprinting
+    };
+    Some(shape.unwrap_or(site))
+}
+
+/// An answer to the other three shapes that is not `answer`.
+fn other_than(answer: &str) -> &'static str {
+    match answer {
+        "preserve" => "discard",
+        "discard" => "stop",
+        _ => "preserve",
+    }
+}
+
+#[test]
+fn every_combination_of_flags_has_its_shapes_answer_or_the_sites() {
+    const ANSWERS: [Option<&str>; 4] = [None, Some("preserve"), Some("discard"), Some("stop")];
+    const NAMES: [&str; 4] = [
+        "hidden-at-rest",
+        "visible-nonprinting",
+        "hidden-on-hover",
+        "hidden-on-screen",
+    ];
+    let target = Target::Four(Flavour::Plain);
+    // Each set of the bits section 6.3.2 names that select something on a Square: Hidden 2,
+    // Print 4, NoView 32 and ToggleNoView 256. Invisible is
+    // `invisible_on_a_standard_subtype_is_read_as_the_flags_beside_it`'s.
+    let every_flags: Vec<i64> = (0..16)
+        .map(|bits: i64| ((bits & 3) << 1) | ((bits & 4) << 3) | ((bits & 8) << 5))
+        .collect();
+    let sources: Vec<Vec<u8>> = every_flags
+        .iter()
+        .map(|flags| squares(target, &[(*flags, "/Subtype /Square")]))
+        .collect();
+    let mut wrong = Vec::new();
+    for site in ["stop", "discard", "preserve"] {
+        // One shape answered each way beside three unnamed, and beside three answered another way:
+        // an answer that leaks from one shape to another, or to the site, shows in one of the two.
+        for named in 0..4 {
+            for answer in ANSWERS {
+                for others in [None, Some(answer.map_or("discard", other_than))] {
+                    let mut shapes = [others; 4];
+                    if let Some(shape) = shapes.get_mut(named) {
+                        *shape = answer;
+                    }
+                    let mut rows = vec![format!("[site.\"{SITE}\"]\nremedy = \"{site}\"\n")];
+                    rows.extend(NAMES.iter().zip(shapes).filter_map(|(name, answer)| {
+                        let answer = answer?;
+                        Some(format!(
+                            "[site.\"{SITE}\".shape.\"{name}\"]\nremedy = \"{answer}\"\n"
+                        ))
+                    }));
+                    let text = rows.concat();
+                    let config = Configuration::read(&text, target).expect("it reads");
+                    let plan = pdf_archive_convert::ArchivePlan {
+                        authorised: config.authorisations(target),
+                        ..plan_from(&text, target)
+                    };
+                    for (flags, source) in every_flags.iter().zip(&sources) {
+                        let (report, output) = convert_with_plan(source, &plan);
+                        let kept = [Object::Integer(4)];
+                        let as_expected = match (expected(*flags, site, shapes), &output) {
+                            (Some("stop"), None) => true,
+                            // An annotation Hidden for good that shows nothing goes at no cost,
+                            // whatever the site is answered with.
+                            (Some("stop"), Some(_)) => {
+                                flags & 2 != 0
+                                    && matches!(decision(&report, SITE), Decision::Mechanical(_))
+                            }
+                            (Some("discard"), Some(output)) => flags_written(output).is_empty(),
+                            (None | Some("preserve"), Some(output)) => {
+                                flags_written(output) == kept
+                            }
+                            _ => false,
+                        };
+                        if !as_expected {
+                            wrong.push(format!(
+                                "{flags} {site} {shapes:?}: {:?} {:?}",
+                                output.as_deref().map(flags_written),
+                                decision(&report, SITE)
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}: {:#?}", wrong.len(), wrong);
+}
+
+#[test]
+fn an_annotation_shown_from_paper_keeps_the_popup_it_opens() {
+    // Table 172's /Popup is the window the annotation opens. The Square's NoView and Print (36) keep
+    // it, so its Hidden popup (2) stays with it, and the pair is not refused or lost for the popup.
+    for profile in ["as-shown", "at-least-a-scan"] {
+        for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
+            for popup in [0, 2, 34, 36, 4] {
+                let at = format!("{profile} {target} {popup}");
+                let source = squares(
+                    target,
+                    &[
+                        (36, "/Subtype /Square /Popup 7 0 R"),
+                        (popup, "/Subtype /Popup /Parent 6 0 R /Open false"),
+                    ],
+                );
+                let (report, output) = convert_with_plan(&source, &shipped(profile, target));
+                let text = conversion(&report).render();
+                let output = output.unwrap_or_else(|| panic!("{at}: {text}"));
+                assert_eq!(holds(&output, target).verdict(), Verdict::Conforms, "{at}");
+                assert_eq!(
+                    flags_written(&output),
+                    [Object::Integer(4), Object::Integer(4)],
+                    "{at}: {text}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_history_that_takes_no_entry_costs_the_annotation_and_not_the_document() {
+    // Showing the annotation is conditional on `xmpMM:History` naming it (A2683), and this packet's
+    // History holds no sequence an entry could go in. The profile's bound lets what the screen
+    // never had go, so it goes, named, and the document converts (ADR 9848).
+    let target = Target::Four(Flavour::Plain);
+    for history in [
+        "<xmpMM:History/>",
+        "<xmpMM:History><rdf:Seq/></xmpMM:History>",
+        "<xmpMM:History><rdf:Seq></rdf:Seq></xmpMM:History>\
+         <xmpMM:History><rdf:Seq></rdf:Seq></xmpMM:History>",
+    ] {
+        let packet = format!(
+            "<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n\
+             <x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n\
+             <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n\
+             <rdf:Description rdf:about=\"\" xmlns:pdfaid=\"http://www.aiim.org/pdfa/ns/id/\" \
+             xmlns:xmpMM=\"http://ns.adobe.com/xap/1.0/mm/\">\n\
+             <pdfaid:part>4</pdfaid:part>\n<pdfaid:rev>2020</pdfaid:rev>\n{history}\n\
+             </rdf:Description>\n</rdf:RDF>\n</x:xmpmeta>\n<?xpacket end=\"w\"?>"
+        );
+        let source = Conforming {
+            page: "/Annots [6 0 R]".to_owned(),
+            objects: vec![
+                "<< /Type /Annot /Subtype /Square /Rect [20 30 60 70] /F 36 /AP << /N 7 0 R >> >>"
+                    .to_owned(),
+            ],
+            binary_objects: vec![stream(
+                "/Type /XObject /Subtype /Form /BBox [0 0 40 40]",
+                b"0 0 m 40 40 l S",
+            )],
+            metadata: super::Packet::Stated(packet),
+            ..Conforming::default()
+        }
+        .build();
+        for profile in ["as-shown", "at-least-a-scan"] {
+            let at = format!("{profile} {history}");
+            let (report, output) = convert_with_plan(&source, &shipped(profile, target));
+            let text = conversion(&report).render();
+            let output = output.unwrap_or_else(|| panic!("{at}: {text}"));
+            assert_eq!(holds(&output, target).verdict(), Verdict::Conforms, "{at}");
+            assert!(flags_written(&output).is_empty(), "{at}: {text}");
+            let removed = &conversion(&report).removed_annotations;
+            assert_eq!(removed.len(), 1, "{at}: {text}");
+            assert_eq!(removed.first().and_then(|row| row.flags), Some(36), "{at}");
         }
     }
 }

@@ -156,7 +156,7 @@ fn where_the_profile_authorises_the_loss_the_shipped_face_goes_in_and_names_it()
         assert_eq!(
             font.authority,
             pdf_archive_convert::FaceAuthority::Shipped,
-            "{subtype} {base_font}: as-if-printed keeps the shipped face (doc/adr/2774)"
+            "{subtype} {base_font}: at-least-a-scan keeps the shipped face (doc/adr/2774)"
         );
         assert!(
             font.losses.contains(Loss::MachineFace),

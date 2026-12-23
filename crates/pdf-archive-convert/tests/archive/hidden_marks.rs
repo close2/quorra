@@ -161,13 +161,12 @@ fn assert_not_painted(source: &[u8], plan: &ArchivePlan, says: &str, label: &str
 #[test]
 fn marks_a_hidden_flag_kept_from_everybody_are_painted_for_nobody() {
     for target in TARGETS {
-        // Table 167: 2 is Hidden, 36 is NoView with Print, 32 NoView alone.
+        // Table 167: 2 is Hidden, 32 is NoView without Print.
         for (profile, flags) in [
             ("as-shown", 2),
             ("as-shown", 32),
-            ("as-shown", 36),
-            ("as-if-printed", 2),
-            ("as-if-printed", 32),
+            ("at-least-a-scan", 2),
+            ("at-least-a-scan", 32),
             ("state-every-loss", 2),
         ] {
             let source = a_sound(&format!("/F {flags}"), "", &[], target);
@@ -220,12 +219,10 @@ fn marks_the_window_showed_and_paper_did_not_follow_each_profiles_own_answer() {
         let (report, output) = converts(&source, &shipped("as-shown", target), &label);
         assert_eq!(xobjects(&output), 1, "{label}: the window drew them");
         assert_eq!(conversion(&report).preserved.len(), 1, "{label}");
-        assert_not_painted(
-            &source,
-            &shipped("as-if-printed", target),
-            "annotations/printable-and-visible",
-            &format!("as-if-printed F 0 {target}"),
-        );
+        let label = format!("at-least-a-scan F 0 {target}");
+        let (report, output) = converts(&source, &shipped("at-least-a-scan", target), &label);
+        assert_eq!(xobjects(&output), 1, "{label}: what the screen shows stays");
+        assert_eq!(conversion(&report).preserved.len(), 1, "{label}");
         let label = format!("keep-everything F 0 {target}");
         let (report, output) = converts(&source, &shipped("keep-everything", target), &label);
         assert_eq!(xobjects(&output), 1, "{label}");
@@ -252,7 +249,7 @@ fn marks_under_an_optional_content_group_stay_under_it() {
             ("on", OFF.replace("/OFF [8 0 R]", "")),
         ] {
             let source = a_sound("/F 4 /OC 8 0 R", &catalog, &[GROUP], target);
-            for profile in ["as-shown", "as-if-printed", "keep-everything"] {
+            for profile in ["as-shown", "at-least-a-scan", "keep-everything"] {
                 let label = format!("{profile} OC {state} {target}");
                 let (report, output) = converts(&source, &shipped(profile, target), &label);
                 assert_eq!(xobjects(&output), 1, "{label}: the marks are kept");

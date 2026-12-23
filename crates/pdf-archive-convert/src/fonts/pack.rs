@@ -30,7 +30,7 @@
 //! concatenation with a "should").
 //!
 //! The face drawn is the pack's and not the producer's, which is ADR 2162's named loss
-//! `machine-face`: `as-if-printed` discards it and `as-shown` stops. A shown CID the pack has no
+//! `machine-face`: `at-least-a-scan` discards it and `as-shown` stops. A shown CID the pack has no
 //! glyph for is refused under both, because that is a mark lost.
 //!
 //! # Where the pack comes from

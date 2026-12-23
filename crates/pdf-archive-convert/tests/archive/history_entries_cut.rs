@@ -68,7 +68,7 @@ fn catalog_packet(output: &[u8]) -> String {
 
 #[test]
 fn the_incomplete_entry_is_removed_and_the_complete_one_stays() {
-    for profile in ["as-shown", "as-if-printed"] {
+    for profile in ["as-shown", "at-least-a-scan"] {
         for incomplete in INCOMPLETE {
             let source = a_history(incomplete);
             assert!(

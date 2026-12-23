@@ -2,11 +2,10 @@
 //!
 //! ISO 19005-2 section 6.2.8.1 and ISO 19005-4 section 6.2.7.1 require an image dictionary's
 //! `/Interpolate` to be false where it is stated. ISO 32000-2 §8.9.5.3 calls the entry
-//! "only a hint", so a processor that ignores it is conforming, and a print carried none of the
-//! smoothing; but this reader honours the hint (`doc/pdf-a-conversion-limits.md` section 4.7), so
-//! under a window's profile the loss is real. Either way it is the loss `image-smoothing`
-//! (`doc/adr/2498`), and the audit trail ISO 19005-2 section 6.6.6 and ISO 19005-4 section 6.7.5
-//! ask a converter to keep names it: one entry in the output's own history, saying how many
+//! "only a hint", so a processor that ignores it is conforming; but this reader honours the hint
+//! (`doc/pdf-a-conversion-limits.md` section 4.7), so the loss is real. It is the loss
+//! `image-smoothing` (`doc/adr/2498`), and the audit trail ISO 19005-2 section 6.6.6 and
+//! ISO 19005-4 section 6.7.5 ask a converter to keep names it: one entry in the output's own history, saying how many
 //! images stopped asking for smoothing and which.
 
 use std::fmt::Write as _;

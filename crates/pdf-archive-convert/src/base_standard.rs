@@ -941,7 +941,7 @@ const DRAWN_IN_PART: &str = "a content stream of this file decodes only in part 
      admit: the window it is drawn through stops at a fault the whole decode refuses outright, as \
      it refuses an ASCII85Decode group past 2^32 (ISO 32000-2 §7.4.3), and the bytes the window \
      drew before it could not be written as one FlateDecode stream; a page's own content stream is \
-     answered where the page is photographed under as-if-printed (ADR 6405, ADR 6430)";
+     answered where the page is photographed under at-least-a-scan (ADR 6405, ADR 6430)";
 
 /// Why damage the log names in no stream object stops the conversion.
 const NOT_FOUND: &str = "this reader decoded some stream data of this file only in part \

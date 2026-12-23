@@ -103,7 +103,7 @@ fn both_shipped_profiles_write_the_width_the_page_is_laid_out_by() {
     // states: so `/F1` is given a copy stating 1000 and `/F2` keeps the producer's procedure. The
     // page is laid out by `/Widths` before and after (§9.2.4), and nothing is photographed.
     let source = two_fonts_over_one_procedure("1000", "500", "65 /A");
-    for profile in ["as-shown", "as-if-printed"] {
+    for profile in ["as-shown", "at-least-a-scan"] {
         let (report, output) = convert(&source, PART_FOUR, authorised_by(profile));
         let Decision::Authorised { losses, .. } = decision(&report, TYPE3_WIDTHS) else {
             panic!("{profile}: {:?}", decision(&report, TYPE3_WIDTHS));

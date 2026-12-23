@@ -2293,7 +2293,7 @@ impl Conversion {
             let _ = writeln!(
                 out,
                 "  press-assumed: this file names no press, so the DefaultCMYK states {}{} over \
-                 {} - the lower bound of a print scanned back in, not an imitation of printing",
+                 {} - the press's colours, not the ones this viewer's window showed",
                 press.source.describe(),
                 press
                     .describes
@@ -2675,6 +2675,9 @@ impl Conversion {
         let (hover, shown): (Vec<_>, Vec<_>) = shown
             .into_iter()
             .partition(|shown| shown.only_hidden_on_hover());
+        let (on_screen, shown): (Vec<_>, Vec<_>) = shown
+            .into_iter()
+            .partition(|shown| shown.only_hidden_on_screen());
         for (kept, cause) in [
             (
                 shown,
@@ -2693,6 +2696,12 @@ impl Conversion {
                  at the loss hidden-on-hover: each is drawn at rest and printed as before, and is \
                  now drawn too while the pointer is over it or it is selected, where ISO 32000-2 \
                  Table 167 had it hidden",
+            ),
+            (
+                on_screen,
+                "kept whose NoView was set with Print set, written clear at the loss \
+                 hidden-on-screen: each is printed as before, and is now drawn on the screen too, \
+                 where ISO 32000-2 Table 167 had it hidden",
             ),
         ] {
             if kept.is_empty() {
@@ -2789,13 +2798,13 @@ impl Conversion {
                         super::Loss::StandInFace.word()
                     ))
                 );
-                // A toggle written drawing nothing names its states and the loss (ADR 3340).
+                // A toggle written with no mark of its state names its states and the loss (ADR 3340).
                 if !appearance.blank_states.is_empty() {
                     let _ = writeln!(
                         out,
                         "        a check box or radio button stating no appearance and no caption, \
-                         which this viewer draws as nothing: its states /{} are written drawing \
-                         nothing (loss {})",
+                         which this viewer draws alike in every state: its states /{} are each \
+                         written as it draws them (loss {})",
                         appearance.blank_states.join(" /"),
                         super::Loss::FieldAppearances.word()
                     );

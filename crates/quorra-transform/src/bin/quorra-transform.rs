@@ -1837,6 +1837,16 @@ fn read_config(
              the profile {name:?} ({label})"
         );
     }
+    // A name a shipped profile no longer has goes on naming it, and the run says the new one once
+    // (ADR 9845): typed as `--profile`, or written as the file's `[profile] base`.
+    if announce {
+        let typed = arguments
+            .value(&["--profile"])
+            .and_then(pdf_archive_convert::profiles::renamed);
+        for said in typed.iter().chain(&config.renamed_base) {
+            errln!(io, "note: {said}");
+        }
+    }
     let departures = config.departures;
     if !departures.is_empty() && !arguments.switch("--depart-from-the-standard") {
         return Err(Failure::Usage(format!(
@@ -2176,7 +2186,7 @@ fn first_answer(site: &pdf_archive_convert::Site) -> String {
         // `doc/adr/2516`: a content-stream fault no rewrite reaches is answered by the page's
         // photograph, which the converter takes before it reads the decision table.
         None if site.photographed => {
-            "photographed, where `page-as-image` is authorised (the `discard` as-if-printed \
+            "photographed, where `page-as-image` is authorised (the `discard` at-least-a-scan \
              carries) and every place the validator keeps names a page — the page is drawn as \
              this reader draws it and its text named in the report (doc/adr/2516)"
                 .to_owned()
@@ -3278,7 +3288,7 @@ archive:
                            colour family, a CMYK profile supplied here becomes the DefaultCMYK
                            its DeviceCMYK is read through instead, recorded as your statement.
                            Supplied none, a part 4 file in that position is refused unless the
-                           loss press-assumed is authorised (as-if-printed does), which writes
+                           loss press-assumed is authorised (no shipped profile does), which writes
                            the GRACoL 2006 profile as that DefaultCMYK and names it in the report
                            and in the file's own xmpMM:History
                            The profile's own copyright tag is printed either way, because
@@ -3340,9 +3350,10 @@ archive:
                            With --config <file> and no --to it prints all six targets' listings
                            and exits non-zero at the first the file does not read at
   --profile <name>         one of the remedy configurations this program ships, by name, in place
-                           of --config: as-if-printed (lose only what a printed copy would have
-                           lost, as if printed and scanned back in: a lower bound on what may be
-                           lost, never an instruction to imitate printing), as-shown (lose only what this viewer's window would not have
+                           of --config: at-least-a-scan (convert whenever a mitigation exists,
+                           keeping at least what a scan of the pages would keep, and more wherever
+                           that costs nothing; as-if-printed still names it),
+                           as-shown (lose only what this viewer's window would not have
                            shown of a page), refuse-any-loss, only-metadata-loss, keep-everything
                            derive-attachments, no-data-loss (no information lost: kept, else
                            stop; a presentation loss discarded and stated) and state-every-loss
@@ -3374,10 +3385,10 @@ archive:
                            [profile] press = \"<file.icc>\" names your CMYK press once, for every
                            conversion that reads the file (a FOGRA profile from ECI, say): a
                            relative path is taken from the configuration file's own directory.
-                           It stands in for the GRACoL 2006 profile this program ships, and only
-                           where that would be written - where the loss press-assumed is taken,
-                           which a file based on as-if-printed does - and a file naming a press
-                           that takes no such loss is refused. It must be an output (prtr) ICC
+                           It stands in for the GRACoL 2006 profile this program ships, and
+                           naming it takes the loss press-assumed, which no shipped profile does; a
+                           file that names a press and answers that loss's site stop is refused. It
+                           must be an output (prtr) ICC
                            profile over CMYK of an edition the target admits; the report and the
                            file's own xmpMM:History name it as your press, and its copyright tag
                            is printed before the run. --output-intent-profile outranks it

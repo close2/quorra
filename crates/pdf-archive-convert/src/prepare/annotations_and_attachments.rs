@@ -10,6 +10,7 @@
 
 use super::super::ArchivePlan;
 use super::super::decision::{Because, Loss};
+use super::super::in_place::OnScreen;
 use super::super::preserve::Composed;
 use super::super::signatures::Site;
 use super::super::sites;
@@ -118,9 +119,10 @@ pub struct WrittenAppearance {
     /// appearance is set in ADR 0112's stand-in for it under the loss `stand-in-face`
     /// (`doc/adr/2858`), as the name's bytes with §7.3.5's `#` escapes.
     pub stood_in: Option<String>,
-    /// The states of a check box's or radio button's widget written drawing nothing, as the window
-    /// draws a toggle that states no appearance and no caption, under the loss `field-appearances`
-    /// (ADR 3340); empty for every other appearance.
+    /// The states of a check box's or radio button's widget written with no mark of the state, as
+    /// the window draws a toggle that states no appearance and no caption, under the loss
+    /// `field-appearances` (ADR 3340): each draws the widget's border and background, or nothing
+    /// where it states neither. Empty for every other appearance.
     pub blank_states: Vec<String>,
 }
 
@@ -185,7 +187,8 @@ pub(super) fn prepare_appearances(
             .cloned()
             .ok_or(Because::TheFence(APPEARANCE_NOT_DERIVABLE))?;
         // Every button that passes this is a push button, the one kind whose state names no value,
-        // or a toggle the window draws nothing for, which is written drawing nothing (ADR 3340).
+        // or a toggle the window draws no state of, which is written as the window draws it: its
+        // border and background, or nothing (ADR 3340, ADR 9849).
         let button = button_widget(document, &dict);
         if button && !sites::push_button(document, &dict) {
             // Only where the loss it is was granted: otherwise the widget is the flag's to keep,
@@ -197,7 +200,15 @@ pub(super) fn prepare_appearances(
                 .take(document)
                 .ok_or(Because::NotBuiltYet(NO_SPARE_OBJECT))?;
             at.insert(annotation, stream);
-            written.push((stream, nothing_drawn(document, &dict)));
+            let form = match pdf_model::appearance::for_annotation_in(document, &dict, names) {
+                // The border and background Table 192's BC and BG give the widget: the window draws
+                // them in every state alike, since no caption tells one state from another here.
+                Some(built) if built.drawn => {
+                    streams_numbered(document, spare, &mut written, built.stream)?
+                }
+                _ => nothing_drawn(document, &dict),
+            };
+            written.push((stream, form));
             constructed.push(WrittenAppearance {
                 page: missing.page,
                 subtype: missing
@@ -757,21 +768,44 @@ pub(crate) struct HiddenAnnotations {
     /// ([`super::super::in_place::hidden_on_hover`], ADR 8677): kept under either policy and
     /// written with `ToggleNoView` clear, at the loss the report and `xmpMM:History` name.
     pub(crate) hover: Vec<RemovedAnnotation>,
+    /// The annotations of the `hidden-on-screen` shape a configuration answered `preserve`
+    /// ([`super::super::in_place::hidden_on_screen`], ADR 9848): kept under either policy and
+    /// written with `NoView` clear, at the loss the report and `xmpMM:History` name.
+    pub(crate) on_screen: Vec<RemovedAnnotation>,
+    /// The annotations kept beside what the site's own remedy takes (ADR 9848), and written with
+    /// section 6.3.2's flags: those of a shape answered `preserve` where the rest is removed, and
+    /// the popups of [`Self::on_screen`].
+    pub(crate) beside: Vec<RemovedAnnotation>,
 }
 
 impl HiddenAnnotations {
     /// Every annotation that stays on its page and is written with section 6.3.2's flags.
     ///
     /// `shown` is whether the site-wide policy shows the population rather than removing it; an
-    /// explicitly shaped plan names its own kept part. [`Self::permitted`] and [`Self::hover`]
-    /// stay under all three.
+    /// explicitly shaped plan names its own kept part. [`Self::permitted`], [`Self::hover`],
+    /// [`Self::on_screen`] and [`Self::beside`] stay under all three.
     pub(crate) fn written(&self, shown: bool) -> impl Iterator<Item = &RemovedAnnotation> {
         let answered: &[RemovedAnnotation] = match &self.kept {
             Some(kept) => kept,
             None if shown => &self.removed,
             None => &[],
         };
-        answered.iter().chain(&self.permitted).chain(&self.hover)
+        answered
+            .iter()
+            .chain(&self.permitted)
+            .chain(&self.hover)
+            .chain(&self.on_screen)
+            .chain(&self.beside)
+    }
+
+    /// Whether an annotation is kept at a loss `xmpMM:History` names (ADRs 8677, 9848).
+    pub(crate) fn names_a_kept_loss(&self) -> bool {
+        !self.hover.is_empty() || !self.on_screen.is_empty()
+    }
+
+    /// Whether a shape's `preserve` keeps an annotation beside the site's own remedy.
+    pub(crate) fn keeps_a_shape(&self) -> bool {
+        self.names_a_kept_loss() || !self.beside.is_empty()
     }
 }
 
@@ -790,7 +824,7 @@ pub(super) fn prepare_hidden_annotations(
     target: Target,
     answers: Option<super::super::config::AnnotationFlagAnswers>,
 ) -> Result<HiddenAnnotations, Because> {
-    if answers.is_some_and(|answers| answers.by_shape) {
+    if answers.is_some_and(super::super::config::AnnotationFlagAnswers::partitions) {
         super::super::in_place::validate_flag_types(document)?;
     }
     let mut rows = Vec::new();
@@ -823,16 +857,37 @@ pub(super) fn prepare_hidden_annotations(
         } else {
             (Vec::new(), rows)
         };
-    if let Some(answers) = answers.filter(|answers| answers.by_shape) {
+    // ADR 9848: the `hidden-on-screen` shape the same way, for the same reason.
+    let OnScreen {
+        kept: on_screen,
+        popups,
+        rest: rows,
+    } = match answers {
+        Some(answers) if answers.on_screen == Some(super::super::config::Kind::Preserve) => {
+            super::super::in_place::split_on_screen(document, answers, rows)
+        }
+        _ => OnScreen {
+            kept: Vec::new(),
+            popups: Vec::new(),
+            rest: rows,
+        },
+    };
+    if let Some(answers) = answers.filter(|answers| answers.partitions()) {
         return super::super::in_place::partition_flags(
-            document, answers, rows, permitted, hover, &failing,
+            document,
+            answers,
+            rows,
+            permitted,
+            hover,
+            (on_screen, popups),
+            &failing,
         );
     }
-    if hover_answer == Some(super::super::config::Kind::Stop)
-        && rows.iter().any(super::super::in_place::is_hidden_on_hover)
-    {
-        return Err(Because::NotBuiltYet(super::super::in_place::HOVER_STOPPED));
-    }
+    let (mut beside, rows) = match answers {
+        Some(answers) => kept_beside_the_removal(answers, rows)?,
+        None => (Vec::new(), rows),
+    };
+    beside.extend(popups);
     let mut at = BTreeSet::new();
     for row in &rows {
         at.insert(row.at);
@@ -844,10 +899,17 @@ pub(super) fn prepare_hidden_annotations(
     }
     // A popup whose parent leaves goes with it, whatever its own flags read as: it is the window
     // of an annotation the output no longer holds.
-    let (leaving, permitted): (Vec<_>, Vec<_>) =
-        permitted.into_iter().partition(|row| at.contains(&row.at));
     let mut removed = rows;
-    removed.extend(leaving);
+    let mut staying = |kept: Vec<RemovedAnnotation>| -> Vec<RemovedAnnotation> {
+        let (leaving, staying): (Vec<_>, Vec<_>) =
+            kept.into_iter().partition(|row| at.contains(&row.at));
+        removed.extend(leaving);
+        staying
+    };
+    let permitted = staying(permitted);
+    let hover = staying(hover);
+    let on_screen = staying(on_screen);
+    let beside = staying(beside);
     removed.sort_by_key(|row| row.page);
     Ok(HiddenAnnotations {
         at,
@@ -855,7 +917,43 @@ pub(super) fn prepare_hidden_annotations(
         kept: None,
         permitted,
         hover,
+        on_screen,
+        beside,
     })
+}
+
+/// Splits off what a shape keeps where the site's own remedy removes the rest (ADR 9848), the two
+/// shapes with a loss of their own already split off.
+///
+/// # Errors
+///
+/// [`Because::NotBuiltYet`] where an annotation has a shape the configuration answers with `stop`.
+fn kept_beside_the_removal(
+    answers: super::super::config::AnnotationFlagAnswers,
+    rows: Vec<RemovedAnnotation>,
+) -> Result<(Vec<RemovedAnnotation>, Vec<RemovedAnnotation>), Because> {
+    use super::super::config::Kind;
+    use super::super::in_place;
+    let (hover, on_screen) = (answers.hover, answers.on_screen);
+    if hover == Some(Kind::Stop) && rows.iter().any(in_place::is_hidden_on_hover) {
+        return Err(Because::NotBuiltYet(in_place::HOVER_STOPPED));
+    }
+    if on_screen == Some(Kind::Stop) && rows.iter().any(in_place::is_hidden_on_screen) {
+        return Err(Because::NotBuiltYet(in_place::ON_SCREEN_STOPPED));
+    }
+    if !answers.by_shape {
+        return Ok((Vec::new(), rows));
+    }
+    let answers = answers.after_the_split();
+    let answer = |row: &RemovedAnnotation| {
+        in_place::shape_flags(row).and_then(|flags| answers.for_flags(flags))
+    };
+    if rows.iter().any(|row| answer(row) == Some(Kind::Stop)) {
+        return Err(Because::NotBuiltYet(in_place::SHAPE_STOPPED));
+    }
+    Ok(rows
+        .into_iter()
+        .partition(|row| answer(row) == Some(Kind::Preserve)))
 }
 
 /// The appearance dictionaries that lose every key but `/N`.
@@ -989,15 +1087,15 @@ pub(super) fn prepare_extra_appearance_states(
 }
 
 /// The states a check box's or radio button's widget with no appearance dictionary is written
-/// with, each drawing nothing, where the window draws nothing for it.
+/// with, where the window draws no mark of its state.
 ///
 /// **What the window draws.** `pdf_model::appearance` draws a toggle that states no `/AP` from
-/// Table 192's caption alone, and only in its on state; with no caption it draws nothing in
-/// either state, and says so of the on state. A print of the page carries the same nothing. So
-/// writing each state drawing nothing changes nothing a reader of this viewer sees or prints; what
-/// it loses is the appearance another reader might have built for the on state, which is
-/// [`Loss::FieldAppearances`]' own sentence — a field whose appearance its producer never wrote is
-/// blank in the archive — and the decision names it (ADR 3340).
+/// Table 192: the border and background in either state, and the caption in the on state alone.
+/// With no caption the two states look the same, and it says so of the on state. A print of the
+/// page carries the same. So writing one drawing under each state changes nothing a reader of this
+/// viewer sees or prints; what it loses is the appearance another reader might have built for the
+/// on state, which is [`Loss::FieldAppearances`]' own sentence, and the decision names it (ADR
+/// 3340).
 ///
 /// **No state is named that the file or the standard does not name.** §12.7.5.2.3 makes `Off` the
 /// off state of every check box and radio button, and the on state is the name the widget's own

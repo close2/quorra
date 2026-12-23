@@ -52,8 +52,8 @@ pub const SHIPPED: [Shipped; 8] = [
         text: include_str!("../../../doc/profiles/refuse-any-loss.toml"),
     },
     Shipped {
-        name: "as-if-printed",
-        text: include_str!("../../../doc/profiles/as-if-printed.toml"),
+        name: "at-least-a-scan",
+        text: include_str!("../../../doc/profiles/at-least-a-scan.toml"),
     },
     Shipped {
         name: "as-shown",
@@ -82,9 +82,34 @@ pub const SHIPPED: [Shipped; 8] = [
     },
 ];
 
-/// The shipped profile called `name`, where there is one.
+/// The names a shipped profile was known by, each with the name it has.
+///
+/// A name a person typed into a script, wrote as a `[profile] base` or handed to the C library goes
+/// on naming its profile, and the face says the new name ([`renamed`], ADR 9845).
+pub const FORMER_NAMES: [(&str, &str); 1] = [("as-if-printed", "at-least-a-scan")];
+
+/// The name the profile called `name` has: `name` itself, or the one [`FORMER_NAMES`] gives it.
+#[must_use]
+pub fn current_name(name: &str) -> &str {
+    FORMER_NAMES
+        .iter()
+        .find(|(former, _)| *former == name)
+        .map_or(name, |(_, current)| current)
+}
+
+/// What a face says where `name` is a name a shipped profile no longer has; `None` for any other.
+#[must_use]
+pub fn renamed(name: &str) -> Option<String> {
+    let current = current_name(name);
+    (current != name).then(|| {
+        format!("the profile {name:?} is named {current:?} now; the old name still names it")
+    })
+}
+
+/// The shipped profile called `name`, by the name it has or by one it had, where there is one.
 #[must_use]
 pub fn named(name: &str) -> Option<&'static Shipped> {
+    let name = current_name(name);
     SHIPPED.iter().find(|shipped| shipped.name == name)
 }
 
@@ -257,6 +282,9 @@ fn operators_profile(path: &Path, earlier: &[OperatorProfile]) -> Result<Operato
 pub struct Contribution {
     /// The `[profile] name` the configuration states for itself, where it states one.
     pub name: Option<String>,
+    /// What a face says where `[profile] base` gives a shipped profile a name it no longer has
+    /// ([`renamed`]).
+    pub renamed_base: Option<String>,
     /// The losses its built `discard` remedies stand for.
     pub authorised: Authorisations,
     /// The departures from ISO 19005 it names that this version carries out.
@@ -296,6 +324,7 @@ impl Contribution {
         let config = Configuration::read(text, target)?;
         Ok(Self {
             name: config.name.clone(),
+            renamed_base: config.renamed(),
             authorised: config.authorisations(target),
             departures: config.built_departures(target),
             forms: config.form_answers(target),
@@ -342,8 +371,48 @@ mod tests {
 
     #[test]
     fn a_name_not_shipped_is_none_and_the_names_are_offered() {
-        assert!(named("as-if-printed").is_some());
+        assert!(named("at-least-a-scan").is_some());
         assert!(named("as-if-printd").is_none());
         assert!(names().contains("as-shown"), "{}", names());
+    }
+
+    /// A former name gives the same profile as the name it has, is said once with both, and is
+    /// not among the names offered.
+    #[test]
+    fn a_former_name_names_the_profile_it_named() {
+        for (former, current) in FORMER_NAMES {
+            assert_eq!(named(former), named(current));
+            assert!(named(current).is_some(), "{current} is shipped");
+            let said = renamed(former).expect("a former name is said");
+            assert!(said.contains(former) && said.contains(current), "{said}");
+            assert_eq!(renamed(current), None);
+            assert!(SHIPPED.iter().all(|shipped| shipped.name != former));
+        }
+        assert_eq!(renamed("no-such-profile"), None);
+    }
+
+    /// An operator's file over a former name reads at every target as one over the name it has:
+    /// the same answers, read from the profile by the name it has.
+    #[test]
+    fn a_base_by_a_former_name_reads_as_the_profile_it_named() {
+        for (former, current) in FORMER_NAMES {
+            for target in Target::ALL {
+                let over = |base: &str| {
+                    let text = format!("[profile]\nname = \"mine\"\nbase = \"{base}\"\n");
+                    let config = Configuration::read(&text, target).expect("the file reads");
+                    let answered: Vec<String> = config
+                        .answered()
+                        .into_iter()
+                        .map(|(site, remedy, from)| format!("{site} {} {from:?}", remedy.word()))
+                        .collect();
+                    (config.authorisations(target), answered, config.renamed())
+                };
+                let (old, new) = (over(former), over(current));
+                assert_eq!(old.0, new.0, "at {target}");
+                assert_eq!(old.1, new.1, "at {target}");
+                assert_eq!(old.2, renamed(former), "at {target}");
+                assert_eq!(new.2, None, "at {target}");
+            }
+        }
     }
 }

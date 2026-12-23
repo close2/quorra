@@ -7,15 +7,9 @@
 # lose. It works with all six targets — section 4.6.1 of the RFC is why: appending content as
 # pages is available under every one of them, so "keep it somewhere" is nearly always possible.
 #
-# READ THIS BEFORE THE FILE: **this profile is not expressible in doc/rfc/0007 section 3's format
-# as proposed**, and that is a finding rather than a defect in the profile. See
-# doc/pdf-a-mitigations.md section 14, point 6. The mechanism that preserves differs per target —
-# attach unchanged at 4f, attach a derived PDF/A at 4, append as pages anywhere — so written in
-# the format as it stands, every site below needs one target-qualified block per target, and the
-# shipped file would be several hundred lines of repetition that no operator would read or
-# maintain. It is written here the short way, with `prefer`, and every use of that key is marked
-# NOT-YET-IN-FORMAT. The short way is one defaulting rule, not a new mechanism: take the first
-# listed mechanism the target admits.
+# The mechanism that preserves differs per target - attach unchanged at 4f, attach a derived PDF/A at
+# 4, append as pages anywhere - so a site whose answer differs is written once per target.
+# doc/pdf-a-mitigations.md lists every mitigation of every problem answered here, with its cost.
 
 # The loss `unmapped-structure-type` (ADR 4815) is not answered: a PDF 1.7 reader's reading of an
 # element's type is not kept anywhere by taking it, and this profile never discards (ADR 4919).
@@ -23,7 +17,6 @@
 [profile]
 name = "keep-everything"
 sentence = "Keep it in place, else keep it somewhere, else derive it, else stop. Never discard."
-catalogue = "doc/pdf-a-mitigations.md"
 default = "stop"
 
 # ---------------------------------------------------------------------------------------------
@@ -32,18 +25,16 @@ default = "stop"
 
 [site."embedded-files/embedded-file-is-itself-pdfa"]
 remedy = "preserve"
-placement = "attach"       # built: the first two of the three preferences below. At 4f and 4e the
+placement = "attach"       # the original unchanged, else a file derived from it. At 4f and 4e the
                            # requirement does not bind and the original is held unchanged; at every
                            # other target the attachment is one the declared tool derives, and the
                            # report and xmpMM:History say it is derived rather than original.
-prefer = ["attach-unchanged", "attach-converted", "append-pages"]   # NOT-YET-IN-FORMAT
-tool = "to-pdf"     # used only by attach-converted and append-pages
+tool = "to-pdf"            # makes the derived file
 on-failure = "stop"        # never `discard`: that is what this profile is
 
 [site."embedded-files/embedded-file-is-itself-pdfa-in-the-plain-profile"]
 remedy = "preserve"
 placement = "attach"
-prefer = ["attach-unchanged", "attach-converted", "append-pages"]   # NOT-YET-IN-FORMAT
 tool = "to-pdf"
 on-failure = "stop"
 
@@ -82,12 +73,9 @@ on-failure = "stop"
 # preserve either, and the conversion is refused naming it rather than converted silently.
 
 [site."annotations/three-dimensional-stream-format"]
-remedy = "derive"
-tool = "3d-transcode"
-on-failure = "preserve"    # attach the original 3D stream, which Annex B admits, before giving up.
-                           # The owner's answer A57 makes on-failure a single alternative, not a
-                           # chain: a two-step "transcode, else attach, else drop" is section 14
-                           # point 5's finding, added only when a real configuration wants it.
+remedy = "stop"            # a 3D stream in neither of the two forms Annex B admits. A declared
+                           # program could transcode it, or the original be attached beside its
+                           # poster; neither is built, so the row says so (ADR 9850).
 
 [site."annotations/file-attachment-only-in-embedded-file-files"]
 remedy = "preserve"
@@ -173,25 +161,10 @@ record = ["report", "history"]   # no "page": the removal takes no loss to state
 remedy = "preserve"
 record = ["report", "history", "page"]
 
-[site."graphics/destination-profile-class-and-colour-space"]
-remedy = "preserve"
-replacement = "supplied"
-keep-rejected = "attach"   # 4f/4e; "report" elsewhere
-
-[site."graphics/destination-profile-carries-the-tags-its-class-requires"]
-remedy = "preserve"
-replacement = "supplied"
-keep-rejected = "attach"
-
-[site."graphics/destination-profile-states-a-correct-profile-id"]
-remedy = "preserve"
-replacement = "supplied"
-keep-rejected = "attach"
-
-[site."graphics/icc-profiles-claim-a-permitted-edition"]
-remedy = "preserve"
-via = "alternate"          # Table 65's own fallback for a profile a processor cannot use
-keep-rejected = "attach"
+# No row for the three destination-profile sites, nor for an ICC profile claiming no permitted edition
+# or stating the wrong component count: every profile has them restated where that moves no colour,
+# and refused by name where it would, so there is nothing to choose (ADR 9850). Keeping the producer's
+# profile as an attached file beside its replacement is a mitigation nothing here builds.
 
 [site."graphics/icc-profiles-carry-the-tags-a-permitted-edition-requires"]
 remedy = "supply"          # a missing text tag is written in and nothing is lost (ADR 1990)
@@ -202,11 +175,6 @@ copyright = "This profile stated no copyright information; this text was supplie
 remedy = "supply"          # the part 4 row, the same answer (ADR 2006)
 description = "This profile stated no description; this text was supplied when it was archived."
 copyright = "This profile stated no copyright information; this text was supplied when it was archived."
-
-[site."graphics/icc-profiles-conform-to-the-base-standard"]
-remedy = "preserve"
-via = "alternate"
-keep-rejected = "attach"
 
 # A transfer function decides what a screen shows (ISO 32000-2 10.5), so removing one can change the
 # page, and this profile never discards. The function itself is data that PDF/A-4f and PDF/A-4e can
@@ -454,7 +422,6 @@ name-template = "Configuration {n}"  # your own wording; {n} makes each unique w
 remedy = "preserve"
 source = "shipped-cmaps"   # built: embed the published Adobe CMap the file names, from data/cmaps/,
                            # byte for byte; a name no published program has stays refused (ADR 1286)
-on-missing = "stop"
 
 # Not answerable the same way, and the reason is the clause's own second sentence: ISO 19005-2
 # section 6.2.11.3.3 lets a CMap reference only the base standard's predefined ones, and this site
@@ -464,8 +431,8 @@ on-missing = "stop"
 remedy = "stop"
 
 [site."metadata/extension-schema-container-fields"]
-remedy = "supply"          # NOT-YET-IN-FORMAT
-schemas = { }              # your own namespaces and their missing fields; empty stops
+remedy = "supply"
+# `field-descriptions` names your own namespaces' fields and says what each means; none stops.
 unlisted = "stop"
 
 # ---------------------------------------------------------------------------------------------
@@ -510,10 +477,3 @@ args = []                  # the file specification arrives on stdin; never in a
 expects = "application/octet-stream"
 timeout = "30s"
 output-limit = "64MiB"
-
-[tool.3d-transcode]
-program = "/usr/local/bin/3d-to-prc"
-args = ["{in}", "{out}"]
-expects = "model/prc"
-timeout = "300s"
-output-limit = "512MiB"

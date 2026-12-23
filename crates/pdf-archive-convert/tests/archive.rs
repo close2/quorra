@@ -1619,7 +1619,7 @@ fn a_mapping_the_namespace_alone_states_is_written_into_the_role_map() {
 }
 
 /// Which shipped profile takes the loss `unmapped-structure-type`, each by its own sentence
-/// (ADR 4919, ADR 4942): `as-shown` and `as-if-printed` discard what a window or a printed page
+/// (ADR 4919, ADR 4942): `as-shown` and `at-least-a-scan` discard what a window or a printed page
 /// never carried, and a PDF 1.7 reader's reading of a structure type is neither; `no-data-loss`
 /// and `state-every-loss` take it and state it on the appended page; the rest leave it refused.
 #[test]
@@ -1637,7 +1637,7 @@ fn the_profiles_that_take_an_unmapped_structure_type_discard_it_or_state_it() {
             )
         };
         assert_eq!(read("as-shown"), (true, false), "{target:?}");
-        assert_eq!(read("as-if-printed"), (true, false), "{target:?}");
+        assert_eq!(read("at-least-a-scan"), (true, false), "{target:?}");
         assert_eq!(read("no-data-loss"), (true, true), "{target:?}");
         assert_eq!(read("state-every-loss"), (true, true), "{target:?}");
         for refused in ["refuse-any-loss", "only-metadata-loss", "keep-everything"] {
@@ -10310,7 +10310,7 @@ fn the_departure_does_not_cover_a_non_xml_attachment() {
 
 // ---------------------------------------------------------------------------------------------
 // ISO 19005-2 sections 6.4.1, 6.4.2 and 6.8, ISO 19005-4 sections 6.4.1, 6.4.2 and 6.9 —
-// `doc/adr/1257` and `doc/adr/1258`, the three sites `as-if-printed` still named at PDF/A-2b.
+// `doc/adr/1257` and `doc/adr/1258`, the three sites `at-least-a-scan` still named at PDF/A-2b.
 // ---------------------------------------------------------------------------------------------
 
 /// A document whose form asks a reader to build its field appearances.
@@ -15643,7 +15643,7 @@ fn both_lower_bound_profiles_keep_a_reference_xobjects_proxy() {
     let source = a_reference_xobject();
     let target = Target::Two(Level::B);
     let row = "graphics/no-reference-xobjects";
-    for name in ["as-shown", "as-if-printed"] {
+    for name in ["as-shown", "at-least-a-scan"] {
         let text = pdf_archive_convert::profiles::named(name)
             .expect("a shipped profile")
             .text;

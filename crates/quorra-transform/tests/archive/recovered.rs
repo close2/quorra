@@ -27,7 +27,7 @@ fn t02_03_006_is_refused_by_name_with_exit_4_and_the_checker_s_sentence() {
     );
     let directory = ScratchDir::new("r-t02-03-006");
     std::fs::write(directory.join("in.pdf"), &source).expect("the source is written");
-    for profile in ["as-if-printed", "state-every-loss"] {
+    for profile in ["at-least-a-scan", "state-every-loss"] {
         let output = std::process::Command::new(env!("CARGO_BIN_EXE_quorra-transform"))
             .args([
                 "archive",

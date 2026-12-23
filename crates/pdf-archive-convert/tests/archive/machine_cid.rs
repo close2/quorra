@@ -453,7 +453,7 @@ fn a_collections_font_the_window_drew_from_a_machines_face_is_embedded_with_that
     }
 }
 
-/// ADR 2774: where the profile authorises `machine-face`, as `as-if-printed` does, this route is
+/// ADR 2774: where the profile authorises `machine-face`, as `at-least-a-scan` does, this route is
 /// not taken: the font keeps the route it took before, which is never the machine's face. The
 /// plant: computing the route's switch as `true` under every profile makes the authority
 /// `Machine` here.
@@ -470,7 +470,7 @@ fn where_the_profile_authorises_the_loss_a_composite_font_keeps_its_route() {
             .substituted
             .iter()
             .all(|font| font.authority != pdf_archive_convert::FaceAuthority::Machine),
-        "as-if-printed keeps the face every machine would write (doc/adr/2774)"
+        "at-least-a-scan keeps the face every machine would write (doc/adr/2774)"
     );
 }
 
@@ -692,7 +692,7 @@ fn as_shown_admits_the_glyph_choice_only_where_the_machines_face_went_in() {
 }
 
 /// A832: of the profiles this program ships, `as-shown` now authorises `glyphs-from-to-unicode`
-/// beside the two that already did, `as-if-printed` and `state-every-loss`; every other withholds
+/// beside the two that already did, `at-least-a-scan` and `state-every-loss`; every other withholds
 /// it, at both parts. The plant: the line deleted from `as-shown.toml` fails its row.
 #[test]
 fn which_shipped_profiles_admit_the_glyph_choice() {
@@ -700,7 +700,7 @@ fn which_shipped_profiles_admit_the_glyph_choice() {
         for shipped in pdf_archive_convert::profiles::SHIPPED {
             let admits = matches!(
                 shipped.name,
-                "as-shown" | "as-if-printed" | "state-every-loss"
+                "as-shown" | "at-least-a-scan" | "state-every-loss"
             );
             assert_eq!(
                 under(shipped.name, target)

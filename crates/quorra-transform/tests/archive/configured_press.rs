@@ -29,7 +29,7 @@ fn a_company(name: &str, press: &str, bytes: &[u8]) -> ScratchDir {
     std::fs::create_dir_all(&company).expect("the company's directory");
     std::fs::write(
         company.join("press.toml"),
-        format!("[profile]\nbase = \"as-if-printed\"\npress = \"{press}\"\n"),
+        format!("[profile]\nbase = \"at-least-a-scan\"\npress = \"{press}\"\n"),
     )
     .expect("the configuration");
     std::fs::write(company.join(press), bytes).expect("the press");
@@ -110,7 +110,7 @@ fn the_command_line_refuses_a_press_it_cannot_use_naming_the_file() {
     );
     std::fs::write(
         scratch.join("company/press.toml"),
-        "[profile]\nbase = \"as-if-printed\"\npress = \"missing.icc\"\n",
+        "[profile]\nbase = \"at-least-a-scan\"\npress = \"missing.icc\"\n",
     )
     .expect("the configuration");
     let (ok, _, warned) = run_in(

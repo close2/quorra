@@ -1,7 +1,7 @@
 # 66 — The mitigation catalogue, site by site: the remedies a profile names and this version does not carry out
 
 Status: **open**, written in the round after 1156 when the owner asked where the PDF/A converter
-stood and whether the "as-if-printed" profile worked. A 20-band item (a real document asks and the
+stood and whether the "at-least-a-scan" profile worked. A 20-band item (a real document asks and the
 converter refuses) numbered past its band because the band is full.
 Priority: **high** — it is the bulk of RFC 0007, which its own section 4.7.5 says: *the catalogue
 is the bulk of this feature, not the mechanism*. The mechanism is built (the format, the sites, the
@@ -18,7 +18,7 @@ by default and with everything authorised, and the ten sites that refuse most.
 
 ```sh
 quorra-transform archive --remedy-sites --to 2b      # every site the target binds, and what this version carries out
-quorra-transform archive --to 2b --config doc/profiles/as-if-printed.toml -o out.pdf in.pdf
+quorra-transform archive --to 2b --config doc/profiles/at-least-a-scan.toml -o out.pdf in.pdf
 ```
 
 The second prints, for each answer the profile gives at a site without code behind it:
@@ -27,7 +27,7 @@ The second prints, for each answer the profile gives at a site without code behi
 > yet; that site stays refused with the sentence it names
 
 **The item is done when a shipped profile produces no such note at any target**, and **two
-milestones are reached**: `only-metadata-loss` and `as-if-printed` each answer every site they name
+milestones are reached**: `only-metadata-loss` and `at-least-a-scan` each answer every site they name
 at PDF/A-2b, 2u and 2a with a remedy this version carries out. `tools/state.sh remedies` is what says so, and what says
 which targets each of the other profiles still owes. Both halves of
 that condition are now instruments rather than numbers in this file. `--remedy-sites` prints its own
@@ -180,7 +180,7 @@ Grouped by the code one build unlocks, not by clause; every site's own entry in
 - **Optional content** (two sites): `/AS` removed is **built** (ADR 1234), a part 2 target's loss
   alone because ISO 19005-4 section 6.10 keeps the key and has a processor ignore it. Configuration
   names are **built** as a `supply` (ADR 1952): the operator's `name-template` labels a
-  configuration stating no name, and `as-if-printed`, `as-shown`, `keep-everything`, `no-data-loss`
+  configuration stating no name, and `at-least-a-scan`, `as-shown`, `keep-everything`, `no-data-loss`
   and `state-every-loss` answer it. Two
   configurations stating one name stay refused, because renaming either rewrites text the producer
   wrote; the veraPDF corpus's one witness at this site is that case.

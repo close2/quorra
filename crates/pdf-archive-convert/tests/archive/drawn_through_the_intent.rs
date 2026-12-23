@@ -230,27 +230,23 @@ fn where_an_assumed_press_is_authorised_the_shipped_press_moves_the_drawing_and_
     }
 }
 
-/// The four shipped profiles A780 names, and whether each states the shipped real press.
-const PROFILES: [(&str, &str, bool); 4] = [
+/// The four shipped profiles that write a CMYK output intent for colour nobody characterised.
+const PROFILES: [(&str, &str); 4] = [
     (
-        "as-if-printed",
-        include_str!("../../../../doc/profiles/as-if-printed.toml"),
-        true,
+        "at-least-a-scan",
+        include_str!("../../../../doc/profiles/at-least-a-scan.toml"),
     ),
     (
         "as-shown",
         include_str!("../../../../doc/profiles/as-shown.toml"),
-        false,
     ),
     (
         "no-data-loss",
         include_str!("../../../../doc/profiles/no-data-loss.toml"),
-        false,
     ),
     (
         "state-every-loss",
         include_str!("../../../../doc/profiles/state-every-loss.toml"),
-        false,
     ),
 ];
 
@@ -275,22 +271,18 @@ fn convert_under(source: &[u8], text: &str, target: Target) -> (Converted, Optio
 }
 
 #[test]
-fn each_shipped_profile_states_the_cmyk_intent_the_owner_chose_for_it() {
-    // A780: `as-if-printed`, whose reading is a print scanned back in, states a real press; the
-    // three others state the inks this renderer drew the source through.
-    for (name, text, real_press) in PROFILES {
+fn each_shipped_profile_states_the_inks_the_window_drew_the_page_through() {
+    // An archive shows what the screen showed (`doc/profiles/README.md`), so the intent is the inks
+    // this renderer drew the source through, and a real press is an operator's to name
+    // (`doc/adr/9846`).
+    for (name, text) in PROFILES {
         for target in TARGETS {
             let source = drawing_for(target, "0.2 0.4 0.6 0.1 k 0 0 200 200 re f");
             let (report, _) = convert_under(&source, text, target);
             let sentence = intent_sentence(&report, cmyk_row(target));
-            assert_eq!(
-                sentence.contains("this program ships"),
-                real_press,
-                "{name} at {target:?}: {sentence}"
-            );
-            assert_eq!(
-                sentence.contains("not a physical press"),
-                !real_press,
+            assert!(
+                !sentence.contains("this program ships")
+                    && sentence.contains("not a physical press"),
                 "{name} at {target:?}: {sentence}"
             );
         }
@@ -301,7 +293,7 @@ fn each_shipped_profile_states_the_cmyk_intent_the_owner_chose_for_it() {
 fn the_two_pdf_js_documents_the_shipped_press_moved_draw_as_their_sources_under_as_shown() {
     // Both paint in DeviceCMYK and state no profile; under the shipped real press the first moved
     // by up to 76 levels in every pixel and the second by 7 (ADR 2691 section 1).
-    let (_, text, _) = PROFILES[1];
+    let (_, text) = PROFILES[1];
     for path in [
         "doc/pdf.js/test/pdfs/postscript_type4_many_outputs.pdf",
         "doc/pdf.js/test/pdfs/issue9940.pdf",
@@ -675,7 +667,7 @@ fn a_grey_beside_a_cmyk_intent_draws_as_its_source() {
     let source = part_two_drawing(
         "0 0 0 1 k 0 0 200 100 re f 0 g 0 100 100 100 re f 0.5 g 100 100 100 100 re f",
     );
-    for (name, text, _) in PROFILES {
+    for (name, text) in PROFILES {
         let target = Target::Two(Level::B);
         let (report, output) = convert_under(&source, text, target);
         let output = output.unwrap_or_else(|| panic!("{name}: {}", conversion(&report).render()));

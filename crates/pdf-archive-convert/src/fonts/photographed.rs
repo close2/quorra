@@ -37,12 +37,11 @@
 //!
 //! # The wider gate (A694 item 1)
 //!
-//! Where the profile authorises [`crate::Loss::PageAsImage`] (`as-if-printed`: what a company does when it
-//! prints a letter and scans the print), the first condition is lifted and two populations join
-//! the pages photographed: a page showing a font that any route of this program refused to embed
-//! a face into, and a page holding a fault of its content stream the target refuses
-//! (`super::super::fenced`). The page's text is then named — in the report and in the file's
-//! history — because it is what the photograph turns into pixels.
+//! Where the profile authorises [`crate::Loss::PageAsImage`] (`at-least-a-scan`), the first
+//! condition is lifted and two populations join the pages photographed: a page showing a font that
+//! any route of this program refused to embed a face into, and a page holding a fault of its
+//! content stream the target refuses (`super::super::fenced`). The page's text is then named — in
+//! the report and in the file's history — because it is what the photograph turns into pixels.
 //!
 //! # A tagged document (A707)
 //!
@@ -58,7 +57,7 @@
 //! content is photographed too, and the photograph bakes in the configuration this viewer shows:
 //! the page is interpreted under `pdf_model::view::ViewState::of`, the state the window opens the
 //! document in, which is §8.11.4.3's default configuration as §8.11.4.5 applies it for viewing,
-//! and never under §8.11.4.4's `Print` usage, because a conversion imitates no press (A694
+//! and never under §8.11.4.4's `Print` usage, because the archive shows what the screen shows (A694
 //! item 2). What the photograph discards is each group's other state on that page, so every group
 //! the page's content names (`pdf_model::optional_content::groups_referenced_by_content`) is
 //! recorded by its `/Name` with the state it was drawn in. The annotations stay annotations with

@@ -67,13 +67,14 @@ use appended_pages::{
     type3_widths_may_be_stated,
 };
 pub(super) use appended_pages::{MOST_ATTACHMENTS_AS_PAGES, SUBTYPE_REQUIREMENTS, attached_bytes};
+pub(super) use colour_and_graphics::DEVICE_CMYK_ROWS;
 pub(super) use colour_and_graphics::{
     ASSUMED_INKS, CMYK, DefaultCmyk, Intent, ReplacedDestination, SRGB, SuppliedDestination,
     intent_dictionary, needs_a_profile, output_intent_entries, profile_stream,
     the_destination_object,
 };
 use colour_and_graphics::{
-    DEVICE_CMYK_ROWS, DEVICE_RGB_ROWS, prepare_default_cmyk, prepare_intent, replaced_destination,
+    DEVICE_RGB_ROWS, prepare_default_cmyk, prepare_intent, replaced_destination,
     states_an_output_intent, supplied_destination,
 };
 pub use colour_and_graphics::{DestinationProfile, ProfileSource};
@@ -169,6 +170,13 @@ const NO_PLACE_TO_RECORD_HIDDEN_ON_HOVER: &str = "keeping an annotation whose To
      set with NoView clear, and writing that bit clear, names it in this file's own \
      xmpMM:History, and this document's XMP packet will not take that entry - so the annotation \
      stays as it is and no file is written (doc/adr/8677)";
+
+/// Why an annotation of the `hidden-on-screen` shape was not kept though a configuration answered
+/// the shape with `preserve` (ADR 9848).
+const NO_PLACE_TO_RECORD_HIDDEN_ON_SCREEN: &str = "keeping an annotation whose NoView and Print \
+     are set, and writing NoView clear, names it in this file's own xmpMM:History, and this \
+     document's XMP packet will not take that entry - so the annotation stays as it is and no file \
+     is written (doc/adr/9848)";
 
 /// Why an annotation selecting no appearance was not written drawing nothing though the loss
 /// `unselected-appearance` was authorised.
@@ -1737,6 +1745,8 @@ struct NamedLosses {
     unselected_history: Option<String>,
     /// The `hidden-on-hover` annotations kept with `ToggleNoView` clear.
     hover_history: Option<String>,
+    /// The `hidden-on-screen` annotations kept with `NoView` clear.
+    on_screen_history: Option<String>,
     /// The overprint modes restated over `DeviceCMYK` marks.
     overprint_mode_history: Option<String>,
     /// The states the supplied `/DefaultCMYK` needs set to 0.
@@ -1817,13 +1827,16 @@ impl NamedLosses {
             .then(|| sites::unselected_history(document, input))
             .flatten();
         // The annotations of the `hidden-on-hover` shape kept with `ToggleNoView` clear are named in
-        // the same history, the loss that shape's answer takes (ADR 8677).
-        let hover_history = hidden_annotations.and_then(|hidden| {
-            let citation = input
-                .failures()
-                .find(|judgement| judgement.id == super::in_place::PRINTABLE_AND_VISIBLE)
-                .map_or("", |judgement| judgement.citation.as_str());
-            super::in_place::hover_history(&hidden.hover, citation)
+        // the same history, the loss that shape's answer takes (ADR 8677), and those of the
+        // `hidden-on-screen` shape kept with `NoView` clear beside them (ADR 9848).
+        let flags_citation = input
+            .failures()
+            .find(|judgement| judgement.id == super::in_place::PRINTABLE_AND_VISIBLE)
+            .map_or("", |judgement| judgement.citation.as_str());
+        let hover_history = hidden_annotations
+            .and_then(|hidden| super::in_place::hover_history(&hidden.hover, flags_citation));
+        let on_screen_history = hidden_annotations.and_then(|hidden| {
+            super::in_place::on_screen_history(&hidden.on_screen, flags_citation)
         });
         // The table answers the overprint site with the restatement and the decision turns it into
         // the loss where a DeviceCMYK mark was governed, so the site is asked for by the first.
@@ -1882,6 +1895,7 @@ impl NamedLosses {
             halftone_name_history,
             unselected_history,
             hover_history,
+            on_screen_history,
             overprint_mode_history,
             default_overprint_history,
             as_drawn_history,
@@ -2285,6 +2299,15 @@ impl NumberlessReads {
 }
 
 impl Prepared {
+    /// Whether an annotation of the `hidden-on-screen` shape was not kept because this document's
+    /// packet will not take the entry naming it (ADR 9848).
+    pub(super) fn hidden_on_screen_unrecorded(&self) -> bool {
+        matches!(
+            &self.hidden_annotations,
+            Err(Because::NotBuiltYet(why)) if *why == NO_PLACE_TO_RECORD_HIDDEN_ON_SCREEN
+        )
+    }
+
     /// Whether a `/BM` the blend-mode rows restate is a bare name the standard does not define,
     /// the loss `content-as-drawn` (`doc/adr/3643`).
     pub(super) fn bare_blend_modes(&self) -> bool {
@@ -2684,6 +2707,7 @@ impl Prepared {
             halftone_name_history,
             unselected_history,
             hover_history,
+            on_screen_history,
             overprint_mode_history,
             default_overprint_history,
             as_drawn_history,
@@ -2965,6 +2989,7 @@ impl Prepared {
                 halftone_names: halftone_name_history.as_deref(),
                 unselected: unselected_history.as_deref(),
                 hidden_on_hover: hover_history.as_deref(),
+                hidden_on_screen: on_screen_history.as_deref(),
                 overprint_modes: overprint_mode_history.as_deref(),
                 default_overprint_modes: default_overprint_history.as_deref(),
                 as_drawn: as_drawn_history.as_deref(),
@@ -3159,12 +3184,15 @@ impl Prepared {
             _ => Ok(()),
         };
         let overprint_modes_recorded = press_recorded(overprint_mode_history.as_ref());
-        // An annotation kept at the loss `hidden-on-hover` is kept on the condition that the file's
-        // history names it, so a packet that will not take the entry refuses the flag rewrites
-        // (ADR 8677).
+        // An annotation kept at the loss `hidden-on-hover` or `hidden-on-screen` is kept on the
+        // condition that the file's history names it, so a packet that will not take the entry
+        // refuses the flag rewrites (ADR 8677, ADR 9848).
         let hidden_annotations = match hidden_annotations {
             Ok(_) if hover_history.is_some() && !recorded_it => {
                 Err(Because::NotBuiltYet(NO_PLACE_TO_RECORD_HIDDEN_ON_HOVER))
+            }
+            Ok(_) if on_screen_history.is_some() && !recorded_it => {
+                Err(Because::NotBuiltYet(NO_PLACE_TO_RECORD_HIDDEN_ON_SCREEN))
             }
             hidden_annotations => hidden_annotations,
         };

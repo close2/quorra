@@ -60,7 +60,7 @@ fn object_six(output: &[u8]) -> Object {
 #[test]
 fn the_shipped_profiles_and_state_every_loss_take_the_loss_and_no_data_loss_does_not() {
     for target in TARGETS {
-        for profile in ["as-if-printed", "as-shown", "state-every-loss"] {
+        for profile in ["at-least-a-scan", "as-shown", "state-every-loss"] {
             assert!(
                 authorised_by(profile, target).grants(Loss::UndecodableStream),
                 "{profile} at {target}"
@@ -79,7 +79,7 @@ fn an_image_and_a_form_no_reader_decodes_are_written_as_forms_drawing_nothing() 
         (IMAGE, UndecodableRole::Image),
         (FORM, UndecodableRole::Form),
     ] {
-        for profile in ["as-if-printed", "as-shown", "state-every-loss"] {
+        for profile in ["at-least-a-scan", "as-shown", "state-every-loss"] {
             for target in TARGETS {
                 let source = painting(target, dict);
                 let (report, output) = convert(&source, target, authorised_by(profile, target));
@@ -130,7 +130,7 @@ fn a_content_stream_no_reader_decodes_is_written_holding_no_operator() {
             ..base(target)
         }
         .build();
-        let (report, output) = convert(&source, target, authorised_by("as-if-printed", target));
+        let (report, output) = convert(&source, target, authorised_by("at-least-a-scan", target));
         let output = written(&report, output);
         assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
         assert!(
@@ -182,7 +182,7 @@ fn an_image_another_names_as_its_mask_keeps_the_refusal() {
         ..base(target)
     }
     .build();
-    let (report, output) = convert(&source, target, authorised_by("as-if-printed", target));
+    let (report, output) = convert(&source, target, authorised_by("at-least-a-scan", target));
     assert!(output.is_none(), "nothing is written");
     assert!(matches!(
         decision(&report, ROW),
@@ -205,7 +205,7 @@ fn a_filter_named_in_an_object_that_does_not_parse_is_refused_on_the_filter_row(
             ..base(target)
         }
         .build();
-        let (report, output) = convert(&source, target, authorised_by("as-if-printed", target));
+        let (report, output) = convert(&source, target, authorised_by("at-least-a-scan", target));
         assert!(output.is_none(), "{target}: nothing is written");
         let Decision::Refused(Because::NotBuiltYet(because)) = decision(&report, ROW) else {
             panic!("{target}: {:?}", decision(&report, ROW));
@@ -280,7 +280,7 @@ fn an_icc_profile_no_reader_decodes_is_written_as_the_profile_of_the_space_it_wa
         ("/N 4 /Alternate /DeviceCMYK", "1 0 0 0.2", ASSUMED_INKS),
         ("/N 3", "0.2 0.4 0.9", SRGB),
     ] {
-        for profile in ["as-if-printed", "as-shown"] {
+        for profile in ["at-least-a-scan", "as-shown"] {
             for target in TARGETS {
                 let source = filling_in_a_profile(target, dict, colour);
                 let (report, output) = convert(&source, target, authorised_by(profile, target));
@@ -332,7 +332,7 @@ fn an_icc_profile_of_one_component_or_another_alternate_keeps_the_refusal() {
         ),
     ] {
         let source = filling_in_a_profile(target, dict, colour);
-        let (report, output) = convert(&source, target, authorised_by("as-if-printed", target));
+        let (report, output) = convert(&source, target, authorised_by("at-least-a-scan", target));
         assert!(output.is_none(), "{dict}: nothing is written");
         let Decision::Refused(Because::NotBuiltYet(because)) = decision(&report, ROW) else {
             panic!("{dict}: {:?}", decision(&report, ROW));

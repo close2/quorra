@@ -10,7 +10,7 @@
 //! on it rather than one this program ships. The CJK pack and the re-keying routes embed another
 //! face, so the archive shows other shapes than the window did, which is the loss `machine-face`.
 //! This route embeds the face that was drawn instead, as ADR 2773 does for a simple font, and only
-//! where the profile withholds that loss (ADR 2774), so `as-if-printed` keeps the face every
+//! where the profile withholds that loss (ADR 2774), so `at-least-a-scan` keeps the face every
 //! machine would write.
 //!
 //! # How the program is written

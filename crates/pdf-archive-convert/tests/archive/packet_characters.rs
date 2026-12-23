@@ -7,7 +7,7 @@
 //! leaves the character off the page, lays the rest of the packet out, and lists the character on
 //! the statement page by its code point, its count and its byte offsets. ISO 32000-2 §7.2.3's line
 //! breaks are not control characters to it: the layout reads them as end-of-line markers.
-//! `as-if-printed` names `on-failure = "discard"` (`doc/adr/3141`): the character is left off the
+//! `at-least-a-scan` names `on-failure = "discard"` (`doc/adr/3141`): the character is left off the
 //! same page and named in the report and `xmpMM:History`, with no statement page. `no-data-loss`
 //! names no second step and keeps the face search's refusal, and a character outside C0 keeps it
 //! under every profile.
@@ -19,7 +19,7 @@ use pdf_syntax::{Document, Limits};
 
 const STATE_EVERY_LOSS: &str = include_str!("../../../../doc/profiles/state-every-loss.toml");
 const NO_DATA_LOSS: &str = include_str!("../../../../doc/profiles/no-data-loss.toml");
-const AS_IF_PRINTED: &str = include_str!("../../../../doc/profiles/as-if-printed.toml");
+const AS_IF_PRINTED: &str = include_str!("../../../../doc/profiles/at-least-a-scan.toml");
 
 const WELL_FORMED: &str = "metadata/xmp-packets-well-formed";
 

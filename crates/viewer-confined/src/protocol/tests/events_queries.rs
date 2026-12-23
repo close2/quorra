@@ -489,7 +489,7 @@ fn every_carried_event_round_trips() {
 fn a_conversion_s_grant_crosses_without_the_document_s_bytes() {
     let asked = viewer_core::Archiving {
         target: pdf_archive::Target::parse("2b").expect("a target"),
-        profile: "as-if-printed".to_owned(),
+        profile: "at-least-a-scan".to_owned(),
     };
     let sent = Event::Archiving {
         document: DocumentId(7),

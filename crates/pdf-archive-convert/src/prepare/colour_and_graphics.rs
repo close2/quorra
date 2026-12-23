@@ -42,7 +42,7 @@ pub(crate) const CMYK: &[u8] = include_bytes!("../../../../data/icc/GRACoL2006_C
 /// The owner's answer A780: an archive that licenses `DeviceCMYK` its source never characterised
 /// states the inks the source was drawn with, so that it draws as the source did, here and in a
 /// reader that follows the profile; only a profile that accepts an assumed real press
-/// (`press-assumed`, which `as-if-printed` authorises) states [`CMYK`] instead (ADR 2701). Checked
+/// (`press-assumed`, which no shipped profile authorises) states [`CMYK`] instead (ADR 2701). Checked
 /// in, and regenerated and compared by a test of `pdf-colour`'s, so nothing computes it at run
 /// time. `static` data, like the other two.
 pub(crate) const ASSUMED_INKS: &[u8] =
@@ -210,7 +210,7 @@ pub(super) const DEVICE_RGB_ROWS: [&str; 2] = [
 /// The same two subclauses. `DeviceGray` has rows of its own and they are deliberately absent
 /// from both lists: each part licenses grey through a PDF/A output intent of *any* family, so a
 /// grey page asks nothing of the choice below.
-pub(super) const DEVICE_CMYK_ROWS: [&str; 2] = [
+pub(crate) const DEVICE_CMYK_ROWS: [&str; 2] = [
     "graphics/device-cmyk-needs-a-default-or-a-cmyk-output-intent",
     "graphics/device-cmyk-needs-a-default-a-blending-space-or-a-cmyk-output-intent",
 ];
@@ -241,8 +241,8 @@ pub(super) const DEVICE_CMYK_ROWS: [&str; 2] = [
 ///
 /// **Which CMYK profile** is the owner's answer A780 (ADR 2701): [`ASSUMED_INKS`], which states
 /// the inks this renderer drew the source through, unless the profile in force authorises the
-/// loss `press-assumed` — a real press assumed for colour the file never characterised, which
-/// `as-if-printed` accepts as what a print scanned back in would show — and then [`CMYK`], or the
+/// loss `press-assumed` — a real press assumed for colour the file never characterised, which an
+/// operator's profile may accept and no shipped one does (`doc/adr/9846`) — and then [`CMYK`], or the
 /// operator's own press where their configuration names one, which stands in for [`CMYK`] and for
 /// nothing else (`doc/questions/A784`, `doc/adr/2705`).
 fn shipped_for<'a>(

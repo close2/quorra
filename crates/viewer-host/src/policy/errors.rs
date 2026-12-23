@@ -143,7 +143,7 @@ pub enum WordError {
     },
     /// [`ARCHIVE`]'s value is not a target and a profile with a colon between them.
     #[error(
-        "{ARCHIVE} wants <target>:<profile>, as in 2b:as-if-printed; the targets are 2b, 2u, 2a, \
+        "{ARCHIVE} wants <target>:<profile>, as in 2b:at-least-a-scan; the targets are 2b, 2u, 2a, \
          4, 4f and 4e, and the profiles are {}",
         pdf_archive_convert::profiles::names()
     )]

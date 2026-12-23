@@ -1211,7 +1211,7 @@ fn shift_a_converts_in_the_worker_and_the_file_beside_the_document_reads_back() 
         &document,
     )
     .expect("the application note is copied");
-    let asked = viewer_host::archiving::chosen("2b:as-if-printed").expect("a shipped profile");
+    let asked = viewer_host::archiving::chosen("2b:at-least-a-scan").expect("a shipped profile");
     let mut app = window_on(&document, viewer_host::ReaderWords::default());
     app.archive = Some(asked.clone());
     app.modifiers_changed(ModifiersState::SHIFT);

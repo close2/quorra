@@ -203,7 +203,7 @@ fn a_page_appended_beside_a_kid_that_names_nothing_stays_in_the_tree() {
 
 #[test]
 fn marks_relocated_onto_a_photographed_page_are_drawn_over_the_photograph() {
-    // `as-if-printed` takes both losses: the content stream's undefined operator has the page
+    // `at-least-a-scan` takes both losses: the content stream's undefined operator has the page
     // photographed, and the `Sound` annotation's appearance goes onto the page it was on.
     for target in TARGETS {
         let source = Conforming {
@@ -218,7 +218,7 @@ fn marks_relocated_onto_a_photographed_page_are_drawn_over_the_photograph() {
         }
         .build();
         let label = format!("photographed {target}");
-        let (report, output) = in_one_pass(&source, &shipped("as-if-printed", target), &label);
+        let (report, output) = in_one_pass(&source, &shipped("at-least-a-scan", target), &label);
         assert_eq!(conversion(&report).photographed.len(), 1, "{label}");
         assert_eq!(conversion(&report).preserved.len(), 1, "{label}");
         assert!(is_yellow(colour_at(&output, 40, 50)), "{label}: the marks");
@@ -269,7 +269,8 @@ fn a_resource_taken_out_of_a_page_stays_out_when_marks_are_relocated_onto_it() {
             ("inherited", inherited, 0),
         ] {
             let label = format!("resource {shape} {target}");
-            let (report, output) = in_one_pass(&source, &shipped("as-if-printed", target), &label);
+            let (report, output) =
+                in_one_pass(&source, &shipped("at-least-a-scan", target), &label);
             assert_eq!(
                 conversion(&report).removed_unreferenced_resources.len(),
                 taken_out,
@@ -493,7 +494,7 @@ fn an_element_that_loses_a_photographed_pages_leaf_still_gains_the_appended_page
         ..Conforming::part_two()
     }
     .build();
-    let plan = laying_out_the_note(shipped("as-if-printed", target));
+    let plan = laying_out_the_note(shipped("at-least-a-scan", target));
     let (report, output) = in_one_pass(&source, &plan, "untagged and extended");
     assert_eq!(conversion(&report).photographed.len(), 1);
     let document = opened(&output);

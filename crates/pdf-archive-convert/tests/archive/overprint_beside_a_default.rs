@@ -10,7 +10,7 @@
 //! which applies the mode to `DeviceCMYK` marks, makes that a press's change and the loss
 //! `doc/adr/1978` names. §11.7.4.3's special blend mode is the one place this reader composites by
 //! the mode, so a mark blended in four components keeps the refusal under every profile but
-//! `as-if-printed`, which photographs its page at 2b and part 4 alike (`doc/adr/3358`, ADR 6821).
+//! `at-least-a-scan`, which photographs its page at 2b and part 4 alike (`doc/adr/3358`, ADR 6821).
 
 use super::{
     ArchivePlan, Authorisations, Conforming, Decision, Flavour, Level, Loss, Losses, Rewrite, SRGB,
@@ -19,9 +19,9 @@ use super::{
 };
 use std::fmt::Write as _;
 
-const AS_IF_PRINTED: &str = include_str!("../../../../doc/profiles/as-if-printed.toml");
+const AS_IF_PRINTED: &str = include_str!("../../../../doc/profiles/at-least-a-scan.toml");
 const AS_SHOWN: &str = include_str!("../../../../doc/profiles/as-shown.toml");
-const NO_DATA_LOSS: &str = include_str!("../../../../doc/profiles/no-data-loss.toml");
+const KEEP_EVERYTHING: &str = include_str!("../../../../doc/profiles/keep-everything.toml");
 
 /// ISO 19005-4 section 6.2.4.3's `DeviceCMYK` row.
 const ROW: &str = "graphics/device-cmyk-needs-a-default-a-blending-space-or-a-cmyk-output-intent";
@@ -75,17 +75,11 @@ fn source(base: Conforming, page: &str) -> Vec<u8> {
 #[test]
 fn the_default_is_written_with_the_mode_zeroed_as_the_named_loss_under_both_shipped_profiles() {
     // Section 6.2.4.3's default makes the mark ICCBased (§8.6.5.6), so section 6.2.4.2 holds only
-    // with the state at mode 0. Both shipped profiles accept `overprint-mode`; `as-if-printed`'s
-    // default is the shipped press, a loss of its own beside it (ADR 2518), and `as-shown`'s the
-    // inks, which lose nothing else (ADR 2747).
+    // with the state at mode 0. Both shipped profiles accept `overprint-mode`, and both write the
+    // inks as the default, which lose nothing else (ADR 2747, ADR 9846).
     let target = Target::Four(Flavour::Plain);
-    for (text, losses) in [
-        (
-            AS_IF_PRINTED,
-            Losses::one(Loss::PressAssumed).with(Loss::OverprintMode),
-        ),
-        (AS_SHOWN, Losses::one(Loss::OverprintMode)),
-    ] {
+    let losses = Losses::one(Loss::OverprintMode);
+    for text in [AS_IF_PRINTED, AS_SHOWN] {
         let (report, output) =
             convert_with_plan(&source(Conforming::default(), ""), &planned(text, target));
         assert_eq!(
@@ -112,13 +106,13 @@ fn the_default_is_written_with_the_mode_zeroed_as_the_named_loss_under_both_ship
 
 #[test]
 fn a_profile_that_does_not_accept_the_loss_leaves_it_unauthorised() {
-    // `no-data-loss` authorises no `overprint-mode`, so the mode stays and nothing is written. The
+    // `keep-everything` authorises no `overprint-mode`, so the mode stays and nothing is written. The
     // one state can be written 0, so what stands in the way is the loss and not the state: the row
     // is that loss unauthorised, which the report gives with its flag (ADR 6774).
     let target = Target::Four(Flavour::Plain);
     let (report, output) = convert_with_plan(
         &source(Conforming::default(), ""),
-        &planned(NO_DATA_LOSS, target),
+        &planned(KEEP_EVERYTHING, target),
     );
     assert!(output.is_none(), "nothing is written");
     assert_eq!(
@@ -174,7 +168,7 @@ fn with_no_profile_the_loss_is_unauthorised_and_the_loss_alone_writes_the_file()
 #[test]
 fn a_mark_blended_in_four_components_has_its_page_photographed_under_as_if_printed() {
     // §11.7.4.3: in a page group blending in DeviceCMYK this reader composites the DeviceCMYK mark
-    // by the mode, so writing it 0 would move the window (`doc/adr/1978`). `as-if-printed` keeps
+    // by the mode, so writing it 0 would move the window (`doc/adr/1978`). `at-least-a-scan` keeps
     // that page as a print scanned back in would: photographed as drawn, the composite by the mode
     // included, its content stream and group gone with the mark (`doc/adr/3358`).
     let target = Target::Four(Flavour::Plain);
@@ -442,4 +436,49 @@ fn part_two_keeps_the_refusal_of_a_mark_blended_in_four_components_under_as_show
     );
     let sentence = not_built_sentence(&report, ROW_PART_TWO);
     assert!(sentence.contains("overprint mode 1"), "{sentence}");
+}
+
+#[test]
+fn the_mode_written_zero_beside_a_default_is_stated_on_the_page_of_each_stating_profile() {
+    // The profile asks for `overprint-mode` on the appended page, and beside a DefaultCMYK the loss
+    // is taken at section 6.2.4.3's DeviceCMYK row rather than at section 6.2.4.2's: the page names
+    // the row that took it, with the loss.
+    for name in ["state-every-loss", "no-data-loss"] {
+        let target = Target::Four(Flavour::Plain);
+        let text = pdf_archive_convert::profiles::named(name)
+            .expect("a shipped profile")
+            .text;
+        let (report, output) =
+            convert_with_plan(&source(Conforming::default(), ""), &planned(text, target));
+        let output = output.unwrap_or_else(|| panic!("{name}: {}", conversion(&report).render()));
+        assert_eq!(
+            holds(&output, target).verdict(),
+            Verdict::Conforms,
+            "{name}"
+        );
+        assert!(
+            matches!(
+                decision(&report, ROW),
+                Decision::Authorised { losses, .. } if losses == Losses::one(Loss::OverprintMode)
+            ),
+            "{name}: {}",
+            conversion(&report).render()
+        );
+        let statement = conversion(&report)
+            .statement
+            .clone()
+            .unwrap_or_else(|| panic!("{name}: no statement: {}", conversion(&report).render()));
+        assert!(
+            statement.sites.contains(&ROW),
+            "{name}: {:?}",
+            statement.sites
+        );
+        let page = super::statement::stated(&output, &statement);
+        for fact in [format!("Requirement: {ROW}"), "overprint-mode".to_owned()] {
+            assert!(
+                super::statement::holds_fact(&page, &fact),
+                "{name}: {fact}: {page}"
+            );
+        }
+    }
 }

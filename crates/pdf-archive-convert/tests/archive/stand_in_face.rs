@@ -55,7 +55,7 @@ fn a_note_set_in_the_stand_in_is_written_as_drawn_under_the_loss_stand_in_face()
         (Target::Four(Flavour::Plain), APPEARANCE_PART_FOUR),
     ] {
         let source = a_note_in_an_undefined_font("Phil Smith", target);
-        let (report, output) = convert_with_plan(&source, &under("as-if-printed", target));
+        let (report, output) = convert_with_plan(&source, &under("at-least-a-scan", target));
         assert_eq!(
             decision(&report, row),
             Decision::Authorised {
@@ -95,7 +95,7 @@ fn a_note_set_in_the_stand_in_is_written_as_drawn_under_the_loss_stand_in_face()
 fn a_stand_in_beside_another_shortfall_is_refused_as_partial() {
     let target = Target::Two(Level::B);
     let source = a_note_in_an_undefined_font(&"a".repeat(17_000), target);
-    let (report, output) = convert_with_plan(&source, &under("as-if-printed", target));
+    let (report, output) = convert_with_plan(&source, &under("at-least-a-scan", target));
     assert!(output.is_none(), "a partial rendering is not frozen in");
     let Decision::Refused(Because::TheFence(because)) = decision(&report, APPEARANCE_PART_TWO)
     else {

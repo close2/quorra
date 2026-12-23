@@ -1296,7 +1296,8 @@ pub enum Rewrite {
     ///
     /// An over-sized box is therefore already its intersection with the media box to every
     /// conforming processor, and where that intersection is what the default would give the
-    /// entry carried no information a reader used. Where the two differ the removal costs
+    /// entry carried no information a reader used. A crop box that narrows the page is written
+    /// as that intersection instead of removed. Where the two differ the rewrite costs
     /// [`super::Loss::PageBoundary`] and the caller authorises it. A failing **media box** is
     /// neither: Table 31 requires it, so there is no default to fall back to. Its page is
     /// restated in larger units instead — Table 31's `/UserUnit` multiplied, every box divided,
@@ -1817,8 +1818,8 @@ impl Rewrite {
                  form XObject constructed from the entries its own subtype clause states; a push \
                  button's /N is a subdictionary holding that form alone, with the AS selecting it; \
                  a check box's or radio button's that states no caption is a subdictionary of the \
-                 states its AS and section 12.7.5.2.3 name, each drawing nothing, as this viewer \
-                 draws it"
+                 states its AS and section 12.7.5.2.3 name, each drawing the border and \
+                 background it states, or nothing where it states neither, as this viewer draws it"
             }
             Self::SubstituteFontProgram => {
                 "a font the file renders and does not embed gains one of the faces this program \
@@ -2190,7 +2191,8 @@ impl Rewrite {
             Self::PageBoundaryRemoved => {
                 "a page loses the optional crop, bleed, trim or art box entry whose size ISO \
                  19005-2 section 6.1.13 does not admit, so that ISO 32000-2 \u{a7}14.11.2.1's \
-                 own default states that boundary instead; a page whose media box it does not \
+                 own default states that boundary instead, a crop box that narrows the page \
+                 written as the box this viewer shows, within the limit; a page whose media box it does not \
                  admit is restated in larger units under \u{a7}7.7.3.3's /UserUnit, its content \
                  bracketed by the matching cm, and one with a side of no length is written as the \
                  box this viewer draws the page on; a page whose media box, or crop, bleed, trim \
@@ -4949,14 +4951,15 @@ impl Rewriter<'_> {
                 && self
                     .substitutes
                     .is_some_and(|substitutes| !substitutes.recorded().is_empty()))
-            // An annotation kept at the loss `hidden-on-hover` is kept on the condition that the
-            // file's history names it (ADR 8677), under whichever of the three flag rewrites kept it.
+            // An annotation kept at the loss `hidden-on-hover` or `hidden-on-screen` is kept on the
+            // condition that the file's history names it (ADR 8677, ADR 9848), under whichever of
+            // the three flag rewrites kept it.
             || ((self.wants(Rewrite::AnnotationFlagsByShape)
                 || self.wants(Rewrite::HiddenAnnotationRemoved)
                 || self.wants(Rewrite::HiddenAnnotationShown))
                 && self
                     .hidden_annotations
-                    .is_some_and(|hidden| !hidden.hover.is_empty()))
+                    .is_some_and(HiddenAnnotations::names_a_kept_loss))
     }
 }
 
@@ -5202,11 +5205,16 @@ fn normal_appearance(
     out: &mut Dictionary,
 ) -> Object {
     if let Some(states) = appearances.blank_toggles.get(&id) {
-        // A toggle's `/N` is one entry per state, each here the stream drawing nothing,
-        // under the names its `/AS` and §12.7.5.2.3 state (ADR 3340).
+        // A toggle's `/N` is one entry per state, each here the one stream that
+        // draws no mark of the state, under the names its `/AS` and §12.7.5.2.3 state (ADR 3340).
         let mut subdictionary = Dictionary::new();
         for state in states {
             subdictionary.insert(Name::new(state.clone()), Object::Reference(stream));
+        }
+        // Table 166 requires `/AS` beside a subdictionary, and without one a reader selects no
+        // stream and draws nothing. `Off` stands alone only where the widget states no on state.
+        if let [off] = states.as_slice() {
+            out.insert(Name::new(&b"AS"[..]), Object::Name(Name::new(off.clone())));
         }
         Object::Dictionary(subdictionary)
     } else if appearances.push_buttons.contains(&id) {

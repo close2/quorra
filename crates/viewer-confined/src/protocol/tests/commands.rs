@@ -292,7 +292,7 @@ fn every_carried_command_round_trips() {
         // ISO 19005's conversion, asked of the worker's policy (ADR 4444).
         Command::Archive(viewer_core::Archiving {
             target: pdf_archive::Target::parse("4f").expect("a target"),
-            profile: "as-if-printed".to_owned(),
+            profile: "at-least-a-scan".to_owned(),
         }),
         // Both of the save-a-copy question's answers (ADR 4331).
         Command::SaveFreshCopy {

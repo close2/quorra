@@ -200,7 +200,7 @@ profiles answer it with `preserve` (ADR 1942).
   once-only same-page membership and no extra relationships (ADRs 2218–2219);
   other linked structures remain refused. Missing F keeps the independent
   flags-entry-present policy.
-- **`as-if-printed` keeps what a forbidden annotation drew** (ADR 8942). Its four rows (the two
+- **`at-least-a-scan` keeps what a forbidden annotation drew** (ADR 8942). Its four rows (the two
   subtype rows, 3D, file attachment) answer `preserve`, `placement = "append"`, `on-failure =
   "discard"`: the annotation goes, its normal appearance stays where §12.5.5 had it, and an
   annotation whose marks no page can carry (no producer's appearance stream, no rectangle, no page
@@ -213,7 +213,7 @@ profiles answer it with `preserve` (ADR 1942).
   carries no face and §9.5's NOTE 5 leaves the face of such a font to the processor, so embedding
   the shipped face loses nothing the file states. What it loses is what this viewer's window
   showed on this machine: the machine's shapes. A printed copy carries whatever face the machine
-  that printed it had, so `as-if-printed` answers the loss `machine-face` with `discard`. `as-shown`
+  that printed it had, so `at-least-a-scan` answers the loss `machine-face` with `discard`. `as-shown`
   keeps `stop`, since the window drew those shapes. No owner's word is needed: an operator who
   wants the machine's shapes kept names that face with `--font`, which is already the statement
   §9.9.1 asks for. Where the page shows a code the shipped face lacks, a mark would be lost, and
@@ -221,7 +221,7 @@ profiles answer it with `preserve` (ADR 1942).
   restating — on this machine, every TrueType font whose name `substitute::find` matches to an
   installed face — is the same loss and is named by it (ADR 2279, which has the census).
 - **Pol.pdf's `DeviceCMYK`** is answered. Part 2 takes the inks' `ICCBased` `/DefaultCMYK` (a
-  statement within a level) or, under `as-if-printed`, the shipped press as `press-assumed`; the
+  statement within a level) or, under `at-least-a-scan`, the shipped press as `press-assumed`; the
   §10.4.2.5 `DeviceN` default is written only where neither can be, as the loss `cmyk-by-formula`
   (ADR 4065). The renderer's route stays: §10.3.2 and §10.4.2.1 rank an ICC route above the formula
   (ADR 8421). At part 4 the same page takes the same default beside its RGB intent (ADR 2747).
@@ -260,7 +260,7 @@ groups, in the order a slot should take them:
    `annotations/printable-and-visible` under `as-shown` at part 4: an annotation whose flags, read
    without an `Invisible` bit Table 167 gives no meaning on a standard subtype, already pass is kept
    with that bit cleared, whatever the configured shapes answer (ADR 8605; veraPDF's
-   `6-3-2-t02-fail-a` converts). `as-if-printed`'s site-wide removal keeps it the same way, and
+   `6-3-2-t02-fail-a` converts). `at-least-a-scan`'s site-wide removal keeps it the same way, and
    where it then removes nothing the row is mechanical (ADR 8621). `-e`'s ToggleNoView beside a clear
    NoView is the flag shape `hidden-on-hover`, which both shipped profiles answer `preserve`
    (`doc/questions/A2551`, ADR 8677): the bit is cleared, the line stays drawn and printed, and the
@@ -271,7 +271,7 @@ groups, in the order a slot should take them:
    overshoot, and this reader draws Type 1 unhinted, so `pdf_font::type1::with_format_followed` writes
    the largest six-place decimal within it, or adds the entry where section 5.6's default is past it,
    and the row loses `content-as-drawn`. Proved on the eight sources: a copy changed in `BlueScale`
-   alone draws all 553 pages byte-equal. Six convert under `as-if-printed`. `issue845r` (a `seac`
+   alone draws all 553 pages byte-equal. Six convert under `at-least-a-scan`. `issue845r` (a `seac`
    departure) and `3253-Article…` (a real `BlueShift`) join ADR 8023's singletons, refused by name.
    **Built: `metadata/extension-schemas-embedded`'s qualified values** (ADR 8806). The 13 files'
    `desc:version` is a qualified text (ISO 16684-1 section 7.8), which the type namer read as a structure
@@ -322,7 +322,7 @@ groups, in the order a slot should take them:
    was the other: ADR 2115 writes it as a form that draws nothing.)
 3. **The colour family the profile in hand cannot answer.** `DeviceCMYK`, or a group blending in
    it, beside an RGB intent at part 4, and such a group at part 2. **Part 4's `DeviceCMYK` row is
-   answered under `as-if-printed`** by the loss `press-assumed`: the CMYK profile this program ships
+   answered under `at-least-a-scan`** by the loss `press-assumed`: the CMYK profile this program ships
    is written as the `/DefaultCMYK` and named in the report and in `xmpMM:History` (A694 item 2,
    ADR 2518), or the operator's own press where their configuration's `[profile] press` names one
    (A784, ADRs 2704 and 2705); `as-shown` stops there, and a group at part 2 keeps its refusal,
@@ -342,7 +342,7 @@ groups, in the order a slot should take them:
    A Level U font showing a code the file states no character for, which reports `not-this-target`
    (ADR 8485: veraPDF's eight 6.2.11.7.2 witnesses).
 5. **Losses both profiles leave at `stop` by their yardstick.** Transfer functions, halftones under
-   `as-if-printed`, image interpolation: section 3's argument stands, and an operator's
+   `at-least-a-scan`, image interpolation: section 3's argument stands, and an operator's
    `--authorise` answers each.
 6. **`not-built-yet` sites each reached by one to three witnesses**: the JPEG 2000 rows (a
    component deeper than sixteen bits is written back as JPEG 2000, ADR 2484; the corpora's
@@ -365,17 +365,17 @@ names as `FAILED` any document the verb errors or panics on. Its counts are `doc
 Its largest refusal, a standard font stating no descriptor, is built (ADR 2146), and so is the
 Table 124 pairing a shipped face of the other kind met (ADR 2147). `fonts/font-programs-embedded`
 no longer refuses over the viewer's horizontal fitting: removing it is the loss
-`substitute-stretch` on every route that embeds the shipped face (A566, ADR 2262), `as-if-printed`
+`substitute-stretch` on every route that embeds the shipped face (A566, ADR 2262), `at-least-a-scan`
 discards it and `as-shown` stops on it, and one decision names it beside `machine-face` where a
 document needs both. Of ADR 2179's eight, four convert; the other three failed the output's second
 verdict on a font rule the fitting refusal had hidden, each the converter's, and now convert under
-`as-if-printed` (ADR 2278): a `Differences` array naming `.notdef` is restated once the dictionary
+`at-least-a-scan` (ADR 2278): a `Differences` array naming `.notdef` is restated once the dictionary
 is `TrueType`, and a descriptor flagged Symbolic beside the Latin encoding it is given says
 Nonsymbolic. The two Symbol refusals had a missing
 code-to-name table when TrueType became CFF; stating the source selections clears that font
 refusal, while their independent content-stream fences remain. The direct-resource and
 machine-face cases were addressed in ADR 2162; `machine-face` remains a named loss, accepted by
-`as-if-printed` and stopped by `as-shown`.
+`at-least-a-scan` and stopped by `as-shown`.
 The sixteen refused because "no face this program ships has a glyph" were no script: fifteen show
 a code their own encoding sends to `.notdef` — unnamed (a line feed, a control code, Annex D.6's
 unencoded 0200–0215) or `.notdef` written into `/Differences` — and one shows `Delta`, which the
@@ -417,7 +417,7 @@ edition's other structured types are held to their fields the same way, and part
 a stream that is no profile short of the signature as part 2's does (ADR 2318); neither corpus holds
 a structure of the new types outside its fields.
 
-The next refusal by count under `as-if-printed`, `annotations/normal-appearance-shape`'s pdf.js
+The next refusal by count under `at-least-a-scan`, `annotations/normal-appearance-shape`'s pdf.js
 documents, was a push button's single normal appearance stream in every one, which the census's
 sentence had named as a subdictionary with no `/AS`: a push button's stream is now the one entry of a
 subdictionary its new `/AS` selects (ADR 2319), and the check box and radio button half keeps a
@@ -458,7 +458,7 @@ is given the identification schema whether or not a row asked for it (ADR 2455).
 
 The CJK pack is a second download, so the census counts a collection's font refused as the pack's
 absence unless `QUORRA_CJK_PACK` names it, and its first line now says which (ADR 2460). With the
-pack, of the thirteen pdf.js documents refused for its absence nine convert under `as-if-printed`,
+pack, of the thirteen pdf.js documents refused for its absence nine convert under `at-least-a-scan`,
 two stop on an independent fence row, and the last two convert once a descendant stating no
 descriptor, or sharing one at other widths, is given a descriptor of its own (ADR 2461).
 
@@ -499,12 +499,10 @@ encrypted source, a signed one, a direct page and a page that does not parse who
 refusal, each by name, with the elegant remedy written down in the ADR; `optimize` and `redact` keep
 the decline.
 
-**`as-if-printed` is "as if printed and scanned"** (the owner, A694 item 2): the profile is a lower
-bound on what may be lost if a company printed the document and scanned the print. It never tells the
-converter to imitate printing, and its one assumed press (`press-assumed`) is a loss the report
-and the file's history name (ADR 2518 section 2), not a simulation. `as-shown`'s route to the same row, this reader's
-assumed inks written as an ICC table, is built: `pdf_colour`'s `assumed_inks_profile` writes it and every
-profile but `as-if-printed` states it (ADR 2700, which met ADR 2519's deferral).
+**What a profile is** is `doc/profiles/README.md`'s to say. The `DeviceCMYK` rows are answered by this
+reader's assumed inks written as an ICC table: `pdf_colour`'s `assumed_inks_profile` writes it and
+every shipped profile states it (ADR 2700); the assumed press, `press-assumed`, is the press's
+mitigation, for a profile an operator writes (ADR 2518, ADR 9846).
 
 **The output check sees a `DeviceCMYK` mark a `/DefaultCMYK` makes `ICCBased`** (ADR 2541): the
 survey resolves the default per content stream from the resources that stream reads, and

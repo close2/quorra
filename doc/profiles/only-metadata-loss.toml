@@ -17,7 +17,6 @@
 [profile]
 name = "only-metadata-loss"
 sentence = "Metadata may be lost. Nothing else may be."
-catalogue = "doc/pdf-a-mitigations.md"
 default = "stop"
 
 # ---------------------------------------------------------------------------------------------

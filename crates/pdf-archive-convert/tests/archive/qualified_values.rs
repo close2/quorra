@@ -80,7 +80,7 @@ fn an_ordered_array_of_them_fails_the_schema_alone_and_converts_by_removing_the_
     let source = identifiers("Seq");
     assert!(!fails(&source, DATA_MODEL));
     assert!(fails(&source, KNOWN_SCHEMAS));
-    for profile in ["as-shown", "as-if-printed"] {
+    for profile in ["as-shown", "at-least-a-scan"] {
         let (report, output) = convert_with_plan(&source, &under(profile));
         let output = output.unwrap_or_else(|| {
             panic!(

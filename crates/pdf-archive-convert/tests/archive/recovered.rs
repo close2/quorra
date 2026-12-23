@@ -244,7 +244,7 @@ fn the_loss_withheld_leaves_the_refusal_where_it_was() {
 fn the_shipped_profiles_authorise_it_and_the_others_do_not() {
     let directory = concat!(env!("CARGO_MANIFEST_DIR"), "/../../doc/profiles/");
     for (profile, expected) in [
-        ("as-if-printed", true),
+        ("at-least-a-scan", true),
         ("as-shown", true),
         ("refuse-any-loss", false),
         ("keep-everything", false),
@@ -1295,16 +1295,16 @@ fn a_page_not_held_asked_as_append_statement_is_stated_with_both_counts_on_the_a
 }
 
 #[test]
-fn as_if_printed_and_the_two_stating_profiles_take_a_page_not_held() {
-    // A727 names as-if-printed of the two profiles that take recovered-structure, and A757 adds
-    // state-every-loss and no-data-loss; as-shown keeps the refusal, and so does every profile
-    // that rebuilds nothing.
+fn every_profile_that_takes_a_rebuilt_structure_takes_a_page_not_held() {
+    // A page the file states and does not hold is one no window showed, so refusing the pages it
+    // does hold shows less than converting them (A727, A757, ADR 9849). The profiles that rebuild
+    // nothing keep the refusal.
     let directory = concat!(env!("CARGO_MANIFEST_DIR"), "/../../doc/profiles/");
     for (profile, expected) in [
-        ("as-if-printed", true),
+        ("at-least-a-scan", true),
         ("state-every-loss", true),
         ("no-data-loss", true),
-        ("as-shown", false),
+        ("as-shown", true),
         ("refuse-any-loss", false),
         ("keep-everything", false),
     ] {

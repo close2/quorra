@@ -40,7 +40,7 @@ fn said(window: &mut Window) -> Vec<String> {
 fn shift_a_converts_in_the_worker_and_the_file_beside_the_document_reads_back() {
     super::worker_programs::require(&super::worker_programs::TRANSFORM);
     let path = copied("shift-a");
-    let asked = viewer_host::archiving::chosen("2b:as-if-printed").expect("a shipped profile");
+    let asked = viewer_host::archiving::chosen("2b:at-least-a-scan").expect("a shipped profile");
     let mut words = viewer_host::policy::Words::default();
     words.archive(Some(asked.clone()));
     let mut window = Window::open(&path, None, words).expect("open");

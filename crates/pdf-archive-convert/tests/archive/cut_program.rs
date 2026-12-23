@@ -413,7 +413,7 @@ fn a_font_drawn_as_nothing_is_refused_where_its_loss_is_withheld_and_the_face_lo
 
 #[test]
 fn which_shipped_profiles_admit_an_unreadable_program() {
-    // `as-shown` keeps what the window showed, and the window showed nothing; `as-if-printed` and
+    // `as-shown` keeps what the window showed, and the window showed nothing; `at-least-a-scan` and
     // `state-every-loss` carry the font site's whole bundle; every other shipped profile stops.
     for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
         for shipped in pdf_archive_convert::profiles::SHIPPED {
@@ -421,7 +421,7 @@ fn which_shipped_profiles_admit_an_unreadable_program() {
                 pdf_archive_convert::Configuration::read(shipped.text, target).expect("it reads");
             let admits = matches!(
                 shipped.name,
-                "as-shown" | "as-if-printed" | "state-every-loss"
+                "as-shown" | "at-least-a-scan" | "state-every-loss"
             );
             assert_eq!(
                 config

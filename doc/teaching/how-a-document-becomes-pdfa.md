@@ -54,7 +54,7 @@ output intent and no XMP packet.
 The request is one command line, and the walk follows it:
 
 ```text
-quorra-transform archive invoice.pdf --to 2b --profile as-if-printed -o invoice-2b.pdf
+quorra-transform archive invoice.pdf --to 2b --profile at-least-a-scan -o invoice-2b.pdf
 ```
 
 Every string quoted from the report below was read off that run; the output it wrote, held to
@@ -81,7 +81,7 @@ and the file's own history.
 
 ```mermaid
 flowchart TD
-    ASK["quorra-transform archive --to 2b --profile as-if-printed<br/>or a window's archive command"]
+    ASK["quorra-transform archive --to 2b --profile at-least-a-scan<br/>or a window's archive command"]
     PROFILE["stage 1: the profile, read and checked<br/>pdf-archive-convert/src/profiles.rs, pdf-archive-convert/src/config.rs, pdf-archive-convert/src/toml.rs<br/>ADR 1942, ADR 1954"]
     PLAN["ArchivePlan: target, authorised, stopped, remedies, tools<br/>pdf-archive-convert/src/lib.rs"]
     CHECK["stage 2: the verdict, then one decision per failure<br/>pdf-archive/src/lib.rs, pdf-archive-convert/src/decision.rs, pdf-archive-convert/src/prepare.rs<br/>ADR 0947"]
@@ -134,11 +134,13 @@ A conversion runs unattended — in a batch, in a window that should not stop to
 would mean somebody has to come back. RFC 0007's reframe is that **a refusal is a question the
 converter asks, so its answer can be written down in advance**, in a file. That file is a *profile*.
 
-1. **Where the text comes from.** `as-if-printed` is one of the profiles this program ships:
+1. **Where the text comes from.** `at-least-a-scan` is one of the profiles this program ships:
    `crates/pdf-archive-convert/src/profiles.rs::SHIPPED` holds each one's name and its text, compiled in
    from `doc/profiles/` by `include_str!`, so a profile named by its name works wherever the program
    is installed, and the command line and a window offer the same list (ADR 1954;
-   `crates/viewer-host/src/archiving.rs` is the window's side). `--config <file>` names the
+   `crates/viewer-host/src/archiving.rs` is the window's side). A name a profile had before goes on
+   naming it: `profiles.rs::current_name` resolves it wherever a name is read, and the caller says
+   the present name once (ADR 9845). `--config <file>` names the
    operator's own instead; `crates/quorra-transform/src/bin/quorra-transform.rs::configuration_text`
    reads one or the other and refuses both at once. A window offers the operator's own profiles
    beside the shipped ones from a directory a host names (`archiving.rs::offer_profiles_from`):
@@ -201,7 +203,8 @@ converter asks, so its answer can be written down in advance**, in a file. That 
    `preserve` rows (among them the permissions row's, which takes nothing a reader saw — no
    processor can consult a handler §12.8.6 does not define — and names each removed handler where
    its `record` asks, ADR 9167), the `resolutions` (the `preserve` rows that fetch what a stream keeps outside
-   the file), the tools they declare, the `press` the profile names by path, and `unbuilt` — the
+   the file), the tools they declare, the `press` the profile names by path (which
+   takes the loss `press-assumed` by being named, ADR 9846), and `unbuilt` — the
    sites the profile answers with a remedy this version does not carry out, which
    the command line names on its error stream so an operator sees the intent was read. A row is
    among them too where it asks for something its remedy does not do yet: a transfer-function
@@ -230,12 +233,12 @@ is a lower bound on what a conversion may lose, never an instruction to lose it*
 `discard` at a site the document meets does nothing. The third is `annotations/appearance-dictionary-present`, which with
 `forms/need-appearances-absent-or-false` authorises `stand-in-face` and `field-appearances`, losses
 a decision takes only where a constructed appearance is set in a stand-in face or a field's toggle
-is left blank. The invoice's free text names `/Helv`, a face the second conversion embeds, so its
+is left without its state's mark. The invoice's free text names `/Helv`, a face the second conversion embeds, so its
 appearance is `Stated` and takes neither loss.
 
 ```mermaid
 flowchart TD
-    SHIPPED["profiles.rs::SHIPPED<br/>doc/profiles/as-if-printed.toml, compiled in"]
+    SHIPPED["profiles.rs::SHIPPED<br/>doc/profiles/at-least-a-scan.toml, compiled in"]
     OWN["--config file: the operator's own"]
     TEXT["configuration_text: one or the other, read by the caller"]
     PARSE["toml.rs::parse: the fixed subset"]
@@ -256,8 +259,8 @@ flowchart TD
 `crates/quorra-transform/src/bin/quorra-transform.rs`, `crates/viewer-host/src/archiving.rs`,
 `crates/pdf-archive-convert/src/config/steps.rs`, `crates/pdf-archive-convert/src/base.rs`,
 `crates/pdf-archive-convert/src/lib.rs`, `crates/pdf-archive-convert/src/decision/fonts.rs`,
-`doc/profiles/as-if-printed.toml`, `doc/profiles/`, ADR 1942, ADR 1954, ADR 9016, ADR 9062, ADR 9134, ADR 9166,
-ADR 9167, ADR 9407, ADR 9431, ADR 9447, ADR 9471 and ADR 9554. Redraw it when a row carries out more than two steps per
+`doc/profiles/at-least-a-scan.toml`, `doc/profiles/`, ADR 1942, ADR 1954, ADR 9016, ADR 9062, ADR 9134, ADR 9166,
+ADR 9167, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9554, ADR 9845 and ADR 9846. Redraw it when a row carries out more than two steps per
 object, when a profile can state a `default` other than `stop`, when a remedy word joins `Kind`,
 when a base may name a base, or when the library starts reading the file itself.
 
@@ -620,9 +623,9 @@ The remedies come in five shapes, and they differ by what happens to the documen
    a tiling pattern whose cell marks nothing and a mesh of no triangles under the same loss (ADR 8773).
 3. **A fact supplied** — by the operator, never guessed: a font program named with `--font`, a press
    profile (`crates/pdf-archive-convert/src/supplied_cmyk.rs`, ADR 2130; with none supplied,
-   `as-if-printed` takes the shipped press under the loss `press-assumed`, ADR 2518, at part 2 as at
-   part 4, ADR 4065, and a profile that does not authorise it has the profile of this reader's own
-   assumed inks stand in, which is no loss, so a press is always in hand, ADRs 2747 and 8878), a CJK
+   the profile of this reader's own assumed inks stands in, which is no loss, so a press is always in
+   hand, ADRs 2747 and 8878; a configuration may take the shipped press instead under the loss
+   `press-assumed`, ADRs 2518 and 9846), a CJK
    pack, an attachment's media type through a `supply` row.
 4. **A page.** `preserve` with `placement = "append"` lays the document's own content on a page
    appended to it — the one content stream this program writes that no clause specifies, and so the
@@ -983,9 +986,9 @@ the image's six bytes and the cross-reference table a file needs. Convert it, an
 with no profile:
 
 ```sh
-cargo run -p quorra-transform --bin quorra-transform -- archive doc/teaching/fixtures/invoice.pdf --to 2b --profile as-if-printed -o invoice-2b.pdf
+cargo run -p quorra-transform --bin quorra-transform -- archive doc/teaching/fixtures/invoice.pdf --to 2b --profile at-least-a-scan -o invoice-2b.pdf
 cargo run -p quorra-transform --bin quorra-transform -- archive doc/teaching/fixtures/invoice.pdf --to 2b -o invoice-refused.pdf
-cargo run -p quorra-transform --bin quorra-transform -- archive doc/teaching/fixtures/invoice.pdf --to 2b --profile as-if-printed -o invoice-2b.pdf --report=json
+cargo run -p quorra-transform --bin quorra-transform -- archive doc/teaching/fixtures/invoice.pdf --to 2b --profile at-least-a-scan -o invoice-2b.pdf --report=json
 ```
 
 The first exits 0, writes `invoice-2b.pdf` and prints stage 5's report on the error stream, from

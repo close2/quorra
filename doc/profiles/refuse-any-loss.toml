@@ -18,7 +18,6 @@
 [profile]
 name = "refuse-any-loss"
 sentence = "Every site stops. Nothing is lost, moved or derived without a later, explicit choice."
-catalogue = "doc/pdf-a-mitigations.md"
 
 # FINDING (doc/pdf-a-mitigations.md section 14, point 9): this key is not in the RFC's format.
 # Without it, "refuse any loss" is the empty file — indistinguishable from having no configuration

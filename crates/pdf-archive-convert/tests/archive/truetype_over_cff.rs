@@ -97,7 +97,7 @@ fn a_cff_program_under_a_truetype_dictionary_is_the_type1_font_drawing_the_same_
     let before = drawn(&source);
     for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
         // The retyping removes nothing, so every profile carries it, `refuse-any-loss` included.
-        for profile in ["as-shown", "as-if-printed", "refuse-any-loss"] {
+        for profile in ["as-shown", "at-least-a-scan", "refuse-any-loss"] {
             let text = pdf_archive_convert::profiles::named(profile)
                 .expect("a shipped profile")
                 .text;
@@ -202,7 +202,7 @@ fn a_truetype_row_failed_only_at_the_retyped_font_is_ended_by_the_retyping() {
                 .any(|failed| failed.id == listed),
             "{target:?}: the source fails the row"
         );
-        for profile in ["as-shown", "as-if-printed", "refuse-any-loss"] {
+        for profile in ["as-shown", "at-least-a-scan", "refuse-any-loss"] {
             let text = pdf_archive_convert::profiles::named(profile)
                 .expect("a shipped profile")
                 .text;

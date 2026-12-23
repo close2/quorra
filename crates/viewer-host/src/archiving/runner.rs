@@ -243,7 +243,7 @@ impl Converter {
         let Some(planned) = planned(&asked, &mut lines) else {
             return Err(NotStarted::Refused(lines));
         };
-        let job = Job {
+        let mut job = Job {
             document,
             path,
             bytes,
@@ -258,6 +258,7 @@ impl Converter {
                 return Err(NotStarted::WorkerMissing(question));
             }
         };
+        job.asked.profile.clone_from(&planned.name);
         let arguments = command_line(&job.asked, &planned, job.password.is_some(), false);
         let fences = fences(&job.asked, &planned, job.password.is_some());
         let canceller = Canceller::new();
@@ -310,7 +311,7 @@ impl Converter {
         &self,
         document: DocumentId,
         bytes: pdf_syntax::FileBytes,
-        asked: Archiving,
+        mut asked: Archiving,
         password: Option<Secret>,
     ) -> Converted {
         let mut lines = Vec::new();
@@ -335,6 +336,7 @@ impl Converter {
                 return nothing(asked, lines);
             }
         };
+        asked.profile.clone_from(&planned.name);
         let arguments = command_line(&asked, &planned, password.is_some(), true);
         let fences = fences(&asked, &planned, password.is_some());
         // Nobody reads the lines as they come: they are in the result's own, so the receiving end

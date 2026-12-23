@@ -226,7 +226,7 @@ fn level_u_keeps_the_refusal_the_font_had() {
 
 #[test]
 fn both_shipped_profiles_carry_the_photograph_and_as_shown_nothing_else_of_the_site() {
-    for (name, machine_face) in [("as-if-printed", true), ("as-shown", false)] {
+    for (name, machine_face) in [("at-least-a-scan", true), ("as-shown", false)] {
         let profile = pdf_archive_convert::profiles::named(name).expect("a shipped profile");
         let configuration =
             pdf_archive_convert::Configuration::read(profile.text, Target::Two(Level::B))
@@ -345,7 +345,7 @@ fn a_font_an_annotation_on_the_photographed_page_still_shows_is_reported_embedde
 }
 
 // ---------------------------------------------------------------------------------------------
-// The wider gate (A694 item 1, ADR 2516): `as-if-printed` photographs a page whatever text it shows
+// The wider gate (A694 item 1, ADR 2516): `at-least-a-scan` photographs a page whatever text it shows
 // ---------------------------------------------------------------------------------------------
 //
 // Expected values: §9.10.2 (a Type 1 font under `WinAnsiEncoding` names its characters, so the
@@ -388,7 +388,7 @@ const OPERATORS: &str = "graphics/only-operators-the-base-standard-defines";
 fn a_page_with_a_fault_of_its_content_stream_is_photographed_under_as_if_printed() {
     let source = a_page_with_text_and_an_undefined_operator();
     let target = Target::Two(Level::B);
-    let (report, output) = convert_with_plan(&source, &printing("as-if-printed", target));
+    let (report, output) = convert_with_plan(&source, &printing("at-least-a-scan", target));
     let Decision::Authorised { losses, .. } = decision(&report, OPERATORS) else {
         panic!("{:?}", decision(&report, OPERATORS));
     };
@@ -449,7 +449,7 @@ fn a_photographed_page_whose_contents_are_the_packet_keeps_the_packet() {
         Target::Two(Level::B),
         Target::Four(pdf_archive::Flavour::Plain),
     ] {
-        let (report, output) = convert_with_plan(&source, &printing("as-if-printed", target));
+        let (report, output) = convert_with_plan(&source, &printing("at-least-a-scan", target));
         let output = output.unwrap_or_else(|| panic!("a file is written: {report:?}"));
         assert_eq!(
             holds(&output, target).verdict(),
@@ -506,7 +506,7 @@ fn a_fault_of_the_page_s_own_content_is_photographed_as_the_window_draws_it() {
     // `re` wants four operands; the window skips it and draws the rest (ISO 32000-2 section 7.8.2).
     let source = a_page_with_a_fault_and(b"10 re f", Vec::new(), "");
     let target = Target::Two(Level::B);
-    let (report, output) = convert_with_plan(&source, &printing("as-if-printed", target));
+    let (report, output) = convert_with_plan(&source, &printing("at-least-a-scan", target));
     let output = output.unwrap_or_else(|| panic!("{:?}", decision(&report, OPERATORS)));
     assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
     assert_eq!(conversion(&report).photographed.len(), 1);
@@ -523,7 +523,7 @@ fn a_text_object_the_stream_ends_inside_and_a_keyword_inside_an_array_are_baked_
     ] {
         let source = a_page_with_a_fault_and(extra, Vec::new(), "");
         let target = Target::Two(Level::B);
-        let (report, output) = convert_with_plan(&source, &printing("as-if-printed", target));
+        let (report, output) = convert_with_plan(&source, &printing("at-least-a-scan", target));
         let output = output.unwrap_or_else(|| panic!("{:?}", decision(&report, OPERATORS)));
         assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
         assert_eq!(conversion(&report).photographed.len(), 1);
@@ -551,7 +551,7 @@ fn a_page_whose_own_content_stream_is_damaged_part_way_is_photographed_as_the_wi
     }
     .build();
     let target = Target::Two(Level::B);
-    let (report, output) = convert_with_plan(&source, &printing("as-if-printed", target));
+    let (report, output) = convert_with_plan(&source, &printing("at-least-a-scan", target));
     let output = output.unwrap_or_else(|| panic!("{:?}", decision(&report, OPERATORS)));
     assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
     assert_eq!(conversion(&report).photographed.len(), 1);
@@ -580,7 +580,7 @@ fn a_page_the_window_could_not_draw_whole_is_not_photographed() {
         "/XObject << /Im0 7 0 R >>",
     );
     let (report, output) =
-        convert_with_plan(&source, &printing("as-if-printed", Target::Two(Level::B)));
+        convert_with_plan(&source, &printing("at-least-a-scan", Target::Two(Level::B)));
     assert!(output.is_none(), "no file is written");
     assert_eq!(
         conversion(&report).photographed,
@@ -606,7 +606,7 @@ fn as_shown_keeps_the_refusal_of_a_fault_of_the_content_stream() {
 #[test]
 fn nothing_is_photographed_where_the_loss_was_not_authorised() {
     let source = a_page_with_text_and_an_undefined_operator();
-    let mut plan = printing("as-if-printed", Target::Two(Level::B));
+    let mut plan = printing("at-least-a-scan", Target::Two(Level::B));
     plan.authorised.page_as_image = false;
     let (report, output) = convert_with_plan(&source, &plan);
     assert!(output.is_none(), "no file is written");
@@ -621,7 +621,7 @@ fn levels_u_and_a_keep_the_refusal_of_a_fault_of_the_content_stream() {
     let source = a_page_with_text_and_an_undefined_operator();
     for level in [Level::U, Level::A] {
         let (report, output) =
-            convert_with_plan(&source, &printing("as-if-printed", Target::Two(level)));
+            convert_with_plan(&source, &printing("at-least-a-scan", Target::Two(level)));
         assert!(output.is_none(), "no file is written at {level:?}");
         assert!(
             matches!(
@@ -651,7 +651,7 @@ fn every_part_four_flavour_photographs_a_page_under_as_if_printed() {
     }
     .build();
     let target = Target::Four(pdf_archive::Flavour::Plain);
-    let (report, output) = convert_with_plan(&source, &printing("as-if-printed", target));
+    let (report, output) = convert_with_plan(&source, &printing("at-least-a-scan", target));
     let output = output.expect("a file is written");
     assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
     assert_eq!(conversion(&report).photographed.len(), 1);
@@ -671,7 +671,8 @@ fn the_text_a_report_names_is_cut_where_a_page_holds_more_than_the_bound() {
         ..Conforming::part_two()
     }
     .build();
-    let (report, _) = convert_with_plan(&source, &printing("as-if-printed", Target::Two(Level::B)));
+    let (report, _) =
+        convert_with_plan(&source, &printing("at-least-a-scan", Target::Two(Level::B)));
     let pages = &conversion(&report).photographed;
     assert_eq!(pages.len(), 1, "{pages:?}");
     assert!(pages[0].text.chars().count() <= pdf_archive_convert::MAX_TEXT_CHARS);
@@ -767,7 +768,7 @@ fn with_more_pages(mut bytes: Vec<u8>, faulty: usize, clean: usize) -> Vec<u8> {
 fn only_the_page_holding_the_fault_is_photographed_and_the_others_keep_their_text() {
     let source = with_more_pages(a_page_with_text_and_an_undefined_operator(), 0, 1);
     let target = Target::Two(Level::B);
-    let (report, output) = convert_with_plan(&source, &printing("as-if-printed", target));
+    let (report, output) = convert_with_plan(&source, &printing("at-least-a-scan", target));
     let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
     assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
     let pages = &conversion(&report).photographed;
@@ -794,7 +795,7 @@ fn more_faulty_pages_than_the_bound_are_refused_by_name() {
         MAX_PHOTOGRAPHED_PAGES - 1,
         0,
     );
-    let (report, output) = convert_with_plan(&at_the_bound, &printing("as-if-printed", target));
+    let (report, output) = convert_with_plan(&at_the_bound, &printing("at-least-a-scan", target));
     assert!(output.is_some(), "{}", conversion(&report).render());
     assert_eq!(
         conversion(&report).photographed.len(),
@@ -805,7 +806,7 @@ fn more_faulty_pages_than_the_bound_are_refused_by_name() {
         MAX_PHOTOGRAPHED_PAGES,
         0,
     );
-    let (report, output) = convert_with_plan(&past, &printing("as-if-printed", target));
+    let (report, output) = convert_with_plan(&past, &printing("at-least-a-scan", target));
     assert!(output.is_none(), "no file is written");
     let Decision::Refused(because) = decision(&report, "fonts/font-programs-embedded") else {
         panic!("{:?}", decision(&report, "fonts/font-programs-embedded"));
@@ -868,13 +869,13 @@ fn fonts_photographed_around_are_bounded_and_the_next_keeps_its_refusal() {
     let target = Target::Two(Level::B);
     let (report, output) = convert_with_plan(
         &a_page_of_unknown_collections(16),
-        &printing("as-if-printed", target),
+        &printing("at-least-a-scan", target),
     );
     assert!(output.is_some(), "{}", conversion(&report).render());
     assert_eq!(conversion(&report).photographed.len(), 1);
     let (report, output) = convert_with_plan(
         &a_page_of_unknown_collections(17),
-        &printing("as-if-printed", target),
+        &printing("at-least-a-scan", target),
     );
     assert!(output.is_none(), "no file is written");
     assert!(matches!(
@@ -890,7 +891,7 @@ fn fonts_photographed_around_are_bounded_and_the_next_keeps_its_refusal() {
 // Expected values: ISO 32000-2 §14.7.5.2 (an integer in a structure element's `/K` is a
 // marked-content identifier on the page the element's `/Pg` names, and a marked-content reference
 // names the page its own `/Pg` names), §14.7.5.4 (a page's `/StructParents`), and A707 (under
-// `as-if-printed`, at 2b and every part 4 flavour, the leaves that name a photographed page go and
+// `at-least-a-scan`, at 2b and every part 4 flavour, the leaves that name a photographed page go and
 // the rest of the tree stays, under `tagging-of-photographed-pages`, per page in the report and
 // in the history; Level A keeps the refusal).
 
@@ -951,7 +952,7 @@ fn a_photographed_page_of_a_tagged_document_leaves_the_structure_tree_and_the_re
         Target::Four(pdf_archive::Flavour::Plain),
     ] {
         let source = a_tagged_document_with_a_fault_on_its_first_page(target);
-        let (report, output) = convert_with_plan(&source, &printing("as-if-printed", target));
+        let (report, output) = convert_with_plan(&source, &printing("at-least-a-scan", target));
         let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
         assert_eq!(
             holds(&output, target).verdict(),
@@ -1018,7 +1019,7 @@ fn a_photographed_page_of_a_tagged_document_leaves_the_structure_tree_and_the_re
 fn a_tagged_document_keeps_the_refusal_where_the_tagging_loss_was_not_authorised() {
     let target = Target::Two(Level::B);
     let source = a_tagged_document_with_a_fault_on_its_first_page(target);
-    let mut plan = printing("as-if-printed", target);
+    let mut plan = printing("at-least-a-scan", target);
     plan.authorised.tagging_of_photographed_pages = false;
     let (report, output) = convert_with_plan(&source, &plan);
     assert!(output.is_none(), "no file is written");
@@ -1029,7 +1030,7 @@ fn a_tagged_document_keeps_the_refusal_where_the_tagging_loss_was_not_authorised
     // Level A exists to keep the tagging, and is offered no photograph at all.
     let level_a = Target::Two(Level::A);
     let source = a_tagged_document_with_a_fault_on_its_first_page(level_a);
-    let (report, output) = convert_with_plan(&source, &printing("as-if-printed", level_a));
+    let (report, output) = convert_with_plan(&source, &printing("at-least-a-scan", level_a));
     assert!(output.is_none(), "no file is written at Level A");
     assert_eq!(
         conversion(&report).photographed,
@@ -1045,7 +1046,7 @@ fn a_tagged_document_keeps_the_refusal_where_the_tagging_loss_was_not_authorised
 // `/OFF` array then adjusts the groups it names: "[t]his state shall be the initial state used by
 // all PDF processors"), §8.11.3.2 (content between `BDC /OC` and `EMC` belongs to the group its
 // property list names, through the page's `/Properties`), Table 96 (a group's `/Name`), and A717
-// (under `as-if-printed`, at 2b and every part 4 flavour, a photographed page of such a document is
+// (under `at-least-a-scan`, at 2b and every part 4 flavour, a photographed page of such a document is
 // drawn in the configuration this viewer shows, under `optional-content-of-photographed-pages`, the
 // groups it fixed named per page in the report and in the history; the other pages keep their
 // optional content; Level A and Level U keep the refusal).
@@ -1112,7 +1113,7 @@ fn a_photographed_page_of_a_layered_document_is_drawn_as_shown_and_names_the_gro
         Target::Four(pdf_archive::Flavour::Plain),
     ] {
         let source = a_layered_document_with_a_fault_on_its_first_page(target);
-        let (report, output) = convert_with_plan(&source, &printing("as-if-printed", target));
+        let (report, output) = convert_with_plan(&source, &printing("at-least-a-scan", target));
         let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
         assert_eq!(
             holds(&output, target).verdict(),
@@ -1189,7 +1190,7 @@ fn a_photographed_page_of_a_layered_document_is_drawn_as_shown_and_names_the_gro
 fn a_layered_document_keeps_the_refusal_where_the_optional_content_loss_was_not_authorised() {
     let target = Target::Two(Level::B);
     let source = a_layered_document_with_a_fault_on_its_first_page(target);
-    let mut plan = printing("as-if-printed", target);
+    let mut plan = printing("at-least-a-scan", target);
     plan.authorised.optional_content_of_photographed_pages = false;
     let (report, output) = convert_with_plan(&source, &plan);
     assert!(output.is_none(), "no file is written");
@@ -1206,7 +1207,7 @@ fn a_layered_document_keeps_the_refusal_where_the_optional_content_loss_was_not_
     // Level A and Level U are offered no photograph at all.
     for target in [Target::Two(Level::A), Target::Two(Level::U)] {
         let source = a_layered_document_with_a_fault_on_its_first_page(target);
-        let (report, output) = convert_with_plan(&source, &printing("as-if-printed", target));
+        let (report, output) = convert_with_plan(&source, &printing("at-least-a-scan", target));
         assert!(output.is_none(), "no file is written at {target:?}");
         assert_eq!(
             conversion(&report).photographed,
@@ -1251,7 +1252,7 @@ fn the_groups_a_photographed_page_names_are_listed_to_the_bound_and_the_rest_cou
         ..Conforming::default()
     }
     .build();
-    let (report, output) = convert_with_plan(&source, &printing("as-if-printed", target));
+    let (report, output) = convert_with_plan(&source, &printing("at-least-a-scan", target));
     assert!(output.is_some(), "{}", conversion(&report).render());
     let pages = &conversion(&report).photographed;
     let fixed = pages[0].optional_content.as_ref().expect("groups recorded");
@@ -1292,7 +1293,7 @@ fn an_operator_inside_an_annotation_appearance_keeps_the_refusal_a_photograph_ca
     }
     .build();
     let target = Target::Two(Level::B);
-    let (report, output) = convert_with_plan(&source, &printing("as-if-printed", target));
+    let (report, output) = convert_with_plan(&source, &printing("at-least-a-scan", target));
     assert!(
         matches!(decision(&report, OPERATORS), Decision::Refused(_)),
         "{:?}",
@@ -1310,7 +1311,7 @@ fn a_run_in_a_stream_whose_filter_does_not_decode_whole_is_photographed() {
     // `20.5.5` is a run this reader draws as 20.5 (ADR 2638), in a page content stream whose
     // ASCII85 data ends in a group past 2^32 (ISO 32000-2 §7.4.3), so the window draws the
     // bytes before it. The whole decode the number would be written back into does not exist, so
-    // the run stays and its page is photographed under as-if-printed (ADR 2803). The form the
+    // the run stays and its page is photographed under at-least-a-scan (ADR 2803). The form the
     // page draws holds a run in a stream that decodes, so the writer has a stream to write.
     let source = Conforming {
         resources: "/XObject << /Fm0 6 0 R >>".to_owned(),
@@ -1327,7 +1328,7 @@ fn a_run_in_a_stream_whose_filter_does_not_decode_whole_is_photographed() {
     }
     .build();
     let target = Target::Two(Level::B);
-    let (report, output) = convert_with_plan(&source, &printing("as-if-printed", target));
+    let (report, output) = convert_with_plan(&source, &printing("at-least-a-scan", target));
     let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
     assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
     assert_eq!(conversion(&report).photographed.len(), 1);
@@ -1355,7 +1356,7 @@ fn a_page_group_the_photograph_takes_off_its_page_is_given_no_default() {
         &[],
     );
     let target = Target::Two(Level::B);
-    let (report, output) = convert_with_plan(&source, &printing("as-if-printed", target));
+    let (report, output) = convert_with_plan(&source, &printing("at-least-a-scan", target));
     let Decision::Authorised { losses, .. } = decision(
         &report,
         "graphics/transparency-group-colour-spaces-obey-the-colour-rules",
@@ -1478,7 +1479,7 @@ fn a_page_reaching_an_embedded_font_named_in_no_utf8_is_photographed_under_as_if
     // the font is photographed, and the font leaves the output with them (ADR 3127).
     let source = a_font_embedded_under_a_gbk_name();
     let target = Target::Two(Level::B);
-    let (report, output) = convert_with_plan(&source, &printing("as-if-printed", target));
+    let (report, output) = convert_with_plan(&source, &printing("at-least-a-scan", target));
     let output = output.unwrap_or_else(|| panic!("{:?}", decision(&report, BOUND_NAMES)));
     assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
     assert_eq!(conversion(&report).photographed.len(), 1);

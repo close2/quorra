@@ -949,7 +949,7 @@ fn a_page_in_an_unembedded_truetype_font(
     .build()
 }
 
-/// The losses embedding a face this program ships may incur, authorised as `as-if-printed`
+/// The losses embedding a face this program ships may incur, authorised as `at-least-a-scan`
 /// authorises them.
 fn faces_authorised() -> Authorisations {
     let mut authorised = Authorisations::default();
@@ -1123,7 +1123,7 @@ fn a_photographed_page_showing_the_symbolic_font() -> Vec<u8> {
     )
 }
 
-/// What `as-if-printed` authorises for the fixture: the photograph, and the faces' losses.
+/// What `at-least-a-scan` authorises for the fixture: the photograph, and the faces' losses.
 fn photographs_authorised() -> Authorisations {
     let mut authorised = faces_authorised();
     authorised.authorise(Loss::TextAsImage);

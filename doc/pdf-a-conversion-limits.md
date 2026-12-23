@@ -604,8 +604,8 @@ the value is not one the schema describes.
   face the document itself embeds where it has one and in one this program ships where it has not
   (`A47`), every page is named in the report and recorded in the file's own `xmpMM:History`, and a
   document carrying a structure tree is refused rather than given a page that tree does not describe.
-  `doc/profiles/only-metadata-loss.toml` and `keep-everything.toml` choose it; `as-if-printed.toml`
-  chooses the removal, because a printed page carries no XMP at all.
+  `doc/profiles/only-metadata-loss.toml` and `keep-everything.toml` choose it; `at-least-a-scan.toml`
+  chooses the removal, because no page shows it.
 - **Built, and this is how.** `--authorise metadata-property` turns it on.
   `pdf_archive::properties_outside_their_schema` answers which properties the subclause rejects —
   the same reading the requirement's own row is, so nothing the validator would have passed is
@@ -1281,14 +1281,14 @@ graphics state it is taken off, under the file header's requirement, and where n
 composed the key goes to that row's `discard` with the reason in the report (ADR 6949). A structure type no mapping in the file reaches — MathML's
 `math`, a PDF 2.0 type its namespace maps nowhere — is kept with its namespace at 2b and 2u at the
 loss `unmapped-structure-type`, which a PDF 1.7 reader pays, and refused at 2a, where section
-6.7.3.4's mapping cannot be met from the file (ADR 4815); `as-shown` and `as-if-printed` take
+6.7.3.4's mapping cannot be met from the file (ADR 4815); `as-shown` and `at-least-a-scan` take
 that loss (ADR 4919), and `no-data-loss` and `state-every-loss` take it and list each type on the
 appended page, by its name and how many elements are of it (ADR 4942). The associated files —
 `/AF` in the catalog or a structure element, `/AFRelationship` and `/Thumb` in a file specification —
 are kept byte for byte at the loss `associated-file-relationship`: a PDF 1.7 reader draws every page
 the same and does not read which attached file is the document's source or data, nor the
 attachment's thumbnail; the report and `xmpMM:History` name the loss, `as-shown` and
-`as-if-printed` take it, and no appended page states it, so `append-statement` is a configuration
+`at-least-a-scan` take it, and no appended page states it, so `append-statement` is a configuration
 error (`doc/questions/A2332`, ADR 7029). An element a PDF 1.7 reader reads as
 another standard type, and anything else the survey finds, is refused by name and listed in the
 report's `past_iso_32000_1`. The survey reads what a PDF/A-2 file may hold, not the whole source:

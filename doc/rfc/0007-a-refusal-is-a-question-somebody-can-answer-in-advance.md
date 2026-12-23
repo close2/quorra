@@ -575,56 +575,22 @@ which of half a dozen sentences describes their archive.
 
 ### 5a.1 A profile is answers to refusals, and nothing else
 
-**The owner corrected this section on 2026-09-11**: `as-if-printed` is *"configuration choices
+**The owner corrected this section on 2026-09-11**: `at-least-a-scan` is *"configuration choices
 regarding the refusals"*. That is narrower than the first draft implied, and the narrowness is the
 point — so it is worth stating what the profile is **not** before what it is.
 
-It is **not** a mode in which the converter inspects each annotation's `Print` flag, or each
-optional-content group's `PrintState`, and decides per document what a printed page would have
-shown. That would be new behaviour, new code and a new thing to get wrong. A profile is a
-configuration file this project ships: a list of refusal sites with an answer beside each,
-identical in kind to one an operator writes by hand.
-
-What the printing criterion supplies is **the reason each answer was chosen** — it is the profile
-author's yardstick, applied once per site while writing the file, not a computation the converter
-performs. "Would printing have lost this anyway?" is a question a person answers about a *class* of
-thing: attachments, scripts, multimedia, the metadata packet. It is answered once, written down as
-`discard`, and thereafter the converter is doing exactly what it does for any other configuration.
+It is **not** a mode in which the converter inspects each optional-content group's `PrintState`, or
+decides per document what a printed page would have shown. A profile is a configuration file this
+project ships: a list of problems with an answer beside each, identical in kind to one an operator
+writes by hand. **`doc/profiles/README.md` is the definition**: what a problem, a mitigation and a
+profile are, what each shipped profile may lose, and that what the archive shows is what the screen
+shows.
 
 That keeps §5a's opening claim strictly true: these profiles need no new mechanism at all.
 
-### 5a.1a Why the yardstick is principled rather than a taste
-
-Most policies would be somebody's opinion about what matters. This one is anchored, and the anchor
-is worth citing even though the converter never evaluates it — because it is what makes the
-profile's answers defensible to an auditor rather than merely convenient:
-
-- §12.5.3's Table 167, bit 3: "If set, print the annotation when the page is printed unless the
-  Hidden flag is also set. If clear, never print the annotation, regardless of whether it is
-  rendered on the screen." So an annotation the file marks unprinted is, under this profile,
-  something the user already accepted losing.
-- The same row's next sentence bounds it: "If the annotation does not contain any appearance
-  streams this flag shall be ignored."
-- §8.11.4.4's usage application dictionary takes an `Event` of `View`, `Print` or `Export`, and a
-  group's `Usage` may carry a `Print` dictionary whose `PrintState` "shall be either ON or OFF,
-  indicating that the group shall be set to that state when the document is printed". So optional
-  content that does not print is likewise already-accepted loss.
-- And everything that reaches no printed page at all — attachments, JavaScript, multimedia
-  streams, the metadata packet, the document's own restrictions — is loss the user accepted the
-  moment they pressed print.
-
-The profile's sentence is therefore short and checkable: **discard what printing would not have
-carried; touch nothing that it would.** An operator reading it knows what they are agreeing to
-without knowing a single clause number, which is the test a profile has to pass.
-
-A later refinement is available and is deliberately not proposed here: a site's answer could carry
-a **narrowing predicate** in the §4.7.2 sense — *discard only the annotations whose `Print` flag is
-clear* — which would make the criterion per-document rather than per-class. That is more faithful
-and it is new behaviour; it belongs after the mechanism exists and somebody has asked for it.
-
 ### 5a.2 A profile cannot make a file fail its target, and the first draft said otherwise
 
-This section claimed `as-if-printed` was *incoherent* with PDF/A-2a and PDF/A-2u — that a profile
+This section claimed `at-least-a-scan` was *incoherent* with PDF/A-2a and PDF/A-2u — that a profile
 discarding what printing loses would discard the logical structure that Level A is for. **The owner
 corrected it on 2026-09-11 and the correction is the same one §5a.1 needed**, one step further on:
 
@@ -633,13 +599,13 @@ corrected it on 2026-09-11 and the correction is the same one §5a.1 needed**, o
 > have, but I would rather lose information I wouldn't have had as paper archive anyway, if this
 > means that I can convert this input file.
 
-The claim rested on reading the yardstick as a *deletion rule*. It is not. **A profile answers
+The claim rested on reading the profile as a *deletion rule*. It is not. **A profile answers
 refusals and speaks nowhere else.** If a document carries a structure tree, no requirement fails,
 no refusal arises, and the profile is silent — the tree is carried through exactly as it would be
-without any configuration at all. Nothing in `as-if-printed` removes a structure tree, because
+without any configuration at all. Nothing in `at-least-a-scan` removes a structure tree, because
 removing one is not an answer to any refusal.
 
-The same disposes of the PDF/A-2u claim. `as-if-printed` does not drop a `/ToUnicode`; the 2u
+The same disposes of the PDF/A-2u claim. `at-least-a-scan` does not drop a `/ToUnicode`; the 2u
 refusal is that a font's codes are not derivable, and *that* refusal's answers do not include
 throwing the mapping away, because doing so would not produce a 2u file.
 
@@ -660,15 +626,13 @@ The owner's sentence is the profile's motivation and is better than any this RFC
 
 > this is a replacement for a previous paper archive
 
-That is the whole argument. Somebody replacing filing cabinets already accepted, years ago,
-everything paper cannot hold — the attachments, the scripts, the movie, the metadata packet. For
-them `as-if-printed` is not a compromise but a **statement of the floor they have been living with
-all along**, and choosing it says: do not stop and ask me about things a photocopier would have
-lost.
+That is the whole argument: the archive must keep at least what a scan of the pages would have
+kept, and a document that is refused keeps nothing. For them `at-least-a-scan` is not a compromise but
+the **floor**, and the converter keeps more than the floor wherever it can.
 
 And it composes with a target rather than competing with it. Choosing PDF/A-2a says *I want the
-logical structure where it exists*; choosing `as-if-printed` says *do not refuse the whole document
-over something paper would have lost anyway*. Those are answers to two different questions, and the
+logical structure where it exists*; choosing `at-least-a-scan` says *do not refuse the whole document
+over something a scan of it would have lost*. Those are answers to two different questions, and the
 first draft's mistake was to treat them as one.
 
 ### 5a.3 The profiles worth shipping, and what each says in one sentence
@@ -676,7 +640,7 @@ first draft's mistake was to treat them as one.
 | profile | its sentence |
 |---|---|
 | `refuse-any-loss` | every site `stop`; today's behaviour, named so an operator can state it deliberately |
-| `as-if-printed` | where I would otherwise stop, lose what a paper archive would have lost anyway |
+| `at-least-a-scan` | where I would otherwise stop, convert, keeping at least what a scan of the pages would keep |
 | `only-metadata-loss` | nothing may be lost but metadata; everything else `stop` |
 | `keep-everything` | prefer `preserve` wherever it exists, then `derive`, never `discard`; `stop` rather than lose |
 

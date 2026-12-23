@@ -36,7 +36,6 @@
 [profile]
 name = "state-every-loss"
 sentence = "Convert whatever the window can show: keep what can be kept, and state every loss taken on an appended page."
-catalogue = "doc/pdfa-remedies.md"
 default = "stop"
 # A document whose trailer, catalog or page tree node states no page tree is written out as the
 # structure this viewer recovered, the loss `recovered-structure`: a catalog and one page tree node
@@ -122,7 +121,7 @@ try = ["append-statement", "discard"]
 [site."annotations/appearance-dictionary-holds-only-normal"]
 try = ["append-statement", "discard"]
 
-# A widget's or a field's action is behaviour the window does not show, and as-if-printed and
+# A widget's or a field's action is behaviour the window does not show, and at-least-a-scan and
 # as-shown both discard it; this profile discards it and states it (2320-L07, doc/adr/3995).
 [site."forms/no-action-on-widget-or-field"]
 try = ["append-statement", "discard"]
@@ -176,25 +175,10 @@ record = ["report", "history"]   # no "page": the removal takes no loss to state
 remedy = "preserve"
 record = ["report", "history", "page"]
 
-[site."graphics/destination-profile-class-and-colour-space"]
-remedy = "preserve"
-replacement = "supplied"
-keep-rejected = "attach"
-
-[site."graphics/destination-profile-carries-the-tags-its-class-requires"]
-remedy = "preserve"
-replacement = "supplied"
-keep-rejected = "attach"
-
-[site."graphics/destination-profile-states-a-correct-profile-id"]
-remedy = "preserve"
-replacement = "supplied"
-keep-rejected = "attach"
-
-[site."graphics/icc-profiles-claim-a-permitted-edition"]
-remedy = "preserve"
-via = "alternate"
-keep-rejected = "attach"
+# No row for the three destination-profile sites, nor for an ICC profile claiming no permitted edition
+# or stating the wrong component count: every profile has them restated where that moves no colour,
+# and refused by name where it would, so there is nothing to choose (ADR 9850). Keeping the producer's
+# profile as an attached file beside its replacement is a mitigation nothing here builds.
 
 [site."graphics/icc-profiles-carry-the-tags-a-permitted-edition-requires"]
 remedy = "supply"
@@ -205,11 +189,6 @@ copyright = "This profile stated no copyright information; this text was supplie
 remedy = "supply"
 description = "This profile stated no description; this text was supplied when it was archived."
 copyright = "This profile stated no copyright information; this text was supplied when it was archived."
-
-[site."graphics/icc-profiles-conform-to-the-base-standard"]
-remedy = "preserve"
-via = "alternate"
-keep-rejected = "attach"
 
 [site."graphics/no-transfer-function-in-a-graphics-state"]
 remedy = "stop"
@@ -254,12 +233,56 @@ remedy = "preserve"
 keep = "attach"
 on-failure = "stop"
 
+# The rest of what the window shows no sign of, or shows the same without. Each is taken and stated
+# (ADR 9849): the smoothing an image asked for; the appearance streams nothing selects, their
+# annotation written drawing the nothing the window drew; the states a group takes by itself, the
+# window's own state standing; the request to build a form's appearances, which are built first; and
+# the overprint mode a press leaves its backdrop by, written 0. Where that mode goes beside a
+# DefaultCMYK it is the DeviceCMYK row's cost, and the page names that row with the same loss.
+[site."graphics/image-interpolation-is-off"]
+try = ["append-statement", "discard"]
+
+[site."graphics/inline-image-interpolation-is-off"]
+try = ["append-statement", "discard"]
+
+[site."annotations/normal-appearance-shape"]
+try = ["append-statement", "discard"]
+
+[site."optional-content/no-automatic-states"]
+try = ["append-statement", "discard"]
+
+[site."forms/need-appearances-absent-or-false"]
+try = ["append-statement", "discard"]
+construct = true
+
+[site."graphics/no-overprint-mode-one-under-icc-cmyk"]
+try = ["append-statement", "discard"]
+
+# A crop, bleed, trim or art box outside the 3 to 14 400 units ISO 19005-2 section 6.1.13 admits. A
+# crop box is what the window shows of the page, so it is written again as the window has it, its
+# intersection with the media box; one under 3 units becomes the least box the limit admits around
+# it, so up to 3 units of the page are seen beside it. A bleed, trim or art box decides nothing the
+# window shows: the entry goes and the box is the one ISO 32000-2 14.11.2.1 gives a page without it.
+# Both are the loss `page-boundary` (ADR 1210), each entry named in the report. The other mitigation
+# is `stop`, which refuses the document over a box.
+[site."implementation-limits/page-boundary-sizes"]
+try = ["append-statement", "discard"]
+
+# A JPEG 2000 image stating several colour space specifications with none, or more than one, marked
+# as the best, or one whose method the part does not admit: the specification this viewer draws the
+# image by is kept and the others go, the loss `jpeg2000-colour-fallback`. No sample is touched and
+# the image is drawn as it was; what goes is what another reader would have fallen back to.
+[site."graphics/jpeg2000-one-best-colour-space-specification"]
+try = ["append-statement", "discard"]
+
+[site."graphics/jpeg2000-colour-specification-method"]
+try = ["append-statement", "discard"]
+
 [site."graphics/halftone-type-is-one-or-five"]
 try = ["append-statement", "discard"]
 
 # A part 2 file drawing in DeviceCMYK beside an RGB destination profile, where the ICCBased
-# DefaultCMYK of the inks the window drew it through cannot be written (an overprinting mark under
-# mode 1, which this profile does not write 0): the DeviceN DefaultCMYK of ISO 19005-2 6.2.4.3,
+# DefaultCMYK of the inks the window drew it through cannot be written: the DeviceN DefaultCMYK of ISO 19005-2 6.2.4.3,
 # whose tint transform is ISO 32000-2 10.4.2.5's formula, the loss `cmyk-by-formula`, stated on the
 # appended page (ADR 4065).
 [site."graphics/device-cmyk-needs-a-default-or-a-cmyk-output-intent"]
@@ -385,24 +408,17 @@ remedy = "stop"
 [site."graphics/no-reference-xobjects"]
 remedy = "preserve"
 
-
 [site."graphics/jpeg2000-uses-the-baseline-feature-set"]
 remedy = "preserve"
-
-
 
 [site."graphics/jpeg2000-bit-depth"]
 remedy = "preserve"
 
-
-
 [site."graphics/jpeg2000-channel-count"]
 remedy = "preserve"
 
-
 [site."graphics/jpeg2000-no-ciejab-colour-space"]
 remedy = "preserve"
-
 
 [site."metadata/xmp-packets-well-formed"]
 remedy = "preserve"
@@ -484,14 +500,14 @@ remedy = "supply"
 role-map = { }
 unlisted = "stop"
 
+# A Lang that is no language identifier is written as ISO 32000-2 14.9.2.2's empty identifier, the
+# language unknown, the loss `language-identifier`, and stated (ADR 2066, ADR 9849). The other
+# mitigation is the operator's: `supply` with `language = "de-DE"` writes the language they know.
 [site."logical-structure/catalog-language-identifier"]
-remedy = "supply"
-language = ""
-
+try = ["append-statement", "discard"]
 
 [site."logical-structure/element-and-property-list-language-identifiers"]
-remedy = "supply"
-language = ""
+try = ["append-statement", "discard"]
 
 # One ink defined two ways: settling on one repaints every mark painted through the other
 # definition (ISO 32000-2 8.6.6.4), and the statement has no line for a change of colour, so this
@@ -503,7 +519,7 @@ remedy = "stop"
 # and in a document that states optional content photographed in the configuration this viewer
 # shows, the groups it fixed named with the state drawn (doc/questions/A717, doc/adr/2576). The
 # one `discard` this row resolves to carries every loss the font site's bundle holds, as it does
-# in as-if-printed: `machine-face`, `substitute-stretch`, `glyphs-from-to-unicode`,
+# in at-least-a-scan: `machine-face`, `substitute-stretch`, `glyphs-from-to-unicode`,
 # `layout-from-this-viewer`, `text-as-image`, `page-as-image`, `tagging-of-photographed-pages`,
 # `optional-content-of-photographed-pages` and `unreadable-program` (decision.rs's bundle), each named with its page or
 # font in the report and in xmpMM:History. `append-statement` is first, so the statement page lists
@@ -548,8 +564,6 @@ name-template = "Configuration {n}"
 remedy = "preserve"
 source = "shipped-cmaps"
 
-on-missing = "stop"
-
 # An embedded CMap building on one the base standard does not predefine (ISO 19005-2 section
 # 6.2.11.3.3, ISO 19005-4 section 6.2.10.3.3) stops, and not for want of trying: no answer at the
 # CMap can be built. The shipped program leaves the reference in place (ADR 1286, refused by name in
@@ -561,5 +575,4 @@ remedy = "stop"
 
 [site."metadata/extension-schema-container-fields"]
 remedy = "supply"
-schemas = { }
 unlisted = "stop"

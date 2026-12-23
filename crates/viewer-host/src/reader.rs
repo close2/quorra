@@ -243,7 +243,7 @@ impl ReaderWords {
         } else if word == crate::archiving::ARCHIVE {
             let value = text(
                 crate::archiving::ARCHIVE,
-                "<target>:<profile>, as in 2b:as-if-printed",
+                "<target>:<profile>, as in 2b:at-least-a-scan",
                 rest.next(),
             )?;
             self.archive = Some(crate::archiving::chosen(&value)?);
@@ -556,15 +556,15 @@ mod tests {
     /// by naming the ones that are (ADR 1954).
     #[test]
     fn the_archive_word_chooses_what_the_archive_key_asks_for() {
-        let (words, left) = read(&["--archive", "2b:as-if-printed", "doc.pdf"]).expect("chosen");
+        let (words, left) = read(&["--archive", "2b:at-least-a-scan", "doc.pdf"]).expect("chosen");
         assert_eq!(left, ["doc.pdf"]);
         let chosen = words.archive.expect("a conversion chosen");
-        assert_eq!(chosen.profile, "as-if-printed");
+        assert_eq!(chosen.profile, "at-least-a-scan");
         let complaint = read(&["--archive", "2b:nothing-lost"]).expect_err("no such profile");
         assert!(complaint.to_string().contains("as-shown"), "{complaint}");
         let complaint = read(&["--archive"]).expect_err("a value is wanted");
         assert!(
-            complaint.to_string().contains("2b:as-if-printed"),
+            complaint.to_string().contains("2b:at-least-a-scan"),
             "{complaint}"
         );
     }

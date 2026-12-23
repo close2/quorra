@@ -26,6 +26,17 @@
 //! removal costs [`super::Loss::PageBoundary`], which the caller authorises. `doc/adr/1210` is the
 //! argument; the predicate is [`removal`].
 //!
+//! # A crop box that narrows the page is written again within the limit
+//!
+//! The crop box is what the window shows (§14.11.2.1: it "defines the region to which the
+//! contents of the page shall be clipped (cropped)"), so removing one that narrows the page shows
+//! more than the window did. The entry is therefore written on the failing page as the box the
+//! window already used, its intersection with the media box, wherever that box is within the limit;
+//! nothing a reader computes moves. Where that box is itself narrower than 3 units, the narrowest
+//! box the limit admits around it is written, and what it shows beside it is the
+//! [`super::Loss::PageBoundary`] the report names. A box that comes to the whole media box is
+//! removed, as the other three are.
+//!
 //! # The media box is restated, not removed
 //!
 //! Table 31 requires it, so there is nothing to fall back to. The limit counts units, and Table
@@ -80,6 +91,9 @@ pub struct RemovedBoundary {
     /// Whether the conversion removed *this* entry, or the rectangle moved because the entry it
     /// defaults to was removed.
     ///
+    /// A crop box that narrows the page is written again within the limit rather than left out,
+    /// which `now` says.
+    ///
     /// §14.11.2.1 makes the bleed, trim and art boxes default to the crop box, so removing an
     /// out-of-range crop box can move what a reader computes for a boundary whose own entry is
     /// absent and untouched. That is still a cost of this removal, and the report names it as
@@ -87,7 +101,8 @@ pub struct RemovedBoundary {
     pub removed: bool,
     /// The rectangle a conforming reader computed for that boundary before the removal.
     pub was: [f32; 4],
-    /// The rectangle it computes for that boundary afterwards, from §14.11.2.1's default.
+    /// The rectangle it computes for that boundary afterwards: the crop box written, or
+    /// §14.11.2.1's default.
     pub now: [f32; 4],
 }
 
@@ -124,6 +139,8 @@ fn same_rectangle(left: [f32; 4], right: [f32; 4]) -> bool {
 pub(super) struct Boundaries {
     /// The keys each page object loses, in the source's own numbering.
     pub(super) at: BTreeMap<ObjectId, Vec<&'static str>>,
+    /// The crop box each page object is written with, within the limit.
+    pub(super) crops: BTreeMap<ObjectId, [f32; 4]>,
     /// What went, per entry, for the report.
     pub(super) done: Vec<RemovedBoundary>,
     /// The pages that failed at their media box, restated in larger units
@@ -178,6 +195,7 @@ pub(super) fn removal(
     // Which page failed at which entry, so that a removal reaching a page that failed nothing
     // can be told from one a page asked for.
     let mut failed: BTreeMap<usize, BTreeSet<&'static str>> = BTreeMap::new();
+    let mut crops: BTreeMap<ObjectId, [f32; 4]> = BTreeMap::new();
     // The pages that failed at their media box, which no removal answers: they are restated in
     // larger units whole, every box they state with them (`super::larger_units`).
     let at_the_media_box: BTreeSet<usize> = places
@@ -203,6 +221,16 @@ pub(super) fn removal(
             .and_then(Option::as_ref)
             .ok_or(Because::NotBuiltYet(NO_SUCH_PAGE))?;
         let holder = states(document, page, key).ok_or(Because::NotBuiltYet(NOT_STATED))?;
+        // Written on the page and not on the ancestor that may state it, so that no other page
+        // is touched.
+        if *key == "CropBox"
+            && !same_rectangle(page.crop_box, page.media_box)
+            && let Some(id) = page.id
+        {
+            crops.insert(id, within_the_limit(page.crop_box, page.media_box));
+            failed.entry(index).or_default().insert(key);
+            continue;
+        }
         holders.entry(holder).or_default().insert(key);
         failed.entry(index).or_default().insert(key);
     }
@@ -227,29 +255,16 @@ pub(super) fn removal(
         if at_the_media_box.contains(&index) {
             continue;
         }
-        // Which of the removals this page's boundaries resolve through — its own entries, and
-        // the ancestors' entries §7.7.3.4 puts in force for it.
-        let mut reaching: BTreeSet<&'static str> = BTreeSet::new();
-        for key in &removed_keys {
-            let held = states(document, &page, key)
-                .and_then(|holder| holders.get(&holder))
-                .is_some_and(|keys| keys.contains(key));
-            if held {
-                reaching.insert(key);
-            }
-        }
-        if reaching.is_empty() {
+        let reaching = removals_reaching(document, &page, &removed_keys, &holders);
+        let crop = page.id.and_then(|id| crops.get(&id));
+        if reaching.is_empty() && crop.is_none() {
             continue;
         }
-        let mut after = flattened(&page);
-        for key in &reaching {
-            after.remove(key);
-        }
-        let after = tree.detached(&after);
+        let after = tree.detached(&rewritten(&page, &reaching, crop));
         for (key, boundary) in OPTIONAL {
             let was = page.boundary(boundary);
             let now = after.boundary(boundary);
-            let removed = reaching.contains(&key);
+            let removed = reaching.contains(&key) || (key == "CropBox" && crop.is_some());
             if same_rectangle(was, now) && !removed {
                 continue;
             }
@@ -275,10 +290,72 @@ pub(super) fn removal(
     for (holder, keys) in holders {
         out.at.entry(holder).or_default().extend(keys);
     }
-    if out.at.is_empty() && out.restated.at.is_empty() {
+    out.crops = crops;
+    if out.at.is_empty() && out.crops.is_empty() && out.restated.at.is_empty() {
         return Err(Because::NotThisTarget(NOTHING_FAILED));
     }
     Ok(out)
+}
+
+/// The least distance ISO 19005-2 section 6.1.13 admits between two sides of a page boundary.
+const LEAST: f32 = 3.0;
+
+/// `crop` where each of its sides is at least [`LEAST`] long, and otherwise the box widened on
+/// that axis to whole units around it, inside `media`.
+///
+/// Whole units, because the length is judged on the two numbers as they are written: a fraction
+/// carried through single precision can come to less than it was. Where the media box leaves no
+/// such place, the axis takes the media box's own two sides, which met the limit.
+fn within_the_limit(crop: [f32; 4], media: [f32; 4]) -> [f32; 4] {
+    let axis = |low: f32, high: f32, first: f32, last: f32| {
+        if high - low >= LEAST {
+            return (low, high);
+        }
+        let start = low.floor().min((last - LEAST).floor()).max(first.ceil());
+        let end = high.ceil().max(start + LEAST);
+        if start <= low && end >= high && end <= last {
+            (start, end)
+        } else {
+            (first, last)
+        }
+    };
+    let [x0, y0, x1, y1] = crop;
+    let [left, bottom, right, top] = media;
+    let (x0, x1) = axis(x0, x1, left, right);
+    let (y0, y1) = axis(y0, y1, bottom, top);
+    [x0, y0, x1, y1]
+}
+
+/// `page`'s dictionary as [`flattened`] writes it, without the entries `removed` and with the
+/// crop box it is written with.
+fn rewritten(page: &Page, removed: &BTreeSet<&'static str>, crop: Option<&[f32; 4]>) -> Dictionary {
+    let mut dict = flattened(page);
+    for key in removed {
+        dict.remove(key);
+    }
+    if let Some(crop) = crop {
+        dict.insert(Name::new(&b"CropBox"[..]), rectangle(*crop));
+    }
+    dict
+}
+
+/// Which of the removals `page`'s boundaries resolve through: its own entries, and the ancestors'
+/// entries §7.7.3.4 puts in force for it.
+fn removals_reaching(
+    document: &Document,
+    page: &Page,
+    removed_keys: &BTreeSet<&'static str>,
+    holders: &BTreeMap<ObjectId, BTreeSet<&'static str>>,
+) -> BTreeSet<&'static str> {
+    removed_keys
+        .iter()
+        .filter(|key| {
+            states(document, page, key)
+                .and_then(|holder| holders.get(&holder))
+                .is_some_and(|keys| keys.contains(*key))
+        })
+        .copied()
+        .collect()
 }
 
 /// The object that states one boundary entry for a page: the page itself, or an ancestor.
@@ -342,7 +419,7 @@ fn flattened(page: &Page) -> Dictionary {
 }
 
 /// A rectangle as §7.9.5's array of four numbers.
-fn rectangle(rect: [f32; 4]) -> Object {
+pub(super) fn rectangle(rect: [f32; 4]) -> Object {
     Object::Array(
         rect.iter()
             .map(|side| Object::Real(f64::from(*side)))
@@ -420,12 +497,14 @@ mod tests {
         assert!(!costly.costs_nothing());
         let boundaries = Boundaries {
             at: BTreeMap::new(),
+            crops: BTreeMap::new(),
             restated: super::super::larger_units::Restated::default(),
             done: vec![free.clone(), costly],
         };
         assert!(!boundaries.costs_nothing());
         let boundaries = Boundaries {
             at: BTreeMap::new(),
+            crops: BTreeMap::new(),
             restated: super::super::larger_units::Restated::default(),
             done: vec![free],
         };

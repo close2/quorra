@@ -49,7 +49,7 @@ pub const ARCHIVE: &str = "--archive";
 /// no chooser, so the choice is the command line's (ADR 4444).
 pub const CHOOSE_ON_THE_COMMAND_LINE: &str = "nothing was converted: no target and profile were \
      chosen, and this window draws no chooser — start it with --archive <target>:<profile>, \
-     2b:as-if-printed for one, and press Shift+A";
+     2b:at-least-a-scan for one, and press Shift+A";
 
 /// How many passes a conversion may make asking for tools before it stops.
 ///
@@ -58,7 +58,10 @@ pub const CHOOSE_ON_THE_COMMAND_LINE: &str = "nothing was converted: no target a
 /// on a defect rather than on a profile (`CLAUDE.md` principle 3).
 const MOST_TOOL_PASSES: usize = 4;
 
-/// Reads `--archive`'s value, `<target>:<profile>` — `2b:as-if-printed`.
+/// Reads `--archive`'s value, `<target>:<profile>` — `2b:at-least-a-scan`.
+///
+/// The profile is held by the name given, which may be one it no longer has: the conversion says
+/// the new name when it starts, and a chooser starts on it.
 ///
 /// # Errors
 ///
@@ -72,12 +75,14 @@ pub fn chosen(value: &str) -> Result<Archiving, WordError> {
     let target = Target::parse(target).ok_or_else(|| WordError::NoSuchTarget {
         value: value.to_owned(),
     })?;
-    let profile = profiles::named(profile).ok_or_else(|| WordError::NoSuchProfile {
-        value: value.to_owned(),
-    })?;
+    if profiles::named(profile).is_none() {
+        return Err(WordError::NoSuchProfile {
+            value: value.to_owned(),
+        });
+    }
     Ok(Archiving {
         target,
-        profile: profile.name.to_owned(),
+        profile: profile.to_owned(),
     })
 }
 
@@ -257,7 +262,7 @@ impl Choosing {
             if let Some(profile) = choosing
                 .profiles
                 .iter()
-                .position(|offered| offered.name == held.profile)
+                .position(|offered| offered.name == profiles::current_name(&held.profile))
             {
                 choosing.set_profile(profile);
             }
@@ -408,7 +413,7 @@ pub struct Converted {
 pub fn convert(
     document: DocumentId,
     bytes: pdf_syntax::FileBytes,
-    asked: Archiving,
+    mut asked: Archiving,
     password: Option<Secret>,
 ) -> Converted {
     let mut lines = Vec::new();
@@ -417,10 +422,14 @@ pub fn convert(
         None => Source::new(bytes),
     };
     let (written, json) = match planned(&asked, &mut lines) {
-        Some(planned) => match passes(planned.plan, &source, &mut lines) {
-            Some((done, sinks)) => said(&done, sinks, &planned.name, &mut lines),
-            None => (None, None),
-        },
+        Some(planned) => {
+            asked.profile.clone_from(&planned.name);
+            lines.extend(planned.renamed_base);
+            match passes(planned.plan, &source, &mut lines) {
+                Some((done, sinks)) => said(&done, sinks, &planned.name, &mut lines),
+                None => (None, None),
+            }
+        }
         None => (None, None),
     };
     Converted {
@@ -440,6 +449,9 @@ fn the_profile(
     lines: &mut Vec<String>,
 ) -> Option<(String, String, Option<PathBuf>)> {
     if let Some(shipped) = profiles::named(&asked.profile) {
+        // A choice made or stored by a name the profile no longer has still names it, and the
+        // conversion says the new one once (ADR 9845).
+        lines.extend(profiles::renamed(&asked.profile));
         return Some((shipped.name.to_owned(), shipped.text.to_owned(), None));
     }
     // An operator's profile is read again as the conversion starts, and held to the check a
@@ -483,6 +495,9 @@ struct Planned {
     file: Option<PathBuf>,
     /// The operator's press, where the profile names one, as a path beside its file.
     press: Option<PathBuf>,
+    /// What is said where the profile's `base` is a name a shipped one no longer has (ADR 9845);
+    /// the worker says it for itself, so only the conversion in this process does here.
+    renamed_base: Option<String>,
 }
 
 /// The plan `asked` names, with the profile's own name, after the lines that say what the profile
@@ -574,6 +589,7 @@ fn planned(asked: &Archiving, lines: &mut Vec<String>) -> Option<Planned> {
         name,
         file,
         press: press_file,
+        renamed_base: contribution.renamed_base,
     })
 }
 
@@ -743,15 +759,37 @@ mod tests {
 
     #[test]
     fn the_word_names_a_target_and_a_shipped_profile() {
-        let asked = chosen("2b:as-if-printed").expect("a target and a profile");
+        let asked = chosen("2b:at-least-a-scan").expect("a target and a profile");
         assert_eq!(asked.target, Target::Two(pdf_archive::Level::B));
-        assert_eq!(asked.profile, "as-if-printed");
+        assert_eq!(asked.profile, "at-least-a-scan");
         let wrong = chosen("2b:as-printed").expect_err("no such profile");
         assert!(wrong.to_string().contains("as-shown"), "{wrong}");
         let wrong = chosen("1b:as-shown").expect_err("no such target");
         assert!(wrong.to_string().contains("A17"), "{wrong}");
         let wrong = chosen("2b").expect_err("no profile");
-        assert!(wrong.to_string().contains("2b:as-if-printed"), "{wrong}");
+        assert!(wrong.to_string().contains("2b:at-least-a-scan"), "{wrong}");
+    }
+
+    /// A name a profile no longer has goes on naming it (ADR 9845): the word is taken, the chooser
+    /// put up again starts on the profile, and a conversion asked for by it — by a window that
+    /// holds the choice, or by a caller of the C library — runs under the profile, says the new
+    /// name once and reports under it.
+    #[test]
+    fn a_former_name_still_converts_and_says_the_new_one_once() {
+        let held = chosen("2b:as-if-printed").expect("the old name is taken");
+        let again = Choosing::starting_on(Some(&held));
+        assert_eq!(again.chosen().profile, "at-least-a-scan");
+        let converted = convert(DocumentId(1), test_document().into(), held, None);
+        assert!(converted.written.is_some(), "{:?}", converted.lines);
+        let said = converted
+            .lines
+            .iter()
+            .filter(|line| line.contains("as-if-printed"))
+            .count();
+        assert_eq!(said, 1, "{:?}", converted.lines);
+        assert_eq!(converted.asked.profile, "at-least-a-scan");
+        let json = converted.json.expect("a report");
+        assert!(json.contains("\"profile\": \"at-least-a-scan\""), "{json}");
     }
 
     /// With nothing chosen the key offers the six targets and every shipped profile with the
@@ -776,8 +814,8 @@ mod tests {
         assert_eq!(names, shipped);
         assert_eq!(
             choosing.profiles()[1].sentence,
-            "Discard what printing would not have carried; touch nothing it would. A print scanned \
-             back in, not an imitation of printing."
+            "Convert whenever a mitigation exists. Keep at least what a scan of the pages would \
+             keep, and more wherever that costs nothing."
         );
         assert_eq!(choosing.chosen().profile, "refuse-any-loss");
         assert!(!choosing.move_profile(-1), "held at the top, never wrapped");
@@ -787,10 +825,10 @@ mod tests {
         let asked = choosing.chosen();
         assert_eq!(
             asked,
-            chosen("4e:as-if-printed").expect("the same choice, typed")
+            chosen("4e:at-least-a-scan").expect("the same choice, typed")
         );
         assert!(
-            remembered(&asked).contains("--archive 4e:as-if-printed"),
+            remembered(&asked).contains("--archive 4e:at-least-a-scan"),
             "{}",
             remembered(&asked)
         );
@@ -804,7 +842,7 @@ mod tests {
     /// nothing held it starts where a first choice does (ADR 2001).
     #[test]
     fn a_choice_made_again_starts_on_the_one_held() {
-        let held = chosen("4e:as-if-printed").expect("a shipped profile");
+        let held = chosen("4e:at-least-a-scan").expect("a shipped profile");
         let again = Choosing::starting_on(Some(&held));
         assert_eq!(again.chosen(), held);
         assert_eq!(again.target_index(), 5);
@@ -835,7 +873,7 @@ mod tests {
     /// A file that is not a PDF refuses with the converter's sentence, said, and writes nothing.
     #[test]
     fn a_file_that_does_not_open_is_said_and_writes_nothing() {
-        let asked = chosen("2b:as-if-printed").expect("chosen");
+        let asked = chosen("2b:at-least-a-scan").expect("chosen");
         let converted = convert(DocumentId(1), b"not a pdf".to_vec().into(), asked, None);
         assert!(converted.written.is_none());
         assert!(
@@ -848,18 +886,18 @@ mod tests {
         );
     }
 
-    /// A one-page document this tree writes converts to PDF/A-2b under `as-if-printed`, and the
+    /// A one-page document this tree writes converts to PDF/A-2b under `at-least-a-scan`, and the
     /// JSON names the profile.
     #[test]
     fn a_small_document_converts_and_the_json_names_the_profile() {
         let bytes = test_document();
-        let asked = chosen("2b:as-if-printed").expect("chosen");
+        let asked = chosen("2b:at-least-a-scan").expect("chosen");
         let converted = convert(DocumentId(1), bytes.into(), asked, None);
         assert!(converted.written.is_some(), "{:#?}", converted.lines);
         let json = converted.json.expect("a report");
-        assert!(json.contains("\"profile\": \"as-if-printed\""), "{json}");
+        assert!(json.contains("\"profile\": \"at-least-a-scan\""), "{json}");
         assert!(
-            converted.lines[0].contains("under the profile \"as-if-printed\""),
+            converted.lines[0].contains("under the profile \"at-least-a-scan\""),
             "{:?}",
             converted.lines
         );
@@ -875,7 +913,7 @@ mod tests {
         std::fs::create_dir_all(&directory).expect("a directory");
         std::fs::write(
             directory.join("mine.toml"),
-            "[profile]\nname = \"mine-as-printed\"\nsentence = \"mine\"\nbase = \"as-if-printed\"\n",
+            "[profile]\nname = \"mine-as-printed\"\nsentence = \"mine\"\nbase = \"at-least-a-scan\"\n",
         )
         .expect("written");
         std::fs::write(directory.join("broken.toml"), "[profile\n").expect("written");
@@ -893,7 +931,7 @@ mod tests {
             std::fs::write(
                 directory.join(file),
                 format!(
-                    "[profile]\nname = \"{}\"\nbase = \"as-if-printed\"\npress = \"{press}\"\n",
+                    "[profile]\nname = \"{}\"\nbase = \"at-least-a-scan\"\npress = \"{press}\"\n",
                     file.trim_end_matches(".toml")
                 ),
             )
@@ -980,7 +1018,7 @@ mod tests {
     #[test]
     fn an_encrypted_document_converts_under_the_password_it_opened_with() {
         let bytes = encrypted(&test_document(), "user");
-        let asked = chosen("2b:as-if-printed").expect("chosen");
+        let asked = chosen("2b:at-least-a-scan").expect("chosen");
         let refused = convert(DocumentId(1), bytes.clone().into(), asked.clone(), None);
         assert!(refused.written.is_none());
         assert!(

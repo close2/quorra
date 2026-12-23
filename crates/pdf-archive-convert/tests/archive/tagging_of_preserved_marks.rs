@@ -182,7 +182,7 @@ fn without_the_loss_the_refusal_names_it() {
 
 #[test]
 fn every_profile_keeping_marks_takes_the_loss_and_only_state_every_loss_states_it() {
-    // `as-if-printed` takes it too: a print carries the marks and no structure tree, so the tree
+    // `at-least-a-scan` takes it too: a print carries the marks and no structure tree, so the tree
     // is the only thing lost (`doc/questions/A2596`, ADR 9358).
     for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
         let grants = |profile: &str| {
@@ -193,7 +193,7 @@ fn every_profile_keeping_marks_takes_the_loss_and_only_state_every_loss_states_i
         };
         assert!(grants("as-shown"), "{target:?}");
         assert!(grants("state-every-loss"), "{target:?}");
-        assert!(grants("as-if-printed"), "{target:?}");
+        assert!(grants("at-least-a-scan"), "{target:?}");
         // `state-every-loss` states it as well, and `as-shown` only names it (ADR 3518).
         let stated = |profile: &str| {
             Contribution::read(named(profile).expect("a shipped profile").text, target)
@@ -203,7 +203,7 @@ fn every_profile_keeping_marks_takes_the_loss_and_only_state_every_loss_states_i
         };
         assert!(stated("state-every-loss"), "{target:?}");
         assert!(!stated("as-shown"), "{target:?}");
-        assert!(!stated("as-if-printed"), "{target:?}");
+        assert!(!stated("at-least-a-scan"), "{target:?}");
     }
 }
 

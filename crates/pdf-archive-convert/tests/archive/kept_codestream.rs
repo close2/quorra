@@ -24,8 +24,8 @@ const ROW: &str = "graphics/jpeg2000-uses-the-baseline-feature-set";
 /// Every shipped profile that answers the site, by name and text.
 const ANSWERING: [(&str, &str); 5] = [
     (
-        "as-if-printed",
-        include_str!("../../../../doc/profiles/as-if-printed.toml"),
+        "at-least-a-scan",
+        include_str!("../../../../doc/profiles/at-least-a-scan.toml"),
     ),
     (
         "as-shown",
@@ -51,7 +51,7 @@ const REFUSE_ANY_LOSS: &str = include_str!("../../../../doc/profiles/refuse-any-
 const TARGETS: [Target; 2] = [Target::Two(Level::B), Target::Four(Flavour::Plain)];
 
 /// A plan converting to `target` under what the profile `text` states.
-fn planned(text: &str, target: Target) -> ArchivePlan {
+pub(super) fn planned(text: &str, target: Target) -> ArchivePlan {
     let config = pdf_archive_convert::Configuration::read(text, target).expect("the profile reads");
     ArchivePlan {
         authorised: config.authorisations(target),

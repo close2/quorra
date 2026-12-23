@@ -6,7 +6,7 @@
 //! Table 124 (a bare CID-keyed CFF program goes under `/FontFile3` with `/Subtype
 //! /CIDFontType0C`, beneath a `CIDFontType0`) and Table 117 (that subtype's `/BaseFont` is the
 //! program's own name); and from ADR 2162's reading that the pack's face standing in for the
-//! producer's is the loss `machine-face`, which `as-if-printed` discards and `as-shown` does not.
+//! producer's is the loss `machine-face`, which `at-least-a-scan` discards and `as-shown` does not.
 use std::sync::Arc;
 
 use super::{
@@ -66,7 +66,7 @@ impl PackFiles for NotThePack {
 }
 
 /// The refusal of the fixture where the pack route is the one taken: with `machine-face`
-/// authorised, as `as-if-printed` authorises it, so that the machine's face the window drew is not
+/// authorised, as `at-least-a-scan` authorises it, so that the machine's face the window drew is not
 /// embedded ahead of the pack (`doc/adr/2774`, `doc/adr/2807`).
 fn refusal_of(pack: Option<CjkPack>) -> String {
     let mut plan = a_supplied_font(Target::Two(Level::B), "NotThisFont", &[]);
@@ -127,7 +127,7 @@ fn the_pack_answers_a_collections_font_as_the_named_loss_machine_face() {
         assert!(losses.iter().any(|loss| loss == Loss::MachineFace));
     }
 
-    // `as-if-printed`'s: the loss is discarded, and the font is given the pack's program.
+    // `at-least-a-scan`'s: the loss is discarded, and the font is given the pack's program.
     let mut authorised = Authorisations::default();
     authorised.authorise(Loss::MachineFace);
     plan.authorised = authorised;

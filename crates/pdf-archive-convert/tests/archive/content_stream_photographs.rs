@@ -1,4 +1,4 @@
-//! The four page-only content-stream faults the owner's answer A1176 lets `as-if-printed`'s
+//! The four page-only content-stream faults the owner's answer A1176 lets `at-least-a-scan`'s
 //! photograph answer at PDF/A-2b and PDF/A-4, with the refusal kept at PDF/A-2u and PDF/A-2a
 //! (`doc/adr/3996`), and the `ri` operand written first as the intent ISO 32000-2 §8.6.5.8 draws
 //! where `content-as-drawn` is granted (`doc/adr/3997`).
@@ -160,14 +160,14 @@ fn an_lzw_inline_image_is_photographed_at_2b_and_4_and_written_as_flate_at_2u_an
             &an_lzw_inline_image(target),
             target,
             INLINE_FILTERS,
-            authorised_by("as-if-printed", target),
+            authorised_by("at-least-a-scan", target),
         );
     }
     for target in REFUSED_AT {
         let (report, output) = convert(
             &an_lzw_inline_image(target),
             target,
-            authorised_by("as-if-printed", target),
+            authorised_by("at-least-a-scan", target),
         );
         assert_eq!(
             decision(&report, INLINE_FILTERS),
@@ -194,7 +194,7 @@ fn an_unknown_cmap_is_photographed_at_2b_and_4_and_refused_at_2u_and_2a() {
             &an_unknown_cmap(target),
             target,
             CMAP,
-            authorised_by("as-if-printed", target),
+            authorised_by("at-least-a-scan", target),
         );
     }
     for target in REFUSED_AT {
@@ -202,7 +202,7 @@ fn an_unknown_cmap_is_photographed_at_2b_and_4_and_refused_at_2u_and_2a() {
             &an_unknown_cmap(target),
             target,
             CMAP,
-            authorised_by("as-if-printed", target),
+            authorised_by("at-least-a-scan", target),
         );
     }
 }
@@ -217,14 +217,14 @@ fn a_content_stream_nested_too_deep_is_photographed_at_2b_and_refused_at_2u_and_
         &nested_too_deep(target),
         target,
         NESTING,
-        authorised_by("as-if-printed", target),
+        authorised_by("at-least-a-scan", target),
     );
     for target in REFUSED_AT {
         assert_refused(
             &nested_too_deep(target),
             target,
             NESTING,
-            authorised_by("as-if-printed", target),
+            authorised_by("at-least-a-scan", target),
         );
     }
 }
@@ -239,14 +239,14 @@ fn a_real_past_its_bound_in_a_content_stream_is_photographed_at_2b_and_refused_a
         &a_real_past_its_bound(target),
         target,
         VALUES,
-        authorised_by("as-if-printed", target),
+        authorised_by("at-least-a-scan", target),
     );
     for target in REFUSED_AT {
         assert_refused(
             &a_real_past_its_bound(target),
             target,
             VALUES,
-            authorised_by("as-if-printed", target),
+            authorised_by("at-least-a-scan", target),
         );
     }
 }

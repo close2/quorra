@@ -28,7 +28,7 @@ descriptor's `/FontName` (`XXXXXX+NotoSerif-Regular`), and held to the whole fac
 (ADR 2939). The composite route writes its own CID-keyed subset (ADR 2378).
 
 The face is the pack's and neither the producer's nor the one the window drew, which is the loss
-`machine-face` (ADR 2162): `as-if-printed` discards it, `as-shown` stops. Ahead of it, where the
+`machine-face` (ADR 2162): `at-least-a-scan` discards it, `as-shown` stops. Ahead of it, where the
 profile withholds that loss, comes the machine's own face the window drew the font from, where its
 licence permits (ADR 2773). The viewer does not read the pack.
 

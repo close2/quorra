@@ -416,6 +416,11 @@ pub(super) const SHAPES: &[(&str, &[Shape])] = &[
                 name: "hidden-on-hover",
                 answered: true,
             },
+            // ADR 9848: `NoView` with `Print` set, the one shape that is printed and not shown.
+            Shape {
+                name: "hidden-on-screen",
+                answered: true,
+            },
         ],
     ),
     // ISO 19005-2 section 6.3.3, ISO 19005-4 section 6.3.3. §12.5.2's Table 166 makes `/AS` what

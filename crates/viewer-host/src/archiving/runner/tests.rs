@@ -11,7 +11,7 @@ use super::*;
 
 /// The conversion every test asks for, which a one-page document reaches.
 fn asked() -> Archiving {
-    super::super::chosen("2b:as-if-printed").expect("a shipped profile")
+    super::super::chosen("2b:at-least-a-scan").expect("a shipped profile")
 }
 
 fn document() -> pdf_syntax::FileBytes {
@@ -106,7 +106,7 @@ fn a_conversion_runs_in_the_worker_and_its_file_comes_back() {
         converted
             .lines
             .iter()
-            .any(|line| line.contains("under the profile \"as-if-printed\"")),
+            .any(|line| line.contains("under the profile \"at-least-a-scan\"")),
         "{:#?}",
         converted.lines
     );
@@ -370,12 +370,12 @@ fn a_waited_conversion_runs_in_the_worker_and_hands_back_the_file_lines_and_json
     let written = converted.written.as_deref().expect("a file was written");
     assert!(written.starts_with(b"%PDF-"), "{:#?}", converted.lines);
     assert!(
-        converted.lines[0].contains("under the profile \"as-if-printed\""),
+        converted.lines[0].contains("under the profile \"at-least-a-scan\""),
         "{:#?}",
         converted.lines
     );
     let json = converted.json.as_deref().expect("the JSON report");
-    assert!(json.contains("\"profile\": \"as-if-printed\""), "{json}");
+    assert!(json.contains("\"profile\": \"at-least-a-scan\""), "{json}");
     assert!(
         converted.lines.len() > 1
             && !converted

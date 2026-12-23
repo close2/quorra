@@ -1317,9 +1317,7 @@ fn stated_requirements<'a>(
     protection: Option<&'a super::super::SourceProtection>,
 ) -> Vec<statement::RequirementStated<'a>> {
     let asked = |site: &str| {
-        plan.preservations
-            .iter()
-            .find(|preservation| preservation.site == site && !preservation.by_page)
+        super::super::stated_by_its_row(plan, site)
             .and_then(|preservation| preservation.statement.as_ref())
     };
     let losses_of = |site: &str| {

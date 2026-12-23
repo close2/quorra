@@ -23,7 +23,6 @@
 [profile]
 name = "derive-attachments"
 sentence = "An attachment the target refuses becomes a PDF your program made, and the archive says so."
-catalogue = "doc/pdf-a-mitigations.md"
 default = "stop"
 
 # ---------------------------------------------------------------------------------------------

@@ -83,7 +83,7 @@ fn the_shipped_profiles_answer_both_rows_with_the_preserved_packet() {
     // `acme` property with it, and the container has nothing left to describe.
     let source = two_rdf_elements_one_using_an_undescribed_schema();
     let target = Target::Two(Level::B);
-    for name in ["as-if-printed", "as-shown"] {
+    for name in ["at-least-a-scan", "as-shown"] {
         let shipped = pdf_archive_convert::profiles::named(name).expect("a shipped profile");
         let plan = plan_from(shipped.text, target);
         let (report, output) = convert_with_plan(&source, &plan);
@@ -191,7 +191,7 @@ fn a_structure_field_in_a_replaced_packet_takes_the_replacements_decision() {
 fn the_shipped_profiles_answer_the_field_row_with_the_preserved_packet() {
     let target = Target::Two(Level::B);
     let (source, requirement) = (two_rdf_elements_one_stating_an_undescribed_field(), FIELDS);
-    for name in ["as-if-printed", "as-shown"] {
+    for name in ["at-least-a-scan", "as-shown"] {
         let shipped = pdf_archive_convert::profiles::named(name).expect("a shipped profile");
         let plan = plan_from(shipped.text, target);
         let (report, output) = convert_with_plan(&source, &plan);

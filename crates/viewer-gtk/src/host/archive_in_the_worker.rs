@@ -39,7 +39,7 @@ fn shift_a_converts_in_the_worker_and_shift_escape_ends_it() {
             print_losses: viewer_host::printing::PrintLosses::Ask,
         },
         ReaderWords {
-            archive: Some(viewer_host::archiving::chosen("2b:as-if-printed").expect("chosen")),
+            archive: Some(viewer_host::archiving::chosen("2b:at-least-a-scan").expect("chosen")),
             ..ReaderWords::default()
         },
     )
@@ -115,7 +115,7 @@ fn shift_a_converts_in_the_worker_and_shift_escape_ends_it() {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(!host.borrow().state.converter.is_running());
-    let target = viewer_host::archiving::chosen("2b:as-if-printed")
+    let target = viewer_host::archiving::chosen("2b:at-least-a-scan")
         .expect("chosen")
         .target;
     assert!(

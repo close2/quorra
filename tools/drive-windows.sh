@@ -75,7 +75,7 @@
 # of the environment, on a page whose image the sandboxed worker decodes, each saying its first
 # frame (ADR 1907).
 #
-# And in all four windows, ISO 19005's conversion: `--archive 2b:as-if-printed` and Shift+A, the
+# And in all four windows, ISO 19005's conversion: `--archive 2b:at-least-a-scan` and Shift+A, the
 # report's lines and the file beside the document read back, and the confined window saying it
 # converts nothing (ADR 1954).
 #
@@ -5143,7 +5143,7 @@ bare_session_start() {
 }
 
 # ISO 19005's conversion, in all four windows (ADR 1954): each launched with `--archive
-# 2b:as-if-printed` and Shift+A pressed on the page, over two documents. The drive's own fixture
+# 2b:at-least-a-scan` and Shift+A pressed on the page, over two documents. The drive's own fixture
 # names a standard 14 font with no descriptor, which the converter gives the face this reader draws
 # it from and says so by name (ADR 2146); a one-page rectangle converts with nothing to say. The
 # three that convert say the profile once, the report's lines per site, and the file written beside
@@ -5181,7 +5181,7 @@ to_the_chooser() {
     xdotool windowfocus --sync "$dialog" 2>/dev/null; xdotool key --delay 300 "$@"; sleep 1.2
 }
 # The conversion chosen in the window rather than at launch (ADR 1966): Shift+A with nothing chosen
-# puts up the targets and the profiles, Down moves from `refuse-any-loss` to `as-if-printed` at
+# puts up the targets and the profiles, Down moves from `refuse-any-loss` to `at-least-a-scan` at
 # PDF/A-2b, Enter converts and says the choice is kept — and a second Shift+A converts with no
 # chooser, because the window kept it.
 archive_chosen() {
@@ -5198,9 +5198,9 @@ archive_chosen() {
     wait_for 10 said_since "$mark" "Convert to ISO 19005 (PDF/A): A profile is"
     shot 88-archive-choosing
     to_the_chooser Down Return
-    wait_for 120 said_since "$mark" "under the profile \"as-if-printed\": wrote\|no PDF/A-2b file was written"
-    said=$(tail -n "+$((mark + 1))" "$LOG" | grep -o "converted to PDF/A-2b under the profile \"as-if-printed\": wrote [0-9]* bytes" | head -1)
-    if said_since "$mark" "chose PDF/A-2b under the profile \"as-if-printed\"" && [ -f "$written" ] &&
+    wait_for 120 said_since "$mark" "under the profile \"at-least-a-scan\": wrote\|no PDF/A-2b file was written"
+    said=$(tail -n "+$((mark + 1))" "$LOG" | grep -o "converted to PDF/A-2b under the profile \"at-least-a-scan\": wrote [0-9]* bytes" | head -1)
+    if said_since "$mark" "chose PDF/A-2b under the profile \"at-least-a-scan\"" && [ -f "$written" ] &&
         grep -aq 'pdfaid:part' "$written" && [ -n "$said" ]; then
         verdict 88-archive-chosen works "chosen on the chooser, $said"
     else
@@ -5209,15 +5209,15 @@ archive_chosen() {
     mark=$(lines)
     rm -f "$written"
     key shift+a
-    wait_for 120 said_since "$mark" "under the profile \"as-if-printed\": wrote\|no PDF/A-2b file was written"
+    wait_for 120 said_since "$mark" "under the profile \"at-least-a-scan\": wrote\|no PDF/A-2b file was written"
     if ! said_since "$mark" "Convert to ISO 19005 (PDF/A):" && [ -f "$written" ]; then
         verdict 88-archive-kept works "the second Shift+A converted with no chooser"
     else
         verdict 88-archive-kept wrong "the choice was not kept: $LOG"
     fi
     # Ctrl+Shift+A puts the chooser up again in the window that has chosen (ADR 1985), on the
-    # choice it holds (ADR 2001): Down once from `as-if-printed` is `as-shown` — from the first
-    # profile it would be `as-if-printed` again — and Enter keeps it and converts to it.
+    # choice it holds (ADR 2001): Down once from `at-least-a-scan` is `as-shown` — from the first
+    # profile it would be `at-least-a-scan` again — and Enter keeps it and converts to it.
     mark=$(lines)
     rm -f "$written"
     key ctrl+shift+a
@@ -5274,7 +5274,7 @@ archive_with_a_password() {
     copy="$OUT/$WINDOW-drive-password.pdf"
     cp "$FIXTURES/drive-password.pdf" "$copy"
     rm -f "${copy%.pdf}.pdfa-2b.pdf"
-    LAUNCHED=a_window launch "$copy" --archive 2b:as-if-printed
+    LAUNCHED=a_window launch "$copy" --archive 2b:at-least-a-scan
     sleep 1
     prompt=$(xdotool search --onlyvisible --pid "$APP" | tail -1)
     xdotool windowraise "$prompt" 2>/dev/null
@@ -5285,9 +5285,9 @@ archive_with_a_password() {
     coordinates
     click $PAGE
     key shift+a
-    wait_for 120 said_since "$mark" "under the profile \"as-if-printed\": wrote\|no PDF/A-2b file was written"
+    wait_for 120 said_since "$mark" "under the profile \"at-least-a-scan\": wrote\|no PDF/A-2b file was written"
     shot 88-archive-password
-    said=$(tail -n "+$((mark + 1))" "$LOG" | grep -o "refused: [a-z-]*/[a-z0-9/-]*\|converted to PDF/A-2b under the profile \"as-if-printed\": wrote [0-9]* bytes" | head -1)
+    said=$(tail -n "+$((mark + 1))" "$LOG" | grep -o "refused: [a-z-]*/[a-z0-9/-]*\|converted to PDF/A-2b under the profile \"at-least-a-scan\": wrote [0-9]* bytes" | head -1)
     # ISO 19005-2 section 6.1.3's site is judged only on a file that was decrypted.
     if said_since "$mark" "cannot convert" || ! said_since "$mark" "file-structure/no-encryption"; then
         verdict 88-archive-password wrong "the conversion stopped before the report: $LOG"
@@ -5307,7 +5307,7 @@ archive_converted() {
         step=88-archive; [ "$file" = "$FIXTURES/drive.pdf" ] && step=88-archive-substituted
         cp "$file" "$copy"
         rm -f "$written"
-        launch "$copy" --archive 2b:as-if-printed
+        launch "$copy" --archive 2b:at-least-a-scan
         mark=$(lines)
         coordinates
         [ "$WINDOW" != quorra-confined ] && click $PAGE
@@ -5315,11 +5315,11 @@ archive_converted() {
         # The conversion validates the document twice in quorra-transform-worker, the confined
         # window's too (ADR 4444); the ceiling is far above the seconds either fixture takes, for a
         # neighbour's build.
-        wait_for 120 said_since "$mark" "under the profile \"as-if-printed\": wrote\|no PDF/A-2b file was written"
+        wait_for 120 said_since "$mark" "under the profile \"at-least-a-scan\": wrote\|no PDF/A-2b file was written"
         shot "$step"
         sites=$(tail -n "+$((mark + 1))" "$LOG" | grep -c "place(s)\|already met\|^note:       ")
-        said=$(tail -n "+$((mark + 1))" "$LOG" | grep -o "converted to PDF/A-2b under the profile \"as-if-printed\": wrote [0-9]* bytes\|no PDF/A-2b file was written.*" | head -1)
-        if ! said_since "$mark" "converting to PDF/A-2b under the profile \"as-if-printed\""; then
+        said=$(tail -n "+$((mark + 1))" "$LOG" | grep -o "converted to PDF/A-2b under the profile \"at-least-a-scan\": wrote [0-9]* bytes\|no PDF/A-2b file was written.*" | head -1)
+        if ! said_since "$mark" "converting to PDF/A-2b under the profile \"at-least-a-scan\""; then
             verdict "$step" wrong "the profile was never said: $LOG"
         elif [ "$step" = 88-archive ] && [ -f "$written" ] && head -c 5 "$written" | grep -q '%PDF-' &&
             grep -aq 'pdfaid:part' "$written" && [ -n "$said" ]; then

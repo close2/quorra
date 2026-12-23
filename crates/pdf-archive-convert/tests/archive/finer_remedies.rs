@@ -1,7 +1,7 @@
 //! Three of R03's fenced rows answered by a finer remedy than a refusal (`doc/pdfa-blocking-issues.md`
 //! section 5): a media box past ISO 19005-2 section 6.1.13's range restated in larger units
 //! (`doc/adr/2888`) or, with a side of no length, as the box this viewer draws (`doc/adr/3142`), an `/ActualText` holding a Private Use character removed where an object states
-//! it (`doc/adr/2889`), and a transfer function's page photographed under `as-if-printed`
+//! it (`doc/adr/2889`), and a transfer function's page photographed under `at-least-a-scan`
 //! (`doc/adr/2889`).
 
 use super::*;
@@ -254,7 +254,7 @@ fn a_private_use_actual_text_is_a_loss_nobody_authorised() {
 fn a_private_use_actual_text_is_removed_under_both_shipped_profiles() {
     // ISO 32000-2 §14.9.4 makes the entry optional, so the structure element keeps its place and
     // loses the value; the report names the object and the value it held.
-    for profile in ["as-shown", "as-if-printed"] {
+    for profile in ["as-shown", "at-least-a-scan"] {
         let target = Target::Four(Flavour::Plain);
         let (report, output) = convert(
             &a_private_use_actual_text(),
@@ -335,7 +335,7 @@ fn a_transfer_functions_page_is_photographed_as_if_printed_and_stays_refused_as_
     let (report, output) = convert(
         &an_inverting_transfer_function(),
         target,
-        authorised_by("as-if-printed", target),
+        authorised_by("at-least-a-scan", target),
     );
     let Decision::Authorised { losses, .. } = decision(&report, TRANSFER) else {
         panic!("{:?}", decision(&report, TRANSFER));
@@ -433,7 +433,7 @@ fn any_object_states(output: &[u8], key: &str) -> bool {
     })
 }
 
-/// Converts `source` under both shipped profiles, and checks that `as-if-printed` photographs its
+/// Converts `source` under both shipped profiles, and checks that `at-least-a-scan` photographs its
 /// one page for `row` and leaves no object stating `key`, and that `as-shown` refuses it.
 fn photographed_as_if_printed_and_refused_as_shown(
     source: &[u8],
@@ -441,7 +441,7 @@ fn photographed_as_if_printed_and_refused_as_shown(
     row: &str,
     key: &str,
 ) {
-    let (report, output) = convert(source, target, authorised_by("as-if-printed", target));
+    let (report, output) = convert(source, target, authorised_by("at-least-a-scan", target));
     let Decision::Authorised { losses, .. } = decision(&report, row) else {
         panic!("{target}: {:?}", decision(&report, row));
     };
@@ -525,7 +525,7 @@ fn an_identity_second_or_halftone_transfer_function_is_removed_and_nothing_is_ph
             "TransferFunction",
         ),
     ] {
-        for profile in ["as-shown", "as-if-printed"] {
+        for profile in ["as-shown", "at-least-a-scan"] {
             let target = Target::Two(Level::B);
             let (report, output) = convert(&source, target, authorised_by(profile, target));
             assert!(

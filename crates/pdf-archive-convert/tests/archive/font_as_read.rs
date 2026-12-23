@@ -106,7 +106,7 @@ fn a_program_read_past_its_end_fails_the_embedding_row_and_is_written_as_read() 
 
 #[test]
 fn both_shipped_profiles_authorise_the_maps_as_read() {
-    for profile in ["as-if-printed", "as-shown"] {
+    for profile in ["at-least-a-scan", "as-shown"] {
         assert!(
             authorised_by(profile).grants(Loss::FontMapsAsRead),
             "{profile}"
@@ -121,7 +121,7 @@ fn a_to_unicode_name_is_removed_as_read() {
         "/ToUnicode /Identity-H /Encoding /WinAnsiEncoding",
     );
     assert!(fails(&source, "fonts/font-maps-read-as-written"));
-    let (report, output) = convert(&source, TARGET, authorised_by("as-if-printed"));
+    let (report, output) = convert(&source, TARGET, authorised_by("at-least-a-scan"));
     assert_eq!(
         decision(&report, "fonts/font-maps-read-as-written"),
         Decision::Authorised {
@@ -155,7 +155,7 @@ fn a_to_unicode_name_is_removed_as_read() {
 fn an_unknown_encoding_the_proof_does_not_hold_for_is_refused_by_name() {
     let source = a_page_in(LIBERATION_SANS, "/Encoding /NULL");
     assert!(fails(&source, "fonts/font-maps-read-as-written"));
-    let (report, output) = convert(&source, TARGET, authorised_by("as-if-printed"));
+    let (report, output) = convert(&source, TARGET, authorised_by("at-least-a-scan"));
     assert!(matches!(
         decision(&report, "fonts/font-maps-read-as-written"),
         Decision::Refused(_)
@@ -178,7 +178,7 @@ fn a_nonsymbolic_truetype_fonts_standard_encoding_is_the_truetype_rows() {
         &source,
         "fonts/non-symbolic-truetype-uses-a-standard-encoding"
     ));
-    let (report, output) = convert(&source, TARGET, authorised_by("as-if-printed"));
+    let (report, output) = convert(&source, TARGET, authorised_by("at-least-a-scan"));
     assert_eq!(
         decision(
             &report,
@@ -254,7 +254,7 @@ fn a_damaged_to_unicode_is_written_as_read() {
     }
     .build();
     assert!(fails(&source, "fonts/font-maps-read-as-written"));
-    let (report, output) = convert(&source, TARGET, authorised_by("as-if-printed"));
+    let (report, output) = convert(&source, TARGET, authorised_by("at-least-a-scan"));
     assert_eq!(
         decision(&report, "fonts/font-maps-read-as-written"),
         Decision::Authorised {
@@ -356,11 +356,11 @@ fn a_type3_page(encoding: &str, shows: &str) -> Vec<u8> {
     .build()
 }
 
-/// `source` converted under `as-if-printed`, the font-maps row answered by its rewrite, and the
+/// `source` converted under `at-least-a-scan`, the font-maps row answered by its rewrite, and the
 /// output passing that row.
 fn restated_as_read(source: &[u8]) -> Vec<u8> {
     assert!(fails(source, "fonts/font-maps-read-as-written"));
-    let (report, output) = convert(source, TARGET, authorised_by("as-if-printed"));
+    let (report, output) = convert(source, TARGET, authorised_by("at-least-a-scan"));
     assert_eq!(
         decision(&report, "fonts/font-maps-read-as-written"),
         Decision::Authorised {
@@ -527,7 +527,7 @@ fn a_damaged_encoding_cmap_is_written_as_read() {
         CMapName currentdict /CMap defineresource pop\nend\nend\n";
     let source = a_composite_page_encoded_by(map);
     assert!(fails(&source, "fonts/font-maps-read-as-written"));
-    for profile in ["as-shown", "as-if-printed"] {
+    for profile in ["as-shown", "at-least-a-scan"] {
         let (report, output) = convert(&source, TARGET, authorised_by(profile));
         assert_eq!(
             decision(&report, "fonts/font-maps-read-as-written"),
@@ -611,7 +611,7 @@ fn a_damaged_encoding_cmap_that_maps_with_bfchar_is_written_as_read() {
             "F1",
         )
         .expect("the map reads");
-        for profile in ["as-shown", "as-if-printed"] {
+        for profile in ["as-shown", "at-least-a-scan"] {
             let (report, output) = convert(&source, TARGET, authorised_by(profile));
             let output = written(&report, output);
             let held = holds(&output, TARGET);

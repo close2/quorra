@@ -20,8 +20,9 @@ use shared::{INKS, SRGB, cmyk_without_an_intent, destination_profile};
 const PART_FOUR_ROW: &str =
     "graphics/device-cmyk-needs-a-default-a-blending-space-or-a-cmyk-output-intent";
 
-/// What a configuration based on `as-if-printed` that names `inks.icc` says.
-const BASED_ON_AS_IF_PRINTED: &str = "[profile]\nbase = \"as-if-printed\"\npress = \"inks.icc\"\n";
+/// What a configuration based on `at-least-a-scan` that names `inks.icc` says.
+const BASED_ON_A_SHIPPED_PROFILE: &str =
+    "[profile]\nbase = \"at-least-a-scan\"\npress = \"inks.icc\"\n";
 
 /// The loss the configured press stands behind, and nothing else.
 fn press_assumed() -> Authorisations {
@@ -207,7 +208,7 @@ fn a_configured_press_does_not_replace_the_assumed_inks() {
 fn a_configuration_names_its_press_once_for_every_target() {
     for target in Target::ALL {
         let read =
-            pdf_archive_convert::profiles::Contribution::read(BASED_ON_AS_IF_PRINTED, target)
+            pdf_archive_convert::profiles::Contribution::read(BASED_ON_A_SHIPPED_PROFILE, target)
                 .expect("it reads");
         assert_eq!(read.press.as_deref(), Some("inks.icc"), "at {target}");
         assert!(read.authorised.grants(Loss::PressAssumed), "at {target}");
@@ -223,6 +224,35 @@ fn a_configuration_names_its_press_once_for_every_target() {
 }
 
 #[test]
+fn naming_a_press_takes_the_loss_it_stands_behind_over_every_shipped_profile() {
+    // No shipped profile takes `press-assumed`: what an archive shows is what the screen shows
+    // (`doc/profiles/README.md`). An operator who names their press has asked for the press, and the
+    // loss is theirs by that one line, whichever profile the file is based on (`doc/adr/9846`).
+    for shipped in pdf_archive_convert::profiles::SHIPPED {
+        let based = format!(
+            "[profile]\nbase = \"{}\"\npress = \"inks.icc\"\n",
+            shipped.name
+        );
+        for target in Target::ALL {
+            let alone = pdf_archive_convert::profiles::Contribution::read(shipped.text, target)
+                .expect("a shipped profile reads");
+            assert!(
+                !alone.authorised.grants(Loss::PressAssumed),
+                "{} at {target}",
+                shipped.name
+            );
+            let named = pdf_archive_convert::profiles::Contribution::read(&based, target)
+                .unwrap_or_else(|error| panic!("{} at {target}: {error}", shipped.name));
+            assert!(
+                named.authorised.grants(Loss::PressAssumed),
+                "{} at {target}",
+                shipped.name
+            );
+        }
+    }
+}
+
+#[test]
 fn a_press_key_the_configuration_cannot_use_is_refused_by_its_sentence() {
     let target = Target::Four(Flavour::Plain);
     let refused = |text: &str| {
@@ -230,18 +260,20 @@ fn a_press_key_the_configuration_cannot_use_is_refused_by_its_sentence() {
             .expect_err("refused")
             .to_string()
     };
-    let never = refused("[profile]\nbase = \"as-shown\"\npress = \"inks.icc\"\n");
+    let never = refused(&format!(
+        "[profile]\nbase = \"as-shown\"\npress = \"inks.icc\"\n\n\
+         [site.\"{PART_FOUR_ROW}\"]\nremedy = \"stop\"\n"
+    ));
     assert!(
-        never.contains("authorises the loss press-assumed at no site")
-            && never.contains("no conversion would use it"),
+        never.contains(PART_FOUR_ROW) && never.contains("no conversion would use it"),
         "{never}"
     );
-    let empty = refused("[profile]\nbase = \"as-if-printed\"\npress = \"\"\n");
+    let empty = refused("[profile]\nbase = \"at-least-a-scan\"\npress = \"\"\n");
     assert!(
         empty.contains("press") && empty.contains("an empty string"),
         "{empty}"
     );
-    let number = refused("[profile]\nbase = \"as-if-printed\"\npress = true\n");
+    let number = refused("[profile]\nbase = \"at-least-a-scan\"\npress = true\n");
     assert!(
         number.contains("the path of a CMYK output ICC profile"),
         "{number}"

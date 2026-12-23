@@ -6,7 +6,7 @@
 //! packet Unicode). `state-every-loss` answers the packet rows with `preserve`, `original =
 //! "page"` and `on-failure = "append-statement"`: such a packet is removed, the fresh packet
 //! replaces it, and the statement page lists the stream, its length and its filters.
-//! `as-if-printed` names `on-failure = "discard"` (`doc/adr/3141`): the packet is removed and named
+//! `at-least-a-scan` names `on-failure = "discard"` (`doc/adr/3141`): the packet is removed and named
 //! in the report and `xmpMM:History`, and no page is appended for it. `no-data-loss` names no
 //! second step, so the same document keeps its refusal.
 use super::{
@@ -17,7 +17,7 @@ use pdf_syntax::{Document, Limits};
 
 const STATE_EVERY_LOSS: &str = include_str!("../../../../doc/profiles/state-every-loss.toml");
 const NO_DATA_LOSS: &str = include_str!("../../../../doc/profiles/no-data-loss.toml");
-const AS_IF_PRINTED: &str = include_str!("../../../../doc/profiles/as-if-printed.toml");
+const AS_IF_PRINTED: &str = include_str!("../../../../doc/profiles/at-least-a-scan.toml");
 
 const WELL_FORMED: &str = "metadata/xmp-packets-well-formed";
 

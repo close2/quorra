@@ -17,7 +17,7 @@ use super::{
 use pdf_syntax::{Document, Limits};
 
 const AS_SHOWN: &str = include_str!("../../../../doc/profiles/as-shown.toml");
-const AS_IF_PRINTED: &str = include_str!("../../../../doc/profiles/as-if-printed.toml");
+const AS_IF_PRINTED: &str = include_str!("../../../../doc/profiles/at-least-a-scan.toml");
 const ONLY_METADATA_LOSS: &str = include_str!("../../../../doc/profiles/only-metadata-loss.toml");
 const NO_DATA_LOSS: &str = include_str!("../../../../doc/profiles/no-data-loss.toml");
 const STATE_EVERY_LOSS: &str = include_str!("../../../../doc/profiles/state-every-loss.toml");
@@ -27,7 +27,7 @@ const REFUSE_ANY_LOSS: &str = include_str!("../../../../doc/profiles/refuse-any-
 /// The profiles that accept the packet's former date as a loss.
 const RESTATING: [(&str, &str); 3] = [
     ("as-shown", AS_SHOWN),
-    ("as-if-printed", AS_IF_PRINTED),
+    ("at-least-a-scan", AS_IF_PRINTED),
     ("only-metadata-loss", ONLY_METADATA_LOSS),
 ];
 

@@ -186,7 +186,7 @@ and `cargo run -p pdf-colour --example write_assumed_inks_profile -- data/icc/qu
 regenerates it. `the_checked_in_profile_is_what_the_generator_writes_every_time` fails while the file
 and the generator disagree, so the bytes here are the generator's and no hash is copied into this
 file. It is the output intent the owner's answer A780 gives every profile that does not accept an
-assumed real press (`doc/adr/2701`); `as-if-printed` keeps GRACoL.
+assumed real press (`doc/adr/2701`), which is every shipped one (`doc/adr/9846`).
 
 It is an ICC.1:1998-09 output profile, version 2.2.0 — the first of ISO 19005-2 section 6.2.4.2's
 four texts, by the argument the sRGB section makes for version 2 — of class `prtr` over `CMYK`,

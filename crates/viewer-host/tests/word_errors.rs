@@ -124,20 +124,20 @@ fn a_value_its_own_reader_refuses_is_that_readers_variant() {
     assert_eq!(
         refused.to_string(),
         format!(
-            "--archive wants <target>:<profile>, as in 2b:as-if-printed; the targets are 2b, 2u, \
+            "--archive wants <target>:<profile>, as in 2b:at-least-a-scan; the targets are 2b, 2u, \
              2a, 4, 4f and 4e, and the profiles are {profiles}"
         )
     );
-    let refused = refusal(&["--archive", "1b:as-if-printed"]);
+    let refused = refusal(&["--archive", "1b:at-least-a-scan"]);
     assert_eq!(
         refused,
         WordError::NoSuchTarget {
-            value: "1b:as-if-printed".to_owned()
+            value: "1b:at-least-a-scan".to_owned()
         }
     );
     assert_eq!(
         refused.to_string(),
-        "--archive \"1b:as-if-printed\": the targets are 2b, 2u, 2a, 4, 4f and 4e. Parts 1 and 3 \
+        "--archive \"1b:at-least-a-scan\": the targets are 2b, 2u, 2a, 4, 4f and 4e. Parts 1 and 3 \
          are not targets (doc/questions/A17)"
     );
     let refused = refusal(&["--archive", "2b:nope"]);

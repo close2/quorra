@@ -13,7 +13,7 @@ A composite font the file does not embed, whose descendant names `Adobe-Japan1`,
 ones. ISO 32000-2 §9.7.2 makes a character collection's order what numbers its glyphs, so a CID of
 the collection names the same glyph in any font of it, and a subset of the pack's program for the
 collection can be written into the file in place of the program the producer did not embed. The
-`quorra-transform archive` route names that as the loss `machine-face`: `as-if-printed` discards it,
+`quorra-transform archive` route names that as the loss `machine-face`: `at-least-a-scan` discards it,
 `as-shown` stops (ADR 2162's reading). `Adobe-Identity` is not answered by the pack's CIDs — its CIDs are
 the producer's own glyph order — so it is re-keyed from its ToUnicode values instead, the pack's
 collection face supplying a character the shipped face lacks (ADR 2378, `doc/questions/A570`).

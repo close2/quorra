@@ -3,7 +3,7 @@
 //!
 //! ISO 32000-2 §9.6.2.1's Table 109 makes `/Widths` and `/FontDescriptor` required of every
 //! simple font but the fourteen; the layout of any other name is stated by nothing, so what the
-//! output states is this viewer's. `as-if-printed` discards the loss and `as-shown` stops on it.
+//! output states is this viewer's. `at-least-a-scan` discards the loss and `as-shown` stops on it.
 //! One that leaves out only the descriptor has stated its layout, and keeps it with no loss
 //! (`doc/adr/3047`).
 
@@ -331,18 +331,15 @@ fn a_base_font_that_is_no_name_stays_refused() {
 }
 
 #[test]
-fn the_printing_profile_discards_the_loss_and_the_window_profile_stops_on_it() {
-    for (name, discards) in [("as-if-printed", true), ("as-shown", false)] {
+fn both_shipped_profiles_take_the_layout_the_window_drew() {
+    // The widths written are the window's own layout, so no glyph moves (ADR 9849).
+    for name in ["at-least-a-scan", "as-shown"] {
         let profile = pdf_archive_convert::profiles::named(name).expect("a shipped profile");
         let configuration =
             pdf_archive_convert::Configuration::read(profile.text, Target::Two(Level::B))
                 .expect("the shipped profile reads");
         let authorised = configuration.authorisations(Target::Two(Level::B));
-        assert_eq!(
-            authorised.grants(Loss::LayoutFromThisViewer),
-            discards,
-            "{name}"
-        );
+        assert!(authorised.grants(Loss::LayoutFromThisViewer), "{name}");
     }
 }
 

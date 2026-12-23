@@ -12,7 +12,7 @@ use super::*;
 /// The row part 4 fails for a `DeviceCMYK` use no licence covers.
 const ROW: &str = "graphics/device-cmyk-needs-a-default-a-blending-space-or-a-cmyk-output-intent";
 
-/// What the shipped `as-if-printed` profile says, as a configuration for `target`.
+/// What the shipped `at-least-a-scan` profile says, as a configuration for `target`.
 fn shipped(name: &str, target: Target) -> pdf_archive_convert::Configuration {
     let profile = pdf_archive_convert::profiles::named(name).expect("a shipped profile");
     pdf_archive_convert::Configuration::read(profile.text, target).expect("it reads")
@@ -75,7 +75,10 @@ fn an_authorised_assumed_press_is_written_as_the_default_cmyk_and_named() {
     assert_eq!(named.describes.as_deref(), Some("GRACoL2006_Coated1v2.icc"));
     let text = conversion(&report).render();
     assert!(text.contains("press-assumed"), "{text}");
-    assert!(text.contains("not an imitation of printing"), "{text}");
+    assert!(
+        text.contains("not the ones this viewer's window showed"),
+        "{text}"
+    );
     let json = conversion(&report).to_json().render();
     assert!(json.contains("\"press_assumed\""), "{json}");
     let packet = String::from_utf8(document_packet(&output)).expect("the packet is UTF-8");
@@ -180,28 +183,22 @@ fn at_part_two_the_assumed_press_says_why_part_two_takes_it() {
 }
 
 #[test]
-fn the_shipped_profiles_say_which_of_them_assumes_the_press() {
+fn no_shipped_profile_assumes_a_press() {
     // ISO 19005-4 section 6.2.4.3's row binds part 4 alone, but the loss is asked at every target,
-    // because at part 2 it chooses the CMYK output intent's press (A780, `doc/adr/2701`); `as-shown`
-    // leaves the site at its default, `stop` (A694 item 2).
-    let part_four = Target::Four(Flavour::Plain);
-    assert!(
-        shipped("as-if-printed", part_four)
-            .authorisations(part_four)
-            .grants(Loss::PressAssumed)
-    );
-    assert!(
-        shipped("as-if-printed", Target::Two(Level::B))
-            .authorisations(Target::Two(Level::B))
-            .grants(Loss::PressAssumed)
-    );
-    assert!(
-        !shipped("as-shown", part_four)
-            .authorisations(part_four)
-            .grants(Loss::PressAssumed)
-    );
+    // because at part 2 it chooses the CMYK output intent's press (`doc/adr/2701`). An archive shows
+    // what the screen showed, so both profiles state the inks the page was drawn through and a press
+    // is an operator's to name (`doc/adr/9846`).
+    for name in ["at-least-a-scan", "as-shown"] {
+        for target in Target::ALL {
+            assert!(
+                !shipped(name, target)
+                    .authorisations(target)
+                    .grants(Loss::PressAssumed),
+                "{name} at {target}"
+            );
+        }
+    }
 }
-
 /// The page as this program's window draws it at 72 dots to the inch.
 fn drawn(bytes: &[u8]) -> pdf_render::Raster {
     let document = Document::open_with_limits(bytes.to_vec(), Limits::DEFAULT).expect("it opens");

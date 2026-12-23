@@ -109,7 +109,8 @@ fn a_thousand_pages_inheriting_one_dictionary_are_each_given_it() {
             "the report keeps a prefix of the {pages} pages: {total:?}"
         );
         for target in TARGETS {
-            let (report, output) = convert(&source, target, authorised_by("as-if-printed", target));
+            let (report, output) =
+                convert(&source, target, authorised_by("at-least-a-scan", target));
             let output = output.unwrap_or_else(|| {
                 panic!(
                     "{target}, by reference {by_reference}: {:?}\n{:?}",
@@ -146,11 +147,11 @@ fn copies_of_a_direct_dictionary_stop_at_the_budget_and_say_so() {
     // (`VALUE_WEIGHT` and the names in `sites`): 140 pages are 31 MB of copies, 170 are 37.
     let target = TARGETS[0];
     let under = pages_inheriting_with(140, false, 4_000);
-    let (report, output) = convert(&under, target, authorised_by("as-if-printed", target));
+    let (report, output) = convert(&under, target, authorised_by("at-least-a-scan", target));
     let output = written(&report, output);
     assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
     let over = pages_inheriting_with(170, false, 4_000);
-    let (report, output) = convert(&over, target, authorised_by("as-if-printed", target));
+    let (report, output) = convert(&over, target, authorised_by("at-least-a-scan", target));
     assert!(output.is_none(), "past the budget nothing is written");
     let Decision::Refused(Because::NotBuiltYet(because)) = decision(&report, EXPLICIT) else {
         panic!("{:?}", decision(&report, EXPLICIT));
@@ -309,10 +310,10 @@ fn the_report_keeps_a_prefix(bytes: &[u8], target: Target, requirement: &str, po
     );
 }
 
-/// `source` converted at `target` under the shipped `as-if-printed` profile, held to the target
+/// `source` converted at `target` under the shipped `at-least-a-scan` profile, held to the target
 /// again and conforming.
 fn converted_whole(source: &[u8], target: Target) -> Vec<u8> {
-    let (report, output) = convert(source, target, authorised_by("as-if-printed", target));
+    let (report, output) = convert(source, target, authorised_by("at-least-a-scan", target));
     let output = written(&report, output);
     let held = holds(&output, target);
     assert_eq!(
@@ -404,7 +405,7 @@ fn forty_streams_naming_filters_for_no_file_each_lose_the_key() {
     let source = forms_naming_filters_for_no_file(PAST_THE_KEPT);
     for target in TARGETS {
         the_report_keeps_a_prefix(&source, target, EXTERNAL, PAST_THE_KEPT);
-        let (report, _) = convert(&source, target, authorised_by("as-if-printed", target));
+        let (report, _) = convert(&source, target, authorised_by("at-least-a-scan", target));
         assert_eq!(
             decision(&report, EXTERNAL),
             Decision::Mechanical(Rewrite::ExternalDataEmbedded),
@@ -551,7 +552,7 @@ fn fonts_sharing_one_long_widths_array_are_read_to_a_mebi_entry_and_no_further()
         a_page_drawing_in_fonts(2, &truetype("/Widths 7 0 R"), &a_long_widths_array(half));
     converted_whole(&at_the_bound, target);
     let past = a_page_drawing_in_fonts(3, &truetype("/Widths 7 0 R"), &a_long_widths_array(half));
-    let (report, output) = convert(&past, target, authorised_by("as-if-printed", target));
+    let (report, output) = convert(&past, target, authorised_by("at-least-a-scan", target));
     assert!(output.is_none(), "past the bound nothing is written");
     let Decision::Refused(Because::NotBuiltYet(because)) = decision(&report, WIDTHS) else {
         panic!("{:?}", decision(&report, WIDTHS));
@@ -574,7 +575,7 @@ fn forty_fonts_naming_no_characters_are_each_given_a_to_unicode_map() {
     let source = a_page_drawing_in_fonts(PAST_THE_KEPT, font, &charproc);
     let target = Target::Two(Level::U);
     the_report_keeps_a_prefix(&source, target, TO_UNICODE, PAST_THE_KEPT);
-    let (report, _) = convert(&source, target, authorised_by("as-if-printed", target));
+    let (report, _) = convert(&source, target, authorised_by("at-least-a-scan", target));
     assert_eq!(
         decision(&report, TO_UNICODE).rewrite(),
         Some(Rewrite::ToUnicode),

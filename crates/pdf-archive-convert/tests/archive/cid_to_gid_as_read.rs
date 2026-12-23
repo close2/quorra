@@ -103,7 +103,7 @@ fn descendant_map(output: &[u8]) -> (Document, pdf_syntax::object::Object) {
 fn both_shipped_profiles_grant_the_map_as_read() {
     // Both promise what this reader showed — on the screen and on paper — and the map written is
     // the one it drew through.
-    for profile in ["as-shown", "as-if-printed"] {
+    for profile in ["as-shown", "at-least-a-scan"] {
         assert!(
             authorised_by(profile).grants(Loss::CidToGidMapAsRead),
             "{profile}"

@@ -37,7 +37,7 @@ fn read_until(host: &mut Host, until: impl Fn(&Arrived) -> bool) -> Vec<Arrived>
 #[test]
 fn shift_a_converts_in_the_worker_and_shift_escape_ends_it() {
     super::worker_programs::require(&super::worker_programs::TRANSFORM);
-    let asked = viewer_host::archiving::chosen("2b:as-if-printed").expect("chosen");
+    let asked = viewer_host::archiving::chosen("2b:at-least-a-scan").expect("chosen");
     let mut host = Host::open(
         &document(),
         None,

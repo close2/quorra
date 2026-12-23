@@ -139,7 +139,8 @@ mod tests {
     use super::{ArchiveKey, CHOOSE_AGAIN_ON_THE_COMMAND_LINE, archive_key};
 
     fn held() -> Archiving {
-        viewer_host::archiving::chosen("2b:as-if-printed").expect("a target and a shipped profile")
+        viewer_host::archiving::chosen("2b:at-least-a-scan")
+            .expect("a target and a shipped profile")
     }
 
     #[test]

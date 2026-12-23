@@ -16,7 +16,7 @@
 //! ([`super::rekeyed`], ADR 2378's order).
 //!
 //! The face drawn is the pack's, not the producer's and not the one the window drew, which is ADR
-//! 2162's named loss `machine-face`: `as-if-printed` discards it and `as-shown` stops on it.
+//! 2162's named loss `machine-face`: `at-least-a-scan` discards it and `as-shown` stops on it.
 //!
 //! # What the programs are
 //!

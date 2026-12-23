@@ -67,6 +67,39 @@ fn operator_file(name: &str, text: &str) -> std::path::PathBuf {
     path
 }
 
+/// ADR 9845: a name a shipped profile no longer has still names it, as `--profile` and as an
+/// operator's `base`, and the run says the new name once. The input does not exist, so what is
+/// said is said from the command line and the file alone.
+#[test]
+fn a_former_name_is_taken_and_the_new_one_said_once() {
+    let config = operator_file(
+        "over-a-former-name.toml",
+        "[profile]\nname = \"mine\"\nbase = \"as-if-printed\"\n",
+    );
+    let absent = Path::new(env!("CARGO_TARGET_TMPDIR")).join("no-such-document.pdf");
+    for (flag, value) in [
+        ("--profile", std::ffi::OsStr::new("as-if-printed")),
+        ("--config", config.as_os_str()),
+    ] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_quorra-transform"))
+            .arg("archive")
+            .arg(&absent)
+            .args(["--to", "2b", "--in-process", flag])
+            .arg(value)
+            .arg("-o")
+            .arg(Path::new(env!("CARGO_TARGET_TMPDIR")).join("never-written.pdf"))
+            .output()
+            .expect("the program runs");
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            said.matches("is named \"at-least-a-scan\" now").count(),
+            1,
+            "{flag}: {said}"
+        );
+        assert!(!said.contains("does not read at"), "{flag}: {said}");
+    }
+}
+
 /// `doc/rfc/0014` section 6, `doc/questions/A706` item 5: a run at PDF/A-2b, which the file reads
 /// at, is refused because the file does not read at PDF/A-2u — and refused before any document,
 /// which the input that does not exist shows: a run that had opened it would have said so.
@@ -139,10 +172,10 @@ fn remedy_sites_with_a_configuration_and_no_target_lists_the_six() {
     }
 }
 
-/// An operator's file stating one site over the shipped `as-if-printed`.
+/// An operator's file stating one site over the shipped `at-least-a-scan`.
 const OVER_AS_IF_PRINTED: &str = "[profile]
 name = \"as-if-printed-keeping-unknown-annotations\"
-base = \"as-if-printed\"
+base = \"at-least-a-scan\"
 
 [site.\"annotations/subtype-defined-in-iso-32000-1\"]
 remedy = \"stop\"
@@ -157,8 +190,8 @@ fn a_base_answers_every_site_the_file_does_not() {
         .unwrap_or_else(|(target, error)| panic!("{target}: {error}"));
     for target in TARGETS {
         let mine = Configuration::read(OVER_AS_IF_PRINTED, target).expect("it loads");
-        let base = Configuration::read(&profile("as-if-printed"), target).expect("it loads");
-        assert_eq!(mine.base(), Some("as-if-printed"));
+        let base = Configuration::read(&profile("at-least-a-scan"), target).expect("it loads");
+        assert_eq!(mine.base(), Some("at-least-a-scan"));
         assert_eq!(
             mine.name.as_deref(),
             Some("as-if-printed-keeping-unknown-annotations"),
@@ -171,13 +204,13 @@ fn a_base_answers_every_site_the_file_does_not() {
                 assert_eq!(remedy, pdf_archive_convert::RemedyKind::Stop);
                 assert_eq!(read_from, ReadFrom::ThisFile);
             } else {
-                assert_eq!(read_from, ReadFrom::Base("as-if-printed".to_owned()));
+                assert_eq!(read_from, ReadFrom::Base("at-least-a-scan".to_owned()));
             }
         }
     }
-    let unknown = OVER_AS_IF_PRINTED.replace("base = \"as-if-printed\"", "base = \"as-printed\"");
+    let unknown = OVER_AS_IF_PRINTED.replace("base = \"at-least-a-scan\"", "base = \"as-printed\"");
     let error = Configuration::read(&unknown, Target::Two(Level::B)).expect_err("no such base");
-    assert!(error.to_string().contains("as-if-printed"), "{error}");
+    assert!(error.to_string().contains("at-least-a-scan"), "{error}");
     let config = operator_file("over-as-if-printed.toml", OVER_AS_IF_PRINTED);
     let listed = std::process::Command::new(env!("CARGO_BIN_EXE_quorra-transform"))
         .args(["archive", "--remedy-sites", "--to", "2b", "--config"])
@@ -188,7 +221,7 @@ fn a_base_answers_every_site_the_file_does_not() {
     assert!(listed.status.success(), "{printed}");
     assert!(
         printed.contains(&format!("{site:?} is answered with `stop` (this file)"))
-            && printed.contains("is answered with `discard` (from as-if-printed)"),
+            && printed.contains("is answered with `discard` (from at-least-a-scan)"),
         "{printed}"
     );
 }

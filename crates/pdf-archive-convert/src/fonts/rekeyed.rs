@@ -51,7 +51,7 @@
 //! `machine-face` at composite scale — the shapes are a shipped face's rather than the face the
 //! window drew on this machine — and `glyphs-from-to-unicode`, because which glyph each mark shows
 //! is inferred from an extraction aid, which a producer may have written for searching rather than
-//! for drawing. `as-if-printed` discards both and `as-shown` stops on them (A570, ADR 2162).
+//! for drawing. `at-least-a-scan` discards both and `as-shown` stops on them (A570, ADR 2162).
 //!
 //! # What refuses, each by a sentence
 //!

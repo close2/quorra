@@ -21,7 +21,7 @@ pub(crate) const TARGETS: [Target; 6] = [
 
 pub(crate) const PROFILES: [&str; 8] = [
     "refuse-any-loss",
-    "as-if-printed",
+    "at-least-a-scan",
     // The owner's proposal beside it: the same yardstick asked of the window (ADR 1942).
     "as-shown",
     "only-metadata-loss",

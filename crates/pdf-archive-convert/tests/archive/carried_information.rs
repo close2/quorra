@@ -22,7 +22,7 @@ use pdf_syntax::{Document, Limits};
 const STATE_EVERY_LOSS: &str = include_str!("../../../../doc/profiles/state-every-loss.toml");
 const NO_DATA_LOSS: &str = include_str!("../../../../doc/profiles/no-data-loss.toml");
 const AS_SHOWN: &str = include_str!("../../../../doc/profiles/as-shown.toml");
-const AS_IF_PRINTED: &str = include_str!("../../../../doc/profiles/as-if-printed.toml");
+const AS_IF_PRINTED: &str = include_str!("../../../../doc/profiles/at-least-a-scan.toml");
 const ONLY_METADATA_LOSS: &str = include_str!("../../../../doc/profiles/only-metadata-loss.toml");
 
 const PROFILES: [(&str, &str); 2] = [
@@ -238,12 +238,12 @@ fn a_run_stating_no_answer_carries_a_key_table_349_does_not_define() {
 
 #[test]
 fn three_profiles_still_drop_a_key_table_349_does_not_define() {
-    // `as-shown`, `as-if-printed` and `only-metadata-loss` authorise the loss and say `discard`,
+    // `as-shown`, `at-least-a-scan` and `only-metadata-loss` authorise the loss and say `discard`,
     // which the default's change leaves as they state it (`doc/questions/A2257`).
     let source = a_document_stating_information("/Title (A title) /Company (Acme)");
     for (name, profile) in [
         ("as-shown", AS_SHOWN),
-        ("as-if-printed", AS_IF_PRINTED),
+        ("at-least-a-scan", AS_IF_PRINTED),
         ("only-metadata-loss", ONLY_METADATA_LOSS),
     ] {
         let (report, output) = convert_with_plan(&source, &planned(profile));
@@ -482,7 +482,7 @@ fn a_table_349_value_holding_a_character_xml_excludes_is_answered_by_the_second_
     // (ISO 19005-4 section 6.7.2.1), and ISO 19005-4 section 6.1.3 keeps no dictionary entry for
     // it: both shipped profiles drop it and name it, the packet carrying the rest (`doc/adr/3238`).
     let source = a_document_stating_information(TITLE_HOLDING_NUL);
-    for (name, profile) in [("as-shown", AS_SHOWN), ("as-if-printed", AS_IF_PRINTED)] {
+    for (name, profile) in [("as-shown", AS_SHOWN), ("at-least-a-scan", AS_IF_PRINTED)] {
         let (report, output) = convert_with_plan(&source, &planned(profile));
         let output = output.unwrap_or_else(|| panic!("{name}: it converts: {report:#?}"));
         assert_eq!(
@@ -559,7 +559,7 @@ fn an_info_entry_that_is_not_a_dictionary_is_refused_for_what_it_is() {
         document.get_key(document.trailer(), "Info"),
         pdf_syntax::Object::Integer(42)
     );
-    for (name, profile) in [("as-shown", AS_SHOWN), ("as-if-printed", AS_IF_PRINTED)] {
+    for (name, profile) in [("as-shown", AS_SHOWN), ("at-least-a-scan", AS_IF_PRINTED)] {
         let (report, output) = convert_with_plan(&source, &planned(profile));
         let text = conversion(&report).render();
         assert!(output.is_none(), "{name}: {text}");

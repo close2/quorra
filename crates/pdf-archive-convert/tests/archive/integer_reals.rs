@@ -91,11 +91,11 @@ fn an_operand_where_an_integer_is_expected_keeps_the_targets_refusal() {
 
 #[test]
 fn a_page_holding_only_integers_a_period_answers_is_not_photographed_where_the_profile_may() {
-    // `as-if-printed` grants `page-as-image`, and a page is photographed for this row only where
+    // `at-least-a-scan` grants `page-as-image`, and a page is photographed for this row only where
     // a value no period answers is on it (A1176, ADR 7293): this one keeps its text.
     let drawn: &[u8] = b"q 0 0 m 2366454844678207931159090160467968 0 l S Q";
     let plan = plan_from(
-        pdf_archive_convert::profiles::named("as-if-printed")
+        pdf_archive_convert::profiles::named("at-least-a-scan")
             .expect("a shipped profile")
             .text,
         Target::Two(Level::B),

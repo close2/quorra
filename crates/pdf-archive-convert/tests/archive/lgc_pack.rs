@@ -7,7 +7,7 @@
 //! not (ISO 19005-2 section 6.2.11.8 forbids the `.notdef` the shipped face would show); Table
 //! 124 puts a bare CFF program under `/FontFile3` with `/Subtype /Type1C` beneath a `Type1`
 //! dictionary; and ADR 2162's reading makes a face that is neither the producer's nor the
-//! window's the loss `machine-face`, which `as-if-printed` discards.
+//! window's the loss `machine-face`, which `at-least-a-scan` discards.
 use std::sync::Arc;
 
 use super::{
@@ -79,7 +79,7 @@ impl PackFiles for NotThePack {
     }
 }
 
-/// The plan `as-if-printed` would make of the fixture's font: `machine-face` authorised, so that
+/// The plan `at-least-a-scan` would make of the fixture's font: `machine-face` authorised, so that
 /// no face of this machine's is embedded ahead of the shipped face and the pack (`doc/adr/2774`).
 fn plan_with(pack: Option<LgcPack>) -> pdf_archive_convert::ArchivePlan {
     let mut plan = a_supplied_font(Target::Two(Level::B), "NotThisFont", &[]);

@@ -1138,7 +1138,8 @@ fn a_refiled_composite_font_draws_every_code_as_its_source_did() {
         println!("doc/pdf.js is not here; nothing to compare");
         return;
     }
-    let shipped = pdf_archive_convert::profiles::named("as-if-printed").expect("a shipped profile");
+    let shipped =
+        pdf_archive_convert::profiles::named("at-least-a-scan").expect("a shipped profile");
     for name in ["bug1186827", "issue13193", "issue9262_reduced"] {
         let bytes = std::fs::read(root.join(format!("{name}.pdf"))).expect("the witness reads");
         let source = Document::open_with_limits(bytes.clone(), Limits::DEFAULT).expect("opens");
@@ -1266,7 +1267,7 @@ fn the_shipped_profiles_list_every_refusal_by_site_and_reason() {
         println!("doc/veraPDF-corpus is not here; nothing to sweep");
         return;
     };
-    for name in ["as-if-printed", "as-shown"] {
+    for name in ["at-least-a-scan", "as-shown"] {
         let shipped = pdf_archive_convert::profiles::named(name).expect("a shipped profile");
         for (part, target) in TARGETS {
             let census = profile_sweep(&root, part, target, shipped);
@@ -1301,7 +1302,7 @@ const REAL_TARGETS: [Target; 2] = [Target::Two(Level::B), Target::Four(Flavour::
 #[test]
 #[ignore = "needs doc/pdf.js and doc/corpora, which are not part of a checkout"]
 fn the_shipped_profiles_list_what_real_producers_files_refuse_on() {
-    sweep_real_producers(&["as-if-printed", "as-shown"]);
+    sweep_real_producers(&["at-least-a-scan", "as-shown"]);
 }
 
 /// **What real producers' files refuse on under the two profiles that state every loss**
@@ -1402,10 +1403,11 @@ fn a_supplied_press_profile_answers_the_colour_family_refusals() {
     };
     let press: std::sync::Arc<[u8]> =
         include_bytes!("../../../data/icc/GRACoL2006_Coated1v2.icc")[..].into();
-    let shipped = pdf_archive_convert::profiles::named("as-if-printed").expect("a shipped profile");
+    let shipped =
+        pdf_archive_convert::profiles::named("at-least-a-scan").expect("a shipped profile");
     for (part, target) in TARGETS {
         let census = sweep_under(&documents(&root, part), target, shipped, Some(&press), None);
-        print_refusals(&format!("press profile as-if-printed {target}"), &census);
+        print_refusals(&format!("press profile at-least-a-scan {target}"), &census);
         assert!(census.failed.is_empty(), "{:?}", census.failed);
     }
 }

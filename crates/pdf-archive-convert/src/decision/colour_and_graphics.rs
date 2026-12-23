@@ -937,7 +937,7 @@ const JPEG2000_SAMPLES_NOT_RE_ENCODED: &str = "doc/pdf-a-conversion-limits.md se
 const JPEG2000_BASELINE_NOT_REACHED: &str = "ITU-T T.801 M.9.2 defines the JPX baseline and \
      each way out of it is the samples' own. Where the image dictionary states a ColorSpace the \
      samples are already in its domain, and `remedy = \"preserve\"` at this site, which the \
-     as-if-printed, as-shown, keep-everything, only-metadata-loss, no-data-loss and \
+     at-least-a-scan, as-shown, keep-everything, only-metadata-loss, no-data-loss and \
      state-every-loss profiles give, keeps them: a bare codestream is given the JP2 file \
      structure with its bytes kept \
      (doc/adr/2695), and any other shape is transcoded to FlateDecode in that space at a cost in \
@@ -1018,7 +1018,7 @@ const REFERENCE_XOBJECT_NOT_PROXIED: &str = "doc/pdf-a-conversion-limits.md sect
      writes down what the file was going to show. It is asked for rather than made by default, \
      because a reader that could have reached the imported content now sees the placeholder \
      instead: a configuration answering this site with remedy = \"preserve\", as the \
-     keep-everything, no-data-loss, state-every-loss, as-shown and as-if-printed profiles do, \
+     keep-everything, no-data-loss, state-every-loss, as-shown and at-least-a-scan profiles do, \
      drops the Ref entry and keeps the proxy, and the report names every file and page that was \
      named (doc/adr/1285, doc/adr/8903)";
 

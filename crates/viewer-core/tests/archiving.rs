@@ -31,7 +31,7 @@ const DOCUMENT: DocumentId = DocumentId(1);
 fn asked() -> Archiving {
     Archiving {
         target: pdf_archive::Target::Two(pdf_archive::Level::B),
-        profile: "as-if-printed".to_owned(),
+        profile: "at-least-a-scan".to_owned(),
     }
 }
 

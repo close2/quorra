@@ -74,7 +74,7 @@ fn data_ending_at_its_marker_passes_and_data_cut_before_it_fails() {
 
 #[test]
 fn both_shipped_profiles_authorise_the_loss_at_both_parts() {
-    for profile in ["as-if-printed", "as-shown"] {
+    for profile in ["at-least-a-scan", "as-shown"] {
         for target in TARGETS {
             assert!(
                 authorised_by(profile, target).grants(Loss::AsciiDataAsDecoded),
@@ -86,7 +86,7 @@ fn both_shipped_profiles_authorise_the_loss_at_both_parts() {
 
 #[test]
 fn cut_base_85_data_is_written_as_the_bytes_decoded_under_each_profile() {
-    for profile in ["as-if-printed", "as-shown"] {
+    for profile in ["at-least-a-scan", "as-shown"] {
         for target in TARGETS {
             let source = a_page_under(target, "ASCII85Decode", CUT_BASE_85);
             let (report, output) = convert(&source, target, authorised_by(profile, target));
@@ -182,7 +182,7 @@ fn a_parameter_array_shorter_than_the_chain_is_read_as_no_parameters() {
 /// section 6.7.5 ask a converter to record what it did (`doc/adr/3494`).
 #[test]
 fn each_stream_restated_is_named_in_the_files_own_history() {
-    for profile in ["as-if-printed", "as-shown"] {
+    for profile in ["at-least-a-scan", "as-shown"] {
         for target in TARGETS {
             let source = a_page_under(target, "ASCII85Decode", CUT_BASE_85);
             let (report, output) = convert(&source, target, authorised_by(profile, target));

@@ -23,6 +23,9 @@ So a mitigation is weighed and built from what ISO 19005 and ISO 32000-2 require
 finds no document reaching it is a fact about the corpora held, never a reason to leave an entry at
 *none* (ADR 2907).
 
+**What a problem, a mitigation and a profile are is `doc/profiles/README.md`'s to say**, with what each
+shipped profile may lose. An entry below states the mitigations; it does not define a profile again.
+
 ## 0. How to read an entry
 
 Each entry answers the owner's four questions in a fixed order:
@@ -244,7 +247,7 @@ ISO 19005-4 6.1.3 · PDF/A-4, 4f, 4e · **built** (ADR 1269)
 - **From a configuration** — `remedy = "preserve"` plus `unmapped = "carry" | "discard" | "stop"`
   and `unreadable = "discard" | "stop"`. `carry` loses nothing, so it is what a row saying nothing
   and a run with no profile take, and a value it cannot carry as stated keeps its refusal there
-  (`doc/questions/A2257`, ADR 6533); `as-if-printed`, `as-shown` and `only-metadata-loss` say
+  (`doc/questions/A2257`, ADR 6533); `at-least-a-scan`, `as-shown` and `only-metadata-loss` say
   `discard`. The operator needs one fact: a reader's File → Properties panel changes where it reads
   from. Nothing else is visible.
 - **Built** (ADR 1269). Each entry is written into the XMP packet under the property §14.3.3's
@@ -263,7 +266,7 @@ ISO 19005-4 6.1.3 · PDF/A-4, 4f, 4e · **built** (ADR 1269)
   other. What no reading makes a date names no instant for `xmp:CreateDate` to hold, and choosing
   one is `doc/questions/A48`'s forbidden repair, so the answer is the operator's: `unreadable =
   "discard"` drops the value and the report names the key, `stop` keeps the refusal by name;
-  `as-if-printed`, `as-shown` and `only-metadata-loss` say `discard`, as they do for `unmapped`.
+  `at-least-a-scan`, `as-shown` and `only-metadata-loss` say `discard`, as they do for `unmapped`.
   A `/ModDate` the clause keeps beside a `/PieceInfo` is never dropped: it stays as written, and is
   refused only where the packet's `xmp:ModifyDate` names an instant it would have to equal. A
   trailer `/Info` that is empty, or names an object that does not exist (§7.3.9's null), moves
@@ -334,7 +337,7 @@ session 2193**, `discard` at `ascii-data-as-decoded`
   handed on keeps the refusal, by name.
 - **By target** — none; both parts bind the base standard alike.
 - **From a configuration** — `[site."file-structure/ascii-data-ends-at-its-end-of-data-marker"]`
-  with `remedy = "discard"`, which `as-shown` and `as-if-printed` carry; `state-every-loss` answers
+  with `remedy = "discard"`, which `as-shown` and `at-least-a-scan` carry; `state-every-loss` answers
   `try = ["append-statement", "discard"]`, whose first step composes no page at this site.
 
 ### `fonts/font-maps-read-as-written`
@@ -362,7 +365,7 @@ of repairs · all six · **built in session 2217**, `discard` at `font-maps-as-r
   read, so the font names one map, whole and free of them (ADR 3794).
 - **By target** — none; both parts bind the base standard alike.
 - **From a configuration** — `[site."fonts/font-maps-read-as-written"]` with `remedy = "discard"`,
-  which `as-shown` and `as-if-printed` carry; `state-every-loss` answers `try = ["append-statement",
+  which `as-shown` and `at-least-a-scan` carry; `state-every-loss` answers `try = ["append-statement",
   "discard"]`.
 
 ### `conformance/adheres-to-the-base-standard`
@@ -401,7 +404,7 @@ per document
   refusal or its photograph (ADR 3733); a number in exponential form is written as the
   decimal of the value read, at `content-as-drawn` with no proof needed (ADR 3677); a property list nothing defines is defined as a membership dictionary
   naming no group, losing nothing (ADR 2684, ADR 3631); under
-  `as-if-printed` the page holding any other is photographed at `page-as-image` (ADR 3557); a repair
+  `at-least-a-scan` the page holding any other is photographed at `page-as-image` (ADR 3557); a repair
   in an annotation's appearance, and every repair under `as-shown` the first answer leaves, is
   refused by name under the fence, the class, its clause and why no write states it in the sentence
   (ADR 3560 and ADR 3680 list what stays). A page box this reader could not read (`model/media-box-substituted`,
@@ -411,7 +414,7 @@ per document
   re-encodes the stream anyway.
 - **By target** — none; both parts bind the base standard alike.
 - **From a configuration** — `[site."conformance/adheres-to-the-base-standard"]` with `remedy =
-  "discard"`, which `as-shown` and `as-if-printed` carry; `state-every-loss` answers `try =
+  "discard"`, which `as-shown` and `at-least-a-scan` carry; `state-every-loss` answers `try =
   ["append-statement", "discard"]`, whose first step lists the row on the appended page where this
   document's decision takes a loss, and no entry where it takes none (ADR 6973).
 
@@ -528,7 +531,7 @@ conversion embeds the program of**
   descriptor `/FontName` as the PostScript name of the face embedded for it where the producer's
   name is no UTF-8 (ADR 3210); and a font only a named resource entry no content stream states
   reaches, whose entry ADR 3410's removal takes out with it, section 6.2.2's exemption leaving
-  section 6.1.8 binding on it (TechNote 0010 A010; ADR 8437). Under `as-if-printed` a page reaching a font whose own embedded
+  section 6.1.8 binding on it (TechNote 0010 A010; ADR 8437). Under `at-least-a-scan` a page reaching a font whose own embedded
   program carries the name is photographed (ADR 3127); a simple font that embeds no program is left
   to the substitution, which keeps the page's text.
 
@@ -549,7 +552,7 @@ conversion embeds the program of**
 
 ### `file-structure/inline-image-filters`
 ISO 19005-2 6.1.10, ISO 19005-4 6.1.9 · all six · **built for `LZWDecode`** (`Mechanical`, ADR
-8453); `Crypt` and an unlisted name `the-fence`; under `as-if-printed` at 2b and every part 4
+8453); `Crypt` and an unlisted name `the-fence`; under `at-least-a-scan` at 2b and every part 4
 flavour, the page is photographed first (the loss `page-as-image`, A1176, ADR 3996)
 
 - **What was built.** §8.9.7 has the bytes after `ID` treated as a stream's data and lets an
@@ -611,7 +614,7 @@ ISO 19005-2 5.1, ISO 19005-4 5.1 · all six · **built** under the loss `recover
   declines such a source before it writes anything, and a profile taking `recovered-structure`
   (`[profile] recovered-structure`, a profile key rather than this site's) has it written as the
   structure this viewer recovered: the pages it drew under a root of its own, each the producer's.
-  `as-shown`, `as-if-printed`, `no-data-loss` and `state-every-loss` take it; the census calls the
+  `as-shown`, `at-least-a-scan`, `no-data-loss` and `state-every-loss` take it; the census calls the
   row `declined`, and `--remedy-sites` names the key.
 - **By target** — none.
 - **From a configuration** — `[profile] recovered-structure = "discard"` or `"append-statement"`.
@@ -651,7 +654,7 @@ tree (ISO 32000-2 §7.5.5's Table 15, §7.7.2's Table 29) · **built** (ADR 2502
   document, in the report and in `xmpMM:History`.
 - **By target** — none.
 - **From a configuration** — `[profile] recovered-structure = "discard"`, a key of the profile and
-  not of a site; `as-if-printed` and `as-shown` carry it. `= "append-statement"` takes it and lists
+  not of a site; `at-least-a-scan` and `as-shown` carry it. `= "append-statement"` takes it and lists
   the structure on the appended page — the count the source states, the pages held, those found by
   their own declaration, the catalog kept or written — and `state-every-loss` and `no-data-loss`
   carry that (A757, ADR 2669). Any other value leaves the refusal.
@@ -677,7 +680,7 @@ pages than the rebuilt file holds · **built** (ADR 2596, A727)
 - **By target** — none.
 - **From a configuration** — `[profile] page-not-held = "discard"` takes the loss; `= "append-statement"`
   takes it and lists it on the appended page with both counts and the clause stating the count.
-  `as-if-printed` carries `discard`; `as-shown` keeps the refusal; `state-every-loss` and
+  `at-least-a-scan` and `as-shown` carry `discard` (ADR 9849); `state-every-loss` and
   `no-data-loss` carry `append-statement` beside `recovered-structure = "append-statement"` (A757,
   ADR 2669).
 - **Still refused, by name** — every profile not taking the loss, with "authorise page-not-held".
@@ -744,8 +747,10 @@ All ten are stated at ISO 19005-2 6.1.13. What each adds beyond the shared answe
   media box", so where that intersection is what the default gives, removing the entry changes
   nothing a reader computes. It is a **`discard` with a stated cost** where the two differ — a box
   under 3 units, or an over-sized one a narrower crop box stands behind — because a reader would
-  then show, clip or trim a different region. Where the failing box is the media box, *nothing*
-  stands. ADR 1200 section 1 has the predicate; **built in ADR 1210**, as
+  then show, clip or trim a different region. The crop box is not removed where it narrows the page: it
+  is written on the failing page as the window has it, its intersection with the media box, at no cost,
+  and one under 3 units as the least box around it, at `page-boundary` (ADR 9852). Where the failing
+  box is the media box, *nothing* stands. ADR 1200 section 1 has the predicate; **built in ADR 1210**, as
   `crates/pdf-archive-convert/src/boundaries.rs`, with `--authorise page-boundary` for the
   second case. Two refusals the build added are the predicate's honest edges: an entry §7.7.3.4
   puts in force from an *ancestor* governs every page beneath it, so a removal that moves what a
@@ -754,10 +759,10 @@ All ten are stated at ISO 19005-2 6.1.13. What each adds beyond the shared answe
   `pdf_model::Page` again without the entry, so the clause has one reader here rather than two.
 - `implementation-limits/character-identifiers` — nothing. A CID is the font's own numbering.
 - `implementation-limits/graphics-state-nesting` — nothing on the page. The nesting *is* the
-  content stream; under `as-if-printed` at 2b the page is photographed (A1176, ADR 3996).
+  content stream; under `at-least-a-scan` at 2b the page is photographed (A1176, ADR 3996).
 - `implementation-limits/values-written-in-content-streams` — an integer where a real may stand is
   written as the real of its value, losing nothing (ADR 3533); any other value past its bound is the
-  content stream itself, and under `as-if-printed` at 2b its page is photographed (A1176, ADR 7293).
+  content stream itself, and under `at-least-a-scan` at 2b its page is photographed (A1176, ADR 7293).
 
 ### The exception: `implementation-limits/indirect-object-count`
 
@@ -956,14 +961,11 @@ ISO 19005-2 6.2.4.3, ISO 19005-4 6.2.4.3 · all six · today **built**: the outp
 - **The assumed press, the loss `press-assumed`** (A694 item 2, ADR 2518) — at part 4, with
   nothing supplied and the loss authorised, the CMYK profile this program ships (GRACoL 2006) is
   written as that `/DefaultCMYK`, named in the report and in `xmpMM:History`; an operator's profile
-  outranks it and costs nothing. `as-if-printed` answers the row `discard`, `as-shown` leaves it at
-  `stop`. **`as-if-printed` means "as if printed and scanned"** (the owner's words, A694): a lower
-  bound on what may be lost if a company printed the document and scanned the print, never an
-  instruction to imitate printing — the profile assumes a press and does not simulate one. Part 2
+  outranks it and costs nothing. No shipped profile takes it (ADR 9846): it is the press's
+  mitigation, for a profile somebody writes for printing (`doc/profiles/README.md`). Part 2
   takes it as part 4 does (ADR 4065).
 - **The assumed inks** (A694 item 2 (b), A780, ADRs 2700, 2747 and 4065) — at either part, with nothing
-  supplied and `press-assumed` not authorised (`as-shown`, `no-data-loss`, `state-every-loss`, and
-  every other profile), the profile of this reader's own assumed inks
+  supplied and `press-assumed` not authorised (every shipped profile, ADR 9846), the profile of this reader's own assumed inks
   (`data/icc/quorra-assumed-inks.icc`) is written as that `/DefaultCMYK`: a statement and no loss,
   because §8.6.5.6 hands the values to a profile whose `A2B` samples the inks the window drew them
   through, within one level of 255 on a fill. A configured press does not replace it. Where a
@@ -972,7 +974,7 @@ ISO 19005-2 6.2.4.3, ISO 19005-4 6.2.4.3 · all six · today **built**: the outp
   profile that accepts ADR 1978's `overprint-mode` (both shipped ones), the loss named in the
   report and the file's history, and keep ADR 2518's refusal elsewhere and where the mark is
   blended in four components (ADR 2750) — except under a profile granting `page-as-image`
-  (`as-if-printed`), which photographs that page as drawn and writes the default for the rest
+  (`at-least-a-scan`), which photographs that page as drawn and writes the default for the rest
   (ADR 3358 at part 4, ADR 6821 at 2b).
 - **Unauthorised or refused** (ADRs 6741 and 6774) — where every state setting mode 1 could be
   written 0 but nothing authorised `overprint-mode`, the part 4 row is decided as that loss
@@ -999,16 +1001,17 @@ ISO 19005-2 6.2.4.3, ISO 19005-4 6.2.4.3 · all six · today **built**: the outp
   composites grey in four components (a soft mask built of grey), where the black ink is what the
   source drew too, and from one whose content the survey could not walk to its end. There the
   greys drawn outside such a group move to the ink, which is the loss `grey-as-the-press-black`
-  (ADR 4146): `as-if-printed` takes it (a print on that press draws them so), `state-every-loss`
-  states it on the appended page, and every other shipped profile refuses.
-- **The operator's press, named once** (A784, ADRs 2704 and 2705) — `[profile] press =
+  (ADR 4146): `at-least-a-scan` takes it, because nothing built keeps the colour there and the other
+  answer is no archive (ADR 9846); `state-every-loss` states it on the appended page, and every other
+  shipped profile refuses.
+- **The operator's press, named once** (A784, ADRs 2704, 2705 and 9846) — `[profile] press =
   "<file.icc>"` in an operator's configuration, a relative path taken from that file's directory,
-  stands in for GRACoL wherever `press-assumed` is taken: the intent ADR 2701 writes and the
-  `/DefaultCMYK` above. It replaces nothing else — the assumed inks the other profiles state stay —
-  and a configuration naming a press that takes no such loss is refused. It must be an output
+  takes the loss `press-assumed` and stands in for GRACoL wherever that is written: the intent ADR
+  2701 writes and the `/DefaultCMYK` above. A configuration naming a press and answering that loss's
+  row `stop` says two things at once and is refused. It must be an output
   (`prtr`) profile over CMYK of an edition the target admits; the report and `xmpMM:History` name
   it as the operator's with its own `cprt`. `--output-intent-profile` outranks it. A shipped
-  profile names none: a European company bases its file on `as-if-printed` and names the FOGRA
+  profile names none: a European company bases its file on any of them and names the FOGRA
   profile it downloaded from ECI, which this program cannot ship (`data/icc/PROVENANCE.md`).
 
 #### `graphics/icc-profiles-carry-the-tags-a-permitted-edition-requires` (PDF/A-2)
@@ -1177,8 +1180,8 @@ of them also governs a `DeviceCMYK` mark painted with overprinting on it is a st
 32000-2 §8.6.7 applies a non-zero mode to an `ICCBased` mark only where §8.6.5.7's implicit
 conversion is done, a processor's choice the file cannot state, and this reader does it only on a
 page compositing in a press. Where one does, it is the loss `overprint-mode`: such a mark's zero components stop leaving
-the backdrop on a press. Both shipped profiles answer it `discard` (`as-if-printed` since ADR
-2693: a print scanned back in was mixed by the printer that made it), and the output's own
+the backdrop on a press. Both shipped profiles answer it `discard`, because no window composites by it
+outside such a group, and the output's own
 `xmpMM:History` names each graphics state and the pages of the marks it governed. A
 CMYK mark of either kind under the mode inside a page or group blending in four components — where
 this reader's window composites by the mode — is refused by name, as is a mode set by a dictionary that is not an
@@ -1224,7 +1227,7 @@ start of the page — a statement where every function the file states is `Ident
 **built** the same way (ADR 2007): a halftone's `TransferFunction` where §10.6.5.6 requires none
 is removed, `Identity` as a statement wherever it stands and a function as the loss
 `transfer-function`, kept in `xmpMM:History`; a component lacking a required function is refused.
-Under `as-if-printed`, a page reaching a `/TR`, a `/TR2` or a halftone's function other than `Identity`
+Under `at-least-a-scan`, a page reaching a `/TR`, a `/TR2` or a halftone's function other than `Identity`
 is photographed as this reader draws it with the function applied (ADRs 2889, 2893).
 At 4f and 4e, **`preserve` with `keep = "attach"` built** (ADR 9431): the function goes as the loss's rewrite
 does and each row's functions are kept as a text file of their objects in clause 7's syntax, a format chosen
@@ -1262,9 +1265,8 @@ takes it off at the same loss, asked by the file header's decision (ADR 6917), a
 appended page where the part 2 halftone row that grants the loss is `append-statement` (ADR 6949). **Part
 2's `HTP`** is a statement (ADR 2035): neither ISO 32000-1 nor ISO 32000-2 defines it, and Annex I.3
 makes an entry the specification does not describe change nothing a processor does. `as-shown`
-answers both losses `discard` (the window does not halftone); `as-if-printed` leaves `halftone` at
-`stop` and answers `halftone-name` `discard` (ADR 2693: a print scanned back in was screened by the
-printer that made it), and the output's own `xmpMM:History` names each halftone and the name it
+and `at-least-a-scan` answer both losses `discard` (the window does not halftone, ADR 9847), and the
+output's own `xmpMM:History` names each halftone and the name it
 stated.
 At 4f and 4e, **`preserve` with `keep = "attach"` built at all three rows** (ADRs 9447, 9471): each entry goes
 as the loss's rewrite takes it, and a file keeps it in clause 7's syntax beside the object that stated it, the
@@ -1307,7 +1309,7 @@ ISO 19005-2 6.2.6 · PDF/A-2b, 2u, 2a · **built in session 957** (`Stated`)
 
 #### `graphics/rendering-intent-operator-names-one-of-four`
 ISO 19005-2 6.2.6 · PDF/A-2b, 2u, 2a · today `the-fence`; **built** where the profile grants
-`content-as-drawn` (ADR 3997); under `as-if-printed` at 2b otherwise, the page is photographed
+`content-as-drawn` (ADR 3997); under `at-least-a-scan` at 2b otherwise, the page is photographed
 (ADR 3996)
 
 - **Mitigation** — the operand written as `/RelativeColorimetric`, the intent ISO 32000-2 §8.6.5.8
@@ -1425,7 +1427,7 @@ refused by name
   the picture. **A bare codestream pays neither**: before any decode, `preserve` gives it the JP2
   file structure §7.4.9 expects, its bytes kept and its header read from its own `SIZ`, where its
   `Rsiz` asks for nothing past ISO/IEC 15444-1, its one or three colour channels share a depth and
-  it states no opacity (ADR 2695). `as-if-printed`, `as-shown` and `only-metadata-loss` answer the
+  it states no opacity (ADR 2695). `at-least-a-scan`, `as-shown` and `only-metadata-loss` answer the
   four sites with `preserve` as the stating profiles do (ADR 2694). An opacity channel in the data (`SMaskInData` non-zero) becomes the soft-mask image
   Table 87 has a processor create, `DeviceGray` under `FlateDecode`, with a zero `Matte` for code 2
   (ADR 1412). **A component deeper than sixteen bits has no Flate field** (Table 87 stops at 16),
@@ -1476,7 +1478,7 @@ ISO 19005-2 6.2.8.1, ISO 19005-4 6.2.7.1 · all six · **built** (ADR 2498)
 - **By target** — none; both parts state the rule.
 - **From a configuration** — `remedy = "discard"` at the site; both shipped profiles carry it. Under
   `as-shown` the loss is real, because this viewer honours the hint (section 4.7 of
-  `doc/pdf-a-conversion-limits.md`); under `as-if-printed` a print carried none of it. The loss can
+  `doc/pdf-a-conversion-limits.md`); `at-least-a-scan` takes the same loss. It can
   be authorised on the command line as `--authorise image-smoothing`.
 - **Departure** — **B**, and close to free; the inline form below is written inside the content
   stream (ADR 3373).
@@ -1490,13 +1492,13 @@ ISO 19005-2 6.2.8.1, ISO 19005-4 6.2.7.1 · all six · **built** (ADRs 4143 and 
   drew different images the window's is written — section 6.9 of both parts has a reader draw the
   default configuration's state on paper as on screen — and the image the source printed is the
   loss `printed-rendition`.
-- **From a configuration** — `as-shown` and `state-every-loss` (stated on the appended page) take
-  the loss; `as-if-printed` and the stricter profiles stop, because what the archive keeps is the
-  window's. The loss can be authorised on the command line as `--authorise printed-rendition`.
+- **From a configuration** — `as-shown`, `at-least-a-scan` (ADR 9847) and `state-every-loss` (stated
+  on the appended page) take the loss, because what the archive keeps is the window's; the stricter
+  profiles stop. The loss can be authorised on the command line as `--authorise printed-rendition`.
 
 #### `graphics/inline-image-interpolation-is-off`
 ISO 19005-2 6.2.8.1, ISO 19005-4 6.2.7.1 · all six · **built** under `as-shown` (A978, ADR 3373);
-under `as-if-printed` the page is photographed (ADR 2516)
+under `at-least-a-scan` the page is photographed (ADR 2516)
 
 - **Mitigation** — the `/I` (or `/Interpolate`) entry inside the inline image's `BI` dictionary is
   written false, the owner's second closed content-stream exception beside `A50`; every other byte
@@ -1565,12 +1567,12 @@ ISO 19005-2 6.2.10, ISO 19005-4 6.2.9 · all six / part 4 · **array half built 
 ### 4.7 Content streams and resources
 
 #### `graphics/only-operators-the-base-standard-defines`
-ISO 19005-2 6.2.2, ISO 19005-4 6.2.2 · all six · today `the-fence`; under `as-if-printed` at 2b
+ISO 19005-2 6.2.2, ISO 19005-4 6.2.2 · all six · today `the-fence`; under `at-least-a-scan` at 2b
 and every part 4 flavour, the page is photographed (the loss `page-as-image`, ADR 2516); **built**
 (`Mechanical`, the loss `content-as-drawn`, ADR 2638) where every such operator is a run this reader
 draws as a number, a lone delimiter (ADR 2859) or an undefined keyword where no operand stands (ADR 3698)
 
-- **Mitigation** — **none on the page** — under `as-if-printed` the page itself is photographed,
+- **Mitigation** — **none on the page** — under `at-least-a-scan` the page itself is photographed,
   and the content stream that carried the operator is no longer in the output. Removing an operator
   edits the producer's page. `A50`'s one exception —
   a closed list of spellings the standard documents as equivalent — does not reach an operator the
@@ -1585,7 +1587,7 @@ draws as a number, a lone delimiter (ADR 2859) or an undefined keyword where no 
   is written as one white-space character, under ADR 3558's proof and only where the write then
   answers every operator of this row; one after an operand, whose clearing is what drew, is left.
 - **By target** — none.
-- **From a configuration** — `content-as-drawn`, which `as-if-printed`, `as-shown` and
+- **From a configuration** — `content-as-drawn`, which `at-least-a-scan`, `as-shown` and
   `state-every-loss` take at this site.
 - **What the real corpora hold** (ADR 2294): every one of the 33 `doc/corpora` documents it refuses
   is a damaged content stream rather than a producer's extension — 28 from the format corpus's
@@ -1682,8 +1684,8 @@ widths are the viewer's, **built** (`doc/questions/A47`, `A566`, `A687`, ADRs 12
   `/Tahoma`, `/Monaco`; subtype `Type1`, `MMType1` or `TrueType`) is given the face the viewer draws
   it from, a descriptor and the widths the viewer lays it out by, on the same proof as the 14. The
   standard states no layout for such a name, so the widths are this viewer's and the loss is
-  `layout-from-this-viewer`: `as-if-printed` answers `discard`, `as-shown` leaves it at `stop`
-  (`doc/questions/A687`, ADR 2504). A font naming no `/BaseFont` is given one equal to the
+  `layout-from-this-viewer`: `at-least-a-scan` answers `discard`, and `as-shown` takes it at
+  `fonts/simple-font-states-its-widths` (`doc/questions/A687`, ADRs 2504 and 9849). A font naming no `/BaseFont` is given one equal to the
   descriptor's `/FontName` (Table 120), the PostScript name the embedded program states (ADR 2505); one that states `/Widths`
   without a descriptor, a subtype of another kind or a `/BaseFont` that is no name stays refused,
   each by its own sentence.
@@ -1729,12 +1731,12 @@ widths are the viewer's, **built** (`doc/questions/A47`, `A566`, `A687`, ADRs 12
 - **A font this machine draws from a face of its own** (ADR 0270, or a TrueType name
   `substitute::find` matches to an installed face) takes the shipped face where that face has a
   glyph for every code the pages show: every mark kept at its width, the shapes changed — the loss
-  `machine-face`, which `as-if-printed` answers `discard` and `as-shown` leaves at `stop` (ADR 2162).
+  `machine-face`, which `at-least-a-scan` answers `discard` and `as-shown` leaves at `stop` (ADR 2162).
   The route into a descriptor the file already states, needing no restatement, names it too (ADR
   2279), so no route embeds over a machine's face unasked.
 - **A font this viewer draws from the shipped face at a horizontal scale** (ADR 0358's fitting to
   the file's widths) takes that face unmodified on every route: every position and every glyph kept,
-  each glyph drawn at the face's own width — the loss `substitute-stretch`, which `as-if-printed`
+  each glyph drawn at the face's own width — the loss `substitute-stretch`, which `at-least-a-scan`
   answers `discard` (`doc/questions/A566`) and `as-shown` leaves at `stop`. The proof holds the
   output's outline, drawn at the viewer's scale, to the source's. **One decision carries every loss
   the embedding incurs**: a document needing both losses names both in the report and in the file's
@@ -1746,21 +1748,21 @@ widths are the viewer's, **built** (`doc/questions/A47`, `A566`, `A687`, ADRs 12
   collection program where that face lacks a character, gives each CID the glyph its character
   selects — a `glyf` face whole through a `/CIDToGIDMap` stream, a `CFF ` face as a subset whose
   charset carries the document's CIDs — with the content stream, encoding, widths and `/ToUnicode`
-  untouched. The losses are `machine-face` and `glyphs-from-to-unicode`; `as-if-printed` answers
+  untouched. The losses are `machine-face` and `glyphs-from-to-unicode`; `at-least-a-scan` answers
   both `discard` and `as-shown` leaves them at `stop`.
 - **The same font where no face can be keyed to it** — no `/ToUnicode`, or one re-keying refuses —
   has its pages photographed (A570's second remedy, ADR 2394): each page whose content shows it is
   interpreted once without its annotations, drawn by the oracle backend at 300 dpi, the marks of
   that font blank as the window leaves them, and replaced by one `ICCBased` sRGB image placed through
   the inverse of the page's own transform; its annotations stay. The loss is `text-as-image`, and
-  **both** shipped profiles carry it — `as-if-printed` through the site's `discard`, `as-shown`
+  **both** shipped profiles carry it — `at-least-a-scan` through the site's `discard`, `as-shown`
   through the site's own `text-as-image = "discard"` beside its `stop`. **The owner's gate** refuses
   the page, by name, where its readback names any character, where the interpreter reports anything
   but the fonts it could not draw, and in a document stating a structure tree or optional content;
   offered at 2b and at part 4, never at 2u or 2a. A font only an annotation shows keeps its refusal.
   A font substituted beside it that only the photographed content reached leaves the report and the
   history with the content; one the output still holds stays named (ADR 2454).
-- **The same photograph under `as-if-printed`, whatever text the page also shows** (A694 item 1,
+- **The same photograph under `at-least-a-scan`, whatever text the page also shows** (A694 item 1,
   ADR 2516): a company that cannot archive a letter prints it and scans the print, and the print
   carried the glyphs the window drew and no text layer. The profile's `discard` at this site also
   authorises the loss `page-as-image`, which lifts the first of the gate's conditions and admits two
@@ -1888,13 +1890,13 @@ ISO 19005-2 6.2.11.4.1, ISO 19005-4 6.2.10.4.1 · all six · `Mechanical`, **bui
   the Adobe Glyph List) converts at 2b and 4 under both shipped profiles, page 1 byte-identical to
   the source's at 300 dpi, veraPDF 1.30.3 passing all four outputs (ADR 3089); ADR 3078's fixture (`pdf-model`'s synthetic
   `cff.otf` under a `TrueType` dictionary) converts at 2b and 4 under `as-shown` and
-  `as-if-printed`, its page byte-identical to the source's at 300 dpi, veraPDF 1.30.3 passing all
+  `at-least-a-scan`, its page byte-identical to the source's at 300 dpi, veraPDF 1.30.3 passing all
   four outputs.
 
 #### `fonts/cmap-embedded-or-predefined`
 #### `fonts/cmap-uses-only-predefined-cmaps`
 ISO 19005-2 6.2.11.3.3, ISO 19005-4 6.2.10.3.3 · all six · the first **built** as `preserve` (ADR
-1286); the second's `preserve` **cannot be built** and is not offered; under `as-if-printed` at 2b
+1286); the second's `preserve` **cannot be built** and is not offered; under `at-least-a-scan` at 2b
 and every part 4 flavour, every page reaching the font is photographed (A1176, ADR 3996)
 
 - **What was built.** `remedy = "preserve"` with `source = "shipped-cmaps"` at the first site:
@@ -2246,7 +2248,7 @@ ISO 19005-4 6.2.10.5 · PDF/A-4, 4f, 4e · **built in session 2045**, `discard` 
   ADR 0816's fence for this one operand on the owner's word, `doc/questions/A865`).
 - **By target** — part 2 states no such rule (confirmed **A**).
 - **From a configuration** — `[site."fonts/type3-glyph-procedures-state-their-width"]` with
-  `remedy = "discard"`, which `as-shown` and `as-if-printed` carry; `state-every-loss` answers
+  `remedy = "discard"`, which `as-shown` and `at-least-a-scan` carry; `state-every-loss` answers
   `try = ["append-statement", "discard"]` and lists each width written on its appended page — font,
   glyph, procedure, the producer's operand and the width written (ADR 2917) — and `refuse-any-loss`
   stops. ADR 2847's photograph is left to a caller's plan that grants `page-as-image` and not this
@@ -2469,7 +2471,7 @@ ISO 19005-2 6.3.1, ISO 19005-4 6.3.1 · **two of the four built** (ADR 1099)
     tagged page — enclosed as §14.8.2.2.2's generic artifact (`/Artifact BMC … EMC`), outside the
     tree, the loss **`tagging-of-preserved-marks`**, named per page in the report and in
     `xmpMM:History`; a profile takes it with `[profile] tagging-of-preserved-marks = "discard"`
-    (`as-shown` and `as-if-printed` do, the second since `doc/questions/A2596`, ADR 9358), or with
+    (`as-shown` and `at-least-a-scan` do, the second since `doc/questions/A2596`, ADR 9358), or with
     `"append-statement"`, which also lists each annotation on the statement page by its object,
     subtype and page (`state-every-loss` does, ADR 3518). Where the marks are an embedded
     PDF's, converted by its own run before its pages are drawn, the outer report and history name
@@ -2481,7 +2483,7 @@ ISO 19005-2 6.3.1, ISO 19005-4 6.3.1 · **two of the four built** (ADR 1099)
     boxes to state, a tagged document without the loss above — named in the report's line for it
     and in `xmpMM:History`, and every other annotation's marks are kept; the row then grants
     `forbidden-annotation` as `discard` does, so section 6.3.3's appearance row for the same
-    annotation is answered by the same removal. `as-if-printed` answers all four rows so, `as-shown`
+    annotation is answered by the same removal. `at-least-a-scan` answers all four rows so, `as-shown`
     keeps `stop`;
   - `preserve` the **media stream** of a `Screen`, `Movie` or `Sound` annotation by attaching it,
     which 4f and 4e allow for any file type. The sound is then in the archive, as a file, instead of
@@ -2511,7 +2513,7 @@ ISO 19005-4 6.3.1 · today **built** for `3D` and `RichMedia`, and for `FileAtta
   (`pdf_archive::annotations_outside_the_engineering_flavour`), the artwork leaving with the
   annotation and the sentence naming PDF/A-4e as the target that keeps it. `remedy = "preserve"`,
   `placement = "append"` keeps the poster the producer drew, as at the subtype rows (ADR 1123);
-  `keep-everything` and `as-shown` answer it so, `as-if-printed` too with `on-failure = "discard"`
+  `keep-everything` and `as-shown` answer it so, `at-least-a-scan` too with `on-failure = "discard"`
   for an annotation whose marks no page can carry (ADR 8942).
 - **Built for `FileAttachment`** (ADR 2067 section 4): at PDF/A-4 and PDF/A-4e the annotation goes
   in the same removal and under the same authorisation, and the file specification its `/FS` names
@@ -2520,7 +2522,7 @@ ISO 19005-4 6.3.1 · today **built** for `3D` and `RichMedia`, and for `FileAtta
   than a choice (`false` is refused by name). The appended page of ADR 1014 is not needed for the
   file: the target holds an embedded file where it is, and only the icon's marks need a page, which
   `preserve` with `placement = "append"` keeps as at the subtype rows (`as-shown`,
-  `keep-everything`, and `as-if-printed` with its per-annotation `discard`, ADR 8942). At plain PDF/A-4 the kept file is still held to section 6.9's
+  `keep-everything`, and `at-least-a-scan` with its per-annotation `discard`, ADR 8942). At plain PDF/A-4 the kept file is still held to section 6.9's
   PDF/A-attachment rule, which is that row's question and was already asked of the input.
 
 - **Mitigation** — `discard` the annotation, **and keep what it pointed at wherever the target
@@ -2572,7 +2574,11 @@ ISO 19005-2 6.3.2, ISO 19005-4 6.3.2 · all six · **the `discard` built** (ADR 
   rest and printed), is answered `preserve` by both shipped profiles: the bit is cleared and the
   loss of the hiding under the pointer is named per annotation in the report and in
   `xmpMM:History` (A2551, ADR 8677); a profile naming only that shape keeps its site-wide answer
-  for the rest. Ambiguous, negative or malformed flags and discarded widgets refuse.
+  for the rest. A fourth, `hidden-on-screen` (NoView and Print set, Hidden and Invisible clear, so
+  printed and kept off the screen), is answered `preserve` by both as well: NoView is cleared and the
+  loss named the same two ways (A2683, ADR 9848). Beside a site-wide `discard`, which
+  `at-least-a-scan` states, the flags no shape names leave by that removal; beside a site that stops
+  they refuse, and so do discarded widgets.
   Closed reciprocal hidden markup/Popup pairs may leave together only with independent
   discard answers, once-only same-page membership and no extra relationships
   (ADRs 2218–2219); other linked structures remain refused. The writer unlinks Annots;
@@ -2609,11 +2615,10 @@ ISO 19005-2 6.3.2, ISO 19005-4 6.3.2 · all six · **the `discard` built** (ADR 
   one flagless annotation may mark, A448 stands and the loss is asked for.
 - **By target** — none.
 - **From a configuration** — this is the profile question `doc/rfc/0007` section 5a.1 is built
-  around, and the printing yardstick answers it per class without looking at any document: an
-  archive that would have accepted a paper copy has already accepted losing what did not print, so
-  `remedy = "discard"`. An archive that wants everything says `remedy = "preserve"` and gets a
-  document with review comments visible on the page. Both are one word, and an operator can tell
-  which they are.
+  around, and the flag shapes answer it: what the window shows at rest is kept with the flags the
+  target requires, and what it hides goes. An archive that wants everything says
+  `remedy = "preserve"` at the site and gets a document with its hidden comments visible on the
+  page; one that wants none of them says `remedy = "discard"` there.
 - **Departure** — **B**, narrowable declaratively by flag: `flags = ["NoView"]` departs for an
   annotation meant for print only, which is a real production shape, while leaving `Hidden`
   enforced.
@@ -2664,9 +2669,10 @@ toggle's single stream stating no state, stay `not-built-yet`
   is taken away (ADR 2752). `pdf_archive::states_an_appearance` is the one reading both appearance
   rows use, so a subtype that is not exempt is then constructed for, or refused, by
   `appearance-dictionary-present`; a push button with no `/AP` is constructed there under ADR
-  2319's state (ADR 2751); a check box or a radio button with no caption, which the window draws as
-  nothing, is given an `/N` subdictionary of the states its `/AS` and §12.7.5.2.3 name, each drawing
-  nothing, where `field-appearances` is granted (ADR 3340), and is not otherwise.
+  2319's state (ADR 2751); a check box or a radio button with no caption, which the window draws
+  alike in every state, is given an `/N` subdictionary of the states its `/AS` and §12.7.5.2.3 name,
+  each drawing the border and background `/MK` states, or nothing where it states neither, where
+  `field-appearances` is granted (ADR 3340, ADR 9849), and is not otherwise.
 - **An appearance dictionary that selects no stream** — a subdictionary with no `/AS`, an `/AS`
   naming a state the subdictionary does not hold, or other entries and no `N` where the viewer
   constructs no mark for the subtype — is drawn by this reader as nothing (§12.5.5's "reasonable
@@ -2736,8 +2742,7 @@ ISO 19005-2 6.4.1, ISO 19005-4 6.4.1 · all six · **built** (ADR 1257)
   appearance, then write the flag false so the file says what it shows. That is **owed, not
   optional** and is the right answer. A second answer exists and is a legitimate operator choice
   rather than a bug: `discard` the flag **without** constructing, accepting that fields whose
-  appearance the producer never wrote show empty. A printed copy of that form would have shown the
-  same empty boxes, which is what makes it defensible under the printing yardstick.
+  appearance the producer never wrote show empty. No shipped profile takes it.
 - **By target** — none.
 - **From a configuration** — `remedy = "discard"`, `construct = true | false`. The cost sentence is
   concrete and checkable: *fields with no appearance stream will be blank in the archive*.
@@ -2752,9 +2757,9 @@ ISO 19005-2 6.4.1, ISO 19005-4 6.4.1 · all six · **built** (ADR 1257)
   a subdictionary of states its value selects among), and a widget whose appearance cannot be
   completed leaves the site refused with its **field** named in the report's `unconstructed`, rather
   than clearing a flag the file would then be lying with. `construct = false` is the other answer
-  and costs `Loss::FieldAppearances`. A check box or radio button the window draws nothing for is
-  the exception where that loss is granted: section 6.3.3's row writes its states drawing nothing
-  (ADR 3340), and the flag then goes because every visible widget has an appearance.
+  and costs `Loss::FieldAppearances`. A check box or radio button the window draws no
+  state of is the exception where that loss is granted: section 6.3.3's row writes its states as the
+  window draws the widget (ADR 3340, ADR 9849), and the flag then goes because every visible widget has an appearance.
 
 #### `forms/no-xfa-key`
 #### `forms/no-needs-rendering`
@@ -2844,8 +2849,7 @@ ISO 19005-2 6.5.1, ISO 19005-4 6.6.1 · all six · **built** (`discard`, `Loss::
   `Movie` action's *media* is the annotation entry's business (section 6) and is preserved there
   where the target allows.
 - **By target** — none in kind for these three.
-- **From a configuration** — `remedy = "discard"`, and the printing yardstick answers it in one
-  breath: none of this reached paper. The operator's cost sentence is *buttons stop doing things*.
+- **From a configuration** — `remedy = "discard"`: no page shows any of this. The operator's cost sentence is *buttons stop doing things*.
 - **Departure** — **B** for the no-op and set-state actions, which do nothing a reader will notice.
   **B** for `Launch` with a caution worth printing: a departed file keeps a reference to an
   executable path, which an archive's own security policy may care about more than ISO does.
@@ -2940,8 +2944,8 @@ ISO 19005-2 6.6.2.1, ISO 19005-4 6.7.2.1 · all six / part 2 for the third · **
   **The second step** (ADRs 2678, 2682): with `original = "page"`, `on-failure =
   "append-statement"` removes a packet that is not UTF-8 text and leaves a C0 control character off
   the page, each listed on the statement page; `on-failure = "discard"` does the same and names
-  each in the report and `xmpMM:History` only. `state-every-loss` names the first; `as-if-printed`
-  the second, since a print carries no packet (ADR 3141).
+  each in the report and `xmpMM:History` only. `state-every-loss` names the first; `at-least-a-scan`
+  the second (ADR 3141).
 - **Departure** — **B** for the one-`rdf:RDF` and data-model rules, where a tolerant parser still
   reads the packet; **C** for a packet that does not parse at all, because metadata no machine can
   read is the one thing an archival format cannot shrug at. The data-model rule is part 2's only
@@ -3432,7 +3436,7 @@ ISO 19005-4 Annex A.2 · PDF/A-4f · today `not-this-target`
 #### `optional-content/order-lists-every-group`
 ISO 19005-2 6.9, ISO 19005-4 6.10 · all six · **the `/Order` row built in session 957**
 (`Mechanical`); **the name row built as a `supply`** (ADR 1952): `name-template = "Configuration
-{n}"`, `{n}` numbered past every name the file uses, in `as-if-printed`, `as-shown` and
+{n}"`, `{n}` numbered past every name the file uses, in `at-least-a-scan`, `as-shown` and
 `keep-everything`; a name two configurations share stays refused. The table default argued below
 was not taken, because `A48`'s line forbids the converter filling an absence on its own authority
 
@@ -3917,7 +3921,7 @@ is that the **result** is a list, not a verdict.
 | file | its sentence |
 |---|---|
 | `refuse-any-loss.toml` | every site `stop`; today's behaviour, stated deliberately |
-| `as-if-printed.toml` | discard what printing would not have carried; touch nothing it would |
+| `at-least-a-scan.toml` | keep at least what a scan of the pages would; convert whenever possible (`doc/profiles/README.md`) |
 | `only-metadata-loss.toml` | nothing may be lost but metadata; everything else `stop` |
 | `keep-everything.toml` | prefer `preserve`, then `derive`, never `discard`; `stop` before losing |
 
@@ -3929,7 +3933,7 @@ the findings — with the note that the format the reader built has since gained
 section 14 asked for (`default`, the target qualifier, and the shape qualifier), so the gap is
 narrower than the drafts:
 
-- `as-if-printed` (35 sites) and `only-metadata-loss` (10 sites) use nothing but RFC 0007 section
+- `at-least-a-scan` (35 sites) and `only-metadata-loss` (10 sites) use nothing but RFC 0007 section
   3's own shape plus the site-specific keys RFC 0007 section 3 already says a site documents for
   itself.
 - `refuse-any-loss` needs the `default` key — section 14's ninth finding — **which session 992

@@ -14,12 +14,10 @@ paraphrased (`doc/third-party-data.md`); quotation marks are ISO 32000-2's own w
 
 The owner's question: *what would a company do if it received such a document by mail and needed to
 archive it?* — and the owner's rule that if we can see the document we will usually find a way to
-archive it, with genuine exceptions such as an embedded office file. A company in that position does
-one of three things: it keeps the file as it came, it prints it and files the paper, or it scans the
-print. The two shipped profiles are the first two of those (`as-shown`: keep what the window showed;
-`as-if-printed`: keep what a print would have carried), and ADR 2394's photographed page is the third.
-So every remedy below names which of the three it is, the loss it takes, and the profile it falls
-under. None invents a mark: each test is CLAUDE.md's — does the operation invent marks?
+archive it, with genuine exceptions such as an embedded office file. What a profile is, and what
+`as-shown` and `at-least-a-scan` may each lose, is `doc/profiles/README.md`'s to say; ADR 2394's
+photographed page is the last resort it names. So every remedy below names the loss it takes and the
+profile it falls under. None invents a mark: each test is CLAUDE.md's — does the operation invent marks?
 
 - **documents/alone**: documents a reason (or remedy) stops, and of those the ones it is the *only*
   stop of, so the ones building it alone would free.
@@ -106,7 +104,7 @@ Session 2202's census of its own kept outputs: 5533 written as conforming, veraP
 five tagged documents ADR 3463 named, under `as-shown` at the parts each now reaches — pass (ADR 3509).
 Session 2198's census of its own kept outputs: 5525 written as conforming, veraPDF 1.30.3 failed
 47 outputs of 15 documents over 14 rules, 20 unfinished, the list 2193's; the five new outputs —
-`020747` at part 4 under `as-if-printed`, `issue13316_reduced` and `issue20489` at both parts under
+`020747` at part 4 under `at-least-a-scan`, `issue13316_reduced` and `issue20489` at both parts under
 `as-shown` — pass (ADRs 3493, 3496).
 Session 2193's census of its own kept outputs: 5520 written as conforming, veraPDF 1.30.3 failed
 47 outputs of 15 documents over 14 rules, 20 unfinished; `PDFBOX-3148-2-fuzzed` left the list, its
@@ -161,21 +159,21 @@ failed 109 of 33 documents over 26 rules, 20 unfinished), each rule settled agai
 
 | census line, with the pack | converted | conforming | refused | unreadable | declined as a source |
 |---|---|---|---|---|---|
-| pdf.js `as-if-printed` 2b | 943 | 1 | 16 | 11 | 5 |
-| corpora `as-if-printed` 2b | 448 | 6 | 30 | 16 | 3 |
-| pdf.js `as-if-printed` 4 | 957 | 0 | 3 | 11 | 5 |
-| corpora `as-if-printed` 4 | 484 | 0 | 1 | 16 | 2 |
+| pdf.js `at-least-a-scan` 2b | 943 | 1 | 16 | 11 | 5 |
+| corpora `at-least-a-scan` 2b | 448 | 6 | 30 | 16 | 3 |
+| pdf.js `at-least-a-scan` 4 | 957 | 0 | 3 | 11 | 5 |
+| corpora `at-least-a-scan` 4 | 484 | 0 | 1 | 16 | 2 |
 | pdf.js `as-shown` 2b | 911 | 1 | 48 | 11 | 5 |
 | corpora `as-shown` 2b | 415 | 6 | 61 | 16 | 5 |
 | pdf.js `as-shown` 4 | 925 | 0 | 35 | 11 | 5 |
 | corpora `as-shown` 4 | 436 | 0 | 47 | 16 | 4 |
 
-In session 1828's run, without the pack, pdf.js `as-if-printed` was eleven documents worse at each
+In session 1828's run, without the pack, pdf.js `at-least-a-scan` was eleven documents worse at each
 part, which is why the pack is taken as installed. In session 2094's the census lines are the same
 either way: one pdf.js document stops at R08b without the pack and at R03 with it, and two
 `as-shown` documents move between R08b and R09's `machine-face`. In sessions 2097's and 2102's
 the census lines are again the same either way. In session 2106's, without the pack, pdf.js
-`as-if-printed` is one document worse at each part: `issue15053` stops at R08b's pack sentence;
+`at-least-a-scan` is one document worse at each part: `issue15053` stops at R08b's pack sentence;
 in sessions 2110's, 2113's, 2118's, 2123's, 2127's, 2134's, 2138's, 2156's, 2159's, 2164's, 2168's and 2173's the same.
 
 Two deep JPEG 2000 shapes that A691 wrote (a deep grey image with opacity; a colour image with an
@@ -185,9 +183,9 @@ reproducers and the clauses it cites (cited, not quoted) are indexed here:
 [`pdfa-blocking-issues/verapdf-jpeg2000-issue.md`](pdfa-blocking-issues/verapdf-jpeg2000-issue.md),
 files under `pdfa-blocking-issues/verapdf-jpeg2000/`.
 
-**Under `as-if-printed`, 117 documents are refused or declined at 2b and 106 at part 4; 89 at
+**Under `at-least-a-scan`, 117 documents are refused or declined at 2b and 106 at part 4; 89 at
 both parts, 134 at one at least. Under `as-shown`, 246 at both, 289 at one at least.** Of the
-`as-if-printed` population, everything but a few documents falls under a remedy below; those are
+`at-least-a-scan` population, everything but a few documents falls under a remedy below; those are
 the exceptions of section 7 (four `X1`, six `X2`) and the documents the converter itself fails
 (section 8; seven at 2b, six at 4).
 
@@ -201,7 +199,7 @@ python3 -I -B doc/pdfa-blocking-issues/rank.py census.log --repository . \
 ```
 
 over section 1's census, and is replaced by it whole, never edited by hand: the order is the one in
-which building the remedies frees the most documents under `as-if-printed` at 2b, then those only
+which building the remedies frees the most documents under `at-least-a-scan` at 2b, then those only
 part 4 reaches; each "frees" is given the rows above it; "what is left needs" and the last column
 are `rank.py`'s `STATUS`, the one judgement in it, kept beside the rule that files each reason. A
 `built` row leaves what it is meant to leave (R06b's figures are what a request for one part
@@ -215,14 +213,14 @@ column. R02 is built (ADR 2498) and no document reaches it.
 | 2 | UNMAPPED | 9 | 10 | 29 / 30 | unfiled | no row of section 3 to 6 answers it |
 | 3 | R01-recovered-structure | 0 | 0 | 2 / 2 | builds only | built: ADRs 2502, 2503, 2551, 2596, 2670; a document whose page 1 is past the end is X2 (A775); each left is refused by its own sentence |
 | 4 | D-defect | — | — | 1 / 1 | defect | section 8: the converter's own, diagnosed rather than ranked |
-| 5 | R03-photograph | 0 | 0 | 46 / 46 | builds only | built under `as-if-printed`: A694, ADRs 2516, 2618, 2638, 2760, a Type 3 width on the pages reaching its font (ADR 2847), written into its procedure under both shipped profiles instead (A865, ADR 2907); a font name with the program the conversion embeds (ADR 2846); a lone delimiter where no operand stands (ADR 2859); a MediaBox restated in larger units (ADR 2888), and one with a side of no length as the box this viewer draws (ADR 3142); a Private Use `ActualText` an object states removed, and a transfer function's page photographed (ADR 2889); the pages reaching a font named in no UTF-8 photographed (ADR 3127); the operand cap an array left open by damage reached, baked in (ADR 3267); an image whose own bytes break its filter or stop short of its grid, baked in (ADR 3325); left, a page this reader does not draw whole, by its cause (ADR 2760); `as-shown` keeps ADR 2394's gate (A694 item 1) |
+| 5 | R03-photograph | 0 | 0 | 46 / 46 | builds only | built under `at-least-a-scan`: A694, ADRs 2516, 2618, 2638, 2760, a Type 3 width on the pages reaching its font (ADR 2847), written into its procedure under both shipped profiles instead (A865, ADR 2907); a font name with the program the conversion embeds (ADR 2846); a lone delimiter where no operand stands (ADR 2859); a MediaBox restated in larger units (ADR 2888), and one with a side of no length as the box this viewer draws (ADR 3142); a Private Use `ActualText` an object states removed, and a transfer function's page photographed (ADR 2889); the pages reaching a font named in no UTF-8 photographed (ADR 3127); the operand cap an array left open by damage reached, baked in (ADR 3267); an image whose own bytes break its filter or stop short of its grid, baked in (ADR 3325); left, a page this reader does not draw whole, by its cause (ADR 2760); `as-shown` keeps ADR 2394's gate (A694 item 1) |
 | 6 | R03a-notdef-named | 0 | 0 | 3 / 1 | builds only | built: ADRs 2543, 2556, 2602, 2620, 2650, 2753, a Type 3 code outside FirstChar to LastChar (ADR 3110), a code an embedded CMap reads as invalid, by that CMap restated (ADR 3237); left, fonts other rows refuse first |
-| 7 | R05-press | 0 | 0 | 0 / 2 | builds only | A694 item 2: (a) built, ADR 2518; (b) built, ADR 2747; (c) built, ADR 2750: overprint mode 1 on a DeviceCMYK mark is ADR 1978's loss under the two shipped profiles; (d) built, ADR 3358: a mark blended in four components has its page photographed under `as-if-printed`; `as-shown` keeps ADR 1978's refusal (A694 item 1) |
-| 8 | R08-unembedded-font-photograph | 0 | 0 | 18 / 18 | builds only | built under `as-if-printed`: A694, ADR 2516; a code on `.notdef` under a `glyf` face given an empty glyph by making the font symbolic (ADR 3125), and beside the file's own descriptor (ADR 3126); a program whose stream stops after every byte of it, written whole again (ADR 3256); a code on `.notdef` drawn from a machine's face held to the nothing it drew (ADR 3266); left, a page this reader does not draw whole, a code on `.notdef` beside a twin code; `as-shown` keeps its stop (A694 item 1) |
+| 7 | R05-press | 0 | 0 | 0 / 2 | builds only | A694 item 2: (a) built, ADR 2518; (b) built, ADR 2747; (c) built, ADR 2750: overprint mode 1 on a DeviceCMYK mark is ADR 1978's loss under the two shipped profiles; (d) built, ADR 3358: a mark blended in four components has its page photographed under `at-least-a-scan`; `as-shown` keeps ADR 1978's refusal (A694 item 1) |
+| 8 | R08-unembedded-font-photograph | 0 | 0 | 18 / 18 | builds only | built under `at-least-a-scan`: A694, ADR 2516; a code on `.notdef` under a `glyf` face given an empty glyph by making the font symbolic (ADR 3125), and beside the file's own descriptor (ADR 3126); a program whose stream stops after every byte of it, written whole again (ADR 3256); a code on `.notdef` drawn from a machine's face held to the nothing it drew (ADR 3266); left, a page this reader does not draw whole, a code on `.notdef` beside a twin code; `as-shown` keeps its stop (A694 item 1) |
 | 9 | R09-as-shown-font-losses | 0 | 0 | 12 / 12 | builds only | `as-shown` only; ADR 2490: (c) decided; (b) built for a `glyf` face, ADR 2769, and an OpenType CFF face, ADR 2789; (a) built for a simple font, whole, ADR 2773, and for a collection's composite font, a glyf subset, ADR 2807, a CID drawn as nothing given an empty glyph, ADR 2824, and a descriptor read off the face, ADR 2825, and for an Adobe-Identity font, a CFF face too, ADR 2828, its glyph choice admitted, A832 and ADR 2829, and a damaged program the window draws nothing from written drawing nothing, ADR 2830; left, (a) an empty glyph's width the face's em cannot state and a simple subset, and (b) for a bare CFF program |
 | 10 | R10-font-refiling | 0 | 0 | 3 / 3 | builds only | built: a cut program (ADR 2636), a Type 1 program's widths (ADR 2685), a standard font's stated widths (ADR 2686), a mode 3 font's descriptor (ADR 2688), a glyf program under a CIDFontType0 (ADR 2716), a collection nothing reads (ADR 2717), a font written inside another object (ADR 2722), a code Annex D encodes twice in a glyf face (ADR 2723), in an embedded glyf program (ADR 3153) and in a shipped CFF face (ADR 3154), a CFF program under a TrueType dictionary (ADRs 3078, 3089), a Type 0 font naming no CIDFont (ADR 3109), a Type 1 program under a CIDFontType0 (ADR 3173), a descriptor inside a font with no program and its name as the program's (ADRs 3209, 3210); a CFF width a subroutine states is read where it occurs (ADR 3240); left, what another row refuses first |
 | 11 | R11-truetype-route | 0 | 0 | 2 / 1 | builds only | built: A694 item 3, ADR 2520; a font a photograph takes out of the file, and a page tree node's resources no page inherits (ADR 3193); a program the window refused, restated over the face it drew (ADR 3326); left, a font R10 or another row refuses first |
-| 12 | R14-appended-page-composition | 0 | 0 | 2 / 2 | builds only | built: ADRs 2678, 2682, the second step under `as-if-printed` as a discard (ADR 3141), a schema described inside the producer's own container (ADR 3339); left under `as-shown`, each the file's own content refused by name (ADR 3463): a packet stating no filter over deflate bytes, and a packet holding a C0 control, whose character-by-character step is `as-if-printed`'s |
+| 12 | R14-appended-page-composition | 0 | 0 | 2 / 2 | builds only | built: ADRs 2678, 2682, the second step under `at-least-a-scan` as a discard (ADR 3141), a schema described inside the producer's own container (ADR 3339); left under `as-shown`, each the file's own content refused by name (ADR 3463): a packet stating no filter over deflate bytes, and a packet holding a C0 control, whose character-by-character step is `at-least-a-scan`'s |
 | 13 | R16-annotations-and-forms | 0 | 0 | 1 / 1 | builds only | built: a push button with no appearance dictionary (ADR 2751), an appearance dictionary stating no entry (ADR 2752), a signature widget answered as its rules were (ADR 2850), a hidden widget, a closed popup and an inert Invisible under the per-shape plan (ADR 2851), an appearance set in the stand-in for a `/DA` font `/DR` does not define (ADR 2858), a check box or radio button the window draws nothing for, its states written drawing nothing under `field-appearances` (ADR 3340), an annotation stating no Subtype and no appearance preserved as the nothing it drew, and one removal answering every subtype row (ADR 3359), a button whose states name no stream written drawing nothing in each under `field-appearances` (ADR 3461); a tagged document's preserved marks standing outside its tree as an artifact under `tagging-of-preserved-marks`, at 2b and part 4 (A1011, ADR 3509); left, `stand-in-face` unauthorised under `as-shown` (ADR 3463) |
 | 14 | X1-dynamic-xfa | — | — | 4 / 4 | exception | CLAUDE.md's exclusion; §K.1 |
 | 15 | X2-no-page-to-see | — | — | 7 / 7 | exception | the reader draws no page of it |
@@ -241,14 +239,14 @@ with no descriptor and no `/Widths` (10, Q687's — listed, not decided here), a
 font whose page also shows extractable text (5; `issue5244`, whose `/ToUnicode` names a character
 no shipped face draws, converts under `as-shown` with the machine's face the window drew, ADR 2828), a standard-14 font with no descriptor and a code the shipped face advances differently (3),
 a composite font with no program named (3), a code the encoding sends to `.notdef` (6, fenced; 8
-beside a descriptor). *A company* would print it: the print carries the glyphs the screen drew and
+beside a descriptor). A picture of the page carries the glyphs the screen drew and
 no text layer. **The code the encoding sends to `.notdef`** is not photographed but given a glyph
 drawing nothing, wherever the file states its own descriptor too (ADR 3126): under a `glyf` face the
 font is made the symbolic font §9.6.5.4 describes, its codes reaching their glyphs through a (3, 0)
 `cmap` and its characters kept in a derived `/ToUnicode` (ADR 3125), under a CFF face the encoding
 names the glyph (ADR 2458); this freed `392154`, `455746` and `210260` at both parts and `150277` at
 part 4, which had each sent dozens of pages past the photograph's bounds. **Remedy** for the rest:
-ADR 2394's photographed page, under `as-if-printed`, for *any* page
+ADR 2394's photographed page, under `at-least-a-scan`, for *any* page
 showing such a font, not only one whose text was never readable — the gate of ADR 2394 item 2 is the
 owner's (A570) and is what would be widened; Q694 asks. Loss `text-as-image` for that page; the page's text is
 named in the report so a reader knows what was lost. `as-shown` keeps its stop. Q687's question
@@ -259,12 +257,12 @@ depend on Q687's answer. Mitigations section 5, `fonts/font-programs-embedded`; 
 `rank.py census.log --repository . --render <target>/gates/quorra-transform`'s section 2, over section 1's census; its section 4 names them, which is section 9's R09 line;
 `issue13316_reduced`, five of whose codes reach no glyph in the face the window draws its unreadable
 program from (ADR 2880), now gives each the empty glyph the window's nothing is, under the OpenType
-`CFF ` face too, and converts (ADR 3493)). `as-if-printed` converts
+`CFF ` face too, and converts (ADR 3493)). `at-least-a-scan` converts
 every one. *A company* that must keep what it saw keeps what its screen showed. **Remedy**: (a) for `machine-face`, embed *the machine's face the
 window drew*, where the face's own `fsType` permits: **built for a simple font with a descriptor**
 (ADR 2773), whole rather than a subset, the bytes the window loaded, a name-keyed `CFF ` OpenType
 face under a `Type1` dictionary (a `TrueType` one restated), held to the window's outline code by
-code, and only where the profile withholds the loss (ADR 2774), so `as-if-printed` keeps the shipped
+code, and only where the profile withholds the loss (ADR 2774), so `at-least-a-scan` keeps the shipped
 face. What it frees is what the census counts under `machine-face` on the machine it runs on; this VM's drawn faces are URW's Nimbus faces
 (`fsType` preview-and-print, the permission §9.9.1 names) and, for composite fonts,
 `DroidSansFallback`; a machine with other faces converts other documents. A glyph whose width a
@@ -352,7 +350,7 @@ not define and this reader draws as nothing: a glyph with no outline at the code
 pass veraPDF at both. Left: documents refused on other rows as well. Mitigations `fonts/no-notdef-glyph-shown`; limits 2.2.
 
 **R11 — a TrueType code that reaches its glyph by a route ISO 19005 does not admit** (built; 13
-documents left of the 30 at 2b and 28 at 4, alone in 3 under `as-if-printed` and 1 under
+documents left of the 30 at 2b and 28 at 4, alone in 3 under `at-least-a-scan` and 1 under
 `as-shown`). **Remedy, as built** (ADR 2520, `Rewrite::TrueTypeCmapRestated`): the font becomes
 symbolic, its `/Encoding` is removed, and a new descriptor with a new `FontFile2` carries a `cmap` of
 a (1, 0) format 6 and a (3, 0) format 4 subtable at 0xF000 plus the code, built from the code-to-glyph
@@ -367,11 +365,11 @@ row is untouched). Four rows answer by it: `non-symbolic-truetype-differences-ar
 their second answer where their own narrower rewrite refuses (`Answer::OrStated`). A font the
 file did not embed is restated over the face the substitution embeds for it, from that face's own
 code table, and one the substitution makes a `Type1` font is passed over (ADR 2744), which frees
-`issue6127`, `issue7580`, `issue17492` and `PDFBOX-3067-negativeTf` under `as-if-printed` at both
+`issue6127`, `issue7580`, `issue17492` and `PDFBOX-3067-negativeTf` under `at-least-a-scan` at both
 parts. **A font a photograph takes out of the file** (ADR 3193) is passed over, and a row failing
 only at such fonts takes the photograph's decision; a page tree node whose every page is
 photographed is written without the `/Resources` no page inherits. This frees `issue20489`,
-`issue13316_reduced` and `sample_fonts_solidconvertor` under `as-if-printed` at both parts: each
+`issue13316_reduced` and `sample_fonts_solidconvertor` under `at-least-a-scan` at both parts: each
 font the restatement refused there (no program as written, or one this reader does not draw from)
 was one the substitution photographed the page around. `SimFang-variant` and `XiaoBiaoSong`, whose
 fonts the substitution refused before any photograph (R10's descriptor written inside the font),
@@ -389,7 +387,7 @@ proof is `crates/pdf-archive-convert/tests/archive/unreached_name.rs`. A convers
 copies at most 32 MiB of font program and copies none for a file another requirement refuses by
 name. Probe of the 32 named documents: exit 0 rose from 2 to 14 under each of the four arms, veraPDF
 at the arm's own target passing 13 and failing `pdf.js:issue6961` (a checker defect, section 8).
-Census, the pack present, failing documents converted (pdf.js then corpora): `as-if-printed` 2b 838 to
+Census, the pack present, failing documents converted (pdf.js then corpora): `at-least-a-scan` 2b 838 to
 848 and 386 to 388, part 4 841 to 849 and 385 to 387; `as-shown` 2b 797 to 807 and 333 to 335, part 4
 801 to 809 and 331 to 333; `issue6961` is among them and does not conform. Mitigations
 `fonts/truetype-codes-reach-glyphs-by-the-standard-route` and the four TrueType rows; ADRs 1942, 2520.
@@ -436,14 +434,14 @@ producer's is no UTF-8, the restated name lets R11's `cmap` restatement be prepa
 photograph passes over a simple font that embeds no program, so the page keeps its text. Both
 documents convert at 2b and 4 under both shipped profiles, veraPDF 1.30.3 passing all eight outputs;
 page 1 at 150 dpi differs from the source's under `as-shown` by antialiasing alone (at most 4 of 255
-in a channel, the machine's face written with the window's fitting), and under `as-if-printed` by
+in a channel, the machine's face written with the window's fitting), and under `at-least-a-scan` by
 the shipped face's shapes in place of the machine's (`machine-face`, ADR 2774).
 
 **A code Annex D encodes twice** (built, ADR 2723): `WinAnsiEncoding`'s 173 and 160 and
 `MacRomanEncoding`'s 202, shown at a width other than their twin's, are named `softhyphen` or
 `nonbreakingspace` — the character ISO 32000-1's Annex D says each means — where that edition
 describes the file, and a `glyf` face that gives the character its twin's glyph gains a copy of it
-at the code's own width; `486832` converts under `as-if-printed` at 2b and 4 (under `as-shown` its
+at the code's own width; `486832` converts under `at-least-a-scan` at 2b and 4 (under `as-shown` its
 substituted faces' `substitute-stretch` is R09's). The same pair in a program the file embeds
 (ADR 3153: the subset `glyf` program gains the copy and its (3, 1) subtable sends U+00AD to it, the
 font dictionary's `/Encoding` restated) and in a shipped CFF face naming no `softhyphen` (ADR 3154:
@@ -479,7 +477,7 @@ is restated inside the decrypted charstring and the program is encrypted again, 
 stated again, the width being the horizontal component the program's `/FontMatrix` gives it.
 `bug1157493`, `bug1539074`, `bug1539074.1`, `issue1905` and `issue2833` convert under both shipped
 profiles at 2b and 4, and `ESUjulyaugust2002` under `as-shown`
-(under `as-if-printed` its `halftone-name` is R17's). `issue_cff_unsigned_bbox`'s widths are stated
+(under `at-least-a-scan` its `halftone-name` is R17's). `issue_cff_unsigned_bbox`'s widths are stated
 inside CFF subroutines, which Technical Note #5177 section 3.1 reads wherever the first
 stack-clearing operator occurs and `read-fonts` reads the same way (ADR 3240, which holds it by a
 test): it converts at 2b and 4 under both shipped profiles, veraPDF 1.30.3 passing all four, page 1
@@ -509,7 +507,7 @@ outputs of `issue11651`, `178360`, `435321` and `268346` draw their text as the 
 character collection this reader carries (§9.7.4.2), or a program read whose encoding reaches none
 of its glyphs — does it draw from the widths alone (ADR 1094), and there every glyph the page shows
 in the face written is emptied under the loss `unreadable-program`, which `as-shown`,
-`as-if-printed` and `state-every-loss` admit (ADR 2830; a composite font goes to ADR 2824's empty
+`at-least-a-scan` and `state-every-loss` admit (ADR 2830; a composite font goes to ADR 2824's empty
 glyphs under a `/CIDToGIDMap` stream). Section 2's table and section 9's R09 line are a census
 taken after ADR 2871: `issue11651` converts under `as-shown` at both parts with the machine's face
 the window drew (ADR 2773's route, now reading the window's substitute), pixel for pixel the window's
@@ -520,8 +518,7 @@ page.
 **R02 — `image-smoothing`** (43 documents at every census line; alone in 41 at 2b, 39 at 4 — the
 largest single reason). An image dictionary's `/Interpolate true`; both parts require it false; both
 shipped profiles stop. ISO 32000-2 §8.9.5.3 says of the entry: "However, this is only a hint, and a
-PDF processor may ignore it." **Remedy**: `as-if-printed` discards it — a printer was free to
-ignore it, so a print need not have carried it; `as-shown` discards it too with the loss named,
+PDF processor may ignore it." **Remedy**: `at-least-a-scan` and `as-shown` discard it with the loss named,
 because this reader honours the hint (`render-cpu`'s image filter) and a magnified image is drawn
 nearest-neighbour instead of bilinear in the output: a real loss, small and stated, which the window
 shows only at magnification. Mitigations `graphics/image-interpolation-is-off`, limits 4.7.
@@ -529,7 +526,7 @@ shows only at magnification. Mitigations `graphics/image-interpolation-is-off`, 
 **R05 — `DeviceCMYK` beside an RGB intent, part 4 only**. All but `digitally_signed_3D_Portfolio`
 convert at 2b, through part 2's `DeviceN` default (that one is a `D-defect` there). ADR 2130 lets the
 operator name the press; ADR 2114 section 4 refused a shipped `/DefaultCMYK` because this reader drew
-`DeviceCMYK` through its assumed press, which no ICC profile stated. **Remedy**: (a) `as-if-printed`
+`DeviceCMYK` through its assumed press, which no ICC profile stated. **Remedy**: (a) `at-least-a-scan`
 uses the shipped press profile as the default when none is supplied, loss `press-assumed`, the
 profile named in the report and `xmpMM:History` (ADR 2518); (b) **built** (ADR 2747): every other
 profile writes *this reader's* assumed inks (`data/icc/quorra-assumed-inks.icc`, ADR 2700) as the
@@ -539,7 +536,7 @@ mode 1 an `ICCBased` one, which section 6.2.4.2 forbids, so under a profile that
 `overprint-mode` (both shipped ones) the governing states are written `/OPM 0` beside it, the loss
 named in the report and in its own history entry. (d) **built** (ADR 3358): a governed mark
 blended in a `DeviceCMYK` group, where this reader composites by the mode and ADR 1978 refuses,
-has its page photographed under `as-if-printed` (the print scanned back in), the default answering
+has its page photographed under `at-least-a-scan` (`page-as-image`), the default answering
 every other page (`363_Risk…`, `response-to-fiber-concerns[1]`), at 2b as at part 4 (ADR 6821);
 `as-shown` keeps the refusal (A694 item 1). Mitigations section 4.2; ADRs 2114, 2130, 2518, 2747,
 2749, 2750, 3358, 6821.
@@ -560,19 +557,19 @@ pixel-identical. Left: an absent input falling between two samples, the resampli
 which no corpus document reaches; an `NChannel` space is refused too, since there the entry changes
 what the page draws.
 
-**R17 — two press statements `as-if-printed` keeps** (4 documents): `halftone-name` (3) and overprint
-mode 1 under an ICC CMYK space (1). `as-shown` already discards both (ADR 1965). *A company*
-printing on its office printer uses that printer's screens. **Remedy**: `as-if-printed` takes the
+**R17 — two press statements `at-least-a-scan` keeps** (4 documents): `halftone-name` (3) and overprint
+mode 1 under an ICC CMYK space (1). `as-shown` already discards both (ADR 1965): no window
+halftones. **Remedy**: `at-least-a-scan` takes the
 same discards, each loss named. Mitigations sections 4.2, 4.3. **Built** (ADR 2693): both entries,
 and every profile that takes either loss names each halftone and the name it stated, or each
 graphics state and the pages of the marks it governed, in the output's `xmpMM:History`. All four
-convert under `as-if-printed` at 2b and 4, byte for byte the `as-shown` outputs once dates are
+convert under `at-least-a-scan` at 2b and 4, byte for byte the `as-shown` outputs once dates are
 masked; `no-data-loss` keeps refusing `102952.pdf` by `overprint-mode`.
 
 **R13 — a JPEG 2000 image outside the baseline** (3 documents, each alone). **Built** (ADRs 2694,
 2695): each of the three is a bare codestream under a stated `/ColorSpace`, which `preserve` now
 gives the JP2 file structure §7.4.9 expects, the codestream byte for byte; any other shape with a
-stated space is ADR 1400's lossless transcode. `as-if-printed`, `as-shown` and `only-metadata-loss`
+stated space is ADR 1400's lossless transcode. `at-least-a-scan`, `as-shown` and `only-metadata-loss`
 answer the four JPEG 2000 sites with it, as the stating profiles did. Mitigations
 `graphics/jpeg2000-uses-the-baseline-feature-set`.
 
@@ -588,15 +585,15 @@ outside part 2's range (2), an inline image's `/I` (2), a hexadecimal string wit
 an `ActualText` holding a Private Use character (2, part
 4), a transfer function (1, `issue6931_reduced`, which draws a near-black negative without it). *A
 company* would print and scan. **Remedy**: the photographed page (ADR 2394) for the page that holds
-the fault, under `as-if-printed`, loss `text-as-image`; the other pages keep their text. `as-shown`
+the fault, under `at-least-a-scan`, loss `text-as-image`; the other pages keep their text. `as-shown`
 stops, except where the page's readback names no character (ADR 2394's gate as it stands). Finer
 remedies are built for three: a MediaBox outside 3 to 14 400 units is restated in larger (or smaller)
 units under `/UserUnit`, every box divided by a power of two and the producer's content bracketed by
 the matching `cm`, under every profile and with no loss (ADR 2888; a box with a side of no length,
 annotations, a page pattern, a destination or a layout `BBox` in the page's units stay refused by
 name); an `ActualText` an object states with a Private Use character is removed at the loss
-`actual-text-private-use` under `as-shown` and `as-if-printed` (ADR 2889); and a transfer function's
-page is photographed under `as-if-printed`, drawn with §10.5's function applied (ADR 2889), and so is a
+`actual-text-private-use` under `as-shown` and `at-least-a-scan` (ADR 2889); and a transfer function's
+page is photographed under `at-least-a-scan`, drawn with §10.5's function applied (ADR 2889), and so is a
 `/TR2` other than `Default` or a halftone's `TransferFunction` (ADR 2893; no census document holds either);
 `state-every-loss` states the `ActualText` removal on its appended page (ADR 2892). A Type 3 glyph
 procedure's `d0`/`d1` width is written as its font's `/Widths` under the loss `type3-width-as-drawn` in
@@ -632,20 +629,20 @@ and fails 6.2.10.7 there. `020747`'s page 7, whose stream fails its own Adler-32
 paths of 0.9 to 1.8 × 10⁸ dashes, almost all of it off the 592 by 807 page; `MAX_DASHES` is now
 counted over the part of a path the raster can show (ADR 3495), where they are 1 393 to 7 064
 dashes, so the bound no longer stops the page, and `020747` converts at part 4 under
-`as-if-printed` (ADR 3496).
+`at-least-a-scan` (ADR 3496).
 A page photographed in a document that states optional content is drawn in the configuration this
 viewer shows and carries `optional-content-of-photographed-pages`, the groups it fixed named with
-the state drawn, under `as-if-printed` and `state-every-loss` at 2b and part 4; Level A and Level U
+the state drawn, under `at-least-a-scan` and `state-every-loss` at 2b and part 4; Level A and Level U
 keep the refusal (A717, ADR 2576). Where that page also holds content this reader does not draw
 whole, the refusal is that one's, and the photograph waits for the fence to name it.
 An operator that is a run of regular characters §7.3.3 spells as no number, and that this reader
 draws as the number on its front (`33600.272.58`, `454` and a damaged byte; ADR 1004), is the one
 answer here that edits a content stream, and only the run: where every unlisted operator in the
 document is such a run, each is written as the number the window draws, loss `content-as-drawn`,
-under `as-if-printed`, `as-shown` and `state-every-loss` (whose page names each run), and the page
+under `at-least-a-scan`, `as-shown` and `state-every-loss` (whose page names each run), and the page
 keeps its text (ADR 2638). `509284` keeps one page photographed of five: its page 2 holds a stray
 `)`, which is no run.
-Two of the fenced rows are answered without a page: a font name that is not UTF-8 goes with the program the conversion embeds for it, the Type 0 font above it named as ISO 32000-2 Table 119 composes it, and with the photograph where the page the font is on is photographed (ADR 2846; `issue2128r` under every profile; `issue3521`, whose three unshown fonts no route embeds, only without the CJK pack, where its page is photographed; `issue5010`, whose own program carries the name, `SimFang-variant` and `XiaoBiaoSong` stay refused); and a Type 3 width the validator reports at its font is photographed on the pages whose resources reach the font, unless an annotation's appearance reaches it (ADR 2847; `303226`, `issue19634`, `issue19971` at part 4). A MediaBox with a side of no length is written as the box this viewer draws the page on (ADR 3142; `boundingBox_invalid` at 2b), as `issue19517`'s is restated in larger units (ADR 2888). Still refused by name: an operator in an annotation's appearance (`hesr13613`), and, under `as-shown`, the transfer function (ADR 1964); `sakula` and `smaskdim` convert at 4 under both profiles and `issue6931_reduced` under `as-if-printed` (ADR 2889).
+Two of the fenced rows are answered without a page: a font name that is not UTF-8 goes with the program the conversion embeds for it, the Type 0 font above it named as ISO 32000-2 Table 119 composes it, and with the photograph where the page the font is on is photographed (ADR 2846; `issue2128r` under every profile; `issue3521`, whose three unshown fonts no route embeds, only without the CJK pack, where its page is photographed; `issue5010`, whose own program carries the name, `SimFang-variant` and `XiaoBiaoSong` stay refused); and a Type 3 width the validator reports at its font is photographed on the pages whose resources reach the font, unless an annotation's appearance reaches it (ADR 2847; `303226`, `issue19634`, `issue19971` at part 4). A MediaBox with a side of no length is written as the box this viewer draws the page on (ADR 3142; `boundingBox_invalid` at 2b), as `issue19517`'s is restated in larger units (ADR 2888). Still refused by name: an operator in an annotation's appearance (`hesr13613`), and, under `as-shown`, the transfer function (ADR 1964); `sakula` and `smaskdim` convert at 4 under both profiles and `issue6931_reduced` under `at-least-a-scan` (ADR 2889).
 Mitigations section 4.7; limits 5.2.
 
 **R04 — a resource the content stream names and its dictionary does not hold** (22 documents;
@@ -684,7 +681,7 @@ refused at part 2 as a 2.0 source is, by a sentence that names part 2.
 and print it. **Remedy**: write the structure the reader recovered — the catalog and page tree it
 walked — loss `recovered-structure` (new), the report naming what was rebuilt; the photograph is the
 fallback where the recovered objects do not convert. ADR 2490 reopens the declining sentence ("would
-state a structure no producer wrote"): the output states the structure this reader drew from. **Built** by ADR 2502, its outcome in ADR 2503; the encrypted and the signed source (the claim and the signatures are the source's) and the direct page, parented or not, are ADR 2523's, which removed `refuse_what_is_not_rebuilt`; the stated-count refusal of ADR 2502 decision 7 stands. Of the six ADR 2503 left, `poppler-742-0-fuzzed` (its page's dictionary stops being readable at byte 678) is rebuilt from the seven entries the reader drew the page from, named as read in part (ADR 2551), and refused by other rows; `027613` states `/N 429` and the reader now reaches all 429 pages (ADR 2526), so its refusal is an ordinary requirement's and not this row's; `issue19484_1`, `issue19484_2` and `poppler-395-0-fuzzed` get past the rebuild and are refused by other rows, and `issue9105_other` by the file-header row. The stated-count refusal is now the named loss `page-not-held` where a profile takes it (A727, ADR 2596): a `/Kids` entry that names no object is §7.3.10's null and is subtracted from the root's `/Count` under `recovered-structure`, and one the cross-reference information places with no dictionary there is a page not held, the root's count and the count carried stated in the report, the JSON and `xmpMM:History`. `as-if-printed` converts `A Defence of the New Tenseless Theory of Time`, `T02-02_003`, `10856087`, `14342427` and `66307685`; `as-shown` converts three and refuses the Defence document and `14342427` by `page-not-held`; `T02-03_006` holds none of the one page it states and is refused under every profile by the sentence the checker fails it with (A775, ADR 2670); the render verb answers it "page 1 is past the end" rather than "has no pages", which `rank.py` now reads as the same answer, so it is filed under X2 with the other documents that show no page. `state-every-loss` and `no-data-loss` take `recovered-structure` and `page-not-held`, each stated on the appended page (A757, ADR 2669). The Defence document converts under both at both targets: its flat label tree's range at the thirteenth page, the one not held, labels none of the pages carried and is taken out, and the appended page takes a range of its own (ADR 2671).
+state a structure no producer wrote"): the output states the structure this reader drew from. **Built** by ADR 2502, its outcome in ADR 2503; the encrypted and the signed source (the claim and the signatures are the source's) and the direct page, parented or not, are ADR 2523's, which removed `refuse_what_is_not_rebuilt`; the stated-count refusal of ADR 2502 decision 7 stands. Of the six ADR 2503 left, `poppler-742-0-fuzzed` (its page's dictionary stops being readable at byte 678) is rebuilt from the seven entries the reader drew the page from, named as read in part (ADR 2551), and refused by other rows; `027613` states `/N 429` and the reader now reaches all 429 pages (ADR 2526), so its refusal is an ordinary requirement's and not this row's; `issue19484_1`, `issue19484_2` and `poppler-395-0-fuzzed` get past the rebuild and are refused by other rows, and `issue9105_other` by the file-header row. The stated-count refusal is now the named loss `page-not-held` where a profile takes it (A727, ADR 2596): a `/Kids` entry that names no object is §7.3.10's null and is subtracted from the root's `/Count` under `recovered-structure`, and one the cross-reference information places with no dictionary there is a page not held, the root's count and the count carried stated in the report, the JSON and `xmpMM:History`. `at-least-a-scan` converts `A Defence of the New Tenseless Theory of Time`, `T02-02_003`, `10856087`, `14342427` and `66307685`; `as-shown` converts three and refuses the Defence document and `14342427` by `page-not-held`; `T02-03_006` holds none of the one page it states and is refused under every profile by the sentence the checker fails it with (A775, ADR 2670); the render verb answers it "page 1 is past the end" rather than "has no pages", which `rank.py` now reads as the same answer, so it is filed under X2 with the other documents that show no page. `state-every-loss` and `no-data-loss` take `recovered-structure` and `page-not-held`, each stated on the appended page (A757, ADR 2669). The Defence document converts under both at both targets: its flat label tree's range at the thirteenth page, the one not held, labels none of the pages carried and is taken out, and the appended page takes a range of its own (ADR 2671).
 
 **R07 — a filter no reader decodes** (the seven `UnknownFilter-*` files; never alone — each also
 needs R06b or a font route). **Remedy**: the stream is what the reader treated it as, absent — an
@@ -709,16 +706,16 @@ a decoder defect: seven state the invented `/XXXDecode`, `poppler-742-0-fuzzed` 
 admits; with it patched to `%PDF-1.7`, every one converts.
 
 **R18 — a PieceInfo that keeps `ModDate` in the information dictionary at part 4** (3 documents,
-each alone under `as-if-printed`): section 6.1.3 keeps `/ModDate` beside the catalog's PieceInfo, and
+each alone under `at-least-a-scan`): section 6.1.3 keeps `/ModDate` beside the catalog's PieceInfo, and
 §14.3.4 asks it to be equivalent to the packet's `xmp:ModifyDate`. **Built** (ADR 2748): the two are
 compared as instants, which frees `225188` (one instant, the packet stopping at the minutes) under
 every profile; where they differ (`20789_ftp`, `UMTRI-2008-80`), §14.5 compares `LastModified` with
 the dictionary's entry, so it stays and the packet's is restated from it, the former value recorded
-in `xmpMM:History` (`modification-date`), under `as-shown`, `as-if-printed` and `only-metadata-loss`
+in `xmpMM:History` (`modification-date`), under `as-shown`, `at-least-a-scan` and `only-metadata-loss`
 (`disagreeing = "discard"`). Left: the stating profiles, whose page would have to state a packet
 property.
 
-**R16 — annotations and forms** (none under `as-if-printed`, 5 at 2b and 8 at 4 under
+**R16 — annotations and forms** (none under `at-least-a-scan`, 5 at 2b and 8 at 4 under
 `as-shown`). Built: a push button with no appearance dictionary is given the
 constructed one under ADR 2319's state (ADR 2751, `160F-2019`); an appearance dictionary stating no entry,
 or only null ones, is taken away (ADR 2752, `sakula`); a signature widget's compound row takes the answer
@@ -729,7 +726,7 @@ markup annotation it belongs to, and reads `Invisible` on a Table 171 subtype as
 `OrphanPopups`, `pr7352`). A check box or radio button with no appearance dictionary and no caption, which the window draws as
 nothing, is given an `/N` subdictionary of the states its `/AS` and §12.7.5.2.3 name, each drawing
 nothing, under `field-appearances` — a field its producer wrote no appearance for, blank in the
-archive as on paper — after which the flag may go (ADR 3340): `checkbox_no_appearance` converts under
+archive as in the window — after which the flag may go (ADR 3340): `checkbox_no_appearance` converts under
 both shipped profiles at 2b and 4, veraPDF 1.30.3 passing. Left, named per site: a `FreeText` whose `/DA` names a font `/DR` does not define (`poppler-395-0-fuzzed` — the
 window sets it in ADR 0112's stand-in and reports it, so a build is that construction written under a
 loss naming the stand-in face); an appearance kept on an appended page of a document with a structure
@@ -746,7 +743,7 @@ packet header holds U+0000 where the byte-order mark goes, which no face draws. 
 `state-every-loss` the packet rows' second step leaves a C0 control character other than a line
 break or a tab off the page that keeps the packet and lists it on the statement page by its code
 point, count and byte offsets (ADR 2682, `doc/questions/A778`), so it converts under that profile at
-2b and 4. `as-if-printed` names the same step as `discard` (ADR 3141): a print carries no packet, so
+2b and 4. `at-least-a-scan` names the same step as `discard` (ADR 3141), so
 the character, and `241573_ftp`'s packet below, are named in the report and `xmpMM:History` with no
 statement page, and both documents convert under it at 2b and 4. `no-data-loss` and the profiles
 naming no second step keep the face search's refusal. No
@@ -779,8 +776,8 @@ the structure tree claims has the entries rebuilt from that tree (ADR 2674), so 
 **R15 — embedded files, the owner's example** (3 documents blocked at 2b, 5 at 4). The attachment
 census: 22 of the 1478 documents carry 64 attachments — 13 PDFs (8 documents), 11 text or HTML (7),
 17 MathML and other XML (4), 18 copies of a `.joboptions` settings file (1, text), 3 Word `.docx`
-(3) and 2 Lotus and Quattro spreadsheets (2). Today `as-if-printed` discards an attachment ("paper
-had no attachments"), and blocks where an annotation or a GoTo names it. *A company* would print
+(3) and 2 Lotus and Quattro spreadsheets (2). A `discard` drops an
+attachment, and blocks where an annotation or a GoTo names it. *A company* would print
 the attachment and file it behind the letter. **Remedy**: append it as pages, which ADR 1014's
 permission already covers (content the file holds): an embedded PDF's own pages, each converted
 under the same profile with its own refusals; an image on a page of its own; a text, HTML or XML
@@ -840,26 +837,26 @@ row of section 2's table, which `rank.py` counts and leaves out where none remai
 | A font with a descriptor and no `/Widths` (Table 109 makes the fourteen all-or-none) was embedded as a face whose dictionary states none, so shown codes were 0 wide | `NeilJairath_3`, `issue2099-1`, `issue5470` | fixed: the widths the viewer draws it with are stated (ADR 2535); `NeilJairath_3` converts at part 4 under both shipped profiles (ADR 2750) |
 | The signature decision is not in `decided` | the five above | counted; at part 4 no `file-structure/document-signature-states-no-digest` row exists, so a profile's `discard` there authorises nothing (`config.rs` `authorisations`), while §5 above keys the loss `signature-assertion` by loss and lists both shipped profiles as `discard/stop` |
 | Page 9 names `/Im0 99 0 R` and object 99 does not exist, which §7.3.9 makes null and so undefined; the survey counted the entry present without resolving it (trap 258), so the output's own check found the name undefined and no output was written. The object headers agree with both cross-reference sections, and the writer restates every `/Length` from the bytes it writes | `veraPDFHiResWrongObjectID` | fixed: the survey resolves the entry, and the name is defined empty in its place; it converts at 2b and 4 under both profiles (ADR 2550) |
-| The output's page 1 has a `/Font` dictionary without the `/F3` its content names, which the source met | `AIAA-2005-6173-712` | gone: at round 1992's premise check it converts at 2b and 4 under `as-shown`, `as-if-printed`, `no-data-loss` and `state-every-loss`, so an earlier round's change removed it untraced |
+| The output's page 1 has a `/Font` dictionary without the `/F3` its content names, which the source met | `AIAA-2005-6173-712` | gone: at round 1992's premise check it converts at 2b and 4 under `as-shown`, `at-least-a-scan`, `no-data-loss` and `state-every-loss`, so an earlier round's change removed it untraced |
 | veraPDF 1.30.3 fails 6.2.11.5 / 6.2.10.5 at code 45 (`/minus`, 584) of fonts sharing one substituted Liberation Sans with a `/WinAnsiEncoding` font, where it reads `hyphen` (333) | `AIAA-2005-6173-712` (both stating profiles, 2b and 4) | not ours: §9.6.5.4 maps each font through its own encoding and both widths agree; veraPDF caches one code-to-name table per program for every direct `/Encoding` (ADR 2683) |
 | An annotation appearance opens `/OC /MC0 BDC` and its resources hold no `/Properties`; the survey read a property list name without recording a miss, so the checker passed it | `issue14438` (`state-every-loss`, 4), `issue17679` (both stating profiles, 4) | fixed: the name is a `/Properties` miss, and the converter defines it as `<< /Type /OCMD >>`, which hides nothing (ADR 2684) |
 | A symbolic TrueType font with no program meets ISO 19005-2 section 6.2.11.6's `cmap` paragraph, which reads a program; the face substituted for it carries (0,3), (1,0) and (3,1), which part 2 refuses, and the restating rewrite was never asked because only the output failed | `bug864847` (2b) | fixed: an output failing a requirement the source met is converted once more (ADR 2534's second pass), and that pass restates the program's `cmap` (ADR 2795) |
 | The first-page trailer states `/Prev 576066 0 R`, a reference where ISO 32000-2 Table 15 asks for an offset; the reader finds the main section's objects by their headers, and the check enumerates only the first-page section, so the source meets section 6.1.7.2 while its thumbnails are `LZWDecode`, and the output's fresh table lists them | `JA1-1996-PDF`, `JA3-1998-PDF` (both parts, every profile) | fixed by the same second pass (ADR 2795); the check's enumeration is not widened, so such a source is still judged on its first section alone |
 | A transparency group in `DeviceCMYK` with no CMYK intent and no `/DefaultCMYK`; the group rows took the stand-in press only where an operator supplied one, and part 2 prepared none, its `DeviceN` default being one §11.6.6's Table 145 forbids as a group's space | `issue14200`, `issue14297` | fixed: the stand-in is the part 4 `DeviceCMYK` row's (the inks' profile, or the shipped press as `press-assumed`), at part 2 only for such a group (ADR 2795). `issue14200` at 2b, whose soft mask's `/G` form states no `/Resources` and names none: given an empty dictionary of its own, which ISO 32000-2 §7.8.3 asks a writer to state, and the default written into it (ADR 2804) |
-| The output still fails the `DeviceCMYK` row after the decision wrote its default, at 2b (the `DeviceN` default) and, since ADR 2750 lets the default be written, at 4; the pages 2 and 3 and the image the conversion lays out from the file's embedded PDFs are content no pass over the source saw | `digitally_signed_3D_Portfolio` | fixed: an output still failing a requirement the first pass changed is converted once more (ADR 2803); it converts under `as-shown` and `as-if-printed` at both parts |
+| The output still fails the `DeviceCMYK` row after the decision wrote its default, at 2b (the `DeviceN` default) and, since ADR 2750 lets the default be written, at 4; the pages 2 and 3 and the image the conversion lays out from the file's embedded PDFs are content no pass over the source saw | `digitally_signed_3D_Portfolio` | fixed: an output still failing a requirement the first pass changed is converted once more (ADR 2803); it converts under `as-shown` and `at-least-a-scan` at both parts |
 | The checker accepted `Differences` names `uniXXXX`, `_` ligatures and `.suffix` variants through `encoding::text_for`, the Adobe Glyph List Specification's *algorithm*, where ISO 19005-2 6.2.11.6 asks for names the 2002 list itself lists | `issue6961`, `bug1132849`, `issue6068`, `issue6889`, `issue6894` | fixed in the checker: `encoding::is_listed` is the row test, and the five are refused under ADR 2520's restatement (ADR 2540) |
 | The rows of 6.2.11.4.1 (every glyph shown is in the program) and 6.2.11.5 (its width agrees) still reach a `uniXXXX` glyph through the reader's lenient name mapping, where the clause's own mapping of a non-symbolic TrueType font (6.2.11.6's) finds none; veraPDF fails such a file at all three | a planted `/uni00A7` in place of `/section`: this tree fails it at 6.2.11.6 alone | open, owed: the two rows to resolve a name as 6.2.11.6 does (ADR 2540 section 5); a `pdf-font` reading owing tier 2, which round 1996 left (ADR 2803 section 4) |
-| The embedded file is encrypted under a crypt filter with `/AuthEvent /EFOpen` this reader cannot open without its password; the first pass drops the encryption and copies the stream with `/Filter [/Crypt]`, so the output fails the crypt-filter row and the embedded-file row the source met | `auth-event-ef-open` (part 4) | fixed: the check fails ISO 19005-4 section 6.9 at an embedded file the file's own encryption withholds, where it passed it unread, so the first pass answers it by the profile's embedded-file answer (removed under `as-shown`, `as-if-printed`, `state-every-loss`; refused by name under `no-data-loss`) and nothing is copied with `/Crypt` (ADR 2803) |
+| The embedded file is encrypted under a crypt filter with `/AuthEvent /EFOpen` this reader cannot open without its password; the first pass drops the encryption and copies the stream with `/Filter [/Crypt]`, so the output fails the crypt-filter row and the embedded-file row the source met | `auth-event-ef-open` (part 4) | fixed: the check fails ISO 19005-4 section 6.9 at an embedded file the file's own encryption withholds, where it passed it unread, so the first pass answers it by the profile's embedded-file answer (removed under `as-shown`, `at-least-a-scan`, `state-every-loss`; refused by name under `no-data-loss`) and nothing is copied with `/Crypt` (ADR 2803) |
 | A page tree whose `/Kids` names its own root reaches no page; the reader draws the page it finds by `/Type`, and the closure copied from the catalog held none | `T02-02_002_page-tree-kids-links-recursive` (every profile, both parts) | fixed: declined beside ADR 2502's checks and rebuilt over the pages drawn under `recovered-structure`, refused by name elsewhere (ADR 2803) |
-| An undefined operator (`> Tj`) in a widget's appearance stream: the page was photographed, and the photograph keeps `/Annots` | `hesr13613-sup-0001-Authormatrix` (`as-if-printed`, `state-every-loss`) | fixed at 2b: the lone `>` is written as the white space the reader draws it as, under `content-as-drawn` (ADR 2859); at 4 the output failed `fonts/cid-to-gid-map-present`, one of four Type 2 CIDFonts left without `/Identity`: its holder was the form the delimiter's repair rewrote, and the repair's stream skipped every dictionary edit. Fixed: a content repair's stream is given its dictionary's edits (ADR 2860), so the document converts at 4 under the same three profiles, and at 2b in one pass |
-| A run drawn as a number (`0..9172`) in a stream whose `ASCII85Decode` data holds a group past 2^32: the content reader drew the bytes before it, and the run writer, which needs the whole decode, skipped the stream in silence | `poppler-90-0-fuzzed` (`as-if-printed`, `state-every-loss`) | fixed: such a stream's runs are not written and its page is photographed (ADR 2803) |
-| A graphics state with `/TR` found only by its header past the damaged table: the first pass changed the place the check saw, and the output's fresh table listed the other | `027613` (`as-if-printed`, 4) | fixed: an output still failing a requirement the first pass changed is converted once more (ADR 2803) |
-| A part 2 stand-in `/DefaultCMYK` built for a page's `/Group` on a page the photograph replaces, which is written without its group: about 1.3 to 2.2 MB changing no mark | `bug1365930` (`as-if-printed`, `state-every-loss`) | fixed: the photograph answers a group row whose every place is a photographed page's group, and no default is prepared or recorded for it (ADR 2804) |
+| An undefined operator (`> Tj`) in a widget's appearance stream: the page was photographed, and the photograph keeps `/Annots` | `hesr13613-sup-0001-Authormatrix` (`at-least-a-scan`, `state-every-loss`) | fixed at 2b: the lone `>` is written as the white space the reader draws it as, under `content-as-drawn` (ADR 2859); at 4 the output failed `fonts/cid-to-gid-map-present`, one of four Type 2 CIDFonts left without `/Identity`: its holder was the form the delimiter's repair rewrote, and the repair's stream skipped every dictionary edit. Fixed: a content repair's stream is given its dictionary's edits (ADR 2860), so the document converts at 4 under the same three profiles, and at 2b in one pass |
+| A run drawn as a number (`0..9172`) in a stream whose `ASCII85Decode` data holds a group past 2^32: the content reader drew the bytes before it, and the run writer, which needs the whole decode, skipped the stream in silence | `poppler-90-0-fuzzed` (`at-least-a-scan`, `state-every-loss`) | fixed: such a stream's runs are not written and its page is photographed (ADR 2803) |
+| A graphics state with `/TR` found only by its header past the damaged table: the first pass changed the place the check saw, and the output's fresh table listed the other | `027613` (`at-least-a-scan`, 4) | fixed: an output still failing a requirement the first pass changed is converted once more (ADR 2803) |
+| A part 2 stand-in `/DefaultCMYK` built for a page's `/Group` on a page the photograph replaces, which is written without its group: about 1.3 to 2.2 MB changing no mark | `bug1365930` (`at-least-a-scan`, `state-every-loss`) | fixed: the photograph answers a group row whose every place is a photographed page's group, and no default is prepared or recorded for it (ADR 2804) |
 | A photographed page's `/Contents` names the object the final revision reuses as the catalog's `/Metadata`, and the hexadecimal-digit repair and the `/Lang` respelling rewrote it as a content stream, breaking the packet and the identification edit with it | `064034` | fixed: a stream only photographed pages name is no content stream of the output, and both rewrites leave it (ADR 2640 section 1) |
 | Two fonts share one descriptor and one CFF program whose widths only one of them agrees with, and the restatement for the other was written over the shared program | `507618` | fixed: the program is restated in a copy, with a copied descriptor naming it, where another font's widths would break in place (ADR 2640 section 2) |
 | The second conversion's statement page was not in the report, which named only the first pass's | none in the corpora: no document reaches a second-pass photograph | fixed: the report's one statement names both passes' pages (ADR 2640 section 3) |
 | An output intent the conversion added, over a source drawn without one, with the shipped sRGB profile: its colorants are sRGB rounded to s15Fixed16, and a grey of 188 draws 189 in red | `colorspace_cos`, `colorspace_sin` (266 pixels, one level, every profile and part) | required, not a defect: ISO 19005-2 and ISO 19005-4 section 6.2.4.3 admit `DeviceRGB` only through a profile, and with the intent removed the output draws pixel-identically (ADR 2691) |
-| The shipped CMYK press written as the output intent (ADR 1153) where this renderer drew the source's `DeviceCMYK` through its assumed inks, which no profile states; the report said "this renderer already showed those colours that way" | `issue9940` (5 172 pixels, at most 7), `postscript_type4_many_outputs` (every pixel, at most 76, and an edge where GRACoL's cyan leaves sRGB); 52 documents' outputs carry the press under the shipped profiles and 34 under the stating ones | fixed: the owner chose (A780). Every profile but `as-if-printed` states this renderer's assumed inks as an ICC profile, within one level of the source (ADRs 2700, 2701); `as-if-printed` keeps the shipped press and ADR 2691's sentence that the drawing moves |
+| The shipped CMYK press written as the output intent (ADR 1153) where this renderer drew the source's `DeviceCMYK` through its assumed inks, which no profile states; the report said "this renderer already showed those colours that way" | `issue9940` (5 172 pixels, at most 7), `postscript_type4_many_outputs` (every pixel, at most 76, and an edge where GRACoL's cyan leaves sRGB); 52 documents' outputs carry the press under the shipped profiles and 34 under the stating ones | fixed: the owner chose (A780). Every profile but `at-least-a-scan` states this renderer's assumed inks as an ICC profile, within one level of the source (ADRs 2700, 2701); `at-least-a-scan` keeps the shipped press and ADR 2691's sentence that the drawing moves |
 | A grey inside a soft mask, under the assumed-inks intent: a `/Luminosity` group stating `/CS /DeviceCMYK` paints `DeviceGray` images, fills or shadings, or a `/DeviceGray` mask group draws an isolated `/DeviceCMYK` group; the source converts between the two by ISO 32000-2 §10.4.2.3's black alone, the archive by the profile's own separation (ADR 0796), and the report blamed the page's blending space | `bug1755507` (25), `issue9017_reduced` (25), `bug1703683_page2_reduced` (23), `issue18032` (22), `issue12798_page1_reduced` (16), `issue13520` (9), at both parts under `as-shown` | fixed: the owner chose (A788). The reader follows section 6.2.4.3, a `DeviceGray` colour in a PDF/A file under a CMYK intent being the intent's black ink alone, so each of the six now draws within three levels of its source under `as-shown` (from 9 to 25), and every grey of such a file draws through the press's black (ADRs 2712, 2713) |
 
 `0004-637X_751_2_90` is a CFF witness (`/FontFile3 /Type1C`, a CMR10 subset whose glyph 61 is 776.89 wide against

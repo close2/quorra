@@ -70,7 +70,7 @@ fn decoded_from(source: &[u8]) -> Vec<u8> {
 
 #[test]
 fn both_shipped_profiles_authorise_the_loss_at_both_parts() {
-    for profile in ["as-if-printed", "as-shown", "state-every-loss"] {
+    for profile in ["at-least-a-scan", "as-shown", "state-every-loss"] {
         for target in TARGETS {
             assert!(
                 authorised_by(profile, target).grants(Loss::DamagedDataAsDecoded),
@@ -82,7 +82,7 @@ fn both_shipped_profiles_authorise_the_loss_at_both_parts() {
 
 #[test]
 fn cut_flate_data_is_written_as_the_bytes_decoded_under_each_profile() {
-    for profile in ["as-if-printed", "as-shown"] {
+    for profile in ["at-least-a-scan", "as-shown"] {
         for target in TARGETS {
             let source = a_page_under(target, "/Filter /FlateDecode", &cut_flate());
             assert!(
@@ -263,7 +263,7 @@ fn a_content_stream_only_its_window_decodes_is_refused_naming_the_loss_with_noth
 /// holds, and the file's own history names the stream.
 #[test]
 fn a_content_stream_only_its_window_decodes_is_written_as_the_prefix_it_draws() {
-    for profile in ["as-if-printed", "as-shown"] {
+    for profile in ["at-least-a-scan", "as-shown"] {
         for target in TARGETS {
             let source = a_page_under(target, "/Filter /ASCII85Decode", WINDOW_DRAWS_A_PREFIX);
             let (report, output) = convert(&source, target, authorised_by(profile, target));

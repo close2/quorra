@@ -1178,7 +1178,7 @@ fn prepared_after_the_stated_decisions(
     provenance: Provenance<'_>,
     remedies: &Remedies,
 ) -> Prepared {
-    let prepare = |decided| {
+    let prepare = |plan: &ArchivePlan, decided| {
         Prepared::of(
             plan,
             document,
@@ -1192,7 +1192,21 @@ fn prepared_after_the_stated_decisions(
             remedies,
         )
     };
-    let prepared = prepare(&[]);
+    let mut prepared = prepare(plan, &[]);
+    // A second preparation for a second reason: an annotation of the `hidden-on-screen` shape is
+    // kept on the condition that the file's history names it, and where the packet will not take
+    // the entry the annotation has the answer it has with no row for the shape, which needs no
+    // entry (ADR 9848). A file is not refused for an annotation the window did not show.
+    let without_the_shape = prepared.hidden_on_screen_unrecorded().then(|| ArchivePlan {
+        annotation_flags: plan
+            .annotation_flags
+            .map(AnnotationFlagAnswers::with_no_row_for_the_screen),
+        ..plan.clone()
+    });
+    let plan = without_the_shape.as_ref().unwrap_or(plan);
+    if without_the_shape.is_some() {
+        prepared = prepare(plan, &[]);
+    }
     let decided = losses_decided_per_document(
         plan,
         (document, source),
@@ -1204,7 +1218,7 @@ fn prepared_after_the_stated_decisions(
     if decided.is_empty() {
         prepared
     } else {
-        prepare(&decided)
+        prepare(plan, &decided)
     }
 }
 
@@ -1273,8 +1287,17 @@ fn losses_decided_per_document(
         })
         .filter_map(
             |judgement| match decision_for(plan, remedies, input, judgement, prepared) {
-                Decision::Authorised { losses, .. } if !losses.is_empty() => {
-                    Some((judgement.id, losses))
+                Decision::Authorised { losses, .. } => {
+                    let own = plan
+                        .preservations
+                        .iter()
+                        .any(|preservation| preservation.site == judgement.id);
+                    match config::granted_elsewhere(judgement.id) {
+                        Some((_, granted)) if !own => losses
+                            .contains(granted)
+                            .then(|| (judgement.id, Losses::one(granted))),
+                        _ => (!losses.is_empty()).then_some((judgement.id, losses)),
+                    }
                 }
                 _ => None,
             },
@@ -1283,11 +1306,15 @@ fn losses_decided_per_document(
 }
 
 /// The row stating `id`'s loss on the appended page, where one does: `append-statement` as its
-/// own step rather than after a keeping one.
+/// own step rather than after a keeping one, or the row that grants the loss `id`'s decision takes
+/// ([`config::granted_elsewhere`]).
 fn stated_by_its_row<'a>(plan: &'a ArchivePlan, id: &str) -> Option<&'a Preservation> {
-    plan.preservations.iter().find(|preservation| {
-        preservation.site == id && preservation.statement.is_some() && !preservation.by_page
-    })
+    let own = |site: &str| {
+        plan.preservations.iter().find(|preservation| {
+            preservation.site == site && preservation.statement.is_some() && !preservation.by_page
+        })
+    };
+    own(id).or_else(|| own(config::granted_elsewhere(id)?.0))
 }
 
 /// The requirements the source met and the file to be written would fail, as the failed judgements
@@ -3678,8 +3705,8 @@ fn configured_prepared(
         )));
     }
     let answers = plan.annotation_flags?;
-    if !answers.by_shape {
-        return hover_alone(id, prepared);
+    if !answers.partitions() {
+        return shapes_alone(id, prepared);
     }
     if id == in_place::FLAGS_ENTRY_PRESENT {
         return prepared
@@ -3698,16 +3725,16 @@ fn configured_prepared(
     })
 }
 
-/// The section 6.3.2 row where a configuration answers the `hidden-on-hover` shape and no other
-/// (ADR 8677).
+/// The section 6.3.2 row where a configuration keeps annotations by their shape and answers the
+/// rest with the site's own remedy (ADR 8677, ADR 9848).
 ///
-/// Where the removal takes nothing and an annotation of that shape is kept, the row is met by the
-/// flags written in place, as an explicitly shaped plan meets it, and the site's one remedy is not
-/// what happened. Anywhere else the site's remedy decides the row as it does with no shape row,
-/// and the kept annotations are written beside it.
-fn hover_alone(id: &'static str, prepared: &Prepared) -> Option<Decision> {
+/// Where the removal takes nothing and a shape keeps an annotation, the row is met by the flags
+/// written in place, as an explicitly shaped plan meets it, and the site's one remedy is not what
+/// happened. Anywhere else the site's remedy decides the row as it does with no shape row, and the
+/// kept annotations are written beside it.
+fn shapes_alone(id: &'static str, prepared: &Prepared) -> Option<Decision> {
     let hidden = prepared.hidden_annotations.as_ref().ok()?;
-    (id == in_place::PRINTABLE_AND_VISIBLE && hidden.at.is_empty() && !hidden.hover.is_empty())
+    (id == in_place::PRINTABLE_AND_VISIBLE && hidden.at.is_empty() && hidden.keeps_a_shape())
         .then_some(Decision::Configured {
             kind: RemedyKind::Preserve,
             rewrite: Rewrite::AnnotationFlagsByShape,

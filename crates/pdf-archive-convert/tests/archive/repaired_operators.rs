@@ -60,7 +60,7 @@ fn refusals(report: &Converted) -> Vec<String> {
 #[test]
 fn a_restore_with_nothing_saved_is_written_out_where_the_page_draws_the_same() {
     let source = a_page_whose_stream_is(b"BT /F1 12 Tf 10 100 Td (Hello) Tj ET Q");
-    for profile in ["as-shown", "as-if-printed"] {
+    for profile in ["as-shown", "at-least-a-scan"] {
         for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
             let (report, output) = convert_with_plan(&source, &under(profile, target));
             let Decision::Authorised { losses, .. } = decision(&report, BASE_STANDARD) else {
@@ -197,8 +197,8 @@ fn a_text_operator_whose_matrix_the_walk_cannot_state_keeps_its_refusal_or_is_ph
             && sentence.contains("ADR 3661")),
         "refused by the class's name: {refused:?}"
     );
-    let (report, output) = convert_with_plan(&source, &under("as-if-printed", target));
-    let output = output.expect("as-if-printed photographs the page");
+    let (report, output) = convert_with_plan(&source, &under("at-least-a-scan", target));
+    let output = output.expect("at-least-a-scan photographs the page");
     assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
     let Decision::Authorised { losses, .. } = decision(&report, BASE_STANDARD) else {
         panic!("{:?}", decision(&report, BASE_STANDARD));
@@ -265,7 +265,7 @@ fn a_media_box_that_is_no_rectangle_is_written_as_the_box_this_reader_drew() {
 /// §7.8.2's `BX` and `EX` "shall occur in pairs": a stream closing a compatibility section it never
 /// opened is read as if balanced, and the checker's grammar finds it before the fence asks which
 /// pages to photograph (`doc/adr/3614`). No write answers it: under `as-shown` the row keeps its
-/// refusal by the class's name; under `as-if-printed` the page is photographed.
+/// refusal by the class's name; under `at-least-a-scan` the page is photographed.
 #[test]
 fn a_compatibility_section_closed_twice_is_found_before_the_photographs() {
     let target = Target::Two(Level::B);
@@ -278,8 +278,8 @@ fn a_compatibility_section_closed_twice_is_found_before_the_photographs() {
         refused.iter().any(|sentence| sentence.contains(class)),
         "refused by the class's name: {refused:?}"
     );
-    let (report, output) = convert_with_plan(&source, &under("as-if-printed", target));
-    let output = output.expect("as-if-printed photographs the page");
+    let (report, output) = convert_with_plan(&source, &under("at-least-a-scan", target));
+    let output = output.expect("at-least-a-scan photographs the page");
     assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
     assert_eq!(conversion(&report).photographed.len(), 1);
 }
@@ -292,7 +292,7 @@ fn a_compatibility_section_closed_twice_is_found_before_the_photographs() {
 #[test]
 fn a_section_left_open_is_closed_where_its_stream_ends() {
     let source = a_page_whose_stream_is(b"/Tag BMC 0 0 10 10 re f /Inner BMC 0 0 5 5 re f % ends");
-    for profile in ["as-shown", "as-if-printed"] {
+    for profile in ["as-shown", "at-least-a-scan"] {
         for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
             let (report, output) = convert_with_plan(&source, &under(profile, target));
             let Decision::Authorised { losses, .. } = decision(&report, BASE_STANDARD) else {
@@ -321,7 +321,7 @@ fn a_section_left_open_is_closed_where_its_stream_ends() {
 #[test]
 fn a_save_left_open_is_balanced_where_its_stream_ends() {
     let source = a_page_whose_stream_is(b"q 0 0 10 10 re f q 1 0 0 rg 0 0 5 5 re f % ends");
-    for profile in ["as-shown", "as-if-printed"] {
+    for profile in ["as-shown", "at-least-a-scan"] {
         for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
             let (report, output) = convert_with_plan(&source, &under(profile, target));
             let Decision::Authorised { losses, .. } = decision(&report, BASE_STANDARD) else {
@@ -369,7 +369,7 @@ fn a_save_left_open_in_one_of_several_streams_is_balanced_at_the_end_of_the_last
         .replace("/Contents 4 0 R", "/Contents [4 0 R 6 0 R]")
         .into_bytes();
     assert_ne!(source, built, "the page names both streams");
-    for profile in ["as-shown", "as-if-printed"] {
+    for profile in ["as-shown", "at-least-a-scan"] {
         for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
             let (report, output) = convert_with_plan(&source, &under(profile, target));
             assert!(conversion(&report).photographed.is_empty(), "{profile}");
@@ -403,7 +403,7 @@ fn a_save_left_open_in_one_of_several_streams_is_balanced_at_the_end_of_the_last
 /// out; it writes the section's `EMC` where the second stream ends (`doc/adr/3734`) and the
 /// exponent's decimal in the first (`doc/adr/3677`), and the page draws the same. Read again with
 /// those written, the page still needs both of the `Q`'s repairs: `as-shown` refuses by one of
-/// their names, and `as-if-printed` photographs the page rather than count it answered.
+/// their names, and `at-least-a-scan` photographs the page rather than count it answered.
 #[test]
 fn a_page_holding_a_class_the_write_left_is_photographed_though_another_was_written() {
     let second = b"Q";
@@ -438,8 +438,8 @@ fn a_page_holding_a_class_the_write_left_is_photographed_though_another_was_writ
         }),
         "refused by a class the write left: {refused:?}"
     );
-    let (report, output) = convert_with_plan(&source, &under("as-if-printed", target));
-    let output = output.expect("as-if-printed photographs the page");
+    let (report, output) = convert_with_plan(&source, &under("at-least-a-scan", target));
+    let output = output.expect("at-least-a-scan photographs the page");
     assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
     let Decision::Authorised { losses, .. } = decision(&report, BASE_STANDARD) else {
         panic!("{:?}", decision(&report, BASE_STANDARD));
@@ -565,7 +565,7 @@ fn an_emc_closing_nothing_is_written_out_alone() {
 /// whether it draws or not (`doc/adr/3641`): `T02-05-01_008`'s `/F0 36. (…) Tj` keeps its show.
 /// Where the operator also needs another repair it is written out whole, and where that changes
 /// the page it is left, refused by a class's name under `as-shown` and photographed under
-/// `as-if-printed` (`doc/adr/3631`).
+/// `at-least-a-scan` (`doc/adr/3631`).
 #[test]
 fn operands_left_over_are_written_out_alone_and_the_operator_kept() {
     let target = Target::Two(Level::B);
@@ -820,7 +820,7 @@ fn a_move_from_a_matrix_the_walk_can_state_is_restated_across_a_cut() {
 #[test]
 fn a_byte_a_hexadecimal_string_holds_that_is_no_digit_is_written_out_as_this_reader_skipped_it() {
     let source = a_page_whose_stream_is(b"BT /F1 12 Tf 10 100 Td <48 65 6Cz6C 6F> Tj ET");
-    for profile in ["as-shown", "as-if-printed"] {
+    for profile in ["as-shown", "at-least-a-scan"] {
         let target = Target::Two(Level::B);
         let (report, output) = convert_with_plan(&source, &under(profile, target));
         let output = output.unwrap_or_else(|| panic!("{profile}: {:?}", refusals(&report)));
@@ -873,7 +873,7 @@ fn inline_image_data_past_the_extent_its_decoding_reads_is_cut() {
 /// fit (§8.6.8) and this reader draws them as `rg`, and under `Lab`, where they do. Its one stream
 /// is judged in neither (`doc/adr/3697`): written as `rg` it would draw the `Lab` occurrence as
 /// RGB, so no write of it draws both the same. `as-shown` refuses by the class's own sentence,
-/// which says so (`doc/adr/3802`), and `as-if-printed` photographs the page.
+/// which says so (`doc/adr/3802`), and `at-least-a-scan` photographs the page.
 #[test]
 fn a_form_drawn_in_two_colour_spaces_is_refused_by_name() {
     let source = a_page_painting_a_three_operand_form_twice();
@@ -888,8 +888,8 @@ fn a_form_drawn_in_two_colour_spaces_is_refused_by_name() {
         }),
         "{refused:?}"
     );
-    let (report, output) = convert_with_plan(&source, &under("as-if-printed", target));
-    let output = output.expect("as-if-printed photographs the page");
+    let (report, output) = convert_with_plan(&source, &under("at-least-a-scan", target));
+    let output = output.expect("at-least-a-scan photographs the page");
     assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
     assert_eq!(conversion(&report).photographed.len(), 1);
 }

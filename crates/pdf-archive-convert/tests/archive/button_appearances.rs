@@ -13,6 +13,7 @@ use super::{
 };
 use pdf_syntax::Document;
 use pdf_syntax::object::{Dictionary, Object, ObjectId};
+use std::fmt::Write as _;
 
 /// The first annotation of the given subtype the written file holds.
 fn annotation(written: &Document, subtype: &[u8]) -> Dictionary {
@@ -137,6 +138,119 @@ fn a_check_box_with_no_appearance_keeps_its_refusal_because_a_state_would_be_its
     };
     assert!(why.contains("check box"), "{why}");
     assert!(output.is_none(), "and no file is written");
+}
+
+/// A page of a file with its own intent, holding a check box that states no appearance and no
+/// caption, whose `/MK` gives it a black border on white and whose `/AS` is as `state` writes it.
+fn a_boxed_check_box(state: &str) -> Vec<u8> {
+    let mut hex = String::new();
+    for byte in super::SRGB {
+        let _ = write!(hex, "{byte:02X}");
+    }
+    hex.push('>');
+    Conforming {
+        page: "/Annots [6 0 R]".to_owned(),
+        catalog: "/AcroForm << /Fields [6 0 R] >> /OutputIntents [8 0 R]".to_owned(),
+        objects: vec![
+            format!(
+                "<< /Type /Annot /Subtype /Widget /FT /Btn /T (Box) /V /Yes {state} \
+                 /Rect [10 10 30 30] /F 4 /MK << /BC [0] /BG [1] >> >>"
+            ),
+            format!(
+                "<< /N 3 /Filter /ASCIIHexDecode /Length {} >> stream\n{hex}\nendstream",
+                hex.len()
+            ),
+            "<< /Type /OutputIntent /S /GTS_PDFA1 /OutputConditionIdentifier (sRGB) \
+             /DestOutputProfile 7 0 R >>"
+                .to_owned(),
+        ],
+        ..Conforming::default()
+    }
+    .build()
+}
+
+/// The marks the window draws for the widget of a file that states no appearance for it.
+fn drawn_by_the_window(bytes: &[u8]) -> Vec<u8> {
+    let document = Document::open(bytes.to_vec()).expect("it opens");
+    let widget = annotation(&document, b"Widget");
+    let mut names = pdf_model::appearance::SubsetNames::default();
+    let built = pdf_model::appearance::for_annotation_in(&document, &widget, &mut names)
+        .expect("the window builds one");
+    assert!(built.drawn, "the window draws the box");
+    let Object::Stream(stream) = built.stream else {
+        panic!("a form");
+    };
+    document
+        .decoded_stream_data(&stream)
+        .expect("its marks")
+        .to_vec()
+}
+
+#[test]
+fn a_check_box_keeps_the_box_the_window_draws_and_each_stating_profile_states_the_blank_state() {
+    // Table 192's BC and BG give a widget its border and background whatever its state, so the
+    // window draws the box of a check box that states no appearance and no caption, and the archive
+    // draws it under each state it names. What no reader is given is the on state's mark, which is
+    // the loss the two stating profiles put on the appended page. A widget stating no `/AS` is
+    // written with `Off`: Table 166 requires the entry beside a subdictionary, and without it no
+    // stream is selected and the box is not drawn.
+    const ROW: &str = "annotations/appearance-dictionary-present-from-base-standard";
+    let target = Target::Four(Flavour::Plain);
+    for (state, states, selected) in [("/AS /Yes", 2, &b"Yes"[..]), ("", 1, &b"Off"[..])] {
+        let source = a_boxed_check_box(state);
+        let window = drawn_by_the_window(&source);
+        for (name, states_it) in [
+            ("at-least-a-scan", false),
+            ("as-shown", false),
+            ("state-every-loss", true),
+            ("no-data-loss", true),
+        ] {
+            let at = format!("{name} {state}");
+            let text = pdf_archive_convert::profiles::named(name)
+                .expect("a shipped profile")
+                .text;
+            let plan = super::kept_codestream::planned(text, target);
+            let (report, output) = super::convert_with_plan(&source, &plan);
+            let said = conversion(&report).render();
+            let output = output.unwrap_or_else(|| panic!("{at}: {said}"));
+            assert_eq!(holds(&output, target).verdict(), Verdict::Conforms, "{at}");
+            assert!(
+                matches!(
+                    decision(&report, ROW),
+                    Decision::Authorised { losses, .. }
+                        if losses == Losses::one(Loss::FieldAppearances)
+                ),
+                "{at}: {said}"
+            );
+            let stated = conversion(&report)
+                .statement
+                .as_ref()
+                .is_some_and(|statement| statement.sites.contains(&ROW));
+            assert_eq!(stated, states_it, "{at}: {said}");
+            let written = Document::open(output).expect("the output opens");
+            let widget = annotation(&written, b"Widget");
+            let entry = written.get_key(&widget, "AS");
+            let entry = entry.as_name().expect("an AS");
+            assert_eq!(entry.as_bytes(), selected, "{at}");
+            let appearance = written.get_key(&widget, "AP");
+            let normal = written.get_key(appearance.as_dict().expect("an AP"), "N");
+            let normal = normal.as_dict().expect("a subdictionary of states");
+            assert_eq!(normal.len(), states, "{at}");
+            assert!(normal.get_by_name(entry).is_some(), "{at}: AS selects one");
+            for (_, state) in normal.iter() {
+                let state = written.resolve(state);
+                let stream = state.as_stream().expect("each state is a stream");
+                assert_eq!(
+                    written
+                        .decoded_stream_data(stream)
+                        .expect("its bytes")
+                        .to_vec(),
+                    window,
+                    "{at}: each state draws the box the window draws"
+                );
+            }
+        }
+    }
 }
 
 #[test]

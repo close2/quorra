@@ -1,13 +1,13 @@
 //! The pages that hold a fault of their content stream the target refuses, found so that
-//! `as-if-printed` can photograph them (`doc/adr/2516`, owner answer A694 item 1).
+//! `at-least-a-scan` can photograph them (`doc/adr/2516`, owner answer A694 item 1).
 //!
 //! # Why a page, and which pages
 //!
 //! ADR 0816's fence is that the converter never edits a producer's content stream, so a rule a
 //! content stream fails (an operator the base standard does not define, a hexadecimal string with a
-//! byte that is no digit, an inline image's `/I`) has no repair on the page. What a company does
-//! with such a letter is print it and scan the print: the page survives as the marks the window
-//! draws, and the fault is not in them. The page is photographed by `fonts::photographed`
+//! byte that is no digit, an inline image's `/I`) has no repair on the page. The last
+//! resort is a picture of the page: it survives as the marks the window draws, and the fault is not
+//! in them. The page is photographed by `fonts::photographed`
 //! and the requirement stops being failed because the content stream that failed it is no longer
 //! in the output.
 //!
@@ -355,7 +355,7 @@ pub(super) fn content_repaired(document: &Document, input: &Report) -> bool {
 /// inside a page's content stream, or inside a form, pattern or glyph procedure the page's
 /// resources reach, is in the output only while that stream is, and a photograph takes the page's
 /// `/Contents` and `/Resources` away with it. What the window drew is the page with the repair
-/// made, which is what a company printing the letter would have kept (A694 item 3).
+/// made (A694 item 3).
 ///
 /// `None`, so the row keeps its refusal by the repair's name, where a repair names no holder, or
 /// where its stream is one an annotation's appearance reaches (a photograph leaves `/Annots`), or
@@ -402,8 +402,8 @@ const BOUND_NAMES: &str = "file-structure/bound-names-are-valid-utf8";
 /// object stating it — the font, its `CIDFont` or its descriptor — and where the file embeds the
 /// program the name is that program's, so renaming it would make the dictionary name a font the
 /// program does not (`doc/pdf-a-conversion-limits.md` section 4.7). A photograph of every page
-/// whose resources reach the font takes the font out of the output with those resources, the way
-/// a print carries the glyphs and not their names (`doc/adr/3127`). Only a font's parts are
+/// whose resources reach the font takes the font out of the output with those resources: a
+/// picture carries the glyphs and not their names (`doc/adr/3127`). Only a font's parts are
 /// answered so: a colourant or a structure type is named from places a page's photograph does
 /// not take. A font an annotation's appearance reaches keeps the refusal (ADR 2803).
 ///
@@ -646,9 +646,9 @@ fn halftone_applies(document: &Document, finding: &pdf_archive::Finding) -> Opti
 /// photograph does not answer the row.
 ///
 /// ISO 32000-2 §10.5 has every processor apply the function — "the PDF processor shall apply the
-/// transfer function after performing any needed conversions between colour spaces" — so a print
-/// carries it, and the page this reader draws with it applied is what a print scanned back in
-/// shows (`doc/adr/1964` section 3, `doc/adr/2889`, `doc/adr/2893`). The pages are the ones whose
+/// transfer function after performing any needed conversions between colour spaces" — so the
+/// window shows its result, and the page this reader draws with it applied is what the photograph
+/// holds (`doc/adr/1964` section 3, `doc/adr/2889`, `doc/adr/2893`). The pages are the ones whose
 /// resources reach an object stating a function other than the identity, as `reads` reads it.
 /// Where every one names `Identity` the removal moves no colour and answers the row itself, so
 /// nothing is photographed; an `Identity` any other page reaches would be left in the output by a

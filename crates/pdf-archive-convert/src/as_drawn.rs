@@ -66,7 +66,7 @@
 //! them when it runs it — **and only where drawing the page both ways gives the same display list
 //! and the same text** (`doc/adr/3558`). That proof is the certainty: no clause is read for what
 //! the producer meant, the write states only what the window already drew, and a page it would
-//! change keeps the operator and the refusal by the class's name (or, under `as-if-printed`, its
+//! change keeps the operator and the refusal by the class's name (or, under `at-least-a-scan`, its
 //! photograph). The producer's bytes are gone, which is the loss's own word.
 //!
 //! Operands left over in front of an operator's own are the one class where less is written out:
@@ -98,7 +98,7 @@
 //! The proof's second file is read again, and a class it still needs at a page or form is
 //! answered nowhere in it (`doc/adr/3733`): a page whose content holds a class this write left
 //! keeps the answer it had without the write — refused by that class's sentence under
-//! `as-shown`, photographed under `as-if-printed` — however many other classes on it were
+//! `as-shown`, photographed under `at-least-a-scan` — however many other classes on it were
 //! written.
 //!
 //! # A text operator this reader drew outside a text object
@@ -721,7 +721,7 @@ fn wrote_every_stray(document: &Document, drawn: &Drawn) -> bool {
 ///
 /// The fence answers a class at a holder by the write only where the class is gone from it, so a
 /// page whose content holds a class the write left keeps the answer it had — refused by that
-/// class's sentence under `as-shown`, photographed under `as-if-printed` — even where another
+/// class's sentence under `as-shown`, photographed under `at-least-a-scan` — even where another
 /// class on it was written. Reading the written content again, rather than counting what the walk
 /// wrote, is what makes that hold for every class at once, including a repair the walk never met.
 ///

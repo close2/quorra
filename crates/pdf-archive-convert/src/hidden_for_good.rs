@@ -123,7 +123,7 @@ pub(super) fn removes_nothing(hidden: &HiddenAnnotations) -> bool {
     hidden.kept.is_none()
         && hidden.at.is_empty()
         && !hidden.permitted.is_empty()
-        && hidden.hover.is_empty()
+        && !hidden.keeps_a_shape()
 }
 
 /// The section 6.3.2 row met at no cost where the removal takes nothing (ADR 8621).
@@ -179,7 +179,7 @@ pub(super) fn met_by_removing_nothing_shown(
         return;
     };
     let shown_nothing = hidden.kept.is_none()
-        && hidden.hover.is_empty()
+        && !hidden.keeps_a_shape()
         && !hidden.removed.is_empty()
         && hidden.at.len() == hidden.removed.len()
         && hidden

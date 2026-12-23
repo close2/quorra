@@ -1,6 +1,6 @@
 //! A forbidden annotation whose marks no page can carry takes the row's `on-failure = "discard"`,
 //! one annotation at a time, and every other annotation's marks are still kept (ADR 8942); the
-//! shipped `as-if-printed` profile answers the four rows so.
+//! shipped `at-least-a-scan` profile answers the four rows so.
 //!
 //! ISO 32000-2 §12.5.5 makes the normal appearance the marks a reader draws and fixes where, so an
 //! annotation stating one has marks a page can carry. One whose subtype this reader constructs an
@@ -190,13 +190,13 @@ fn without_the_second_step_the_annotation_no_page_can_carry_still_refuses() {
 fn as_if_printed_keeps_the_marks_a_page_can_carry_and_names_the_rest() {
     // ADR 1942's rule, a profile is a lower bound and picks the lossless answer inside it: the
     // annotation goes, what it drew stays, and only marks no page can carry go with it.
-    let text = named("as-if-printed").expect("a shipped profile").text;
+    let text = named("at-least-a-scan").expect("a shipped profile").text;
     for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
         assert_kept_and_named(
             &one_with_marks_and_one_without(target),
             &granted_plan(text, target),
             target,
-            &format!("as-if-printed at {target}"),
+            &format!("at-least-a-scan at {target}"),
         );
     }
 }
@@ -238,7 +238,7 @@ fn as_if_printed_keeps_a_tagged_documents_marks_on_an_appended_page_outside_its_
     // marks and no structure tree, so it takes `tagging-of-preserved-marks` at 2b and part 4 and the
     // marks stand on an appended page as an artifact (ISO 32000-2 §14.8.2.2.2, ADR 3509) instead of
     // going with their annotation.
-    let text = named("as-if-printed").expect("shipped").text;
+    let text = named("at-least-a-scan").expect("shipped").text;
     for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
         let source = a_tagged_document_with_marks(target);
         let (report, output) = convert_with_plan(&source, &granted_plan(text, target));

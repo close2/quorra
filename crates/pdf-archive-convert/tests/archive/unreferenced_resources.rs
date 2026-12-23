@@ -253,7 +253,7 @@ fn a_page_reaching_only_a_removed_font_is_not_photographed_under_as_if_printed()
     // takes it, and the page keeps its content (ADR 8437).
     let source = an_unnamed_font("<< /Type /Font /Subtype /Type1 /BaseFont /#BA#DA#CC#E5 >>");
     for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
-        let (report, output) = convert(&source, target, authorised_by("as-if-printed", target));
+        let (report, output) = convert(&source, target, authorised_by("at-least-a-scan", target));
         assert!(
             matches!(
                 decision(&report, "file-structure/bound-names-are-valid-utf8"),

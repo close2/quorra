@@ -88,7 +88,7 @@ fn the_source_writes_its_descriptor_inside_the_font_and_fails_the_name_row() {
 fn a_descriptor_inside_the_font_is_given_the_substituted_program_as_an_object_of_its_own() {
     let source = a_descriptor_inside_the_font();
     for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
-        for profile in ["as-shown", "as-if-printed"] {
+        for profile in ["as-shown", "at-least-a-scan"] {
             let (report, output) = under(&source, profile, target);
             let output = written(&report, output);
             assert_eq!(
