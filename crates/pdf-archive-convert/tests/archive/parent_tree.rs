@@ -326,29 +326,25 @@ fn an_object_both_item_and_container_is_refused_by_name() {
     assert!(because.contains("but not both"), "{because}");
 }
 
-/// A sequence only an element written inside its parent's `/K` claims is refused by name: the
-/// entry §14.7.5.4 asks for is an indirect reference to the element, which it does not have.
+/// A sequence only an element written inside its parent's `/K` claims: the entry §14.7.5.4 asks for
+/// is an indirect reference to the element, so the element is given a number first (ADR 9853).
 #[test]
-fn a_sequence_only_an_inline_element_claims_is_refused_by_name() {
+fn a_sequence_only_an_inline_element_claims_finds_it_through_the_number_it_is_given() {
     let structure = [
         "<< /Type /StructTreeRoot /K 7 0 R >>",
         "<< /Type /StructElem /S /Document /P 6 0 R \
             /K [<< /Type /StructElem /S /P /P 7 0 R /Pg 3 0 R /K 1 >>] >>",
     ];
-    let target = Target::Four(Flavour::Plain);
-    let (report, output) = convert(
-        &tagged(target, &structure, ""),
-        target,
-        Authorisations::default(),
-    );
-    assert!(output.is_none(), "nothing is written");
-    let decided = conversion(&report)
-        .decided
-        .iter()
-        .find(|decided| decided.requirement == ROW)
-        .expect("the row failed");
-    let because = format!("{:?}", decided.decision);
-    assert!(because.contains("written directly inside"), "{because}");
+    for target in TARGETS {
+        let (report, output) = converted(&tagged(target, &structure, ""), target);
+        rebuilt(&report, &output, target, 1);
+        let document = Document::open_with_limits(output, Limits::DEFAULT).expect("the output");
+        assert_eq!(
+            found_from_the_page(&document, 1).as_deref(),
+            Some(&b"P"[..]),
+            "{target}"
+        );
+    }
 }
 
 /// A page no element claims, stating the key the rebuild would otherwise hand out first: the new

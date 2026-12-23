@@ -82,11 +82,14 @@ fn an_images_alternates_and_opi_removed_are_named_in_the_history() {
     let (report, output) = convert(
         &an_image_with_alternates_and_opi(),
         target,
-        Authorisations::default(),
+        super::print_statements_go(),
     );
     assert_eq!(
         decision(&report, "graphics/no-image-alternates-or-opi"),
-        Decision::Mechanical(Rewrite::ImageAlternatesAndOpi)
+        Decision::Authorised {
+            losses: Losses::one(Loss::PostscriptForPrint),
+            rewrite: Rewrite::ImageAlternatesAndOpi,
+        }
     );
     let output = output.expect("the document converts");
     assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
@@ -145,7 +148,7 @@ fn a_rewrite_whose_entry_has_no_place_is_withdrawn_and_nothing_is_written() {
     let (report, output) = convert_at(
         &an_image_with_alternates_and_opi(),
         Target::Four(Flavour::Plain),
-        Authorisations::default(),
+        super::print_statements_go(),
         before_1970,
     );
     let decided = decision(&report, "graphics/no-image-alternates-or-opi");

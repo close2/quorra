@@ -145,8 +145,23 @@ on-failure = "stop"
 
 [site."forms/no-needs-rendering"]
 remedy = "discard"
-# The one `discard` in this file, and it is not a loss: the key is a request to a reader to
+# The one `discard` of a key in this file, and it is not a loss: the key is a request to a reader to
 # generate pages, and it is removed only once /XFA has been preserved elsewhere.
+
+# What the file states for a printer and no window shows: a PostScript XObject, the PostScript inside
+# a form, and the OPI entry of a form or an image, by which a prepress server puts another picture in
+# place of the one on the page. Each is removed, the loss `postscript-for-print`: every page keeps its
+# picture, and a PostScript printer or such a server no longer finds what it would have used
+# (ADR 9858). Keeping the PostScript as an attachment at 4f and 4e is not built, so the report and the
+# file's history name each object instead.
+[site."graphics/no-form-xobject-opi"]
+remedy = "discard"
+
+[site."graphics/no-postscript-passthrough-in-a-form-xobject"]
+remedy = "discard"
+
+[site."graphics/no-postscript-xobjects"]
+remedy = "discard"
 
 # ---------------------------------------------------------------------------------------------
 # The document's own statements — encryption, signatures, colour destinations, screening.

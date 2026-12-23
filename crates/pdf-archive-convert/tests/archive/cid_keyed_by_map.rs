@@ -415,7 +415,7 @@ fn a_direct_cid_font_stating_identity() -> Vec<u8> {
 /// which `Identity` states again: written directly inside the Type 0 font, the entry is removed
 /// there, every CID drawing the glyph it drew (ADR 9224).
 #[test]
-fn a_direct_cid_font_type0_loses_its_identity_map_where_it_is_written() {
+fn a_direct_cid_font_type0_loses_its_identity_map() {
     let source = a_direct_cid_font_stating_identity();
     let (_, before) = font_of(&source);
     let codes: Vec<Code> = before.decode(&[0, 1, 0, 2]);
@@ -456,9 +456,12 @@ fn a_direct_cid_font_type0_loses_its_identity_map_where_it_is_written() {
         .cloned()
         .expect("the Type 0 font object");
     let descendants = written.get_key(&type0, "DescendantFonts");
-    let Some(Object::Dictionary(cid_font)) = descendants.as_array().and_then(|array| array.first())
-    else {
-        panic!("the CIDFont stays written directly in the array");
+    let cid_font = descendants
+        .as_array()
+        .and_then(|array| array.first())
+        .map(|named| written.resolve(named));
+    let Some(Object::Dictionary(cid_font)) = &cid_font else {
+        panic!("the array holds the CIDFont");
     };
     assert!(
         cid_font.get("CIDToGIDMap").is_none(),

@@ -137,6 +137,7 @@ use pdf_render::geom::Transform;
 use pdf_syntax::object::{Name, Object, ObjectId};
 use pdf_syntax::{Document, Lexer, Token};
 
+use super::content_edits::ContentEdits;
 use super::decision::Because;
 use super::every_page::EveryPage;
 use super::hexadecimal;
@@ -204,16 +205,6 @@ const TOO_MANY_RUNS: &str = "the content streams hold more than 65536 runs this 
      numbers, more than this conversion writes, so the operator the base standard does not define \
      stays where the producer wrote it";
 
-/// Why a stream that also omits a hexadecimal digit keeps its runs.
-const ALSO_A_HEXADECIMAL_REPAIR: &str = "a content stream holding a run this reader draws as a \
-     number also states a hexadecimal string with an odd number of digits, and the two rewrites \
-     of one stream are not composed";
-
-/// Why a stream whose `/Lang` is also respelled keeps its runs.
-const ALSO_A_LANGUAGE_RESPELLED: &str = "a content stream holding a run this reader draws as a \
-     number also states a /Lang that super::languages respells, and the two rewrites of one \
-     stream are not composed";
-
 /// One run a conversion wrote as the number this reader draws for it, under the loss
 /// `content-as-drawn` (`doc/adr/2638`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -231,6 +222,32 @@ pub struct WrittenRun {
 
 /// The most runs `xmpMM:History` names one by one; the rest are counted.
 const MOST_NAMED: usize = 16;
+
+/// What one stream gained or lost beside its runs.
+#[derive(Debug, Default, Clone, Copy)]
+struct Added {
+    /// The text objects added around operators this reader ran outside one (`doc/adr/3661`).
+    text_objects: usize,
+    /// The marked-content sections left open at the content stream's end and closed there
+    /// (`doc/adr/3734`).
+    sections_closed: usize,
+    /// The `q`s left open at the content stream's end and balanced there by a `Q` (ADR 9511).
+    saves_closed: usize,
+    /// The inline images that had the data this reader never decoded cut (`doc/adr/3735`).
+    data_cut: usize,
+}
+
+impl Added {
+    /// The counts of this and `other` together.
+    fn with(self, other: Self) -> Self {
+        Self {
+            text_objects: self.text_objects.saturating_add(other.text_objects),
+            sections_closed: self.sections_closed.saturating_add(other.sections_closed),
+            saves_closed: self.saves_closed.saturating_add(other.saves_closed),
+            data_cut: self.data_cut.saturating_add(other.data_cut),
+        }
+    }
+}
 
 /// The content streams this conversion rewrites, and every run it wrote a number for.
 #[derive(Debug, Default)]
@@ -257,17 +274,10 @@ pub(super) struct Drawn {
     /// The streams an operator this reader repaired was written out of (`doc/adr/3558`), or a
     /// text object was added to (`doc/adr/3661`).
     pub(super) written_out: BTreeSet<ObjectId>,
-    /// How many text objects were added around operators this reader ran outside one
-    /// (`doc/adr/3661`).
-    pub(super) text_objects_added: usize,
-    /// How many marked-content sections left open at their content stream's end were closed there
-    /// (`doc/adr/3734`).
-    pub(super) sections_closed: usize,
-    /// How many `q`s left open at their content stream's end were balanced there by a `Q`
-    /// (ADR 9511).
-    pub(super) saves_closed: usize,
-    /// How many inline images had the data this reader never decoded cut (`doc/adr/3735`).
-    pub(super) data_cut: usize,
+    /// What was added to or cut from each stream beside its runs.
+    added: BTreeMap<ObjectId, Added>,
+    /// How many streams written a photograph took off their pages ([`Self::leaving_out`]).
+    left_out: usize,
     /// Whether every hexadecimal string inside a content stream holding a byte this reader
     /// skipped was written without it, at a holder that needs no such repair afterwards, so that
     /// ISO 19005-2 section 6.1.6's row holds no page (`doc/adr/3735`).
@@ -288,14 +298,42 @@ impl Drawn {
     /// its number, a text object put around operators, a section or a saved state closed, or an
     /// image's unread data cut.
     pub(super) fn written_as_drawn(&self) -> usize {
+        let added = self.added();
         [
-            self.text_objects_added,
-            self.sections_closed,
-            self.saves_closed,
-            self.data_cut,
+            added.text_objects,
+            added.sections_closed,
+            added.saves_closed,
+            added.data_cut,
         ]
         .into_iter()
         .fold(self.runs.len(), usize::saturating_add)
+    }
+
+    /// What every stream gained or lost beside its runs, together.
+    fn added(&self) -> Added {
+        self.added
+            .values()
+            .fold(Added::default(), |sum, one| sum.with(*one))
+    }
+
+    /// Leaves out every stream of `taken_off`, the streams `super::hexadecimal::taken_off_by` a
+    /// photograph, with what was recorded of each.
+    ///
+    /// What the write *answers* stays as it was: an operator in a stream no longer in the output is
+    /// answered there by the photograph, and everywhere else by the write.
+    pub(super) fn leaving_out(mut self, taken_off: &BTreeSet<ObjectId>) -> Self {
+        let before = self.at.len();
+        self.at.retain(|id, _| !taken_off.contains(id));
+        self.left_out = before.saturating_sub(self.at.len());
+        self.added.retain(|id, _| !taken_off.contains(id));
+        self.runs.retain(|run| !taken_off.contains(&run.object));
+        self
+    }
+
+    /// Whether every stream written was on a page a photograph took off, so that the photograph
+    /// rather than the write answers the rows the write was asked for.
+    pub(super) fn only_on_photographed_pages(&self) -> bool {
+        self.at.is_empty() && self.left_out > 0
     }
 
     /// Whether every `ri` operand naming no intent ISO 32000-2 defines was written as the intent
@@ -332,7 +370,8 @@ impl Drawn {
             written.extend_from_slice(data.get(from..place.start).unwrap_or_default());
             if place.text_object {
                 if place.start < place.end {
-                    self.data_cut = self.data_cut.saturating_add(1);
+                    let added = self.added.entry(id).or_default();
+                    added.data_cut = added.data_cut.saturating_add(1);
                 }
                 self.text_object_added(id, &place.number, &mut written);
                 from = place.end;
@@ -380,19 +419,21 @@ impl Drawn {
     fn text_object_added(&mut self, id: ObjectId, added: &[u8], written: &mut Vec<u8>) {
         written.extend_from_slice(added);
         self.written_out.insert(id);
-        if added.starts_with(OPENS) {
-            self.text_objects_added = self.text_objects_added.saturating_add(1);
-        }
         let closed = added
             .windows(CLOSES_A_SECTION.len())
             .filter(|window| *window == CLOSES_A_SECTION)
             .count();
-        self.sections_closed = self.sections_closed.saturating_add(closed);
         let restored = added
             .windows(RESTORES.len())
             .filter(|window| *window == RESTORES)
             .count();
-        self.saves_closed = self.saves_closed.saturating_add(restored);
+        let recorded = self.added.entry(id).or_default();
+        *recorded = recorded.with(Added {
+            text_objects: usize::from(added.starts_with(OPENS)),
+            sections_closed: closed,
+            saves_closed: restored,
+            data_cut: 0,
+        });
     }
 
     /// Whether the repair of `class` at the page or form `holder` is one this write answers: an
@@ -457,8 +498,8 @@ impl Drawn {
 /// Writes the number this reader draws in place of every run it salvages, in every content
 /// stream the page tree and the survey reach.
 ///
-/// `hexadecimal` is the other content-stream repair, where it was asked for: a stream both would
-/// rewrite is refused rather than written twice.
+/// `edits` is what the repairs before this one left of each stream, which this one reads
+/// (`super::content_edits`).
 ///
 /// Where `operators` is set, an operator this reader logged one of
 /// [`WRITTEN_OUT_WHERE_DRAWN_THE_SAME`]'s repairs at is written out too, where the pages draw the
@@ -466,23 +507,23 @@ impl Drawn {
 pub(super) fn write(
     document: &Document,
     survey: Option<&Survey>,
-    hexadecimal: Option<&hexadecimal::Completed>,
+    edits: &ContentEdits,
     operators: bool,
 ) -> Result<Drawn, Because> {
     if operators {
-        match write_with(document, survey, hexadecimal, true) {
+        match write_with(document, survey, edits, true) {
             Err(because) if because == Because::NotBuiltYet(NOT_DRAWN_THE_SAME) => {}
             written => return written,
         }
     }
-    write_with(document, survey, hexadecimal, false)
+    write_with(document, survey, edits, false)
 }
 
 /// [`write()`], with the repaired operators written out where `operators` is set.
 fn write_with(
     document: &Document,
     survey: Option<&Survey>,
-    hexadecimal: Option<&hexadecimal::Completed>,
+    edits: &ContentEdits,
     operators: bool,
 ) -> Result<Drawn, Because> {
     // A lone delimiter, and an operator no table defines where no operand stands, is written only
@@ -490,9 +531,9 @@ fn write_with(
     // the answer it had without this write, the photograph's included, and the delimiter stays with
     // it (`doc/adr/2859`, `doc/adr/3698`). Written where the proof then refuses, it is the second
     // write that stands.
-    match write_places(document, survey, hexadecimal, (true, operators)) {
+    match write_places(document, survey, edits, (true, operators)) {
         Ok(drawn) if drawn.answers_every_operator || drawn.delimiters_written == 0 => Ok(drawn),
-        _ => write_places(document, survey, hexadecimal, (false, operators)),
+        _ => write_places(document, survey, edits, (false, operators)),
     }
 }
 
@@ -501,7 +542,7 @@ fn write_with(
 fn write_places(
     document: &Document,
     survey: Option<&Survey>,
-    hexadecimal: Option<&hexadecimal::Completed>,
+    edits: &ContentEdits,
     (delimiters, operators): (bool, bool),
 ) -> Result<Drawn, Because> {
     let pages = Pages::new(document);
@@ -560,7 +601,7 @@ fn write_places(
             _ => Walk::beginning(began_in.get(&id).copied(), page_content.contains(&id)),
         };
         walked = Some(id);
-        let object = document.get(id);
+        let object = edits.stream(document, id);
         let Some(stream) = object.as_stream() else {
             continue;
         };
@@ -569,10 +610,12 @@ fn write_places(
         // does not exist, so its runs stay and its page is photographed where the profile allows
         // (ADR 2803). A stream the source's security handler did not decrypt is the same: its
         // bytes are still the cipher's, and what they lex as is no producer's content
-        // (`doc/adr/3698`).
-        let decoded = (!stream.decryption_failed)
-            .then(|| document.decoded_stream_data(stream))
-            .flatten();
+        // (`doc/adr/3698`). And so is an XMP packet a page names as its contents, whose bytes are
+        // the packet's writers' (`doc/adr/2640`).
+        let decoded = (!stream.decryption_failed
+            && !ContentEdits::is_a_packet_too(document, id, stream))
+        .then(|| document.decoded_stream_data(stream))
+        .flatten();
         let Some(data) = decoded else {
             out.unread.insert(id);
             continue;
@@ -597,9 +640,6 @@ fn write_places(
         }
         if places.is_empty() {
             continue;
-        }
-        if hexadecimal.is_some_and(|completed| completed.at.contains_key(&id)) {
-            return Err(Because::NotBuiltYet(ALSO_A_HEXADECIMAL_REPAIR));
         }
         let written = out.rewritten(id, &data, places, &read_on);
         let replacement = hexadecimal::repaired(stream, &written)
@@ -869,39 +909,40 @@ pub(super) fn history(drawn: &Drawn, citation: &str) -> String {
             drawn.runs.len().saturating_sub(MOST_NAMED)
         );
     }
-    if drawn.text_objects_added > 0 {
+    let added = drawn.added();
+    if added.text_objects > 0 {
         let _ = write!(
             out,
             "; {} text object(s) were added, BT and ET around text operators this reader drew \
              outside one, with the text matrix it drew them by (ISO 32000-2 §9.4.1, doc/adr/3661)",
-            drawn.text_objects_added
+            added.text_objects
         );
     }
-    if drawn.data_cut > 0 {
+    if added.data_cut > 0 {
         let _ = write!(
             out,
             "; {} inline image(s) had the bytes between the end their decoding states and the EI \
              this reader found removed, bytes it never decoded (ISO 32000-2 §8.9.7, \
              doc/adr/3735)",
-            drawn.data_cut
+            added.data_cut
         );
     }
-    if drawn.sections_closed > 0 {
+    if added.sections_closed > 0 {
         let _ = write!(
             out,
             "; {} marked-content section(s) left open at the end of their content stream were \
              closed there by an EMC, where this reader ended them (ISO 32000-2 §14.6.1, \
              doc/adr/3734)",
-            drawn.sections_closed
+            added.sections_closed
         );
     }
-    if drawn.saves_closed > 0 {
+    if added.saves_closed > 0 {
         let _ = write!(
             out,
             "; {} q operator(s) left open at the end of their content stream were balanced \
              there by a Q, where this reader discarded the state they saved (ISO 32000-2 §8.4.2, \
              ADR 9511)",
-            drawn.saves_closed
+            added.saves_closed
         );
     }
     out
@@ -928,21 +969,6 @@ pub(super) fn spelled(bytes: &[u8]) -> String {
         }
     }
     out
-}
-
-/// The runs written, unless a stream they are in is one `super::languages` also respells: that
-/// rewrite writes the stream from the producer's bytes, so carrying both would drop one, and the
-/// stream is refused rather than written twice.
-pub(super) fn apart_from(
-    drawn: Drawn,
-    languages: Option<&super::languages::Restated>,
-) -> Result<Drawn, Because> {
-    match languages {
-        Some(restated) if drawn.at.keys().any(|id| restated.streams.contains_key(id)) => {
-            Err(Because::NotBuiltYet(ALSO_A_LANGUAGE_RESPELLED))
-        }
-        _ => Ok(drawn),
-    }
 }
 
 /// Whether `because` is [`write()`]'s refusal of a document in which no content stream holds a

@@ -272,11 +272,11 @@ fn three_profiles_still_drop_a_key_table_349_does_not_define() {
 /// The values §14.3.3 and XML leave no carried form for, each with the type the page names.
 ///
 /// §14.3.3: the value of a key Table 349 does not define "shall be a text string". An integer is
-/// not one, nor is a string holding a byte Table D.2 leaves undefined; and a control character XML
+/// not one, nor is a string all of whose bytes Table D.2 leaves undefined; and a control character XML
 /// 1.0's `Char` production excludes has no carried form at all.
 const NOT_CARRIED: [(&str, &str); 3] = [
     ("/Title (A title) /Batch 4417", "integer"),
-    ("/Title (A title) /Batch (a\\001b)", "string of 3 bytes"),
+    ("/Title (A title) /Batch (\\001\\002)", "string of 2 bytes"),
     (
         "/Title (A title) /Batch <FEFF006100010062>",
         "string of 8 bytes",

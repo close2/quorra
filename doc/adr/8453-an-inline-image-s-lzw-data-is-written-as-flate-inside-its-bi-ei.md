@@ -4,6 +4,7 @@ Session 3031. Status: **accepted, built**. Amends ADR 0816's fence for one half 
 `file-structure/inline-image-filters` (`doc/todo/72` section 2). Context: ADRs 0816, 3373, 3533,
 8302; `doc/questions/A50`, `doc/questions/A978`, `doc/questions/A1176`. Clauses: ISO 32000-2 §7.3.8,
 §7.4.4, §8.9.7 (Tables 91 and 92); ISO 19005-2 section 6.1.10; ISO 19005-4 section 6.1.9.
+**Amended by ADR 9855**: the rewrite is made before a page is photographed, and composes with the other content repairs.
 
 ## The question
 

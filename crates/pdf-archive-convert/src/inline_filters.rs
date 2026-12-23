@@ -20,19 +20,17 @@
 //!
 //! `Crypt` and a name no table lists stay fenced: decoding the one needs a key and §8.9.7 forbids
 //! it outright, and the other states no decoding at all.
-//!
-//! **A stream another content repair writes is refused rather than written twice**, as
-//! `super::inline_smoothing` refuses it: the repairs are not composed.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use pdf_archive::Report;
 use pdf_archive::survey::Survey;
+use pdf_archive::{Report, Where};
 use pdf_model::Pages;
-use pdf_syntax::object::{Object, ObjectId};
+use pdf_syntax::object::{Object, ObjectId, Stream};
 use pdf_syntax::{Dictionary, Document, Lexer, Parser, Token};
 
+use super::content_edits::{ContentEdits, Edit, applied};
 use super::decision::Because;
 use super::hexadecimal;
 use super::rewrite::{Cut, reencoded_through_flate};
@@ -75,10 +73,9 @@ const STREAM_WILL_NOT_RE_ENCODE: &str = "a content stream holding an inline imag
      LZWDecode cannot be written back: it will not re-encode, or its /DecodeParms names another \
      object that discarding the parameters would orphan";
 
-/// Why a stream another content repair also writes is not edited.
-const ALSO_ANOTHER_REPAIR: &str = "a content stream whose inline image's LZW data is to be \
-     written as FlateDecode is also written by another repair of its content, and the two are \
-     not composed";
+/// Why an image in a page's contents that are an XMP packet too is not written.
+const A_PACKET_TOO: &str = "a page names an XMP metadata stream as its contents, so an image read \
+     in it stands in the packet, and writing there would write into the packet";
 
 /// Why no stream was written although the requirement failed.
 const NO_STREAM_HOLDS_ONE: &str = "no content stream this conversion reads states an inline \
@@ -92,6 +89,12 @@ pub(super) struct Reencoded {
     pub(super) at: BTreeMap<ObjectId, Object>,
     /// How many images each stream of `at` had written.
     written_at: BTreeMap<ObjectId, usize>,
+    /// The streams holding an LZW image that could not be written, each with why.
+    pub(super) left: BTreeMap<ObjectId, Because>,
+    /// The fence's refusal where some place names a filter other than `LZWDecode`.
+    pub(super) fenced: Option<Because>,
+    /// Whether a photograph took off its page any stream written ([`Self::leaving_out`]).
+    left_out: bool,
 }
 
 impl Reencoded {
@@ -99,65 +102,99 @@ impl Reencoded {
     pub(super) fn images(&self) -> usize {
         self.written_at.values().sum()
     }
-}
 
-/// One edit: a span of the decoded content stream and the bytes written in its place.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Edit {
-    start: usize,
-    end: usize,
-    with: Vec<u8>,
+    /// Leaves out every stream of `taken_off`, the streams `super::hexadecimal::taken_off_by` a
+    /// photograph.
+    pub(super) fn leaving_out(mut self, taken_off: &BTreeSet<ObjectId>) -> Self {
+        let before = self.at.len();
+        self.at.retain(|id, _| !taken_off.contains(id));
+        self.written_at.retain(|id, _| !taken_off.contains(id));
+        self.left.retain(|id, _| !taken_off.contains(id));
+        self.left_out |= self.at.len() < before;
+        self
+    }
+
+    /// Whether every stream written was on a page a photograph took off, so that the photograph
+    /// rather than the write answers the row.
+    pub(super) fn only_on_photographed_pages(&self) -> bool {
+        self.at.is_empty() && self.left_out
+    }
+
+    /// Why an image the row failed at is still in the output, where no photograph took its page.
+    pub(super) fn obstacle(&self) -> Option<Because> {
+        self.fenced
+            .clone()
+            .or_else(|| self.left.values().next().cloned())
+    }
 }
 
 /// Writes every inline image under `LZWDecode`, in every stream the page tree and the survey
-/// reach, as one `FlateDecode` of the same decoded bytes.
+/// reach, each read as `edits` leaves it, as one `FlateDecode` of the same decoded bytes.
 pub(super) fn write(
     document: &Document,
     input: &Report,
     survey: Option<&Survey>,
-    others: &[&BTreeMap<ObjectId, Object>],
+    edits: &ContentEdits,
 ) -> Result<Reencoded, Because> {
-    if let Some(fenced) = another_filter(input) {
-        return Err(fenced);
-    }
     let pages = Pages::new(document);
-    let mut out = Reencoded::default();
+    let mut out = Reencoded {
+        fenced: another_filter(input),
+        ..Reencoded::default()
+    };
     for (id, resources) in hexadecimal::streams(document, &pages, survey) {
-        let object = document.get(id);
+        let object = edits.stream(document, id);
         let Some(stream) = object.as_stream() else {
             continue;
         };
         let Some(data) = document.decoded_stream_data(stream) else {
             continue;
         };
-        let (edits, images) = lzw_images(document, &data, &resources)?;
-        if edits.is_empty() {
-            continue;
+        match written_stream(document, (id, stream), &data, &resources) {
+            Ok(Some((replacement, images))) => {
+                out.written_at.insert(id, images);
+                out.at.insert(id, replacement);
+            }
+            Ok(None) => {}
+            Err(because) => {
+                out.left.insert(id, because);
+            }
         }
-        if others.iter().any(|other| other.contains_key(&id)) {
-            return Err(Because::NotBuiltYet(ALSO_ANOTHER_REPAIR));
-        }
-        let written = applied(&data, &edits);
-        if decoded_images(document, &data, &resources)
-            != decoded_images(document, &written, &resources)
-        {
-            return Err(Because::NotBuiltYet(DID_NOT_READ_BACK));
-        }
-        let replacement = hexadecimal::repaired(stream, &written)
-            .ok_or(Because::NotBuiltYet(STREAM_WILL_NOT_RE_ENCODE))?;
-        out.written_at.insert(id, images);
-        out.at.insert(id, replacement);
     }
     if out.at.is_empty() {
-        return Err(Because::NotBuiltYet(NO_STREAM_HOLDS_ONE));
+        return Err(out
+            .obstacle()
+            .unwrap_or(Because::NotBuiltYet(NO_STREAM_HOLDS_ONE)));
     }
     Ok(out)
 }
 
-/// The fence's refusal where a place the row failed at names a filter other than `LZWDecode`:
-/// the row's answer whether or not the rewrite is asked, so that a page no photograph took keeps
-/// the fence's sentence.
-pub(super) fn another_filter(input: &Report) -> Option<Because> {
+/// One content stream with its LZW images written, and how many they are; `None` where it holds
+/// none.
+fn written_stream(
+    document: &Document,
+    (id, stream): (ObjectId, &Stream),
+    data: &[u8],
+    resources: &Dictionary,
+) -> Result<Option<(Object, usize)>, Because> {
+    let (places, images) = lzw_images(document, data, resources)?;
+    if places.is_empty() {
+        return Ok(None);
+    }
+    if ContentEdits::is_a_packet_too(document, id, stream) {
+        return Err(Because::TheFence(A_PACKET_TOO));
+    }
+    let written = applied(data, &places);
+    if decoded_images(document, data, resources) != decoded_images(document, &written, resources) {
+        return Err(Because::NotBuiltYet(DID_NOT_READ_BACK));
+    }
+    hexadecimal::repaired(stream, &written)
+        .map(|replacement| Some((replacement, images)))
+        .ok_or(Because::NotBuiltYet(STREAM_WILL_NOT_RE_ENCODE))
+}
+
+/// The fence's refusal where a place the row failed at names a filter other than `LZWDecode`: the
+/// row's answer where no photograph took the page.
+fn another_filter(input: &Report) -> Option<Because> {
     input
         .failures()
         .find(|judgement| judgement.id == SITE)
@@ -166,23 +203,14 @@ pub(super) fn another_filter(input: &Report) -> Option<Because> {
                 .named
                 .places()
                 .iter()
-                .any(|place| place.name.as_deref() != Some(LZW))
+                .any(|place| !names_lzw(place))
         })
         .map(|_| Because::TheFence(NOT_LZW))
 }
 
-/// `data` with each edit's span replaced, every other byte as it was. The edits are in order and
-/// do not overlap.
-fn applied(data: &[u8], edits: &[Edit]) -> Vec<u8> {
-    let mut written = Vec::with_capacity(data.len());
-    let mut from = 0;
-    for edit in edits {
-        written.extend_from_slice(data.get(from..edit.start).unwrap_or_default());
-        written.extend_from_slice(&edit.with);
-        from = edit.end;
-    }
-    written.extend_from_slice(data.get(from..).unwrap_or_default());
-    written
+/// Whether a place the row failed at names the one filter this rewrite answers.
+pub(super) fn names_lzw(place: &Where) -> bool {
+    place.name.as_deref() == Some(LZW)
 }
 
 /// Every inline image's decoded bytes in one content stream, in the order the stream states

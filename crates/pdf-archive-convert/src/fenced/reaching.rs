@@ -153,6 +153,32 @@ impl Reaching {
             .collect()
     }
 
+    /// Every object any of `pages` (zero-based) reaches, each name followed once.
+    fn reached_from(&self, pages: &BTreeSet<usize>) -> BTreeSet<ObjectId> {
+        let mut names: BTreeMap<ObjectId, Vec<ObjectId>> = BTreeMap::new();
+        let mut queue: Vec<ObjectId> = Vec::new();
+        for (object, holders) in &self.named_by {
+            for holder in holders {
+                match holder {
+                    Holder::Object(above) => names.entry(*above).or_default().push(*object),
+                    Holder::Page(place) => {
+                        let on = self.pages.get(*place).into_iter().flatten();
+                        if on.into_iter().any(|page| pages.contains(page)) {
+                            queue.push(*object);
+                        }
+                    }
+                }
+            }
+        }
+        let mut reached = BTreeSet::new();
+        while let Some(object) = queue.pop() {
+            if reached.insert(object) {
+                queue.extend(names.get(&object).into_iter().flatten());
+            }
+        }
+        reached
+    }
+
     /// The pages that reach any of `objects`, or `None` where one of them is reached from no page
     /// or from an annotation's appearance, which a photograph leaves in the output.
     pub(super) fn pages_taking(
@@ -183,8 +209,8 @@ struct Below {
     annotations_reach: BTreeSet<ObjectId>,
     /// Every object a page's resources reach.
     reaching: Reaching,
-    /// The pages (zero-based) not photographed.
-    kept: BTreeSet<usize>,
+    /// The ones a page not photographed reaches.
+    kept: BTreeSet<ObjectId>,
 }
 
 impl<'a> Photographs<'a> {
@@ -207,10 +233,9 @@ impl<'a> Photographs<'a> {
         if self.pages.is_empty() {
             return false;
         }
-        let below = self.below.get_or_init(|| Below {
-            annotations_reach: reached_from_annotations(self.document),
-            reaching: Reaching::of(self.document, From::Resources),
-            kept: Pages::new(self.document)
+        let below = self.below.get_or_init(|| {
+            let reaching = Reaching::of(self.document, From::Resources);
+            let kept: BTreeSet<usize> = Pages::new(self.document)
                 .every()
                 .iter()
                 .enumerate()
@@ -220,11 +245,16 @@ impl<'a> Photographs<'a> {
                         .is_none_or(|id| !self.pages.contains(&id))
                 })
                 .map(|(index, _)| index)
-                .collect(),
+                .collect();
+            Below {
+                annotations_reach: reached_from_annotations(self.document),
+                kept: reaching.reached_from(&kept),
+                reaching,
+            }
         });
         !below.annotations_reach.contains(&holder)
             && below.reaching.reached(holder)
-            && below.reaching.pages([holder]).is_disjoint(&below.kept)
+            && !below.kept.contains(&holder)
     }
 }
 

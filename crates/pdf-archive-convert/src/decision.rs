@@ -28,8 +28,9 @@ mod metadata;
 
 pub use cause::Cause;
 use colour_and_graphics::{cmyk_answer_under_part_four, cmyk_answer_under_part_two, rgb_answer};
+pub(super) use content_stream_fences::ODD_HEXADECIMAL_DIGITS;
 pub(super) use content_stream_fences::odd_hexadecimal_digits_on_a_page;
-use content_stream_fences::{ODD_HEXADECIMAL_DIGITS, SYNTAX_INSIDE_CONTENT, in_a_content_stream};
+use content_stream_fences::{SYNTAX_INSIDE_CONTENT, in_a_content_stream};
 pub(super) use fonts::THE_GLYPH_IS_NOT_IN_THE_PROGRAM;
 use fonts::embedded_faces;
 use metadata::{CONTAINER_DISCARDED, discards_a_container};
@@ -659,6 +660,14 @@ pub enum Loss {
     /// section 6.9 has every reader draw the default configuration's state on screen and paper
     /// alike; what is lost is the image the source printed in its place.
     PrintedRendition,
+    /// What the file states for a printer and no window shows is removed: a PostScript `XObject`, a
+    /// form's `/PS` and its `/Subtype2` of `PS`, and the `/OPI` of a form or an image (ADR 9858).
+    ///
+    /// ISO 32000-1's 8.8.2 gives a PostScript fragment no effect on a screen, and its 14.11.7 has
+    /// `/OPI` name the picture a prepress server puts in the place of the proxy the page holds. ISO
+    /// 19005 forbids each, so every page keeps what the window drew and a PostScript printer or
+    /// such a server no longer finds what it would have used instead.
+    PostscriptForPrint,
     /// A structure element of a PDF 2.0 source written at PDF/A-2b or 2u whose namespace's type
     /// no mapping in the file brings to a standard type ISO 32000-1 defines — `MathML`'s `math`, or
     /// a PDF 2.0 type its namespace maps nowhere (ADR 4718's third decision, ADR 4815).
@@ -761,7 +770,7 @@ pub enum Loss {
 
 impl Loss {
     /// Every loss this converter knows how to ask about.
-    pub const ALL: [Self; 55] = [
+    pub const ALL: [Self; 56] = [
         Self::ImageSmoothing,
         Self::MetadataProperty,
         Self::MetadataPacket,
@@ -807,6 +816,7 @@ impl Loss {
         Self::CmykByFormula,
         Self::GreyAsThePressBlack,
         Self::PrintedRendition,
+        Self::PostscriptForPrint,
         Self::UnmappedStructureType,
         Self::AssociatedFileRelationship,
         Self::UnselectedAppearance,
@@ -868,6 +878,7 @@ impl Loss {
             Self::CmykByFormula => "cmyk-by-formula",
             Self::GreyAsThePressBlack => "grey-as-the-press-black",
             Self::PrintedRendition => "printed-rendition",
+            Self::PostscriptForPrint => "postscript-for-print",
             Self::UnmappedStructureType => "unmapped-structure-type",
             Self::AssociatedFileRelationship => "associated-file-relationship",
             Self::UnselectedAppearance => "unselected-appearance",
@@ -1226,6 +1237,12 @@ impl Loss {
                  every reader draw the default optional content state on screen and paper alike; \
                  the image the source printed in its place is gone"
             }
+            Self::PostscriptForPrint => {
+                "PostScript this file kept for a PostScript printer, or the entries naming the \
+                 picture a prepress server puts in place of one on the page, are removed, because \
+                 ISO 19005 forbids them; no window showed anything of them, and a printer or a \
+                 server that would have used them draws what the window draws"
+            }
             Self::UnmappedStructureType => {
                 "a structure element whose PDF 2.0 namespace's type no mapping in the file brings \
                  to a standard type of ISO 32000-1 is kept with its namespace, and a PDF 1.7 \
@@ -1494,6 +1511,8 @@ pub struct Authorisations {
     pub grey_as_the_press_black: bool,
     /// Whether [`Loss::PrintedRendition`] was authorised.
     pub printed_rendition: bool,
+    /// Whether [`Loss::PostscriptForPrint`] was authorised.
+    pub postscript_for_print: bool,
     /// Whether [`Loss::UnmappedStructureType`] was authorised.
     pub unmapped_structure_type: bool,
     /// Whether [`Loss::UnmappedStructureType`], where it is taken, is also stated on the appended
@@ -1570,6 +1589,7 @@ impl Authorisations {
             Loss::CmykByFormula => self.cmyk_by_formula,
             Loss::GreyAsThePressBlack => self.grey_as_the_press_black,
             Loss::PrintedRendition => self.printed_rendition,
+            Loss::PostscriptForPrint => self.postscript_for_print,
             Loss::UnmappedStructureType => self.unmapped_structure_type,
             Loss::AssociatedFileRelationship => self.associated_file_relationship,
             Loss::UnselectedAppearance => self.unselected_appearance,
@@ -1645,6 +1665,7 @@ impl Authorisations {
             Loss::CmykByFormula => self.cmyk_by_formula = true,
             Loss::GreyAsThePressBlack => self.grey_as_the_press_black = true,
             Loss::PrintedRendition => self.printed_rendition = true,
+            Loss::PostscriptForPrint => self.postscript_for_print = true,
             Loss::UnmappedStructureType => self.unmapped_structure_type = true,
             Loss::AssociatedFileRelationship => self.associated_file_relationship = true,
             Loss::UnselectedAppearance => self.unselected_appearance = true,
@@ -2650,9 +2671,9 @@ fn decide_by_the_table(
     // The row keeps its refusal below otherwise: `as-shown` and a caller who authorised nothing
     // are refused by the fence's sentence.
     //
-    // The same answer for §7.3.4.3's digit where every stream that omitted one was a content
-    // stream the photographs took off their pages, so that no stream is left for the repair to
-    // write into (`super::hexadecimal::Completed::leaving_out`, `doc/adr/2640`).
+    // The same answer for a repair every one of whose places was in a content stream the
+    // photographs took off its page, so that no stream is left for the repair to write into
+    // (`Prepared::only_on_photographed_pages`, `doc/adr/2640`, ADR 9855).
     // **A page group a photograph takes off its page needs no default** (ADR 2804): ISO 19005-2
     // section 6.2.10 and ISO 19005-4 section 6.2.10 judge a transparency group's `CS`, and a
     // photographed page is written without its `/Group` (ISO 32000-2 §11.6.6's group attributes
@@ -2661,7 +2682,11 @@ fn decide_by_the_table(
     // already takes, and no `/DefaultCMYK` is written for a group that is no longer there.
     // **An unrecognised intent is written as the one §8.6.5.8 draws** before its page is
     // photographed, the cleaner remedy the owner's answer A1176 asks for first (`doc/adr/3997`).
-    if let Some(written) = content_stream_fences::intents_written(judgement, authorised, prepared) {
+    let only_photographed = prepared.only_on_photographed_pages(judgement.id);
+    if !only_photographed
+        && let Some(written) =
+            content_stream_fences::intents_written(judgement, authorised, prepared)
+    {
         return written;
     }
     if PAGE_GROUP_ROWS.contains(&judgement.id)
@@ -2689,11 +2714,6 @@ fn decide_by_the_table(
             authorised,
         );
     }
-    let only_photographed = judgement.id == ODD_HEXADECIMAL_DIGITS
-        && prepared
-            .hexadecimal
-            .as_ref()
-            .is_ok_and(super::hexadecimal::Completed::only_on_photographed_pages);
     // The `DeviceCMYK` row's photographed pages are half of its answer, and its own decision
     // carries them (`colour_and_graphics::cmyk_answer_under_part_four`, `doc/adr/3358`).
     if authorised.grants(Loss::PageAsImage)
@@ -2701,14 +2721,10 @@ fn decide_by_the_table(
         && let Ok(substitutes) = prepared.substitutes.as_ref()
         && (substitutes.fenced.contains(judgement.id) || only_photographed)
     {
-        // A page photographed for an operator that is no run keeps the runs written on every
-        // other page, and the row costs both (`doc/adr/2638`).
-        let runs_written = authorised.grants(Loss::ContentAsDrawn)
-            && prepared
-                .as_drawn
-                .as_ref()
-                .is_ok_and(|drawn| !drawn.runs.is_empty());
-        let mut losses = substitutes.photograph_losses();
+        // The repairs that keep a page's text stand on every page no photograph took, and the row
+        // costs both.
+        let mut losses =
+            prepared.losses_beside_photographs(judgement.id, substitutes.photograph_losses());
         // Section 5.1's row is answered by the photographs only for the repairs inside the
         // content they took; a damaged stream elsewhere is still restated at its own loss, or
         // refused by the sentence that says why it cannot be (`doc/adr/3557`).
@@ -2726,15 +2742,7 @@ fn decide_by_the_table(
         {
             return Decision::Refused(because.clone());
         }
-        return losing(
-            if runs_written && judgement.id == super::fenced::OPERATORS {
-                losses.with(Loss::ContentAsDrawn)
-            } else {
-                losses
-            },
-            Rewrite::SubstituteFontProgram,
-            authorised,
-        );
+        return losing(losses, Rewrite::SubstituteFontProgram, authorised);
     }
     if let Some(answered) = bound_names_answer(judgement, authorised, prepared) {
         return answered;
@@ -3163,14 +3171,12 @@ fn answer_of(answer: Answer, authorised: Authorisations, prepared: &Prepared) ->
         // alternate on screen and on paper alike that alternate takes the base's place, which the
         // decision says (`doc/adr/4143`); where screen and paper differ the window's rendition is
         // written and the printed one is the loss `printed-rendition`, as `CONDITIONAL` says
-        // (`doc/adr/4187`).
+        // (`doc/adr/4187`). An `/OPI` beside it is the loss a form's is (ADR 9858).
         Answer::Mechanical(Rewrite::ImageAlternatesAndOpi) => match &prepared.shown_alternates {
             Err(because) => Decision::Refused(because.clone()),
-            Ok(shown) if shown.printed_differs => losing(
-                Losses::one(Loss::PrintedRendition),
-                Rewrite::ImageAlternatesAndOpi,
-                authorised,
-            ),
+            Ok(shown) if !shown.losses().is_empty() => {
+                losing(shown.losses(), Rewrite::ImageAlternatesAndOpi, authorised)
+            }
             Ok(shown) if shown.at.is_empty() => {
                 Decision::Mechanical(Rewrite::ImageAlternatesAndOpi)
             }

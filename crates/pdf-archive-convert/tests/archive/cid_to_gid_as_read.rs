@@ -271,10 +271,7 @@ fn the_map_written_as_read_is_named_in_the_files_own_history() {
     // `doc/questions/A48`: an interpretation is written on condition that the file's own history
     // names the clause, and the entry says this write is the reader's reading of Table 115's
     // silence rather than a default the producer's edition gave.
-    for (descendant, placed) in [
-        (Descendant::OwnObject, "object(s) of their own:"),
-        (Descendant::Direct, "written directly inside 1 object(s):"),
-    ] {
+    for descendant in [Descendant::OwnObject, Descendant::Direct] {
         let source = an_embedded_cid_font_stating_no_map("%PDF-2.0", descendant);
         let (_, output) = convert(&source, TARGET, authorised_by("as-shown"));
         let recorded = history(&output.expect("the document converts"));
@@ -282,7 +279,7 @@ fn the_map_written_as_read_is_named_in_the_files_own_history() {
             "ISO 19005-4 section 6.2.10.3.2",
             "ISO 32000-2 Table 115",
             "at the loss cid-to-gid-map-as-read",
-            placed,
+            "object(s) of their own:",
         ] {
             assert!(recorded.contains(named), "{named}: {recorded}");
         }

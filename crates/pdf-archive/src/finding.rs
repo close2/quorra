@@ -176,6 +176,17 @@ impl Named {
         self.places_cut_short
     }
 
+    /// Whether either list is a prefix of what was named.
+    pub(crate) const fn is_a_prefix(&self) -> bool {
+        self.cut_short || self.places_cut_short
+    }
+
+    /// Takes the lists for the whole of what was named: [`crate::Report::as_far_as_named`].
+    pub(crate) const fn take_as_whole(&mut self) {
+        self.cut_short = false;
+        self.places_cut_short = false;
+    }
+
     fn record(&mut self, place: &Where) {
         match place.object {
             Some(id) if self.objects.len() < MAX_NAMED || self.objects.contains(&id) => {

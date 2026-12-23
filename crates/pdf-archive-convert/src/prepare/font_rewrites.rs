@@ -79,7 +79,7 @@ pub(super) fn metric_directions(failed: &BTreeSet<&'static str>) -> Directions {
 }
 
 /// Whether any requirement the document failed is answered by this rewrite.
-pub(super) fn wanted_by(failed: &BTreeSet<&'static str>, rewrite: Rewrite) -> bool {
+pub(crate) fn wanted_by(failed: &BTreeSet<&'static str>, rewrite: Rewrite) -> bool {
     REMEDIES.iter().any(|remedy| {
         failed.contains(remedy.requirement) && remedy.answer.rewrites().contains(&Some(rewrite))
     })
@@ -108,21 +108,15 @@ pub(super) fn prepare_fonts(
     spare: &mut Spare,
     wants_substitutes: bool,
     wants_metrics: Directions,
-    // What the checker read: the survey, the input's report and the runs it read as operators
-    // that were written as numbers (`doc/adr/2638`), so that their pages are not fenced.
-    // And whether the Type 3 widths are restated in their procedures (`doc/adr/2907`), so that
-    // their fonts' pages are not photographed for that row; and whether a `/DefaultCMYK` is
+    // What the checker read: the survey and the input's report; what the repairs that keep a
+    // page's text wrote, so that their pages are not fenced; and whether a `/DefaultCMYK` is
     // written beside photographs of the pages a mark is blended in four components on
     // (`doc/adr/3358`).
-    // And the named resource entries the output leaves out, whose fonts hold no name there
-    // (`doc/adr/8437`).
-    (survey, input, drawn, type3_restated, blended, unreferenced): (
+    (survey, input, written, blended): (
         Option<&Survey>,
         &pdf_archive::Report,
-        Option<&super::super::as_drawn::Drawn>,
+        super::super::fenced::Written<'_>,
         bool,
-        bool,
-        Option<&super::super::unreferenced::Removal>,
     ),
     defined: &BTreeMap<Vec<u8>, ObjectId>,
 ) -> PreparedFonts {
@@ -132,14 +126,7 @@ pub(super) fn prepare_fonts(
     let anywhere = plan.authorised.grants(Loss::PageAsImage) && fonts::Gate::admits(plan.target);
     let fenced = match survey {
         Some(survey) if anywhere => {
-            let mut fenced = super::super::fenced::pages(
-                document,
-                input,
-                survey,
-                drawn,
-                type3_restated,
-                unreferenced,
-            );
+            let mut fenced = super::super::fenced::pages(document, input, survey, written);
             if blended {
                 fenced.blended(survey, plan.target.part());
             }
@@ -178,7 +165,7 @@ pub(super) fn prepare_fonts(
     // Once every font is in, the names the routes gave the descendants are known, and the Type 0
     // fonts above them can be named from them (`doc/adr/2846`).
     let substitutes = substitutes.map(|mut substitutes| {
-        fonts::restate_font_names(document, input, &mut substitutes, unreferenced);
+        fonts::restate_font_names(document, input, &mut substitutes, written.unreferenced);
         substitutes
     });
     let metrics = match (wants_metrics.widths || wants_metrics.vertical, survey) {

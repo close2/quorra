@@ -438,6 +438,11 @@ remedy = "discard"
 # on a page (doc/adr/2748).
 [site."file-structure/document-information-dictionary-holds-only-a-modification-date"]
 remedy = "preserve"
+# Zero bytes at the end of a PDFDocEncoding string hold no character: under every profile they are
+# left off the value that moves, and the report and the file's history count them
+# (doc/questions/A2691, ADR 9857).
+# Any other byte the string's encoding defines no character for is left out of the value and counted
+# in the report, where the rest of the value moves.
 unmapped = "discard"
 unreadable = "discard"
 disagreeing = "discard"
@@ -608,6 +613,20 @@ remedy = "preserve"
 
 [site."graphics/jpeg2000-no-ciejab-colour-space"]
 remedy = "preserve"
+
+# What the file states for a printer and no window shows: a PostScript XObject, the PostScript inside
+# a form, and the OPI entry of a form or an image, by which a prepress server puts another picture in
+# place of the one on the page. Each is removed, the loss `postscript-for-print`: every page keeps its
+# picture, and a PostScript printer or such a server no longer finds what it would have used
+# (ADR 9858).
+[site."graphics/no-form-xobject-opi"]
+remedy = "discard"
+
+[site."graphics/no-postscript-passthrough-in-a-form-xobject"]
+remedy = "discard"
+
+[site."graphics/no-postscript-xobjects"]
+remedy = "discard"
 
 # A JPEG 2000 image stating several colour space specifications with none, or more than one, marked
 # as the best, or one whose method the part does not admit: the specification this viewer draws the

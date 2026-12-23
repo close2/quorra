@@ -681,6 +681,7 @@ mod tests {
                         property: Some("pdf:Keywords".to_owned()),
                         fate: "written into the packet",
                         removed: None,
+                        left_off: None,
                     });
                 }),
                 vec!["Keywords", "pdf:Keywords", "written into the packet"],

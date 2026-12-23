@@ -94,6 +94,10 @@ removing the transfer function changes no pixel"* is a **computed** predicate �
 document rendered twice. Both are useful; only the first is free, and a configuration format that
 spells them the same way hides that from the person writing it.
 
+**A thing written inside its parent.** ISO 32000-2 §7.3.10 lets any object be labelled as an indirect
+one, so what a repair finds by its number is given one before anything is decided (ADR 9853). An entry
+below that refuses a dictionary for having no object of its own speaks of one that pass does not number.
+
 ## 1. The list, and what the census computed
 
 The instrument is `crates/pdf-archive-convert/src/census.rs` (ADR 0955):
@@ -278,6 +282,13 @@ ISO 19005-4 6.1.3 · PDF/A-4, 4f, 4e · **built** (ADR 1269)
   property's name, whatever its caller asked (ADR 3253). A carriage return is no such character: it
   is written as `&#xD;`, which XML 1.0's end-of-line handling leaves, so a Table 349 value and a
   carried one holding it come back as the dictionary stated them (ADR 3254).
+- **A string some of whose bytes its encoding defines no character for** (ADR 9857). Zero bytes at the
+  end of a `PDFDocEncoding` string are a program's own terminator and hold no character: every profile
+  leaves them off, and the report and the history count them (`doc/questions/A2691`). Of any other
+  such byte the rest of the value moves: under `append-statement` the page writes the bytes
+  in hexadecimal with their offsets, under `discard` the report counts them, and otherwise the value
+  is refused by name. A string with no defined byte left, and a date one of whose inner bytes is
+  undefined, are answered whole as the entry above says.
 - **`unmapped = "extension-schema"` is recognised and refused**, and this entry offered it in
   error. ISO 19005-2 6.6.2.3.2's container describes a schema *a packet uses*, and a `/Info` key is
   in no schema: putting one into the packet needs a namespace URI first, and a namespace URI is the
@@ -555,7 +566,8 @@ conversion embeds the program of**
 ### `file-structure/inline-image-filters`
 ISO 19005-2 6.1.10, ISO 19005-4 6.1.9 · all six · **built for `LZWDecode`** (`Mechanical`, ADR
 8453); `Crypt` and an unlisted name `the-fence`; under `at-least-a-scan` at 2b and every part 4
-flavour, the page is photographed first (the loss `page-as-image`, A1176, ADR 3996)
+flavour, a page holding an image this rewrite cannot write is photographed (the loss `page-as-image`,
+A1176, ADRs 3996 and 9855), and every other page keeps its text
 
 - **What was built.** §8.9.7 has the bytes after `ID` treated as a stream's data and lets an
   inline image name `FlateDecode`, so the LZW data is decoded and written as one `FlateDecode`
@@ -582,9 +594,9 @@ ISO 19005-2 5.1, ISO 19005-4 5.1 · all six · **built** (`Mechanical`, ADR 2456
   defined as the number of descendant leaves; the NOTE in ISO 32000-2 puts its consistency on the
   writer. A node whose `/Count` is missing or no integer fails, named by its object, and the
   conversion writes there the number of leaves this reader walks beneath it — the value the cell
-  defines — so the pages drawn are the pages the source drew. The count stays refused where the
-  node is written inside its parent's `/Kids` (no object to restate at), where it is reached by two
-  routes with a different number of leaves beneath each, and past the walk's bounds.
+  defines — so the pages drawn are the pages the source drew. A node written inside
+  its parent's `/Kids` is given a number first (ADR 9853). The count stays refused where it is reached
+  by two routes with a different number of leaves beneath each, and past the walk's bounds.
 - **By target** — none.
 - **From a configuration** — nothing: the remedy loses nothing and asks nothing.
 - **Departure** — not needed; departing would leave a node veraPDF reported it could not parse, so
@@ -600,7 +612,7 @@ ISO 19005-2 5.1, ISO 19005-4 5.1 · all six · **built** (`Mechanical`, ADR 2819
   there the leaves — so where this reader trusted an under-counting integer and drew fewer pages,
   the archive holds every page the tree names. An over-count at the root is the loss
   `page-not-held`, decided from the source before anything is written (ADR 2596). The count stays
-  refused where the node is written inside its parent's `/Kids`, where it is reached by two routes
+  refused where the node is reached by two routes
   with a different number of leaves beneath each, and past the walk's bounds. `optimize` and
   `redact`, which rewrite no node, refuse such a source by name.
 - **By target** — none.
@@ -635,8 +647,8 @@ rows · all six · **built** as a statement (ADR 3905)
   asked for, because the pages beneath every node are the same.
 - **By target** — none.
 - **From a configuration** — nothing; it is a `Mechanical` answer.
-- **Still refused, by name** — a node needing either restatement that is written inside the catalog or
-  inside its parent's `/Kids`, since it has no object of its own to restate at (no corpus document). An
+- **Still refused, by name** — a node needing either restatement that is written inside the catalog,
+  since it has no object of its own to restate at (no corpus document). An
   entry that the cross-reference information places, with no dictionary there, is not this row's to
   remove: it declines the source and falls under `page-not-held` (below). An entry naming no object
   beside a sibling that is neither a page nor a node declines the source for `recovered-structure`,
@@ -1192,8 +1204,8 @@ the backdrop on a press. Both shipped profiles answer it `discard`, because no w
 outside such a group, and the output's own
 `xmpMM:History` names each graphics state and the pages of the marks it governed. A
 CMYK mark of either kind under the mode inside a page or group blending in four components — where
-this reader's window composites by the mode — is refused by name, as is a mode set by a dictionary that is not an
-object of its own, or a content walk a bound stopped. The witness `102952.pdf` draws its 77 pages
+this reader's window composites by the mode — is refused by name, as is one behind
+a content walk a bound stopped. The witness `102952.pdf` draws its 77 pages
 byte-identically at 72 and 720 dpi with the mode at 0, and governs `0 0 0 1 k` text, so it is the
 loss.
 
@@ -1505,6 +1517,21 @@ ISO 19005-2 6.2.8.1, ISO 19005-4 6.2.7.1 · all six · **built** (ADRs 4143 and 
 - **From a configuration** — `as-shown`, `at-least-a-scan` (ADR 9847) and `state-every-loss` (stated
   on the appended page) take the loss, because what the archive keeps is the window's; the stricter
   profiles stop. The loss can be authorised on the command line as `--authorise printed-rendition`.
+- **An `/OPI`** goes at the loss `postscript-for-print`, the entry below.
+
+#### `graphics/no-form-xobject-opi`, `graphics/no-postscript-passthrough-in-a-form-xobject`, `graphics/no-postscript-xobjects`
+ISO 19005-2 6.2.9.1 and 6.2.9.3, ISO 19005-4 6.2.8.1 (the `/OPI` alone) · all six · **built** (ADR 9858)
+
+- **What is wrong** — the file states something for a printer: a PostScript `XObject`, a form's `/PS`
+  and `/Subtype2 /PS`, or an `/OPI` naming the picture a prepress server puts in place of a proxy. No
+  window shows any of it.
+- **Mitigation** — remove it, the loss `postscript-for-print`. No page's picture moves. A PostScript
+  printer or a prepress server then draws what the window draws, where it drew something else before.
+- **Not built** — the PostScript kept as an attachment at 4f and 4e.
+- **From a configuration** — every shipped profile takes the loss but `refuse-any-loss` and
+  `only-metadata-loss`, which promise that nothing of the kind is lost and stop. `state-every-loss` and
+  `no-data-loss` state it on the appended page. On the command line it is
+  `--authorise postscript-for-print`.
 
 #### `graphics/inline-image-interpolation-is-off`
 ISO 19005-2 6.2.8.1, ISO 19005-4 6.2.7.1 · all six · **built** under `as-shown` (A978, ADR 3373);
@@ -1516,7 +1543,7 @@ under `at-least-a-scan` the page is photographed (ADR 2516)
   the report and in R02's `xmpMM:History` entry, which names the streams written.
 - **By target** — none; both parts state the rule.
 - **From a configuration** — the loss `image-smoothing`, which both shipped profiles authorise; a
-  stream another content-stream writer also rewrites keeps the refusal.
+  stream other repairs also write is written by each in turn (ADR 9855).
 - **Departure** — **B**, and close to free: interpolation is a rendering hint about smoothing a
   low-resolution image. Not narrowable.
 
@@ -1864,15 +1891,14 @@ ISO 19005-2 6.2.11.4.1, ISO 19005-4 6.2.10.4.1 · all six · `Mechanical`, **bui
 - **Refused, by name**: a program no row admits under its dictionary, since a true filing would
   need the program's format changed; a Type 1 program under a `CIDFontType0` whose conversion is
   refused (a `FontMatrix` other than the 1000-unit one, a glyph that does not run, read back the
-  same, or state a width, a `CIDFont` written inside its `Type0` font or stating no
+  same, or state a width, a `CIDFont` stating no
   `/CIDSystemInfo`); a retyped `TrueType` font that one of section 6.2.11.6's TrueType rows also fails at
   where that row's named objects or places were cut short, so its findings at the font cannot be
   told from the rest, and its rewrite would write it as a TrueType font again; a
   CFF-flavoured program under a `CIDFontType2` stating no map, or a CID-keyed one, whose CIDs nothing
   says selected the glyphs `CIDFontType0` would give them; a stream-mapped one whose re-keying would
   move something, each by its sentence — an encoding other than the two identities, a `/W2`, a
-  descriptor's `/CIDSet` (both keyed by the CIDs that change), a `Type0` font written inside another
-  object, a code reaching no glyph or one past the program's last, two codes reaching one glyph at
+  descriptor's `/CIDSet` (both keyed by the CIDs that change), a code reaching no glyph or one past the program's last, two codes reaching one glyph at
   two widths; a collection none of whose faces the descriptor names (below); a move into
   `/FontFile` or `/FontFile2`, whose lengths this does not compute; a finding list the validator
   shortened.
@@ -2003,7 +2029,7 @@ draws nothing for** (ADR 3109, `Rewrite::SubstituteFontProgram`, a stated interp
   graphics state's, so the page draws and places what it did whatever is in force, and an empty
   glyph clips nothing (§9.3.6). The shown CIDs are reported and recorded in `xmpMM:History`, on
   `doc/questions/A48`'s condition; no loss is named.
-- **Refused by name** — a font written inside another object, one over a `CMap` other than
+- **Refused by name** — a font over a `CMap` other than
   `Identity-H`, one whose strings the survey did not keep whole, one this reader draws a glyph of,
   and one whose codes it places at more than one width.
 - **By target** — the same at every target.

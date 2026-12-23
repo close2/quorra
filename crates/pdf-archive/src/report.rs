@@ -152,6 +152,37 @@ impl Report {
             .filter(|judgement| matches!(judgement.outcome, Outcome::Failed { .. }))
     }
 
+    /// How many findings every failed requirement made, together: what a caller converting in
+    /// rounds holds to be falling.
+    #[must_use]
+    pub fn findings(&self) -> usize {
+        self.judgements
+            .iter()
+            .filter_map(|judgement| match &judgement.outcome {
+                Outcome::Failed { total, .. } => Some(*total),
+                _ => None,
+            })
+            .fold(0, usize::saturating_add)
+    }
+
+    /// Whether a failed requirement named more objects or places than its [`crate::Named`] lists.
+    #[must_use]
+    pub fn names_more_than_it_lists(&self) -> bool {
+        self.failures()
+            .any(|judgement| judgement.named.is_a_prefix())
+    }
+
+    /// This report with each requirement's lists taken for the whole of what it named, for a
+    /// caller that answers the places listed, checks what it wrote and answers the rest from that
+    /// check. The outcomes and their totals are as they were.
+    #[must_use]
+    pub fn as_far_as_named(mut self) -> Self {
+        for judgement in &mut self.judgements {
+            judgement.named.take_as_whole();
+        }
+        self
+    }
+
     /// The requirements this crate did not check, which every verdict has to be read against.
     pub fn unchecked(&self) -> impl Iterator<Item = &Judgement> {
         self.judgements

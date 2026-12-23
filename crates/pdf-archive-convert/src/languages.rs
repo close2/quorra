@@ -44,8 +44,9 @@ use pdf_model::Pages;
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
 use pdf_syntax::{Document, Lexer, Token};
 
+use super::content_edits::{ContentEdits, Edit, applied};
 use super::decision::Because;
-use super::hexadecimal::{self, Completed};
+use super::hexadecimal;
 use super::prepare::Kept;
 use super::rewrite::Rewrite;
 
@@ -163,8 +164,6 @@ pub(super) struct Restated {
     pub(super) dictionaries: BTreeMap<ObjectId, BTreeMap<Option<Name>, Object>>,
     /// The content streams whose inline property lists are respelled, whole.
     pub(super) streams: BTreeMap<ObjectId, Object>,
-    /// The content streams [`hexadecimal`] had already repaired, whose repair these carry too.
-    pub(super) carries_hexadecimal: BTreeSet<ObjectId>,
     /// What the catalog's `/Lang` becomes.
     pub(super) catalog_value: Object,
     /// Each restated entry, for the report.
@@ -173,22 +172,24 @@ pub(super) struct Restated {
     pub(super) catalog_obstacle: Option<Because>,
     /// Why the other half cannot be carried out, where it cannot.
     pub(super) marked_obstacle: Option<Because>,
+    /// Whether every marked-content entry was on a page a photograph took off, so that the
+    /// photograph rather than the restatement answers the row.
+    pub(super) only_on_photographed_pages: bool,
 }
 
 impl Restated {
     /// Leaves out every content stream of `taken_off`, the streams
     /// [`hexadecimal::taken_off_by`] a photograph, with the entries that stood in them.
     ///
-    /// The same reason [`Completed::leaving_out`] gives: what such a stream still is in the
+    /// The same reason [`hexadecimal::Completed::leaving_out`] gives: what such a stream still is in the
     /// output, if anything, is not a content stream, so respelling it as one would write over it.
     pub(super) fn leaving_out(mut self, taken_off: &BTreeSet<ObjectId>) -> Self {
         let before = self.places(Class::Marked);
         self.streams.retain(|id, _| !taken_off.contains(id));
-        self.carries_hexadecimal
-            .retain(|id| !taken_off.contains(id));
         self.rows
             .retain(|row| row.stream.is_none_or(|id| !taken_off.contains(&id)));
         if before > 0 && self.places(Class::Marked) == 0 {
+            self.only_on_photographed_pages = true;
             self.marked_obstacle
                 .get_or_insert(Because::NotBuiltYet(NOTHING_TO_RESTATE));
         }
@@ -336,12 +337,11 @@ fn shown(stated: &Object) -> String {
 /// Restates every malformed `/Lang` the two sites name, with the values given.
 ///
 /// `survey` is the walk that found the content streams a resource dictionary reaches, and
-/// `repaired` is [`hexadecimal`]'s repair where one was prepared: a stream both rewrite starts
-/// from the repaired bytes, so the one stream written carries both edits.
+/// `edits` is what the repairs before this one left of each stream, which this one reads.
 pub(super) fn restate(
     document: &Document,
     survey: Option<&Survey>,
-    repaired: Option<&Completed>,
+    edits: &ContentEdits,
     values: Values<'_>,
 ) -> Restated {
     let mut out = Restated {
@@ -349,16 +349,16 @@ pub(super) fn restate(
         catalog: None,
         dictionaries: BTreeMap::new(),
         streams: BTreeMap::new(),
-        carries_hexadecimal: BTreeSet::new(),
         rows: Vec::new(),
         catalog_obstacle: None,
         marked_obstacle: None,
+        only_on_photographed_pages: false,
     };
     restate_the_catalog(document, values, &mut out);
     if let Err(because) = restate_the_elements(document, values, &mut out) {
         out.marked_obstacle = Some(because);
     }
-    if let Err(because) = restate_the_property_lists(document, survey, repaired, values, &mut out) {
+    if let Err(because) = restate_the_property_lists(document, survey, edits, values, &mut out) {
         out.marked_obstacle.get_or_insert(because);
     }
     if out.catalog.is_none() {
@@ -493,7 +493,7 @@ fn restate_the_elements(
 fn restate_the_property_lists(
     document: &Document,
     survey: Option<&Survey>,
-    repaired: Option<&Completed>,
+    edits: &ContentEdits,
     values: Values<'_>,
     out: &mut Restated,
 ) -> Result<(), Because> {
@@ -504,8 +504,7 @@ fn restate_the_property_lists(
         if let Err(because) = restate_named(document, &resources, values, &mut named_seen, out) {
             obstacle = Some(because);
         }
-        let carried = repaired.and_then(|completed| completed.at.get(&id));
-        let object = carried.cloned().unwrap_or_else(|| document.get(id));
+        let object = edits.stream(document, id);
         let Some(stream) = object.as_stream() else {
             continue;
         };
@@ -516,15 +515,18 @@ fn restate_the_property_lists(
         if spans.is_empty() {
             continue;
         }
-        let mut written = Vec::with_capacity(data.len());
-        let mut from = 0;
-        for span in &spans {
-            written.extend_from_slice(data.get(from..span.start).unwrap_or_default());
-            let (now, _) = span.becomes(values.marked);
-            written.extend_from_slice(&literal(now.as_bytes()));
-            from = span.end;
-        }
-        written.extend_from_slice(data.get(from..).unwrap_or_default());
+        let respelled: Vec<Edit> = spans
+            .iter()
+            .map(|span| {
+                let (now, _) = span.becomes(values.marked);
+                Edit {
+                    start: span.start,
+                    end: span.end,
+                    with: literal(now.as_bytes()),
+                }
+            })
+            .collect();
+        let written = applied(&data, &respelled);
         let Some(rewritten) = hexadecimal::repaired(stream, &written) else {
             obstacle = Some(Because::NotBuiltYet(STREAM_WILL_NOT_RE_ENCODE));
             continue;
@@ -542,9 +544,6 @@ fn restate_the_property_lists(
                 class: Class::Marked,
                 stream: Some(id),
             });
-        }
-        if carried.is_some() {
-            out.carries_hexadecimal.insert(id);
         }
         out.streams.insert(id, rewritten);
     }
@@ -897,7 +896,7 @@ mod tests {
             number: 6,
             generation: 0,
         };
-        let restated = restate(&document, None, None, values);
+        let restated = restate(&document, None, &ContentEdits::default(), values);
         assert!(restated.streams.contains_key(&six));
         assert_eq!(restated.places(Class::Marked), 1);
         let page = ObjectId {
@@ -932,7 +931,7 @@ mod tests {
             catalog: "",
             marked: "",
         };
-        let restated = restate(&document, None, None, values);
+        let restated = restate(&document, None, &ContentEdits::default(), values);
         let list = ObjectId {
             number: 5,
             generation: 0,
@@ -960,7 +959,9 @@ mod tests {
                 catalog: "",
                 marked: "",
             };
-            restate(&document, None, None, values).catalog.is_some()
+            restate(&document, None, &ContentEdits::default(), values)
+                .catalog
+                .is_some()
         };
         assert!(!catalog("en-a"));
         assert!(catalog("en_US"));
@@ -1007,7 +1008,7 @@ mod tests {
         };
         let (restated, examined) =
             super::super::counted::during(super::super::counted::Work::PropertyExamined, || {
-                restate(&document, None, None, values)
+                restate(&document, None, &ContentEdits::default(), values)
             });
         assert_eq!(restated.rows.len(), lists, "every list is restated");
         examined

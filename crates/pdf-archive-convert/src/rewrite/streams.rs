@@ -178,41 +178,11 @@ impl Rewriter<'_> {
             count(applied, Rewrite::ExternalDataEmbedded);
             return Rewritten::Changed(embedded.clone());
         }
-        // A property list's `/Lang` respelled inside the stream: new bytes and a new `/Filter`
-        // together, so a whole stream. Asked before the hexadecimal repair because a stream both
-        // reach was respelled from the repaired bytes, so this one carries the two
-        // (`doc/adr/2067`).
-        if self.wants(Rewrite::MarkedLanguagesRestated)
-            && let Some(restated) = self.languages
-            && let Some(respelled) = restated.streams.get(&id)
-        {
-            if restated.carries_hexadecimal.contains(&id) {
-                count(applied, Rewrite::HexadecimalDigitCompleted);
-            }
-            return Rewritten::Changed(self.with_its_dictionary_rewritten(id, respelled, applied));
-        }
-        // The same shape, for the same reason: the repaired bytes, their `/Filter` and their
-        // `/Length` change together, so what crosses is a stream rather than a dictionary edit.
-        if let Some(repaired) = self.hexadecimal_repair(id) {
-            count(applied, Rewrite::HexadecimalDigitCompleted);
-            return Rewritten::Changed(self.with_its_dictionary_rewritten(id, &repaired, applied));
-        }
-        // The same shape once more: the stream written with the number this reader draws in place
-        // of each run it salvages. `super::super::as_drawn` refuses a stream either repair above
-        // also rewrites, so no stream reaching here carries two (`doc/adr/2638`).
-        if self.wants(Rewrite::RunWrittenAsDrawn)
-            && let Some(drawn) = self.as_drawn.and_then(|drawn| drawn.at.get(&id))
-        {
-            return Rewritten::Changed(self.with_its_dictionary_rewritten(id, drawn, applied));
-        }
-        // And once more for a Type 3 glyph procedure written with its font's width, which
-        // `super::super::type3_widths` refuses where any repair above also writes the stream
-        // (`doc/adr/2907`).
-        if self.wants(Rewrite::Type3WidthRestated)
-            && let Some(restated) = self.type3_widths.and_then(|restated| restated.at.get(&id))
-        {
-            count(applied, Rewrite::Type3WidthRestated);
-            return Rewritten::Changed(self.with_its_dictionary_rewritten(id, restated, applied));
+        // A content stream one or more of its repairs wrote: new bytes, a new `/Filter` and a new
+        // `/Length` together, so a whole stream, and the last repair's carries every one before it
+        // (`super::super::content_edits`).
+        if let Some(edited) = self.edited_content(id, applied) {
+            return Rewritten::Changed(self.with_its_dictionary_rewritten(id, &edited, applied));
         }
         // A metadata stream one of the packet writers edited. Asked before the two re-encodings of
         // decoded data below: a packet is edited from the same decode, so the stream it is written
@@ -242,34 +212,6 @@ impl Rewriter<'_> {
             && let Some(restated) = self.damaged_data.and_then(|restated| restated.at.get(&id))
         {
             count(applied, Rewrite::DamagedDataAsDecoded);
-            return Rewritten::Changed(self.with_its_dictionary_rewritten(id, restated, applied));
-        }
-        // And once more for an inline image's `/I` written false, which
-        // `super::super::inline_smoothing` refuses where any repair above also writes the stream
-        // (`doc/adr/3373`). Counted by entry in `count_what_has_no_place`.
-        if self.wants(Rewrite::InlineInterpolationOff)
-            && let Some(unsmoothed) = self
-                .inline_smoothing
-                .and_then(|unsmoothed| unsmoothed.at.get(&id))
-        {
-            return Rewritten::Changed(self.with_its_dictionary_rewritten(id, unsmoothed, applied));
-        }
-        // And once more for an inline image's LZW data written as Flate, which
-        // `super::super::inline_filters` refuses where any repair above also writes the stream
-        // (`doc/adr/8453`). Counted by image in `count_inline_entries`.
-        if self.wants(Rewrite::InlineFlateInsteadOfLzw)
-            && let Some(reencoded) = self
-                .inline_filters
-                .and_then(|reencoded| reencoded.at.get(&id))
-        {
-            return Rewritten::Changed(self.with_its_dictionary_rewritten(id, reencoded, applied));
-        }
-        // And once more for an integer past ISO 19005-2 section 6.1.13's bound written as a real,
-        // which `super::super::integer_reals` refuses where any repair above also writes the
-        // stream (`doc/adr/3533`). Counted by integer in `count_inline_entries`.
-        if self.wants(Rewrite::IntegerWrittenAsReal)
-            && let Some(restated) = self.integer_reals.and_then(|restated| restated.at.get(&id))
-        {
             return Rewritten::Changed(self.with_its_dictionary_rewritten(id, restated, applied));
         }
         // The font program itself, restated: a whole new stream rather than a dictionary edit,
@@ -531,6 +473,71 @@ impl Rewriter<'_> {
         None
     }
 
+    /// The content stream at `id` as the last repair that wrote it left it, each repair whose edits
+    /// it carries counted; `None` where none wrote it.
+    ///
+    /// Listed last repair first, `super::super::content_edits`' order reversed: each is made of
+    /// what the ones before it left, so the first found here carries the rest. The ones whose
+    /// places are inside the stream are counted from the preparation (`count_what_has_no_place`).
+    fn edited_content(
+        &self,
+        id: ObjectId,
+        applied: &mut BTreeMap<Rewrite, usize>,
+    ) -> Option<Object> {
+        let writers = [
+            (
+                Rewrite::IntegerWrittenAsReal,
+                self.integer_reals.map(|restated| &restated.at),
+            ),
+            (
+                Rewrite::Type3WidthRestated,
+                self.type3_widths.map(|restated| &restated.at),
+            ),
+            (
+                Rewrite::InlineFlateInsteadOfLzw,
+                self.inline_filters.map(|reencoded| &reencoded.at),
+            ),
+            (
+                Rewrite::InlineInterpolationOff,
+                self.inline_smoothing.map(|unsmoothed| &unsmoothed.at),
+            ),
+            (
+                Rewrite::RunWrittenAsDrawn,
+                self.as_drawn.map(|drawn| &drawn.at),
+            ),
+            (
+                Rewrite::MarkedLanguagesRestated,
+                self.languages.map(|restated| &restated.streams),
+            ),
+            (
+                Rewrite::HexadecimalDigitCompleted,
+                self.hexadecimal.map(|completed| &completed.at),
+            ),
+        ];
+        let mut edited = None;
+        for (rewrite, streams) in writers {
+            let Some(stream) = streams
+                .filter(|_| self.wants(rewrite))
+                .and_then(|streams| streams.get(&id))
+            else {
+                continue;
+            };
+            if matches!(
+                rewrite,
+                Rewrite::Type3WidthRestated | Rewrite::HexadecimalDigitCompleted
+            ) {
+                count(applied, rewrite);
+            }
+            edited.get_or_insert_with(|| stream.clone());
+        }
+        // Each repair starts from the decoded bytes, so a stream damaged data was decoded from is
+        // restated in the same write (`doc/adr/3462`, ADR 3522).
+        if edited.is_some() {
+            self.count_decoded_data(id, applied);
+        }
+        edited
+    }
+
     /// Counts the restatement of decoded data that another writer of the stream at `id` carried.
     fn count_decoded_data(&self, id: ObjectId, applied: &mut BTreeMap<Rewrite, usize>) {
         if self.wants(Rewrite::AsciiDataAsDecoded)
@@ -667,16 +674,6 @@ impl Rewriter<'_> {
             return None;
         }
         reencoded_through_flate(self.document, stream, dict, Cut::Refused)
-    }
-
-    /// The content stream `super::super::hexadecimal` repaired for this object, where it repaired one.
-    fn hexadecimal_repair(&self, id: ObjectId) -> Option<Object> {
-        if !self.wants(Rewrite::HexadecimalDigitCompleted) {
-            return None;
-        }
-        self.hexadecimal
-            .and_then(|completed| completed.at.get(&id))
-            .cloned()
     }
 }
 

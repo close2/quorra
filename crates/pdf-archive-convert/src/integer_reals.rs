@@ -29,9 +29,6 @@
 //! refusal for the whole document, as does a value whose magnitude is past the real bound too,
 //! and any other value of the row (a real, a string or a name past its bound), which no period
 //! answers. A requirement half answered is a requirement refused.
-//!
-//! **A stream another content repair writes is refused rather than written twice**, as
-//! `super::inline_smoothing` refuses it: the repairs are not composed.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -40,6 +37,7 @@ use pdf_model::Pages;
 use pdf_syntax::object::{Dictionary, Object, ObjectId};
 use pdf_syntax::{Document, Lexer, Token};
 
+use super::content_edits::{ContentEdits, Edit, applied};
 use super::decision::Because;
 use super::hexadecimal;
 
@@ -83,11 +81,6 @@ const NUMERIC_OPERATORS: &[&[u8]] = &[
 const STREAM_WILL_NOT_RE_ENCODE: &str = "a content stream stating an integer past ISO 19005-2 \
      section 6.1.13's bound cannot be written back: it will not re-encode, or its /DecodeParms \
      names another object that discarding the parameters would orphan";
-
-/// Why a stream another content repair also writes is not restated.
-const ALSO_ANOTHER_REPAIR: &str = "a content stream whose integers past ISO 19005-2 section \
-     6.1.13's bound are to be written as reals is also written by another repair of its content, \
-     and the two are not composed";
 
 /// What the walk of every content stream found, before the photographs are known.
 #[derive(Debug, Default)]
@@ -160,7 +153,8 @@ enum Found {
     Unanswered,
 }
 
-/// Walks every content stream the page tree and the survey reach for the values the row bounds.
+/// Walks every content stream the page tree and the survey reach, each read as `edits` leaves it,
+/// for the values the row bounds.
 ///
 /// # Errors
 ///
@@ -168,6 +162,7 @@ enum Found {
 pub(super) fn walk(
     document: &Document,
     survey: Option<&Survey>,
+    edits: &ContentEdits,
     refused: Because,
 ) -> Result<Walked, Because> {
     let survey = survey.ok_or(refused)?;
@@ -183,7 +178,7 @@ pub(super) fn walk(
     }
     let mut out = Walked::default();
     for (id, resources) in hexadecimal::streams(document, &pages, Some(survey)) {
-        let object = document.get(id);
+        let object = edits.stream(document, id);
         let Some(stream) = object.as_stream() else {
             continue;
         };
@@ -212,18 +207,19 @@ impl Walked {
 
     /// Writes every integer the walk found as the real of its value, leaving out every stream of
     /// `taken_off` — the streams a photograph of each page of `photographed` takes off its page
-    /// (`super::hexadecimal::taken_off_by`), whose values the output no longer states.
+    /// (`super::hexadecimal::taken_off_by`), whose values the output no longer states. `edits` is
+    /// what [`walk`] read, so that the offsets hold.
     ///
     /// # Errors
     ///
     /// `refused`, the row's sentence, where a stream left on its page states a value
-    /// [`Found::Unanswered`] names, or where no stream states a value past a bound at all; one of
-    /// the two sentences above where a stream cannot be written.
+    /// [`Found::Unanswered`] names, or where no stream states a value past a bound at all; the
+    /// sentence above where a stream cannot be written.
     pub(super) fn settle(
         self,
         document: &Document,
         (taken_off, photographed): (&BTreeSet<ObjectId>, &BTreeSet<ObjectId>),
-        others: &[&BTreeMap<ObjectId, Object>],
+        edits: &ContentEdits,
         refused: Because,
     ) -> Result<Restated, Because> {
         if self.unanswered.iter().any(|id| !taken_off.contains(id)) {
@@ -239,10 +235,7 @@ impl Walked {
             if taken_off.contains(&id) {
                 continue;
             }
-            if others.iter().any(|other| other.contains_key(&id)) {
-                return Err(Because::NotBuiltYet(ALSO_ANOTHER_REPAIR));
-            }
-            let object = document.get(id);
+            let object = edits.stream(document, id);
             let data = object.as_stream().and_then(|stream| {
                 document
                     .decoded_stream_data(stream)
@@ -251,7 +244,8 @@ impl Walked {
             let Some((stream, data)) = data else {
                 return Err(refused);
             };
-            let written = with_periods(&data, &periods);
+            let added: Vec<Edit> = periods.iter().map(|at| Edit::added(*at, b".")).collect();
+            let written = applied(&data, &added);
             let replacement = hexadecimal::repaired(stream, &written)
                 .ok_or(Because::NotBuiltYet(STREAM_WILL_NOT_RE_ENCODE))?;
             out.written_at.insert(id, periods.len());
@@ -300,19 +294,6 @@ fn states_a_wide_value(value: &Object, depth: usize) -> bool {
             .any(|(_, item)| states_a_wide_value(item, depth.saturating_add(1))),
         _ => false,
     }
-}
-
-/// `data` with a period after each offset of `periods`, every other byte as it was.
-fn with_periods(data: &[u8], periods: &[usize]) -> Vec<u8> {
-    let mut written = Vec::with_capacity(data.len().saturating_add(periods.len()));
-    let mut from = 0;
-    for &at in periods {
-        written.extend_from_slice(data.get(from..at).unwrap_or_default());
-        written.push(b'.');
-        from = at;
-    }
-    written.extend_from_slice(data.get(from..).unwrap_or_default());
-    written
 }
 
 /// The values past one of the row's bounds in one decoded content stream, as [`Found`] says.
@@ -484,7 +465,8 @@ mod tests {
             panic!("both wide operands are answered");
         };
         assert_eq!(periods.len(), 2, "the bound itself is within the bound");
-        let written = with_periods(data, &periods);
+        let added: Vec<Edit> = periods.iter().map(|at| Edit::added(*at, b".")).collect();
+        let written = applied(data, &added);
         assert_eq!(written.len(), data.len().saturating_add(2));
         let without: Vec<u8> = written
             .iter()

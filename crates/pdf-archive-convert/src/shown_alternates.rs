@@ -40,6 +40,7 @@
 
 use std::collections::BTreeMap;
 
+use super::decision::{Loss, Losses};
 use pdf_model::optional_content::{Audience, OptionalContent, Purpose, Visibility};
 use pdf_syntax::Document;
 use pdf_syntax::object::{Dictionary, Object, ObjectId};
@@ -62,6 +63,22 @@ pub(super) struct Shown {
     /// Whether some image printed differently from what the window showed, so that the printed
     /// rendition is gone from the archive.
     pub(super) printed_differs: bool,
+    /// Whether some image states `/OPI`, the picture a prepress server would have put in its place.
+    pub(super) states_opi: bool,
+}
+
+impl Shown {
+    /// What removing the two entries costs this document.
+    pub(super) fn losses(&self) -> Losses {
+        let mut losses = Losses::default();
+        if self.printed_differs {
+            losses = losses.with(Loss::PrintedRendition);
+        }
+        if self.states_opi {
+            losses = losses.with(Loss::PostscriptForPrint);
+        }
+        losses
+    }
 }
 
 /// Every image `XObject` whose image the window draws is one of its alternates, and whether paper
@@ -84,6 +101,7 @@ pub(super) fn prepare(document: &Document) -> Shown {
         let image = subtype
             .as_name()
             .is_some_and(|name| name.as_bytes() == b"Image");
+        shown.states_opi |= image && stream.dict.get("OPI").is_some();
         // Steps a) and b) answer a base image stating `/OC` from the base alone.
         if !image || stream.dict.get("OC").is_some() {
             continue;

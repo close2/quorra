@@ -76,7 +76,8 @@ and handed in as data. The second is *judging*: the validator holds the document
 every requirement it fails gets one decision. The third is *doing*: the decisions become rewrites of
 the document's objects, a removal, a fact the operator supplied, or a page appended. The fourth is
 *checking*: the output is validated again, and where the conversion built content no earlier pass
-saw it is converted once more. The fifth is *telling*: the report, for a person and for a program,
+saw it is converted once more, or in rounds where a requirement fails at more places than one check
+lists. The fifth is *telling*: the report, for a person and for a program,
 and the file's own history.
 
 ```mermaid
@@ -89,7 +90,7 @@ flowchart TD
     REFUSE["a decision that does not proceed: refused by name, nothing written"]
     NOSOURCE["a source with none of its pages, a declined structure, an unstatable loss,<br/>a source asked attached whole and not attached:<br/>Err(Refusal::Reconstructed), exit 4, nothing written<br/>ADR 2670, ADR 2502, ADR 2596, ADR 9166"]
     APPLY["stage 3: the remedy<br/>pdf-archive-convert/src/rewrite.rs and the remedy modules<br/>ADR 0927, ADR 1014"]
-    SETTLE["stage 4: the output held to the target, and settled<br/>pdf-archive-convert/src/settle.rs<br/>ADR 2534"]
+    SETTLE["stage 4: the output held to the target, and settled<br/>pdf-archive-convert/src/settle.rs<br/>ADR 2534, ADR 9856"]
     REPORT["stage 5: the report and the file's history<br/>pdf-archive-convert/src/report.rs, pdf-model/src/xmp.rs"]
     TOOLS["a pass that needs an external program returns the request; the caller runs it and converts again<br/>pdf-transform/src/executor.rs"]
 
@@ -118,7 +119,7 @@ flowchart TD
 `crates/pdf-archive-convert/src/settle.rs`, `crates/pdf-archive-convert/src/report.rs`,
 `crates/quorra-transform/src/bin/quorra-transform.rs`, `crates/pdf-archive-convert/src/toml.rs`,
 `crates/pdf-transform/src/executor.rs`, `crates/pdf-model/src/xmp.rs`, ADR 0927, ADR 0947, ADR
-1014, ADR 1942, ADR 1954, ADR 2502, ADR 2534, ADR 2596, ADR 2670, ADR 5725, ADR 9102, ADR 9135 and ADR 9166.
+1014, ADR 1942, ADR 1954, ADR 2502, ADR 2534, ADR 2596, ADR 2670, ADR 5725, ADR 9102, ADR 9135, ADR 9166 and ADR 9856.
 Redraw it when a stage is added
 or two merge — RFC 0014's ordered answer is the first candidate — when an output is written without
 being validated again, or when `convert` starts a process of its own. The rule it draws — **nothing is
@@ -271,7 +272,7 @@ about each one?
 
 `crates/pdf-archive-convert/src/lib.rs::convert` is the converter's own entry (ADR 5725): it
 opens the source and asks the policy through `crates/pdf-transform/src/lib.rs::open_and_consult`,
-as every verb of the seam is asked, and runs `run_pass` with settling allowed. Before
+as every verb of the seam is asked, and runs `run_pass` as `Pass::Source`. Before
 anything is judged, `refuse_a_document_holding_none_of_its_pages` refuses a source whose page tree
 counts pages and holds none (ADR 2670), and `rebuild_a_declined_structure` asks whether the
 source states its catalog and page tree at all; one that does not is refused unless the profile
@@ -297,7 +298,13 @@ rebuilt document to decide over (ADR 9135).
    over `pdf_model::pdfua::Unshown::PartNotMet`, which carries the findings and their tolerances
    (`pdfua::Shortfall`, ADR 7853) and cuts a tolerated one as any other. **Nothing in the converter re-reads ISO 19005**; a requirement the validator
    cannot see is one the converter cannot answer. The invoice fails eight of the requirements
-   PDF/A-2b binds and meets 154.
+   PDF/A-2b binds and meets 154. **What a repair edits then has a number.** Every rewrite of stage 3
+   finds its object by number, and ISO 32000-2 §7.3.10 lets a file write the same dictionary inside
+   the array or entry that holds it. So where the source fails,
+   `crates/pdf-archive-convert/src/numbered.rs::numbered` gives a number to each such dictionary a
+   failed requirement's repair has to find (an annotation, a field, a chained action, a structure
+   element, a font, a graphics state, a file specification), and everything below reads the document
+   that results, judged again (ADR 9853). The invoice has none, and is read as it is.
 2. **A source that already conforms is copied, not rewritten** — where its verdict is `Conforms`,
    its structure was read as written (no `recovered-structure`), `copied_whole` finds nothing in
    its trailer the archive may not carry, and it claims no PDF/UA conformance it does not meet
@@ -315,8 +322,9 @@ rebuilt document to decide over (ADR 9135).
    the phases the rest read from, in the order each reads the one before (ADR 8789):
    `Destinations` (the destination profiles, the intent and the press), `Surveyed` (the one walk
    of the content streams, where anything asks for it), `Definitions` (the resources defined, and
-   the font row a definition raises), `ColourDefaults`, `StreamRepairs` and `InlineRepairs` (each
-   repair kept from a stream an earlier one writes), `PacketEdits` (the XMP packet's editors), and
+   the font row a definition raises), `ColourDefaults`, `StreamRepairs` and `InlineRepairs` (the
+   repairs of content streams, each made over what the ones before it left in one
+   `crates/pdf-archive-convert/src/content_edits.rs::ContentEdits`, ADR 9855), `PacketEdits` (the XMP packet's editors), and
    `AnnotationReads` (the section 6.3 removals and what reads them, none taking an object number,
    so all prepared ahead of the additions that do, ADR 8847); and, where they always stood among the
    additions, `NamedLosses` (the losses the packet's history names, each but ADR 9818's a condition of its rewrite)
@@ -398,7 +406,10 @@ rebuilt document to decide over (ADR 9135).
    absent from it, because the refusal would cost the document's holder more than the entry does:
    a language tag kept, a damaged program no page shows, a destination profile, a transfer function
    kept as a file, and an annotation hidden only under the pointer (`Prepared::absent_from_the_history`,
-   ADR 9818). And where the profile answered the row's own site `stop`, a loss some other row
+   ADR 9818). Before a document is refused for that want, `with_a_packet_that_takes_the_history` asks
+   for a packet that can take the entry: a history that says nothing is replaced by a sequence, and
+   otherwise every decision is taken again with a fresh packet in the producer's place, which stands
+   only where the profile's own answer for a packet that cannot be kept lets it (ADR 9854). And where the profile answered the row's own site `stop`, a loss some other row
    authorised is unauthorised here (`as_the_site_was_answered`, ADR 9554). The three tables are per-family slices under `crates/pdf-archive-convert/src/decision/`;
    `REMEDIES` and `WRITER_EMITS` are concatenated into one array each, and the refused-by-name rows
    are read through the slices, because a `Because` can carry the error behind it and so is not
@@ -472,6 +483,7 @@ flowchart TD
     RUN["pdf-archive-convert/src/lib.rs::run_pass"]
     REBUILD["rebuild_a_declined_structure<br/>ADR 2502, loss recovered-structure"]
     CHECK["pdf_archive::check: Examination, table::binding, one Judgement per requirement<br/>pdf-archive/src/lib.rs, pdf-archive/src/report.rs"]
+    NUMBERED["numbered.rs::numbered: a number for each direct dictionary a failed row's repair edits<br/>ADR 9853"]
     CONFORMS["Verdict::Conforms, structure as written, copied_whole, no unmet PDF/UA claim: copy_the_source"]
     PREPARED["Prepared::of: one Result per construction, the XMP packet among them<br/>(pdf-archive-convert/src/prepare/metadata.rs::the_packet: one xmpMM:History entry per recorded action;<br/>unless_recorded withdraws a remedy the packet cannot record)<br/>pdf-archive-convert/src/prepare.rs; Remedies::of for derive, supply, fetch"]
     EACH["decide_every_failure: for each Failed or raised judgement, departures skipped"]
@@ -489,7 +501,7 @@ flowchart TD
     REBUILD -->|"the rebuilt file would carry a stream §7.6's decryption refused<br/>ADR 9135"| REFUSED
     CHECK --> CONFORMS
     RESTATED["losses_decided_per_document: a stated per-document loss taken, Prepared::of again<br/>ADR 6973"]
-    CHECK --> PREPARED --> RESTATED --> EACH
+    CHECK -->|"fails"| NUMBERED --> PREPARED --> RESTATED --> EACH
     EACH --> FILE
     FILE -->|"None"| CONFIGURED
     FILE -->|"Some"| MET
@@ -518,7 +530,8 @@ flowchart TD
 2596, ADR 2670, ADR 5725, ADR 6269, ADR 6597, ADR 6629, ADR 6653, ADR 6686, ADR 6774, ADR 6798
 ADR 6973, ADR 7294, ADR 7382, ADR 7445, ADR 7509, ADR 7621, ADR 7725, ADR 7789, ADR 7853, ADR
 8333, ADR 8437, ADR 8453, ADR 8485, ADR 8621, ADR 8653, ADR 8733, ADR 8768, ADR 8773, ADR 8789, ADR
-8805, ADR 8847, ADR 8863, ADR 8871, ADR 8879, ADR 9134, ADR 9135, ADR 9166, ADR 9167, ADR 9278, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9553, ADR 9554, ADR 9583, ADR 9815 and ADR 9818.
+8805, ADR 8847, ADR 8863, ADR 8871, ADR 8879, ADR 9134, ADR 9135, ADR 9166, ADR 9167, ADR 9278, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9553, ADR 9554, ADR 9583, ADR 9815, ADR 9818, ADR 9853, ADR 9854 and ADR 9855,
+`crates/pdf-archive-convert/src/numbered.rs` and `crates/pdf-archive-convert/src/content_edits.rs`.
 Redraw it when a refusal joins or leaves the routes outside the decision list, when the
 decision table stops being one answer per requirement, when a sixth kind of *no* joins `Because`,
 when the configured answer stops coming before the table's, when a fifth place answers a
@@ -572,13 +585,23 @@ The remedies come in five shapes, and they differ by what happens to the documen
    function the window draws it with, before the flag goes (ADR 9773). Even a
    producer's content stream moves where no mark can: an inline image's LZW data is written as one
    `FlateDecode` inside its own `BI` … `EI`, every decoded byte the same and nothing outside the
-   image touched (`crates/pdf-archive-convert/src/inline_filters.rs`, ADR 8453). The
+   image touched (`crates/pdf-archive-convert/src/inline_filters.rs`, ADR 8453). One stream may need
+   several such repairs, so all of them write through one editor, in a fixed order, each reading the
+   bytes the last one left; what no repair answers is left to a photograph of the page, so a page
+   keeps its text wherever a repair suffices (`crates/pdf-archive-convert/src/content_edits.rs`,
+   ADR 9855). At part 4 the information dictionary's strings move into the packet, where a string's
+   trailing zero bytes, a program's own terminator, are left off and counted, and any other byte its
+   encoding gives no character is named (`crates/pdf-archive-convert/src/prepare/text_bytes.rs`,
+   ADR 9857). The
    `Stated` ones carry ADR 0927's condition: what was written is reported.
 2. **A removal**, authorised as a `Loss`. The image's `/Interpolate` is written false
    (`crates/pdf-archive-convert/src/smoothing.rs` records it); transfer functions, page
    boundaries, actions and annotations a target forbids leave by the same route, each in its own
    module (`crates/pdf-archive-convert/src/transfer.rs`,
    `crates/pdf-archive-convert/src/boundaries.rs`, `crates/pdf-archive-convert/src/actions.rs`).
+   What a file states only for a printer, PostScript or an `/OPI` entry, leaves under the loss
+   `postscript-for-print`: no page looks different on a screen, and whoever prints the source would
+   have had something else (`decision.rs::PostscriptForPrint`, ADR 9858).
    The actions a removed one was followed by take its place, and an action object that two holders
    would then need followed by different ones stops the conversion (ADR 9777).
    A removal takes only what its reason is about: an annotation whose flags fail only by an
@@ -763,7 +786,9 @@ flowchart TD
 `crates/pdf-model/src/appearance.rs`, `crates/pdf-archive-convert/src/inline_filters.rs`,
 `crates/pdf-archive-convert/src/prepare/history_entries.rs`, `crates/pdf-archive-convert/src/xfdf.rs`, ADR 0927, ADR 1014, ADR
 1123, ADR 1285, ADR 2130, ADR 2306, ADR 2394, ADR 2516, ADR 2518, ADR 2562, ADR 2600, ADR 2747, ADR 3358, ADR 4065, ADR 6629,
-ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197, ADR 7229, ADR 7382, ADR 8453, ADR 8501, ADR 8621, ADR 8677, ADR 8701, ADR 8733, ADR 8773, ADR 8878, ADR 9102, ADR 9134, ADR 9166, ADR 9167, ADR 9278, ADR 9407, ADR 9431, ADR 9447, ADR 9601, ADR 9471, ADR 2820, ADR 9487, ADR 9551, ADR 9552, ADR 9592, ADR 9593, ADR 9594, ADR 9597, ADR 9773, ADR 9775, ADR 9777, ADR 9815, ADR 9816 and ADR 9818, `crates/pdf-archive-convert/src/attach.rs`,
+ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197, ADR 7229, ADR 7382, ADR 8453, ADR 8501, ADR 8621, ADR 8677, ADR 8701, ADR 8733, ADR 8773, ADR 8878, ADR 9102, ADR 9134, ADR 9166, ADR 9167, ADR 9278, ADR 9407, ADR 9431, ADR 9447, ADR 9601, ADR 9471, ADR 2820, ADR 9487, ADR 9551, ADR 9552, ADR 9592, ADR 9593, ADR 9594, ADR 9597, ADR 9773, ADR 9775, ADR 9777, ADR 9815, ADR 9816, ADR 9818, ADR 9855, ADR 9857 and ADR 9858, `crates/pdf-archive-convert/src/attach.rs`,
+`crates/pdf-archive-convert/src/content_edits.rs`, `crates/pdf-archive-convert/src/prepare/text_bytes.rs`,
+`crates/pdf-archive-convert/src/decision.rs`,
 `crates/pdf-archive-convert/src/halftones.rs`, `crates/pdf-archive-convert/src/unshown_programs.rs`,
 `crates/pdf-archive-convert/src/rejected_destination.rs`, ADR 1270. Redraw it when a page stating a loss may carry text that
 is neither a fact computed from the file nor the fixed vocabulary, when a remedy other than
@@ -783,17 +808,25 @@ the decision table cannot see.
 The invoice's first output fails it: the constructed appearance names an unembedded `/Helv`, so
 `fonts/font-programs-embedded` fails again, at a font the first pass never surveyed. ADR 2534's
 answer is the converter's own: **the output is converted once more, as a source of its own, under
-the same plan.** `crates/pdf-archive-convert/src/settle.rs::second_conversion` opens the first
-output and runs `run_pass` over it with settling cleared — one extra pass and no more, so no input
+the same plan.** `crates/pdf-archive-convert/src/settle.rs::converted_again` opens the first
+output and runs `run_pass` over it as `Pass::Once` — one extra pass and no more, so no input
 can deepen it — writing to memory sinks only; the constructed stream is now ordinary content, and
 the font pass embeds Liberation Sans for `Helv` without a second implementation. The second output
-is taken only where settling is allowed, the first output does not stand, and one of three things
+is taken only where the conversion is the one asked for (`Pass::Source`), the first output does not stand, and one of three things
 is true — the conversion constructed appearances, the output fails a requirement the source met (a
 regression), or a requirement this pass changed something for still fails — and the second output
 stands. `settle::fold` adds everything the second pass decided, wrote and took away
 to the first pass's report, a requirement both passes decided keeping both decisions because either
 may cost a loss the other does not (`Decided::again`, ADR 9595), and the `Conversion`'s `settled`
 field names each requirement it answered.
+
+**A source failing one requirement at more places than one check lists is answered in rounds.** The
+list stops at `pdf_archive::MAX_NAMED` places, so that a hostile file cannot make it as long as it
+likes. A conversion answers the places listed, the check of its output lists the next ones, and
+`converted_again` runs as `Pass::Round` until the output stands. `settle::Rounds` bounds how many
+rounds there are and how many bytes they read, and ends them where they stop reducing what fails;
+past a bound the document is refused and the sentence names the bound (ADR 9856). A round's output
+may still fail, so it goes only to the next round and never to the caller's sink.
 
 Then the last two checks. `stands_as_departed` is `conforms`, which is the strict verdict (a failure
 the ecosystem tolerates still fails it, ADR 7509), narrowed only by a departure the
@@ -807,14 +840,18 @@ flowchart TD
     BYTES["the converted bytes"]
     HOLD["hold_the_output_to_the_target<br/>Document::open, pdf_archive::check at the same target"]
     ACHIEVED["Achieved: conforms, still_failing, regressions"]
-    SETTLE{"settling allowed, the first output does not stand, and<br/>appearances constructed, a regression, or a changed row still failing?"}
-    SECOND["settle.rs::second_conversion: run_pass over the output, settling cleared<br/>ADR 2534"]
+    SETTLE{"Pass::Source, the first output does not stand, and<br/>appearances constructed, a regression, or a changed row still failing?"}
+    LISTED{"did the source fail at more places than one check lists?"}
+    ROUNDS["settle.rs::Rounds: converted_again as Pass::Round, until the output stands or a bound is met<br/>ADR 9856"]
+    SECOND["settle.rs::converted_again: run_pass over the output as Pass::Once<br/>ADR 2534"]
     FOLD["settle::fold: Conversion.settled, and every record of the second pass<br/>ADR 9595"]
     STANDS{"stands_as_departed and no signature remains?"}
     WRITE["the sink: the one file"]
     REFUSED["report.refused: declined_output names what still fails"]
 
-    BYTES --> HOLD --> ACHIEVED --> SETTLE
+    BYTES --> HOLD --> ACHIEVED --> LISTED
+    LISTED -->|"no"| SETTLE
+    LISTED -->|"yes"| ROUNDS --> FOLD
     SETTLE -->|"yes, and the second stands"| SECOND --> FOLD --> STANDS
     SETTLE -->|"no"| STANDS
     STANDS -->|"yes"| WRITE
@@ -823,9 +860,9 @@ flowchart TD
 
 **Maintenance note.** Depends on: `crates/pdf-archive-convert/src/lib.rs`,
 `crates/pdf-archive-convert/src/settle.rs`, `crates/pdf-archive-convert/src/report.rs`,
-`crates/pdf-archive/src/lib.rs`, ADR 0947, ADR 2534, ADR 2795, ADR 2803 and ADR 9595. Redraw it when a
+`crates/pdf-archive/src/lib.rs`, ADR 0947, ADR 2534, ADR 2795, ADR 2803, ADR 9595 and ADR 9856. Redraw it when a
 second pass may run for a
-reason other than those three, when settling may nest, or when a file can be written
+reason other than those three or a list cut short, when settling may nest, or when a file can be written
 whose output verdict was not taken.
 
 ## Stage 5 — the report, and the file's own history (`pdf-archive-convert`, `pdf-model`)
@@ -1009,7 +1046,7 @@ cargo run -p quorra-transform --bin quorra-transform -- archive doc/teaching/fix
 cargo run -p quorra-transform --bin quorra-transform -- archive doc/teaching/fixtures/invoice.pdf --to 2b --profile at-least-a-scan -o invoice-2b.pdf --report=json
 ```
 
-The first exits 0, writes `invoice-2b.pdf` and prints stage 5's report on the error stream, from
+The first exits 3, for its `image-smoothing`, writes `invoice-2b.pdf` and prints stage 5's report on the error stream, from
 *PDF/A-2b: 154 of the requirements this file was held to were already met* to *the output was held
 to PDF/A-2b again and conforms, over 162 requirements* and the ten not checked; veraPDF's
 `--flavour 2b` finds the output compliant. The second exits 4, writes nothing, and prints the

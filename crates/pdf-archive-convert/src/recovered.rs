@@ -438,7 +438,7 @@ fn build(
 ///
 /// The serializer is the one reader that knows which of the source's objects the rebuilt file
 /// reaches, so it is asked whether one of them is a stream held empty (ADR 9102, ADR 9135).
-fn written(
+pub(super) fn written(
     assembly: &Assembly<'_>,
     version: pdf_syntax::Version,
     options: Options,

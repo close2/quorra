@@ -880,12 +880,15 @@ pub(super) struct PageResources {
 }
 
 /// The requirement [`page_resources`] answers at a page's own content stream.
-const EXPLICIT_RESOURCES: &str = "graphics/content-streams-have-an-explicit-resources-dictionary";
+pub(super) const EXPLICIT_RESOURCES: &str =
+    "graphics/content-streams-have-an-explicit-resources-dictionary";
 
 /// How many bytes of inherited resource dictionaries one conversion copies onto pages.
 ///
-/// A dictionary written directly inside a page tree node is not an object a page can name, so
-/// each page given it carries a copy, and a node over many pages multiplies the output by them.
+/// A dictionary written directly inside a page tree node is given a number before anything here is
+/// asked (`super::numbered`), and its pages then share the one object. Where that pass could not
+/// write the source again, a page cannot name the dictionary, so each page given it carries a copy,
+/// and a node over many pages multiplies the output by them.
 /// The same figure as `super::reader_resources::MAX_COPIED_BYTES` for the copies of forms, and
 /// for the same reason: it is far above what a document of honest size copies, and below what a
 /// hostile tree of one large direct dictionary over a hundred thousand pages would.
@@ -900,14 +903,16 @@ const VALUE_WEIGHT: usize = 48;
 /// Why the pages inheriting a direct dictionary were not given their copies.
 const COPIES_OVER_BUDGET: &str = "pages of this file that name resources state none of their \
      own and inherit a resources dictionary written directly inside a node of the page tree, \
-     which a page cannot name and so is given as a copy; the copies together would pass the \
-     32 MiB this conversion writes of them";
+     which a page cannot name and so is given as a copy, because this file could not be written \
+     again with the dictionary an object of its own; the copies together would pass the 32 MiB this \
+     conversion writes of them";
 
 /// Why the pages inheriting a direct dictionary were not given a default colour space.
 const DEFAULTS_OVER_BUDGET: &str = "a default colour space has to be written into each page's own \
      resources dictionary, and pages of this file state none of their own and inherit one written \
-     directly inside a node of the page tree, which a page cannot name and so is given as a copy; \
-     the copies together would pass the 32 MiB this conversion writes of them";
+     directly inside a node of the page tree, which a page cannot name and so is given as a copy, \
+     because this file could not be written again with the dictionary an object of its own; the \
+     copies together would pass the 32 MiB this conversion writes of them";
 
 /// Every page that is to be given the resources dictionary it already inherits.
 ///

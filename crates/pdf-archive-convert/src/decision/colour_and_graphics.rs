@@ -246,21 +246,23 @@ pub(super) const REMEDIES: &[Remedy] = &[
         requirement: "graphics/no-image-alternates-or-opi",
         answer: Answer::Mechanical(Rewrite::ImageAlternatesAndOpi),
     },
-    // ISO 19005-2 section 6.2.9.1, ISO 19005-4 section 6.2.8.1.
+    // ISO 19005-2 section 6.2.9.1, ISO 19005-4 section 6.2.8.1. This row and the two after it take
+    // what the file states for a printer and no window shows: every page keeps its picture, and
+    // what a PostScript printer or a prepress server would have drawn is the loss (ADR 9858).
     Remedy {
         requirement: "graphics/no-form-xobject-opi",
-        answer: Answer::Mechanical(Rewrite::FormOpi),
+        answer: Answer::Loses(Loss::PostscriptForPrint, Rewrite::FormOpi),
     },
     // ISO 19005-2 section 6.2.9.1's other two keys, which part 4 does not state because PDF 2.0
     // defines neither.
     Remedy {
         requirement: "graphics/no-postscript-passthrough-in-a-form-xobject",
-        answer: Answer::Mechanical(Rewrite::FormPostScript),
+        answer: Answer::Loses(Loss::PostscriptForPrint, Rewrite::FormPostScript),
     },
     // ISO 19005-2 section 6.2.9.3.
     Remedy {
         requirement: "graphics/no-postscript-xobjects",
-        answer: Answer::Mechanical(Rewrite::PostScriptXObject),
+        answer: Answer::Loses(Loss::PostscriptForPrint, Rewrite::PostScriptXObject),
     },
     // ISO 19005-2 section 6.2.3, ISO 19005-4 section 6.2.3: the entries of one `OutputIntents`
     // array name one profile object. Mechanical because the preparation performs it only where
@@ -690,10 +692,13 @@ pub(super) const CONDITIONAL: &[(&str, Conditional)] = &[
     ),
     // ISO 19005-2 section 6.2.8.1, ISO 19005-4 section 6.2.7.1: removing `/Alternates` is
     // mechanical, or states the alternate the window drew in the base's place, and where paper
-    // drew another image it is `printed-rendition` (`doc/adr/4187`).
+    // drew another image it is `printed-rendition` (`doc/adr/4187`). An `/OPI` that goes with it is
+    // `postscript-for-print` (ADR 9858).
     (
         "graphics/no-image-alternates-or-opi",
-        Conditional::PerDocument(Losses::one(Loss::PrintedRendition)),
+        Conditional::PerDocument(
+            Losses::one(Loss::PrintedRendition).with(Loss::PostscriptForPrint),
+        ),
     ),
 ];
 

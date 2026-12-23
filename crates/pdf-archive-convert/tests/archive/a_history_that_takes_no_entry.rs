@@ -1,20 +1,31 @@
-//! A packet that takes no `xmpMM:History` entry does not cost its document the conversion: the
-//! rewrite is made, and the report says which rewrites the file's own history does not name
-//! (`doc/adr/9818`).
+//! A packet that takes no `xmpMM:History` entry does not cost its document the conversion.
 //!
-//! The packets here state a History that is no sequence an entry could be added to. Each states the
-//! identification its target asks for, so that nothing but the entry asks for the packet to change.
+//! Where the history says nothing, it gives way to one holding the entry (`doc/adr/9854`). Where it
+//! says something in a form no entry can be added to, the producer's packet stays, the rewrite is
+//! made, and the report says which rewrites the file's own history does not name (`doc/adr/9818`).
+//!
+//! Each packet states the identification its target asks for, so that nothing but the entry asks for
+//! the packet to change.
 
 use super::*;
 use pdf_archive_convert::ArchivePlan;
 
-/// Three statements of a history no entry can be added to. A part 2 document states the first
-/// alone: the others are a value the property's schema does not give it (ISO 19005-2 section
-/// 6.6.2.3.1) and one property stated twice (section 6.6.2.1), each a requirement of its own.
-const HISTORIES: [&str; 3] = [
+/// Three statements of a history that records nothing. A part 2 document states the first alone: the
+/// others are a value the property's schema does not give it (ISO 19005-2 section 6.6.2.3.1) and one
+/// property stated twice (section 6.6.2.1), each a requirement of its own.
+const EMPTY: [&str; 3] = [
     "<xmpMM:History><rdf:Seq/></xmpMM:History>",
     "<xmpMM:History/>",
     "<xmpMM:History><rdf:Seq></rdf:Seq></xmpMM:History>\
+     <xmpMM:History><rdf:Seq></rdf:Seq></xmpMM:History>",
+];
+
+/// Two that record something and are no one sequence, which part 4 alone lets a packet state.
+const NO_SEQUENCE: [&str; 2] = [
+    "<xmpMM:History>made by hand</xmpMM:History>",
+    "<xmpMM:History><rdf:Seq><rdf:li xmlns:stEvt=\"http://ns.adobe.com/xap/1.0/sType/ResourceEvent#\" \
+     rdf:parseType=\"Resource\"><stEvt:action>made</stEvt:action>\
+     <stEvt:when>2016-04-05T13:19:21+01:00</stEvt:when></rdf:li></rdf:Seq></xmpMM:History>\
      <xmpMM:History><rdf:Seq></rdf:Seq></xmpMM:History>",
 ];
 
@@ -43,28 +54,45 @@ fn packet(target: Target, history: &str) -> Packet {
     ))
 }
 
-/// `source` converts under `plan` with each of [`HISTORIES`], and the report names `rewrite` as one
-/// the file's history does not.
-fn assert_made_and_said(source: impl Fn(Packet) -> Vec<u8>, plan: &ArchivePlan, rewrite: Rewrite) {
-    let stated = match plan.target {
-        Target::Two(_) => &HISTORIES[..1],
-        Target::Four(_) => &HISTORIES[..],
+/// `source` converts under `plan` with each of [`EMPTY`], its history naming `said`, and with each of
+/// [`NO_SEQUENCE`], the report naming `rewrite` as one the file's history does not.
+fn assert_made_and_said(
+    source: impl Fn(Packet) -> Vec<u8>,
+    plan: &ArchivePlan,
+    (rewrite, said): (Rewrite, &str),
+) {
+    let (empty, stated) = match plan.target {
+        Target::Two(_) => (&EMPTY[..1], &NO_SEQUENCE[..0]),
+        Target::Four(_) => (&EMPTY[..], &NO_SEQUENCE[..]),
     };
-    for history in stated {
+    let converted = |history: &str| {
         let (report, output) = convert_with_plan(&source(packet(plan.target, history)), plan);
         let text = conversion(&report).render();
         let output = output.unwrap_or_else(|| panic!("{history}: {text}"));
         let held = holds(&output, plan.target);
         assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
-        assert_eq!(
-            conversion(&report).absent_from_the_history,
-            BTreeSet::from([rewrite]),
-            "{text}"
-        );
+        let replaced = &conversion(&report).replaced_packets;
+        assert!(replaced.is_empty(), "the producer's packet stays: {text}");
+        let packet = String::from_utf8(document_packet(&output)).expect("UTF-8");
+        (
+            conversion(&report).absent_from_the_history.clone(),
+            text,
+            packet,
+        )
+    };
+    for history in empty {
+        let (absent, text, packet) = converted(history);
+        assert_eq!(absent, BTreeSet::new(), "{history}: {text}");
+        assert!(packet.contains(said), "{history}: {packet}");
+    }
+    for history in stated {
+        let (absent, text, packet) = converted(history);
+        assert_eq!(absent, BTreeSet::from([rewrite]), "{history}: {text}");
         assert!(
             text.contains("its own history does not name 1 rewrite(s)"),
             "{text}"
         );
+        assert!(packet.contains("made"), "{history}: {packet}");
     }
 }
 
@@ -90,7 +118,7 @@ fn a_producers_language_tag_is_written() {
             .build()
         },
         &plan(Target::Two(Level::A), Authorisations::default()),
-        Rewrite::CatalogLanguageRestated,
+        (Rewrite::CatalogLanguageRestated, "6.7.4"),
     );
 }
 
@@ -105,7 +133,7 @@ fn a_damaged_program_no_page_shows_is_removed() {
                 ..Authorisations::default()
             },
         ),
-        Rewrite::UnshownProgramRemoved,
+        (Rewrite::UnshownProgramRemoved, "unshown-damaged-program"),
     );
 }
 
@@ -119,7 +147,7 @@ fn a_destination_profile_is_moved_to_the_default_colour_space() {
             )
         },
         &plan(Target::Two(Level::B), Authorisations::default()),
-        Rewrite::DestinationProfileReplaced,
+        (Rewrite::DestinationProfileReplaced, "destination"),
     );
 }
 
@@ -132,7 +160,7 @@ fn a_transfer_function_kept_as_a_file_is_removed() {
     assert_made_and_said(
         |metadata| a_transfer_function_drawn_both_ways::three_pages_with("TR", metadata),
         &plan_from(row, target),
-        Rewrite::TransferFunctionRemoved,
+        (Rewrite::TransferFunctionRemoved, "transfer"),
     );
 }
 
@@ -167,6 +195,6 @@ fn an_annotation_hidden_on_hover_alone_stays() {
             authorised: config.authorisations(target),
             ..plan_from(&rows, target)
         },
-        Rewrite::AnnotationFlagsByShape,
+        (Rewrite::AnnotationFlagsByShape, "hidden-on-hover"),
     );
 }

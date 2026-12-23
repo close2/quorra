@@ -1872,6 +1872,14 @@ fn a_source_later_than_the_standard_is_refused_at_part_two_by_a_sentence_true_of
     }
 }
 
+/// The authorisation of the one loss `postscript-for-print` (ADR 9858).
+fn print_statements_go() -> Authorisations {
+    Authorisations {
+        postscript_for_print: true,
+        ..Authorisations::default()
+    }
+}
+
 #[test]
 fn an_images_alternates_and_opi_are_removed() {
     // ISO 19005-4 section 6.2.7.1 forbids both keys on an image XObject.
@@ -1888,10 +1896,13 @@ fn an_images_alternates_and_opi_are_removed() {
         ..Conforming::default()
     }
     .build();
-    let (report, output) = to_part_four(&source);
+    let (report, output) = convert(&source, Target::Four(Flavour::Plain), print_statements_go());
     assert_eq!(
         decision(&report, "graphics/no-image-alternates-or-opi"),
-        Decision::Mechanical(Rewrite::ImageAlternatesAndOpi)
+        Decision::Authorised {
+            losses: Losses::one(Loss::PostscriptForPrint),
+            rewrite: Rewrite::ImageAlternatesAndOpi,
+        }
     );
     let output = output.expect("the document converts");
     let held = holds(&output, Target::Four(Flavour::Plain));
@@ -1980,6 +1991,7 @@ fn image_interpolation_is_a_loss_and_needs_authorising() {
         cmyk_by_formula: false,
         grey_as_the_press_black: false,
         printed_rendition: false,
+        postscript_for_print: false,
         unmapped_structure_type: false,
         unmapped_structure_type_stated: false,
         associated_file_relationship: false,
@@ -2176,6 +2188,7 @@ fn an_annotation_stating_no_flags_is_made_printable_only_with_authorisation() {
         cmyk_by_formula: false,
         grey_as_the_press_black: false,
         printed_rendition: false,
+        postscript_for_print: false,
         unmapped_structure_type: false,
         unmapped_structure_type_stated: false,
         associated_file_relationship: false,
@@ -2592,6 +2605,7 @@ fn a_property_its_own_schema_does_not_define_is_removed_only_with_authorisation(
         cmyk_by_formula: false,
         grey_as_the_press_black: false,
         printed_rendition: false,
+        postscript_for_print: false,
         unmapped_structure_type: false,
         unmapped_structure_type_stated: false,
         associated_file_relationship: false,
@@ -3913,11 +3927,14 @@ fn a_form_xobjects_opi_and_postscript_passthrough_are_removed() {
         ..Conforming::part_two()
     }
     .build();
-    let (report, output) = convert(&source, Target::Two(Level::B), Authorisations::default());
+    let (report, output) = convert(&source, Target::Two(Level::B), print_statements_go());
     let conversion = conversion(&report);
     assert_eq!(
         decision(&report, "graphics/no-form-xobject-opi"),
-        Decision::Mechanical(Rewrite::FormOpi),
+        Decision::Authorised {
+            losses: Losses::one(Loss::PostscriptForPrint),
+            rewrite: Rewrite::FormOpi,
+        },
         "{:?}",
         conversion.decided
     );
@@ -3926,7 +3943,10 @@ fn a_form_xobjects_opi_and_postscript_passthrough_are_removed() {
             &report,
             "graphics/no-postscript-passthrough-in-a-form-xobject"
         ),
-        Decision::Mechanical(Rewrite::FormPostScript)
+        Decision::Authorised {
+            losses: Losses::one(Loss::PostscriptForPrint),
+            rewrite: Rewrite::FormPostScript,
+        }
     );
     let output = output.expect("the document converts");
     // Outside the packet: the history entry names what went (ADR 9278).
@@ -4146,7 +4166,7 @@ fn an_invoked_postscript_xobject_is_written_as_a_form_that_draws_nothing() {
     }
     .build();
     let target = Target::Two(Level::B);
-    let (report, output) = convert(&source, target, Authorisations::default());
+    let (report, output) = convert(&source, target, print_statements_go());
     assert_eq!(
         decision(&report, "graphics/no-postscript-xobjects").rewrite(),
         Some(Rewrite::PostScriptXObject)
@@ -6634,15 +6654,16 @@ fn a_cid_to_gid_map_left_out_of_a_direct_descendant_is_written_into_its_type0_fo
         let Some(pdf_syntax::Object::Array(kids)) = font.get("DescendantFonts") else {
             panic!("the array is still written in the Type 0 font");
         };
-        let Some(pdf_syntax::Object::Dictionary(descendant)) = kids.first() else {
-            panic!("and the descendant is still written inside it: {kids:?}");
+        let descendant = kids.first().map(|kid| held.resolve(kid));
+        let Some(pdf_syntax::Object::Dictionary(descendant)) = &descendant else {
+            panic!("and it names the descendant: {kids:?}");
         };
         assert_eq!(
             held.get_key(descendant, "CIDToGIDMap")
                 .as_name()
                 .map(|name| name.as_bytes().to_vec()),
             Some(b"Identity".to_vec()),
-            "{target:?}: the first edition's default, stated where the font is written"
+            "{target:?}: the first edition's default, stated in the font that lacked it"
         );
     }
 }
@@ -6693,8 +6714,9 @@ fn a_direct_descendant_stating_no_type_is_given_type_font_inside_its_type0_font(
         let Some(pdf_syntax::Object::Array(kids)) = font.get("DescendantFonts") else {
             panic!("the array is still written in the Type 0 font");
         };
-        let Some(pdf_syntax::Object::Dictionary(descendant)) = kids.first() else {
-            panic!("and the descendant is still written inside it: {kids:?}");
+        let descendant = kids.first().map(|kid| held.resolve(kid));
+        let Some(pdf_syntax::Object::Dictionary(descendant)) = &descendant else {
+            panic!("and it names the descendant: {kids:?}");
         };
         assert_eq!(
             held.get_key(descendant, "Type")
@@ -6774,8 +6796,9 @@ fn a_direct_font_in_an_object_defined_at_generation_two_is_typed_in_that_object(
         let Some(pdf_syntax::Object::Array(kids)) = font.get("DescendantFonts") else {
             panic!("the array is still written in the Type 0 font");
         };
-        let Some(pdf_syntax::Object::Dictionary(descendant)) = kids.first() else {
-            panic!("and the descendant is still written inside it: {kids:?}");
+        let descendant = kids.first().map(|kid| held.resolve(kid));
+        let Some(pdf_syntax::Object::Dictionary(descendant)) = &descendant else {
+            panic!("and it names the descendant: {kids:?}");
         };
         assert_eq!(
             held.get_key(descendant, "Type")
@@ -7698,6 +7721,7 @@ fn a_signature_widgets_missing_flags_are_answered_by_the_annotation_rule_that_st
         cmyk_by_formula: false,
         grey_as_the_press_black: false,
         printed_rendition: false,
+        postscript_for_print: false,
         unmapped_structure_type: false,
         unmapped_structure_type_stated: false,
         associated_file_relationship: false,
@@ -9058,6 +9082,7 @@ fn a_colour_specification_the_part_ignores_is_removed_only_with_authorisation() 
         cmyk_by_formula: false,
         grey_as_the_press_black: false,
         printed_rendition: false,
+        postscript_for_print: false,
         unmapped_structure_type: false,
         unmapped_structure_type_stated: false,
         associated_file_relationship: false,
@@ -9148,6 +9173,7 @@ fn a_file_marking_no_specification_best_keeps_the_one_a_jp2_reader_uses() {
         cmyk_by_formula: false,
         grey_as_the_press_black: false,
         printed_rendition: false,
+        postscript_for_print: false,
         unmapped_structure_type: false,
         unmapped_structure_type_stated: false,
         associated_file_relationship: false,
@@ -9240,6 +9266,7 @@ fn two_specifications_marked_best_that_this_viewer_draws_neither_of_stay_refused
         cmyk_by_formula: false,
         grey_as_the_press_black: false,
         printed_rendition: false,
+        postscript_for_print: false,
         unmapped_structure_type: false,
         unmapped_structure_type_stated: false,
         associated_file_relationship: false,
@@ -9321,6 +9348,7 @@ fn one_specification_with_a_method_the_part_forbids_stays_refused() {
         cmyk_by_formula: false,
         grey_as_the_press_black: false,
         printed_rendition: false,
+        postscript_for_print: false,
         unmapped_structure_type: false,
         unmapped_structure_type_stated: false,
         associated_file_relationship: false,
@@ -12359,9 +12387,8 @@ fn a_date_that_is_not_one_stops_the_run_unless_the_operator_said() {
     // operator's answer, and a configuration saying nothing stops by name (`doc/adr/2358`). The
     // values are corpus producers': a year with three digits too many, a date with no `D:`, an
     // English sentence, an empty string, and a boolean where Table 349 asks for a name. A string
-    // is no name and a name no text, whichever the key asks for, and a UTF-16BE string with half
-    // a surrogate pair is no §7.9.2.2 text string: carried, it would hold a character the file
-    // does not.
+    // is no name and a name no text, whichever the key asks for, and a string all of whose bytes
+    // §7.9.2.2's encoding leaves undefined has no text to move (ADR 9857).
     for entries in [
         "/Title (A title) /CreationDate (D:191000712121135)",
         "/Title (A title) /CreationDate (20120219204058Z)",
@@ -12370,7 +12397,7 @@ fn a_date_that_is_not_one_stops_the_run_unless_the_operator_said() {
         "/Title (A title) /Trapped false",
         "/Title (A title) /Trapped (True)",
         "/Title (A title) /Subject /Turnover",
-        "/Title (A title) /Subject <FEFFD8000041>",
+        "/Title (A title) /Subject <FEFFD800>",
     ] {
         let source = a_document_stating_information(entries);
         let target = Target::Four(Flavour::Plain);
@@ -13073,6 +13100,7 @@ fn an_annotation_of_a_forbidden_subtype_goes_only_with_authorisation() {
         cmyk_by_formula: false,
         grey_as_the_press_black: false,
         printed_rendition: false,
+        postscript_for_print: false,
         unmapped_structure_type: false,
         unmapped_structure_type_stated: false,
         associated_file_relationship: false,
@@ -13471,6 +13499,7 @@ fn an_annotation_that_drew_nothing_refuses_a_preserve_by_name() {
         cmyk_by_formula: false,
         grey_as_the_press_black: false,
         printed_rendition: false,
+        postscript_for_print: false,
         unmapped_structure_type: false,
         unmapped_structure_type_stated: false,
         associated_file_relationship: false,
@@ -13545,6 +13574,7 @@ fn every_loss() -> Authorisations {
         cmyk_by_formula: false,
         grey_as_the_press_black: false,
         printed_rendition: false,
+        postscript_for_print: false,
         unmapped_structure_type: false,
         unmapped_structure_type_stated: false,
         associated_file_relationship: false,
@@ -21195,8 +21225,12 @@ mod finer_remedies;
 mod font_names;
 #[path = "archive/font_notices.rs"]
 mod font_notices;
+#[path = "archive/information_bytes.rs"]
+mod information_bytes;
 #[path = "archive/optional_content_actions_discarded.rs"]
 mod optional_content_actions_discarded;
+#[path = "archive/print_statements.rs"]
+mod print_statements;
 
 #[path = "archive/annotation_flags.rs"]
 mod annotation_flags;
@@ -21205,10 +21239,16 @@ mod annotation_flags;
 mod as_drawn;
 #[path = "archive/claimed_edition.rs"]
 mod claimed_edition;
+#[path = "archive/content_repairs_composed.rs"]
+mod content_repairs_composed;
 #[path = "archive/history_entries_cut.rs"]
 mod history_entries_cut;
 #[path = "archive/integer_reals.rs"]
 mod integer_reals;
+#[path = "archive/numbered.rs"]
+mod numbered;
+#[path = "archive/packet_taking_no_entry.rs"]
+mod packet_taking_no_entry;
 #[path = "archive/qualified_values.rs"]
 mod qualified_values;
 #[path = "archive/shared_copies.rs"]
@@ -22175,6 +22215,8 @@ mod relocated_by_default;
 mod reset_of_no_form;
 #[path = "archive/states_drawn_as_normal.rs"]
 mod states_drawn_as_normal;
+#[path = "archive/text_kept_before_a_photograph.rs"]
+mod text_kept_before_a_photograph;
 #[path = "archive/the_last_writer.rs"]
 mod the_last_writer;
 #[path = "archive/the_report_names.rs"]

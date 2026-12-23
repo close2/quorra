@@ -37,3 +37,17 @@ relationship = ["Alternative"]
 # Required (section 4.7.2). Copied verbatim into the report and the file's own xmpMM:History, so
 # the archive carries the fact that it goes against the standard on purpose, and why.
 reason = "Factur-X / ZUGFeRD invoices; this archive accepts the embedded XML at PDF/A-2"
+
+# What the file states for a printer and no window shows: a PostScript XObject, the PostScript inside
+# a form, and the OPI entry of a form or an image, by which a prepress server puts another picture in
+# place of the one on the page. Each is removed, the loss `postscript-for-print`: every page keeps its
+# picture, and a PostScript printer or such a server no longer finds what it would have used
+# (ADR 9858). The report and the file's history name each object.
+[site."graphics/no-form-xobject-opi"]
+remedy = "discard"
+
+[site."graphics/no-postscript-passthrough-in-a-form-xobject"]
+remedy = "discard"
+
+[site."graphics/no-postscript-xobjects"]
+remedy = "discard"

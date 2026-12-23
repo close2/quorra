@@ -107,13 +107,48 @@ fn inheriting_a_large_dictionary(pages: usize) -> Vec<u8> {
     .into_bytes()
 }
 
+/// Every page of a file inheriting one direct dictionary names one object holding it, the default
+/// colour space written in it once. Each page a copy of its own would be 35 MB of them, past the
+/// 32 MiB a conversion writes of copies.
 #[test]
-fn defaults_whose_copied_dictionaries_pass_the_budget_are_refused_by_name() {
-    // A page cannot name a dictionary written directly in the node above it, so the default
-    // each page is owed is written into a copy: five hundred of them would pass the 32 MiB.
+fn pages_inheriting_a_direct_dictionary_name_the_one_object_it_becomes() {
+    let source = inheriting_a_large_dictionary(500);
+    let (report, output) = convert(&source, Target::Two(Level::B), Authorisations::default());
+    let output = written(&report, output);
+    let held = holds(&output, Target::Two(Level::B));
+    assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
+    // What the file grows by is the two profiles and one dictionary, not five hundred of them.
+    assert!(
+        output.len() < source.len().saturating_add(4 << 20),
+        "{} bytes from {}",
+        output.len(),
+        source.len()
+    );
+    let document = Document::open_with_limits(output, Limits::DEFAULT).expect("it opens");
+    let mut named = BTreeSet::new();
+    for page in pdf_model::Pages::new(&document).every() {
+        let resources = page.expect("a page").dict.get("Resources").cloned();
+        named.insert(
+            resources
+                .as_ref()
+                .and_then(Object::as_reference)
+                .expect("each page names the dictionary by reference"),
+        );
+    }
+    assert_eq!(named.len(), 1, "one dictionary for five hundred pages");
+}
+
+/// The bound stands where the dictionary cannot be given a number: the file is written again to give
+/// one only where every fault of it is met again, and here the node holding the dictionary is an
+/// object whose own fault, a key stated twice, would go with the writing.
+#[test]
+fn copies_of_a_dictionary_that_cannot_be_numbered_are_held_to_the_budget() {
     const ROW: &str = "graphics/device-cmyk-needs-a-default-or-a-cmyk-output-intent";
     let answered = |pages| {
-        let source = inheriting_a_large_dictionary(pages);
+        let source = String::from_utf8(inheriting_a_large_dictionary(pages))
+            .expect("ASCII")
+            .replace("/Type /Pages", "/Type /Pages /Type /Pages")
+            .into_bytes();
         let (report, _) = convert(&source, Target::Two(Level::B), Authorisations::default());
         decision(&report, ROW)
     };

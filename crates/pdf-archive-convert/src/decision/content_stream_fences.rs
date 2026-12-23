@@ -218,7 +218,8 @@ const RENDERING_INTENT_OPERAND: &str = "the rendering intent operator's operand 
      PDF/A-2b and PDF/A-4 (doc/questions/A1176)";
 
 /// The row whose repair ISO 32000-2 §7.3.4.3 states the result of.
-pub(super) const ODD_HEXADECIMAL_DIGITS: &str = "file-structure/hexadecimal-string-digits";
+pub(in super::super) const ODD_HEXADECIMAL_DIGITS: &str =
+    "file-structure/hexadecimal-string-digits";
 
 /// Whether this document fails [`ODD_HEXADECIMAL_DIGITS`] inside a content stream.
 ///

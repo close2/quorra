@@ -140,19 +140,19 @@ fn an_inline_images_interpolation_is_written_false_under_as_shown() {
     }
 }
 
+/// A profile that grants the photograph and not `image-smoothing` has the photograph for its answer:
 /// ISO 19005-2 section 6.2.8.1 and ISO 19005-4 section 6.2.7.1 bind the key where an image states
-/// it; the photograph of the page the window draws holds one image whose dictionary states no
-/// `/Interpolate`, so the page conforms and the inline image's own bytes are in no output stream.
+/// it, and the photograph holds one image whose dictionary states no `/Interpolate`.
 #[test]
-fn an_inline_images_interpolation_is_photographed_under_as_if_printed() {
+fn an_inline_images_interpolation_is_photographed_where_the_smoothing_may_not_go() {
+    let mut authorised = Authorisations::default();
+    authorised.authorise(Loss::PageAsImage);
+    authorised.authorise(Loss::TextAsImage);
     for target in TARGETS {
         let source = an_inline_smoothed_image(target);
-        let (report, output) = convert(&source, target, authorised_by("at-least-a-scan", target));
+        let (report, output) = convert(&source, target, authorised);
         let Decision::Authorised { losses, .. } = decision(&report, INLINE) else {
-            panic!(
-                "at-least-a-scan at {target}: {:?}",
-                decision(&report, INLINE)
-            );
+            panic!("{target}: {:?}", decision(&report, INLINE));
         };
         assert!(
             losses.iter().eq([Loss::TextAsImage, Loss::PageAsImage]),

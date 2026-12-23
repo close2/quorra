@@ -132,7 +132,7 @@ pub(super) fn convert(
         std::slice::from_ref(&document),
         &sinks as &dyn Sinks,
         &mut report,
-        false,
+        super::Pass::Once,
         &child,
     )
     .map_err(|refusal| format!("{what} does not convert to {target}: {refusal}"))?;

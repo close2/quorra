@@ -1,6 +1,7 @@
 # ADR 9818 — A rewrite stands where the packet takes no entry for it, and the report says so
 
 Status: accepted, 2026-12-23. Narrows ADR 9278 for five rewrites; amends ADR 8677's condition and ADR 1964's.
+**Narrowed by ADR 9854**: an empty History takes the entry now, so this stands only for one that says something in no sequence.
 
 ## The problem
 

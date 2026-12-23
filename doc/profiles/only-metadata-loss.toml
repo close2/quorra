@@ -104,6 +104,11 @@ remedy = "stop"
 
 [site."file-structure/document-information-dictionary-holds-only-a-modification-date"]
 remedy = "preserve"        # the values move into the XMP packet, which loses nothing
+# Zero bytes at the end of a PDFDocEncoding string hold no character: under every profile they are
+# left off the value that moves, and the report and the file's history count them
+# (doc/questions/A2691, ADR 9857).
+# Any other byte the string's encoding defines no character for is left out of the value and counted
+# in the report, where the rest of the value moves.
 unmapped = "discard"       # a custom key XMP has no home for is dropped and named in the report
 unreadable = "discard"     # a date §7.9.4 does not admit is dropped and named in the report
 disagreeing = "discard"    # a packet ModifyDate naming another instant than the kept ModDate is

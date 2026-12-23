@@ -12,6 +12,7 @@
 use super::super::config::{UNMAPPED_NEEDS_A_NAMESPACE, Unmapped};
 use super::super::decision::Because;
 use super::super::sites;
+use super::text_bytes::{self, LeftOff};
 use super::{
     Cleaned, Fresh, NO_CATALOG, NO_SPARE_OBJECT, NOT_A_PACKET, NOT_ASKED_FOR, SCHEMA_REQUIREMENT,
     Spare, same_value,
@@ -382,10 +383,19 @@ fn utf32(bytes: &[u8], unit: fn([u8; 4]) -> u32) -> Option<String> {
 }
 
 /// Why a producer's XMP packet could not be given the identification schema.
-const PACKET_NOT_EDITABLE: &str = "this document's XMP packet cannot be edited in place, and \
-     replacing it would throw away metadata its producer wrote — which is a loss nobody has been \
-     asked to authorise. doc/pdf-a-conversion-limits.md section 4.2 is where that question \
-     belongs, and this converter does not put it yet";
+const PACKET_NOT_EDITABLE: &str = "this document's XMP packet cannot be edited in place, so what \
+     this conversion has to write there goes into a fresh packet, and the metadata its producer \
+     wrote is kept or lost as the packet rows' own remedy says (metadata-packet)";
+
+/// Whether the packet was refused because nothing can be written into the producer's own bytes,
+/// which a fresh packet answers.
+pub(super) fn not_editable(because: &Because) -> bool {
+    because.sentence() == PACKET_NOT_EDITABLE
+}
+
+/// The row a packet no entry can be written into is answered at (ADR 9854): the replacement, the
+/// page or the file that keeps the producer's packet and the loss of it are that row's.
+pub(super) const PACKET_ROW: &str = "metadata/xmp-packets-well-formed";
 
 /// The properties the identification schema states for one target.
 ///
@@ -2095,6 +2105,38 @@ fn why_a_packet_was_replaced(fault: pdf_archive::PacketFault) -> &'static str {
     }
 }
 
+/// How many of a replaced packet's properties are named, a bound on what a packet makes the report
+/// and `xmpMM:History` hold.
+const MOST_PROPERTIES_NAMED: usize = 16;
+
+/// Why a packet that breaks no rule was replaced: this conversion has an entry for its
+/// `xmpMM:History` and its bytes have no place one can be written. Every property it states is
+/// named, because the fresh packet states none of them.
+fn no_entry(bytes: Option<&[u8]>) -> String {
+    let mut out = "this conversion has to write into the packet, for its identification or its \
+                   xmpMM:History (ISO 19005-2 section 6.6.6, ISO 19005-4 section 6.7.5), and \
+                   nothing can be written into the producer's own bytes"
+        .to_owned();
+    let read = bytes.and_then(|bytes| xmp::Xmp::parse(bytes).ok());
+    let Some(read) = read.filter(|read| !read.is_empty()) else {
+        return out;
+    };
+    let properties = read.properties();
+    let named = properties
+        .iter()
+        .take(MOST_PROPERTIES_NAMED)
+        .map(|(name, _)| format!("{} ({})", name.local, name.namespace))
+        .collect::<Vec<_>>()
+        .join(", ");
+    // Writing into a `String` cannot fail.
+    let _ = write!(out, "; the fresh packet does not state its {named}");
+    let more = properties.len().saturating_sub(MOST_PROPERTIES_NAMED);
+    if more > 0 {
+        let _ = write!(out, " and {more} more");
+    }
+    out
+}
+
 /// Composes a fresh packet for every metadata stream whose own packet cannot be edited.
 ///
 /// **A second reading of the three rows rather than their findings**, which is `doc/adr/1234`'s
@@ -2116,10 +2158,15 @@ fn why_a_packet_was_replaced(fault: pdf_archive::PacketFault) -> &'static str {
 /// packet these rows failed at is one: [`producers_packet`] gives it U+FEFF there, which loses
 /// nothing, and [`prepare_headers`] carries it (ADR 6429). Where any other packet has to be
 /// replaced, the replacement answers every one of them as before, so that the row has one answer.
+///
+/// `takes_no_entry` is whether the catalog's packet, which breaks no rule, is one nothing can be
+/// written into although this conversion has to: it is replaced beside the others, and named for
+/// that (ADR 9854).
 pub(super) fn prepare_fresh_packets(
     document: &Document,
     catalog: Option<&Dictionary>,
     failed: &BTreeSet<&'static str>,
+    takes_no_entry: bool,
 ) -> Result<Fresh, Because> {
     let catalog_packet = catalog
         .and_then(|catalog| catalog.get("Metadata"))
@@ -2145,6 +2192,9 @@ pub(super) fn prepare_fresh_packets(
             }
         }
         if because.is_empty() {
+            if takes_no_entry && catalog_packet == Some(at) {
+                failing.push((at, no_entry(bytes.as_deref())));
+            }
             continue;
         }
         if bytes.is_some_and(|bytes| answered_by_respelling(&bytes)) {
@@ -2632,6 +2682,45 @@ pub(super) fn the_packet(
     )
 }
 
+/// A packet with the empty element that keeps an entry out of it taken away, or `None` where what
+/// it holds is not empty.
+///
+/// A packet stating no property is the empty packet, however its `rdf:RDF` is spelled, and an
+/// `xmpMM:History` holding no entry records nothing, stated once or more often: a self-closing one of
+/// either has no inside for an entry to go in, two leave no one place, and going without them loses
+/// nothing (ADR 9854).
+fn without_what_says_nothing(held: &[u8]) -> Option<Vec<u8>> {
+    // A packet that does not read is not one that says nothing; the caller's refusal stands.
+    let read = xmp::Xmp::parse(held).ok()?;
+    if read.is_empty() {
+        return Some(xmp::empty_packet());
+    }
+    let histories: Vec<&xmp::Value> = read
+        .properties()
+        .iter()
+        .filter(|(name, _)| name.namespace == xmp::XMP_MM && name.local == "History")
+        .map(|(_, value)| value)
+        .collect();
+    let nothing = histories.iter().all(|history| match history {
+        xmp::Value::Text(text) => text.trim().is_empty(),
+        xmp::Value::Alt(items) => items.is_empty(),
+        xmp::Value::Seq(items) | xmp::Value::Bag(items) => items.is_empty(),
+        xmp::Value::Structure => false,
+    });
+    if histories.is_empty() || !nothing {
+        return None;
+    }
+    // A cut the packet refuses leaves it as it was, and the caller's own refusal says why.
+    xmp::remove(
+        held,
+        &[xmp::Name {
+            namespace: xmp::XMP_MM.to_owned(),
+            local: "History".to_owned(),
+        }],
+    )
+    .ok()
+}
+
 /// Prepares the metadata stream: the packet, and the object it goes in.
 ///
 /// Two cases, and the difference between them is the whole of what makes this safe. A document
@@ -2720,16 +2809,20 @@ fn prepare_metadata(
         // ISO 14289's identification is the producer's and stays here: whether it crosses the
         // conversion is decided once every rewrite is known (`super::super::accessibility`,
         // ADR 4369), and cut where the packet is written.
-        let restated = if schema_wanted {
-            xmp::restate(&held, &IDENTIFICATION_URIS, &schema)
-                .map_err(|error| Because::not_built_yet_from(PACKET_NOT_EDITABLE, error))?
-        } else {
-            held
+        let written = |held: Vec<u8>| {
+            record(if schema_wanted {
+                xmp::restate(&held, &IDENTIFICATION_URIS, &schema)
+                    .map_err(|error| Because::not_built_yet_from(PACKET_NOT_EDITABLE, error))?
+            } else {
+                held
+            })
         };
+        let packet = written(held.clone())
+            .or_else(|because| without_what_says_nothing(&held).map_or(Err(because), written))?;
         return Ok(Metadata {
             at,
             written: None,
-            packet: record(restated)?,
+            packet,
         });
     }
     let at = spare
@@ -2775,16 +2868,26 @@ pub(crate) struct Information {
 }
 
 impl Information {
-    /// The `xmpMM:History` parameters the restated `xmp:ModifyDate` is recorded under, where one
-    /// was restated: the value that went and the clauses that decided which one stays.
+    /// The `xmpMM:History` parameters for what the packet states otherwise than the source did,
+    /// where anything is: the `xmp:ModifyDate` restated, with the value that went and the clauses
+    /// that decided which one stays, and the bytes each value moved without
+    /// (`doc/questions/A2691`).
     pub(crate) fn restated_history(&self) -> Option<String> {
-        let former = self.restated_modification.as_ref()?;
-        Some(format!(
+        let restated = self.restated_modification.as_ref().map(|former| format!(
             "xmp:ModifyDate {former} restated as the document information dictionary's ModDate, \
              which ISO 19005-4 section 6.1.3 keeps beside the catalog's PieceInfo and ISO 32000-2 \
              14.5 compares its LastModified against; 14.3.4 requires the two to be equivalent \
              where both are written (modification-date)"
-        ))
+        ));
+        let left_off = self.entries.iter().filter_map(|entry| {
+            let left_off = entry.left_off.as_ref()?;
+            Some(format!(
+                "the document information dictionary's {}",
+                left_off.sentence(&entry.key)
+            ))
+        });
+        let parts: Vec<String> = restated.into_iter().chain(left_off).collect();
+        (!parts.is_empty()).then(|| parts.join("; "))
     }
 }
 
@@ -2875,28 +2978,13 @@ fn not_admitted(
     not_carried: NotCarried,
 ) -> Result<MovedEntry, Because> {
     match not_carried {
-        NotCarried::Stated(site) => {
-            let (value, length) = value_type(value);
-            Ok(MovedEntry {
-                key,
-                property: None,
-                fate: NOT_ADMITTED_STATED,
-                removed: Some(RemovedInformation {
-                    site,
-                    key: format!("/{}", Name::new(spelled).escaped()),
-                    value,
-                    length,
-                    because: NOT_ADMITTED_BY_XML,
-                    stated_on: None,
-                }),
-            })
-        }
-        NotCarried::Dropped => Ok(MovedEntry {
-            removed: None,
-            key,
-            property: None,
-            fate: NOT_ADMITTED_DROPPED,
-        }),
+        NotCarried::Stated(site) => Ok(entry_stated(
+            (key, spelled, value),
+            site,
+            NOT_ADMITTED_BY_XML,
+            NOT_ADMITTED_STATED,
+        )),
+        NotCarried::Dropped => Ok(entry_dropped(key, NOT_ADMITTED_DROPPED)),
         NotCarried::Refused => Err(Because::Declined(INFORMATION_VALUE_NOT_ADMITTED)),
     }
 }
@@ -2913,6 +3001,9 @@ pub struct MovedEntry {
     /// Where `unmapped = "carry"` could not carry the value and the row's second step removed
     /// it, what was removed and where that is stated (`doc/adr/2681`); `None` everywhere else.
     pub removed: Option<RemovedInformation>,
+    /// The bytes of a value that moved which hold no character and did not move with it (ADR 9857);
+    /// `None` where every byte did.
+    pub left_off: Option<LeftOff>,
 }
 
 impl MovedEntry {
@@ -2927,6 +3018,16 @@ impl MovedEntry {
         }
         if let Some(removed) = &self.removed {
             fields.push(("removed".to_owned(), removed.to_json()));
+        }
+        if let Some(left_off) = &self.left_off {
+            fields.push((
+                "zero-bytes-left-off".to_owned(),
+                Value::count(left_off.zeros),
+            ));
+            fields.push((
+                "undefined-bytes-left-out".to_owned(),
+                Value::count(left_off.undefined.len()),
+            ));
         }
         Value::Object(fields)
     }
@@ -2953,7 +3054,9 @@ pub(crate) enum NotCarried {
 /// and ISO 19005-4 section 6.1.3 removes the dictionary, so a value that is not one has no form in
 /// the packet and leaves with the dictionary. Every field is computed from the source — the key's
 /// name, the value's type and size — and the value itself is never written: it is exactly what
-/// has no form to be written in, which is what lets the statement page name the loss in facts.
+/// has no form to be written in, which is what lets the statement page name the loss in facts. Where
+/// the value moved but for bytes that hold no character, those bytes are the loss, and they are
+/// written in hexadecimal digits ([`Self::undefined`], ADR 9857).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemovedInformation {
     /// The information row whose second step removed it.
@@ -2964,8 +3067,11 @@ pub struct RemovedInformation {
     pub value: String,
     /// The value's length in bytes, where it is a string.
     pub length: Option<usize>,
-    /// Why it could not be carried, one of three fixed sentences.
+    /// Why it could not be carried, one of this program's fixed sentences.
     pub because: &'static str,
+    /// The bytes that did not move, in hexadecimal digits with their offsets, where the rest of the
+    /// value did; `None` where the whole entry is what was removed.
+    pub undefined: Option<String>,
     /// The first page of the statement that lists it, zero-based, where one does.
     pub stated_on: Option<usize>,
 }
@@ -2974,11 +3080,18 @@ impl RemovedInformation {
     /// The entry's fate, in the words the report and `xmpMM:History` print.
     #[must_use]
     pub fn sentence(&self) -> String {
-        let mut out = format!(
-            "the document information dictionary entry {} (value: {}) is removed \
-             (document-information-entry): {}",
-            self.key, self.value, self.because
-        );
+        let mut out = match &self.undefined {
+            Some(undefined) => format!(
+                "bytes of the document information dictionary entry {} (value: {}) are left out of \
+                 the packet (document-information-entry): {undefined}: {}",
+                self.key, self.value, self.because
+            ),
+            None => format!(
+                "the document information dictionary entry {} (value: {}) is removed \
+                 (document-information-entry): {}",
+                self.key, self.value, self.because
+            ),
+        };
         if let Some(page) = self.stated_on {
             // Writing into a `String` cannot fail.
             let _ = write!(
@@ -3000,6 +3113,9 @@ impl RemovedInformation {
         ];
         if let Some(length) = self.length {
             fields.push(("length".to_owned(), Value::count(length)));
+        }
+        if let Some(undefined) = &self.undefined {
+            fields.push(("bytes".to_owned(), Value::text(undefined.clone())));
         }
         fields.push(("because".to_owned(), Value::text(self.because)));
         if let Some(page) = self.stated_on {
@@ -3157,6 +3273,10 @@ const UNREADABLE_DROPPED: &str = "the value is not of the form ISO 32000-2 state
      Table 349 names cannot hold it, and the configuration answers `unreadable = \"discard\"`, so \
      the value leaves the document";
 
+/// Why some bytes of a value that moved did not.
+const UNDEFINED_BYTES: &str = "ISO 32000-2 §7.9.2.2's encoding of the string defines no character \
+     for these bytes, so no text holds them";
+
 /// Which of §14.3.3's two forms a value failed, so that the caller can name it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Unreadable {
@@ -3172,6 +3292,20 @@ impl Unreadable {
         match self {
             Self::Date => INFORMATION_DATE_NOT_READABLE,
             Self::NotText => INFORMATION_VALUE_NOT_TEXT,
+        }
+    }
+
+    /// The appended page's words for one that left the document instead.
+    const fn stated(self) -> &'static str {
+        match self {
+            Self::Date => {
+                "the value is not a date of ISO 32000-2 §7.9.4's form, and the property that would \
+                 hold it holds a date"
+            }
+            Self::NotText => {
+                "the value is not of the type ISO 32000-2 §14.3.3 states for its key, and the \
+                 property that would hold it holds that type"
+            }
         }
     }
 }
@@ -3198,6 +3332,58 @@ const RESTATED: &str = "kept in the dictionary, which ISO 19005-4 section 6.1.3 
 /// The information rows' answers: `unmapped`, whether `unreadable` and `disagreeing` say
 /// `discard`, and what becomes of a value `carry` cannot carry.
 type Answers = (Unmapped, bool, NotCarried, bool);
+
+/// The text one entry's string moves with, and what of its bytes does not (ADR 9857).
+///
+/// `None` where the value is moved or answered as it stands: it is no string, every byte of it is
+/// defined, or it holds an undefined byte other than a zero at its end and the row's answer to
+/// such a value is to stop. A string none of whose bytes is defined has no text to move, so it is
+/// answered whole. The zero bytes at the end ask nobody (`doc/questions/A2691`).
+///
+/// `whole_or_nothing` is a value a byte left out of the middle of would be a guess at: a date.
+fn partly_defined(
+    value: &Object,
+    whole_or_nothing: bool,
+    not_carried: NotCarried,
+) -> Option<(String, LeftOff)> {
+    let bytes = value.as_string()?;
+    let zeros = text_bytes::zeros_at_the_end(bytes);
+    let kept = bytes.get(..bytes.len().saturating_sub(zeros))?;
+    let (text, undefined) = text_bytes::defined(kept);
+    let left_off = LeftOff { zeros, undefined };
+    if left_off.is_empty() {
+        return None;
+    }
+    let answered = left_off.undefined.is_empty()
+        || (!whole_or_nothing && not_carried != NotCarried::Refused && !text.is_empty());
+    answered.then_some((text, left_off))
+}
+
+/// What the statement page and the history say of a string part of whose bytes was not carried,
+/// where the rows' second step states what it removes.
+fn undefined_bytes_stated(
+    left_off: &LeftOff,
+    spelled: &[u8],
+    value: &Object,
+    not_carried: NotCarried,
+) -> Option<RemovedInformation> {
+    let NotCarried::Stated(site) = not_carried else {
+        return None;
+    };
+    if left_off.undefined.is_empty() {
+        return None;
+    }
+    let (value, length) = value_type(value);
+    Some(RemovedInformation {
+        site,
+        key: format!("/{}", Name::new(spelled).escaped()),
+        value,
+        length,
+        because: UNDEFINED_BYTES,
+        undefined: Some(left_off.hexadecimal()),
+        stated_on: None,
+    })
+}
 
 /// Why the information dictionary is not moved where the trailer's `/Info` is not one (ADR 8678).
 ///
@@ -3278,6 +3464,7 @@ pub(super) fn prepare_information(
             )?;
             kept_modification_date = Some(value.clone());
             entries.push(MovedEntry {
+                left_off: None,
                 removed: None,
                 key,
                 property: Some(property),
@@ -3285,45 +3472,13 @@ pub(super) fn prepare_information(
             });
             continue;
         }
-        let text = match information_value(&value, &key) {
-            Ok(text) => text,
-            // The value has no home the property's form admits, so it is the operator's to
-            // drop, as a key Table 349 names nothing for is (`doc/adr/2358`).
-            Err(_) if discard_unreadable => {
-                entries.push(MovedEntry {
-                    removed: None,
-                    key,
-                    property: None,
-                    fate: UNREADABLE_DROPPED,
-                });
-                continue;
-            }
-            Err(unreadable) => return Err(Because::Declined(unreadable.sentence())),
-        };
-        // A character XML 1.0 excludes leaves no packet well-formed, so the value has no home in
-        // any packet and is answered as a carried key's value is (`doc/adr/3238`).
-        if !xmp::xml_admits(&text) {
-            entries.push(not_admitted((key, spelled, &value), not_carried)?);
-            continue;
-        }
-        let already = stated
-            .as_ref()
-            .is_some_and(|xmp| xmp.value(namespace, local).is_some());
-        if !already {
-            supplements.push(Gained {
-                namespace,
-                prefix,
-                local: local.to_owned(),
-                value: text,
-                form,
-            });
-        }
-        entries.push(MovedEntry {
-            removed: None,
-            key,
-            property: Some(property),
-            fate: if already { ALREADY_STATED } else { MOVED },
-        });
+        entries.push(table_349_entry(
+            (key, spelled, &value),
+            (namespace, prefix, local, form),
+            (discard_unreadable, not_carried),
+            stated.as_ref(),
+            &mut supplements,
+        )?);
     }
     // An empty dictionary, or one whose every entry is null and so absent (§7.3.9), moves
     // nothing into the packet: the trailer's key is all that goes, which is what the clause asks.
@@ -3333,6 +3488,117 @@ pub(super) fn prepare_information(
         kept_modification_date,
         restated_modification,
     })
+}
+
+/// One entry under a key Table 349 names, moved to the property its NOTE pairs the key with, or
+/// answered as the row says where the value has no form there.
+fn table_349_entry(
+    (key, spelled, value): (String, &[u8], &Object),
+    (namespace, prefix, local, form): (&'static str, &'static str, &'static str, xmp::Form),
+    (discard_unreadable, not_carried): (bool, NotCarried),
+    stated: Option<&xmp::Xmp>,
+    supplements: &mut Vec<Gained>,
+) -> Result<MovedEntry, Because> {
+    // `/Trapped` is a name, whose bytes no text string encoding reads.
+    let partly = if key == "Trapped" {
+        None
+    } else {
+        // A row that drops a value it cannot read drops the bytes it cannot read.
+        let not_carried = match not_carried {
+            NotCarried::Refused if discard_unreadable => NotCarried::Dropped,
+            answer => answer,
+        };
+        partly_defined(value, DATE_KEYS.contains(&key.as_str()), not_carried)
+    };
+    let (moved, left_off) = match partly {
+        Some((text, left_off)) => (
+            Object::String(pdf_syntax::text_string::encode_text_string(&text).into()),
+            Some(left_off),
+        ),
+        None => (value.clone(), None),
+    };
+    let text = match information_value(&moved, &key) {
+        Ok(text) => text,
+        // The value has no home the property's form admits, so it is the operator's to drop, as a
+        // key Table 349 names nothing for is (`doc/adr/2358`), or to state on the appended page.
+        Err(_) if discard_unreadable => return Ok(entry_dropped(key, UNREADABLE_DROPPED)),
+        Err(unreadable) => {
+            let NotCarried::Stated(site) = not_carried else {
+                return Err(Because::Declined(unreadable.sentence()));
+            };
+            let because = unreadable.stated();
+            return Ok(entry_stated(
+                (key, spelled, value),
+                site,
+                because,
+                STATED_REMOVED,
+            ));
+        }
+    };
+    // A character XML 1.0 excludes leaves no packet well-formed, so the value has no home in
+    // any packet and is answered as a carried key's value is (`doc/adr/3238`).
+    if !xmp::xml_admits(&text) {
+        return not_admitted((key, spelled, value), not_carried);
+    }
+    // Where the packet states the property already, its value stands and nothing of this one
+    // moved, so nothing was left off it.
+    let already = stated.is_some_and(|xmp| xmp.value(namespace, local).is_some());
+    let left_off = left_off.filter(|_| !already);
+    if !already {
+        supplements.push(Gained {
+            namespace,
+            prefix,
+            local: local.to_owned(),
+            value: text,
+            form,
+        });
+    }
+    Ok(MovedEntry {
+        removed: left_off
+            .as_ref()
+            .and_then(|left_off| undefined_bytes_stated(left_off, spelled, value, not_carried)),
+        left_off,
+        key,
+        property: Some(format!("{prefix}:{local}")),
+        fate: if already { ALREADY_STATED } else { MOVED },
+    })
+}
+
+/// An entry that left the document with its dictionary and is named in the report alone.
+const fn entry_dropped(key: String, fate: &'static str) -> MovedEntry {
+    MovedEntry {
+        left_off: None,
+        removed: None,
+        key,
+        property: None,
+        fate,
+    }
+}
+
+/// An entry that left the document with its dictionary and is stated on the appended page by its
+/// key, its value's type and size, and `because`.
+fn entry_stated(
+    (key, spelled, value): (String, &[u8], &Object),
+    site: &'static str,
+    because: &'static str,
+    fate: &'static str,
+) -> MovedEntry {
+    let (value, length) = value_type(value);
+    MovedEntry {
+        left_off: None,
+        key,
+        property: None,
+        fate,
+        removed: Some(RemovedInformation {
+            site,
+            key: format!("/{}", Name::new(spelled).escaped()),
+            value,
+            length,
+            because,
+            undefined: None,
+            stated_on: None,
+        }),
+    }
 }
 
 /// A key Table 349 does not define, answered by the configuration's `unmapped` word.
@@ -3350,57 +3616,54 @@ fn unmapped_entry(
     match unmapped {
         Unmapped::Discard => {
             entries.push(MovedEntry {
+                left_off: None,
                 removed: None,
                 key,
                 property: None,
                 fate: DROPPED,
             });
         }
-        Unmapped::Carry => match carried(value, spelled, stated) {
-            Ok(Some(gained)) => {
-                entries.push(MovedEntry {
-                    removed: None,
-                    key,
-                    property: Some(format!("{}:{}", gained.prefix, gained.local)),
-                    fate: CARRIED,
-                });
-                supplements.push(gained);
-            }
-            Ok(None) => entries.push(MovedEntry {
-                removed: None,
-                property: carried_local_name(spelled)
-                    .map(|local| format!("{CARRIED_INFORMATION_PREFIX}:{local}")),
-                key,
-                fate: ALREADY_STATED,
-            }),
-            Err(because) => match not_carried {
-                NotCarried::Stated(site) => {
-                    let (value, length) = value_type(value);
+        Unmapped::Carry => {
+            let partly = partly_defined(value, false, not_carried);
+            let kept = partly.as_ref().map(|(text, _)| {
+                Object::String(pdf_syntax::text_string::encode_text_string(text).into())
+            });
+            let left_off = partly.map(|(_, left_off)| left_off);
+            match carried(kept.as_ref().unwrap_or(value), spelled, stated) {
+                Ok(Some(gained)) => {
                     entries.push(MovedEntry {
-                        key,
-                        property: None,
-                        fate: STATED_REMOVED,
-                        removed: Some(RemovedInformation {
-                            site,
-                            key: format!("/{}", Name::new(spelled).escaped()),
-                            value,
-                            length,
-                            because,
-                            stated_on: None,
+                        removed: left_off.as_ref().and_then(|left_off| {
+                            undefined_bytes_stated(left_off, spelled, value, not_carried)
                         }),
+                        left_off,
+                        key,
+                        property: Some(format!("{}:{}", gained.prefix, gained.local)),
+                        fate: CARRIED,
                     });
+                    supplements.push(gained);
                 }
-                NotCarried::Dropped => entries.push(MovedEntry {
+                Ok(None) => entries.push(MovedEntry {
+                    left_off: None,
                     removed: None,
+                    property: carried_local_name(spelled)
+                        .map(|local| format!("{CARRIED_INFORMATION_PREFIX}:{local}")),
                     key,
-                    property: None,
-                    fate: UNREADABLE_DROPPED,
+                    fate: ALREADY_STATED,
                 }),
-                NotCarried::Refused => {
-                    return Err(Because::Declined(INFORMATION_VALUE_NOT_CARRIED));
-                }
-            },
-        },
+                Err(because) => match not_carried {
+                    NotCarried::Stated(site) => entries.push(entry_stated(
+                        (key, spelled, value),
+                        site,
+                        because,
+                        STATED_REMOVED,
+                    )),
+                    NotCarried::Dropped => entries.push(entry_dropped(key, UNREADABLE_DROPPED)),
+                    NotCarried::Refused => {
+                        return Err(Because::Declined(INFORMATION_VALUE_NOT_CARRIED));
+                    }
+                },
+            }
+        }
         Unmapped::ExtensionSchema | Unmapped::Stop => {
             return Err(Because::Declined(UNMAPPED_KEY_DECLINED));
         }

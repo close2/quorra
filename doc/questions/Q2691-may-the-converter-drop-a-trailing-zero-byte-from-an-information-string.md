@@ -1,7 +1,7 @@
 # Q2691 — May the converter drop a trailing zero byte from an `/Info` string?
 
 Source: round 3191's corpora; ADR 9625; Q2645 asks the like of a language identifier.
-Status: **open** — answered when a file `A2691-…` exists beside this one.
+Status: **answered** by the owner in `A2691`; built by ADR 9857.
 
 ## What was found
 

@@ -1,6 +1,6 @@
 # 9774 — A question asked of many objects is read once, and one program is written as one stream
 
-Status: accepted and **built**.
+Status: accepted and **built**; section 4's refusal of copies past 32 MiB is succeeded by ADR 9853, which writes one object.
 Context: `crates/pdf-archive-convert/src/prepare/metadata.rs`, `src/fonts.rs`, `src/fonts/sharers.rs`,
 `src/fonts/shared_programs.rs`, `src/type3_widths.rs`, `src/languages.rs`, `src/sites.rs`,
 `src/fenced/reaching.rs`; findings 3219-C02, C04, C05, C06, C11, C15, C17.

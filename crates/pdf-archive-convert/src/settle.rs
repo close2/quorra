@@ -20,15 +20,80 @@
 //! condition (`doc/adr/2803`).
 //!
 //! The remedy is the one the converter already has: the output, which now holds those
-//! appearances as ordinary content, is converted as a source. One extra pass at most (`settling`
-//! is cleared for the nested conversion), and it is taken only when the first output would
+//! appearances as ordinary content, is converted as a source. One extra pass at most (the nested
+//! conversion is `Pass::Once`), and it is taken only when the first output would
 //! otherwise be refused, so a conversion that stands is not converted twice (`doc/adr/2534`).
+//!
+//! # A source failing at more places than one check lists
+//!
+//! `pdf_archive::MAX_NAMED` bounds the places a requirement's failure lists, because a hostile file
+//! can fail one at every object it has. A conversion of such a source answers the places listed,
+//! and its output's check lists the next ones, so the output is converted again, and again, until
+//! it stands (ADR 9856). Every round is a whole conversion, so [`Rounds`] bounds how many there
+//! are and how many bytes they read, and ends them where a round leaves as many findings as it
+//! met. One round may leave more: the one whose own writings, an appearance's font among them, are
+//! judged for the first time. Past a bound the document is refused, naming it. A source every one
+//! of whose failures is listed never reaches this.
 
 use pdf_syntax::Document;
 
 use super::report::Again;
-use super::{ArchivePlan, Conversion, Report, hold_the_output_to_the_target, run_pass};
+use super::{ArchivePlan, Conversion, Pass, Report, hold_the_output_to_the_target, run_pass};
 use pdf_transform::Sinks;
+
+/// The most rounds one source's output is converted again for: at 4096 places a round, a source
+/// failing one requirement at a quarter of a million places.
+const MOST_ROUNDS: usize = 64;
+
+/// The most bytes those rounds read together, four gibibytes: a round costs what its document's
+/// size does, so a large document has fewer.
+const MOST_BYTES_READ_AGAIN: u64 = 1 << 32;
+
+/// The rounds one source may still be converted again for.
+#[derive(Debug)]
+pub(super) struct Rounds {
+    left: usize,
+    bytes: u64,
+    findings: usize,
+    /// Whether the one round that leaves no fewer findings has been had.
+    stalled: bool,
+}
+
+impl Rounds {
+    /// Every round still to be had.
+    pub(super) const fn new() -> Self {
+        Self {
+            left: MOST_ROUNDS,
+            bytes: MOST_BYTES_READ_AGAIN,
+            findings: usize::MAX,
+            stalled: false,
+        }
+    }
+
+    /// Admits one more round over an output of `length` bytes that fails with `findings`.
+    ///
+    /// # Errors
+    ///
+    /// The bound that ends them, for the refusal's sentence.
+    pub(super) fn admit(&mut self, length: usize, findings: usize) -> Result<(), &'static str> {
+        if findings >= self.findings {
+            if self.stalled {
+                return Err("two rounds left as many places failing as they met");
+            }
+            self.stalled = true;
+        }
+        self.findings = findings;
+        self.left = self
+            .left
+            .checked_sub(1)
+            .ok_or("64 rounds did not reach the last of them")?;
+        self.bytes = self
+            .bytes
+            .checked_sub(u64::try_from(length).unwrap_or(u64::MAX))
+            .ok_or("the rounds would have read more than four gibibytes")?;
+        Ok(())
+    }
+}
 
 /// What the second conversion produced, held to the target against the *source's* verdict.
 pub(super) struct Second {
@@ -38,25 +103,30 @@ pub(super) struct Second {
     pub(super) output: Document,
     /// The verdict on it, with `regressions` read against the source.
     pub(super) achieved: super::Achieved,
+    /// How many findings that verdict holds.
+    pub(super) findings: usize,
     /// The second conversion's own report, for what it decided and embedded.
     pub(super) conversion: Conversion,
 }
 
-/// Converts `first` once more under the same plan, or `None` where it cannot be made to stand.
+/// Converts `first` once more under the same plan, as `pass` says.
 ///
 /// `source` is the document the first conversion converted, which `input` judged: the second
 /// file's writings are read against it, not against `first` (ADR 5677).
 ///
-/// `None` is not an error: the first conversion's own refusal then stands. A refusal of the
-/// nested conversion is dropped for that reason, and nothing is written to `sinks`.
-pub(super) fn second_conversion(
+/// # Errors
+///
+/// What the nested conversion declined first, where it wrote nothing; `None` where it could not be
+/// made at all.
+pub(super) fn converted_again(
     plan: &ArchivePlan,
     source: &Document,
     first: &[u8],
     input: &pdf_archive::Report,
+    pass: Pass,
     budget: &pdf_transform::Budget,
-) -> Option<Second> {
-    let document = Document::open_with_limits(first.to_vec(), budget.limits).ok()?;
+) -> Result<Second, Option<pdf_transform::Declined>> {
+    let document = Document::open_with_limits(first.to_vec(), budget.limits).map_err(|_| None)?;
     let sinks = pdf_transform::MemorySinks::new();
     let mut report = Report::default();
     let conversion = run_pass(
@@ -65,19 +135,31 @@ pub(super) fn second_conversion(
         std::slice::from_ref(&document),
         &sinks as &dyn Sinks,
         &mut report,
-        false,
+        pass,
         budget,
     )
-    .ok()?;
-    let (_, bytes) = sinks.into_outputs().pop()?;
-    let (output, achieved) =
-        hold_the_output_to_the_target(source, &bytes, input, plan.target).ok()?;
-    Some(Second {
+    .map_err(|_| None)?;
+    let Some((_, bytes)) = sinks.into_outputs().pop() else {
+        return Err(report.refused.into_iter().next());
+    };
+    let (output, achieved, findings) =
+        hold_the_output_to_the_target(source, &bytes, input, plan.target).map_err(|_| None)?;
+    Ok(Second {
         bytes,
         output,
         achieved,
+        findings,
         conversion,
     })
+}
+
+/// What the places a later conversion decided are to the ones counted before it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Joined {
+    /// Places in the first output that the source did not have.
+    NewPlaces,
+    /// Places the source had and an earlier round left, already in its count.
+    PlacesLeft,
 }
 
 /// Folds what the second conversion did into the first one's report.
@@ -103,7 +185,7 @@ pub(super) fn second_conversion(
     reason = "one line per record of the report, taken apart and joined; the pattern that proves \
               the list whole is one pattern"
 )]
-pub(super) fn fold(conversion: &mut Conversion, second: Conversion) {
+pub(super) fn fold(conversion: &mut Conversion, second: Conversion, joined: Joined) {
     let Conversion {
         // What was asked, and the source's own verdict and assertions: the first's, which read the
         // source. The output the caller keeps is held to the target by the caller.
@@ -117,7 +199,7 @@ pub(super) fn fold(conversion: &mut Conversion, second: Conversion) {
         achieved: _,
         protection: _,
         past_iso_32000_1: _,
-        // One extra pass at most, so the second settled nothing of its own.
+        // No nested conversion converts again, so the second settled nothing of its own.
         settled: _,
         decided,
         profile,
@@ -172,7 +254,12 @@ pub(super) fn fold(conversion: &mut Conversion, second: Conversion) {
         preserved,
         unstated,
     } = second;
-    fold_decided(&mut conversion.decided, &mut conversion.settled, decided);
+    fold_decided(
+        &mut conversion.decided,
+        &mut conversion.settled,
+        decided,
+        joined,
+    );
     fold_statement(&mut conversion.statement, statement);
     conversion.recorded = match (conversion.recorded.take(), recorded) {
         (Some(first), Some(second)) => Some(format!("{first}; {second}")),
@@ -236,7 +323,6 @@ pub(super) fn fold(conversion: &mut Conversion, second: Conversion) {
     conversion.resolved.extend(resolved);
     conversion.supplied.extend(supplied);
     conversion.preserved.extend(preserved);
-    conversion.unstated.extend(unstated);
 
     // What a pass finds standing rather than what it did: the second finds what the first left,
     // so only a row the first does not hold is news.
@@ -245,6 +331,7 @@ pub(super) fn fold(conversion: &mut Conversion, second: Conversion) {
     with_the_news(&mut conversion.attachments, attachments);
     with_the_news(&mut conversion.external_data, external_data);
     with_the_news(&mut conversion.departures, departures);
+    with_the_news(&mut conversion.unstated, unstated);
 }
 
 /// The first pass's, or the second's where the first had none.
@@ -293,27 +380,43 @@ fn fold_statement(
 /// The second pass's decisions joined to the first's, each requirement once.
 ///
 /// A requirement both passes decided was met at the first pass's places and at the second's, which
-/// are places in the first output the source did not have, so its one row counts both. Its two
+/// are places in the first output the source did not have, so its one row counts both; a round's are
+/// the ones its predecessor left, so they are counted once ([`Joined`]). Its two
 /// decisions are both kept: either may cost a loss the other does not (ADR 9595).
 fn fold_decided(
     decided: &mut Vec<super::Decided>,
     settled: &mut Vec<&'static str>,
     second: Vec<super::Decided>,
+    joined: Joined,
 ) {
     for row in second {
-        settled.push(row.requirement);
+        if !settled.contains(&row.requirement) {
+            settled.push(row.requirement);
+        }
         if let Some(held) = decided
             .iter_mut()
             .find(|held| held.requirement == row.requirement)
         {
-            held.places = held.places.saturating_add(row.places);
+            held.places = match joined {
+                Joined::NewPlaces => held.places.saturating_add(row.places),
+                Joined::PlacesLeft => held.places.max(held.changed.saturating_add(row.places)),
+            };
             held.changed = held.changed.saturating_add(row.changed);
             held.in_this_file = held.in_this_file.or(row.in_this_file);
-            held.again = Some(Again {
-                decision: row.decision,
-                changed: row.changed,
-                objects: row.objects,
-            });
+            // A later round that decided as an earlier one did adds to its count; the objects
+            // stay the earlier round's, whose document numbered them.
+            match &mut held.again {
+                Some(again) if again.decision == row.decision => {
+                    again.changed = again.changed.saturating_add(row.changed);
+                }
+                again => {
+                    *again = Some(Again {
+                        decision: row.decision,
+                        changed: row.changed,
+                        objects: row.objects,
+                    });
+                }
+            }
             held.tolerated = super::report::Tolerated::fold(held.tolerated.take(), row.tolerated);
             for note in row.noted {
                 if !held.noted.contains(&note) {
@@ -339,6 +442,30 @@ fn fold_decided(
 
 #[cfg(test)]
 mod tests {
+    /// Each bound ends the rounds by its own sentence, and one stalled round is admitted.
+    #[test]
+    fn the_rounds_end_at_each_bound() {
+        let mut rounds = Rounds::new();
+        for round in 0..MOST_ROUNDS {
+            assert!(rounds.admit(1, 10_000 - round).is_ok(), "round {round}");
+        }
+        assert!(rounds.admit(1, 1).is_err_and(|why| why.contains("64")));
+        let mut rounds = Rounds {
+            bytes: 1,
+            ..Rounds::new()
+        };
+        assert!(rounds.admit(1, 9).is_ok());
+        assert!(
+            rounds
+                .admit(1, 8)
+                .is_err_and(|why| why.contains("gibibytes"))
+        );
+        let mut rounds = Rounds::new();
+        assert!(rounds.admit(1, 9).is_ok());
+        assert!(rounds.admit(1, 9).is_ok(), "one round may stall");
+        assert!(rounds.admit(1, 9).is_err());
+    }
+
     use super::super::Decided;
     use super::super::report::StatementPage;
     use super::*;
@@ -363,7 +490,12 @@ mod tests {
     fn a_requirement_both_passes_decided_counts_both_passes_places() {
         let mut first = vec![decided(1, 1)];
         let mut settled = Vec::new();
-        fold_decided(&mut first, &mut settled, vec![decided(2, 2)]);
+        fold_decided(
+            &mut first,
+            &mut settled,
+            vec![decided(2, 2)],
+            Joined::NewPlaces,
+        );
         assert_eq!(first.len(), 1, "one row for the requirement");
         assert_eq!((first[0].places, first[0].changed), (3, 3));
         assert_eq!(settled, vec!["fonts/font-programs-embedded"]);
@@ -388,7 +520,7 @@ mod tests {
             tolerated: Some(tolerated(DSA_SIGNER)),
             ..decided(1, 1)
         };
-        fold_decided(&mut first, &mut Vec::new(), vec![second]);
+        fold_decided(&mut first, &mut Vec::new(), vec![second], Joined::NewPlaces);
         assert_eq!(
             first[0].tolerated,
             Some(Tolerated {
@@ -397,7 +529,12 @@ mod tests {
                 each: vec![ECDSA_SIGNER, DSA_SIGNER],
             })
         );
-        fold_decided(&mut first, &mut Vec::new(), vec![decided(1, 1)]);
+        fold_decided(
+            &mut first,
+            &mut Vec::new(),
+            vec![decided(1, 1)],
+            Joined::NewPlaces,
+        );
         assert_eq!(
             first[0]
                 .tolerated
@@ -443,7 +580,11 @@ mod tests {
         };
         for (one, other) in [(&free, &costly), (&costly, &free)] {
             let mut first = conversion(vec![row(one.clone())], 0);
-            fold(&mut first, conversion(vec![row(other.clone())], 0));
+            fold(
+                &mut first,
+                conversion(vec![row(other.clone())], 0),
+                Joined::NewPlaces,
+            );
             assert_eq!(first.decided.len(), 1, "one row for the requirement");
             assert!(first.losses().contains(Loss::TransferFunction));
             let sentence = Loss::TransferFunction.describe();
@@ -457,7 +598,7 @@ mod tests {
     #[test]
     fn what_the_second_pass_removed_is_listed_with_what_the_first_did() {
         let mut first = conversion(Vec::new(), 1);
-        fold(&mut first, conversion(Vec::new(), 2));
+        fold(&mut first, conversion(Vec::new(), 2), Joined::NewPlaces);
         assert_eq!(first.removed_actions.len(), 3);
     }
 
@@ -487,8 +628,15 @@ mod tests {
                     font_records: 2,
                     ..Default::default()
                 },
-                ..stated(vec![], ships)
+                ..stated(vec![], ships.clone())
             })
+        );
+        // A third round's page follows the other two's.
+        fold_statement(&mut first, Some(stated(vec![3], ships.clone())));
+        let joined = first.expect("one statement");
+        assert_eq!(
+            (joined.pages, joined.listed.font_records),
+            (vec![1, 2, 3], 3)
         );
         let mut none = None;
         fold_statement(&mut none, Some(second.clone()));

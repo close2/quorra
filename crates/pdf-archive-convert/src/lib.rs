@@ -115,6 +115,7 @@
 //! | file | one responsibility |
 //! |---|---|
 //! | `decision` | the decision table and the five answers a failed requirement can get |
+//! | `numbered` | an object number for each dictionary a repair edits and the source wrote inside its parent |
 //! | `prepare` | what a decision needs built from the document before it can be taken |
 //! | `rewrite` | the rewrites themselves, one object at a time, and the serializer walk |
 //! | `to_unicode` | the `/ToUnicode` `CMap` a font's own encoding derives, and what it cannot |
@@ -153,6 +154,7 @@ mod compact_layout;
 mod compact_reals;
 mod component_counts;
 mod config;
+mod content_edits;
 mod decision;
 mod default_gray;
 mod default_rgb;
@@ -185,6 +187,7 @@ mod jpeg2000;
 mod languages;
 mod larger_units;
 mod lowering;
+mod numbered;
 mod overprint;
 mod parent_tree;
 mod prepare;
@@ -625,7 +628,15 @@ pub fn convert(
         *policy,
         budget,
     )?;
-    let conversion = run_pass(plan, 0, &documents, sinks, &mut report, true, budget)?;
+    let conversion = run_pass(
+        plan,
+        0,
+        &documents,
+        sinks,
+        &mut report,
+        Pass::Source,
+        budget,
+    )?;
     warn_of_the_losses_taken(plan, &conversion, &mut report);
     Ok(Converted { report, conversion })
 }
@@ -654,9 +665,21 @@ fn warn_of_the_losses_taken(plan: &ArchivePlan, conversion: &Conversion, report:
         }));
 }
 
-/// [`convert`]'s conversion of the opened `documents[at]`, with whether its output may be converted once more where it would otherwise be refused
-/// (`settle`, `doc/adr/2534`). The nested conversion is run with `false`, so there is one extra pass
-/// and no more.
+/// Which conversion of [`run_pass`]'s this is, which says what becomes of an output that does not
+/// stand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pass {
+    /// The document asked for: its output is converted again where `settle` says so.
+    Source,
+    /// A conversion whose output is written only where it stands, and never converted again.
+    Once,
+    /// One round of a document failing a requirement at more places than one check lists: its
+    /// output is handed back whether it stands or not, for the next round (`settle`, ADR 9856).
+    Round,
+}
+
+/// [`convert`]'s conversion of the opened `documents[at]`, as `pass` says. The nested conversions
+/// are [`Pass::Once`] and [`Pass::Round`], so none of them converts anything again itself.
 #[expect(
     clippy::too_many_lines,
     reason = "the three stages in order, with the configured remedies worked out between the \
@@ -669,7 +692,7 @@ fn run_pass(
     documents: &[Document],
     sinks: &dyn Sinks,
     report: &mut Report,
-    settling: bool,
+    pass: Pass,
     budget: &Budget,
 ) -> Result<Conversion, Refusal> {
     let document = documents.get(at).ok_or(Refusal::NoSuchSource {
@@ -709,6 +732,23 @@ fn run_pass(
 
     // Stage 1: the validator is the reading. Nothing below re-reads ISO 19005.
     let input = pdf_archive::check(document, plan.target);
+    // A repair edits objects by number, so what one may have to edit and the source wrote inside
+    // its parent is given a number first, and everything below reads the document holding them
+    // ([`numbered`], ADR 9853). A source that conforms, or holds none, is read as it is.
+    let (numbered, input) = match numbered::numbered(document, &input, plan.target) {
+        Some((numbered, judged)) => (Some(numbered), judged),
+        None => (None, input),
+    };
+    let document = numbered.as_ref().unwrap_or(document);
+    // More places than one check lists are answered in rounds, each round answering the ones
+    // listed: the lists are read as whole here, and the output's check says what is left
+    // (`settle`, ADR 9856).
+    let in_rounds = pass != Pass::Once && input.names_more_than_it_lists();
+    let input = if in_rounds {
+        input.as_far_as_named()
+    } else {
+        input
+    };
     // `doc/rfc/0007` section 4.7's departures, decided over the *source*: a departure applies where
     // the requirement it names is failing and its predicate covers this document. A departure named
     // over a requirement the document meets is inert, and one whose predicate a file escapes leaves
@@ -766,6 +806,9 @@ fn run_pass(
         },
         // Read off the decisions, which `decide_every_failure` takes before the page (ADR 6973).
         decided: &[],
+        // Known once a first preparation has tried to write into the packet (ADR 9854).
+        packet_takes_no_entry: false,
+        departed: Some(&departed_ids),
     };
     // `A59`: a departed conversion omits the PDF/A identification by default, so the output does not
     // claim what it has not earned. `--claim-conformance` is the second, separate switch that keeps
@@ -790,6 +833,7 @@ fn run_pass(
     // goes through the conversion instead, which cuts it (ADR 4369).
     if input.verdict() == Verdict::Conforms
         && recovered_note.is_none()
+        && numbered.is_none()
         && copied_whole(document)
         && accessibility::unshown(document, &BTreeSet::new(), false, plan.target).is_empty()
     {
@@ -824,17 +868,21 @@ fn run_pass(
         return Ok(conversion);
     }
     // Stage 2: one decision per failed requirement.
-    let (mut conversion, version, prepared) = decide_every_failure(
-        plan,
-        document,
-        source,
-        &input,
-        &departed_ids,
-        departures,
-        omit_identification,
-        provenance,
-        &remedies,
-    );
+    let decided_with = |provenance| {
+        decide_every_failure(
+            plan,
+            document,
+            source,
+            &input,
+            &departed_ids,
+            departures.clone(),
+            omit_identification,
+            provenance,
+            &remedies,
+        )
+    };
+    let (mut conversion, version, prepared) =
+        with_a_packet_that_takes_the_history(decided_with, provenance, omit_identification);
     // A `recovered-structure`, `page-not-held` or `unmapped-structure-type` the profile asked to
     // be stated is taken only with its page: where the page cannot be composed the source is
     // refused with the composition's reason, rather than the loss taken and stated nowhere but the
@@ -925,7 +973,8 @@ fn run_pass(
         &departed_ids,
         omit_identification,
         sinks,
-        settling.then_some(budget),
+        (pass, in_rounds),
+        budget,
     )?;
     match written {
         Written::Refused(declined) => report.refused.push(declined),
@@ -1192,6 +1241,43 @@ fn decide_every_failure(
     (conversion, version, prepared)
 }
 
+/// The decisions, taken again with the document's packet replaced where this conversion has to
+/// write into it and nothing can be written there.
+///
+/// ISO 19005-2 section 6.6.6 and ISO 19005-4 section 6.7.5 ask the file to record what was done to
+/// it, and a remedy whose entry has no place is withdrawn. Refusing the document over that refuses
+/// it for where a record goes, so the entries go into the fresh packet the packet rows write, and
+/// the producer's is kept or lost by those rows' own remedy (ADR 9854). The first decisions stand
+/// where the second gain nothing: a conversion that needs no entry keeps its packet, and one
+/// refused either way says what it said.
+fn with_a_packet_that_takes_the_history<'a>(
+    decide: impl Fn(Provenance<'a>) -> (Conversion, Option<Version>, Prepared),
+    provenance: Provenance<'a>,
+    omit_identification: bool,
+) -> (Conversion, Option<Version>, Prepared) {
+    let first = decide(provenance);
+    let (conversion, _, prepared) = &first;
+    if !prepared.packet_takes_no_entry() {
+        return first;
+    }
+    let recorded = !prepared.attachments.is_empty() || prepared.permissions_history.is_some();
+    if conversion.proceeds()
+        && !rewrites_wanted(conversion, omit_identification, false, recorded)
+            .contains(&Rewrite::IdentificationSchema)
+    {
+        return first;
+    }
+    let second = decide(Provenance {
+        packet_takes_no_entry: true,
+        ..provenance
+    });
+    if second.0.proceeds() || (!conversion.proceeds() && second.2.metadata.is_ok()) {
+        second
+    } else {
+        first
+    }
+}
+
 /// What every decision needs, worked out once more where a decision takes a loss the page lists.
 ///
 /// **The page is composed after the decisions it lists** (ADR 6973). A row whose loss each document
@@ -1348,6 +1434,9 @@ fn stated_by_its_row<'a>(plan: &'a ArchivePlan, id: &str) -> Option<&'a Preserva
     own(id).or_else(|| own(config::granted_elsewhere(id)?.0))
 }
 
+/// The requirement no encrypted file meets.
+const NO_ENCRYPTION: &str = "file-structure/no-encryption";
+
 /// The requirements the source met and the file to be written would fail, as the failed judgements
 /// they are decided as (`doc/adr/2522`), with the identifiers and the number of places of each.
 ///
@@ -1361,8 +1450,8 @@ fn raised_judgements(
     source: &Document,
 ) -> (Vec<(&'static str, usize)>, Vec<pdf_archive::Judgement>) {
     let mut ids = prepared.raised.clone();
-    if source.is_encrypted() && !std::ptr::eq(source, document) {
-        ids.push(("file-structure/no-encryption", 1));
+    if source.is_encrypted() && !document.is_encrypted() {
+        ids.push((NO_ENCRYPTION, 1));
     }
     let judgements = ids
         .iter()
@@ -2428,7 +2517,8 @@ fn apply_the_decisions(
     departed_ids: &BTreeSet<&'static str>,
     omit_identification: bool,
     sinks: &dyn Sinks,
-    settle_under: Option<&Budget>,
+    (pass, in_rounds): (Pass, bool),
+    budget: &Budget,
 ) -> Result<Written, Refusal> {
     // Asked here for a document whose header already conformed, which is every document that
     // reaches this line without a `FileHeader` decision.
@@ -2995,7 +3085,7 @@ fn apply_the_decisions(
     }
     count_signature_places(conversion, &converted.applied.places);
 
-    let (mut output, mut achieved) =
+    let (mut output, mut achieved, mut findings) =
         hold_the_output_to_the_target(document, &converted.bytes, input, plan.target)?;
     let mut bytes = converted.bytes;
     // **An output that would be refused is converted once more** where this conversion
@@ -3009,18 +3099,63 @@ fn apply_the_decisions(
     let changed_and_still_failed = conversion.decided.iter().any(|decided| {
         decided.changed > 0 && achieved.still_failing.contains(&decided.requirement)
     });
-    if let Some(budget) = settle_under
+    if pass == Pass::Source
+        && !in_rounds
         && (!conversion.appearances.is_empty()
             || !achieved.regressions.is_empty()
             || changed_and_still_failed)
         && !stands_as_departed(&achieved, departed_ids, omit_identification)
-        && let Some(second) = settle::second_conversion(plan, document, &bytes, input, budget)
+        && let Ok(second) =
+            settle::converted_again(plan, document, &bytes, input, Pass::Once, budget)
         && stands_as_departed(&second.achieved, departed_ids, omit_identification)
     {
-        settle::fold(conversion, second.conversion);
+        settle::fold(conversion, second.conversion, settle::Joined::NewPlaces);
         bytes = second.bytes;
         output = second.output;
         achieved = second.achieved;
+    }
+    // A document failing at more places than one check lists is converted again for the rest,
+    // which the output's check has just listed, until the output stands or a bound is met.
+    let mut past_the_rounds = None;
+    if pass == Pass::Source && in_rounds {
+        let mut rounds = settle::Rounds::new();
+        while !stands_as_departed(&achieved, departed_ids, omit_identification) {
+            let next = rounds.admit(bytes.len(), findings).map_err(|bound| {
+                format!(
+                    "the source fails at more places than one check lists \
+                     (pdf_archive::MAX_NAMED, 4096), so its output was converted again for the \
+                     rest, and {bound}"
+                )
+            });
+            let second = next.and_then(|()| {
+                settle::converted_again(plan, document, &bytes, input, Pass::Round, budget).map_err(
+                    |declined| {
+                        declined.map_or_else(
+                            || "a later round over its own output could not be made".to_owned(),
+                            |declined| {
+                                format!(
+                                    "a later round over its own output is refused at {}: {}",
+                                    declined.subject, declined.detail
+                                )
+                            },
+                        )
+                    },
+                )
+            });
+            match second {
+                Ok(second) => {
+                    settle::fold(conversion, second.conversion, settle::Joined::PlacesLeft);
+                    bytes = second.bytes;
+                    output = second.output;
+                    achieved = second.achieved;
+                    findings = second.findings;
+                }
+                Err(because) => {
+                    past_the_rounds = Some(because);
+                    break;
+                }
+            }
+        }
     }
     // A departed conversion produces a file that does not conform, on purpose. It is written where
     // the *only* requirements it still fails are the ones the caller departed from and — where the
@@ -3028,9 +3163,13 @@ fn apply_the_decisions(
     // costs. Anything else still failing is a real failure, and the file is refused as it would be
     // without any departure: stage three's net is narrowed by a departure, never switched off.
     let stands = stands_as_departed(&achieved, departed_ids, omit_identification);
-    let declined = declined_output(plan, &achieved, &output);
+    let mut declined = declined_output(plan, &achieved, &output);
+    if let Some(because) = past_the_rounds {
+        declined.detail.push_str(". ");
+        declined.detail.push_str(&because);
+    }
     conversion.achieved = Some(achieved);
-    if !stands {
+    if !stands && pass != Pass::Round {
         return Ok(Written::Refused(declined));
     }
     if let Some(declined) = a_signature_remains(plan, &wanted, &output) {
@@ -3101,47 +3240,52 @@ fn rewrites_wanted(
     {
         wanted.insert(rewrite);
     }
+    let takes = |loss| {
+        conversion.decided.iter().any(|decided| {
+            matches!(decided.decision, Decision::Authorised { losses, .. }
+                if losses.contains(loss))
+        })
+    };
     // A row photographed for an operator that is no run still has the runs on every other page
     // written as the numbers this reader draws, so the loss its decision carries asks for that
     // rewrite beside its own (`doc/adr/2638`).
-    if conversion.decided.iter().any(|decided| {
-        matches!(decided.decision, Decision::Authorised { losses, .. }
-            if losses.contains(Loss::ContentAsDrawn))
-    }) {
+    if takes(Loss::ContentAsDrawn) {
         wanted.insert(Rewrite::RunWrittenAsDrawn);
+    }
+    // The inline image rows the same way: the pages their rewrites wrote keep their text beside the
+    // ones photographed for an image no rewrite reaches (ADR 9855).
+    for (site, rewrite) in [
+        (inline_smoothing::SITE, Rewrite::InlineInterpolationOff),
+        (inline_filters::SITE, Rewrite::InlineFlateInsteadOfLzw),
+    ] {
+        if conversion.decided.iter().any(|decided| {
+            decided.requirement == site
+                && matches!(decided.decision, Decision::Authorised { losses, .. }
+                    if losses.contains(Loss::PageAsImage))
+        }) {
+            wanted.insert(rewrite);
+        }
     }
     // Section 5.1's row carries one rewrite and may take several losses: a document whose operators
     // or photographs answer it beside a stream decoded in part has that stream written again by
     // its own rewrite, which the loss asks for (ADR 9776).
-    if conversion.decided.iter().any(|decided| {
-        matches!(decided.decision, Decision::Authorised { losses, .. }
-            if losses.contains(Loss::DamagedDataAsDecoded))
-    }) {
+    if takes(Loss::DamagedDataAsDecoded) {
         wanted.insert(Rewrite::DamagedDataAsDecoded);
     }
     // A format requirement restates the programs it can and removes the damaged one no page shows
     // text with, so the loss its decision carries asks for the removal beside it (ADR 9815).
-    if conversion.decided.iter().any(|decided| {
-        matches!(decided.decision, Decision::Authorised { losses, .. }
-            if losses.contains(Loss::UnshownDamagedProgram))
-    }) {
+    if takes(Loss::UnshownDamagedProgram) {
         wanted.insert(Rewrite::UnshownProgramRemoved);
     }
     // The `DeviceCMYK` row whose default is written beside photographs of the pages a mark is
     // blended in four components on carries the photographs' losses, and asks for them beside its
     // own rewrite (`doc/adr/3358`).
-    if conversion.decided.iter().any(|decided| {
-        matches!(decided.decision, Decision::Authorised { losses, .. }
-            if losses.contains(Loss::PageAsImage))
-    }) {
+    if takes(Loss::PageAsImage) {
         wanted.insert(Rewrite::SubstituteFontProgram);
     }
     // A `CIDFont` whose `/CIDToGIDMap` names something other than `Identity` is answered by the
     // substitution writing the nothing the window drew, so the row's loss asks for it (ADR 7382).
-    if conversion.decided.iter().any(|decided| {
-        matches!(decided.decision, Decision::Authorised { losses, .. }
-            if losses.contains(Loss::RefusedMapAsDrawn))
-    }) {
+    if takes(Loss::RefusedMapAsDrawn) {
         wanted.insert(Rewrite::SubstituteFontProgram);
     }
     // A departed conversion writes the metadata packet even where no requirement asked for it, so
@@ -3188,11 +3332,7 @@ fn rewrites_wanted(
     // (ADR 3522). An annotation whose appearance dictionary selected nothing is named there before
     // its unselected appearances go, wherever a decision carries that loss (ADR 7093), and so is
     // each run written as the number this reader draws (`doc/adr/2638`, ADR 8701).
-    let unselected = conversion.decided.iter().any(|decided| {
-        matches!(decided.decision, Decision::Authorised { losses, .. }
-            if losses.contains(Loss::UnselectedAppearance))
-    });
-    let recorded_removal = unselected
+    let recorded_removal = takes(Loss::UnselectedAppearance)
         || wanted.contains(&Rewrite::TransferFunctionRemoved)
         || wanted.contains(&Rewrite::ParentTreeRebuilt)
         || wanted.contains(&Rewrite::HalftoneNameRemoved)
@@ -3543,11 +3683,12 @@ fn hold_the_output_to_the_target(
     bytes: &[u8],
     input: &pdf_archive::Report,
     target: Target,
-) -> Result<(Document, Achieved), Refusal> {
+) -> Result<(Document, Achieved, usize), Refusal> {
     let output = Document::open(bytes.to_vec()).map_err(|error| {
         Refusal::Assembly(format!("the converted document does not re-open: {error}"))
     })?;
     let held = pdf_archive::check(&output, target);
+    let findings = held.findings();
 
     let met: BTreeSet<&'static str> = input
         .judgements
@@ -3569,7 +3710,7 @@ fn hold_the_output_to_the_target(
         unjudged_writings: unjudged::writings(source, input, &output, &held),
         cuts: held.cuts,
     };
-    Ok((output, achieved))
+    Ok((output, achieved, findings))
 }
 
 /// The version the output's header states, or why it cannot be stated.
@@ -3858,7 +3999,7 @@ mod tests {
                 .any(|judgement| judgement.id == named && judgement.outcome == Outcome::Met),
             "the source defines the name it invokes"
         );
-        let (_, achieved) =
+        let (_, achieved, _) =
             hold_the_output_to_the_target(&source, &invoking_x0(""), &input, target)
                 .expect("the output re-opens");
         assert!(!achieved.conforms);

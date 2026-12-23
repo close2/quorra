@@ -15,11 +15,8 @@
 //! stream moves. This writes the value token `false` over whatever value the key states and
 //! touches no other byte: not another key, not the `ID`, not one sample of the image's data, and
 //! nothing outside the `BI`…`ID` span. The tests below hold it to that byte for byte.
-//!
-//! **A stream another content repair writes is refused rather than written twice**, as
-//! `super::as_drawn` and `super::type3_widths` refuse it: the repairs are not composed.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use pdf_archive::survey::Survey;
@@ -27,6 +24,7 @@ use pdf_model::Pages;
 use pdf_syntax::object::{Object, ObjectId};
 use pdf_syntax::{Document, Lexer, Parser, Token};
 
+use super::content_edits::{ContentEdits, Edit, applied};
 use super::decision::{Because, Loss};
 use super::hexadecimal;
 
@@ -50,9 +48,9 @@ const STREAM_WILL_NOT_RE_ENCODE: &str = "a content stream stating an inline imag
      cannot be written back: it will not re-encode, or its /DecodeParms names another object \
      that discarding the parameters would orphan";
 
-/// Why a stream another content repair also writes is not edited.
-const ALSO_ANOTHER_REPAIR: &str = "a content stream whose inline image's I entry is to be written \
-     false is also written by another repair of its content, and the two are not composed";
+/// Why an image whose `/I` could not be written false keeps its row failed.
+const LEFT_SMOOTHED: &str = "an inline image's I entry stands in a dictionary this conversion \
+     cannot read to its ID, so writing false there would write into bytes whose shape is not known";
 
 /// The content streams written with each inline image's `/I` stated false.
 #[derive(Debug, Default)]
@@ -61,6 +59,10 @@ pub(super) struct Unsmoothed {
     pub(super) at: BTreeMap<ObjectId, Object>,
     /// How many entries each stream of `at` had written false.
     written_at: BTreeMap<ObjectId, usize>,
+    /// The streams holding an entry that could not be written, each with why.
+    pub(super) left: BTreeMap<ObjectId, Because>,
+    /// Whether a photograph took off its page any stream written ([`Self::leaving_out`]).
+    left_out: bool,
 }
 
 impl Unsmoothed {
@@ -68,47 +70,65 @@ impl Unsmoothed {
     pub(super) fn entries(&self) -> usize {
         self.written_at.values().sum()
     }
-}
 
-/// One edit: the span of a value token inside a `BI` dictionary, which `false` replaces.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Edit {
-    start: usize,
-    end: usize,
+    /// Leaves out every stream of `taken_off`, the streams `super::hexadecimal::taken_off_by` a
+    /// photograph.
+    pub(super) fn leaving_out(mut self, taken_off: &BTreeSet<ObjectId>) -> Self {
+        let before = self.at.len();
+        self.at.retain(|id, _| !taken_off.contains(id));
+        self.written_at.retain(|id, _| !taken_off.contains(id));
+        self.left.retain(|id, _| !taken_off.contains(id));
+        self.left_out |= self.at.len() < before;
+        self
+    }
+
+    /// Whether every stream written was on a page a photograph took off, so that the photograph
+    /// rather than the write answers the row.
+    pub(super) fn only_on_photographed_pages(&self) -> bool {
+        self.at.is_empty() && self.left_out
+    }
 }
 
 /// Writes `false` as the value of every inline image's interpolation entry the content streams
-/// state other than false, in every stream the page tree and the survey reach.
+/// state other than false, in every stream the page tree and the survey reach, each read as
+/// `edits` leaves it.
 pub(super) fn write(
     document: &Document,
     survey: Option<&Survey>,
-    others: &[&BTreeMap<ObjectId, Object>],
+    edits: &ContentEdits,
 ) -> Result<Unsmoothed, Because> {
     let pages = Pages::new(document);
     let mut out = Unsmoothed::default();
     for (id, resources) in hexadecimal::streams(document, &pages, survey) {
-        let object = document.get(id);
+        let object = edits.stream(document, id);
         let Some(stream) = object.as_stream() else {
             continue;
         };
         let Some(data) = document.decoded_stream_data(stream) else {
             continue;
         };
-        let edits = interpolating_entries(document, &data, &resources);
-        if edits.is_empty() {
+        let mut entries = interpolating_entries(document, &data, &resources);
+        if ContentEdits::is_a_packet_too(document, id, stream) {
+            entries.clear();
+        }
+        let written = applied(&data, &entries);
+        if still_interpolates(document, &written, &resources) {
+            out.left.insert(id, Because::TheFence(LEFT_SMOOTHED));
+        }
+        if entries.is_empty() {
             continue;
         }
-        if others.iter().any(|other| other.contains_key(&id)) {
-            return Err(Because::NotBuiltYet(ALSO_ANOTHER_REPAIR));
-        }
-        let written = applied(&data, &edits);
-        let replacement = hexadecimal::repaired(stream, &written)
-            .ok_or(Because::NotBuiltYet(STREAM_WILL_NOT_RE_ENCODE))?;
-        out.written_at.insert(id, edits.len());
+        let Some(replacement) = hexadecimal::repaired(stream, &written) else {
+            out.left
+                .insert(id, Because::NotBuiltYet(STREAM_WILL_NOT_RE_ENCODE));
+            continue;
+        };
+        out.written_at.insert(id, entries.len());
         out.at.insert(id, replacement);
     }
     if out.at.is_empty() {
-        return Err(Because::NotBuiltYet(NO_STREAM_HOLDS_ONE));
+        let because = out.left.into_values().next();
+        return Err(because.unwrap_or(Because::NotBuiltYet(NO_STREAM_HOLDS_ONE)));
     }
     Ok(out)
 }
@@ -134,19 +154,6 @@ pub(super) fn history(unsmoothed: &Unsmoothed, citation: &str) -> String {
         );
     }
     out
-}
-
-/// `data` with `false` written over each edit's span, every other byte as it was.
-fn applied(data: &[u8], edits: &[Edit]) -> Vec<u8> {
-    let mut written = Vec::with_capacity(data.len().saturating_add(edits.len()));
-    let mut from = 0;
-    for edit in edits {
-        written.extend_from_slice(data.get(from..edit.start).unwrap_or_default());
-        written.extend_from_slice(FALSE);
-        from = edit.end;
-    }
-    written.extend_from_slice(data.get(from..).unwrap_or_default());
-    written
 }
 
 /// The value spans of every `/I` or `/Interpolate` entry, in one decoded content stream, whose
@@ -179,6 +186,35 @@ fn interpolating_entries(
     out
 }
 
+/// Whether an inline image of one decoded content stream is still read with an interpolation entry
+/// other than `false`.
+fn still_interpolates(
+    document: &Document,
+    data: &[u8],
+    resources: &pdf_syntax::Dictionary,
+) -> bool {
+    let mut lexer = Lexer::new(data);
+    loop {
+        lexer.skip_whitespace();
+        let Some(token) = lexer.next_token() else {
+            return false;
+        };
+        if !matches!(token, Token::Keyword(b"BI")) {
+            continue;
+        }
+        let scan = pdf_model::inline_image::scan(document, data, lexer.position(), resources, true);
+        if scan.image.is_ok_and(|image| {
+            image
+                .dict
+                .get("Interpolate")
+                .is_some_and(|value| *value != Object::Boolean(false))
+        }) {
+            return true;
+        }
+        lexer.seek(scan.resume);
+    }
+}
+
 /// The edits one `BI` dictionary asks for, read from just after its `BI`.
 ///
 /// A dictionary this cannot read to its `ID` yields nothing: the image is then one the reader
@@ -206,7 +242,11 @@ fn dictionary_edits(document: &Document, data: &[u8], at: usize) -> Vec<Edit> {
         lexer.seek(end);
         let interpolation = key.as_slice() == b"I" || key.as_slice() == b"Interpolate";
         if interpolation && value != Object::Boolean(false) {
-            out.push(Edit { start, end });
+            out.push(Edit {
+                start,
+                end,
+                with: FALSE.to_vec(),
+            });
         }
     }
 }

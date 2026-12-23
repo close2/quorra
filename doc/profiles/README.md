@@ -24,7 +24,7 @@ comes first.
 |---|---|
 | `refuse-any-loss` | nothing |
 | `only-metadata-loss` | metadata |
-| `keep-everything` | nothing: what cannot stay in its place is kept in another |
+| `keep-everything` | nothing a reader sees: what cannot stay in its place is kept in another; PostScript and OPI meant for a printer go, named |
 | `no-data-loss` | presentation; all information is kept, moved to a page, or attached |
 | `as-shown` | what the window does not show of a page at rest |
 | `at-least-a-scan` | the same, and at worst text as text: a page becomes a picture of itself |

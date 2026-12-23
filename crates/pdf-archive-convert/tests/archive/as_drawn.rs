@@ -123,8 +123,8 @@ fn a_run_the_window_draws_as_a_number_is_written_as_that_number_and_the_page_sta
 
 // The plant: a `)` where no string began, standing after the operand `1`, which the reader's
 // clearing at the `)` discards; written as white space it would hand `1` to the `S` after it, so it
-// is left, and the page it stands on is photographed for the operator row as before — and the run
-// beside it is still written, because the photograph replaces only the page's own content.
+// is left, and the page it stands on is photographed for the operator row. The run beside it is in
+// the content the photograph took off the page, so no run is written and none is reported (ADR 9855).
 #[test]
 fn a_stray_delimiter_after_an_operand_keeps_its_page_photographed() {
     let source = a_page_drawing(b"q 33600.272.58 0 m 10 10 l 1 ) S Q");
@@ -143,10 +143,12 @@ fn a_stray_delimiter_after_an_operand_keeps_its_page_photographed() {
     let pages = &conversion(&report).photographed;
     assert_eq!(pages.len(), 1, "{pages:?}");
     assert_eq!(pages[0].requirements, [OPERATORS]);
-    let [written] = conversion(&report).runs_written_as_drawn.as_slice() else {
-        panic!("one run: {:?}", conversion(&report).runs_written_as_drawn);
-    };
-    assert_eq!(written.run, b"33600.272.58");
+    assert!(
+        !losses.contains(Loss::ContentAsDrawn)
+            && conversion(&report).runs_written_as_drawn.is_empty(),
+        "nothing says a run was written into a page that is a picture: {:?}",
+        conversion(&report).runs_written_as_drawn
+    );
 }
 
 // A `>` that closes nothing, standing after a string shown where no operand does. The reader
@@ -190,8 +192,8 @@ fn a_lone_delimiter_where_no_operand_stands_is_written_as_white_space() {
 }
 
 // A lone `)` where no operand stands, beside an operator no write answers: the page is photographed
-// for the operator row either way, so the delimiter stays where it is, as it did before the
-// delimiter was ever written, and only the run is written.
+// for the operator row either way, and with its content go the run and the delimiter, so neither is
+// reported written.
 #[test]
 fn a_lone_delimiter_beside_an_unanswered_operator_is_left_with_its_page() {
     let source = a_page_drawing(b"q 33600.272.58 0 m 10 10 l S Q ) 1 Frobnicate");
@@ -201,10 +203,11 @@ fn a_lone_delimiter_beside_an_unanswered_operator_is_left_with_its_page() {
     assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
     let conversion = conversion(&report);
     assert_eq!(conversion.photographed.len(), 1);
-    let [written] = conversion.runs_written_as_drawn.as_slice() else {
-        panic!("one run: {:?}", conversion.runs_written_as_drawn);
-    };
-    assert_eq!(written.run, b"33600.272.58");
+    assert!(
+        conversion.runs_written_as_drawn.is_empty(),
+        "{:?}",
+        conversion.runs_written_as_drawn
+    );
 }
 
 // An operator no table defines, where no operand stands: `sci-notation.pdf`'s `ETBT`, the producer's

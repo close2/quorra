@@ -1103,13 +1103,14 @@ fn an_annotation_shown_from_paper_keeps_the_popup_it_opens() {
 #[test]
 fn a_history_that_takes_no_entry_costs_the_annotation_and_not_the_document() {
     // Showing the annotation is conditional on `xmpMM:History` naming it (A2683), and this packet's
-    // History holds no sequence an entry could go in. The profile's bound lets what the screen
+    // History says something and is no one sequence an entry could go in. The profile's bound lets what the screen
     // never had go, so it goes, named, and the document converts (ADR 9848).
     let target = Target::Four(Flavour::Plain);
     for history in [
-        "<xmpMM:History/>",
-        "<xmpMM:History><rdf:Seq/></xmpMM:History>",
-        "<xmpMM:History><rdf:Seq></rdf:Seq></xmpMM:History>\
+        "<xmpMM:History>made by hand</xmpMM:History>",
+        "<xmpMM:History><rdf:Seq><rdf:li xmlns:stEvt=\"http://ns.adobe.com/xap/1.0/sType/ResourceEvent#\" \
+     rdf:parseType=\"Resource\"><stEvt:action>made</stEvt:action>\
+     <stEvt:when>2016-04-05T13:19:21+01:00</stEvt:when></rdf:li></rdf:Seq></xmpMM:History>\
          <xmpMM:History><rdf:Seq></rdf:Seq></xmpMM:History>",
     ] {
         let packet = format!(

@@ -2704,6 +2704,14 @@ impl Conversion {
         {
             let _ = writeln!(out, "  removed: {}", removed.sentence());
         }
+        // And the bytes a value moved without, because they hold no character (ADR 9857).
+        for (entry, left_off) in self
+            .moved_information
+            .iter()
+            .filter_map(|entry| Some((entry, entry.left_off.as_ref()?)))
+        {
+            let _ = writeln!(out, "  left off: {}", left_off.sentence(&entry.key));
+        }
         for unstated in &self.unstated {
             let _ = writeln!(out, "  not stated: {}", unstated.sentence());
         }

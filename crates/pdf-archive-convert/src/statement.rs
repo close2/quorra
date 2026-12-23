@@ -310,6 +310,11 @@ pub(super) fn omitted_entries(
 const INFORMATION_LOSS: &str = "the document information dictionary is not in this document, and \
      this entry's value, which the XMP packet has no form for, went with it";
 
+/// The same line where the entry's text moved and only bytes that hold no character did not (ADR
+/// 9857).
+const UNDEFINED_BYTES_LOSS: &str = "the document information dictionary is not in this document; \
+     this entry's text is in the XMP packet without the bytes below, which hold no character";
+
 /// Appends one entry per document information dictionary entry an information row's second step
 /// removed to a statement's `text`, numbered from `before`, or the bound it would pass
 /// (`doc/adr/2681`).
@@ -317,7 +322,7 @@ const INFORMATION_LOSS: &str = "the document information dictionary is not in th
 /// Every value is computed from the source — the key's name as ISO 32000-2 §7.3.5 writes it, the
 /// value's type and size — or is this program's fixed words for the requirement, the loss and the
 /// reason, as `CLAUDE.md`'s first authoring amendment allows. The value itself is never written:
-/// it is what the packet had no form for.
+/// it is what the packet had no form for. Bytes the text moved without are written in hexadecimal.
 pub(super) fn information_entries(
     out: &mut String,
     target: Target,
@@ -332,6 +337,11 @@ pub(super) fn information_entries(
         return Err(STATEMENT_TOO_LONG);
     }
     for (offset, entry) in removed.iter().enumerate() {
+        let loss = if entry.undefined.is_some() {
+            UNDEFINED_BYTES_LOSS
+        } else {
+            INFORMATION_LOSS
+        };
         let requirement = table::requirements().find(|requirement| requirement.id == entry.site);
         let citation = requirement
             .and_then(|requirement| requirement.clauses.citation(target))
@@ -341,12 +351,18 @@ pub(super) fn information_entries(
         let _ = write!(
             out,
             "\n{}. Requirement: {} ({citation})\n   Asks: {asks}\n   Loss: \
-             document-information-entry, {INFORMATION_LOSS}\n   Key: {}\n   Value: {}\n",
+             document-information-entry, {loss}\n   Key: {}\n   Value: {}\n",
             before.saturating_add(offset).saturating_add(1),
             entry.site,
             entry.key,
             entry.value,
         );
+        if let Some(undefined) = &entry.undefined {
+            let _ = writeln!(
+                out,
+                "   Bytes, in hexadecimal, each at its offset: {undefined}"
+            );
+        }
         match &asked.before {
             Some(step) => {
                 let _ = writeln!(

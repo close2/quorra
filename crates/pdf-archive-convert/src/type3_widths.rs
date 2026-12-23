@@ -42,6 +42,7 @@ use pdf_archive::survey::Survey;
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId, Stream};
 use pdf_syntax::{Document, Lexer, Token};
 
+use super::content_edits::ContentEdits;
 use super::decision::Because;
 use super::prepare::Spare;
 
@@ -82,10 +83,6 @@ const WILL_NOT_RE_ENCODE: &str = "a Type 3 glyph procedure whose width is to be 
 const TOO_MANY: &str = "more than 16384 Type 3 glyph procedures disagree with their fonts' \
      Widths, more than this conversion restates";
 
-/// Why a procedure another stream repair also writes keeps the refusal.
-const ALSO_ANOTHER_REPAIR: &str = "a Type 3 glyph procedure whose width is to be written is also \
-     written by another repair of its content, and the two are not composed";
-
 /// Why no free object number was left for a copy.
 const NO_SPARE_OBJECT: &str = "no free object number is left for a copy of a Type 3 glyph \
      procedure two fonts reach at two widths";
@@ -122,6 +119,8 @@ pub(super) struct Restated {
     pub(super) char_procs: BTreeMap<ObjectId, Dictionary>,
     /// Every width written, in procedure order.
     pub(super) widths: Vec<RestatedType3Width>,
+    /// Whether a photograph took off its page any procedure written ([`Self::leaving_out`]).
+    left_out: bool,
 }
 
 /// One font's claim on one procedure.
@@ -150,23 +149,25 @@ struct Operand {
 pub(super) fn restate(
     document: &Document,
     survey: Option<&Survey>,
+    edits: &ContentEdits,
     spare: &mut Spare,
 ) -> Result<Restated, Because> {
-    restate_at_most(document, survey, spare, MOST_PROCEDURES)
+    restate_at_most(document, survey, edits, spare, MOST_PROCEDURES)
 }
 
 /// [`restate`], writing at most `most` procedures.
 fn restate_at_most(
     document: &Document,
     survey: Option<&Survey>,
+    edits: &ContentEdits,
     spare: &mut Spare,
     most: usize,
 ) -> Result<Restated, Because> {
     let claims = claims(document, survey);
     let mut out = Restated::default();
-    let mut edits: BTreeMap<ObjectId, FontEdit> = BTreeMap::new();
+    let mut font_edits: BTreeMap<ObjectId, FontEdit> = BTreeMap::new();
     for (procedure, claims) in &claims {
-        let Some((stream, data, operand)) = read_procedure(document, *procedure) else {
+        let Some((stream, data, operand)) = read_procedure(document, edits, *procedure) else {
             if claims.iter().any(|claim| disagrees(claim, None)) {
                 return Err(Because::NotBuiltYet(PROCEDURE_UNREAD));
             }
@@ -241,7 +242,7 @@ fn restate_at_most(
                     continue;
                 }
                 let font = claim.font.ok_or(Because::NotBuiltYet(DIRECT_FONT))?;
-                let edit = match edits.entry(font) {
+                let edit = match font_edits.entry(font) {
                     std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
                     std::collections::btree_map::Entry::Vacant(entry) => {
                         entry.insert(FontEdit::of(document, font)?)
@@ -257,7 +258,7 @@ fn restate_at_most(
             }
         }
     }
-    for (font, edit) in edits {
+    for (font, edit) in font_edits {
         out.char_procs.insert(font, edit.finish(document, font));
     }
     Ok(out)
@@ -437,9 +438,14 @@ fn agree(claim: &Claim, width: f64) -> bool {
     !disagrees(claim, Some(width))
 }
 
-/// A procedure's stream, its decoded bytes and its first operand.
-fn read_procedure(document: &Document, id: ObjectId) -> Option<(Arc<Stream>, Vec<u8>, Operand)> {
-    let Object::Stream(stream) = document.get(id) else {
+/// A procedure's stream as the repairs before this one left it, its decoded bytes and its first
+/// operand.
+fn read_procedure(
+    document: &Document,
+    edits: &ContentEdits,
+    id: ObjectId,
+) -> Option<(Arc<Stream>, Vec<u8>, Operand)> {
+    let Object::Stream(stream) = edits.stream(document, id) else {
         return None;
     };
     let data = document.decoded_stream_data(&stream)?.to_vec();
@@ -558,6 +564,32 @@ impl Restated {
         !self.widths.is_empty()
     }
 
+    /// Leaves out every procedure of `taken_off`, the streams `super::hexadecimal::taken_off_by` a
+    /// photograph, with the copies made of it and the fonts that name only those.
+    pub(super) fn leaving_out(mut self, taken_off: &BTreeSet<ObjectId>) -> Self {
+        let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.widths)
+            .into_iter()
+            .partition(|width| taken_off.contains(&width.procedure));
+        self.widths = kept;
+        for width in &gone {
+            self.at.remove(&width.written_at);
+            self.written.remove(&width.written_at);
+            if !self.widths.iter().any(|left| left.font == width.font)
+                && let Some(font) = &width.font
+            {
+                self.char_procs.remove(font);
+            }
+        }
+        self.left_out |= !gone.is_empty();
+        self
+    }
+
+    /// Whether every procedure written was reached from photographed pages only, so that the
+    /// photograph rather than the restatement answers the row.
+    pub(super) fn only_on_photographed_pages(&self) -> bool {
+        self.widths.is_empty() && self.left_out
+    }
+
     /// The same answer with nothing to write: what a profile that does not grant the loss is
     /// shown, so that it is told the loss rather than that nothing was prepared, while no spare
     /// object it took is written.
@@ -566,11 +598,6 @@ impl Restated {
             widths: self.widths,
             ..Self::default()
         }
-    }
-
-    /// The procedures written, in place or as copies, for a stream repair to keep clear of.
-    pub(super) fn streams(&self) -> impl Iterator<Item = &ObjectId> {
-        self.at.keys()
     }
 
     /// What `xmpMM:History` says of the widths written: the requirement, the count and the loss,
@@ -606,20 +633,6 @@ impl Restated {
         }
         out
     }
-}
-
-/// The restatement, unless a procedure it writes is one another stream repair also writes.
-pub(super) fn apart_from(
-    restated: Restated,
-    others: &[&BTreeMap<ObjectId, Object>],
-) -> Result<Restated, Because> {
-    if restated
-        .streams()
-        .any(|id| others.iter().any(|other| other.contains_key(id)))
-    {
-        return Err(Because::NotBuiltYet(ALSO_ANOTHER_REPAIR));
-    }
-    Ok(restated)
 }
 
 #[cfg(test)]
@@ -691,7 +704,13 @@ mod tests {
         let survey = Survey::of(&document);
         let restated = |most| {
             let mut spare = Spare { next: 1_000 };
-            restate_at_most(&document, Some(&survey), &mut spare, most)
+            restate_at_most(
+                &document,
+                Some(&survey),
+                &ContentEdits::default(),
+                &mut spare,
+                most,
+            )
         };
         assert_eq!(
             restated(79).err(),
@@ -711,7 +730,12 @@ mod tests {
         let mut spare = Spare { next: 1_000 };
         let (restated, compared) =
             super::super::counted::during(super::super::counted::Work::ClaimCompared, || {
-                restate(&document, Some(&survey), &mut spare)
+                restate(
+                    &document,
+                    Some(&survey),
+                    &ContentEdits::default(),
+                    &mut spare,
+                )
             });
         assert!(restated.is_ok());
         assert!(compared <= 4 * 80, "{compared} comparisons for 80 claims");

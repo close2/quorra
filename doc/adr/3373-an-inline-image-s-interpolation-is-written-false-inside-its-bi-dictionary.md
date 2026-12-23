@@ -4,6 +4,7 @@ Session 2168. Status: accepted. Context: ISO 32000-2 §8.9.5.3, §8.9.7 (Table 9
 section 6.2.8.1, ISO 19005-4 section 6.2.7.1; `doc/questions/A978` (the owner's "Agreed" to Q978),
 `doc/questions/A50`; ADRs 0816 (the content-stream fence), 2498 (`image-smoothing`), 2638 and 2907
 (the content-stream writers this one sits beside).
+**Amended by ADR 9855**: the rewrite is made before a page is photographed, and composes with the other content repairs.
 
 ## The question
 

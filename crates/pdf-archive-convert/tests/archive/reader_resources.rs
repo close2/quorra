@@ -1044,9 +1044,10 @@ fn a_form_reached_from_pages_inheriting_different_resources_from_the_page_tree_i
     // ISO 32000-2 §7.8.3 hands a form stating no resources the page's, and §7.7.3.4 makes a page
     // stating none use "in its entirety" the first dictionary found up its ancestry, so `/S`
     // inside `/F1` is each page's own square. ISO 19005-2 section 6.2.2, as TechNote 0010's A003
-    // reads "explicitly associated", has each inheriting page written its own copy of that
-    // dictionary; the copy's table is made to name a copy of the form stating those bindings,
-    // and the nodes' own dictionaries are left as they are (ADR 8381, widening ADR 8310). The
+    // reads "explicitly associated", has each inheriting page name that dictionary
+    // itself: written directly in the node, it is given an object number, so the node and its page
+    // share the one (ADR 9853). Its table is made to name a copy of the form stating those bindings
+    // (ADR 8381, widening ADR 8310). The
     // proof is the drawing: each page marks where it marked before.
     for target in TARGETS {
         let source = inheriting_pages_sharing_a_form(target);
@@ -1098,8 +1099,8 @@ fn a_form_reached_from_pages_inheriting_different_resources_from_the_page_tree_i
                     .as_dict()
                     .and_then(|table| table.get("F1").cloned())
                     .as_ref(),
-                Some(&forms[0]),
-                "page {index}: its node's own dictionary still names the original form"
+                Some(&forms[index]),
+                "page {index}: its node's dictionary is the one the page names"
             );
         }
         assert_ne!(dark_pixels_on(&source, 1), dark_pixels_on(&source, 2));

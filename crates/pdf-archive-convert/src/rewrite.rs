@@ -3617,7 +3617,7 @@ impl DefaultSites {
             }
             _ => {
                 if let Some(page) = page {
-                    self.inherited(document, id, page);
+                    self.inherited(document, (id, page), seen, queue);
                 } else if Wanted::Form.matches(document, &Object::Reference(id))
                     && names_no_resource(document, id)
                 {
@@ -3705,12 +3705,27 @@ impl DefaultSites {
     /// `Rewrite::PageResources` — a page inherits one dictionary and both rewrites give it that
     /// one. What differs is only where the `/DefaultCMYK` then goes: a reference is shared, so
     /// the entry is written into the dictionary once for every page that shares it, and a copy
-    /// is the page's own object and takes the entry inline.
-    fn inherited(&mut self, document: &Document, id: ObjectId, page: &Dictionary) {
+    /// is the page's own object and takes the entry inline. Either way the forms, patterns and fonts
+    /// it names are the page's as much as those of a dictionary the page states.
+    fn inherited(
+        &mut self,
+        document: &Document,
+        (id, page): (ObjectId, &Dictionary),
+        seen: &mut BTreeSet<ObjectId>,
+        queue: &mut VecDeque<Object>,
+    ) {
         let resources = sites::inherited_resources(document, page);
         match &resources {
             Object::Reference(at) => {
-                self.resources.insert(*at);
+                if let Some(held) = document.get(*at).as_dict() {
+                    self.resource_dictionary(document, Some(*at), held, seen, queue);
+                }
+            }
+            Object::Dictionary(held) => {
+                self.resource_dictionary(document, None, held, seen, queue);
+                if !Self::spaces_are_indirect(held) {
+                    self.direct.insert(id);
+                }
             }
             _ => {
                 self.direct.insert(id);

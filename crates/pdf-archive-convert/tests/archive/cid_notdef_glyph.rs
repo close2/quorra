@@ -396,21 +396,19 @@ fn given_glyphs(source: &[u8], map: Map, shared: bool) {
 }
 
 #[test]
-fn a_descendant_the_copy_does_not_reach_states_the_copy_s_own_reason() {
-    // The same page with its descendant written in place, which the copy does not reach: the
-    // program row names the remedy's condition, never the placeholder for a construction nobody
-    // asked for.
-    let source = a_page_showing_notdef_under(Map::Stream, (500, 500), true);
-    let (report, output) = convert(&source, Target::Two(Level::B), Authorisations::default());
-    let program_row = decision(&report, "fonts/embedded-programs-define-every-glyph-shown");
-    assert!(
-        matches!(
-            program_row,
-            Decision::Refused(Because::NotBuiltYet(why)) if why.contains("a font here is another kind")
-        ),
-        "{program_row:?}"
-    );
-    assert!(output.is_none(), "and no file is written");
+fn a_descendant_written_inside_its_font_is_given_the_copy_too() {
+    // ISO 32000-2 §7.3.10: the descendant is the same font wherever it is written.
+    let decided = |direct| {
+        let source = a_page_showing_notdef_under(Map::Stream, (500, 500), direct);
+        let (report, output) = convert(&source, Target::Two(Level::B), Authorisations::default());
+        let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+        assert_eq!(
+            holds(&output, Target::Two(Level::B)).verdict(),
+            Verdict::Conforms
+        );
+        decision(&report, NOTDEF_SHOWN)
+    };
+    assert_eq!(decided(true), decided(false));
 }
 
 #[test]
@@ -418,27 +416,17 @@ fn a_font_both_remedies_refuse_states_the_cid_remedy_s_reason() {
     // The `.notdef` row tries a Type 3 rename first and the glyph given second (`doc/adr/2543`).
     // The rename is fenced off from a font with a program, which says only that it does not reach
     // the font, so the reason the row is refused is the second remedy's own (`doc/adr/2590`).
-    for (source, condition) in [
-        (
-            in_japan1(&a_page_showing_notdef(Map::Identity, (750, 750))),
-            "does not read by CID",
+    let source = in_japan1(&a_page_showing_notdef(Map::Identity, (750, 750)));
+    let (report, output) = convert(&source, Target::Two(Level::B), Authorisations::default());
+    let row = decision(&report, NOTDEF_SHOWN);
+    assert!(
+        matches!(
+            row,
+            Decision::Refused(Because::NotBuiltYet(why)) if why.contains("does not read by CID")
         ),
-        (
-            a_page_showing_notdef_under(Map::Stream, (500, 500), true),
-            "a font here is another kind",
-        ),
-    ] {
-        let (report, output) = convert(&source, Target::Two(Level::B), Authorisations::default());
-        let row = decision(&report, NOTDEF_SHOWN);
-        assert!(
-            matches!(
-                row,
-                Decision::Refused(Because::NotBuiltYet(why)) if why.contains(condition)
-            ),
-            "{row:?}"
-        );
-        assert!(output.is_none(), "and no file is written");
-    }
+        "{row:?}"
+    );
+    assert!(output.is_none(), "and no file is written");
 }
 
 /// The `CMap` file a fixture's `Type0` font embeds: a one-byte and a three-byte codespace range,

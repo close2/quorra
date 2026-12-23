@@ -17,6 +17,7 @@
 //! keeps what more than one family reads — [`Prepared`] and `Prepared::of`, the one entry that
 //! fills it, the objects a preparation still owes and the spare object numbers they take.
 use super::ArchivePlan;
+use super::content_edits::ContentEdits;
 use super::decision::{Because, Loss};
 use super::destination::RestatedDestination;
 use super::fonts::{self, Metrics, Substitutes};
@@ -49,6 +50,7 @@ mod history_entries;
 mod metadata;
 mod named_rewrites;
 mod same_value;
+mod text_bytes;
 mod value_saves;
 
 pub use annotations_and_attachments::WrittenAppearance;
@@ -79,8 +81,8 @@ use colour_and_graphics::{
 };
 pub use colour_and_graphics::{DestinationProfile, ProfileSource};
 use files_and_structure::structure_tree;
-pub(super) use font_rewrites::substituted_fonts_recorded;
-use font_rewrites::{PreparedFonts, metric_directions, prepare_fonts, unicode_fonts, wanted_by};
+use font_rewrites::{PreparedFonts, metric_directions, prepare_fonts, unicode_fonts};
+pub(super) use font_rewrites::{substituted_fonts_recorded, wanted_by};
 pub(super) use history_entries::HistoryCut;
 pub use metadata::{CARRIED_INFORMATION_NAMESPACE, CARRIED_INFORMATION_PREFIX, carried_local_name};
 pub(super) use metadata::{
@@ -686,6 +688,13 @@ pub(super) struct Provenance<'a> {
     /// whose profile asked it stated, each with its requirement: the page is composed after those
     /// decisions and lists them (ADR 6973).
     pub(super) decided: &'a [(&'static str, super::decision::Losses)],
+    /// Whether the document's own packet is replaced because nothing can be written into it: known
+    /// only once a first preparation has tried, so the decisions are then taken again with it
+    /// (ADR 9854).
+    pub(super) packet_takes_no_entry: bool,
+    /// The requirements a departure leaves failing, whose repairs are not made (`doc/rfc/0007`
+    /// section 4.7).
+    pub(super) departed: Option<&'a BTreeSet<&'static str>>,
 }
 
 /// The requirements that failed, and the device rows an output intent is prepared as where this
@@ -710,6 +719,9 @@ impl FailedRows {
     ) -> Self {
         let mut failed: BTreeSet<&'static str> =
             input.failures().map(|judgement| judgement.id).collect();
+        if provenance.packet_takes_no_entry {
+            failed.insert(metadata::PACKET_ROW);
+        }
         // An unreadable profile's alternate route writes device colour the input did not use, and
         // section 6.2.4.3 of either part licenses it through an output intent: so the intent is
         // prepared as the input's own device rows would have asked for it (`doc/adr/1990`).
@@ -994,9 +1006,9 @@ struct Surveyed {
     rgb_page_contexts: Result<Option<super::default_rgb::PageContexts>, Because>,
     /// Whether a fenced row's pages are photographed.
     photographs_fenced: bool,
-    /// Whether a page whose `DeviceCMYK` marks are blended under a non-zero overprint mode is
-    /// photographed beside the `ICCBased` default.
-    photographs_blended: bool,
+    /// Whether a page whose `DeviceCMYK` marks are blended under a non-zero overprint mode may be
+    /// photographed beside the `ICCBased` default, a condition of [`Self::photographs_blended`].
+    blended_beside_a_default: bool,
     /// Whether a run the reader draws as a number is written so.
     runs_drawn: bool,
     /// Whether an operator this reader repaired is written out.
@@ -1017,7 +1029,7 @@ impl Surveyed {
         input: &pdf_archive::Report,
         failed: &BTreeSet<&'static str>,
         intent: &Result<Intent, Because>,
-        cmyk_by_supply: bool,
+        (cmyk_by_supply, departed): (bool, &BTreeSet<&'static str>),
     ) -> Self {
         let wanted = |rewrite: Rewrite| wanted_by(failed, rewrite);
         // **One survey, for every preparation that asks what the pages actually drew** — the two
@@ -1054,27 +1066,23 @@ impl Surveyed {
         // 5.1 refuses and a photograph takes out of the file (`doc/adr/3557`).
         let photographs_repaired =
             photographs_anywhere && super::fenced::content_repaired(document, input);
-        // A page whose `DeviceCMYK` mark is blended in four components under a non-zero overprint
-        // mode is photographed where the `ICCBased` default is written for the rest, at 2b as at
-        // part 4: the `DeviceN` default would move that page's window too (ADR 6798), and A694
-        // item 1 grants the photograph at both (`super::overprint::blended_pages`, `doc/adr/3358`,
-        // ADR 6821). Not beside a fenced row's photographs: those answer the `DeviceCMYK` row
-        // where they take its page groups (ADR 2804), and a further page this reader does not
-        // draw whole would refuse every photograph.
-        let photographs_blended = photographs_anywhere && cmyk_by_supply && !photographs_fenced;
+        let blended_beside_a_default = photographs_anywhere && cmyk_by_supply;
         // A run the reader draws as a number is found in the content streams the survey reaches,
         // where the profile authorised writing it so (`doc/adr/2638`).
-        let runs_drawn = plan.authorised.grants(Loss::ContentAsDrawn)
+        // A row the operator's departure leaves failing asks for no write.
+        let as_drawn_for =
+            |id: &str| plan.authorised.grants(Loss::ContentAsDrawn) && !departed.contains(id);
+        let runs_drawn = as_drawn_for(super::fenced::OPERATORS)
             && input
                 .failures()
                 .any(|judgement| judgement.id == super::fenced::OPERATORS);
         // So is an operator this reader repaired, written out where the page draws the same
         // without it (`doc/adr/3558`).
-        let operators_drawn = plan.authorised.grants(Loss::ContentAsDrawn)
+        let operators_drawn = as_drawn_for(pdf_archive::repairs::BASE_STANDARD)
             && super::base_standard::operators_repaired(document, input);
         // And an `ri` operand naming no intent ISO 32000-2 Table 69 lists, written as the one
         // §8.6.5.8 draws, before any photograph is asked for its page (A1176, `doc/adr/3997`).
-        let intents_drawn = plan.authorised.grants(Loss::ContentAsDrawn)
+        let intents_drawn = as_drawn_for(super::fenced::RENDERING_INTENT_OPERATOR)
             && input
                 .failures()
                 .any(|judgement| judgement.id == super::fenced::RENDERING_INTENT_OPERATOR);
@@ -1092,20 +1100,38 @@ impl Surveyed {
             || grey_by_default
             || cmyk_by_supply
             || photographs_fenced
-            || photographs_repaired
-            || photographs_blended)
+            || photographs_repaired)
             .then(|| Survey::of(document));
         Self {
             odd_digits,
             rgb_page_contexts,
             photographs_fenced,
-            photographs_blended,
+            blended_beside_a_default,
             runs_drawn,
             operators_drawn,
             intents_drawn,
             refused_maps,
             survey,
         }
+    }
+
+    /// Whether a page whose `DeviceCMYK` mark is blended in four components under a non-zero
+    /// overprint mode is photographed where the `ICCBased` default is written for the rest.
+    ///
+    /// At 2b as at part 4: the `DeviceN` default would move that page's window too (ADR 6798), and
+    /// A694 item 1 grants the photograph at both (`super::overprint::blended_pages`,
+    /// `doc/adr/3358`, ADR 6821). Not beside a fenced row's photographs: those answer the
+    /// `DeviceCMYK` row where they take its page groups (ADR 2804), and a further page this reader
+    /// does not draw whole would refuse every photograph. A row the inline image rewrites answered
+    /// whole takes none.
+    fn photographs_blended(
+        &self,
+        input: &pdf_archive::Report,
+        written: super::fenced::Written<'_>,
+    ) -> bool {
+        self.blended_beside_a_default
+            && !(self.photographs_fenced
+                && super::fenced::left_by_the_inline_rewrites(input, written))
     }
 }
 
@@ -1184,7 +1210,7 @@ impl Definitions {
 }
 
 /// The colour-space defaults the intent leaves to be written, each over the survey: worked out after
-/// the hexadecimal repair and before the stream repairs, the order their objects are numbered in.
+/// the stream repairs, which say whether a page is photographed beside a default.
 struct ColourDefaults {
     /// [`Prepared::supplied_cmyk`].
     supplied_cmyk: Result<super::supplied_cmyk::SuppliedCmyk, Because>,
@@ -1208,7 +1234,7 @@ impl ColourDefaults {
         document: &Document,
         failed: &BTreeSet<&'static str>,
         destinations: &Destinations<'_>,
-        surveyed: &Surveyed,
+        (surveyed, photographs_blended): (&Surveyed, bool),
         spare: &mut Spare,
     ) -> Self {
         let wanted = |rewrite: Rewrite| wanted_by(failed, rewrite);
@@ -1238,7 +1264,7 @@ impl ColourDefaults {
                     surveyed.survey.as_ref(),
                     super::supplied_cmyk::Reach {
                         zero_modes: plan.authorised.grants(Loss::OverprintMode),
-                        photographed: surveyed.photographs_blended,
+                        photographed: photographs_blended,
                     },
                     spare,
                 ) {
@@ -1293,8 +1319,8 @@ impl ColourDefaults {
     }
 }
 
-/// The repairs written into content streams, each kept from a stream an earlier one writes:
-/// worked out after the colour defaults, in the order each reads the ones before.
+/// The repairs written into content streams, each made of what the ones before it left
+/// (`super::content_edits`, whose order this keeps): worked out before the colour defaults.
 struct StreamRepairs {
     /// The hexadecimal strings of an odd number of digits completed.
     hexadecimal: Result<super::hexadecimal::Completed, Because>,
@@ -1302,38 +1328,49 @@ struct StreamRepairs {
     languages: Result<super::languages::Restated, Because>,
     /// The runs, operators and rendering intents written as this reader drew them.
     as_drawn: Result<super::as_drawn::Drawn, Because>,
+    /// The inline images' `/I` written false.
+    inline_smoothing: Result<super::inline_smoothing::Unsmoothed, Because>,
+    /// The inline images' LZW data written as Flate.
+    inline_filters: Result<super::inline_filters::Reencoded, Because>,
     /// Whether the profile grants the loss `type3-width-as-drawn`.
     type3_granted: bool,
     /// The Type 3 glyph widths restated, written only where [`Self::type3_granted`].
     type3_widths: Result<super::type3_widths::Restated, Because>,
+    /// The streams as these repairs leave them, for the repairs made once the photographs are
+    /// known ([`SettledRepairs`]).
+    edits: ContentEdits,
 }
 
 impl StreamRepairs {
-    /// The hexadecimal repair, then the languages, the content written as drawn and the Type 3
-    /// widths, each after the ones whose streams it must not write twice.
+    /// Each repair in `super::content_edits`' order, reading what the ones before it left.
     fn of(
         plan: &ArchivePlan,
         document: &Document,
         remedies: &super::remedies::Remedies,
-        failed: &BTreeSet<&'static str>,
+        (input, failed): (&pdf_archive::Report, &BTreeSet<&'static str>),
         surveyed: &Surveyed,
         spare: &mut Spare,
     ) -> Self {
         let wanted = |rewrite: Rewrite| wanted_by(failed, rewrite);
+        let survey = surveyed.survey.as_ref();
+        let mut edits = ContentEdits::default();
         let hexadecimal = asked(surveyed.odd_digits, || {
-            super::hexadecimal::complete(document, surveyed.survey.as_ref())
+            super::hexadecimal::complete(document, survey)
         });
-        // After the repair, because a content stream both reach is respelled from its bytes: the
-        // value written is the operator's where a `supply` answered the site, and §14.9.2.2's
+        if let Ok(completed) = &hexadecimal {
+            edits.take(&completed.at);
+        }
+        // The value written is the operator's where a `supply` answered the site, and §14.9.2.2's
         // empty identifier otherwise (`doc/adr/2066`).
+        let marked_languages = wanted(Rewrite::MarkedLanguagesRestated);
         let languages = asked(
-            wanted(Rewrite::CatalogLanguageRestated) || wanted(Rewrite::MarkedLanguagesRestated),
+            wanted(Rewrite::CatalogLanguageRestated) || marked_languages,
             || {
                 let tag = |site: &str| remedies.languages.get(site).map_or("", String::as_str);
                 Ok(super::languages::restate(
                     document,
-                    surveyed.survey.as_ref(),
-                    hexadecimal.as_ref().ok(),
+                    survey,
+                    &edits,
                     super::languages::Values {
                         catalog: tag(super::languages::CATALOG_SITE),
                         marked: tag(super::languages::MARKED_SITE),
@@ -1341,130 +1378,99 @@ impl StreamRepairs {
                 ))
             },
         );
-        // After both other stream repairs, because a stream either writes is refused rather than
-        // written twice (`super::as_drawn`).
-        let as_drawn = asked(
-            surveyed.runs_drawn || surveyed.operators_drawn || surveyed.intents_drawn,
-            || {
-                let drawn = super::as_drawn::write(
-                    document,
-                    surveyed.survey.as_ref(),
-                    hexadecimal.as_ref().ok(),
-                    surveyed.operators_drawn || surveyed.intents_drawn,
-                )?;
-                super::as_drawn::apart_from(drawn, languages.as_ref().ok())
-            },
+        // Only where its row failed: the catalog's row alone writes no stream.
+        if let Ok(restated) = &languages
+            && marked_languages
+        {
+            edits.take(&restated.streams);
+        }
+        let operators = surveyed.operators_drawn || surveyed.intents_drawn;
+        let as_drawn = asked(surveyed.runs_drawn || operators, || {
+            super::as_drawn::write(document, survey, &edits, operators)
+        });
+        if let Ok(drawn) = &as_drawn {
+            edits.take(&drawn.at);
+        }
+        // Written before any page is photographed for its row, because it keeps the page's text
+        // (ADR 9855). A profile that grants the photograph and not `image-smoothing` has the
+        // photograph for its answer; one that grants neither is told the loss.
+        let inline_smoothing = asked(
+            wanted(Rewrite::InlineInterpolationOff)
+                && (plan.authorised.grants(Loss::ImageSmoothing) || !surveyed.photographs_fenced),
+            || super::inline_smoothing::write(document, survey, &edits),
         );
-        // After every other stream repair, for the same reason: a glyph procedure one of them
-        // writes keeps this row's refusal rather than being written twice (`super::type3_widths`).
+        if let Ok(unsmoothed) = &inline_smoothing {
+            edits.take(&unsmoothed.at);
+        }
+        // Every LZW image, wherever another names a filter with no Flate form: only that one's
+        // page is the fence's (ADRs 8453, 9855).
+        let inline_filters = asked(wanted(Rewrite::InlineFlateInsteadOfLzw), || {
+            super::inline_filters::write(document, input, survey, &edits)
+        });
+        if let Ok(reencoded) = &inline_filters {
+            edits.take(&reencoded.at);
+        }
         // Prepared wherever the row failed, so that a profile that does not grant the loss is told
         // which loss it is; written, recorded and kept from the photograph only where it does.
         let type3_granted = plan.authorised.grants(Loss::Type3WidthAsDrawn);
         let type3_widths = asked(wanted(Rewrite::Type3WidthRestated), || {
-            let restated = super::type3_widths::restate(document, surveyed.survey.as_ref(), spare)?;
-            let mut others = Vec::new();
-            if let Ok(completed) = &hexadecimal {
-                others.push(&completed.at);
-            }
-            if let Ok(restated) = &languages {
-                others.push(&restated.streams);
-            }
-            if let Ok(drawn) = &as_drawn {
-                others.push(&drawn.at);
-            }
-            let restated = super::type3_widths::apart_from(restated, &others)?;
+            let restated = super::type3_widths::restate(document, survey, &edits, spare)?;
             Ok(if type3_granted {
                 restated
             } else {
                 restated.unwritten()
             })
         });
+        if let Ok(restated) = &type3_widths {
+            edits.take(&restated.at);
+        }
         Self {
             hexadecimal,
             languages,
             as_drawn,
-            type3_granted,
-            type3_widths,
-        }
-    }
-}
-
-/// The repairs written into inline images, after every content-stream repair for the reason
-/// `super::type3_widths` gives.
-struct InlineRepairs {
-    /// The inline images' `/I` written false.
-    inline_smoothing: Result<super::inline_smoothing::Unsmoothed, Because>,
-    /// The inline images' LZW data written as Flate.
-    inline_filters: Result<super::inline_filters::Reencoded, Because>,
-}
-
-impl InlineRepairs {
-    /// The `/I` edit, then the filter, each kept from every stream already written.
-    fn of(
-        document: &Document,
-        input: &pdf_archive::Report,
-        failed: &BTreeSet<&'static str>,
-        surveyed: &Surveyed,
-        repairs: &StreamRepairs,
-    ) -> Self {
-        let wanted = |rewrite: Rewrite| wanted_by(failed, rewrite);
-        // An inline image's `/I` written false, after every other stream repair for the reason
-        // `super::type3_widths` gives: a content stream one of them writes keeps this row's
-        // refusal rather than being written twice. Not asked where a photograph answers the row
-        // (`super::decision::decide`), so that the history names no edit the output does not
-        // carry (`doc/questions/A978`, `doc/adr/3373`).
-        let inline_smoothing = asked(
-            wanted(Rewrite::InlineInterpolationOff) && !surveyed.photographs_fenced,
-            || {
-                let mut others = Vec::new();
-                if let Ok(completed) = &repairs.hexadecimal {
-                    others.push(&completed.at);
-                }
-                if let Ok(restated) = &repairs.languages {
-                    others.push(&restated.streams);
-                }
-                if let Ok(drawn) = &repairs.as_drawn {
-                    others.push(&drawn.at);
-                }
-                if let Ok(restated) = &repairs.type3_widths {
-                    others.push(&restated.at);
-                }
-                super::inline_smoothing::write(document, surveyed.survey.as_ref(), &others)
-            },
-        );
-        // An inline image's LZW data written as Flate, after the `/I` edit for the same reason: a
-        // stream another content repair writes keeps the row's refusal rather than being written
-        // twice. Not asked where a photograph answers the row, as the `/I` edit is not; a place
-        // naming another filter is the fence's either way, so that a page no photograph took keeps
-        // its sentence (`doc/adr/8453`).
-        let inline_filters = match super::inline_filters::another_filter(input) {
-            Some(fenced) if wanted(Rewrite::InlineFlateInsteadOfLzw) => Err(fenced),
-            _ => asked(
-                wanted(Rewrite::InlineFlateInsteadOfLzw) && !surveyed.photographs_fenced,
-                || {
-                    let mut others = Vec::new();
-                    if let Ok(completed) = &repairs.hexadecimal {
-                        others.push(&completed.at);
-                    }
-                    if let Ok(restated) = &repairs.languages {
-                        others.push(&restated.streams);
-                    }
-                    if let Ok(drawn) = &repairs.as_drawn {
-                        others.push(&drawn.at);
-                    }
-                    if let Ok(restated) = &repairs.type3_widths {
-                        others.push(&restated.at);
-                    }
-                    if let Ok(unsmoothed) = &inline_smoothing {
-                        others.push(&unsmoothed.at);
-                    }
-                    super::inline_filters::write(document, input, surveyed.survey.as_ref(), &others)
-                },
-            ),
-        };
-        Self {
             inline_smoothing,
             inline_filters,
+            type3_granted,
+            type3_widths,
+            edits,
+        }
+    }
+
+    /// What these repairs wrote, for the photographs to leave its pages alone.
+    fn written<'a>(
+        &'a self,
+        unreferenced: Option<&'a super::unreferenced::Removal>,
+    ) -> super::fenced::Written<'a> {
+        super::fenced::Written {
+            drawn: self.as_drawn.as_ref().ok(),
+            type3_restated: self.type3_granted
+                && self
+                    .type3_widths
+                    .as_ref()
+                    .is_ok_and(super::type3_widths::Restated::writes_anything),
+            inline_smoothing: self.inline_smoothing.as_ref().ok(),
+            inline_filters: self.inline_filters.as_ref().ok(),
+            unreferenced,
+        }
+    }
+
+    /// Leaves out every stream the photographs take off their pages: it is no content stream of
+    /// the output, so no repair is written there and neither the report nor the file's history
+    /// names one (`doc/adr/2640`, ADR 9855).
+    fn leaving_out(self, taken_off: &BTreeSet<ObjectId>) -> Self {
+        let mut edits = self.edits;
+        edits.leave_out(taken_off);
+        Self {
+            hexadecimal: self.hexadecimal.map(|done| done.leaving_out(taken_off)),
+            languages: self.languages.map(|done| done.leaving_out(taken_off)),
+            as_drawn: self.as_drawn.map(|done| done.leaving_out(taken_off)),
+            inline_smoothing: self
+                .inline_smoothing
+                .map(|done| done.leaving_out(taken_off)),
+            inline_filters: self.inline_filters.map(|done| done.leaving_out(taken_off)),
+            type3_granted: self.type3_granted,
+            type3_widths: self.type3_widths.map(|done| done.leaving_out(taken_off)),
+            edits,
         }
     }
 }
@@ -1500,6 +1506,7 @@ impl PacketEdits {
         input: &pdf_archive::Report,
         failed: &BTreeSet<&'static str>,
         remedies: &super::remedies::Remedies,
+        takes_no_entry: bool,
     ) -> Self {
         let wanted = |rewrite: Rewrite| wanted_by(failed, rewrite);
         // **The replacement comes before every editor**, because a stream it replaces has no
@@ -1509,7 +1516,7 @@ impl PacketEdits {
         // whose one fault is a NUL as its header's `begin` value is passed over instead, and the
         // framing below carries it respelled (ADR 6429).
         let fresh = asked(wanted(Rewrite::FreshMetadataPacket), || {
-            prepare_fresh_packets(document, catalog, failed)
+            prepare_fresh_packets(document, catalog, failed, takes_no_entry)
         });
         // ISO 19005-2 section 6.6.2.1's header attributes are cut before the two writers that
         // rewrite the RDF this header wraps, on the bytes the file holds rather than theirs, and
@@ -1919,13 +1926,13 @@ struct SettledRepairs {
 }
 
 impl SettledRepairs {
-    /// The damaged data answered, the reals walked and settled against every stream the other
-    /// repairs write (`written`, in the order they were prepared), then the answer settled.
+    /// The damaged data answered, the reals walked and settled in the streams as every other
+    /// repair left them (`edits`), then the answer settled.
     fn of(
         reads: &Reads<'_>,
-        substitutes: &Result<Substitutes, Because>,
+        (photographed, taken_off): (&BTreeSet<ObjectId>, &BTreeSet<ObjectId>),
         as_drawn: Option<&super::as_drawn::Drawn>,
-        written: &[&BTreeMap<ObjectId, Object>],
+        mut edits: ContentEdits,
         resources_defined: bool,
     ) -> Self {
         let &Reads {
@@ -1945,31 +1952,23 @@ impl SettledRepairs {
         // Its repairs inside content are answered where a photograph or the run rewrite writes
         // the content again, and refused by name elsewhere; a damaged stream only photographed
         // pages named is not written (ADR 3521).
-        let photographed: BTreeSet<ObjectId> = substitutes
-            .as_ref()
-            .map_or_default(|substitutes| substitutes.photographs.keys().copied().collect());
-        let taken_off_by_photographs =
-            super::hexadecimal::taken_off_by(document, survey, &photographed);
         // The values section 6.1.13 bounds inside a content stream, written as reals once the
         // photographs are known: a stream a photograph takes off its page is not this repair's to
-        // write, and its values are not the output's. After every other stream repair for the
-        // reason `super::type3_widths` gives: a stream one of them writes keeps the row's refusal
-        // rather than being written twice (`doc/adr/3533`).
+        // write, and its values are not the output's (`doc/adr/3533`). Last, so that a damaged
+        // stream's values are read as the bytes the output carries (`super::content_edits`).
+        if let Ok(answered) = &base_standard {
+            edits.take_the_unwritten(&answered.at);
+        }
         let integer_reals_refused =
             Because::NotThisTarget(super::decision::LIMITS_IN_A_CONTENT_STREAM);
         let integer_reals = asked(wanted(Rewrite::IntegerWrittenAsReal), || {
-            let walked =
-                super::integer_reals::walk(document, survey, integer_reals_refused.clone())?;
-            let mut others = written.to_vec();
-            if let Ok(answered) = &base_standard {
-                others.push(&answered.at);
-            }
-            walked.settle(
-                document,
-                (&taken_off_by_photographs, &photographed),
-                &others,
-                integer_reals_refused,
-            )
+            super::integer_reals::walk(document, survey, &edits, integer_reals_refused.clone())?
+                .settle(
+                    document,
+                    (taken_off, photographed),
+                    &edits,
+                    integer_reals_refused,
+                )
         });
         // The blend-mode rows restate every `/BM` the validator found undefined, the bare name
         // this reader logs a repair at among them (`doc/adr/3643`); the output's own check holds
@@ -1985,7 +1984,7 @@ impl SettledRepairs {
                 resources_defined,
                 blend_modes_restated,
             ),
-            (&photographed, &taken_off_by_photographs),
+            (photographed, taken_off),
         );
         let damaged_data_history = base_standard
             .as_ref()
@@ -2331,6 +2330,74 @@ impl Prepared {
             .is_ok_and(super::font_widths::WidthArrays::lays_out_by_this_viewer)
     }
 
+    /// Whether every place `requirement`'s repair wrote was in a content stream a photograph took
+    /// off its page, so that no stream is left for the repair and the photograph is the answer
+    /// (`StreamRepairs::leaving_out`, ADR 9855).
+    pub(super) fn only_on_photographed_pages(&self, requirement: &str) -> bool {
+        match requirement {
+            super::decision::ODD_HEXADECIMAL_DIGITS => self
+                .hexadecimal
+                .as_ref()
+                .is_ok_and(super::hexadecimal::Completed::only_on_photographed_pages),
+            super::languages::MARKED_SITE => self
+                .languages
+                .as_ref()
+                .is_ok_and(|restated| restated.only_on_photographed_pages),
+            super::fenced::OPERATORS
+            | super::fenced::STRAY_BYTES
+            | super::fenced::RENDERING_INTENT_OPERATOR => self
+                .as_drawn
+                .as_ref()
+                .is_ok_and(super::as_drawn::Drawn::only_on_photographed_pages),
+            super::inline_smoothing::SITE => self
+                .inline_smoothing
+                .as_ref()
+                .is_ok_and(super::inline_smoothing::Unsmoothed::only_on_photographed_pages),
+            super::inline_filters::SITE => self
+                .inline_filters
+                .as_ref()
+                .is_ok_and(super::inline_filters::Reencoded::only_on_photographed_pages),
+            super::type3_widths::SITE => self
+                .type3_widths
+                .as_ref()
+                .is_ok_and(super::type3_widths::Restated::only_on_photographed_pages),
+            _ => false,
+        }
+    }
+
+    /// `photographs`' losses with those of the repairs that keep a page's text and wrote the pages
+    /// no photograph took, at a row whose other pages a photograph answers: the row costs both (`doc/adr/2638`, ADR
+    /// 9855). Every one was written only where its loss is granted.
+    pub(super) fn losses_beside_photographs(
+        &self,
+        requirement: &str,
+        photographs: super::Losses,
+    ) -> super::Losses {
+        let drawn = self
+            .as_drawn
+            .as_ref()
+            .is_ok_and(|drawn| !drawn.at.is_empty())
+            && [
+                super::fenced::OPERATORS,
+                super::fenced::STRAY_BYTES,
+                super::fenced::RENDERING_INTENT_OPERATOR,
+                pdf_archive::repairs::BASE_STANDARD,
+            ]
+            .contains(&requirement);
+        let unsmoothed = requirement == super::inline_smoothing::SITE
+            && self
+                .inline_smoothing
+                .as_ref()
+                .is_ok_and(|unsmoothed| !unsmoothed.at.is_empty());
+        [
+            (drawn, Loss::ContentAsDrawn),
+            (unsmoothed, Loss::ImageSmoothing),
+        ]
+        .into_iter()
+        .filter_map(|(taken, loss)| taken.then_some(loss))
+        .fold(photographs, super::Losses::with)
+    }
+
     /// The streams written absent under `undecodable-stream`, where the filter row's preparation
     /// ran and found any (`doc/adr/2689`).
     pub(super) fn undecodable(&self) -> Option<&super::undecodable::Undecodable> {
@@ -2388,6 +2455,8 @@ impl Prepared {
             },
             remedies,
         );
+        let none_departed = BTreeSet::new();
+        let departed = provenance.departed.unwrap_or(&none_departed);
         let mut spare = Spare::of(document);
         let catalog = document.catalog().ok();
         let destinations = Destinations::of(plan, document, catalog.as_ref(), &failed, &mut spare);
@@ -2397,7 +2466,7 @@ impl Prepared {
             input,
             &failed,
             &destinations.intent,
-            destinations.cmyk_by_supply,
+            (destinations.cmyk_by_supply, departed),
         );
         // **The definitions are worked out before the fonts**, because a name this reader draws
         // from its own faces is defined as a font the embedding route then has to embed
@@ -2421,7 +2490,29 @@ impl Prepared {
             failed,
             &mut spare,
         );
+        // The source's packet meets its row, and the fresh one written for want of a place for an
+        // entry is decided as that row's failure is (ADR 9854).
+        let mut raised = raised;
+        if provenance.packet_takes_no_entry
+            && input.judgements.iter().any(|judgement| {
+                judgement.id == metadata::PACKET_ROW && judgement.outcome == Outcome::Met
+            })
+        {
+            raised.push((metadata::PACKET_ROW, 1));
+        }
         let wanted = |rewrite: Rewrite| wanted_by(&failed, rewrite);
+        // A row the operator's departure leaves failing is no rewrite's to answer, so its repair is
+        // not made: a later repair of the same stream would carry it into the output (ADR 9855).
+        let not_departed: BTreeSet<&'static str> = failed.difference(departed).copied().collect();
+        let repairs = StreamRepairs::of(
+            plan,
+            document,
+            remedies,
+            (input, &not_departed),
+            &surveyed,
+            &mut spare,
+        );
+        let photographs_blended = surveyed.photographs_blended(input, repairs.written(None));
         let ColourDefaults {
             supplied_cmyk,
             cmyk_modes_unauthorised,
@@ -2434,7 +2525,7 @@ impl Prepared {
             document,
             &failed,
             &destinations,
-            &surveyed,
+            (&surveyed, photographs_blended),
             &mut spare,
         );
         let Destinations {
@@ -2444,20 +2535,7 @@ impl Prepared {
             supplied_destination,
             ..
         } = destinations;
-        let repairs = StreamRepairs::of(plan, document, remedies, &failed, &surveyed, &mut spare);
-        let InlineRepairs {
-            inline_smoothing,
-            inline_filters,
-        } = InlineRepairs::of(document, input, &failed, &surveyed, &repairs);
-        let StreamRepairs {
-            hexadecimal,
-            languages,
-            as_drawn,
-            type3_granted,
-            type3_widths,
-        } = repairs;
         let Surveyed {
-            photographs_blended,
             refused_maps,
             survey,
             ..
@@ -2496,7 +2574,15 @@ impl Prepared {
             discards,
             described,
             fields_described,
-        } = PacketEdits::of(plan, document, catalog.as_ref(), input, &failed, remedies);
+        } = PacketEdits::of(
+            plan,
+            document,
+            catalog.as_ref(),
+            input,
+            &failed,
+            remedies,
+            provenance.packet_takes_no_entry,
+        );
         // **The appended pages, composed before the packet** and for the packet's sake: the
         // history entry naming them is a condition of the permission (`doc/adr/1014` section 5),
         // and an entry cannot be written for pages nobody has worked out yet. What they carry is
@@ -2586,16 +2672,27 @@ impl Prepared {
             (
                 fonts_survey.as_ref().or(survey.as_ref()),
                 input,
-                as_drawn.as_ref().ok(),
-                type3_granted
-                    && type3_widths
-                        .as_ref()
-                        .is_ok_and(super::type3_widths::Restated::writes_anything),
+                repairs.written(unreferenced.as_ref()),
                 photographs_blended && supplied_cmyk.is_ok(),
-                unreferenced.as_ref(),
             ),
             &standard_fonts,
         );
+        // A page photographed no longer names the content stream it did, so no repair writes into a
+        // stream only such pages reached: what is left there is whatever else the file names it as.
+        let photographed: BTreeSet<ObjectId> = substitutes
+            .as_ref()
+            .map_or_default(|substitutes| substitutes.photographs.keys().copied().collect());
+        let taken_off = super::hexadecimal::taken_off_by(document, survey.as_ref(), &photographed);
+        let StreamRepairs {
+            hexadecimal,
+            languages,
+            as_drawn,
+            inline_smoothing,
+            inline_filters,
+            type3_granted,
+            type3_widths,
+            mut edits,
+        } = repairs.leaving_out(&taken_off);
         // A stand-in `/DefaultCMYK` built only for page groups the photographs take off their
         // pages is written nowhere, so it is neither kept nor recorded in the history (ADR 2804).
         let only_photographed_groups = supplied_cmyk.is_ok()
@@ -2647,8 +2744,8 @@ impl Prepared {
         // this conversion writes, and the encryption of a source rebuilt from its decrypted
         // objects, which `super::raised_judgements` raises from the source (`doc/adr/3995`).
         let mut stated_raised = raised.clone();
-        if source.is_encrypted() && !std::ptr::eq(source, document) {
-            stated_raised.push(("file-structure/no-encryption", 1));
+        if source.is_encrypted() && !document.is_encrypted() {
+            stated_raised.push((super::NO_ENCRYPTION, 1));
         }
         let preserved = the_preserved_pages(
             plan,
@@ -2730,8 +2827,15 @@ impl Prepared {
             &reads,
             hidden_annotations.as_ref().ok(),
             supplied_cmyk.as_ref().ok(),
-            inline_smoothing.as_ref().ok(),
-            as_drawn.as_ref().ok(),
+            // Neither where every stream it wrote was on a photographed page: nothing was edited.
+            inline_smoothing
+                .as_ref()
+                .ok()
+                .filter(|unsmoothed| unsmoothed.entries() > 0),
+            as_drawn
+                .as_ref()
+                .ok()
+                .filter(|drawn| !drawn.only_on_photographed_pages()),
             type3_widths.as_ref().ok().filter(|_| type3_granted),
         );
         let attached = the_attached_files(
@@ -2850,30 +2954,18 @@ impl Prepared {
             .iter()
             .map(|(_, entry)| entry.clone())
             .collect();
-        let written: Vec<&BTreeMap<ObjectId, Object>> = [
-            hexadecimal.as_ref().ok().map(|completed| &completed.at),
-            languages.as_ref().ok().map(|restated| &restated.streams),
-            as_drawn.as_ref().ok().map(|drawn| &drawn.at),
-            type3_widths.as_ref().ok().map(|restated| &restated.at),
-            inline_smoothing
-                .as_ref()
-                .ok()
-                .map(|unsmoothed| &unsmoothed.at),
-            inline_filters.as_ref().ok().map(|reencoded| &reencoded.at),
-            ascii_data.as_ref().ok().map(|restated| &restated.at),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
+        if let Ok(restated) = &ascii_data {
+            edits.take_the_unwritten(&restated.at);
+        }
         let SettledRepairs {
             integer_reals,
             mut base_standard,
             damaged_data_history,
         } = SettledRepairs::of(
             &reads,
-            &substitutes,
+            (&photographed, &taken_off),
             as_drawn.as_ref().ok(),
-            &written,
+            edits,
             defined_resources
                 .as_ref()
                 .is_ok_and(|defined| !defined.at.is_empty()),
@@ -3156,19 +3248,6 @@ impl Prepared {
             )),
             base_standard => base_standard,
         };
-        // A page the fonts' preparation photographed no longer names the content stream it did,
-        // so neither content-stream rewrite writes into a stream only such pages named: what is
-        // left there is whatever else the file names it as (`doc/adr/2640`).
-        let taken_off = match &substitutes {
-            Ok(substitutes) => super::hexadecimal::taken_off_by(
-                document,
-                survey.as_ref(),
-                &substitutes.photographs.keys().copied().collect(),
-            ),
-            Err(_) => BTreeSet::new(),
-        };
-        let hexadecimal = hexadecimal.map(|completed| completed.leaving_out(&taken_off));
-        let languages = languages.map(|restated| restated.leaving_out(&taken_off));
         let properties = unless_recorded(
             properties,
             recorded_it || nothing_removed,
@@ -3447,6 +3526,12 @@ impl Prepared {
         }
     }
 
+    /// Whether this conversion has something to write into the document's packet and the packet
+    /// takes nothing, which a fresh one answers under the packet row's own remedy (ADR 9854).
+    pub(super) fn packet_takes_no_entry(&self) -> bool {
+        self.metadata.as_ref().is_err_and(metadata::not_editable)
+    }
+
     /// Whether the packet rows are answered by respelling a NUL `begin` value in every packet they
     /// failed at, with nothing replaced, so that the rows lose nothing (ADR 6429).
     pub(super) fn begins_respelled(&self) -> bool {
@@ -3512,13 +3597,15 @@ impl Prepared {
         match rewrite {
             Rewrite::IdentificationSchema => self.metadata.as_ref().err().cloned(),
             Rewrite::InterpolationOff => self.smoothing_recorded.as_ref().err().cloned(),
-            Rewrite::InlineFlateInsteadOfLzw => self.inline_filters.as_ref().err().cloned(),
-            Rewrite::InlineInterpolationOff => self
-                .inline_smoothing
-                .as_ref()
-                .err()
-                .cloned()
-                .or_else(|| self.smoothing_recorded.as_ref().err().cloned()),
+            Rewrite::InlineFlateInsteadOfLzw => match &self.inline_filters {
+                Ok(reencoded) => reencoded.obstacle(),
+                Err(because) => Some(because.clone()),
+            },
+            Rewrite::InlineInterpolationOff => match &self.inline_smoothing {
+                Ok(unsmoothed) => unsmoothed.left.values().next().cloned(),
+                Err(because) => Some(because.clone()),
+            }
+            .or_else(|| self.smoothing_recorded.as_ref().err().cloned()),
             Rewrite::FileHeader => self.header_recorded.as_ref().err().cloned(),
             Rewrite::DestinationProfileReplaced => {
                 self.replaced_destination.as_ref().err().cloned()

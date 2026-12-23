@@ -48,6 +48,7 @@ use pdf_syntax::serialize::flate_encode;
 use pdf_syntax::{Document, Lexer, Token};
 
 use super::COMPRESSION_LEVEL;
+use super::content_edits::{Edit, applied};
 use super::decision::Because;
 
 /// Why a stream whose bytes cannot be written back is not repaired.
@@ -122,14 +123,8 @@ pub(super) fn complete(document: &Document, survey: Option<&Survey>) -> Result<C
         if places.is_empty() {
             continue;
         }
-        let mut written = Vec::with_capacity(data.len().saturating_add(places.len()));
-        let mut from = 0;
-        for place in &places {
-            written.extend_from_slice(data.get(from..*place).unwrap_or_default());
-            written.push(b'0');
-            from = *place;
-        }
-        written.extend_from_slice(data.get(from..).unwrap_or_default());
+        let digits: Vec<Edit> = places.iter().map(|at| Edit::added(*at, b"0")).collect();
+        let written = applied(&data, &digits);
         let replacement =
             repaired(stream, &written).ok_or(Because::NotBuiltYet(STREAM_WILL_NOT_RE_ENCODE))?;
         out.digits = out.digits.saturating_add(places.len());
@@ -185,8 +180,9 @@ pub(super) fn streams(
 }
 
 /// The streams a photograph of each page of `photographed` takes off the page: those that are
-/// some page's `/Contents`, are named so by photographed pages only, and are nothing the survey
-/// opened as a resource.
+/// some page's `/Contents`, are named so by photographed pages only, and are nothing a page left
+/// opens as a resource; and those the survey opened as a resource of photographed pages only
+/// (`super::fenced::Photographs`).
 ///
 /// What is left is a stream the output reaches, if at all, as something other than a content
 /// stream, which is why a content stream's rewrite has nothing to write there.
@@ -198,12 +194,14 @@ pub(super) fn taken_off_by(
     if photographed.is_empty() {
         return BTreeSet::new();
     }
-    let mut kept: BTreeSet<ObjectId> = survey
+    let photographs = super::fenced::Photographs::of(document, photographed);
+    let opened: BTreeSet<ObjectId> = survey
         .map_or_default(Survey::opened_streams)
         .iter()
         .filter_map(|opened| opened.object)
         .collect();
-    let mut taken = BTreeSet::new();
+    let (mut taken, mut kept): (BTreeSet<ObjectId>, BTreeSet<ObjectId>) =
+        opened.into_iter().partition(|id| photographs.take(*id));
     let pages = Pages::new(document);
     for page in pages.every().into_iter().flatten() {
         // A page this walk cannot name by its object is one no photograph replaced.

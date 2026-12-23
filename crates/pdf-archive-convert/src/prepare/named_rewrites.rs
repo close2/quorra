@@ -31,16 +31,18 @@ const MOST_NAMED: usize = 20;
 ///
 /// The colour family's — the JPEG 2000 colour boxes the part directs a processor to ignore, a
 /// halftone replaced by the press's own or placed at its origin, a `DeviceRGB` mark given
-/// `/DefaultRGB`, an image's `/Alternates` and `/OPI`, a form's `/OPI`, a blend mode outside the
-/// table and a rendering intent outside the four — and the annotation, page, form, language and
+/// `/DefaultRGB`, an image's `/Alternates` and `/OPI`, a form's `/OPI` and its PostScript, a PostScript
+/// `XObject`, a blend mode outside the table and a rendering intent outside the four — and the annotation, page, form, language and
 /// signature rewrites whose loss the decision table names.
-pub(crate) const NAMED_HERE: [Rewrite; 15] = [
+pub(crate) const NAMED_HERE: [Rewrite; 17] = [
     Rewrite::Jpeg2000ColourSpecifications,
     Rewrite::HalftoneWrittenDefault,
     Rewrite::HalftoneOriginRemoved,
     Rewrite::DefaultRgb,
     Rewrite::ImageAlternatesAndOpi,
     Rewrite::FormOpi,
+    Rewrite::FormPostScript,
+    Rewrite::PostScriptXObject,
     Rewrite::BlendModeNormal,
     Rewrite::RenderingIntent,
     Rewrite::AnnotationFlags,

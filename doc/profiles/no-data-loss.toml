@@ -233,6 +233,21 @@ try = ["append-statement", "discard"]
 [site."implementation-limits/page-boundary-sizes"]
 try = ["append-statement", "discard"]
 
+# What the file states for a printer and no window shows: a PostScript XObject, the PostScript inside
+# a form, and the OPI entry of a form or an image, by which a prepress server puts another picture in
+# place of the one on the page. Each is removed, the loss `postscript-for-print`: every page keeps its
+# picture, and a PostScript printer or such a server no longer finds what it would have used
+# (ADR 9858). It is presentation on paper; the appended page states it, and an image's OPI is named in
+# the report and the file's history.
+[site."graphics/no-form-xobject-opi"]
+try = ["append-statement", "discard"]
+
+[site."graphics/no-postscript-passthrough-in-a-form-xobject"]
+try = ["append-statement", "discard"]
+
+[site."graphics/no-postscript-xobjects"]
+try = ["append-statement", "discard"]
+
 # A JPEG 2000 image stating several colour space specifications with none, or more than one, marked
 # as the best, or one whose method the part does not admit: the specification this viewer draws the
 # image by is kept and the others go, the loss `jpeg2000-colour-fallback`. No sample is touched and
@@ -329,6 +344,10 @@ original = "attach"
 # requires, has no carried form and stops (unreadable says nothing).
 [site."file-structure/document-information-dictionary-holds-only-a-modification-date"]
 remedy = "preserve"
+# Zero bytes at the end of a PDFDocEncoding string hold no character: under every profile they are
+# left off the value that moves, and the report and the file's history count them
+# (doc/questions/A2691, ADR 9857).
+# Any other byte the string's encoding defines no character for stops: this profile states no loss.
 unmapped = "carry"
 
 [site."file-structure/document-information-dictionary-needs-piece-info"]

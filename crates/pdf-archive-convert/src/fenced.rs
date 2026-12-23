@@ -136,6 +136,110 @@ impl Fenced {
     }
 }
 
+/// What the repairs that keep a page's text wrote, whose pages are not photographed for it.
+#[derive(Debug, Default, Clone, Copy)]
+pub(super) struct Written<'a> {
+    /// The runs, operators and intents written as this reader draws them.
+    pub(super) drawn: Option<&'a super::as_drawn::Drawn>,
+    /// Whether the Type 3 widths are restated in their procedures (`doc/adr/2907`).
+    pub(super) type3_restated: bool,
+    /// The inline images' `/I` written false.
+    pub(super) inline_smoothing: Option<&'a super::inline_smoothing::Unsmoothed>,
+    /// The inline images' LZW data written as Flate.
+    pub(super) inline_filters: Option<&'a super::inline_filters::Reencoded>,
+    /// The named resource entries the output leaves out (`doc/adr/8437`).
+    pub(super) unreferenced: Option<&'a super::unreferenced::Removal>,
+}
+
+impl Written<'_> {
+    /// The pages a row that names its pages still holds a fault on: the ones left by the rewrite
+    /// that answers an inline image row ([`inline_image_pages`]) where it was made, and every page
+    /// the row names otherwise.
+    fn pages_left(
+        self,
+        document: &Document,
+        judgement: &pdf_archive::Judgement,
+    ) -> Option<BTreeSet<usize>> {
+        match (judgement.id, self.inline_filters, self.inline_smoothing) {
+            (INLINE_IMAGE_FILTERS, Some(reencoded), _) => inline_image_pages(
+                document,
+                judgement,
+                reencoded.left.keys(),
+                super::inline_filters::names_lzw,
+            ),
+            (super::inline_smoothing::SITE, _, Some(unsmoothed)) => {
+                inline_image_pages(document, judgement, unsmoothed.left.keys(), |_| true)
+            }
+            _ => named_pages(judgement),
+        }
+    }
+}
+
+/// Every page a row names, or `None` where a place names none or the list is not whole.
+fn named_pages(judgement: &pdf_archive::Judgement) -> Option<BTreeSet<usize>> {
+    match &judgement.outcome {
+        Outcome::Failed { places, total } if places.len() == *total => {
+            places.iter().map(|finding| finding.place.page).collect()
+        }
+        _ => None,
+    }
+}
+
+/// Whether a fenced row failed at a place no inline image rewrite wrote: what is left of
+/// [`ROWS`] once those two rows' own rewrites have been made.
+pub(super) fn left_by_the_inline_rewrites(input: &Report, written: Written<'_>) -> bool {
+    input.failures().any(|judgement| {
+        ROWS.contains(&judgement.id)
+            && !match judgement.id {
+                INLINE_IMAGE_FILTERS => written
+                    .inline_filters
+                    .is_some_and(|reencoded| reencoded.obstacle().is_none()),
+                super::inline_smoothing::SITE => written
+                    .inline_smoothing
+                    .is_some_and(|unsmoothed| unsmoothed.left.is_empty()),
+                _ => false,
+            }
+    })
+}
+
+/// The pages an inline image row's faults are still on after its rewrite, or `None` where they are
+/// not all known.
+///
+/// `left` is the streams holding an image the rewrite could not write and `answers` whether it
+/// answers the image at one place. A stream drawn on no page the row names is on some page this
+/// reading missed, so every page the row names is then photographed.
+fn inline_image_pages<'a>(
+    document: &Document,
+    judgement: &pdf_archive::Judgement,
+    mut left: impl Iterator<Item = &'a ObjectId>,
+    answers: impl Fn(&pdf_archive::Where) -> bool,
+) -> Option<BTreeSet<usize>> {
+    let Outcome::Failed { places, .. } = &judgement.outcome else {
+        return None;
+    };
+    let unanswered = !judgement.named.places().iter().all(&answers);
+    let first = left.next().copied();
+    if first.is_none() && !unanswered && !judgement.named.cut_short() {
+        return Some(BTreeSet::new());
+    }
+    let named = named_pages(judgement)?;
+    let mut pages: BTreeSet<usize> = places
+        .iter()
+        .filter(|finding| !answers(&finding.place))
+        .filter_map(|finding| finding.place.page)
+        .collect();
+    if let Some(first) = first {
+        let streams = std::iter::once(first).chain(left.copied());
+        let drawn = Reaching::of(document, From::Drawn).pages(streams);
+        let on: BTreeSet<usize> = drawn.intersection(&named).copied().collect();
+        if on.is_empty() {
+            return Some(named);
+        }
+        pages.extend(on);
+    }
+    Some(pages)
+}
+
 /// The pages each failed fenced row holds a fault on.
 ///
 /// A row whose pages are not all known is absent from every value, so the requirement keeps the
@@ -149,14 +253,22 @@ impl Fenced {
 /// `/Resources` and leaves its `/Annots`, so ISO 32000-2 §12.5.5's appearance stream, and every
 /// form, pattern, glyph procedure and soft mask group it names, is still in the output with the
 /// operator in it.
+///
+/// **An inline image a rewrite wrote holds no page**: its `/I` written `false`, or its LZW data
+/// written as Flate, keeps the page's text, so only a page holding one the rewrite could not write
+/// — another filter, a dictionary that does not read — is photographed (ADR 9855).
 pub(super) fn pages(
     document: &Document,
     input: &Report,
     survey: &Survey,
-    drawn: Option<&super::as_drawn::Drawn>,
-    type3_restated: bool,
-    unreferenced: Option<&super::unreferenced::Removal>,
+    written: Written<'_>,
 ) -> Fenced {
+    let Written {
+        drawn,
+        type3_restated,
+        unreferenced,
+        ..
+    } = written;
     let mut found = Fenced::default();
     let pages_of = EveryPage::of(document);
     let mut annotations_reach: Option<BTreeSet<ObjectId>> = None;
@@ -196,49 +308,30 @@ pub(super) fn pages(
             }
             unwritten().map(|unlisted| unlisted.page).collect()
         } else {
-            let Outcome::Failed { places, total } = &judgement.outcome else {
-                continue;
-            };
-            if let Some(applies) = transfer_function_of(row) {
-                let reached =
-                    annotations_reach.get_or_insert_with(|| reached_from_annotations(document));
-                match transfer_pages(document, judgement, (reached, &reaching), applies) {
-                    Some(pages) => pages,
-                    None => continue,
-                }
+            let reached =
+                annotations_reach.get_or_insert_with(|| reached_from_annotations(document));
+            let left = if let Some(applies) = transfer_function_of(row) {
+                transfer_pages(document, judgement, (reached, &reaching), applies)
             } else if row == BOUND_NAMES {
-                let reached =
-                    annotations_reach.get_or_insert_with(|| reached_from_annotations(document));
-                match bound_name_pages(document, survey, judgement, (reached, unreferenced)) {
-                    Some(pages) => pages,
-                    None => continue,
-                }
-            } else if row == RENDERING_INTENT_OPERATOR
-                && drawn.is_some_and(super::as_drawn::Drawn::intents_written)
+                bound_name_pages(document, survey, judgement, (reached, unreferenced))
+            } else if (row == RENDERING_INTENT_OPERATOR
+                && drawn.is_some_and(super::as_drawn::Drawn::intents_written))
+                || (row == TYPE3_WIDTHS && type3_restated)
             {
-                // Written as the intent §8.6.5.8 draws, which keeps the page's text and takes the
-                // photograph's place (`super::as_drawn`, `doc/adr/3997`).
+                // Written as the intent §8.6.5.8 draws (`super::as_drawn`, `doc/adr/3997`), or the
+                // widths restated in the procedures where the profile granted that loss
+                // (`super::type3_widths`, `doc/adr/2907`): the pages keep their text and take no
+                // photograph.
                 continue;
             } else if row == TYPE3_WIDTHS || row == CMAP_EMBEDDED || row == CMAP_PREDEFINED {
-                // Restated in the procedures where the profile granted that loss, which keeps the
-                // pages' text and takes their place (`super::type3_widths`, `doc/adr/2907`).
-                if row == TYPE3_WIDTHS && type3_restated {
-                    continue;
-                }
-                let reached =
-                    annotations_reach.get_or_insert_with(|| reached_from_annotations(document));
-                match type3_pages(judgement, reached, &reaching) {
-                    Some(pages) => pages,
-                    None => continue,
-                }
+                type3_pages(judgement, reached, &reaching)
             } else {
-                let named: Option<BTreeSet<usize>> =
-                    places.iter().map(|finding| finding.place.page).collect();
-                match named {
-                    Some(named) if places.len() == *total => named,
-                    _ => continue,
-                }
-            }
+                written.pages_left(document, judgement)
+            };
+            let Some(left) = left else {
+                continue;
+            };
+            left
         };
         for page in pages {
             found.pages.entry(page).or_default().insert(row);
@@ -285,6 +378,7 @@ fn value_pages(
     let walked = super::integer_reals::walk(
         document,
         Some(survey),
+        &super::content_edits::ContentEdits::default(),
         super::decision::Because::NotThisTarget(super::decision::LIMITS_IN_A_CONTENT_STREAM),
     )
     .ok()?;
