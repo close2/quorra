@@ -357,7 +357,8 @@ finds nothing left to release says so rather than doing nothing (ADR 9199). Neit
 
 The view state, `crates/pdf-model/src/view.rs::ViewState`, holds four statements about a value — the
 file's `/V`, a reset's `/DV`, an import's value and a person's edit — and the latest wins
-(`FieldValue`). That is what lets the document stay immutable: drawing asks the view state which of
+(`FieldValue`). One exception: a value an import states of a field *above* a widget's own does not
+replace one typed, set by a script, reset to a default or imported nearer the widget (ADR 9861). That is what lets the document stay immutable: drawing asks the view state which of
 the four holds for a widget.
 
 **The commit is a second command.** `Command::CommitField { field, by }` reaches
