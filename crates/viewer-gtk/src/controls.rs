@@ -891,9 +891,15 @@ fn has_an_empty_row(drop: &gtk4::DropDown, count: usize) -> bool {
 
 /// Makes `held` the whole of a list's selection.
 ///
-/// The first item clears whatever the model selected and the rest add to it, which is one path for
-/// GTK's single and multiple selections alike.
+/// A single selection is told its position, and no position empties it: its `unselect_all` changes
+/// nothing in GTK 4.14, so an emptied field would go on showing an option there. In a multiple
+/// selection the first item clears what was selected and the rest add to it.
 fn select_only(selection: &gtk4::SelectionModel, held: &[usize]) {
+    if let Some(one) = selection.downcast_ref::<gtk4::SingleSelection>() {
+        let position = held.last().and_then(|index| u32::try_from(*index).ok());
+        one.set_selected(position.unwrap_or(gtk4::INVALID_LIST_POSITION));
+        return;
+    }
     selection.unselect_all();
     for (nth, index) in held.iter().enumerate() {
         if let Ok(index) = u32::try_from(*index) {
