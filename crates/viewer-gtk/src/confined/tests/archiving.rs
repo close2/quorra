@@ -123,7 +123,7 @@ fn a_worker_that_never_answers(test: &str) -> PathBuf {
 }
 
 /// Whether `process` has ended: gone, or a zombie its parent has not reaped yet.
-fn ended(process: u32) -> bool {
+pub(super) fn ended(process: u32) -> bool {
     !std::fs::read_to_string(format!("/proc/{process}/stat")).is_ok_and(|stat| {
         stat.rsplit_once(')')
             .is_some_and(|(_, rest)| !rest.trim_start().starts_with('Z'))

@@ -11,9 +11,10 @@ use viewer_core::{Command, Edit, Event};
 use viewer_host::unsaved;
 
 use super::super::printing::PrintJob;
+use super::archiving::ended;
 use super::filling::{a_form, settled};
 use super::printing::{Recorded, granted};
-use super::{a_window, gone, shown, the_workers_process, turn_until, written};
+use super::{a_window, shown, the_workers_process, turn_until, written};
 use crate::confined::{ConfinedWindow, DOCUMENT};
 use crate::host::printing::{PrintingWindow as _, Spooling};
 
@@ -162,8 +163,9 @@ fn a_worker_that_dies_over_unsaved_work_is_said_to_have_lost_it() {
         .status()
         .expect("kill runs");
     assert!(kill.success());
-    turn_until(&window, "reaped the worker killed", |_| gone(pid));
-    // The death is found by the next batch.
+    // An idle worker's death is found, and its process reaped, by the next batch alone, so until one is
+    // sent the process may stay a zombie.
+    turn_until(&window, "saw the killed worker end", |_| ended(pid));
     window.borrow_mut().dispatch(Command::Report);
     turn_until(&window, "started another worker", |window| {
         window.workers == 2 && window.at.is_some()
