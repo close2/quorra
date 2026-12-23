@@ -12,8 +12,9 @@
 #
 #   PDFVIEWER_TURN_CLOCKS=1 cargo test --release -p render-raster --test turn_path -- --ignored --nocapture
 #
-# Without the variable the gate takes no clock and judges each row's `commands` witness alone, in
-# seconds — what a merge runs; `tools/daily-clocks.sh` takes the clock rows once a day (ADR 9415).
+# Without the variable the gate takes no clock and judges each row's two counts, `commands` and
+# `interpret_kinstructions` — what a merge runs; `tools/daily-clocks.sh` takes the clock rows once a
+# day (ADR 9415).
 #
 # `crates/render-raster/tests/turn_path.rs` is the harness, and `tests/support/frame_cost.rs` is the
 # method — the one `examples/frame_budget` prints the table with, so a band here and a row there are
@@ -77,6 +78,14 @@
 # one, and a direct re-take of the same binary minutes later read 11.2 to 11.5: the busy end of
 # trap 110, which no band here is widened for. A third gate run on these bands judged 33 of 33.
 #
+# **`interpret_kinstructions` is what interpreting the row's page executes, in thousands of
+# instructions of this program's own object** (ADR 9609): a child under callgrind that turns to the page and
+# interprets it, less one that stops before the interpretation, rayon's pool at one thread in both. No
+# load moves it, so a merge judges it. The sandbox's worker and everything after the display list are
+# not in it. Each band is `launch-path.toml`'s rule for a counted figure, the observed range widened by
+# one per cent on each side and rounded outwards, over the runs its row names; out of either end
+# fails. A round that moves a row on purpose moves its band here and says why.
+#
 # The calibration probe is the launch gate's, the same work on the same document, run by every
 # child after its rounds. Its band is its own (ADR 2259): ADR 1969's rule over the quickest child of
 # each of seven runs on this machine on 2026-11-03, 1.978 to 2.008 ms (ADR 2660). A child outside it
@@ -101,6 +110,8 @@ device_busy_percent = 20
 path = "doc/ISO_32000-2_sponsored_EC3.pdf"
 page = 101
 commands = 3007
+# 18974.2 to 18976.4 in five runs on 2026-12-23 (ADR 9609).
+interpret_kinstructions = 18784 .. 19167
 clock_bands = machine
 # The step at the device's lowest clock (ADR 2420): HEAD's two runs the gate admitted wholly at 600 MHz
 # in that hold, 5.57 and 5.68 ms at loads of 7.5 and 9.8, this file's rule over them; three more at 600
@@ -114,6 +125,8 @@ why = "text, 3 007 commands: the turn is raster's encode of the glyphs on the fa
 path = "doc/pdf.js/test/pdfs/personwithdog.pdf"
 page = 1
 commands = 18
+# 20583.0 to 20583.1 in five runs on 2026-12-23 (ADR 9609).
+interpret_kinstructions = 20377 .. 20789
 clock_bands = machine
 why = "§8.7.4.5.7 patch meshes: their 32-bit coordinates and 8-bit flags and components are read as bytes (ADR 2332), and the scene walk divides the mesh rows across the pool (ADR 1259). A turn past the ceiling is the processor's clock, at one end of the load or the other: the idle end is taken away by starting every round on warm cores (ADR 1577), and the busy end, the cores the child is not pinned to kept busy at a load average the ceiling admits (ADR 1556), is a second mode judged against HEAD and not banded (ADR 1969). Its page group is `DeviceCMYK`, so §11.4.7 makes its composite four components and the window draws the black list beside the page: two device frames, their read-backs and the conversion, over the page's own rectangle (ADRs 3701, 3702, A1071)"
 
@@ -121,6 +134,8 @@ why = "§8.7.4.5.7 patch meshes: their 32-bit coordinates and 8-bit flags and co
 path = "doc/pdf.js/test/pdfs/issue12841_reduced.pdf"
 page = 1
 commands = 2
+# 4683.8 to 4689.9 in five runs on 2026-12-23 (ADR 9609).
+interpret_kinstructions = 4636 .. 4737
 clock_bands = machine
 why = "one 5 280 × 3 792 photograph whose codestream has no EOI, decoded in bands at its restart intervals (ADRs 1433, 1513): 69 ms where the bands are declined, which is the regression this row exists to see"
 
@@ -128,6 +143,8 @@ why = "one 5 280 × 3 792 photograph whose codestream has no EOI, decoded in ban
 path = "doc/pdf.js/test/pdfs/22060_A1_01_Plans.pdf"
 page = 1
 commands = 70
+# 512270.6 to 512276.5 in five runs on 2026-12-23 (ADR 9609).
+interpret_kinstructions = 507147 .. 517400
 clock_bands = machine
 why = "four photographs and four DCTDecode masks with no restart interval, decoded beside each other on the pool (ADRs 1321, 1505)"
 
@@ -135,6 +152,8 @@ why = "four photographs and four DCTDecode masks with no restart interval, decod
 path = "doc/pdf.js/test/pdfs/issue13931.pdf"
 page = 1
 commands = 513
+# 127598.9 to 127603.0 in five runs on 2026-12-23 (ADR 9609).
+interpret_kinstructions = 126322 .. 128880
 clock_bands = machine
 why = "one photograph under a /Matte mask, its frame decoded beside its mask (ADR 1481) and the mask's opacity written by the inversion, the multiplication's pass over 51 MB gone (ADR 1519): 24 ms where that pass is made"
 
@@ -142,6 +161,8 @@ why = "one photograph under a /Matte mask, its frame decoded beside its mask (AD
 path = "doc/pdf.js/test/pdfs/images.pdf"
 page = 1
 commands = 2
+# 416225.2 to 416230.3 in five runs on 2026-12-23 (ADR 9609).
+interpret_kinstructions = 412062 .. 420393
 clock_bands = machine
 why = "this tree's own sample unpacking and soft-mask combination (ADRs 1433, 1469)"
 
@@ -152,6 +173,8 @@ path = "doc/pdf.js/test/pdfs/issue14415.pdf"
 # trap 110, and the band keeps its reason (ADR 1647).
 page = 1
 commands = 959
+# 9607.7 to 9607.8 in five runs on 2026-12-23 (ADR 9609).
+interpret_kinstructions = 9511 .. 9704
 clock_bands = machine
 why = "curved strokes bent tighter than their half-width: two chords a flat piece (ADR 1443) and the tiling of a tight bend (ADR 1375) are its encode"
 
@@ -159,6 +182,8 @@ why = "curved strokes bent tighter than their half-width: two chords a flat piec
 path = "doc/pdf.js/test/pdfs/issue19802.pdf"
 page = 1
 commands = 1032
+# 4875.6 to 4875.6 in five runs on 2026-12-23 (ADR 9609).
+interpret_kinstructions = 4826 .. 4925
 clock_bands = machine
 # The step at the device's lowest clock (ADR 2402): ADR 2388's six arms read 5.10 .. 6.02 ms there on
 # ecb6bea0 and on the fix, with `pp_dpm_sclk` at 600 MHz through the whole child; this file's rule
@@ -172,6 +197,8 @@ why = "1 032 commands of text and rules"
 path = "doc/pdf.js/test/pdfs/ContentStreamNoCycleType3insideType3.pdf"
 page = 1
 commands = 12224
+# 23506.4 to 23506.5 in five runs on 2026-12-23 (ADR 9609).
+interpret_kinstructions = 23271 .. 23742
 clock_bands = machine
 why = "stroked Type 3 glyphs in a tiling under a residue clip, each inner glyph's tiling pattern placed in its glyph's own space (ADR 3653), which is 12 224 commands; the band is what that exact construction costs (A1073). Each glyph's expansion made once (ADR 1445), two chords a piece (ADR 1443), and the exact meet with the residue (ADR 1467) whose mark edges the fan-out builds (ADR 1513)"
 
@@ -179,6 +206,8 @@ why = "stroked Type 3 glyphs in a tiling under a residue clip, each inner glyph'
 path = "doc/pdf.js/test/pdfs/bug1743245.pdf"
 page = 1
 commands = 269
+# 55067.0 to 55067.1 in five runs on 2026-12-23 (ADR 9609).
+interpret_kinstructions = 54516 .. 55618
 clock_bands = machine
 why = "tight bends: the tiling's own cost, which ADR 1505 divided across the fan-out"
 
@@ -186,6 +215,8 @@ why = "tight bends: the tiling's own cost, which ADR 1505 divided across the fan
 path = "doc/pdf.js/test/pdfs/bug1721218_reduced.pdf"
 page = 1
 commands = 1
+# 2127497.7 to 2127499.3 in five runs on 2026-12-23 (ADR 9609).
+interpret_kinstructions = 2106222 .. 2148775
 clock_bands = machine
 why = "a four-component group of 3 518 residue-clipped shadings, drawn as two frames of one geometry (ADRs 1471, 1529), whose exact meets are made beside the walk (ADR 1541) and whose shading quads read one buffer of their numbers at their own offsets (ADR 1555): the tree before that read 191 to 203 and 118 to 126 ms beside it, past the top of both bands, so the bands hold that change. Its 132 ramps, first seen on the turn, are sampled beside each other (ADR 1567), and its meets of a disc with a dot clip are measured from the two convex polygons (ADR 1582), which took the turn's scene 5 ms quicker beside the tree before it; a run of its shading quads is one instanced draw (ADR 1594) and its black frame is walked while the device draws the chromatic one (ADR 1595), which took the turn 1.5 ms quicker and leaves the step where it was, a device of its own paying for wgpu's command encoders as the overlap first needs them; a child's composite is drawn in the pass of the marks after it and the frame's end timestamp on its last pass, 193 passes a turn where it recorded 222 (ADR 1618), which took each row 0.6 to 1.4 ms quicker beside the tree before it and, in one sitting, read the seventh frame the quicker of the two; a composite's backdrop is copied by a transfer (ADR 1630) and a composite waits past the next child where their rectangles stand apart and the priced peak holds both (ADR 1631), 114 passes a turn where it recorded 193, which took every row quicker than the tree before them in each of eight interleaved pairs, the turn by 0.57 to 3.49 ms; its 41 shadings' functions are parsed once an interpretation rather than once a build under each conversion, 41 parses a run where it made 137 (ADR 1644), which took the turn 1.9 to 3.5 ms quicker and the seventh frame 0.8 to 2.8 in each of three interleaved pairs, the turn's interp 2.5 to 3.8; the bands follow that re-take, and its black run, 486.6 M instructions of the turn's 1 258.9 M, is not drawn from the chromatic list because the black component is not in that list (ADR 1645)"
 
@@ -193,6 +224,11 @@ why = "a four-component group of 3 518 residue-clipped shadings, drawn as two fr
 path = "generated/shared-resources.pdf"
 page = 2
 commands = 4
+# 82.9 to 88.6 in five runs on 2026-12-23, widened by a tenth and not by one per cent: the figure is what is
+# left of two children of 1.27 thousand million each, so their own scatter, some thousands of
+# instructions, is a larger share of it. The page before is in both children, and the memo this row
+# watches (ADR 3999) reads as millions when it is lost.
+interpret_kinstructions = 74 .. 98
 within = true
 clock_bands = machine
 why = "a turn inside one document whose three pages share a 2 000 x 2 000 DCTDecode photograph under an /SMask, a FlateDecode picture, an ICCBased space and a press output intent (review 2327 G1): drawn on a device that showed page 1, after page 1 was interpreted against the same per-document caches. Written by the gate from the committed photograph and profile (tests/support/shared_resources.rs). The open document's memo answers every raster, profile and image report page 1 made, and the device finds the uploads page 1 left: 138 to 268 ms a turn on the tree before it, 1.7 to 1.8 after, in four interleaved pairs (ADR 3999)"

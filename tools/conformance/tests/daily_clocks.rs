@@ -18,6 +18,9 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+#[path = "../test-support/runnable.rs"]
+mod runnable;
+
 fn repository_root() -> &'static Path {
     // `CARGO_MANIFEST_DIR` is `<root>/tools/conformance`, so two levels up is the root. This
     // cannot fail for a crate that is in the workspace, which is the only way this test runs.
@@ -172,6 +175,18 @@ impl Planted {
             git(&["rev-parse", "HEAD"])
         });
         (tree, commits)
+    }
+
+    /// `tools/daily-clocks.sh`, and what it reads beside it, copied into the repository `tree` and
+    /// kept out of its status, so that the tree it speaks of is that one.
+    fn script_in(tree: &Path) -> PathBuf {
+        let tools = tree.join("tools");
+        std::fs::create_dir_all(&tools).expect("a planted directory");
+        for name in ["daily-clocks.sh", "bounded.sh", "places.sh", "state.sh"] {
+            std::fs::copy(repository_root().join("tools").join(name), tools.join(name))
+                .expect("a tool is copied");
+        }
+        tools.join("daily-clocks.sh")
     }
 
     /// `--dry-run` over the repository `tree` and the records in `records`, on processors 0 to 15 of
@@ -489,7 +504,7 @@ fn the_next_day_starts_from_the_second_record_of_a_day() {
     for (name, commit) in [("2026-12-21.md", &first), ("2026-12-21-1430.md", &second)] {
         std::fs::write(
             records.join(name),
-            format!("# The clock rows\n\nTree: `main` at `{commit}` (planted).\n"),
+            format!("# The clock rows\n\nThe next range starts at `{commit}`, planted.\n"),
         )
         .expect("a planted record");
     }
@@ -498,6 +513,195 @@ fn the_next_day_starts_from_the_second_record_of_a_day() {
         said.contains("the day's merges ") && said.contains(", 0 commit(s)"),
         "the range does not start at the second record's commit: {said}"
     );
+}
+
+/// **A day that left a clock row unjudged does not move the start of the next range** (ADR 9610): a
+/// regression merged that day is red only on the day after, and a range starting at the unjudged
+/// day's commit does not hold the merge that made it. Three days are recorded over two commits: the
+/// first, at the first commit, judges every row; the second, at the second, leaves one unjudged — its
+/// walk judged nothing, or one row of a walk that judged others, or its walk stopped before a row.
+/// The run after it starts at the first commit, and the run after a day that judged them all at the
+/// second.
+#[test]
+fn a_day_that_left_a_row_unjudged_does_not_move_the_start_of_the_next_range() {
+    let launch_whole = LAUNCH_INSIDE.replace("| not judged |", "| inside |");
+    for (launch, launch_exit, turn, turn_exit) in [
+        (launch_whole.as_str(), 0, "", 3),
+        (LAUNCH_INSIDE, 0, TURN_INSIDE, 0),
+        (launch_whole.as_str(), 0, "error: could not compile\n", 101),
+    ] {
+        let planted = Planted::new("unjudged-start");
+        let (tree, [first, second]) = planted.two_commits();
+        let records = planted.directory.join("records");
+        let take = |commit: &str, day: &str, launch: (&str, i32), turn: (&str, i32)| {
+            let moved = Command::new("git")
+                .current_dir(&tree)
+                .args([
+                    "-c",
+                    "core.hooksPath=/dev/null",
+                    "reset",
+                    "-q",
+                    "--soft",
+                    commit,
+                ])
+                .status()
+                .expect("git runs");
+            assert!(moved.success(), "the planted tree moves to {commit}");
+            let output = Command::new("bash")
+                .arg(Planted::script_in(&tree))
+                .arg("record")
+                .arg(records.join(day))
+                .args(["--walk", "launch_path"])
+                .arg(planted.file("launch.log", launch.0))
+                .arg(launch.1.to_string())
+                .args(["--walk", "turn_path"])
+                .arg(planted.file("turn.log", turn.0))
+                .arg(turn.1.to_string())
+                .args(["--from", &first])
+                .output()
+                .expect("bash runs the script");
+            text(&output)
+        };
+        let whole = (launch_whole.as_str(), 0);
+        let _ = take(&first, "2026-12-20.md", whole, (TURN_INSIDE, 0));
+        let recorded = take(
+            &second,
+            "2026-12-21.md",
+            (launch, launch_exit),
+            (turn, turn_exit),
+        );
+        let said = text(&planted.dry_run(&tree, &records));
+        assert!(
+            said.contains(", 1 commit(s)"),
+            "the range skips the unjudged day's merges: {said}\n{recorded}"
+        );
+        let recorded = take(&second, "2026-12-22.md", whole, (TURN_INSIDE, 0));
+        let said = text(&planted.dry_run(&tree, &records));
+        assert!(
+            said.contains(", 0 commit(s)"),
+            "a day that judged every row does not start the next range: {said}\n{recorded}"
+        );
+    }
+}
+
+/// A run of the script in a planted repository, over a planted process table, whose builds and walks
+/// are shell lines.
+struct PlantedRun {
+    planted: Planted,
+    tree: PathBuf,
+    script: PathBuf,
+    ps: PathBuf,
+}
+
+impl PlantedRun {
+    /// `on_build` is run where the script builds and `on_walk` where it walks, each with `$PS` the
+    /// process table, `$BUSY` a build of this account's in its form and `$ROWS` a walk's output.
+    fn new(name: &str, on_build: &str, on_walk: &str) -> Self {
+        let planted = Planted::new(name);
+        let (tree, _) = planted.two_commits();
+        let script = Planted::script_in(&tree);
+        let ps = planted.file("ps", "");
+        let rows = planted.file("rows", LAUNCH_INSIDE);
+        let hold = format!(
+            "#!/usr/bin/env bash\nPS='{}' ROWS='{}' BUSY='7 {} rustc rustc --crate-name planted'\n\
+             case \"$1\" in\n--task-budget) ulimit -u ;;\n--lock) {on_walk} ;;\n*) {on_build} ;;\nesac\n",
+            ps.display(),
+            rows.display(),
+            said_by_id("-un"),
+        );
+        for (tool, text) in [
+            ("bounded.sh", hold.as_str()),
+            ("state.sh", "#!/usr/bin/env bash\nexit 1\n"),
+        ] {
+            runnable::write_runnable(&tree.join("tools").join(tool), text)
+                .expect("a planted tool is written");
+        }
+        planted.processors_busy(0);
+        Self {
+            planted,
+            tree,
+            script,
+            ps,
+        }
+    }
+
+    /// The run, given `settle` seconds for the machine to be drained before a walk and none before
+    /// the first build.
+    fn run(&self, settle: u32) -> Output {
+        Command::new("bash")
+            .arg(&self.script)
+            .current_dir(&self.tree)
+            .arg("--records")
+            .arg(self.records())
+            .env("DAILY_CLOCKS_PS", &self.ps)
+            .env("DAILY_CLOCKS_SLICES", self.planted.slices(Some("16-47")))
+            .env("DAILY_CLOCKS_ALLOWED", "0-31")
+            .env("DAILY_CLOCKS_STAT", &self.planted.directory)
+            .env("DAILY_CLOCKS_LOGS", self.planted.directory.join("logs"))
+            .env("DAILY_CLOCKS_SETTLE", settle.to_string())
+            .output()
+            .expect("bash runs the script")
+    }
+
+    fn records(&self) -> PathBuf {
+        self.planted.directory.join("records")
+    }
+
+    /// The one record the run wrote.
+    fn record(&self, said: &str) -> String {
+        let written: Vec<PathBuf> = std::fs::read_dir(self.records())
+            .map_or_default(|entries| entries.flatten().map(|entry| entry.path()).collect());
+        assert_eq!(written.len(), 1, "one record: {written:?}\n{said}");
+        let record = written.first().expect("the one just counted");
+        std::fs::read_to_string(record).expect("the record is read")
+    }
+}
+
+/// **A machine busy again between the walks leaves the rows already taken recorded, and names the
+/// walks not made** (ADR 9611). The first walk leaves a build of this account's in the process table.
+/// A second run finds that build before its first, and takes nothing.
+#[test]
+fn a_run_stopped_between_its_walks_records_the_rows_it_took() {
+    let planted = PlantedRun::new(
+        "between-walks",
+        "true",
+        "cat \"$ROWS\"; echo \"$BUSY\" > \"$PS\"",
+    );
+    let output = planted.run(0);
+    let said = text(&output);
+    assert_eq!(output.status.code(), Some(3), "{said}");
+    let record = planted.record(&said);
+    assert!(
+        record.contains("**PARTLY JUDGED** — 1 clock row(s) judged, 0 outside, 1 not judged"),
+        "{record}"
+    );
+    assert!(
+        record.contains(
+            "Not walked, because the machine was busy again before them: turn_path \
+             toolkit_launch_qt toolkit_launch_gtk window_stages."
+        ),
+        "{record}"
+    );
+    let output = planted.run(0);
+    assert_eq!(output.status.code(), Some(75), "{}", text(&output));
+}
+
+/// **A run waits for what its own builds left busy, whatever `--wait` it was given** (ADR 9611): the
+/// load it reads before the first walk holds the minute it built in itself, and a run that asks for
+/// no wait would stop at it every time its builds were cold. Each build here leaves the process table
+/// busy for a second.
+#[test]
+fn a_run_waits_out_what_its_own_builds_left_busy() {
+    let planted = PlantedRun::new(
+        "own-load",
+        "echo \"$BUSY\" > \"$PS\"; (sleep 1; : > \"$PS\") > /dev/null 2>&1 &",
+        "cat \"$ROWS\"",
+    );
+    let output = planted.run(4);
+    let said = text(&output);
+    let record = planted.record(&said);
+    assert!(!record.contains("Not walked"), "{record}\n{said}");
+    assert!(record.contains("- `window_stages`: "), "{record}");
 }
 
 const LAUNCH_INSIDE: &str = "launch-path: calibration 1.0 ms\n\
@@ -527,10 +731,7 @@ fn a_day_inside_every_band_is_green_with_every_row_recorded() {
         "{record}"
     );
     assert!(record.contains("| turn_path | b.pdf p1 step | 3.00 ms | 4.00 .. 6.00 | BELOW (holds nothing, ADR 7397) |"), "{record}");
-    assert!(
-        record.contains("Tree: `main` at `"),
-        "the next run reads its range from this: {record}"
-    );
+    assert!(record.contains("Tree: `main` at `"), "{record}");
     assert!(
         record.contains("load at the start: 0.40 0.80 1.20"),
         "{record}"

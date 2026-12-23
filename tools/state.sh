@@ -661,9 +661,9 @@ section_frame() {
 # figure line of it is kept, inside its band as well as out: a quiet walk's in-band reading of a row
 # that missed before is the evidence a record cites, and the misses-only filter dropped it (ADR 5454).
 # A figure under its band is a `BELOW` line and holds nothing (ADR 7397); it is kept so a record can cite it.
-# **Without `PDFVIEWER_TURN_CLOCKS` the walk takes no clock** and counts each row's command witness
-# alone (ADR 9366); a round measuring a turn it changed exports the variable before this section,
-# and the walk's children inherit it.
+# **Without `PDFVIEWER_TURN_CLOCKS` the walk takes no clock** and holds each row's two counts, its
+# commands and the instructions its interpretation executes (ADRs 9366, 9609); a round measuring a
+# turn it changed exports the variable before this section, and the walk's children inherit it.
 section_turn() {
     local filter='^turn path:|figures banded|witnesses counted|: OUTSIDE$|: BELOW \(holds nothing' watched
     for watched in ${TURN_WATCH-}; do

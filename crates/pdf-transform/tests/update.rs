@@ -1386,6 +1386,26 @@ fn a_null_entry_on_a_carried_page_is_answered_by_its_own_ancestor() {
     }
 }
 
+/// A tree node's `/Rotate 90.0` is the integer it spells (ADR 9716), so the page under it is shown
+/// turned and is turned in the document that takes it, by §7.7.3.4's inheritance.
+#[test]
+fn a_rotation_a_node_writes_as_a_real_goes_with_the_page() {
+    let holder = one_page_stating("/MediaBox [0 0 300 300]", "/Resources << >>");
+    let incoming = file_of(&[
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 /Rotate 90.0 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << >> >>",
+    ]);
+    let before = read(&incoming);
+    assert_eq!(Pages::new(&before).get(0).expect("a page").rotate, 90);
+    for edit in carrying() {
+        let (updated, _) = amend(&holder, edit.clone(), Some(&incoming)).expect("carried");
+        let after = read(&updated);
+        let page = Pages::new(&after).get(0).expect("the carried page");
+        assert_eq!(page.rotate, 90, "{edit:?}");
+    }
+}
+
 /// Two pages under a §12.8.2.2 certification whose Table 257 `/P` is `level`.
 fn certified(level: u8) -> Vec<u8> {
     file_of(&[

@@ -225,11 +225,34 @@ pub(crate) fn read(path: &str, index: usize) -> Read {
     read_after(path, index, Before::AnotherDocument).0
 }
 
-/// [`read`], with the predecessor's list kept beside it where `before` is
-/// [`Before::ThisDocument`] and the page has one: what a device that showed the page before this
-/// one has drawn. Otherwise the predecessor's list is dropped before the timed interpretation, as
-/// it always was.
-fn read_after(path: &str, index: usize, before: Before) -> (Read, Option<Arc<DisplayList>>) {
+/// A document opened and turned to a page that is not interpreted yet: what [`arrive`] hands over.
+pub(crate) struct Arrival<'a> {
+    document: &'a Document,
+    /// The page the turn is onto.
+    page: pdf_model::Page,
+    state: &'a pdf_model::view::ViewState,
+    /// The faces the page before this one loaded.
+    fonts: &'a pdf_model::content::FontCache,
+    /// [`Read::preceded`].
+    preceded: bool,
+    /// The list of the page before this one, where [`Before::ThisDocument`] asked for it.
+    predecessor: Option<Arc<DisplayList>>,
+}
+
+/// Opens `path` and interprets the page before `index`, where there is one, and hands `then` what a
+/// turn onto page `index` starts from: everything [`read`] does that is not the turn.
+///
+/// The predecessor's list is kept where `before` is [`Before::ThisDocument`] and the page has one:
+/// what a device that showed the page before this one has drawn. Otherwise it is dropped here.
+///
+/// A function of its own because the counted half of `tests/turn_path.rs` counts a child that stops
+/// here beside one that goes on to the page, and the difference is the turn's interpretation.
+pub(crate) fn arrive<R>(
+    path: &str,
+    index: usize,
+    before: Before,
+    then: impl FnOnce(Arrival<'_>) -> R,
+) -> R {
     let document = Document::open(std::fs::read(path).unwrap_or_else(|error| {
         panic!("{path} is readable: {error}");
     }))
@@ -249,20 +272,35 @@ fn read_after(path: &str, index: usize, before: Before) -> (Read, Option<Arc<Dis
     let page = pages
         .get(index.saturating_sub(1))
         .unwrap_or_else(|| panic!("{path} has a page {index}"));
-    let began = Instant::now();
-    let interpretation = pdf_model::content::interpret_with_fonts(&document, &page, &state, &fonts);
-    let interpret = ms(began.elapsed());
-    let list = interpretation.display_list;
-    let commands = list.command_count();
-    (
-        Read {
-            list: Arc::new(list),
-            interpret,
-            commands,
-            preceded,
-        },
+    then(Arrival {
+        document: &document,
+        page,
+        state: &state,
+        fonts: &fonts,
+        preceded,
         predecessor,
-    )
+    })
+}
+
+/// [`read`], with the predecessor's list [`arrive`] kept beside it.
+fn read_after(path: &str, index: usize, before: Before) -> (Read, Option<Arc<DisplayList>>) {
+    arrive(path, index, before, |at| {
+        let began = Instant::now();
+        let interpretation =
+            pdf_model::content::interpret_with_fonts(at.document, &at.page, at.state, at.fonts);
+        let interpret = ms(began.elapsed());
+        let list = interpretation.display_list;
+        let commands = list.command_count();
+        (
+            Read {
+                list: Arc::new(list),
+                interpret,
+                commands,
+                preceded: at.preceded,
+            },
+            at.predecessor,
+        )
+    })
 }
 
 /// How many frames the long-lived device has drawn before the timed one: six, so that the page

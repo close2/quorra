@@ -70,12 +70,26 @@
 //!
 //! # The counted half, and the clocks once a day
 //!
-//! **Without [`CLOCK_FIGURES`] in the environment the gate takes no clock at all**: it interprets
-//! each row's page once, in this process, and judges the one figure no machine can move, the
-//! command-count witness — a merge's run, at any load (ADR 9366). The turn, seventh and step rows
-//! are wall clocks, claims about a machine, and they are taken once a day on an idle machine by
-//! `tools/daily-clocks.sh`, which sets the variable; a round measuring what it changed sets it too,
-//! and its figures are evidence for that round rather than a merge's verdict.
+//! **Without [`CLOCK_FIGURES`] in the environment the gate takes no clock at all**, and holds each
+//! row's two figures that no machine can move, which is a merge's run at any load (ADR 9366). The
+//! turn, seventh and step rows are wall clocks, claims about a machine, and they are taken once a day
+//! on an idle machine by `tools/daily-clocks.sh`, which sets the variable; a round measuring what it
+//! changed sets it too, and its figures are evidence for that round rather than a merge's verdict.
+//! The counted half runs either way.
+//!
+//! - **The witness**: the page interpreted once, in this process, and its commands counted.
+//! - **The instructions the interpretation executes** (`interpret_kinstructions`, ADR 9609), under
+//!   callgrind, so that a page whose list is the same and whose making became dearer is seen by the
+//!   merge that made it so. A child opens the document, reads the page before and turns to the page;
+//!   a second stops where the turn begins ([`frame_cost::arrive`]); the figure is the difference, in
+//!   this program's own object (ADR 2666). A difference and not callgrind's `--toggle-collect`, which
+//!   collects on the thread that enters the function and leaves out what the interpretation gives
+//!   to rayon's pool: a third to three quarters of a page of photographs.
+//!
+//! **What no count holds**: what the sandbox's worker executes to decode an image, because it is a
+//! program of its own and callgrind follows this one; and everything after the list, the scene walk,
+//! raster's encode, the upload and the device's passes, because a child under callgrind has no
+//! device. Those stay the clocks'.
 //!
 //! # What it needs beside it
 //!
@@ -91,7 +105,8 @@
 //! PDFVIEWER_TURN_CLOCKS=1 cargo test --release -p render-raster --test turn_path -- --ignored --nocapture
 //! ```
 //!
-//! The first counts the witnesses in seconds. The second draws on the real adapter without a
+//! The first takes two to three minutes of processor time, eight children at once, and needs
+//! `valgrind`, without which it ends `NOT JUDGED`. The second draws on the real adapter without a
 //! window, as `frame_budget` does, and takes a few minutes: ten pages, three children each, five
 //! rounds a child.
 
@@ -109,6 +124,8 @@
 
 #[path = "../../../tools/conformance/test-support/absent_documents.rs"]
 mod absent_documents;
+#[path = "../../../tools/conformance/test-support/callgrind.rs"]
+mod callgrind;
 #[path = "support/device_clock.rs"]
 mod device_clock;
 #[path = "support/frame_cost.rs"]
@@ -141,8 +158,8 @@ const PHASE: &str = "PDFVIEWER_TURN_PHASE";
 /// Asks for the figures that are wall clocks, which are otherwise not taken at all.
 ///
 /// The launch gate's `PDFVIEWER_LAUNCH_CLOCKS`, for this gate's rows: an environment variable, the
-/// owner's stated house style for such a switch (`doc/questions/A28`). Unset, the gate counts each
-/// row's witness and spawns no child; set, it takes every clock row as it always has (ADR 9366).
+/// owner's stated house style for such a switch (`doc/questions/A28`). Unset, the gate holds each
+/// row's counted figures and draws no frame; set, it takes every clock row after them (ADR 9366).
 const CLOCK_FIGURES: &str = "PDFVIEWER_TURN_CLOCKS";
 
 /// Set, to `1`, where a child's turn is inside its document ([`Row::within`]).
@@ -154,6 +171,16 @@ const DOCUMENT: &str = "PDFVIEWER_TURN_DOCUMENT";
 
 /// Names the page of it, one-based.
 const PAGE: &str = "PDFVIEWER_TURN_PAGE";
+
+/// The phase of a counted child that turns to its page and interprets it.
+const COUNT_THE_TURN: &str = "count-the-turn";
+
+/// The phase of the counted child beside it, which stops where the turn begins.
+const COUNT_BEFORE_THE_TURN: &str = "count-before-the-turn";
+
+/// How many counted children run beside each other. A count does not move with its neighbours, so
+/// this bounds the children's memory and not their truth.
+const COUNTED_AT_ONCE: usize = 8;
 
 /// Names the document the child's calibration probe opens.
 const CALIBRATION: &str = "PDFVIEWER_TURN_CALIBRATION";
@@ -219,9 +246,13 @@ fn turn_probe() {
         keep_the_device_busy(std::time::Duration::from_secs(seconds));
         return;
     }
+    if phase == COUNT_THE_TURN || phase == COUNT_BEFORE_THE_TURN {
+        be_counted(&phase);
+        return;
+    }
     assert_eq!(
         phase, "measure",
-        "a child measures or keeps the device busy"
+        "a child measures, is counted or keeps the device busy"
     );
     // Every bring-up and frame outside the rounds' own holds takes the lock on its own (ADR 2664).
     gpu_lock_hook::install();
@@ -554,6 +585,8 @@ struct Row {
     path: String,
     page: usize,
     commands: usize,
+    /// How many thousands of instructions the page's interpretation executes ([`count_the_turns`]).
+    interpret_kinstructions: Option<Band>,
     /// Whether the row's `turn` and `seventh` are a turn inside the document: drawn on a device
     /// that showed the page before, rather than another document's ([`Before`]).
     within: bool,
@@ -657,6 +690,9 @@ fn parse(text: &str) -> Check {
             (Some(row), "path") => row.path = text(),
             (Some(row), "page") => row.page = count(),
             (Some(row), "commands") => row.commands = count(),
+            (Some(row), "interpret_kinstructions") => {
+                row.interpret_kinstructions = Some(band(value, at));
+            }
             (Some(row), "within") => {
                 row.within = match value {
                     "true" => true,
@@ -1073,8 +1109,21 @@ fn the_turn_path_stays_inside_its_bands() {
     let profile = profile_of_this_binary();
     refuse_another_profile(&profile, &check.profile);
     require_the_sandbox();
+    let counted = count_the_rows(&check);
     if std::env::var_os(CLOCK_FIGURES).is_none() {
-        count_the_witnesses(&check);
+        println!(
+            "turn path: no clock taken — the turn, seventh and step rows are wall clocks; \
+             {CLOCK_FIGURES}=1 asks for them on an idle machine, and tools/daily-clocks.sh takes them \
+             once a day (ADR 9366)"
+        );
+        assert!(
+            counted.failures.is_empty(),
+            "{}",
+            counted.failures.join("\n")
+        );
+        if let Some(why) = counted.unjudged() {
+            not_judged::fail("turn path", &why);
+        }
         return;
     }
     let pinning = performance_cores();
@@ -1108,15 +1157,10 @@ fn the_turn_path_stays_inside_its_bands() {
         )),
         check.device_busy_percent.unwrap_or(f64::INFINITY),
     );
-    if check
-        .pages
-        .iter()
-        .any(|row| row.path == shared_resources::ROW_PATH)
-    {
-        let written = shared_resources::write(&root());
-        println!("turn path: {} written", written.display());
-    }
-    let mut tally = Tally::default();
+    let mut tally = Tally {
+        failures: counted.failures.clone(),
+        ..Tally::default()
+    };
     let mut documents = absent_documents::Documents::new();
     for row in &check.pages {
         if !is_here(row, &mut documents) {
@@ -1133,15 +1177,14 @@ fn the_turn_path_stays_inside_its_bands() {
         tally.failures.len(),
         absent(&documents)
     );
-    tally.failures.extend(absent_documents::complaint(
-        &documents,
-        absent_documents::are_accepted(),
-    ));
     assert!(tally.failures.is_empty(), "{}", tally.failures.join("\n"));
     // **A run that judged none of its banded figures is not a pass** (review 2346, Q03; ADR
     // 3958): it measured the machine, and it fails with a line of its own so the train can tell it
     // from a green run as well as from a red one. A failed test rather than an exit, so the other
     // `#[ignore]`d tests of this binary still run and still count (ADR 8101).
+    if let Some(why) = counted.unjudged() {
+        not_judged::fail("turn path", &why);
+    }
     if tally.banded > 0 && tally.judged == 0 {
         not_judged::fail(
             "turn path",
@@ -1169,18 +1212,34 @@ fn absent(documents: &absent_documents::Documents) -> usize {
     documents.values().filter(|&&here| !here).count()
 }
 
-/// The gate's counted half: each row's page interpreted once, here, and its command count held
-/// to the row's witness — no child, no clock, no device frame, so nothing a neighbour does can move
-/// it (ADR 9366).
+/// What the counted half found.
+struct Counted {
+    /// Each figure outside its band, and the check file's documents that are not on the disk.
+    failures: Vec<String>,
+    /// How many banded counts were not taken, for want of `valgrind`.
+    uncounted: usize,
+}
+
+impl Counted {
+    /// Why the counted half is no verdict, where a banded count was not taken: a count is the same
+    /// number on every machine, so a run without one was asked to hold it and did not (ADR 8102).
+    fn unjudged(&self) -> Option<String> {
+        (self.uncounted > 0).then(|| {
+            format!(
+                "{} banded interpret_kinstructions not counted: valgrind is not on this machine",
+                self.uncounted
+            )
+        })
+    }
+}
+
+/// The gate's counted half: each row's page interpreted once, here, and its command count held to
+/// the row's witness, and the instructions that interpretation executes held to their band — no
+/// clock and no device frame, so nothing a neighbour does can move either (ADRs 9366, 9609).
 ///
 /// The same interpretation a child's round makes (`frame_cost::read`), so a witness this passes is
 /// the witness a clock run would read.
-fn count_the_witnesses(check: &Check) {
-    println!(
-        "turn path: counted only — the turn, seventh and step rows are wall clocks and are not \
-         taken; {CLOCK_FIGURES}=1 asks for them on an idle machine, and tools/daily-clocks.sh \
-         takes them once a day (ADR 9366)"
-    );
+fn count_the_rows(check: &Check) -> Counted {
     if check
         .pages
         .iter()
@@ -1189,20 +1248,19 @@ fn count_the_witnesses(check: &Check) {
         let written = shared_resources::write(&root());
         println!("turn path: {} written", written.display());
     }
-    let mut counted = 0_usize;
     let mut documents = absent_documents::Documents::new();
-    let mut failures: Vec<String> = Vec::new();
+    let mut here: Vec<&Row> = Vec::new();
     for row in &check.pages {
-        let path = shared_resources::resolve(&root(), &row.path);
-        if !is_here(row, &mut documents) {
+        if is_here(row, &mut documents) {
+            here.push(row);
+        } else {
             println!("  {} — absent, skipped", row.path);
-            continue;
         }
-        let commands = frame_cost::read(&path.to_string_lossy(), row.page).commands;
-        counted = counted.saturating_add(1);
-        let complaint = witness_moved(row, commands as f64);
+    }
+    let mut failures: Vec<String> = Vec::new();
+    let mut say = |row: &Row, figure: &str, complaint: Option<String>| {
         println!(
-            "  {} p{} commands {commands}: {}",
+            "  {} p{} {figure}: {}",
             row.path,
             row.page,
             if complaint.is_some() {
@@ -1212,10 +1270,39 @@ fn count_the_witnesses(check: &Check) {
             }
         );
         failures.extend(complaint);
+    };
+    for row in &here {
+        let path = shared_resources::resolve(&root(), &row.path);
+        let commands = frame_cost::read(&path.to_string_lossy(), row.page).commands;
+        say(
+            row,
+            &format!("commands {commands}"),
+            witness_moved(row, commands as f64),
+        );
+    }
+    let mut uncounted = 0_usize;
+    let turns = if callgrind::is_here() {
+        count_the_turns(&here)
+    } else {
+        uncounted = here.len();
+        Vec::new()
+    };
+    let interpretations = turns.len();
+    for (row, turn) in here.iter().zip(turns) {
+        let turn = turn.unwrap_or_else(|complaint| panic!("turn path: {complaint}"));
+        say(
+            row,
+            &format!(
+                "interpret_kinstructions {:.1} ({:.1} with the C library's and the loader's)",
+                turn.own, turn.whole
+            ),
+            count_moved(row, turn.own),
+        );
     }
     println!(
-        "turn path: counted only, {counted} witnesses counted, {} outside; {} \
-         document(s) absent",
+        "turn path: {} witnesses counted and {interpretations} interpretations, {uncounted} not \
+         counted, {} outside; {} document(s) absent",
+        here.len(),
         failures.len(),
         absent(&documents)
     );
@@ -1223,7 +1310,171 @@ fn count_the_witnesses(check: &Check) {
         &documents,
         absent_documents::are_accepted(),
     ));
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    Counted {
+        failures,
+        uncounted,
+    }
+}
+
+/// What interpreting one row's page executes, in thousands of instructions.
+#[derive(Debug, Clone, Copy)]
+struct Turn {
+    /// In this program's own object: the figure judged.
+    own: f64,
+    /// In every object of the process: printed beside it, and banded nowhere.
+    whole: f64,
+}
+
+/// What the interpretation of each of `rows`' pages executes, in the rows' order: a child that turns
+/// to the page and interprets it, less a child that stops before the interpretation,
+/// [`COUNTED_AT_ONCE`] children beside each other.
+///
+/// The two do the same work up to there, so the open and the page before leave by the subtraction.
+/// What does not leave with them is the process's hash seeds, a few hundred-thousandths of either
+/// child, which is the whole of a row's spread.
+fn count_the_turns(rows: &[&Row]) -> Vec<Result<Turn, String>> {
+    let children: Vec<(&Row, &str)> = rows
+        .iter()
+        .flat_map(|&row| [(row, COUNT_BEFORE_THE_TURN), (row, COUNT_THE_TURN)])
+        .collect();
+    let mut counts = Vec::with_capacity(children.len());
+    for together in children.chunks(COUNTED_AT_ONCE) {
+        std::thread::scope(|scope| {
+            let running: Vec<_> = together
+                .iter()
+                .map(|&(row, phase)| scope.spawn(move || count_a_child(row, phase)))
+                .collect();
+            counts.extend(running.into_iter().map(|child| {
+                child
+                    .join()
+                    .unwrap_or_else(|_| Err("a counted child's thread panicked".to_owned()))
+            }));
+        });
+    }
+    let mut counts = counts.into_iter();
+    rows.iter()
+        .map_while(|row| Some(turn_of(row, counts.next()?, counts.next()?)))
+        .collect()
+}
+
+/// What a counted child executed, and how many commands it says it drew.
+type CountedChild = Result<(Turn, usize), String>;
+
+/// `row`'s turn from its two children. A count is a number whatever the child did, so each child
+/// says what it drew: nothing for the one that stopped, the row's page for the other (trap 16).
+fn turn_of(row: &Row, before: CountedChild, after: CountedChild) -> Result<Turn, String> {
+    let ((before, stopped), (after, drawn)) = (before?, after?);
+    if (stopped, drawn) != (0, row.commands) {
+        return Err(format!(
+            "{} page {}: the counted children drew {stopped} and {drawn} commands, not 0 and {}",
+            row.path, row.page, row.commands
+        ));
+    }
+    Ok(Turn {
+        own: after.own - before.own,
+        whole: after.whole - before.whole,
+    })
+}
+
+/// Runs one child of `row` in `phase` under callgrind: what it executes, and the commands it says
+/// it drew.
+fn count_a_child(row: &Row, phase: &str) -> CountedChild {
+    let exe = std::env::current_exe().map_err(|error| format!("no current exe: {error}"))?;
+    let name: String = row
+        .path
+        .chars()
+        .map(|letter| {
+            if letter.is_ascii_alphanumeric() {
+                letter
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let profile = std::env::temp_dir().join(format!(
+        "turn-path-{}-{phase}-{name}.out",
+        std::process::id()
+    ));
+    let output = Child::new("valgrind")
+        .arg("--tool=callgrind")
+        .arg(format!("--callgrind-out-file={}", profile.display()))
+        .arg(&exe)
+        .args(["--exact", "turn_probe", "--nocapture", "--test-threads=1"])
+        // The launch gate's two choices, for its reasons: a cleared environment, which a process
+        // copies and walks at its start, and rayon's pool at one thread, which turns off the decode
+        // ahead of the interpreter, a race between the two (ADRs 0917, 2944).
+        .env_clear()
+        .env("RAYON_NUM_THREADS", "1")
+        .env(PHASE, phase)
+        .env(DOCUMENT, &row.path)
+        .env(PAGE, row.page.to_string())
+        .output()
+        .map_err(|error| format!("valgrind did not run: {error}"))?;
+    let drawn = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .find_map(|line| {
+            line.split_once(MARKER)?
+                .1
+                .strip_prefix("commands=")?
+                .parse()
+                .ok()
+        })
+        .ok_or_else(|| {
+            let said = String::from_utf8_lossy(&output.stderr);
+            format!(
+                "the counted child for {} page {} said nothing ({}): {}",
+                row.path,
+                row.page,
+                output.status,
+                said.lines().next_back().unwrap_or("no stderr")
+            )
+        });
+    let read = callgrind::instructions(&profile, &exe);
+    // The profile is tens of mebibytes and nobody reads it after its sum.
+    let _ = std::fs::remove_file(&profile);
+    let drawn = drawn?;
+    let (own, whole) = read?;
+    Ok((
+        Turn {
+            own: own / 1e3,
+            whole: whole / 1e3,
+        },
+        drawn,
+    ))
+}
+
+/// A counted child: turns to its page and, in [`COUNT_THE_TURN`], interprets it, and says how many
+/// commands it drew. No probe and no device, because every instruction beside the turn is an
+/// instruction in the figure.
+fn be_counted(phase: &str) {
+    let named = std::env::var(DOCUMENT).expect("a document");
+    let path = shared_resources::resolve(&root(), &named);
+    let path = path.to_string_lossy();
+    let page: usize = std::env::var(PAGE)
+        .expect("a page")
+        .parse()
+        .expect("a page number");
+    let commands = if phase == COUNT_THE_TURN {
+        frame_cost::read(&path, page).commands
+    } else {
+        frame_cost::arrive(&path, page, Before::AnotherDocument, |_| ());
+        0
+    };
+    println!("{MARKER}commands={commands}");
+}
+
+/// Why `counted` thousands of instructions is not what `row`'s page took when its band was taken, or
+/// `None` where it is. Out of either end, as the launch gate's counts are: a count has no quicker
+/// machine to explain a fall, so one is a page drawn with less done, or a win to re-band on purpose.
+fn count_moved(row: &Row, counted: f64) -> Option<String> {
+    let band = row.interpret_kinstructions?;
+    (!band.holds(counted)).then(|| {
+        format!(
+            "{} page {} interpret_kinstructions {counted:.1} not in {:.1} .. {:.1}: the page's \
+             interpretation executes more or less than it did",
+            row.path, row.page, band.low, band.high
+        )
+    })
 }
 
 /// Why `row`'s page drawing `commands` commands is not the page its bands were taken on, or `None`
@@ -1453,6 +1704,12 @@ fn every_row_is_banded(check: &Check) {
         assert!(
             row.page > 0 && row.commands > 0,
             "{} names its page",
+            row.path
+        );
+        assert!(
+            row.interpret_kinstructions
+                .is_some_and(|band| band.low < band.high),
+            "{} bands its interpretation's count, floor below ceiling",
             row.path
         );
         for band in [row.turn_ms, row.seventh_ms, row.step_ms] {
@@ -1726,4 +1983,43 @@ fn a_witness_that_moved_is_named_and_one_that_held_is_not() {
             "{complaint}"
         );
     }
+}
+
+/// A page whose interpretation executes a second one's work is outside its band by its name, and one
+/// inside its band is not: the verdict half of the count, whose reading the walk itself takes.
+#[test]
+fn a_dearer_interpretation_is_named_and_an_unmoved_one_is_not() {
+    let row = Row {
+        path: "a.pdf".to_owned(),
+        page: 3,
+        interpret_kinstructions: Some(Band {
+            low: 990.0,
+            high: 1010.0,
+        }),
+        ..Row::default()
+    };
+    assert_eq!(count_moved(&row, 1000.0), None);
+    for moved in [2000.0, 500.0] {
+        let said = count_moved(&row, moved).expect("outside");
+        assert!(
+            said.contains("a.pdf page 3 interpret_kinstructions")
+                && said.contains("990.0 .. 1010.0"),
+            "{said}"
+        );
+    }
+}
+
+/// A run without `valgrind` is no verdict on the counts it was asked to hold.
+#[test]
+fn a_count_that_was_not_taken_is_not_a_pass() {
+    let counted = |uncounted| Counted {
+        failures: Vec::new(),
+        uncounted,
+    };
+    assert_eq!(counted(0).unjudged(), None);
+    assert!(
+        counted(12)
+            .unjudged()
+            .is_some_and(|why| why.contains("12 banded"))
+    );
 }

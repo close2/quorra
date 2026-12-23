@@ -158,7 +158,9 @@ cargo run --release -p render-raster --example frame_budget -- [file.pdf] [page]
 PDFVIEWER_TURN_CLOCKS=1 cargo test --release -p render-raster --test turn_path -- --ignored --nocapture
   # that table's turn and step rows held to `doc/checks/turn-path.toml`'s bands, by the same method
   # (`tests/support/frame_cost.rs`): three pinned children of five rounds a page, each with the
-  # launch gate's calibration probe, judged under `release` only. ADR 1513. A child
+  # launch gate's calibration probe, judged under `release` only. ADR 1513. Without the variable no
+  # clock is taken and each row's commands and the instructions of its interpretation are held, which
+  # is a merge's run; the second needs `valgrind`, and a run without it is `NOT JUDGED` (ADR 9609). A child
   # is judged only on a quiet device too: amdgpu's `gpu_busy_percent`, averaged over half a second
   # before the child and after it, at or under the check file's `device_busy_percent`; above it the
   # row prints "not judged (device N% busy against T%)", as it does over the load ceiling, and a run

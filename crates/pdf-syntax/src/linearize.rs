@@ -4297,6 +4297,29 @@ mod tests {
         assert_eq!(stated(0, "CropBox"), None);
     }
 
+    /// A node's `/Rotate 90.0` is the integer it spells (ADR 9716), so the page under it is turned by
+    /// it and states it once the node has lost it.
+    #[test]
+    fn a_rotation_the_node_writes_as_a_real_is_pushed_down_to_its_page() {
+        let mut objects = vec![
+            // 1: the node.
+            Object::Dictionary(dict(vec![
+                ("Kids", Object::Array(vec![to(2)].into())),
+                ("Rotate", Object::Real(90.0)),
+            ])),
+            // 2: its page.
+            Object::Dictionary(dict(vec![("Parent", to(1))])),
+        ];
+        push_down(&mut objects, &[1]);
+        let turned = |at: usize| {
+            objects
+                .get(at)
+                .and_then(Object::as_dict)
+                .and_then(|dict| dict.get("Rotate").and_then(Object::as_integral))
+        };
+        assert_eq!((turned(0), turned(1)), (None, Some(90)));
+    }
+
     /// §F.3.10's embedded file streams are the streams a file specification's `/EF` or `/RF`
     /// names (Table 43), reached through an indirect `/EF` dictionary and an indirect related
     /// files array alike; Table 44's optional `/Type` neither makes nor unmakes one (ADR 3242).

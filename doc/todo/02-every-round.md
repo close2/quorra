@@ -134,7 +134,8 @@ below, after building the programs a
 gate spawns from another package. **`launch_path` and `turn_path` are two of them, and the merge
 runs their counted half and takes no clock** (ADR 9366, ADR 9415): without `PDFVIEWER_LAUNCH_CLOCKS`
 and `PDFVIEWER_TURN_CLOCKS` the walks skip every clock measurement and judge the instructions, the
-bytes and read calls, the counted MiB and the command-count witnesses, at any load.
+bytes and read calls, the counted MiB and the command-count witnesses, at any load. A turn page's
+interpretation is counted in instructions as well (ADR 9609).
 **The windows' own launches — Qt's, GTK's and `window_stages` — are clocks and nothing else, so a
 merge does not run them, and its log says that it judged no clock row** (ADR 9782); a run of one on a
 busy machine ends `NOT JUDGED`, a failure and not a pass.
@@ -162,7 +163,7 @@ cargo test  --release       -p viewer-ui      --test launch_path    -- --ignored
 cargo test  --release       -p viewer-qt      --test launch_path    -- --ignored --nocapture   # the Qt window's launch on both lanes, banded in doc/checks/toolkit-launch.toml (ADR 2125); tools/daily-clocks.sh judges it, and the merge only under --clocks (ADR 9782)
 cargo test  --release       -p viewer-gtk     --test launch_path    -- --ignored --nocapture   # the GTK window's launch, the same harness and band file (ADR 2125)
 cargo test  --release       -p viewer-ui      --test window_stages  -- --ignored --nocapture   # quorra's own window stages and the panel's lists, read off its launch table under Xvfb, banded in doc/checks/window-stages.toml (ADR 6238); tools/daily-clocks.sh judges it, and the merge only under --clocks (ADR 9782)
-cargo test  --release       -p render-raster  --test turn_path      -- --ignored --nocapture   # doc/performance.md 3e's turn and step rows, banded in doc/checks/turn-path.toml (ADR 1513); without PDFVIEWER_TURN_CLOCKS=1 the command witnesses alone, in seconds (ADR 9415); a miss on ADR 7061's rows alone (and `issue14415`'s turn and seventh, ADR 7397), with `main`'s instruction count, does not hold the merge, and a figure below its band holds nothing
+cargo test  --release       -p render-raster  --test turn_path      -- --ignored --nocapture   # doc/performance.md 3e's turn and step rows, banded in doc/checks/turn-path.toml (ADR 1513); without PDFVIEWER_TURN_CLOCKS=1 each row's commands and its interpretation's instructions alone (ADRs 9415, 9609); a miss on ADR 7061's rows alone (and `issue14415`'s turn and seventh, ADR 7397), with `main`'s instruction count, does not hold the merge, and a figure below its band holds nothing
 tools/batch.sh raster-examples   # ci.yml's fourteen raster examples, each with --check under Xvfb, one line each (ADR 1575)
 ```
 

@@ -680,12 +680,19 @@ fn a_carried_page_states_the_key_of_its_own_entry_in_the_output_s_parent_tree() 
 /// ISO 32000-2 §7.7.3.4 gives a page the value "from an ancestor node in the page tree" where its
 /// own is absent, and an entry naming an undefined object is absent (§7.3.7). Both pages are
 /// turned by 270 degrees and cropped by their node; the written file has another node, and the
-/// pages stay so. A relative rotation starts from that 270.
+/// pages stay so. A relative rotation starts from that 270. All of it holds where the node writes the
+/// integer as the real `270.0` (ADR 9716).
 #[test]
 fn a_moved_page_keeps_what_its_ancestor_answered_for() {
-    let bytes = support::turned_by_an_ancestor();
+    for rotate in ["270", "270.0"] {
+        keeps_what_its_ancestor_answered_for(&support::turned_by_an_ancestor(rotate));
+    }
+}
+
+/// [`a_moved_page_keeps_what_its_ancestor_answered_for`], of one spelling of the node's rotation.
+fn keeps_what_its_ancestor_answered_for(bytes: &[u8]) {
     let (_, moved) = edit(
-        &bytes,
+        bytes,
         vec![Edit::Move {
             pages: range("2"),
             to: 1,
@@ -701,7 +708,7 @@ fn a_moved_page_keeps_what_its_ancestor_answered_for() {
     }
 
     let (_, turned) = edit(
-        &bytes,
+        bytes,
         vec![Edit::Rotate {
             angle: Angle::Relative(90),
             pages: range("1"),

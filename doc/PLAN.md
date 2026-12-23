@@ -157,7 +157,8 @@ greeting compares (ADR 0458), and `viewer-qt`'s generates the `cxx` bridge and r
   figure out of either end of its band fails, and a row moved on purpose moves its band with the
   reason written beside it (ADR 1513). A child is judged only on a quiet device: the driver's own
   busy counter is read around it, and a child that ran beside a neighbour's device work prints "not
-  judged", which is not a pass (ADR 1537). Every round of the method — the gate's child and
+  judged", which is not a pass (ADR 1537). At a merge no clock is taken, and what is held is each
+  page's command count and the instructions its interpretation executes (ADRs 9366, 9609). Every round of the method — the gate's child and
   `examples/frame_budget` alike — begins by keeping each core the process may run on busy for a
   moment, so the processor's idle clock is not one of the quantities a band holds (ADR 1577).
   Each page carries a third row beside the turn and the step: the same turn as the seventh frame

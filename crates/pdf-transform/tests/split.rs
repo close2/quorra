@@ -949,11 +949,14 @@ fn an_element_written_inside_its_parent_is_reported_for_what_it_is() {
 /// page does not state: each piece's page is turned and cropped as it was shown.
 #[test]
 fn a_piece_keeps_what_the_page_s_ancestor_answered_for() {
-    let (_, outputs) = split(&support::turned_by_an_ancestor(), "1-end", Pieces::EachPage);
-    for name in ["piece-1.pdf", "piece-2.pdf"] {
-        let document = Document::open(piece(&outputs, name)).expect("it opens");
-        let page = Pages::new(&document).get(0).expect("a page");
-        assert_eq!(page.rotate, 270, "{name}");
-        assert_eq!(page.crop_box, [10.0, 10.0, 90.0, 90.0], "{name}");
+    for rotate in ["270", "270.0"] {
+        let source = support::turned_by_an_ancestor(rotate);
+        let (_, outputs) = split(&source, "1-end", Pieces::EachPage);
+        for name in ["piece-1.pdf", "piece-2.pdf"] {
+            let document = Document::open(piece(&outputs, name)).expect("it opens");
+            let page = Pages::new(&document).get(0).expect("a page");
+            assert_eq!(page.rotate, 270, "{name}, /Rotate {rotate}");
+            assert_eq!(page.crop_box, [10.0, 10.0, 90.0, 90.0], "{name}");
+        }
     }
 }

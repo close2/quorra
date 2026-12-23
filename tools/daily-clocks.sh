@@ -5,7 +5,7 @@
 #   tools/daily-clocks.sh [--tree <dir>] [--wait <s>] [--from <rev>] [--records <dir>]   the day's run
 #   tools/daily-clocks.sh --dry-run [--tree <dir>] [--from <rev>]    every check and the plan; nothing built or walked
 #   tools/daily-clocks.sh quiet                    what the drain still waits on: exit 0 drained, 1 not
-#   tools/daily-clocks.sh record <record> --walk <name> <log> <exit> [--walk …] [--from <rev>] [--load <text>] [--on <text>]
+#   tools/daily-clocks.sh record <record> --walk <name> <log> <exit> [--walk …] [--from <rev>] [--load <text>] [--on <text>] [--not-walked <name>]…
 #
 # Every merge judges `launch_path`'s and `turn_path`'s counted rows and takes no clock, and does not
 # run the three windows' own launches, which are clocks and nothing else (ADR 9782): a clock row beside
@@ -28,33 +28,40 @@
 #      whole machine: every account's builds and walks, and a one-minute load over the physical
 #      cores this process may run on.
 #      It prints each thing it waits on, with its owner. `--wait <s>` re-reads every thirty seconds
-#      for that long; without it a busy machine ends the run with status 75 and nothing taken. The
+#      for that long; without it a machine busy at the start ends the run with status 75 and nothing
+#      taken. The
 #      shared cache server is not in the list: it builds nothing on its own, and stopping it is no
 #      round's to do.
 #   3. It builds everything the walks start before the first walk — the sandbox worker, the script
 #      worker and its first-run example, the heap counter, every test binary — so that nothing
-#      builds while a clock runs, then asks `quiet` again before each walk, and runs the walks
+#      builds while a clock runs, then asks `quiet` again before each walk — waiting five minutes at
+#      the least, because the load it reads then holds its own builds' — and runs the walks
 #      ONE AT A TIME through `tools/bounded.sh --lock --clock`, the hold a merge's clock gate takes:
 #      `launch_path` with `PDFVIEWER_LAUNCH_CLOCKS=1`, `turn_path` with `PDFVIEWER_TURN_CLOCKS=1`, then
 #      the windows, whose every row is a clock: Qt's and GTK's `launch_path` (`toolkit-launch.toml`)
 #      and `quorra`'s `window_stages` (`window-stages.toml`), each on an X server of its own. These
-#      are every gate `tools/bands.sh` retakes the bands of.
+#      are every gate `tools/bands.sh` retakes the bands of. A machine busy again before a walk ends
+#      the walking there: the walks already made are recorded and the others are named (ADR 9611).
 #   4. It writes the day's record, `<records>/<date>.md` (default `doc/checks/clock-runs/`, ADR 9415
 #      argues the place): the commit, the load it started at, the processors walked on, every clock row's figure, band and
 #      verdict as the walks print them (their `clock row:` lines), each walk's exit and summary, and
-#      the day's merges — from the commit the newest record before it names (or `--from`, or the
-#      commit `main` stood at a day ago) to this one — which a red row is bisected within.
+#      the day's merges — from the start the newest record before it states (or `--from`, or the
+#      commit `main` stood at a day ago) to this one — which a red row is bisected within. A record
+#      states its own commit as the next start where every clock row was judged, and otherwise the start
+#      it had itself, so that what a day left unjudged stays in the next day's range (ADR 9610).
 #
 # Exit 0: every walk judged clock rows, and every judged row was inside. Exit 1: a row outside its band, or a walk that failed; the
 # merge range is printed for the bisect. Exit 2: refused or broken (not `main`, a changed tree, a
 # build that failed). Exit 3: nothing red, and a walk judged no clock row, named; the record says NOT
-# JUDGED where none did and PARTLY JUDGED where some did. Exit 75: the machine was not drained.
+# JUDGED where none did and PARTLY JUDGED where some did. Exit 75: the machine was not drained
+# before the first walk, and nothing was taken.
 #
 # `record` is the last step alone, from the walks' saved output, and `quiet` the second alone; the
 # conformance test `daily_clocks` plants both. `DAILY_CLOCKS_PS` and `DAILY_CLOCKS_LOADAVG` name a
 # process table and a load file to read instead of the machine's, `DAILY_CLOCKS_SLICES` a
 # directory of `user-<uid>.slice` cpusets, `DAILY_CLOCKS_ALLOWED` the processors this process may run
 # on, and `DAILY_CLOCKS_STAT` a directory whose `before` and `after` are two readings of `/proc/stat`.
+# `DAILY_CLOCKS_SETTLE` is the least a run waits before a walk, in seconds, in place of 300.
 
 set -euo pipefail
 task_budget=$("$(dirname "${BASH_SOURCE[0]}")/bounded.sh" --task-budget)
@@ -231,24 +238,28 @@ asking() { [ "$1" = - ] || printf '%s=1 ' "$1"; }
 
 # `quiet`, re-read every thirty seconds for up to `$1` seconds.
 drained_within() {
-    local deadline=$(( $(date +%s) + $1 ))
+    local deadline=$(( $(date +%s) + $1 )) left
     until quiet; do
-        if [ "$(date +%s)" -ge "$deadline" ]; then
-            say "the machine was not drained in time; nothing taken"
+        left=$(( deadline - $(date +%s) ))
+        if [ "$left" -le 0 ]; then
+            say "the machine was not drained in time"
             return 75
         fi
-        sleep 30
+        sleep "$(( left < 30 ? left : 30 ))"
     done
 }
 
-# The commit the newest record names — a day's second record carries its time behind the date, so the
-# names are ordered without their extension, by bytes — or the commit `main` stood at a day ago, or the first commit.
+# The start the newest record states for the range after it — a day's second record carries its time
+# behind the date, so the names are ordered without their extension, by bytes — or the commit `main`
+# stood at a day ago, or the first commit.
 default_from() {
     local newest
     newest=$(find "$records" -maxdepth 1 -name '[0-9]*.md' -printf '%f\n' 2>/dev/null |
         sed 's/\.md$//' | LC_ALL=C sort | tail -1 || true)
     if [ -n "$newest" ]; then
-        sed -n 's/^Tree: `main` at `\([0-9a-f]*\)`.*/\1/p' "$records/$newest.md" | head -1
+        # A record that states no next start is taken to have left its own range open.
+        sed -n -e 's/^The next range starts at `\([0-9a-f]*\)`.*/\1/p;t' \
+            -e 's/^The merges since the last record[^`]*`\([0-9a-f]*\)\.\..*/\1/p' "$records/$newest.md" | tail -1
         return
     fi
     local a_day_ago
@@ -273,18 +284,19 @@ said_last() {
 # The day's record, written to `$1`, from each `--walk`'s output; returns the verdict's exit status.
 record() {
     local into=$1; shift
-    local from='' load='not read' on='not said' names=() logs=() exits=()
+    local from='' load='not read' on='not said' names=() logs=() exits=() unwalked=
     while [ $# -gt 0 ]; do
         case $1 in
             --walk) names+=("${2:?a walk}"); logs+=("${3:?its log}"); exits+=("${4:?its exit}"); shift 4 ;;
             --from) from=$2; shift 2 ;;
             --load) load=$2; shift 2 ;;
             --on) on=$2; shift 2 ;;
+            --not-walked) unwalked+=" ${2:?a walk}"; shift 2 ;;
             *) echo "daily-clocks record: no option $1" >&2; return 2 ;;
         esac
     done
     [ "${#names[@]}" -gt 0 ] || { echo "daily-clocks record: no --walk" >&2; return 2; }
-    local head subject rows judged outside unjudged count verdict status at said='' failed='' silent=''
+    local head subject rows judged outside unjudged count verdict status at said='' failed='' silent='' next why
     head=$(git -C "$root" rev-parse HEAD)
     subject=$(git -C "$root" log -1 --format=%s HEAD)
     [ -n "$from" ] || from=$(default_from)
@@ -293,15 +305,14 @@ record() {
     # A walk that failed for anything but its clocks — a counted row, a panic — is red too: its
     # clock rows are not a verdict on a program that did not finish (ADR 9415). Status 3 is a walk
     # that left unjudged what it was asked to judge, which the walks print as NOT JUDGED. A walk that
-    # printed no judged row at all says as little, whatever it exited with.
+    # printed no judged row at all says as little, whatever it exited with, and so does one not made.
     for at in "${!names[@]}"; do
         said+="${said:+, }\`${names[at]}\` exit ${exits[at]}"
-        case ${exits[at]} in
-            0) [ "$(verdicts "$judged_verdicts" "$(clock_rows "${logs[at]}")")" -gt 0 ] || silent+=" ${names[at]}" ;;
-            3) silent+=" ${names[at]}" ;;
-            *) failed+=" ${names[at]}" ;;
-        esac
+        case ${exits[at]} in 0|3) ;; *) failed+=" ${names[at]}" ;; esac
+        if [ "${exits[at]}" -eq 3 ] ||
+            [ "$(verdicts "$judged_verdicts" "$(clock_rows "${logs[at]}")")" -eq 0 ]; then silent+=" ${names[at]}"; fi
     done
+    silent+=$unwalked
     rows=$(for at in "${!names[@]}"; do clock_rows "${logs[at]}"; done)
     judged=$(verdicts "$judged_verdicts" "$rows")
     outside=$(verdicts OUTSIDE "$rows")
@@ -315,17 +326,23 @@ record() {
     else
         verdict=GREEN status=0
     fi
+    # A row this day left unjudged may be red tomorrow for a merge of today, so the next range starts
+    # past today only where today judged every row (ADR 9610).
+    if [ "$unjudged" -eq 0 ] && [ -z "$silent" ]; then next=$head why='every clock row was judged here'
+    else next=$from why='a clock row was left unjudged here, so this range is still open'; fi
     mkdir -p "$(dirname "$into")"
     {
         printf '# The clock rows, %s\n\n' "$(date +%F)"
         printf 'Tree: `main` at `%s` (%s).\n' "$head" "$subject"
         printf 'Taken by `tools/daily-clocks.sh` on a drained machine (ADR 9366, ADR 9415); load at the start: %s.\n' "$load"
         printf 'Walked on %s.\n' "$on"
-        printf 'The merges since the last record, for a bisect: `%s..%s`, %s commit(s).\n\n' \
+        printf 'The merges since the last record, for a bisect: `%s..%s`, %s commit(s).\n' \
             "$(git -C "$root" rev-parse --short "$from")" "$(git -C "$root" rev-parse --short "$head")" "$count"
+        printf 'The next range starts at `%s`: %s.\n\n' "$next" "$why"
         printf '**%s** — %s clock row(s) judged, %s outside, %s not judged; %s.\n\n' \
             "$verdict" "$judged" "$outside" "$unjudged" "$said"
         [ -z "$silent" ] || printf 'Left unjudged, so nothing is said of it today:%s.\n\n' "$silent"
+        [ -z "$unwalked" ] || printf 'Not walked, because the machine was busy again before them:%s.\n\n' "$unwalked"
         printf '| walk | figure | value | band | verdict |\n|---|---|---|---|---|\n'
         [ -z "$rows" ] || printf '%s\n' "$rows"
         printf '\n## What each walk said last\n\n'
@@ -405,8 +422,12 @@ run() {
         say "would write: $into"
         return 0
     fi
-    drained_within "$wait" || return $?
+    drained_within "$wait" || { say "nothing taken"; return 75; }
     local load_at_start=$reading
+    # Between the walks the load is this run's own, a minute's average of what it built and walked,
+    # so it is waited out whatever `--wait` says.
+    local settle=${DAILY_CLOCKS_SETTLE:-300}
+    [ "$wait" -le "$settle" ] || settle=$wait
     mkdir -p "$logs"
     export CARGO_INCREMENTAL=0
     local each
@@ -420,10 +441,16 @@ run() {
         "$here/bounded.sh" --tree 8 -- cargo test --release "${@:3}" --no-run >> "$logs/build.log" 2>&1 ||
             { say "refused: the $1 build failed — $logs/build.log"; return 2; }
     done
-    local rc on='' walked taken=()
+    local rc on='' walked taken=() busy=
     for each in "${walks[@]}"; do
         set -- $each
-        drained_within "$wait" || return $?
+        # What was taken is recorded whatever stopped the rest: a row judged is a row judged.
+        [ -n "$busy" ] || drained_within "$settle" || busy=1
+        if [ -n "$busy" ]; then
+            [ "${#taken[@]}" -gt 0 ] || { say "nothing taken"; return 75; }
+            taken+=(--not-walked "$1")
+            continue
+        fi
         walked=$(where_it_walks)
         [ "$walked" = "$on" ] || on=${on:+$on; then, for $1, }$walked
         say "walking $1 alone, for its clocks, on $walked — $logs/$1.log"
