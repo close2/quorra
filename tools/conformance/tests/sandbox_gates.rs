@@ -6,10 +6,10 @@
 //!
 //! # What it guards
 //!
-//! `CCITTFaxDecode`, `JBIG2Decode` and `JPXDecode` are decoded by `pdf-sandbox`'s separate worker
-//! program, and **Cargo does not build another package's binaries when it tests this one** — trap
-//! 10. A gate line run on its own therefore measures a build that draws every other image and none
-//! of those three. Nothing fails: the documents open, the pages draw, and a count comes out that is
+//! `DCTDecode` (ADR 4910), `CCITTFaxDecode`, `JBIG2Decode` and `JPXDecode` are decoded by
+//! `pdf-sandbox`'s separate worker program, and **Cargo does not build another package's binaries
+//! when it tests this one** — trap 10. A gate line run on its own therefore measures a build that
+//! draws every other image and none of those four. Nothing fails: the documents open, the pages draw, and a count comes out that is
 //! about the build rather than about the tree.
 //!
 //! That is not hypothetical and it is not small. **One binary, run twice in one directory, reads
@@ -34,6 +34,12 @@
 //! say so in their own file, in a line beginning [`EXEMPTION`], with the reason after it — because
 //! the failure this gate exists to catch is a gate that *forgot*, and a forgetting and a decision
 //! look identical from outside the file. Writing the reason down is what tells them apart.
+//!
+//! **A comment that names the requirement does not meet it** (ADR 9783): `turn_path` passed this gate
+//! by the words of the exemption that explained why it called nothing, and drew its photographs with
+//! whatever worker lay in the build directory. So a call is looked for with the comments cut off, and
+//! an exemption that names the worker's filters names all of them: one that lists three has not been
+//! read since JPEG crossed.
 
 #![expect(
     clippy::expect_used,
@@ -44,13 +50,17 @@
 
 use std::path::{Path, PathBuf};
 
-/// The marker a gate carries to say it refuses to measure without the decoder.
-///
-/// The name of the function every one of them defines. A literal rather than a parsed call graph:
-/// what is being checked is that somebody thought about it, and a function with this name that is
-/// never called would be caught by the calibration this gate was written against — `doc/adr/0557`
-/// records planting exactly that.
+/// The function a gate that decodes images calls before it measures, which panics or returns an error
+/// where there is no worker. Each gate defines it for itself, or shares it.
 const REQUIREMENT: &str = "require_the_sandbox";
+
+/// The filters whose streams the worker decodes, each under the words an exemption may name it by.
+const WORKER_FILTERS: [(&str, &[&str]); 4] = [
+    ("DCTDecode", &["DCT", "JPEG image"]),
+    ("CCITTFaxDecode", &["CCITT"]),
+    ("JBIG2Decode", &["JBIG2"]),
+    ("JPXDecode", &["JPX", "JPEG 2000"]),
+];
 
 /// The line a gate that needs no decoder carries instead, with its reason after the colon.
 const EXEMPTION: &str = "// no sandbox worker:";
@@ -145,6 +155,109 @@ fn source_of(root: &Path, gate: &Gate) -> PathBuf {
     );
 }
 
+/// How a gate's source answers for the sandboxed decoder.
+#[derive(Debug, PartialEq, Eq)]
+enum Answer {
+    /// It calls [`REQUIREMENT`].
+    Requires,
+    /// It carries an [`EXEMPTION`] that names every filter of the worker, or none.
+    Exempt,
+    /// It carries an exemption that names some of the worker's filters and leaves these out.
+    ExemptWithout(Vec<&'static str>),
+    /// Neither.
+    Silent,
+}
+
+/// Whether `line`, its comment cut off, calls `function` rather than defining it.
+fn calls(line: &str, function: &str) -> bool {
+    let code = line.split_once("//").map_or(line, |(code, _)| code);
+    code.contains(&format!("{function}(")) && !code.contains(&format!("fn {function}("))
+}
+
+/// What a gate of `source` says of the decoder.
+fn answer(source: &str) -> Answer {
+    if source.lines().any(|line| calls(line, REQUIREMENT)) {
+        return Answer::Requires;
+    }
+    // The exemption and the comment lines that continue it.
+    let exemption: String = source
+        .lines()
+        .skip_while(|line| !line.trim_start().starts_with(EXEMPTION))
+        .take_while(|line| line.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    if exemption.is_empty() {
+        return Answer::Silent;
+    }
+    let (named, left_out): (Vec<_>, Vec<_>) = WORKER_FILTERS
+        .into_iter()
+        .partition(|(_, words)| words.iter().any(|word| exemption.contains(word)));
+    if named.is_empty() || left_out.is_empty() {
+        return Answer::Exempt;
+    }
+    Answer::ExemptWithout(left_out.into_iter().map(|(filter, _)| filter).collect())
+}
+
+/// **Only a call requires the worker, and an exemption that lists its filters lists all four** (ADR
+/// 9783). The second planted source is `turn_path`'s, as it passed this gate.
+#[test]
+fn a_mention_is_no_call_and_a_list_of_filters_is_whole() {
+    let called = "fn require_the_sandbox() {}\nfn gate() {\n    require_the_sandbox();\n}\n";
+    assert_eq!(answer(called), Answer::Requires);
+    let mentioned = "// no sandbox worker: none of the ten documents carries a `JPXDecode`,\n\
+                     // `JBIG2Decode` or `CCITTFaxDecode` stream, so every figure is drawn without the\n\
+                     // worker; a page that adds one owes `require_the_sandbox()`.\n\nfn gate() {}\n";
+    assert_eq!(answer(mentioned), Answer::ExemptWithout(vec!["DCTDecode"]));
+    assert_eq!(
+        answer("// a page that adds an image owes require_the_sandbox()\nfn gate() {}\n"),
+        Answer::Silent
+    );
+    assert_eq!(
+        answer("fn require_the_sandbox() {}\nfn gate() {}\n"),
+        Answer::Silent,
+        "a function nothing calls requires nothing"
+    );
+    assert_eq!(
+        answer("// no sandbox worker: this gate interprets no page.\nfn gate() {}\n"),
+        Answer::Exempt
+    );
+}
+
+/// The two gates whose bands are a claim about one profile, and the walk of each.
+const BANDED_WALKS: [(&str, &str); 2] = [
+    (
+        "crates/render-raster/tests/turn_path.rs",
+        "the_turn_path_stays_inside_its_bands",
+    ),
+    (
+        "crates/viewer-ui/tests/launch_path.rs",
+        "the_launch_path_stays_inside_its_bands",
+    ),
+];
+
+/// **Each banded walk refuses another profile's binary and requires the worker** (ADRs 9455, 9783):
+/// the two functions have tests of their own beside the walks, and those stay green in a walk that
+/// stopped calling them.
+#[test]
+fn the_ignored_walk_refuses_and_requires_before_it_measures() {
+    for (path, walk) in BANDED_WALKS {
+        let source = std::fs::read_to_string(repository_root().join(path))
+            .unwrap_or_else(|why| panic!("{path} could not be read: {why}"));
+        let body: Vec<&str> = source
+            .lines()
+            .skip_while(|line| !line.starts_with(&format!("fn {walk}(")))
+            .take_while(|line| *line != "}")
+            .collect();
+        assert!(!body.is_empty(), "{path} has no `{walk}`");
+        for function in ["refuse_another_profile", REQUIREMENT] {
+            assert!(
+                body.iter().any(|line| calls(line, function)),
+                "{path}'s `{walk}` does not call `{function}`"
+            );
+        }
+    }
+}
+
 /// A gate line's trailing comment says in words what the gate needs, and may name a flag while it
 /// does; the flags read are the command's own. Calibrated by planting (trap 13): the comment here
 /// names another package and another target, and only the command's pair may come back.
@@ -174,15 +287,20 @@ fn every_gate_in_the_sequence_answers_for_the_sandboxed_decoder() {
     );
 
     let mut silent = Vec::new();
+    let mut stale = Vec::new();
     let mut requiring = 0_usize;
     for gate in &gates {
         let path = source_of(root, gate);
         let text = std::fs::read_to_string(&path)
             .unwrap_or_else(|why| panic!("{} could not be read: {why}", path.display()));
-        if text.contains(REQUIREMENT) {
-            requiring += 1;
-        } else if !text.contains(EXEMPTION) {
-            silent.push(format!("-p {} --test {}", gate.package, gate.target));
+        let named = format!("-p {} --test {}", gate.package, gate.target);
+        match answer(&text) {
+            Answer::Requires => requiring += 1,
+            Answer::Exempt => {}
+            Answer::ExemptWithout(filters) => {
+                stale.push(format!("{named} leaves out {}", filters.join(" and ")));
+            }
+            Answer::Silent => silent.push(named),
         }
     }
 
@@ -195,9 +313,14 @@ fn every_gate_in_the_sequence_answers_for_the_sandboxed_decoder() {
     assert!(
         silent.is_empty(),
         "these gates neither require the sandboxed decoder nor say why they need none — a run \
-         without `pdf-sandbox-worker` measures a build that decodes no CCITT, JBIG2 or JPEG 2000 \
-         image, and the numbers move without failing (trap 10, trap 16, ADR 0557). Call \
+         without `pdf-sandbox-worker` measures a build that decodes no JPEG, CCITT, JBIG2 or JPEG \
+         2000 image, and the numbers move without failing (trap 10, trap 16, ADR 0557). Call \
          `{REQUIREMENT}()` at the top of the gate, or put a line beginning `{EXEMPTION}` in the \
          file with the reason: {silent:?}"
+    );
+    assert!(
+        stale.is_empty(),
+        "these gates say they need no sandboxed decoder and name only some of the filters it \
+         decodes, so whether the rest move their numbers has not been asked: {stale:?}"
     );
 }

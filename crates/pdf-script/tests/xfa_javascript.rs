@@ -386,8 +386,9 @@ fn a_som_expression_in_a_string_is_read_within_its_bounds() {
     assert!(som(&vec!["a"; 65].join(".")).is_err(), "65 names");
     assert!(som(&vec!["a"; 64].join(".")).is_ok(), "64 names");
     assert!(som(&"n".repeat(4097)).is_err(), "a name of 4097 bytes");
-    // XFA 3.3 page 97: a period inside a name is written `\.` (ADR 9650).
-    let escaped = som("a\\.b").expect("a name that holds a period");
+    // XFA 3.3 page 105: escapes "distinguish a period used in a name from a period used as an object
+    // separator", so this is one step (ADR 9650).
+    let escaped = som("a\\.b").expect("an escaped period");
     assert_eq!(escaped.len(), 1);
     assert_eq!(escaped[0].name, "a.b");
     for refused in [
@@ -608,7 +609,13 @@ fn no_script_reads_or_rewrites_a_containers_number() {
 /// 8008).
 #[test]
 fn every_run_reports_the_steps_it_spent() {
-    let (mut realm, host) = (realm(), Receipt::new());
+    // The steps are this test's subject, so the wall bound is out of a loaded machine's reach.
+    let mut realm = FormRealm::new(Budget {
+        wall: Duration::from_mins(1),
+        ..Budget::FIELD_EVENT
+    })
+    .expect("a realm is built");
+    let host = Receipt::new();
     let ran = run(&mut realm, &host, "1 + 1");
     assert_eq!(ran.outcome, Ok(Scalar::Number(2.0)));
     assert!(

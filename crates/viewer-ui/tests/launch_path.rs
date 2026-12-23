@@ -156,14 +156,17 @@
 //! `PDFVIEWER_LAUNCH_SAMPLES` overrides the sample count and **turns judging off**, saying so:
 //! the minimum of three is not the minimum of nine, so a band taken at one is not a band at the
 //! other. Three of the documents are `doc/`'s own, which the specification zip provides (`NOTICE`
-//! section 3), and two are `doc/pdf.js`'s; rows whose document is absent are skipped and
-//! counted, and a run that finds none of them fails rather than passing quietly.
+//! section 3), and two are `doc/pdf.js`'s; a row whose document is absent fails the run by its path,
+//! unless `PDFVIEWER_CLOCK_GATES_WITHOUT_DOCUMENTS` says documents are not expected here, and a run
+//! that finds none of them fails whatever it says (`absent_documents.rs`, ADR 9783).
 
 #![expect(
     clippy::print_stdout,
     reason = "a gate whose output is the numbers a person reads to see what moved"
 )]
 
+#[path = "../../../tools/conformance/test-support/absent_documents.rs"]
+mod absent_documents;
 #[path = "../../../tools/conformance/test-support/gpu_lock.rs"]
 mod gpu_lock;
 #[path = "../../../tools/conformance/test-support/gpu_lock_hook.rs"]
@@ -3514,6 +3517,19 @@ fn refuse_another_profile(profile: &str, stated: &str) {
     );
 }
 
+/// A run under another profile than the bands' is refused before it measures anything (ADR 9455).
+#[test]
+#[should_panic(expected = "REFUSED")]
+fn a_gate_under_another_profile_is_refused() {
+    refuse_another_profile("debug", "release");
+}
+
+/// The profile the bands are stated for is not refused.
+#[test]
+fn a_gate_under_the_bands_own_profile_is_not_refused() {
+    refuse_another_profile("release", "release");
+}
+
 /// Which cargo profile this binary was built with, from the directory it sits in.
 ///
 /// Derived rather than assumed, and it decides whether the gate runs at all: `[profile.gates]`
@@ -3535,7 +3551,7 @@ fn profile_of_this_binary() -> String {
 
 /// Fails the gate if this build cannot reach the sandboxed image decoder.
 ///
-/// `CCITTFaxDecode`, `JBIG2Decode` and `JPXDecode` are decoded by a separate program, and Cargo
+/// `DCTDecode`, `CCITTFaxDecode`, `JBIG2Decode` and `JPXDecode` are decoded by a separate program, and Cargo
 /// does not build another package's binaries when it tests this one (trap 10). A launch that
 /// cannot decode an image is a *faster* launch, so without this the numbers below would improve
 /// silently on a build that draws less (trap 16, ADR 0557).
@@ -4334,6 +4350,7 @@ fn the_launch_path_stays_inside_its_bands() {
             }
         });
     let mut absent = 0_usize;
+    let mut documents = absent_documents::Documents::new();
     let mut measured_documents = 0_usize;
     let mut uncounted = 0_usize;
     // Each banded counted figure that was not counted, by row and name: a band this run was asked to
@@ -4360,7 +4377,9 @@ fn the_launch_path_stays_inside_its_bands() {
     }
     for row in &check.documents {
         let path = root.join(&row.path);
-        if !path.exists() {
+        let here = path.exists();
+        documents.insert(row.path.clone(), here);
+        if !here {
             absent = absent.saturating_add(1);
             println!("launch-path: {} is not here — skipped", row.path);
             continue;
@@ -5307,15 +5326,15 @@ fn the_launch_path_stays_inside_its_bands() {
     );
 
     assert!(
-        measured_documents > 0 || check.documents.is_empty(),
-        "not one of the {} documents this check names is on the disk, so it measured nothing \
-         and would have passed quietly",
-        check.documents.len()
-    );
-    assert!(
         complaints.is_empty(),
         "the launch path moved:\n  {}",
         complaints.join("\n  ")
+    );
+    let absence = absent_documents::complaint(&documents, absent_documents::are_accepted());
+    assert!(
+        absence.is_none(),
+        "launch-path: {}",
+        absence.unwrap_or_default()
     );
     // **What the run was asked to judge and did not is not a pass** (review 2346, Q03; ADR 3958;
     // ADR 8102). A counted figure is the same number on any machine at any load, so one whose

@@ -1211,7 +1211,8 @@ fn step_over_dictionary(reader: &mut ContentReader<'_>, depth: usize) -> Result<
         Err(malformed())
     }
 
-    /// `inline_dictionary`'s own bounds: past them it reads a shape this walk does not follow.
+    /// `inline_dictionary`'s own bounds, the depth being the one count of ADR 9725: past them it
+    /// reads a shape this walk does not follow.
     const MAX_DEPTH: usize = super::reader::INLINE_OBJECT_DEPTH;
     const MAX_ELEMENTS: usize = 65_536;
     /// One token, for the walk.

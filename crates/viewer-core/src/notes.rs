@@ -6523,7 +6523,7 @@ mod tests {
     }
 
     /// A root `openssl` issued for this test, 2026 to 2036, and the signer it issued (serial
-    /// `0x2029`), every key generated for this project (`/home/quorra/scratch/agent/r2029/gen/gen.sh`).
+    /// `0x2029`), every key generated for this project.
     const A_LISTED_ROOT: &str = "\
     3082032930820211a00302010202145ac2d793dc00b8d54a4e000a20dbd702cc\
     c02925300d06092a864886f70d01010b0500301c311a301806035504030c1172\

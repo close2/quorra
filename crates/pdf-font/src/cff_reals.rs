@@ -72,9 +72,10 @@ pub fn digitless_reals(data: &[u8]) -> Result<Vec<DigitlessReal>, CffError> {
     let top = tops.items.first().cloned().ok_or_else(unread)?;
     let mut found = Vec::new();
     let top_tokens = tokens(data, top.clone());
-    read_reals(&top_tokens, DictKind::Top, &mut found);
+    read_reals(DictTokens(&top_tokens), DictKind::Top, &mut found);
     if let Some(private) = private_of(&top_tokens) {
-        read_reals(&tokens(data, private), DictKind::Private, &mut found);
+        let private_tokens = tokens(data, private);
+        read_reals(DictTokens(&private_tokens), DictKind::Private, &mut found);
     }
     // not a repair: a decline of this finder's: an `FDArray` offset that is negative locates no
     // Font DICT, so none is searched there, and no value stands in for the file's.
@@ -93,7 +94,7 @@ pub fn digitless_reals(data: &[u8]) -> Result<Vec<DigitlessReal>, CffError> {
     let mut held = 0usize;
     for font in fd_array.map_or_else(Vec::new, |index| index.items) {
         let font_tokens = tokens(data, font);
-        read_reals(&font_tokens, DictKind::Font, &mut found);
+        read_reals(DictTokens(&font_tokens), DictKind::Font, &mut found);
         if let Some(private) = private_of(&font_tokens)
             && privates_read.insert((private.start, private.end))
         {
@@ -101,7 +102,8 @@ pub fn digitless_reals(data: &[u8]) -> Result<Vec<DigitlessReal>, CffError> {
             if held > data.len() {
                 return Err(CffError::PrivatesOverlap);
             }
-            read_reals(&tokens(data, private), DictKind::Private, &mut found);
+            let private_tokens = tokens(data, private);
+            read_reals(DictTokens(&private_tokens), DictKind::Private, &mut found);
         }
     }
     Ok(found)
@@ -142,6 +144,21 @@ enum Token {
     Real(Range<usize>, bool),
     /// An operator, the two-byte form as `ESCAPE | second byte`, a byte naming none included.
     Operator(u16),
+}
+
+/// A DICT's tokens as [`read_reals`] asks for them: only through [`DictTokens::walk`], which a test
+/// counts, so that a search among them is counted however it is written (ADR 9781).
+#[derive(Debug, Clone, Copy)]
+struct DictTokens<'t>(&'t [Token]);
+
+impl<'t> DictTokens<'t> {
+    /// The tokens in the DICT's order.
+    fn walk(self) -> impl DoubleEndedIterator<Item = &'t Token> {
+        self.0.iter().inspect(|_| {
+            #[cfg(test)]
+            crate::cost::add("DICT tokens read", 1);
+        })
+    }
 }
 
 /// The tokens of the DICT at `range`, stopping where an operand runs past it.
@@ -231,12 +248,10 @@ fn states_a_digit(nibbles: &[u8]) -> bool {
 ///
 /// One pass from the end, carrying the operator that follows: a search forward from each real
 /// was quadratic in a DICT of reals with no operator after them (review 2492's U08, ADR 5929).
-fn read_reals(tokens: &[Token], dict: DictKind, found: &mut Vec<DigitlessReal>) {
+fn read_reals(tokens: DictTokens<'_>, dict: DictKind, found: &mut Vec<DigitlessReal>) {
     let mut operator = None;
     let mut backwards = Vec::new();
-    #[cfg(test)]
-    TOKENS_READ.with(|read| read.set(read.get().saturating_add(tokens.len())));
-    for token in tokens.iter().rev() {
+    for token in tokens.walk().rev() {
         match token {
             Token::Operator(op) => operator = Some(*op),
             Token::Real(bytes, false) => backwards.push(DigitlessReal {
@@ -315,10 +330,3 @@ fn index_ranges(data: &[u8], at: usize) -> Option<IndexRanges> {
 #[cfg(test)]
 #[path = "cff_reals_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-thread_local! {
-    /// The DICT tokens [`read_reals`] walked on this thread: the instrument U08's test counts with
-    /// (ADR 7885).
-    static TOKENS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}

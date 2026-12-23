@@ -290,16 +290,29 @@ fn streams_ending_at_one_keyword_do_not_each_read_past_it() {
     });
 }
 
-/// N02's third site, `Document::damaged_dictionaries`: `1 0 obj << /A (` 2^16 times, each
+/// N02's third site, `Document::damaged_dictionaries`: `4 0 obj << /A (` 2^16 times, each
 /// dictionary's first value a string open to the end of the file, read per header.
+///
+/// They stand behind a whole object 3 of a file whose table is exact, so that the file opens by its
+/// table, nothing rebuilds it, and the scan the test is for is the only one the headers meet.
 #[test]
 fn damaged_dictionaries_open_to_the_end_are_read_in_one_pass() {
-    let bytes = b"1 0 obj << /A (".repeat(HEADERS);
+    let mut third = b"0\nendobj\n".to_vec();
+    third.extend(b"4 0 obj << /A (".repeat(HEADERS));
+    let objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [] /Count 0 >>".to_vec(),
+        third,
+    ];
+    let bytes = hostile_shapes::file(&objects, 1, "");
     let outcome = hostile_shapes::in_a_child(bounds(), move || {
-        // The file has no table and no catalog, so it may not open; the scan is what is asked.
-        if let Ok(document) = Document::open(bytes) {
-            let _ = document.damaged_dictionaries();
-        }
+        let document = Document::open(bytes).expect("the table is exact, so the file opens");
+        let damaged = document.damaged_dictionaries();
+        assert_eq!(
+            damaged.keys().copied().collect::<Vec<_>>(),
+            [4],
+            "the unclosed dictionaries all bear one number, and the scan came to them"
+        );
     });
     outcome.assert_within_bounds();
 }

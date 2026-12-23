@@ -1,14 +1,16 @@
 //! The machine a window's launch is measured on: a display of the harness's own, the cores a
-//! launch is pinned to, and the load it is judged under.
+//! launch is pinned to, the load it is judged under, and what a run under that load comes to.
 //!
-//! Its own file so that every window harness takes the same three, rather than a copy each:
+//! Its own file so that every window harness takes the same four, rather than a copy each:
 //! `toolkit_launch` for `quorra-gtk` and `quorra-qt`, and `viewer-ui`'s `tests/window_stages.rs`
-//! for `quorra`'s own window (ADR 6238). Each includes it by path beside `x_lock.rs`.
+//! for `quorra`'s own window (ADR 6238). Each includes it by path beside `x_lock.rs`, and beside the
+//! two files of `tools/conformance/test-support` that `launch_path` and `turn_path` read the load
+//! and its ceiling from, `own_processors.rs` and `physical_cores.rs`.
 
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use super::x_lock;
+use super::{own_processors, physical_cores, x_lock};
 
 /// An `Xvfb` this harness started, on a display nobody else holds, stopped when dropped.
 #[derive(Debug)]
@@ -85,10 +87,18 @@ impl Drop for Display {
 }
 
 /// The CPUs this machine runs fastest on, as `taskset -c` spells them, where it has two classes
-/// of them and `taskset` is installed — `launch_path`'s `the_performance_cores`, for its reason.
+/// of them and `taskset` is installed, chosen among the CPUs this process may run on —
+/// `launch_path`'s `the_performance_cores`, for its reason.
 pub(crate) fn the_performance_cores() -> Option<String> {
     let mut speeds: Vec<(usize, u64)> = Vec::new();
+    let allowed = physical_cores::the_cpus_this_process_may_run_on();
     for cpu in 0..1024_usize {
+        if allowed
+            .as_ref()
+            .is_some_and(|allowed| !allowed.contains(&cpu))
+        {
+            continue;
+        }
         let path = format!("/sys/devices/system/cpu/cpu{cpu}/cpufreq/cpuinfo_max_freq");
         let Ok(text) = std::fs::read_to_string(&path) else {
             break;
@@ -112,29 +122,186 @@ pub(crate) fn the_performance_cores() -> Option<String> {
     Some(cores.join(","))
 }
 
-/// One runnable task per physical core — `launch_path`'s load ceiling, for its reason.
-pub(crate) fn the_load_ceiling() -> f64 {
-    let mut seen = std::collections::BTreeSet::new();
-    for cpu in 0..1024_usize {
-        let topology = format!("/sys/devices/system/cpu/cpu{cpu}/topology");
-        let (Ok(core), Ok(package)) = (
-            std::fs::read_to_string(format!("{topology}/core_id")),
-            std::fs::read_to_string(format!("{topology}/physical_package_id")),
-        ) else {
-            break;
-        };
-        seen.insert((package.trim().to_owned(), core.trim().to_owned()));
+/// The load a run is judged under, read before its launches and after them, and what it may be.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Load {
+    before: f64,
+    after: f64,
+    ceiling: f64,
+}
+
+/// What a run comes to once every figure has been held to its band.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Verdict {
+    /// Every figure was judged or had no band, one at least was judged, and none was outside.
+    Held,
+    /// A figure was outside its band, or was not printed at all: the failures, as one sentence.
+    Moved(String),
+    /// Nothing failed and nothing was judged, which is not a pass (ADR 3958): why.
+    NotJudged(String),
+}
+
+impl Load {
+    /// The load before the launches, `after` not yet read.
+    pub(crate) fn before_the_launches() -> Self {
+        Self {
+            before: now(),
+            after: f64::INFINITY,
+            ceiling: the_load_ceiling(),
+        }
     }
-    u32::try_from(seen.len())
-        .ok()
-        .filter(|&cores| cores > 0)
+
+    /// The same run, its launches over.
+    pub(crate) fn and_after_them(self) -> Self {
+        Self {
+            after: now(),
+            ..self
+        }
+    }
+
+    /// Whether the machine was quiet enough at both ends for a clock to be about the program.
+    pub(crate) fn is_quiet(&self) -> bool {
+        self.before <= self.ceiling && self.after <= self.ceiling
+    }
+
+    /// The load, in words, and whether the run is judged under it: the line each harness prints
+    /// before its figures.
+    pub(crate) fn whether_judged(&self) -> String {
+        let judged = if self.is_quiet() {
+            "judged"
+        } else {
+            "above the ceiling, so printed and NOT JUDGED"
+        };
+        format!("{}, {judged}", self.said())
+    }
+
+    /// The two readings and the ceiling, in words.
+    fn said(&self) -> String {
+        format!(
+            "load {:.2} before and {:.2} after, against {}{}",
+            self.before,
+            self.after,
+            self.ceiling,
+            own_processors::handed().map_or_else(String::new, |handed| format!(
+                " busy of processors {}",
+                handed.list
+            )),
+        )
+    }
+
+    /// What the run comes to: `judged` figures were held to a band, and `failures` is what each
+    /// one outside its band, or not printed, has to say.
+    pub(crate) fn verdict(&self, judged: usize, failures: &[String]) -> Verdict {
+        if !failures.is_empty() {
+            return Verdict::Moved(failures.join("; "));
+        }
+        if judged > 0 {
+            return Verdict::Held;
+        }
+        Verdict::NotJudged(if self.is_quiet() {
+            "no figure has a band on this machine".to_owned()
+        } else {
+            format!(
+                "{}, so every figure is printed and none judged",
+                self.said()
+            )
+        })
+    }
+}
+
+/// One figure as a row of a Markdown table behind the prefix `clock row: `, the line
+/// `tools/daily-clocks.sh` copies into the day's record, as `launch_path` and `turn_path` print
+/// theirs: the walk, the figure, its value, its band where the machine has one, and the verdict.
+pub(crate) fn clock_row(
+    walk: &str,
+    figure: &str,
+    value: f64,
+    band: Option<(f64, f64)>,
+    verdict: &str,
+) {
+    let band = band.map_or_else(
+        || "none".to_owned(),
+        |(low, high)| format!("{low:.2} .. {high:.2}"),
+    );
+    println!("clock row: | {walk} | {figure} | {value:.2} ms | {band} | {verdict} |");
+}
+
+/// The load above which a run is not judged: the ceiling `tools/daily-clocks.sh` hands over with
+/// the processors it starts a walk on (ADR 9805), and else one runnable task for each physical core
+/// this process may run on (`launch_path`'s ceiling, ADR 3959).
+fn the_load_ceiling() -> f64 {
+    if let Some(handed) = own_processors::handed() {
+        return handed.ceiling;
+    }
+    physical_cores::this_process_may_run_on()
+        .and_then(|cores| u32::try_from(cores).ok())
         .map_or(f64::INFINITY, f64::from)
 }
 
-/// The one-minute load average, or infinity where the kernel does not say — which declines.
-pub(crate) fn load() -> f64 {
+/// How many of the processors handed to this run are busy, and where it was handed none the
+/// one-minute load average, or infinity where the kernel does not say — which declines.
+fn now() -> f64 {
+    if let Some(handed) = own_processors::handed() {
+        return handed.busy();
+    }
     std::fs::read_to_string("/proc/loadavg")
         .ok()
         .and_then(|text| text.split_whitespace().next()?.parse().ok())
         .unwrap_or(f64::INFINITY)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Load, Verdict, the_load_ceiling};
+
+    /// **A run over the ceiling with nothing wrong is not a pass**, whichever end was over it; the
+    /// same run on a quiet machine is, and a failure is a failure under any load (ADR 9782).
+    #[test]
+    fn a_run_that_judged_nothing_is_not_held() {
+        let quiet = Load {
+            before: 1.0,
+            after: 2.0,
+            ceiling: 4.0,
+        };
+        assert_eq!(quiet.verdict(3, &[]), Verdict::Held);
+        for busy in [
+            Load {
+                before: 40.0,
+                ..quiet
+            },
+            Load {
+                after: 40.0,
+                ..quiet
+            },
+        ] {
+            assert!(!busy.is_quiet());
+            let Verdict::NotJudged(why) = busy.verdict(0, &[]) else {
+                panic!("{busy:?} was judged");
+            };
+            assert!(why.contains("40.00"), "{why}");
+            assert_eq!(
+                busy.verdict(0, &["a figure nobody printed".to_owned()]),
+                Verdict::Moved("a figure nobody printed".to_owned())
+            );
+        }
+        assert_eq!(
+            quiet.verdict(0, &[]),
+            Verdict::NotJudged("no figure has a band on this machine".to_owned())
+        );
+    }
+
+    /// The ceiling is never more tasks than this process has processors to run them on: the kernel
+    /// lists every processor of the machine, and this account may run on fewer.
+    #[test]
+    fn the_ceiling_is_inside_the_processors_this_process_may_run_on() {
+        let Ok(processors) = std::thread::available_parallelism() else {
+            return;
+        };
+        let processors = u32::try_from(processors.get()).map_or(f64::INFINITY, f64::from);
+        assert!(
+            the_load_ceiling() <= processors,
+            "{} against {processors}",
+            the_load_ceiling()
+        );
+    }
 }

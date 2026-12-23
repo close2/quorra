@@ -11,8 +11,9 @@
 //! narrows it once more: [`std::thread::available_parallelism`] reads both, and the smaller of the
 //! two counts is the one a child meets.
 //!
-//! Included by `#[path]` from `crates/viewer-ui/tests/launch_path.rs` and
-//! `crates/render-raster/tests/turn_path.rs`.
+//! Included by `#[path]` from `crates/viewer-ui/tests/launch_path.rs`,
+//! `crates/render-raster/tests/turn_path.rs`, and, for the windows' own launches,
+//! `crates/viewer-host/tests/toolkit_launch/mod.rs` and `crates/viewer-ui/tests/window_stages.rs`.
 
 use std::collections::BTreeSet;
 

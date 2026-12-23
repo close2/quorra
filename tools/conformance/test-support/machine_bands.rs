@@ -24,8 +24,9 @@
 //! parser judges the result; the merge itself checks only that every row of the machine file has a
 //! row to go to and every sentinel has lines to receive.
 //!
-//! Included by `#[path]` from the three harnesses: `crates/viewer-ui/tests/launch_path.rs`,
-//! `crates/render-raster/tests/turn_path.rs` and `crates/viewer-host/tests/toolkit_launch/mod.rs`.
+//! Included by `#[path]` from the four harnesses: `crates/viewer-ui/tests/launch_path.rs` and
+//! `window_stages.rs`, `crates/render-raster/tests/turn_path.rs` and
+//! `crates/viewer-host/tests/toolkit_launch/mod.rs`.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -42,6 +43,10 @@ pub(crate) const RETAKE: &str = "PDFVIEWER_BANDS_RETAKE";
 /// turn or a window takes, in milliseconds.
 const UNBOUNDED_MS: f64 = 1_000_000.0;
 
+/// How many processors the account may run on, set by `tools/daily-clocks.sh` where it starts a walk
+/// on fewer of them (ADR 9782): the walk's own affinity mask is then the hour's, not the machine's.
+const PROCESSORS: &str = "PDFVIEWER_CLOCK_MACHINE_PROCESSORS";
+
 /// A band file with a machine's clock bands put in, and the sentence that says whose they are.
 pub(crate) struct MachineBands {
     /// The band file's text with every sentinel replaced, ready for the gate's own parser.
@@ -51,7 +56,7 @@ pub(crate) struct MachineBands {
 }
 
 /// This machine's fingerprint: the processor's model, how many processors this process may run
-/// on, and `adapter` — the description of the adapter the gate draws on, as the gate's own
+/// on — or, in a walk [`PROCESSORS`] is stated to, how many its account may — and `adapter` — the description of the adapter the gate draws on, as the gate's own
 /// bring-up names it (name, type and backend).
 ///
 /// **The adapter is the one wgpu chose, never the one the environment was meant to choose.** On the
@@ -69,8 +74,21 @@ pub(crate) fn fingerprint(adapter: &str) -> String {
                 .map(|(_, model)| model.trim().to_owned())
         })
         .unwrap_or_else(|| std::env::consts::ARCH.to_owned());
-    let processors = std::thread::available_parallelism().map_or(0, std::num::NonZero::get);
+    let processors = processors(
+        std::env::var(PROCESSORS).ok().as_deref(),
+        std::thread::available_parallelism().map_or(0, std::num::NonZero::get),
+    );
     format!("processor={processor}; processors={processors}; device={adapter}")
+}
+
+/// The count a fingerprint states: `stated` where it is one, and else `here`, the processors in this
+/// process's own affinity mask. A `stated` that is no count names no machine by being ignored, so the
+/// gate then fails for want of a directory rather than being judged against another's.
+fn processors(stated: Option<&str>, here: usize) -> usize {
+    stated
+        .and_then(|count| count.trim().parse().ok())
+        .filter(|&count| count > 0)
+        .unwrap_or(here)
 }
 
 /// Every machine directory under `doc/checks/machines`, in name order.
@@ -271,4 +289,19 @@ fn unbounded(machine: &str, print: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::processors;
+
+    /// **A walk pinned to half the machine is still a walk on that machine** (ADR 9782): the count its
+    /// starter states is the fingerprint's, and without one the affinity mask's is.
+    #[test]
+    fn a_walk_started_on_some_processors_names_the_machine_by_all_of_them() {
+        assert_eq!(processors(Some("32"), 16), 32);
+        assert_eq!(processors(None, 32), 32);
+        assert_eq!(processors(Some("0-15"), 16), 16);
+        assert_eq!(processors(Some("0"), 16), 16);
+    }
 }

@@ -7,16 +7,19 @@
 //! `vec![<value>; <size>]`, or `shared_raster(<size>)`. The last is the image decoders' one
 //! reservation of a raster, made as the shared slice the display list keeps (ADR 6349); its own
 //! body is a shape this census cannot read (below), so the helper is named here rather than the
-//! reservations it took over leaving the census. The population is `repair_census`'s — every Rust
-//! source of `pdf-syntax`, `pdf-model`, `pdf-font` and `xfa-form` but their test code and their
-//! writers, which size what this program emits rather than what a file states. A site is
-//! **accounted for** when
+//! reservations it took over leaving the census. The population is `repair_census`'s, from the one
+//! statement of it both read (`test-support/reader_sources.rs`, ADR 9785): every Rust source of
+//! `pdf-syntax`, `pdf-model`, `pdf-font`, `pdf-colour` and `xfa-form` but their test code, each test
+//! item to its own end and the code after it read again, and their writers, which size what this
+//! program emits rather than what a file states. A site is **accounted for** when
 //!
 //! - its size is **length arithmetic**: built only from `.len()` of something already in memory,
 //!   this program's constants and integer literals, under the arithmetic that cannot make a length
 //!   larger than a multiple of itself (`saturating_add`, `saturating_mul`, `saturating_sub`,
 //!   `min`, `max`, `from`, `div_ceil`, and `+ - * /`) — a reservation the size of what was
-//!   already read is no larger than what was read; or
+//!   already read is no larger than what was read. Every value in it is a length or a constant: a
+//!   name that is neither — `declared.max(1)`, `row_len.min(data.len())` — makes the size one to be
+//!   read, however many lengths stand beside it; or
 //! - it is listed in [`READ`] under its file and its size, with the reading that found where the
 //!   size comes from: a constant, a length one hop away, a count the file declares and the bound
 //!   asked before the reservation (and where), or a field whose width is the bound.
@@ -51,21 +54,12 @@
 )]
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-/// The crates the census reads, `repair_census`'s population.
-const CENSUSED: [&str; 4] = ["pdf-syntax", "pdf-model", "pdf-font", "xfa-form"];
+#[path = "../test-support/reader_sources.rs"]
+mod reader_sources;
 
-/// The writers, by path under `crates/`, `repair_census`'s list.
-const WRITERS: [&str; 7] = [
-    "pdf-syntax/src/serialize.rs",
-    "pdf-syntax/src/write.rs",
-    "pdf-syntax/src/linearize.rs",
-    "pdf-font/src/embed.rs",
-    "pdf-font/src/embed/",
-    "pdf-font/src/embedding.rs",
-    "pdf-model/src/view/writing.rs",
-];
+use reader_sources::{CENSUSED, code_lines, outside_the_population, sources};
 
 /// The methods length arithmetic may call.
 const ARITHMETIC: [&str; 9] = [
@@ -504,51 +498,222 @@ const READ: &[(&str, &str, &str)] = &[
         "element.end.saturating_sub(element.start)",
         "length: element.end - element.start, offsets into the XML text already in memory",
     ),
+    (
+        "pdf-syntax/src/filter.rs",
+        "row_len.min(data.len())",
+        "bounded: the lesser of the declared row and data.len() (filter.rs, the predictor's zero row; ADR 0795)",
+    ),
+    (
+        "pdf-model/src/variable_text.rs",
+        "usize::from(highest).saturating_add(1).saturating_mul(2)",
+        "bounded: two bytes for each CID up to the highest of an embedded face, a u16",
+    ),
+    (
+        "pdf-model/src/variable_text.rs",
+        "count",
+        "length: codes.len() (Order::of)",
+    ),
+    (
+        "pdf-model/src/variable_text.rs",
+        "count",
+        "length: levels.len() (Order::from_visual)",
+    ),
+    (
+        "pdf-font/src/cff.rs",
+        "count",
+        "bounded: a CFF INDEX's count is a Card16, so at most 65 535 ranges (index_ranges)",
+    ),
+    (
+        "pdf-font/src/cff.rs",
+        "count",
+        "bounded: a CFF INDEX's count is a Card16, so at most 65 535 slices (index_items)",
+    ),
+    (
+        "pdf-colour/src/colour/inks_profile.rs",
+        "size",
+        "written: the profile this function writes, sized from the blocks it lays out",
+    ),
+    (
+        "pdf-colour/src/colour/inks_profile.rs",
+        "52 + 2 * (lut.samples.len() + lut.input_curve.len() * usize::from(lut.inputs) + 8)",
+        "written: a lut16Type of the table built here, its inputs three or four",
+    ),
+    (
+        "pdf-colour/src/colour/inks_profile.rs",
+        "side.pow(4) * 3",
+        "constant: A2B_SIDE to the fourth, the one side build is given outside its tests",
+    ),
+    (
+        "pdf-colour/src/colour/inks_profile.rs",
+        "side.pow(3) * 4",
+        "constant: B2A_SIDE cubed, the one side build is given outside its tests",
+    ),
+    (
+        "pdf-colour/src/colour/press.rs",
+        "side.checked_pow(4)?",
+        "constant: PRESS_SIDE to the fourth (Press::luminance)",
+    ),
+    (
+        "pdf-colour/src/colour/press.rs",
+        "side.checked_pow(4)?",
+        "constant: PRESS_SIDE to the fourth (sample_press)",
+    ),
+    (
+        "pdf-colour/src/colour/queries.rs",
+        "self.components()",
+        "constant: one or three, the arm being the grey and RGB families alone (initial_colour)",
+    ),
+    (
+        "pdf-colour/src/colour/queries.rs",
+        "*inputs",
+        "length: one for a Separation, and names.len() of the DeviceN array already read (separation.rs)",
+    ),
+    (
+        "pdf-colour/src/colour/rgb_route.rs",
+        "side.pow(3)",
+        "constant: RGB_TABLE_SIDE cubed (the inward grid)",
+    ),
+    (
+        "pdf-colour/src/colour/rgb_route.rs",
+        "side.pow(3)",
+        "constant: INWARD_CURVED_SIDE cubed",
+    ),
+    (
+        "pdf-colour/src/colour/rgb_route.rs",
+        "side.pow(3)",
+        "constant: RGB_TABLE_SIDE cubed (luminance)",
+    ),
+    (
+        "pdf-colour/src/function.rs",
+        "total",
+        "bounded: a sampled function's samples, refused past MAX_SAMPLES, charged to the budget and held by the decoded data, all just above",
+    ),
+    (
+        "pdf-colour/src/function.rs",
+        "inputs.min(MAX_VALUES)",
+        "bounded: MAX_VALUES (fold_constants)",
+    ),
+    (
+        "pdf-colour/src/function.rs",
+        "inputs.min(MAX_VALUES)",
+        "bounded: MAX_VALUES (the sorts of a program's stack)",
+    ),
+    (
+        "pdf-colour/src/function.rs",
+        "inputs.min(MAX_VALUES)",
+        "bounded: MAX_VALUES (faults_excluded)",
+    ),
+    (
+        "pdf-colour/src/function/cubic_spline.rs",
+        "stride.saturating_mul(widened_line).saturating_mul(beyond)",
+        "bounded: at most coefficient_count, refused past MAX_COEFFICIENTS and charged to the budget before coefficients is called (function.rs, the /Order 3 arm)",
+    ),
+    (
+        "pdf-colour/src/function/cubic_spline.rs",
+        "line",
+        "bounded: one side of the same table",
+    ),
+    (
+        "pdf-colour/src/function/cubic_spline.rs",
+        "widened_line",
+        "bounded: one side of the same table, two longer",
+    ),
+    (
+        "pdf-colour/src/function/cubic_spline.rs",
+        "n",
+        "length: y.len() (widen_line)",
+    ),
+    (
+        "pdf-colour/src/function/cubic_spline.rs",
+        "unknowns",
+        "length: y.len() less four (widen_line)",
+    ),
+    (
+        "pdf-colour/src/icc.rs",
+        "count",
+        "bounded: a profile's tag count, refused past MAX_TAGS just above",
+    ),
+    (
+        "pdf-colour/src/icc.rs",
+        "count",
+        "bounded: a curve's points, refused past MAX_CURVE_POINTS and held by the tag's bytes just above (parse_curve)",
+    ),
+    (
+        "pdf-colour/src/icc.rs",
+        "inputs",
+        "bounded: an mft table's input channels, a byte refused past 8 (parse_mft, the input tables)",
+    ),
+    (
+        "pdf-colour/src/icc.rs",
+        "input_entries",
+        "bounded: 256 or a u16, the tables held by the tag's bytes just above (parse_mft)",
+    ),
+    (
+        "pdf-colour/src/icc.rs",
+        "total",
+        "bounded: a CLUT refused past MAX_CLUT and held by the tag's bytes just above (parse_mft)",
+    ),
+    (
+        "pdf-colour/src/icc.rs",
+        "outputs",
+        "bounded: a byte's output channels, their tables held by the tag's bytes just above (parse_mft)",
+    ),
+    (
+        "pdf-colour/src/icc.rs",
+        "output_entries",
+        "bounded: 256 or a u16, the tables held by the tag's bytes just above (parse_mft)",
+    ),
+    (
+        "pdf-colour/src/icc.rs",
+        "inputs",
+        "bounded: the same byte refused past 8 (parse_mft, the grid)",
+    ),
+    (
+        "pdf-colour/src/icc.rs",
+        "inputs",
+        "bounded: a v4 table's input channels, a byte refused past 8 in parse_v4_table (parse_clut)",
+    ),
+    (
+        "pdf-colour/src/icc.rs",
+        "total",
+        "bounded: a CLUT refused past MAX_CLUT and held by the tag's bytes just above (parse_clut)",
+    ),
+    (
+        "pdf-colour/src/icc.rs",
+        "count",
+        "bounded: a v4 table's channels, a byte (parse_v4_table, an absent curve set)",
+    ),
+    (
+        "pdf-colour/src/icc.rs",
+        "count",
+        "bounded: a v4 table's channels, a byte (parse_v4_table, a curve set)",
+    ),
+    (
+        "pdf-colour/src/mesh.rs",
+        "reader.components",
+        "length: no longer than the /Decode array already read, or the mesh is refused (Color)",
+    ),
+    (
+        "pdf-colour/src/mesh.rs",
+        "reader.components",
+        "length: no longer than the /Decode array already read, or the mesh is refused (Components)",
+    ),
+    (
+        "pdf-colour/src/mesh.rs",
+        "(cells.0 as usize).saturating_add(1).saturating_mul((cells.1 as usize).saturating_add(1))",
+        "bounded: neither side past MAX_PATCH_GRID_CELLS, and the lattice charged to the mesh's conversions before the call",
+    ),
+    (
+        "pdf-colour/src/mesh.rs",
+        "per_row.min(carried)",
+        "bounded: the lesser of /VerticesPerRow and the vertices the bits left can carry, just above (ADR 4329)",
+    ),
+    (
+        "pdf-colour/src/shading.rs",
+        "total",
+        "bounded: a block of a grid halved until it is within MAX_FUNCTION_CELLS (cells_within_budget)",
+    ),
 ];
-
-/// Whether `relative` (under `crates/`) is test code or a writer.
-fn outside_the_population(relative: &str) -> bool {
-    let name = relative.rsplit('/').next().unwrap_or(relative);
-    WRITERS.iter().any(|writer| relative.starts_with(writer))
-        || relative.contains("/tests/")
-        || name.ends_with("_tests.rs")
-        || name.ends_with("_audit.rs")
-        || name == "tests.rs"
-        || name == "fixture.rs"
-}
-
-/// Every `.rs` file under `directory`, recursively, in path order.
-fn sources(directory: &Path, into: &mut Vec<PathBuf>) {
-    let listing = fs::read_dir(directory)
-        .unwrap_or_else(|error| panic!("{} cannot be listed: {error}", directory.display()));
-    for item in listing {
-        let path = item
-            .unwrap_or_else(|error| panic!("{} cannot be listed: {error}", directory.display()))
-            .path();
-        if path.is_dir() {
-            sources(&path, into);
-        } else if path.extension().is_some_and(|extension| extension == "rs") {
-            into.push(path);
-        }
-    }
-}
-
-/// The lines before the first top-level `#[cfg(test)]` module, keeping the code after a
-/// `#[cfg(test)] mod name;` declaration, with each line's `//` comment cut off.
-fn code_lines(source: &str) -> Vec<&str> {
-    let mut kept = Vec::new();
-    let mut lines = source.lines();
-    while let Some(line) = lines.next() {
-        if line == "#[cfg(test)]" {
-            match lines.next() {
-                Some(next) if next.trim_end().ends_with(';') => continue,
-                _ => break,
-            }
-        }
-        kept.push(line.split_once("//").map_or(line, |(code, _)| code));
-    }
-    kept
-}
 
 /// What follows an opening bracket in `text` up to the bracket that closes it.
 fn bracketed(text: &str) -> &str {
@@ -582,9 +747,13 @@ fn repeated_size(body: &str) -> Option<&str> {
     None
 }
 
-/// Every size the code in `lines` reserves, as `(line number, size with whitespace collapsed)`.
+/// Every size the code in `lines` reserves, their comments cut off, as `(line number, size with whitespace collapsed)`.
 fn sizes(lines: &[&str]) -> Vec<(usize, String)> {
-    let joined = lines.join("\n");
+    let joined = lines
+        .iter()
+        .map(|line| line.split_once("//").map_or(*line, |(code, _)| code))
+        .collect::<Vec<_>>()
+        .join("\n");
     let mut found = Vec::new();
     for (opener, repeated) in [
         ("with_capacity(", false),
@@ -622,11 +791,20 @@ fn sizes(lines: &[&str]) -> Vec<(usize, String)> {
     found
 }
 
+/// How many bytes of `rest` are the fields and the `.len()` that end a length whose first name was
+/// just read — `.entries.len()` after `self` — or `None` where they are anything else.
+fn length_of_a_field(rest: &str) -> Option<usize> {
+    const LENGTH: &str = ".len()";
+    let end = rest.find(LENGTH)?;
+    rest[..end]
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
+        .then(|| end.saturating_add(LENGTH.len()))
+}
+
 /// Whether `size` is length arithmetic, by the rule this file's comment states.
 fn length_arithmetic(size: &str) -> bool {
     let bytes = size.as_bytes();
-    let mut has_length = false;
-    let mut all_constant = true;
     let mut at = 0;
     while at < bytes.len() {
         let character = bytes[at];
@@ -648,11 +826,10 @@ fn length_arithmetic(size: &str) -> bool {
                 if !ARITHMETIC.contains(&word) {
                     return false;
                 }
-                has_length |= word == "len";
             } else if constant || (type_name && (receiver || called)) {
                 // A constant of this program, or a type a conversion is named through.
-            } else if receiver {
-                all_constant = false;
+            } else if let Some(length) = length_of_a_field(&size[at..]) {
+                at = at.saturating_add(length);
             } else {
                 return false;
             }
@@ -666,7 +843,7 @@ fn length_arithmetic(size: &str) -> bool {
             return false;
         }
     }
-    has_length || all_constant
+    true
 }
 
 /// Every site of the population not length arithmetic, as `(file under crates/, line, size)`.
@@ -752,10 +929,27 @@ fn the_census_finds_a_planted_reservation_and_passes_a_length() {
     assert!(!length_arithmetic("count.min(MAX)"));
     assert!(!length_arithmetic("data.len().saturating_mul(width)"));
     assert!(!length_arithmetic("header.count()"));
+    // A length beside a declared count vouches for itself alone (ADR 9785).
+    assert!(!length_arithmetic(
+        "data.len().saturating_add(declared.max(1))"
+    ));
+    assert!(!length_arithmetic("row_len.min(data.len())"));
+    assert!(!length_arithmetic(
+        "lut.samples.len() * usize::from(lut.inputs)"
+    ));
+    assert!(length_arithmetic("self.pages.entries.len() + pair.0.len()"));
     assert!(length_arithmetic("data.len().saturating_mul(2)"));
     assert!(length_arithmetic("usize::from(table.len()) + 1"));
     assert!(length_arithmetic("MAX_ENTRIES"));
     assert!(length_arithmetic("64"));
+    // The code after a test helper near the top of a file is read, and the helper is not.
+    assert_eq!(
+        sizes(&code_lines(
+            "#[cfg(test)]\nfn helper(n: usize) {\n    let _ = vec![0u8; n];\n}\n\
+             fn f(m: usize) {\n    let _: Vec<u8> = Vec::with_capacity(m);\n}\n"
+        )),
+        [(6, "m".to_owned())]
+    );
     assert_eq!(repeated_size("[0; 4], 2"), None);
     assert!(outside_the_population("pdf-syntax/src/linearize.rs"));
     assert!(!outside_the_population("pdf-syntax/src/xref.rs"));

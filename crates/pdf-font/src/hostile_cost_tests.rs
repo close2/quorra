@@ -185,7 +185,10 @@ fn the_padding_of_a_table_is_not_asked_of_every_record() {
     let records: Vec<_> = (0..count).map(|index| (tag(index), at, 0)).collect();
     let program = directory(&records);
     let (_, compared) = cost::of("sfnt records compared", || judge(&program));
-    assert!(compared <= 65_535 * 34, "{compared} records compared");
+    assert!(
+        (65_535..=65_535 * 34).contains(&compared),
+        "{compared} records compared"
+    );
 }
 
 /// `text` as a Type 1 program's clear-text portion alone.
@@ -215,7 +218,11 @@ fn brackets_left_open_are_matched_in_one_walk() {
         let (_, searched) = cost::of("type 1 tokens searched", || {
             type1::judge(&program, portions)
         });
-        assert!(searched <= 4 * 80_000, "{searched} tokens searched");
+        // Every token is noted once, so fewer than there are is a walk nothing counts.
+        assert!(
+            (40_000..=4 * 80_000).contains(&searched),
+            "{searched} tokens searched"
+        );
     }
 }
 
@@ -226,7 +233,10 @@ fn each_readstring_does_not_search_back() {
     let (_, searched) = cost::of("type 1 tokens searched", || {
         type1::judge(&program, portions)
     });
-    assert!(searched <= 4 * 20_000, "{searched} tokens searched");
+    assert!(
+        (20_000..=4 * 20_000).contains(&searched),
+        "{searched} tokens searched"
+    );
 }
 
 /// An INDEX of `items` with four-byte offsets (Technical Note #5176 section 5).

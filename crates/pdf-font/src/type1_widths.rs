@@ -17,6 +17,7 @@
 //! before and after the rewrite is the same, and [`read_back`] draws both to check it.
 
 use std::collections::{BTreeMap, HashMap};
+use std::hash::{Hash, Hasher};
 
 use super::{
     CHARSTRING_KEY, EEXEC_KEY, ESCAPE, HSBW, MOST_BYTES_WRITTEN, MOST_CHARSTRING_BYTES, SBW, Scan,
@@ -238,13 +239,12 @@ pub fn seac_bases(data: &[u8]) -> Result<BTreeMap<u16, u16>, Type1Error> {
     let Some(stored) = Stored::of(data, &program) else {
         return Ok(bases);
     };
-    let names = program.glyph_names();
+    let stated = program.glyph_names();
+    let names: Vec<GlyphName<'_>> = stated.iter().map(|name| GlyphName(name)).collect();
     // Each name's first glyph, which is the one a search of the names finds.
-    let mut first_glyphs: HashMap<&str, usize> = HashMap::with_capacity(names.len());
+    let mut first_glyphs: HashMap<GlyphName<'_>, usize> = HashMap::with_capacity(names.len());
     for (glyph, name) in names.iter().enumerate() {
-        #[cfg(test)]
-        crate::cost::add("glyph names compared", 1);
-        first_glyphs.entry(name.as_ref()).or_insert(glyph);
+        first_glyphs.entry(*name).or_insert(glyph);
     }
     // not a repair: `read-fonts` numbers a program's glyphs in 16 bits, so every index fits.
     for glyph in (0..names.len()).filter_map(|glyph| u16::try_from(glyph).ok()) {
@@ -258,7 +258,7 @@ pub fn seac_bases(data: &[u8]) -> Result<BTreeMap<u16, u16>, Type1Error> {
         // not a repair: a base the program does not hold is section 6.4's departure, which the
         // program's judgement names; the pair is not listed.
         if let Some(base) = first_glyphs
-            .get(name)
+            .get(&GlyphName(name))
             .filter(|_| !name.is_empty())
             .and_then(|at| u16::try_from(*at).ok())
         {
@@ -266,6 +266,27 @@ pub fn seac_bases(data: &[u8]) -> Result<BTreeMap<u16, u16>, Type1Error> {
         }
     }
     Ok(bases)
+}
+
+/// A glyph's name, compared with another only through [`PartialEq::eq`], which a test counts:
+/// however the names are searched, the search's cost is seen (ADR 9781).
+#[derive(Debug, Clone, Copy)]
+struct GlyphName<'n>(&'n str);
+
+impl PartialEq for GlyphName<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        #[cfg(test)]
+        crate::cost::add("glyph names compared", 1);
+        self.0 == other.0
+    }
+}
+
+impl Eq for GlyphName<'_> {}
+
+impl Hash for GlyphName<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.0.hash(state);
+    }
 }
 
 /// The `bchar` of a plain charstring that is `sbx wx hsbw` (or `sbx sby wx wy sbw`) followed by

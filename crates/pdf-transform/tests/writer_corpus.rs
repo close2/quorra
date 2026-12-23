@@ -48,7 +48,7 @@
 //! wall-clock number this walk would sit inside.
 //!
 // no sandbox worker: nothing here decodes an image — the walk writes and reads embedded
-// files, and §7.4.6, §7.4.7 and §7.4.9 are never on its path.
+// files, and §7.4.6 to §7.4.9 are never on its path.
 
 #![expect(
     clippy::expect_used,

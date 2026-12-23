@@ -324,6 +324,8 @@ enum Ending {
 
 /// How `items` end; a trailing `return` is looked past in a `Subrs` entry, `subr`.
 fn ending(items: &[Item], subr: bool) -> Ending {
+    #[cfg(test)]
+    crate::cost::add("Subrs endings asked", 1);
     let last = match items.split_last() {
         Some((Item::Command(RETURN, _), rest)) if subr => rest.len().checked_sub(1),
         _ => items.len().checked_sub(1),
@@ -365,8 +367,6 @@ fn returned(text: &[u8]) -> Option<(Vec<u8>, usize)> {
         let Some(index) = blob.subr.filter(|_| !blob.glyph) else {
             continue;
         };
-        #[cfg(test)]
-        crate::cost::add("Subrs endings asked", 1);
         match ending(parsed, true) {
             Ending::Endchar(_) => found_finishing.push(index),
             Ending::Calls(called, _) => callers.entry(called).or_default().push(index),
@@ -655,6 +655,9 @@ mod tests {
         }
         let (written, asked) = crate::cost::of("Subrs endings asked", || returned(&text));
         assert_eq!(written.map(|(_, count)| count), Some(5000));
-        assert!(asked <= 10_000, "{asked} endings asked of 5 000 entries");
+        assert!(
+            (5_000..=10_000).contains(&asked),
+            "{asked} endings asked of 5 000 entries"
+        );
     }
 }

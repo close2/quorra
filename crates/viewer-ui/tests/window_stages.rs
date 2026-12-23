@@ -27,7 +27,9 @@
 //! `viewer-host`'s toolkit windows' rule, on the same machinery (`launch_machine.rs`): a display of
 //! the harness's own, the minimum of [`SAMPLES`] fresh windows each killed once its table is
 //! printed, pinned to the machine's fastest cores, and judged only at or under one runnable task
-//! per physical core. The table is printed at the first present, so every launch draws page one.
+//! per physical core; above it the run ends `NOT JUDGED`, a failed test and not a pass (ADR 9782), so
+//! a merge does not run it and `tools/daily-clocks.sh` does, once a day on drained processors.
+//! The table is printed at the first present, so every launch draws page one.
 //! The bands are this machine's (`doc/checks/window-stages.toml`, ADR 2662).
 //!
 //! # Running it
@@ -60,7 +62,16 @@ mod gpu_lock;
 #[path = "../../../tools/conformance/test-support/machine_bands.rs"]
 mod machine_bands;
 
-use launch_machine::{Display, load, the_load_ceiling, the_performance_cores};
+#[path = "../../../tools/conformance/test-support/not_judged.rs"]
+mod not_judged;
+
+#[path = "../../../tools/conformance/test-support/own_processors.rs"]
+mod own_processors;
+
+#[path = "../../../tools/conformance/test-support/physical_cores.rs"]
+mod physical_cores;
+
+use launch_machine::{Display, Load, Verdict, clock_row, the_performance_cores};
 use render_raster::QuorraRasterizer;
 
 /// Fresh windows, and each figure is their minimum: `launch_path`'s count and its reason.
@@ -249,8 +260,8 @@ fn bands(file: &str) -> Result<Bands, String> {
 }
 
 /// Fails the gate where this build cannot reach the sandboxed image decoder: a window that cannot
-/// decode a `CCITTFaxDecode`, `JBIG2Decode` or `JPXDecode` image launches faster and is not the
-/// program (trap 10, trap 16, ADR 0557).
+/// decode a `DCTDecode`, `CCITTFaxDecode`, `JBIG2Decode` or `JPXDecode` image launches faster and is
+/// not the program (trap 10, trap 16, ADR 0557).
 fn require_the_sandbox() -> Result<(), String> {
     pdf_model::image::sandboxed_decoder().map_err(|error| {
         format!(
@@ -288,7 +299,8 @@ fn the_window_s_own_stages_are_inside_their_bands() {
     }
 }
 
-/// [`the_window_s_own_stages_are_inside_their_bands`]'s work, its failures as one sentence.
+/// [`the_window_s_own_stages_are_inside_their_bands`]'s work, its failures as one sentence; a run
+/// that judged nothing ends in `not_judged`'s line.
 fn hold() -> Result<(), String> {
     require_the_sandbox()?;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -310,9 +322,8 @@ fn hold() -> Result<(), String> {
     let bands = bands(&file.text)?;
     let display = Display::start()?;
     let cores = the_performance_cores();
-    let load_ceiling = the_load_ceiling();
     println!(
-        "window stages: quorra ({}), {DOCUMENT} on {}, pinned to {}, load ceiling {load_ceiling}",
+        "window stages: quorra ({}), {DOCUMENT} on {}, pinned to {}",
         binary.display(),
         display.name,
         cores
@@ -320,7 +331,7 @@ fn hold() -> Result<(), String> {
             .unwrap_or("nothing — one class of core, or no taskset"),
     );
     println!("window stages: clock bands from {}", file.said);
-    let before = load();
+    let load = Load::before_the_launches();
     let mut launches: Vec<Steps> = Vec::new();
     for _ in 0..SAMPLES {
         // A window is a device section from its start to its first frame, locked before its clock
@@ -329,19 +340,13 @@ fn hold() -> Result<(), String> {
             gpu_lock::Hold::when(!gpu_lock::environment_pins_software(), "window-stages");
         launches.push(launch(binary, &display, cores.as_deref(), &document)?);
     }
-    let after = load();
+    let load = load.and_after_them();
     drop(display);
-    let judged = before <= load_ceiling && after <= load_ceiling;
-    println!(
-        "window stages: load {before:.2} before and {after:.2} after, {}",
-        if judged {
-            "judged"
-        } else {
-            "above the ceiling, so printed and NOT JUDGED"
-        }
-    );
+    let quiet = load.is_quiet();
+    println!("window stages: {}", load.whether_judged());
     print_each_step(&launches);
     let mut failures: Vec<String> = Vec::new();
+    let mut judged = 0_usize;
     for (key, band) in &bands {
         let values: Vec<f64> = launches
             .iter()
@@ -365,17 +370,25 @@ fn hold() -> Result<(), String> {
         println!("window stages: {key} {least:.2}, of {}", spelled.join(" "));
         let Some((low, high)) = *band else {
             println!("window stages: {key} has no band on this machine (`none`): printed only");
+            clock_row("window_stages", key, least, None, "not judged");
             continue;
         };
         gate_ratchet::band(&format!("quorra {key}"), least, low, high);
-        if judged && !(low..=high).contains(&least) {
+        let verdict = if !quiet {
+            "not judged"
+        } else if (low..=high).contains(&least) {
+            "inside"
+        } else {
             failures.push(format!("{key}: {least:.2} outside {low} .. {high}"));
-        }
+            "OUTSIDE"
+        };
+        judged = judged.saturating_add(usize::from(quiet));
+        clock_row("window_stages", key, least, Some((low, high)), verdict);
     }
-    if failures.is_empty() {
-        Ok(())
-    } else {
-        Err(format!("quorra's window stages: {}", failures.join("; ")))
+    match load.verdict(judged, &failures) {
+        Verdict::Held => Ok(()),
+        Verdict::Moved(said) => Err(format!("quorra's window stages: {said}")),
+        Verdict::NotJudged(why) => not_judged::fail("window stages", &why),
     }
 }
 

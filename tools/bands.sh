@@ -114,8 +114,10 @@ gate_args() {
                        --build '--release -p viewer-ui --example launch_heap')
                 clocks+=(PDFVIEWER_LAUNCH_CLOCKS=1) ;;
         turn) args=(-p render-raster --test turn_path)
+              build=(--build '--release -p pdf-sandbox --bins')
               clocks+=(PDFVIEWER_TURN_CLOCKS=1) ;;
-        toolkit) args=(--no-fail-fast -p viewer-qt -p viewer-gtk --test launch_path) ;;
+        toolkit) args=(--no-fail-fast -p viewer-qt -p viewer-gtk --test launch_path)
+                 build=(--build '--release -p pdf-sandbox --bins') ;;
         window) args=(-p viewer-ui --test window_stages)
                 build=(--build '--release -p pdf-sandbox --bins') ;;
         *) echo "bands: no gate called $1" >&2; return 2 ;;

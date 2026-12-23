@@ -53,23 +53,19 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+
+#[path = "../test-support/reader_sources.rs"]
+mod reader_sources;
+
+use reader_sources::{CENSUSED, code_lines, outside_the_population, sources};
 
 /// The reader crates, whose `repair.rs` declares the classes: ADR 3477's three, and `pdf-colour`,
-/// which reads shadings, functions and colour spaces from the document itself (ADR 6397).
+/// which reads shadings, functions and colour spaces from the document itself (ADR 6397). `xfa-form`,
+/// the census's fifth crate, declares none of its own — its reading notes a `template::Noted`, which
+/// `pdf-model` records as its class — so a site of it is accounted for by a note (`noted`) or a
+/// marker.
 const CRATES: [&str; 4] = ["pdf-syntax", "pdf-model", "pdf-font", "pdf-colour"];
-
-/// The crates the census reads: the four, and `xfa-form`, which holds the XFA packets' readers
-/// that were `pdf-model`'s (ADR 4277). It declares no class of its own — its reading notes a
-/// `template::Noted`, which `pdf-model` records as its class — so a site of it is accounted for by
-/// a note (`noted`) or a marker.
-const CENSUSED: [&str; 5] = [
-    "pdf-syntax",
-    "pdf-model",
-    "pdf-font",
-    "pdf-colour",
-    "xfa-form",
-];
 
 /// The files of the first three crates whose code after a top-level test item the census first read
 /// with sites not yet answered (ADR 6399): with `pdf-colour`'s, the only files `HELD` may name.
@@ -110,18 +106,6 @@ const HELD: &[(&str, usize)] = &[
     ("pdf-model/src/variable_text.rs", 33),
 ];
 
-/// The writers, by path under `crates/`: ADR 3505's and review 2194's list, the code that emits a
-/// file rather than reading one.
-const WRITERS: [&str; 7] = [
-    "pdf-syntax/src/serialize.rs",
-    "pdf-syntax/src/write.rs",
-    "pdf-syntax/src/linearize.rs",
-    "pdf-font/src/embed.rs",
-    "pdf-font/src/embed/",
-    "pdf-font/src/embedding.rs",
-    "pdf-model/src/view/writing.rs",
-];
-
 /// How many lines either side of a site a class, a recording call or a marker may stand.
 const WINDOW: usize = 12;
 
@@ -149,80 +133,6 @@ fn recorders_for(relative: &str) -> Vec<&'static str> {
         recorders.push(XFA_RECORDER);
     }
     recorders
-}
-
-/// Whether `relative` (under `crates/`) is test code or a writer.
-fn outside_the_population(relative: &str) -> bool {
-    let name = relative.rsplit('/').next().unwrap_or(relative);
-    WRITERS.iter().any(|writer| relative.starts_with(writer))
-        || relative.contains("/tests/")
-        || name.ends_with("_tests.rs")
-        || name.ends_with("_audit.rs")
-        || name == "tests.rs"
-        || name == "fixture.rs"
-}
-
-/// Every `.rs` file under `directory`, recursively, in path order.
-fn sources(directory: &Path, into: &mut Vec<PathBuf>) {
-    let listing = fs::read_dir(directory)
-        .unwrap_or_else(|error| panic!("{} cannot be listed: {error}", directory.display()));
-    for item in listing {
-        let path = item
-            .unwrap_or_else(|error| panic!("{} cannot be listed: {error}", directory.display()))
-            .path();
-        if path.is_dir() {
-            sources(&path, into);
-        } else if path.extension().is_some_and(|extension| extension == "rs") {
-            into.push(path);
-        }
-    }
-}
-
-/// The file's lines, each top-level `#[cfg(test)]` item blanked to its end — a test module, a
-/// `mod name;` declaration, a helper — so that the code after one is read, and each line keeps its
-/// number in the file (ADR 6399).
-///
-/// An item ends on its first line where that line ends it, else at the first later line that
-/// begins in column 0 with `}`, `]` or `)` and ends in `}` or `;`: the end `rustfmt` gives every
-/// top-level item, where an inner block's end is indented. A line of a test item's multi-line
-/// string with that shape would end the blanking early, and the test code after it would be read
-/// as code — a site there fails the census by name, so the error is loud, never a hidden site.
-fn code_lines(source: &str) -> Vec<&str> {
-    let mut kept = Vec::new();
-    let mut lines = source.lines();
-    while let Some(line) = lines.next() {
-        if line != "#[cfg(test)]" {
-            kept.push(line);
-            continue;
-        }
-        kept.push("");
-        let mut in_header = true;
-        for line in lines.by_ref() {
-            kept.push("");
-            let code = line
-                .split_once("//")
-                .map_or(line, |(code, _)| code)
-                .trim_end();
-            if in_header {
-                let trimmed = line.trim_start();
-                if trimmed.is_empty() || trimmed.starts_with("#[") || trimmed.starts_with("//") {
-                    continue;
-                }
-                in_header = false;
-                let ends_here = code.ends_with(';')
-                    || (code.contains('{')
-                        && code.matches('{').count() == code.matches('}').count());
-                if ends_here {
-                    break;
-                }
-            } else if line.starts_with(['}', ']', ')'])
-                && (code.ends_with('}') || code.ends_with(';'))
-            {
-                break;
-            }
-        }
-    }
-    kept
 }
 
 /// Whether `line` is a site: code, not a comment, calling one of the three shapes.

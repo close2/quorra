@@ -532,12 +532,20 @@ jobs:
       # page worker, the transform suite's, `pdf-vfs`'s, the media worker's pictures, and the
       # projection's worker under a real projection. They open the specifications checked out
       # above, and each worker starts in the build directory granted above, as an install starts
-      # it. One `cargo test` over the five, so that one feature set builds their graph. `pdf-vfs`'s
+      # it. One `cargo test` over the five, so that one feature set builds their graph. The media
+      # worker's and the script worker's `end_to_end` hold that every layer is on and what each
+      # ceiling is (ADR 5309); the script worker's is a command of its own, because no member turns
+      # on the feature its program needs and the other five are built as they ship. `pdf-vfs`'s
       # `a_identity` rides with them: two mounts committing at once is a question of how a rename
       # and a lock behave on this file system, which Linux's answer does not settle (ADR 6813).
       - name: The confined workers' tests, run on Windows
         if: runner.os == 'Windows'
-        run: cargo test --no-fail-fast -p viewer-confined -p quorra-transform -p pdf-vfs -p pdf-media-worker -p pdf-projfs --test confined --test video --test projected --test provider --test a_identity
+        run: cargo test --no-fail-fast -p viewer-confined -p quorra-transform -p pdf-vfs -p pdf-media-worker -p pdf-projfs --test confined --test video --test end_to_end --test projected --test provider --test a_identity
+
+      # Whatever the step above found: neither says anything about the other.
+      - name: The script worker's tests, run on Windows
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        run: cargo test --no-fail-fast -p pdf-script-worker --features engine --test end_to_end
 
   # The .NET interop layer for a Windows-native host (RFC 0010 step N0, ADR 2054): compiled, because
   # no gate of the tree compiles it -- the machine the gates run on has no .NET SDK -- and
@@ -1130,8 +1138,11 @@ jobs:
           $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -First 1
           foreach ($worker in @("$bin/quorra-print-worker.exe", "$bin/examples/confinement_worker.exe")) {
             $imports = (& $dumpbin.FullName /imports $worker) -join "`n"
-            $dlls = [regex]::Matches($imports, '(?im)^\s+(\S+\.(?:dll|drv))\s*$') | ForEach-Object { $_.Groups[1].Value }
+            $read = $LASTEXITCODE
+            $dlls = @([regex]::Matches($imports, '(?im)^\s+(\S+\.(?:dll|drv))\s*$') | ForEach-Object { $_.Groups[1].Value })
             Write-Output "imports of ${worker}: $($dlls -join ', ')"
+            # Every program imports kernel32 at least, so an empty list is one that was not read.
+            if ($read -ne 0 -or $dlls.Count -eq 0) { Fail "no import list was read from ${worker}: dumpbin exited $read" }
             if ($dlls | Where-Object { $_ -match '^(user32|gdi32)\.dll$' }) { Fail "$worker imports user32.dll or gdi32.dll" }
           }
           # An AppContainer reads only what ALL APPLICATION PACKAGES (S-1-15-2-1) may read (ADR 5159).
@@ -1578,22 +1589,29 @@ jobs:
           cp LICENSE LICENSE-EPSG LICENSE-ESRI NOTICE "$stage"/
           python=$(command -v python3 || command -v python)
           "$python" tools/third-party-notices.py --target "$target" --out "$stage/THIRD-PARTY-NOTICES"
-          confinement="seccomp-BPF and Landlock confine the decoder on this platform."
-          if [ "$target" != x86_64-unknown-linux-gnu ]; then
-            confinement="This build has NO kernel confinement: seccomp-BPF and Landlock are
-          Linux interfaces. JBIG2 and JPEG 2000 are still decoded in a separate process, so a
-          decoder failure costs one image rather than the viewer, and there is no
-          address-space ceiling on that process. The viewer says so in its first line."
-          fi
+          # What holds each system's workers, in the words of `pdf-sandbox`'s `lockdown.rs`.
+          # `tools/conformance/tests/workflow_platforms.rs` holds this text to that module and to `bins`.
+          case "$target" in
+          *-linux-*) confinement="WHAT HOLDS A WORKER HERE. seccomp-BPF refuses it the system calls it does not
+          need, Landlock closes the file system to it, and a resource limit caps its memory." ;;
+          *-apple-*) confinement="WHAT HOLDS A WORKER HERE. A Seatbelt profile denies it every operation it does
+          not name, files and the network included. The program that started it watches its memory
+          and ends it past a ceiling." ;;
+          *-windows-*) confinement="WHAT HOLDS A WORKER HERE. Windows starts it in a job object that caps its
+          memory, with win32k's system calls refused and a restricted token. An AppContainer with
+          no capability closes files and the network to it, but only where this folder lets one run:
+          an AppContainer runs only a program ALL APPLICATION PACKAGES may read and execute, which a
+          folder you unpacked into does not grant. Run quorra-print.exe --install once in this folder
+          and every worker here has it. Until then a worker of the viewer's runs without the
+          AppContainer." ;;
+          *) echo "no sentence says what confines a worker on $target" >&2; exit 1 ;;
+          esac
           if [ "$target" = x86_64-pc-windows-msvc ]; then
             confinement="$confinement
 
-          quorra-print reads each document in quorra-print-worker, which Windows starts in an
-          AppContainer with no capability, held in a job object and refused win32k. An
-          AppContainer runs only a program ALL APPLICATION PACKAGES may read and execute, which
-          a folder you unpacked into does not grant: run quorra-print.exe --install once in this
-          folder. Until then quorra-print refuses to start the worker and says so, and
-          --unconfined reads the document in its own process instead.
+          quorra-print reads each document in quorra-print-worker, which it does not start
+          without the AppContainer: until quorra-print.exe --install has been run it says so and
+          prints nothing, and --unconfined reads the document in its own process instead.
 
           quorrafs-projected shows a PDF as a folder through Windows' Projected File System,
           the optional feature Client-ProjFS, which Windows leaves off. Turn it on once: open a
@@ -1616,7 +1634,7 @@ jobs:
             quorra-retrieve-worker) echo "worker: the confined reader every quorra-retrieve question is answered in" ;;
             quorrafs)           echo "mounts a PDF as a directory over FUSE (needs pdf-vfs-worker beside it)" ;;
             quorrafs-projected) echo "projects a PDF as a folder on Windows (needs pdf-vfs-worker beside it); run 'quorrafs-projected --install' once as an administrator first" ;;
-            pdf-sandbox-worker) echo "worker: decodes JBIG2 and JPEG 2000 out of process" ;;
+            pdf-sandbox-worker) echo "worker: decodes JPEG, JPEG 2000, JBIG2 and CCITT fax images out of process" ;;
             pdf-view-worker)    echo "worker: the confined viewer that quorra-confined spawns" ;;
             pdf-vfs-worker)     echo "worker: the confined generator the file-system faces spawn" ;;
             quorra-print)       echo "prints a PDF through Windows' print system with no window; run 'quorra-print --install' once first" ;;
@@ -1654,8 +1672,8 @@ jobs:
           KEEP THEM IN ONE DIRECTORY. The programs whose names end in -worker are not run
           directly: each is spawned by one of the others, looked for beside the running
           binary and then one directory above it. A viewer without pdf-sandbox-worker
-          refuses JBIG2 and JPEG 2000 images rather than decoding them in process -- there
-          is deliberately no in-process fallback.
+          refuses JPEG, JPEG 2000, JBIG2 and CCITT fax images rather than decoding them in
+          process -- there is deliberately no in-process fallback.
 
           $confinement
 
@@ -1667,8 +1685,8 @@ jobs:
 
           NOT EVERY PROGRAM IS ON EVERY PLATFORM, and MANIFEST is the answer for this one.
           quorrafs is Linux's, because its FUSE dependency asks for a kernel interface the
-          other two do not have; pdf-vfs-worker hands an open document across as a file
-          descriptor over a Unix socket, so it is absent on Windows; and the two native hosts
+          other two do not have; quorrafs-projected and quorra-print are Windows', because the
+          Projected File System and the print system they speak are; and the two native hosts
           are built only where their toolkits' development files are installed.
           TXT
           if [ "${{ matrix.archive }}" = zip ]; then
@@ -1747,10 +1765,12 @@ jobs:
           info" and then "Run anyway" starts it.
 
           KEEP EVERY FILE IN THIS ONE FOLDER. viewer_ffi.dll is the viewer itself, and
-          pdf-sandbox-worker.exe decodes JBIG2 and JPEG 2000 images in a separate process; the
-          window looks for both beside Quorra.App.exe and refuses those images rather than decoding
-          them in its own process if the worker is missing. Windows has no seccomp-BPF or Landlock,
-          so that process has no kernel confinement here, only the separation.
+          pdf-sandbox-worker.exe decodes JPEG, JPEG 2000, JBIG2 and CCITT fax images in a separate
+          process; the window looks for both beside Quorra.App.exe and refuses those images rather
+          than decoding them in its own process if the worker is missing. Windows starts that process
+          in a job object that caps its memory, with win32k's system calls refused and a restricted
+          token, and in an AppContainer without files or the network where this folder grants ALL
+          APPLICATION PACKAGES read and execute.
 
           What the window does and does not do yet is in the release's notes. LICENSE and NOTICE
           are the licences this program and the font programs inside it are distributed under,

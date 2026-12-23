@@ -122,7 +122,7 @@ kind_gates() {
     clause)      printf 'the core and cargo test -p conformance; everything if code changed\n' ;;
     measure)     printf 'the core — and a --release build of what is measured first, always, because a stale binary measures the past\n' ;;
     host)        printf 'the core, which builds and tests every host, and a drive under Xvfb with more than one document\n' ;;
-    script)      printf 'the core; --features engine --test script_corpus behind the lock, and -p pdf-model --test script_corpus where the view state is reached\n' ;;
+    script)      printf 'the core; cargo test -p pdf-script -p pdf-script-worker --features engine --no-fail-fast, which the core compiles to nothing; --features engine --test script_corpus behind the lock, and -p pdf-model --test script_corpus where the view state is reached\n' ;;
     writer)      printf 'the core and -p quorra-transform --test gate; the writer walks are the merge'"'"'s unless the change is what they assert\n' ;;
     archive)     printf 'the core; -p pdf-archive --test corpus and -p pdf-archive-convert --test archive_corpus behind the lock\n' ;;
     fuzz)        printf 'the core and cargo test -p conformance --test fuzz_workspace; the campaign itself behind the lock\n' ;;

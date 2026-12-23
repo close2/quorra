@@ -42,12 +42,20 @@
 //!    by one passes it. Every named integer bound in a Rust file changed since the commit this tree
 //!    was written against is compared with its value there, in every file and not only the gates:
 //!    a ceiling that rose or a floor that fell cites, on the ten lines above it, an ADR the base did
-//!    not cite there (ADR 7734).
+//!    not cite there (ADR 7734). The value is computed where it is written as arithmetic over integer
+//!    literals — `1 << 28`, `64 * 1024 * 1024` — because most limits on a hostile file are. Where
+//!    it is written over another name it is not computed, and a change of its words asks for the
+//!    same argument, by name. A bound that is gone while another of its words and its direction
+//!    appears is read as that one renamed (ADR 9785).
 //!
 //! What the first two rules do not see is a bound whose name says nothing — a `const THRESHOLD: usize = 40`
 //! compared by hand. That is stated rather than papered over: the naming convention is the handle,
 //! and a round adding a bound under another name is outside this instrument. Rule 2 narrows it,
 //! because the call-site family is where such a bound would most naturally be asserted.
+//!
+//! What the third does not see: a bound that moved to another file, one renamed to a name that is
+//! no bound's, and one whose value rose because a constant it is written over did, where that
+//! constant's own name says nothing.
 //!
 //! # The escape, and why it has to exist
 //!
@@ -466,23 +474,158 @@ fn is_ceiling(name: &str) -> bool {
     name.starts_with("MAX_") || name.ends_with("_CEILING")
 }
 
-/// Every named integer bound `text` declares, as its name, its value and its line's index.
-fn bounds(text: &str) -> Vec<(String, u128, usize)> {
+/// One named integer bound of a file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Bound {
+    name: String,
+    /// What it is declared as, its underscores and spacing as written.
+    written: String,
+    /// The value, where `written` is arithmetic over integer literals.
+    value: Option<u128>,
+    /// Its line's index.
+    index: usize,
+}
+
+/// The name and the expression of the integer `const` declared on `line`, whatever its visibility
+/// and however its value is written; the expression is empty where it begins on the next line, which
+/// [`bounds`] then reads.
+fn declared_bound(line: &str) -> Option<(&str, &str)> {
+    let declaration = line.trim_start();
+    let rest = match declaration.strip_prefix("pub") {
+        Some(rest) => {
+            let rest = rest.strip_prefix('(').map_or(rest, |scope| {
+                scope.split_once(')').map_or(scope, |(_, rest)| rest)
+            });
+            rest.trim_start()
+        }
+        None => declaration,
+    }
+    .strip_prefix("const ")?;
+    let (name, rest) = rest.split_once(':')?;
+    let (kind, value) = rest.split_once('=')?;
+    let kind = kind.trim();
+    let width = kind.strip_prefix(['u', 'i'])?;
+    let integer =
+        width == "size" || (!width.is_empty() && width.chars().all(|digit| digit.is_ascii_digit()));
+    let value = value.split_once(';').map_or(value, |(value, _)| value);
+    (integer && names_a_bound(name.trim())).then(|| (name.trim(), value.trim()))
+}
+
+/// The value of `expression` where it is integer literals under `<<`, `+`, `-`, `*`, `/` and
+/// parentheses, by Rust's precedence; `None` for a name, a cast, an overflow, or anything else.
+fn evaluated(expression: &str) -> Option<u128> {
+    let mut rest = expression;
+    let value = shifted(&mut rest)?;
+    rest.trim().is_empty().then_some(value)
+}
+
+/// Takes `operator` off the front of `rest`, past spaces, where it stands there.
+fn take(rest: &mut &str, operator: &str) -> bool {
+    let Some(after) = rest.trim_start().strip_prefix(operator) else {
+        return false;
+    };
+    *rest = after;
+    true
+}
+
+/// A sum, shifted left by each sum after a `<<`.
+fn shifted(rest: &mut &str) -> Option<u128> {
+    let mut value = sum(rest)?;
+    while take(rest, "<<") {
+        let by = u32::try_from(sum(rest)?).ok()?;
+        value = 2_u128.checked_pow(by)?.checked_mul(value)?;
+    }
+    Some(value)
+}
+
+/// Products, added and subtracted.
+fn sum(rest: &mut &str) -> Option<u128> {
+    let mut value = product(rest)?;
+    loop {
+        if take(rest, "+") {
+            value = value.checked_add(product(rest)?)?;
+        } else if take(rest, "-") {
+            value = value.checked_sub(product(rest)?)?;
+        } else {
+            return Some(value);
+        }
+    }
+}
+
+/// Literals and parenthesised expressions, multiplied and divided.
+fn product(rest: &mut &str) -> Option<u128> {
+    let mut value = operand(rest)?;
+    loop {
+        if take(rest, "*") {
+            value = value.checked_mul(operand(rest)?)?;
+        } else if take(rest, "/") {
+            value = value.checked_div(operand(rest)?)?;
+        } else {
+            return Some(value);
+        }
+    }
+}
+
+/// One integer literal, decimal or hexadecimal, or a parenthesised expression.
+fn operand(rest: &mut &str) -> Option<u128> {
+    if take(rest, "(") {
+        let value = shifted(rest)?;
+        return take(rest, ")").then_some(value);
+    }
+    let text = rest.trim_start();
+    let end = text
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .unwrap_or(text.len());
+    let (literal, after) = text.split_at(end);
+    let digits = literal.replace('_', "");
+    let value = match digits.strip_prefix("0x") {
+        Some(digits) => u128::from_str_radix(digits, 16),
+        None => digits.parse(),
+    };
+    *rest = after;
+    value.ok()
+}
+
+/// Every named integer bound `text` declares.
+fn bounds(text: &str) -> Vec<Bound> {
     text.lines()
         .enumerate()
         .filter_map(|(index, line)| {
-            let name = integer_constant(line).filter(|name| names_a_bound(name))?;
-            let value = line
-                .split_once('=')?
-                .1
-                .trim()
-                .trim_end_matches(';')
-                .replace('_', "")
-                .parse()
-                .ok()?;
-            Some((name.to_owned(), value, index))
+            let (name, written) = declared_bound(line)?;
+            let written = if written.is_empty() {
+                let next = text.lines().nth(index.saturating_add(1)).unwrap_or("");
+                next.trim().trim_end_matches(';')
+            } else {
+                written
+            };
+            Some(Bound {
+                name: name.to_owned(),
+                written: written.to_owned(),
+                value: evaluated(written),
+                index,
+            })
         })
         .collect()
+}
+
+/// The words of a bound's name that say what it bounds: all but the ones that make it a bound.
+fn subject(name: &str) -> BTreeSet<&str> {
+    name.split('_')
+        .filter(|word| !matches!(*word, "MAX" | "MIN" | "FLOOR" | "CEILING"))
+        .collect()
+}
+
+/// The bound of `gone` that `appeared` may be under another name: of its direction, and with every
+/// word of one name in the other's.
+fn renamed_from<'a>(appeared: &Bound, gone: &'a [Bound]) -> Option<&'a Bound> {
+    let words = subject(&appeared.name);
+    gone.iter().find(|was| {
+        let before = subject(&was.name);
+        is_ceiling(&was.name) == is_ceiling(&appeared.name)
+            && !words.is_empty()
+            && !before.is_empty()
+            && (words.is_subset(&before) || before.is_subset(&words))
+    })
 }
 
 /// The ADR numbers cited on the ten lines above `index` — the window `// not a ratchet:` is
@@ -515,28 +658,60 @@ fn adrs_above(text: &str, index: usize) -> BTreeSet<String> {
 /// commit that adds a violation and raises the bound with it; this compares the bound with the
 /// commit it was written against instead, and a deliberate rise names the argument for it.
 fn moved_against_their_direction(shown: &str, base: &str, now: &str) -> Vec<String> {
-    let before: std::collections::BTreeMap<String, (u128, usize)> = bounds(base)
-        .into_iter()
-        .map(|(name, value, index)| (name, (value, index)))
+    let (before, after) = (bounds(base), bounds(now));
+    let missing_from = |bounds: &[Bound], name: &str| bounds.iter().all(|each| each.name != name);
+    let gone: Vec<Bound> = before
+        .iter()
+        .filter(|was| missing_from(&after, &was.name))
+        .cloned()
         .collect();
-    bounds(now)
-        .into_iter()
-        .filter_map(|(name, value, index)| {
-            let (was, was_at) = *before.get(&name)?;
-            let loosened = if is_ceiling(&name) {
-                value > was
-            } else {
-                value < was
-            };
-            let argued = adrs_above(now, index)
-                .difference(&adrs_above(base, was_at))
+    after
+        .iter()
+        .filter_map(|bound| {
+            // A name two items of one file declare is compared with the same one of them.
+            let nth = after
+                .iter()
+                .filter(|each| each.name == bound.name && each.index < bound.index)
+                .count();
+            let was = before
+                .iter()
+                .filter(|was| was.name == bound.name)
+                .nth(nth)
+                .or_else(|| {
+                    missing_from(&before, &bound.name)
+                        .then(|| renamed_from(bound, &gone))
+                        .flatten()
+                })?;
+            let how = match (was.value, bound.value) {
+                (Some(old), Some(new)) => {
+                    let loosened = if is_ceiling(&bound.name) {
+                        new > old
+                    } else {
+                        new < old
+                    };
+                    loosened.then(|| format!("moved {old} → {new}, against its direction"))
+                }
+                _ => (was.written != bound.written).then(|| {
+                    format!(
+                        "was `{}` and is `{}`, which this check cannot compare",
+                        was.written, bound.written
+                    )
+                }),
+            }?;
+            let argued = adrs_above(now, bound.index)
+                .difference(&adrs_above(base, was.index))
                 .next()
                 .is_some();
-            (loosened && !argued).then(|| {
+            let renamed = if was.name == bound.name {
+                String::new()
+            } else {
+                format!(" (read as {} renamed)", was.name)
+            };
+            (!argued).then(|| {
                 format!(
-                    "{shown}:{}: {name} moved {was} → {value}, against its direction, with no new \
-                     ADR cited above it",
-                    index.saturating_add(1)
+                    "{shown}:{}: {}{renamed} {how}, with no new ADR cited above it",
+                    bound.index.saturating_add(1),
+                    bound.name
                 )
             })
         })
@@ -633,13 +808,93 @@ fn a_bound_moved_against_its_direction_is_named_and_an_argued_one_is_not() {
             .iter()
             .any(|line| line.contains("MIN_SEEN moved 5 → 4"))
     );
+    // A limit written as arithmetic moves as one written in digits does.
+    let base = "pub const MAX_SAMPLES: u64 = 1 << 28;\nconst MAX_BYTES: usize = 64 * 1024 * 1024;\n\
+                pub(crate) const MAX_SAME: usize = 1 << 4;\n";
+    let now = "pub const MAX_SAMPLES: u64 = 1 << 40;\nconst MAX_BYTES: usize = 256 * 1024 * 1024;\n\
+               pub(crate) const MAX_SAME: usize = 16;\n";
+    let named = moved_against_their_direction("t.rs", base, now);
+    assert_eq!(
+        named.len(),
+        2,
+        "the two raised, and not the one spelled anew: {named:?}"
+    );
+    let sole = |base: &str, now: &str| {
+        let named = moved_against_their_direction("t.rs", base, now);
+        assert_eq!(named.len(), 1, "{base} {now} {named:?}");
+        named.concat()
+    };
+    // One written over a name is not compared, and is named where its words changed.
+    let over_a_name = "const MAX_PATHS: usize = 4 * STEP;\n";
+    assert_eq!(
+        moved_against_their_direction("t.rs", over_a_name, over_a_name),
+        Vec::<String>::new()
+    );
+    assert!(
+        sole(over_a_name, "const MAX_PATHS: usize = 8 * STEP;\n").contains(
+            "MAX_PATHS was `4 * STEP` and is `8 * STEP`, which this check cannot compare"
+        )
+    );
+    // One whose value rustfmt set on the next line is read there.
+    assert!(
+        sole(
+            "const MAX_LINES: usize =\n    1 << 4;\n",
+            "const MAX_LINES: usize =\n    1 << 5;\n"
+        )
+        .contains("MAX_LINES moved 16 → 32")
+    );
+    // A bound renamed as it rose is still that bound; one renamed at its value, and a new one of
+    // another subject, are not named.
+    let held = "const MAX_SAMPLES: u64 = 10;\n";
+    assert!(
+        sole(held, "const MAX_IMAGE_SAMPLES: u64 = 11;\n")
+            .contains("MAX_IMAGE_SAMPLES (read as MAX_SAMPLES renamed) moved 10 → 11")
+    );
+    for now in [
+        "const MAX_IMAGE_SAMPLES: u64 = 10;\n",
+        "const MAX_COLUMNS: u64 = 11;\n",
+        "const MAX_SAMPLES: u64 = 10;\nconst MAX_IMAGE_SAMPLES: u64 = 11;\n",
+    ] {
+        assert!(
+            moved_against_their_direction("t.rs", held, now).is_empty(),
+            "{now}"
+        );
+    }
     let argued = "// ADR 1075.\n// Raised by ADR 7734's argument.\nconst MAX_BARE: usize = 11;\n";
     assert!(
-        moved_against_their_direction("t.rs", base, argued).is_empty(),
+        moved_against_their_direction(
+            "t.rs",
+            "// ADR 1075.\nconst MAX_BARE: usize = 10;\n",
+            argued
+        )
+        .is_empty(),
         "a rise citing a new ADR is argued"
     );
     assert_eq!(
         adrs_above(argued, 2),
         BTreeSet::from(["1075".to_owned(), "7734".to_owned()])
     );
+}
+
+/// The expressions limits are written as in this tree, by Rust's precedence, and the ones that are
+/// no arithmetic over literals.
+#[test]
+fn a_limit_written_as_arithmetic_is_read_as_its_value() {
+    for (expression, value) in [
+        ("1_000", Some(1_000)),
+        ("1 << 28", Some(268_435_456)),
+        ("64 * 1024 * 1024", Some(67_108_864)),
+        ("(1 << 4) + 2 * 3", Some(22)),
+        ("1 << 4 + 1", Some(32)),
+        ("100 - 2 - 3", Some(95)),
+        ("4096 / 2 / 4", Some(512)),
+        ("0x11_0000", Some(0x0011_0000)),
+        ("4 * STEP", None),
+        ("u16::MAX as u64", None),
+        ("1 << 200", None),
+        ("(1 << 4", None),
+        ("", None),
+    ] {
+        assert_eq!(evaluated(expression), value, "{expression}");
+    }
 }

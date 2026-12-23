@@ -8,11 +8,12 @@
 //!
 //! **Those two mechanisms are Linux's, and this crate builds everywhere.** macOS has its own: a
 //! Seatbelt profile that denies every operation, entered by the worker as Linux's filter is, and
-//! the memory ceiling held by the process that started it ([`watch`], ADR 4521). Windows gets the
-//! worker *process* and no kernel confinement, which keeps the second of the three reasons below
-//! and loses the first — and says which, in [`lockdown::Confinement::shortfall`], because the
-//! thing that must not happen is a caller believing itself confined when it is not. The decision
-//! and its argument are ADR 0194.
+//! the memory ceiling held by the process that started it ([`watch`], ADR 4521). Windows' are laid on
+//! by the process that starts the worker: a job object's memory ceiling, win32k's system calls
+//! refused, a restricted token, and an `AppContainer` where the worker's folder grants one (ADR
+//! 5285). A worker that any layer did not hold says which, in
+//! [`lockdown::Confinement::shortfall`], because the thing that must not happen is a caller
+//! believing itself confined when it is not. The decision and its argument are ADR 0194.
 //!
 //! # Why this is not redundant with Rust
 //!

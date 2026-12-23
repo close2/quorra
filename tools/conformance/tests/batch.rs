@@ -908,6 +908,48 @@ fn check_names_a_member_that_is_not_a_tracked_crate_and_a_pycache_under_the_glob
     assert!(check_line(&report, pycache).ends_with(" none"), "{report}");
 }
 
+/// `tools/batch.sh check` names a source line carrying a round's number as a name, whatever the
+/// number's first digit and whatever the name goes on to say, and not a certificate's own name or a
+/// Rust raw string. Each is planted, seen, and removed (trap 13): matched as `r1` and three digits,
+/// neither of the first two was named.
+#[test]
+fn check_names_a_rounds_scratch_identifier_of_any_thousand() {
+    let sandbox = Sandbox::with_files(
+        "scratch-name",
+        &[(
+            "crates/one/src/lib.rs",
+            "//! One.\nconst A: &str = r\"1234\";\n",
+        )],
+    );
+    let label = "scratch identifier in a source";
+    let report = text(&sandbox.batch(&["check"]));
+    assert!(check_line(&report, label).ends_with(" none"), "{report}");
+    for planted in [
+        "fn f() { let r3213 = 1; }",
+        "static r3213_timer: u32 = 0;",
+        "// left by r1234",
+    ] {
+        sandbox.write("crates/one/src/lib.rs", &format!("//! One.\n{planted}\n"));
+        let report = text(&sandbox.batch(&["check"]));
+        assert!(
+            check_line(&report, label).ends_with(" 1 line(s)"),
+            "{planted}: {report}"
+        );
+        assert!(
+            report.contains(&format!("    crates/one/src/lib.rs:2:{planted}")),
+            "{planted} is not named: {report}"
+        );
+    }
+    sandbox.write("crates/one/src/lib.rs", "//! One.\n");
+    let certificate = "crates/pdf-signature/src/trusted_list/time_stamp/tests.rs";
+    sandbox.write(
+        certificate,
+        "const PROVIDER: &str = \"r2031 Time Provider\";\n",
+    );
+    let report = text(&sandbox.batch(&["check"]));
+    assert!(check_line(&report, label).ends_with(" none"), "{report}");
+}
+
 /// Every `python3` a script under `tools/` runs is run with `PYTHONDONTWRITEBYTECODE=1`: on its own
 /// line, or exported by the script before anything runs, so no run leaves the `__pycache__` the
 /// workspace's `tools/*` glob reads as a member (trap 114). A comment, an `echo`, and
@@ -2052,6 +2094,52 @@ fn the_merge_runs_the_launch_gate_counted_its_clocks_when_asked_and_its_line_nam
              beside a walk when asked for"
         );
     }
+}
+
+/// **A merge that takes no clock runs no gate that is nothing but clocks, and its log says that it
+/// judged none** (ADR 9782). The windows' launches stand in the branch `--clocks` opens and in no
+/// other place, the other branch writes the sentence, and the log's last line repeats it, so a green
+/// merge is not read as one that timed a window.
+#[test]
+fn a_merge_without_clocks_leaves_the_windows_launches_out_and_says_so() {
+    let script = std::fs::read_to_string(repository_root().join("tools/batch.sh"))
+        .expect("tools/batch.sh is in the tree");
+    let gates: Vec<&str> = script
+        .lines()
+        .skip_while(|line| !line.starts_with("gates() {"))
+        .take_while(|line| *line != "}")
+        .map(str::trim)
+        .collect();
+    let at = |wanted: &str| {
+        let found: Vec<usize> = gates
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| line.starts_with(wanted))
+            .map(|(at, _)| at)
+            .collect();
+        assert_eq!(found.len(), 1, "gates() has `{wanted}` at {found:?}");
+        found.first().copied().unwrap_or_default()
+    };
+    let asked = at("if [ -n \"$clocks\" ]; then");
+    let otherwise = at("else");
+    let toolkit = at("run t2-toolkit_launch ");
+    let window = at("run t2-window_stages ");
+    let said = at("echo \"NO CLOCK ROW JUDGED by this merge");
+    assert!(
+        asked < toolkit && toolkit < window && window < otherwise && otherwise < said,
+        "{asked} {toolkit} {window} {otherwise} {said}"
+    );
+    assert!(
+        gates
+            .iter()
+            .any(|line| line.contains("no clock row judged (tools/daily-clocks.sh)")),
+        "the log's last line does not say that no clock row was judged"
+    );
+    assert_eq!(
+        gates.iter().filter(|line| **line == "clocks=1").count(),
+        1,
+        "`clocks` is set somewhere but the `--clocks` branch"
+    );
 }
 
 /// **A round's export is HEAD plus the round's own paths and hunks, with every ignored path linked

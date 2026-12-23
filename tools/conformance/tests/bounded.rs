@@ -1630,6 +1630,123 @@ fn every_program_a_merge_gate_spawns_is_built_ahead_of_it_and_no_build_is_idle()
     );
 }
 
+/// The feature a test file is compiled only with, by its `#![cfg(feature = "…")]` line.
+fn gating_feature(source: &str) -> Option<&str> {
+    source
+        .lines()
+        .find_map(|line| line.strip_prefix("#![cfg(feature = \""))
+        .and_then(|rest| rest.split_once('"'))
+        .map(|(feature, _)| feature)
+}
+
+/// Whether one of `calls` is a `cargo test` of the whole test file `<package> --test <target>` under
+/// `feature`: it names the package and the feature, and no other target and no `--ignored`.
+fn runs_with_its_feature(calls: &[String], package: &str, target: &str, feature: &str) -> bool {
+    calls.iter().any(|call| {
+        let Some((subcommand, words)) = cargo_command(call) else {
+            return false;
+        };
+        let each = |flag: &str| {
+            words
+                .windows(2)
+                .filter(|pair| pair.first().is_some_and(|word| word == flag))
+                .filter_map(|pair| pair.get(1).map(String::as_str))
+                .collect::<Vec<_>>()
+        };
+        let targets = each("--test");
+        subcommand == "test"
+            && each("-p").contains(&package)
+            && each("--features")
+                .iter()
+                .any(|list| list.split(',').any(|name| name == feature))
+            && (targets.is_empty() || targets.contains(&target))
+            && !call.split_whitespace().any(|word| word == "--ignored")
+    })
+}
+
+/// **A test file compiled only with a feature is run by a merge line that turns the feature on**
+/// (ADR 9784). The workspace's test run builds such a file to nothing where no member enables the
+/// feature by default, and says so nowhere: the script engine's deadline, its memory ceiling and its
+/// worker's own tests were run by CI alone, which holds back no merge. Calibrated by planting (trap
+/// 13): the reader passes the package's whole run and the file's own, and not a run without the
+/// feature, of another file, or of the file's ignored walk.
+#[test]
+fn every_test_file_behind_a_feature_is_run_by_the_merge_with_it() {
+    let gated = "//! A.\n#![cfg(feature = \"engine\")]\n";
+    assert_eq!(gating_feature(gated), Some("engine"));
+    assert_eq!(
+        gating_feature("//! `#![cfg(feature = \"engine\")]`\n"),
+        None
+    );
+    for (call, runs) in [
+        (
+            "cargo test --profile gates -p a -p b --features engine",
+            true,
+        ),
+        ("cargo test -p a --features engine --test t", true),
+        ("cargo test -p a", false),
+        ("cargo test -p a --features engine --test other", false),
+        (
+            "cargo test -p a --features engine --test t -- --ignored",
+            false,
+        ),
+        ("cargo build -p a --features engine", false),
+    ] {
+        assert_eq!(
+            runs_with_its_feature(&[call.to_owned()], "a", "t", "engine"),
+            runs,
+            "{call}"
+        );
+    }
+
+    let script = std::fs::read_to_string(repository_root().join("tools/batch.sh"))
+        .expect("tools/batch.sh is in the tree");
+    let calls: Vec<String> = merge_gates(&script)
+        .into_iter()
+        .map(|(_, call)| call)
+        .collect();
+    let (mut unrun, mut behind) = (Vec::new(), 0_usize);
+    for root in ["crates", "tools"] {
+        let packages =
+            std::fs::read_dir(repository_root().join(root)).expect("the member directories");
+        for package in packages.flatten().map(|entry| entry.path()) {
+            let name = package
+                .file_name()
+                .map_or_default(|name| name.to_string_lossy().into_owned());
+            // A package with no `tests/` has no file to ask about.
+            let Ok(files) = std::fs::read_dir(package.join("tests")) else {
+                continue;
+            };
+            for file in files.flatten().map(|entry| entry.path()) {
+                if file.extension().is_none_or(|extension| extension != "rs") {
+                    continue;
+                }
+                let source = std::fs::read_to_string(&file).expect("a test file is readable");
+                let Some(feature) = gating_feature(&source) else {
+                    continue;
+                };
+                behind = behind.saturating_add(1);
+                let target = file
+                    .file_stem()
+                    .map_or_default(|stem| stem.to_string_lossy().into_owned());
+                if !runs_with_its_feature(&calls, &name, &target, feature) {
+                    unrun.push(format!("-p {name} --features {feature} --test {target}"));
+                }
+            }
+        }
+    }
+    assert!(
+        behind > 0,
+        "no test file is behind a feature, so this check reads nothing: the attribute's spelling \
+         has probably changed"
+    );
+    assert!(
+        unrun.is_empty(),
+        "these test files are compiled only with a feature no line of tools/batch.sh's gates() \
+         turns on for them, so no merge runs them: {unrun:#?}"
+    );
+}
+
 /// `tools/state.sh gates-cost` names every run of the last batch that took the lock for a command
 /// the rule line says is not a walk — `cargo test -p conformance` and a crate-scoped test, which is
 /// a dev-profile `cargo test` or `cargo nextest run` asking no `--ignored` test — with its queue, and

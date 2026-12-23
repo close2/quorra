@@ -77,6 +77,13 @@
 //! `tools/daily-clocks.sh`, which sets the variable; a round measuring what it changed sets it too,
 //! and its figures are evidence for that round rather than a merge's verdict.
 //!
+//! # What it needs beside it
+//!
+//! The pages carry `DCTDecode` images, which `pdf-sandbox`'s worker program decodes (ADR 4910), and
+//! Cargo builds no other package's program for this test: [`require_the_sandbox`] stops a run that
+//! has none before it counts a page (trap 10, ADR 9783). The check file's documents have to be on the
+//! disk too, and one that is not fails the run by its path (`absent_documents.rs`, ADR 9783).
+//!
 //! # Running it
 //!
 //! ```text
@@ -87,10 +94,6 @@
 //! The first counts the witnesses in seconds. The second draws on the real adapter without a
 //! window, as `frame_budget` does, and takes a few minutes: ten pages, three children each, five
 //! rounds a child.
-
-// no sandbox worker: none of `doc/checks/turn-path.toml`'s ten documents carries a `JPXDecode`,
-// `JBIG2Decode` or `CCITTFaxDecode` stream, and a stream is never stored inside an object stream,
-// so every figure is drawn without the worker; a page that adds one owes `require_the_sandbox`.
 
 #![expect(
     clippy::print_stdout,
@@ -104,6 +107,8 @@
               pixels"
 )]
 
+#[path = "../../../tools/conformance/test-support/absent_documents.rs"]
+mod absent_documents;
 #[path = "support/device_clock.rs"]
 mod device_clock;
 #[path = "support/frame_cost.rs"]
@@ -731,6 +736,19 @@ fn the_load() -> f64 {
         .unwrap_or(f64::INFINITY)
 }
 
+/// Fails the gate if this build cannot reach the sandboxed image decoder, with `launch_path`'s
+/// function of the same name and for its reason: a `DCTDecode`, `CCITTFaxDecode`, `JBIG2Decode` or
+/// `JPXDecode` image that no worker decodes draws nothing, so the page is quicker, draws fewer
+/// commands, and is not the page the rows were taken on (trap 10, ADRs 0557, 9455).
+fn require_the_sandbox() {
+    if let Err(error) = pdf_model::image::sandboxed_decoder() {
+        panic!(
+            "turn path: the sandboxed image decoder is not available, so every page below would \
+             draw without its images: {error}"
+        );
+    }
+}
+
 /// Fails the gate before it starts a child when this binary was built under `profile` and the
 /// bands are a claim about `stated` (ADR 9455).
 ///
@@ -1054,6 +1072,7 @@ fn the_turn_path_stays_inside_its_bands() {
     // Before the counted half as well: a witness count is the release program's (ADRs 9415, 9455).
     let profile = profile_of_this_binary();
     refuse_another_profile(&profile, &check.profile);
+    require_the_sandbox();
     if std::env::var_os(CLOCK_FIGURES).is_none() {
         count_the_witnesses(&check);
         return;
@@ -1098,9 +1117,9 @@ fn the_turn_path_stays_inside_its_bands() {
         println!("turn path: {} written", written.display());
     }
     let mut tally = Tally::default();
+    let mut documents = absent_documents::Documents::new();
     for row in &check.pages {
-        if !shared_resources::resolve(&root(), &row.path).is_file() {
-            tally.missing = tally.missing.saturating_add(1);
+        if !is_here(row, &mut documents) {
             println!("  {} — absent, skipped", row.path);
             continue;
         }
@@ -1108,16 +1127,16 @@ fn the_turn_path_stays_inside_its_bands() {
         tally.row(row, &taken);
     }
     println!(
-        "{} figures banded, {} judged, {} outside; {} page(s) absent",
+        "{} figures banded, {} judged, {} outside; {} document(s) absent",
         tally.banded,
         tally.judged,
         tally.failures.len(),
-        tally.missing
+        absent(&documents)
     );
-    assert!(
-        tally.missing < check.pages.len(),
-        "none of the check file's pages is here, so nothing was measured"
-    );
+    tally.failures.extend(absent_documents::complaint(
+        &documents,
+        absent_documents::are_accepted(),
+    ));
     assert!(tally.failures.is_empty(), "{}", tally.failures.join("\n"));
     // **A run that judged none of its banded figures is not a pass** (review 2346, Q03; ADR
     // 3958): it measured the machine, and it fails with a line of its own so the train can tell it
@@ -1133,6 +1152,21 @@ fn the_turn_path_stays_inside_its_bands() {
             ),
         );
     }
+}
+
+/// Whether `row`'s document is on the disk, noted in `documents` — but for the one this gate writes
+/// itself just before, which is there whatever was checked out.
+fn is_here(row: &Row, documents: &mut absent_documents::Documents) -> bool {
+    let here = shared_resources::resolve(&root(), &row.path).is_file();
+    if row.path != shared_resources::ROW_PATH {
+        documents.insert(row.path.clone(), here);
+    }
+    here
+}
+
+/// How many of `documents` are not on the disk.
+fn absent(documents: &absent_documents::Documents) -> usize {
+    documents.values().filter(|&&here| !here).count()
 }
 
 /// The gate's counted half: each row's page interpreted once, here, and its command count held
@@ -1155,12 +1189,12 @@ fn count_the_witnesses(check: &Check) {
         let written = shared_resources::write(&root());
         println!("turn path: {} written", written.display());
     }
-    let (mut counted, mut missing) = (0_usize, 0_usize);
+    let mut counted = 0_usize;
+    let mut documents = absent_documents::Documents::new();
     let mut failures: Vec<String> = Vec::new();
     for row in &check.pages {
         let path = shared_resources::resolve(&root(), &row.path);
-        if !path.is_file() {
-            missing = missing.saturating_add(1);
+        if !is_here(row, &mut documents) {
             println!("  {} — absent, skipped", row.path);
             continue;
         }
@@ -1180,13 +1214,15 @@ fn count_the_witnesses(check: &Check) {
         failures.extend(complaint);
     }
     println!(
-        "turn path: counted only, {counted} witnesses counted, {} outside; {missing} page(s) absent",
-        failures.len()
+        "turn path: counted only, {counted} witnesses counted, {} outside; {} \
+         document(s) absent",
+        failures.len(),
+        absent(&documents)
     );
-    assert!(
-        missing < check.pages.len(),
-        "none of the check file's pages is here, so nothing was counted"
-    );
+    failures.extend(absent_documents::complaint(
+        &documents,
+        absent_documents::are_accepted(),
+    ));
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
@@ -1209,7 +1245,6 @@ fn witness_moved(row: &Row, commands: f64) -> Option<String> {
 struct Tally {
     banded: usize,
     judged: usize,
-    missing: usize,
     failures: Vec<String>,
 }
 
@@ -1638,6 +1673,36 @@ fn a_budget_leaves_the_readback_out() {
         ..Stages::default()
     };
     assert!((stages.budget() - 3.0).abs() < 1e-12);
+}
+
+/// **The document this gate writes does not stand for a checkout** (ADR 9783): beside it, a run whose
+/// every named document is absent is one that has no document.
+#[test]
+fn the_page_this_gate_writes_is_no_document_of_the_check_file() {
+    let row = |path: &str| Row {
+        path: path.to_owned(),
+        ..Row::default()
+    };
+    let mut documents = absent_documents::Documents::new();
+    is_here(&row(shared_resources::ROW_PATH), &mut documents);
+    assert!(documents.is_empty(), "{documents:?}");
+    assert!(!is_here(&row("doc/no-such-document.pdf"), &mut documents));
+    assert_eq!(absent(&documents), 1);
+    assert!(absent_documents::complaint(&documents, true).is_some());
+}
+
+/// A run under another profile than the bands' is refused before it measures anything (ADR 9455);
+/// `the_ignored_walk_refuses_and_requires_before_it_measures` (`tools/conformance`) holds that the walk asks.
+#[test]
+#[should_panic(expected = "REFUSED")]
+fn a_gate_under_another_profile_is_refused() {
+    refuse_another_profile("debug", "release");
+}
+
+/// The profile the bands are stated for is not refused.
+#[test]
+fn a_gate_under_the_bands_own_profile_is_not_refused() {
+    refuse_another_profile("release", "release");
 }
 
 /// **The witness is the counted half's whole verdict**, so it is held both ways (ADR 9366): a page

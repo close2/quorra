@@ -10,8 +10,9 @@
 //! **What this does not see is shared by the whole machine**: the last-level cache, the memory and
 //! the disk. The walks' own calibration and disk probes are what read those.
 //!
-//! Included by `#[path]`, beside `physical_cores.rs`, from `crates/viewer-ui/tests/launch_path.rs`
-//! and `crates/render-raster/tests/turn_path.rs`.
+//! Included by `#[path]`, beside `physical_cores.rs`, from `crates/viewer-ui/tests/launch_path.rs`,
+//! `crates/render-raster/tests/turn_path.rs`, and, for the windows' own launches,
+//! `crates/viewer-host/tests/toolkit_launch/mod.rs` and `crates/viewer-ui/tests/window_stages.rs`.
 
 use std::time::Duration;
 

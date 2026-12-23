@@ -908,6 +908,18 @@ struct Flex {
     calls: usize,
 }
 
+/// The name of the glyph being run, copied only by [`GlyphName::copied`], which a test counts.
+#[derive(Debug, Clone, Copy)]
+struct GlyphName<'r>(&'r str);
+
+impl GlyphName<'_> {
+    fn copied(self) -> String {
+        #[cfg(test)]
+        crate::cost::add("glyph names copied", 1);
+        self.0.to_owned()
+    }
+}
+
 /// One glyph's run: the interpreter's state, which section 6.4's order and chapter 8's
 /// sequences read.
 #[expect(
@@ -917,7 +929,7 @@ struct Flex {
 )]
 struct Run<'r, 's> {
     shared: &'r mut Shared<'s>,
-    glyph: &'r str,
+    glyph: GlyphName<'r>,
     glyph_at: usize,
     /// The numbers, each with whether its magnitude passes 32 000.
     stack: Vec<(f64, bool)>,
@@ -954,7 +966,7 @@ impl<'r, 's> Run<'r, 's> {
     fn new(shared: &'r mut Shared<'s>, glyph: &'r str, glyph_at: usize) -> Self {
         Self {
             shared,
-            glyph,
+            glyph: GlyphName(glyph),
             glyph_at,
             stack: Vec::with_capacity(MOST_ARGUMENTS),
             results: Vec::new(),
@@ -988,16 +1000,12 @@ impl<'r, 's> Run<'r, 's> {
             None => (None, self.glyph_at),
         };
         let offset = place.offset.saturating_add(self.shared.len_iv);
-        self.shared.judged.record(|| {
-            #[cfg(test)]
-            crate::cost::add("glyph names copied", 1);
-            Departure {
-                glyph: self.glyph.to_owned(),
-                subr,
-                at,
-                offset,
-                fault,
-            }
+        self.shared.judged.record(|| Departure {
+            glyph: self.glyph.copied(),
+            subr,
+            at,
+            offset,
+            fault,
         });
     }
 
@@ -1237,7 +1245,7 @@ impl<'r, 's> Run<'r, 's> {
                 self.fault(place, Fault::OtherSubrsAbsent);
             }
             if self.shared.first_use.is_none() {
-                self.shared.first_use = Some((self.glyph.to_owned(), self.glyph_at));
+                self.shared.first_use = Some((self.glyph.copied(), self.glyph_at));
             }
         }
         if matches!(entry, 0..=2) {

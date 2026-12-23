@@ -16,8 +16,9 @@
 //! its section in 3; one with any other failed test beside it is a failure. Run alone under
 //! `cargo test`, a run that judged nothing is red, never green.
 //!
-//! Included by `#[path]` from `crates/viewer-ui/tests/launch_path.rs` and
-//! `crates/render-raster/tests/turn_path.rs`.
+//! Included by `#[path]` from `crates/viewer-ui/tests/launch_path.rs`,
+//! `crates/render-raster/tests/turn_path.rs`, and, for the windows' own launches,
+//! `crates/viewer-host/tests/toolkit_launch/mod.rs` and `crates/viewer-ui/tests/window_stages.rs`.
 
 /// The words between a gate's name and its reason in the message of a run that judged nothing,
 /// which `tools/state.sh --judged-nothing` counts. Not the bare `NOT JUDGED` a single figure's

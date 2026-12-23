@@ -17,7 +17,8 @@
 #
 #   tools/batch.sh open  batch-1038-1043   # worktree at $BATCH_WORKTREE, guard on
 #   tools/batch.sh gates --merge           # the merge's tiers 2 and 3, one line per gate, into batch-gates.log
-#   tools/batch.sh gates --merge --clocks  # the same, with launch_path's and turn_path's clock rows taken (ADR 9366)
+#   tools/batch.sh gates --merge --clocks  # the same, with every clock row taken: launch_path's, turn_path's and the
+#                                          # windows' own launches, which a merge otherwise does not run (ADRs 9366, 9782)
 #   tools/batch.sh raster-examples         # CI's raster examples with --check under Xvfb (one gate of those)
 #   tools/batch.sh arms [<dir>]            # HEAD's six corpus arms, by page, once a batch (open runs it)
 #   tools/batch.sh export 1527 [--as head] [--seed dir] [--patch f]... [path]...  # a round's HEAD plus its own hunks
@@ -395,10 +396,13 @@ gates() {
     # beside four building lanes is not, and `tools/daily-clocks.sh` takes them once a day instead.
     # Without its variable each walk skips its clock measurements rather than taking them and
     # setting them aside, which is where the merge's wall clock went. `--clocks` asks for them, for
-    # a merge run on a machine drained for it.
-    local launch_clocks=() turn_clocks=()
+    # a merge run on a machine drained for it. The windows' launches hold no counted row, so without
+    # `--clocks` they are not run at all: beside four lanes they printed NOT JUDGED and passed,
+    # which read as a window nobody had slowed (ADR 9782). The log says that none was judged.
+    local launch_clocks=() turn_clocks=() clocks=
     if [ "${1:-}" = --clocks ]; then
         launch_clocks=(PDFVIEWER_LAUNCH_CLOCKS=1) turn_clocks=(PDFVIEWER_TURN_CLOCKS=1)
+        clocks=1
     fi
     cd "$wt"; : > "$log"; rm -f "$log".fail.* 2>/dev/null || true
     merge_round=$(git -C "$wt" rev-parse --abbrev-ref HEAD)
@@ -430,30 +434,45 @@ gates() {
     run t2-jpeg2000       cargo test --profile gates -p pdf-model --test jpeg2000 -- --nocapture
     run t2-transform-gate cargo test --profile gates -p quorra-transform --test gate -- --ignored --nocapture
     run t2-on_disk        cargo test --profile gates -p pdf-syntax --test on_disk -- --ignored --nocapture
+    # The script engine's own tests and its worker's, which no member's default features compile: the
+    # workspace's test run builds each of their files to nothing. CI's own line (ADR 4519), and in
+    # its profile: under `gates` each of the engine's test programs is linked by thin LTO (ADR 9784).
+    run t2-script_engine  cargo test -p pdf-script -p pdf-script-worker --features engine --no-fail-fast
+    # The sandbox worker in the profile of the three gates after it: the page-turn walk decodes its
+    # pages' images, the launch and the windows theirs, and each asks `require_the_sandbox` first.
+    run build-launch-sandbox cargo build --release -p pdf-sandbox --bins
     # `release`, not `gates`: the bands in `doc/checks/turn-path.toml` are a claim about the
     # profile a person runs, and the gate refuses to run under any other (ADRs 1513, 9455).
     run t2-turn_path      env "${turn_clocks[@]}" \
         cargo test --release -p render-raster --test turn_path -- --ignored --nocapture
     # Principle 2's launch path: `--release` for the reason `turn_path` is, its counted figures
     # judged on every merge and its clocks only under `--clocks` (ADR 9366, which retires ADR
-    # 1851's clock run at every merge). Its two workers in its own profile ahead of it: the
-    # sandbox's, which `require_the_sandbox` asks for, and the script stage's (ADR 1620); and the
-    # program that counts the launch's live heap (ADR 4533).
-    run build-launch-sandbox cargo build --release -p pdf-sandbox --bins
+    # 1851's clock run at every merge). Ahead of it, in its own profile, the script stage's worker
+    # (ADR 1620) and the program that counts the launch's live heap (ADR 4533).
     run build-launch-script  cargo build --release -p pdf-script-worker --features engine --bins --example script_first_run
     run build-launch-heap    cargo build --release -p viewer-ui --example launch_heap
     run t2-launch_path    env "${launch_clocks[@]}" \
         cargo test --release -p viewer-ui --test launch_path -- --ignored --nocapture
+    # The windows' own launches, which are clocks and nothing else: `--clocks` runs them, and the
+    # day's run (`tools/daily-clocks.sh`) judges them on `main` (ADR 9782).
+    #
     # The toolkit windows' launch, banded on both lanes by the harness the two crates share; its band
     # file `doc/checks/toolkit-launch.toml` spells this command line (ADR 2125). `--no-fail-fast`, so
-    # that a red GTK window does not leave Qt's unmeasured (round 1913's finding).
-    # The three clock gates above and here judge this machine's bands, from the directory under
-    # `doc/checks/machines` whose fingerprint is this machine's; a machine with none fails them by
-    # name, and `tools/bands.sh retake` takes its bands (ADR 2662).
-    run t2-toolkit_launch cargo test --release --no-fail-fast -p viewer-qt -p viewer-gtk --test launch_path -- --ignored --nocapture
-    # `quorra`'s own window stages and the panel's lists, read off its launch table on a display of
-    # the harness's own; its band file `doc/checks/window-stages.toml` spells this line (ADR 6238).
-    run t2-window_stages cargo test --release -p viewer-ui --test window_stages -- --ignored --nocapture
+    # that a red GTK window does not leave Qt's unmeasured. Then `quorra`'s own window stages and the
+    # panel's lists, read off its launch table on a display of the harness's own; its band file
+    # `doc/checks/window-stages.toml` spells this line (ADR 6238).
+    #
+    # The two clock gates above and the two here judge this machine's bands, from the directory
+    # under `doc/checks/machines` whose fingerprint is this machine's; a machine with none fails them
+    # by name, and `tools/bands.sh retake` takes its bands (ADR 2662).
+    if [ -n "$clocks" ]; then
+        run t2-toolkit_launch cargo test --release --no-fail-fast -p viewer-qt -p viewer-gtk --test launch_path -- --ignored --nocapture
+        run t2-window_stages cargo test --release -p viewer-ui --test window_stages -- --ignored --nocapture
+    else
+        echo "NO CLOCK ROW JUDGED by this merge: toolkit_launch and window_stages were not run, and" \
+            "launch_path and turn_path were held to their counted rows. tools/daily-clocks.sh judges" \
+            "the clocks of all of them once a day (ADRs 9366, 9782)" >> "$log"
+    fi
     # `release`, as CI's job builds them. The tree ceiling is a walk's 12 GiB, not a build's 8: the
     # release build of `raster-gpu`'s examples peaked at 7.85 GiB over the tree when it was measured,
     # inside a build's ceiling by too little to survive a heavier dependency (ADR 1575).
@@ -476,7 +495,8 @@ gates() {
     run t3-awkward        cargo test --profile gates -p viewer-confined --test awkward_classes -- --ignored --nocapture
     echo "ALL GATES DONE — $(grep -c 'exit=0' "$log") of $(grep -cE 'exit=' "$log") green," \
         "$(awk '{ for (i = 1; i <= NF; i++) if ($i ~ /^wall=/) { sub(/^wall=/, "", $i); sub(/s$/, "", $i); t += $i } }
-                END { print t + 0 }' "$log") s of gate wall time" >> "$log"
+                END { print t + 0 }' "$log") s of gate wall time;" \
+        "$([ -n "$clocks" ] && echo 'clock rows asked for' || echo 'no clock row judged (tools/daily-clocks.sh)')" >> "$log"
     [ -n "$onto_the_log" ] || tail -1 "$log"
 }
 
@@ -678,11 +698,15 @@ check_batch() {
     [ -z "$found" ] || { printf '%s\n' "$found" | sed 's/^/    /'; bad=1; }
 
     # A round's scratch instrumentation left in a source a sibling builds: a `TMPFRAME`-shaped
-    # timer, or a name carrying a round's own number (`r1234`). One stayed in a sibling's path for
-    # a whole round last batch and broke three clippy runs. `TMPDIR` is the environment's own name
-    # and is not scratch; this function's source is left out, because it has to spell both shapes.
-    found=$(grep -rnIE '\bTMP[A-Z]+\b|\br1[0-9]{3}\b' crates raster tools --exclude-dir=target 2>/dev/null |
-        grep -v '^tools/batch\.sh:' | grep -vE '\bTMPDIR\b' || true)
+    # timer, or a name carrying a round's own number (`r1234`, `r1234_timer`), whatever its first
+    # digit. One stayed in a sibling's path for a whole round last batch and broke three clippy runs.
+    # `TMPDIR` is the environment's own name and `OFlags::TMPFILE` the kernel's, and neither is
+    # scratch. Left out by path, each because it has to spell the shape: this file; the conformance crate's four that plant a round's scratch
+    # path; and the three of `pdf-signature` whose certificates carry such a name in the bytes their
+    # issuer signed.
+    found=$(grep -rnIE '\bTMP[A-Z]+\b|(^|[^[:alnum:]])r[1-9][0-9]{3}([^[:alnum:]]|$)' crates raster tools --exclude-dir=target 2>/dev/null |
+        grep -vE '^(tools/batch\.sh|tools/conformance/(src/pointers|tests/(batch|evidence|state_sections))\.rs|crates/pdf-signature/src/(timestamp|trusted_list/(determination|time_stamp))/tests\.rs):' |
+        grep -vE '\b(TMPDIR|OFlags::TMPFILE)\b' || true)
     printf 'scratch identifier in a source    %s\n' "$([ -z "$found" ] && echo none || echo "$(printf '%s\n' "$found" | wc -l) line(s)")"
     [ -z "$found" ] || { printf '%s\n' "$found" | cut -c1-140 | sed 's/^/    /'; bad=1; }
 

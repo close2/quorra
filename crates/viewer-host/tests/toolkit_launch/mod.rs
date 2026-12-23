@@ -41,7 +41,9 @@
 //! - **Pinned to the machine's fastest cores** where it has two classes of them, with rayon given
 //!   that many threads — `launch_path`'s derivation and its reason (`doc/environment.md`).
 //! - **Judged only on a machine at or under one runnable task per physical core**, measured before
-//!   and after the run; above it every figure is printed and none judged, as `launch_path` does.
+//!   and after the run; above it every figure is printed, none is judged, and the run ends
+//!   `NOT JUDGED`, a failed test and not a pass (ADR 9782). So a merge beside other builds does not
+//!   run it: `tools/daily-clocks.sh` does, once a day on drained processors.
 //!
 //! # Running it
 //!
@@ -63,12 +65,18 @@ use std::time::{Duration, Instant};
 mod launch_machine;
 mod x_lock;
 
-use launch_machine::{Display, load, the_load_ceiling, the_performance_cores};
+use launch_machine::{Display, Load, Verdict, clock_row, the_performance_cores};
 
 #[path = "../../../../tools/conformance/test-support/gpu_lock.rs"]
 mod gpu_lock;
 #[path = "../../../../tools/conformance/test-support/machine_bands.rs"]
 mod machine_bands;
+#[path = "../../../../tools/conformance/test-support/not_judged.rs"]
+mod not_judged;
+#[path = "../../../../tools/conformance/test-support/own_processors.rs"]
+mod own_processors;
+#[path = "../../../../tools/conformance/test-support/physical_cores.rs"]
+mod physical_cores;
 
 /// Fresh processes per lane, and the figure is their minimum — `launch_path`'s count.
 const SAMPLES: usize = 9;
@@ -320,16 +328,10 @@ fn bands(file: &str, name: &str) -> Result<Vec<Band>, String> {
         .ok_or_else(|| format!("doc/checks/toolkit-launch.toml has no [[window]] named {name}"))
 }
 
-/// Launches `window` on both lanes and prints every sample and each minimum beside its band.
-///
-/// # Errors
-///
-/// Where a judged minimum is outside its band, where a figure and a band do not match one to one,
-/// or where the display, the band file or a launch could not be had — each in a sentence.
 /// Fails the gate if this build cannot reach the sandboxed image decoder.
 ///
-/// The windows this harness launches decode `CCITTFaxDecode`, `JBIG2Decode` and `JPXDecode` images
-/// through a separate program that Cargo does not build when it tests this crate (trap 10). A launch
+/// The windows this harness launches decode `DCTDecode`, `CCITTFaxDecode`, `JBIG2Decode` and
+/// `JPXDecode` images through a separate program that Cargo does not build when it tests this crate (trap 10). A launch
 /// that cannot decode an image is a *faster* launch, so without this the figures would improve
 /// silently on a build that draws less (trap 16, ADR 0557), as `viewer-ui`'s launch gate says.
 pub(crate) fn require_the_sandbox() -> Result<(), String> {
@@ -340,6 +342,16 @@ pub(crate) fn require_the_sandbox() -> Result<(), String> {
     })
 }
 
+/// Launches `window` on both lanes and prints every sample and each minimum beside its band.
+///
+/// # Errors
+///
+/// Where a judged minimum is outside its band, where a figure and a band do not match one to one,
+/// or where the display, the band file or a launch could not be had — each in a sentence.
+///
+/// # Panics
+///
+/// Where nothing failed and nothing was judged, with `not_judged`'s line (ADRs 3958, 9782).
 pub(crate) fn hold(window: &Window) -> Result<(), String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let binary =
@@ -347,9 +359,8 @@ pub(crate) fn hold(window: &Window) -> Result<(), String> {
     let document = root.join(DOCUMENT);
     let display = Display::start()?;
     let cores = the_performance_cores();
-    let ceiling = the_load_ceiling();
     println!(
-        "toolkit launch: {} ({}), {} on {}, pinned to {}, load ceiling {ceiling}",
+        "toolkit launch: {} ({}), {} on {}, pinned to {}",
         window.name,
         binary.display(),
         DOCUMENT,
@@ -358,7 +369,7 @@ pub(crate) fn hold(window: &Window) -> Result<(), String> {
             .as_deref()
             .unwrap_or("nothing — one class of core, or no taskset"),
     );
-    let before = load();
+    let load = Load::before_the_launches();
     let mut samples: Vec<(Lane, Figures)> = Vec::new();
     for _ in 0..SAMPLES {
         for lane in Lane::BOTH {
@@ -373,7 +384,7 @@ pub(crate) fn hold(window: &Window) -> Result<(), String> {
             samples.push((lane, figures));
         }
     }
-    let after = load();
+    let load = load.and_after_them();
     // The clock bands are this machine's, found by its fingerprint, whose device is the adapter
     // the windows said they drew on — so they are read after the launches (ADR 2662).
     let adapter = ADAPTER
@@ -382,17 +393,11 @@ pub(crate) fn hold(window: &Window) -> Result<(), String> {
     let file = machine_bands::for_this_machine(&root, "toolkit-launch", adapter)?;
     println!("toolkit launch: clock bands from {}", file.said);
     let bands = bands(&file.text, window.name)?;
-    let judged = before <= ceiling && after <= ceiling;
-    println!(
-        "toolkit launch: load {before:.2} before and {after:.2} after, {}",
-        if judged {
-            "judged"
-        } else {
-            "above the ceiling, so printed and NOT JUDGED"
-        }
-    );
+    let quiet = load.is_quiet();
+    println!("toolkit launch: {}", load.whether_judged());
     let mut failures: Vec<String> = Vec::new();
     let mut measured: Vec<String> = Vec::new();
+    let mut judged = 0_usize;
     for lane in Lane::BOTH {
         let mine: Vec<Figures> = samples
             .iter()
@@ -420,9 +425,22 @@ pub(crate) fn hold(window: &Window) -> Result<(), String> {
                 continue;
             };
             gate_ratchet::band(&format!("{} {key}", window.name), least, low, high);
-            if judged && !(low..=high).contains(&least) {
+            let verdict = if !quiet {
+                "not judged"
+            } else if (low..=high).contains(&least) {
+                "inside"
+            } else {
                 failures.push(format!("{key}: {least:.1} outside {low} .. {high}"));
-            }
+                "OUTSIDE"
+            };
+            judged = judged.saturating_add(usize::from(quiet));
+            clock_row(
+                "toolkit_launch",
+                &format!("{} {key}", window.name),
+                least,
+                Some((low, high)),
+                verdict,
+            );
         }
     }
     for (named, _, _) in &bands {
@@ -431,10 +449,12 @@ pub(crate) fn hold(window: &Window) -> Result<(), String> {
         }
     }
     drop(display);
-    if failures.is_empty() {
-        Ok(())
-    } else {
-        Err(format!("{}'s launch: {}", window.name, failures.join("; ")))
+    match load.verdict(judged, &failures) {
+        Verdict::Held => Ok(()),
+        Verdict::Moved(said) => Err(format!("{}'s launch: {said}", window.name)),
+        Verdict::NotJudged(why) => {
+            not_judged::fail(&format!("toolkit launch: {}", window.name), &why)
+        }
     }
 }
 

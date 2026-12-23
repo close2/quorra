@@ -1,10 +1,10 @@
 //! `tools/daily-clocks.sh` waits for drained processors and writes the day's clock verdict (ADR
-//! 9366, ADR 9415, ADR 9805).
+//! 9366, ADR 9415, ADR 9782, ADR 9805).
 //!
 //! The script's walks need `main`, the graphics device and an idle machine, which no test here has;
 //! what is held here is the half that decides: which processes and which load the drain waits on,
-//! and what the record says — its verdict, its rows and its merge range — from two walks' output.
-//! The rows are the lines the two harnesses print, so their prefix is read out of the harnesses
+//! what the record says — its verdict, its rows and its merge range — from the walks' output, and
+//! which walks a run is made of. The rows are the lines the harnesses print, so their prefix is read out of the harnesses
 //! too, and a harness that renamed its line fails here rather than leaving the record empty.
 
 #![cfg(unix)]
@@ -109,23 +109,92 @@ impl Planted {
         self.file("after", &after);
     }
 
-    /// `record` over two planted walks' output and exits, into this directory.
+    /// `record` over the planted output and exits of `launch_path` and `turn_path`, into this
+    /// directory.
     fn record(&self, launch: (&str, i32), turn: (&str, i32)) -> (Output, String) {
+        self.record_of(&[
+            ("launch_path", launch.0, launch.1),
+            ("turn_path", turn.0, turn.1),
+        ])
+    }
+
+    /// `record` over each walk's name, planted output and exit, into this directory.
+    fn record_of(&self, walks: &[(&str, &str, i32)]) -> (Output, String) {
         let into = self.directory.join("record.md");
-        let output = Command::new("bash")
+        let mut command = Command::new("bash");
+        command
             .arg(repository_root().join("tools/daily-clocks.sh"))
             .arg("record")
-            .arg(self.file("launch.log", launch.0))
-            .arg(launch.1.to_string())
-            .arg(self.file("turn.log", turn.0))
-            .arg(turn.1.to_string())
-            .arg(&into)
+            .arg(&into);
+        for &(name, said, exit) in walks {
+            command
+                .args(["--walk", name])
+                .arg(self.file(&format!("{name}.log"), said))
+                .arg(exit.to_string());
+        }
+        let output = command
             .args(["--from", "HEAD", "--load", "0.40 0.80 1.20"])
             .args(["--on", "processors 0-15, planted"])
             .output()
             .expect("bash runs tools/daily-clocks.sh");
         let record = std::fs::read_to_string(&into).unwrap_or_default();
         (output, record)
+    }
+
+    /// A repository of two commits on `main`, and the two.
+    fn two_commits(&self) -> (PathBuf, [String; 2]) {
+        let tree = self.directory.join("tree");
+        std::fs::create_dir_all(&tree).expect("a planted tree");
+        let git = |arguments: &[&str]| {
+            let output = Command::new("git")
+                .current_dir(&tree)
+                .args([
+                    "-c",
+                    "user.name=planted",
+                    "-c",
+                    "user.email=planted@example.org",
+                ])
+                .args([
+                    "-c",
+                    "commit.gpgsign=false",
+                    "-c",
+                    "core.hooksPath=/dev/null",
+                ])
+                .args(arguments)
+                .output()
+                .expect("git runs");
+            assert!(output.status.success(), "{arguments:?}: {}", text(&output));
+            String::from_utf8_lossy(&output.stdout).trim().to_owned()
+        };
+        git(&["init", "-q", "-b", "main"]);
+        let commits = ["one", "two"].map(|subject| {
+            git(&["commit", "-q", "--allow-empty", "-m", subject]);
+            git(&["rev-parse", "HEAD"])
+        });
+        (tree, commits)
+    }
+
+    /// `--dry-run` over the repository `tree` and the records in `records`, on processors 0 to 15 of
+    /// 32, which are idle and this account's own.
+    fn dry_run(&self, tree: &Path, records: &Path) -> Output {
+        self.processors_busy(0);
+        Command::new("bash")
+            .arg(repository_root().join("tools/daily-clocks.sh"))
+            .arg("--dry-run")
+            .arg("--tree")
+            .arg(tree)
+            .arg("--records")
+            .arg(records)
+            .env("DAILY_CLOCKS_PS", self.file("ps", ""))
+            .env(
+                "DAILY_CLOCKS_LOADAVG",
+                self.file("loadavg", "0.1 0.1 0.1 1/100 200\n"),
+            )
+            .env("DAILY_CLOCKS_SLICES", self.slices(Some("16-47")))
+            .env("DAILY_CLOCKS_ALLOWED", "0-31")
+            .env("DAILY_CLOCKS_STAT", &self.directory)
+            .output()
+            .expect("bash runs tools/daily-clocks.sh")
     }
 }
 
@@ -298,10 +367,10 @@ fn without_processors_of_its_own_the_run_judges_the_whole_machine_and_says_so() 
     }
 }
 
-/// **The walks read the variables the script hands them** (ADR 9805): both harnesses take their load
-/// and ceiling from `own_processors.rs`, and it names the two the script sets.
+/// **The walks read the variables the script hands them** (ADR 9805): every harness takes its load and
+/// ceiling from `own_processors.rs`, and it names the two the script sets.
 #[test]
-fn both_walks_read_the_processors_and_the_ceiling_the_script_hands_them() {
+fn every_walk_reads_the_processors_and_the_ceiling_the_script_hands_it() {
     let read = |path: &str| {
         std::fs::read_to_string(repository_root().join(path)).expect("the file is in the tree")
     };
@@ -320,12 +389,115 @@ fn both_walks_read_the_processors_and_the_ceiling_the_script_hands_them() {
     for harness in [
         "crates/viewer-ui/tests/launch_path.rs",
         "crates/render-raster/tests/turn_path.rs",
+        // What the two toolkit windows' launches and `window_stages` share.
+        "crates/viewer-host/tests/toolkit_launch/launch_machine.rs",
     ] {
         assert!(
             read(harness).contains("own_processors::handed()"),
             "{harness} does not ask which processors it was handed"
         );
     }
+}
+
+/// **A walk on some of the processors finds the bands of the whole machine** (ADR 9782): `taskset`
+/// narrows the affinity mask the bands' fingerprint counts, so every walk would have failed for want
+/// of a machine directory; the script states the count it read before `taskset`, and
+/// `machine_bands.rs` reads it. The dry run plants processors 0 to 31 for the account and hands the
+/// walks 0 to 15.
+#[test]
+fn a_walk_is_told_how_many_processors_its_machine_s_bands_are_filed_under() {
+    let planted = Planted::new("fingerprint");
+    let (tree, _) = planted.two_commits();
+    let dry = planted.dry_run(&tree, &planted.directory.join("records"));
+    let said = text(&dry);
+    assert_eq!(dry.status.code(), Some(0), "{said}");
+    let walks: Vec<&str> = said
+        .lines()
+        .filter(|line| line.contains("would walk, alone"))
+        .collect();
+    assert!(!walks.is_empty(), "{said}");
+    for walk in walks {
+        assert!(
+            walk.contains("PDFVIEWER_CLOCK_MACHINE_PROCESSORS=32 taskset -c 0-15 cargo test"),
+            "{walk}"
+        );
+    }
+    let bands = std::fs::read_to_string(
+        repository_root().join("tools/conformance/test-support/machine_bands.rs"),
+    )
+    .expect("the file is in the tree");
+    assert!(
+        bands.contains("\"PDFVIEWER_CLOCK_MACHINE_PROCESSORS\""),
+        "no fingerprint reads the count the script states"
+    );
+}
+
+/// The walks of each gate `tools/bands.sh` retakes the bands of, as the arguments that name them.
+const WALKS: [(&str, &[&str]); 4] = [
+    ("launch", &["-p viewer-ui --test launch_path"]),
+    ("turn", &["-p render-raster --test turn_path"]),
+    (
+        "toolkit",
+        &[
+            "-p viewer-qt --test launch_path",
+            "-p viewer-gtk --test launch_path",
+        ],
+    ),
+    ("window", &["-p viewer-ui --test window_stages"]),
+];
+
+/// **The day's run walks every gate that has clock bands** (ADR 9782): each gate of `tools/bands.sh`'s
+/// `gate_args` is a walk of `--dry-run`'s plan, and a gate added there without one fails here.
+#[test]
+fn the_day_walks_every_gate_whose_bands_are_retaken() {
+    let planted = Planted::new("every-gate");
+    let (tree, _) = planted.two_commits();
+    let said = text(&planted.dry_run(&tree, &planted.directory.join("records")));
+    let bands = std::fs::read_to_string(repository_root().join("tools/bands.sh"))
+        .expect("the script is in the tree");
+    let gates: Vec<&str> = bands
+        .lines()
+        .skip_while(|line| !line.starts_with("gate_args() {"))
+        .take_while(|line| *line != "}")
+        .filter_map(|line| line.trim().split_once(") args=("))
+        .map(|(gate, _)| gate)
+        .collect();
+    let named: Vec<&str> = WALKS.iter().map(|&(gate, _)| gate).collect();
+    assert_eq!(
+        gates, named,
+        "tools/bands.sh's gates are not the ones this test knows the walks of"
+    );
+    for (gate, walks) in WALKS {
+        for walk in walks {
+            assert!(
+                said.lines().any(|line| line.contains("would walk, alone")
+                    && line.contains(&format!("cargo test --release {walk} -- "))),
+                "no walk of the day is {gate}'s `{walk}`: {said}"
+            );
+        }
+    }
+}
+
+/// **A day's second record is the newest of the two**: it carries its time behind the date, and `-`
+/// sorts below the `.` of the first one's extension.
+#[test]
+fn the_next_day_starts_from_the_second_record_of_a_day() {
+    let planted = Planted::new("second-record");
+    let (tree, [first, second]) = planted.two_commits();
+    let records = planted.directory.join("records");
+    std::fs::create_dir_all(&records).expect("a planted directory");
+    for (name, commit) in [("2026-12-21.md", &first), ("2026-12-21-1430.md", &second)] {
+        std::fs::write(
+            records.join(name),
+            format!("# The clock rows\n\nTree: `main` at `{commit}` (planted).\n"),
+        )
+        .expect("a planted record");
+    }
+    let said = text(&planted.dry_run(&tree, &records));
+    assert!(
+        said.contains("the day's merges ") && said.contains(", 0 commit(s)"),
+        "the range does not start at the second record's commit: {said}"
+    );
 }
 
 const LAUNCH_INSIDE: &str = "launch-path: calibration 1.0 ms\n\
@@ -418,10 +590,71 @@ fn a_day_that_judged_no_clock_row_is_not_judged() {
     );
 }
 
-/// **The record's rows are the lines the two harnesses print**: each harness prints its clock rows
-/// behind the prefix the script reads, naming its own walk in the row's first cell.
+const WINDOW_UNJUDGED: &str = "window stages: load 40.00 before and 41.00 after, against 32, above the \
+    ceiling, so printed and NOT JUDGED\n\
+    clock row: | window_stages | window_ms | 80.00 ms | 60.00 .. 90.00 | not judged |\n\
+    window stages: the run is NOT JUDGED \u{2014} load 40.00 before and 41.00 after, against 32\n";
+
+/// **A walk that judged nothing beside walks that did is named, and the day is not green** (ADR
+/// 9782): the verdict of three other walks says nothing about how long a window takes to open. The
+/// same holds of a walk that exited green and printed no judged row.
 #[test]
-fn both_harnesses_print_the_rows_the_record_reads() {
+fn a_walk_that_judged_nothing_keeps_the_day_from_green_and_is_named() {
+    let planted = Planted::new("partly");
+    for (said, exit) in [(WINDOW_UNJUDGED, 3), ("test result: ok. 1 passed\n", 0)] {
+        let (output, record) = planted.record_of(&[
+            ("launch_path", LAUNCH_INSIDE, 0),
+            ("turn_path", TURN_INSIDE, 0),
+            ("window_stages", said, exit),
+        ]);
+        assert_eq!(output.status.code(), Some(3), "{}", text(&output));
+        assert!(
+            record.contains("**PARTLY JUDGED** — 3 clock row(s) judged, 0 outside"),
+            "{record}"
+        );
+        assert!(
+            record.contains("Left unjudged, so nothing is said of it today: window_stages."),
+            "{record}"
+        );
+    }
+    let (output, record) = planted.record_of(&[
+        ("launch_path", LAUNCH_INSIDE, 0),
+        ("window_stages", WINDOW_UNJUDGED, 3),
+        ("turn_path", TURN_INSIDE, 101),
+    ]);
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    assert!(record.contains("**RED** — "), "{record}");
+    assert!(
+        record.contains("- `window_stages`: window stages: the run is NOT JUDGED"),
+        "{record}"
+    );
+}
+
+/// **The record's rows are the lines the harnesses print**: each prints its clock rows behind the
+/// prefix the script reads, naming its own walk in the row's first cell.
+#[test]
+fn every_harness_prints_the_rows_the_record_reads() {
+    let read = |path: &str| {
+        std::fs::read_to_string(repository_root().join(path)).expect("the harness is in the tree")
+    };
+    assert!(
+        read("crates/viewer-host/tests/toolkit_launch/launch_machine.rs")
+            .contains("\"clock row: | {walk} | {figure} | "),
+        "the windows' harnesses print no `clock row: ` line"
+    );
+    for (harness, walk) in [
+        (
+            "crates/viewer-host/tests/toolkit_launch/mod.rs",
+            "toolkit_launch",
+        ),
+        ("crates/viewer-ui/tests/window_stages.rs", "window_stages"),
+    ] {
+        let source = read(harness);
+        assert!(
+            source.contains("clock_row(") && source.contains(&format!("\"{walk}\",")),
+            "{harness} prints no row of {walk}"
+        );
+    }
     for (harness, walk) in [
         ("crates/viewer-ui/tests/launch_path.rs", "launch_path"),
         ("crates/render-raster/tests/turn_path.rs", "turn_path"),

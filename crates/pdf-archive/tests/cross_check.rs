@@ -48,7 +48,7 @@
 //! tools/bounded.sh -- cargo test --profile gates -p pdf-archive --test cross_check -- --ignored --nocapture
 //! ```
 
-// no sandbox worker: a `Do` selects its XObject before the image is decoded, and neither machine's selection moves with whether `CCITTFaxDecode`, `JBIG2Decode` or `JPXDecode` can be run; what the worker changes is what the image draws, which is not what this gate reads (`tools/conformance/tests/sandbox_gates.rs`).
+// no sandbox worker: a `Do` selects its XObject before the image is decoded, and neither machine's selection moves with whether `DCTDecode`, `CCITTFaxDecode`, `JBIG2Decode` or `JPXDecode` can be run; what the worker changes is what the image draws, which is not what this gate reads (`tools/conformance/tests/sandbox_gates.rs`).
 
 #![expect(
     clippy::print_stdout,

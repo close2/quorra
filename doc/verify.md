@@ -161,8 +161,8 @@ PDFVIEWER_TURN_CLOCKS=1 cargo test --release -p render-raster --test turn_path -
   # launch gate's calibration probe, judged under `release` only. ADR 1513. A child
   # is judged only on a quiet device too: amdgpu's `gpu_busy_percent`, averaged over half a second
   # before the child and after it, at or under the check file's `device_busy_percent`; above it the
-  # row prints "not judged (device N% busy against T%)" and the run exits 0, as it does over the
-  # load ceiling; a device with no such counter is printed unread (ADR 1537). A band is a claim
+  # row prints "not judged (device N% busy against T%)", as it does over the load ceiling, and a run
+  # that judged no row at all fails as `NOT JUDGED` (ADR 3958); a device with no such counter is printed unread (ADR 1537). A band is a claim
   # about the device's clock: each figure prints its residency per `pp_dpm_sclk` level, a row whose
   # figure the lowest level moves states `<figure>_lowest_ms` and `<figure>_raised_mhz` beside its
   # band, a figure wholly at the lowest level is judged against the first, and one whose clock moved
@@ -543,9 +543,13 @@ PDFVIEWER_LAUNCH_CLOCKS=1 cargo test --release -p viewer-ui --test launch_path -
   # move — bytes, read calls, instructions, memory — in seconds on any machine. The figures that
   # are wall clocks are claims about *a machine*, and this is how they are asked for: fresh
   # processes a figure, pinned, each carrying its own calibration and disk probes, every duration
-  # less the time its thread spent waiting for a processor. It prints `NOT JUDGED` and exits 0
-  # where the machine is not the one the bands describe, naming the probe that said so — a boost
-  # clock held below its rating is one. `doc/questions/A29` (options 1 and 2), ADRs 0916 and 0917.
+  # less the time its thread spent waiting for a processor. A figure is
+  # not judged where the machine is not the one the bands describe, naming the probe that said so — a
+  # boost clock held below its rating is one — and a run that judged none fails as `NOT JUDGED`.
+  # A row whose document is not on the disk fails this gate and `turn_path` by its path:
+  # `git submodule update --init doc/pdf.js doc/specs` checks them out, and
+  # `PDFVIEWER_CLOCK_GATES_WITHOUT_DOCUMENTS=1` accepts a checkout that has some of them (ADR 9783).
+  # `doc/questions/A29` (options 1 and 2), ADRs 0916 and 0917.
 
 cargo run --release -p pdf-model     --example open_cost -- [file.pdf]
   # where the *launch path's* document half goes: §7.5's xref, the page tree, §12.3.3's outline,
@@ -1682,7 +1686,7 @@ cargo run --profile gates -p pdf-model --example window_lexer_spike -- <pdf> 0 w
   # Road D's sink, as an experiment: a `Lexer` fed from a fixed window instead of a `Vec`.
 cargo run --release -p pdf-render --example area_bench -- [runs]
   # What [`pdf_render::Image::area_averaged`] costs, against the serial shape it replaced.
-cargo run --release -p pdf-archive-convert --example r1175_separation_pixels
+cargo run --release -p pdf-archive-convert --example separation_pixels
   # What choosing one definition of an ink over another does to the page, on the corpus witnesses.
 cargo run --release -p pdf-vfs --example faces_on_the_port
   # What `doc/todo/59`'s resource port costs and what it buys, measured on the documents that named

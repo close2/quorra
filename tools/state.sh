@@ -618,8 +618,9 @@ section_launch() {
 }
 
 # The toolkit windows' launch on both lanes, banded in doc/checks/toolkit-launch.toml by the harness
-# the two crates share (ADR 2125); the merge's `t2-toolkit_launch` runs the same command in a clock
-# hold of its own. The harness starts its own X server.
+# the two crates share (ADR 2125); `tools/daily-clocks.sh` judges both once a day, and `quorra`'s window
+# beside them (ADR 9782). On a machine over the load ceiling each prints its figures and fails as NOT
+# JUDGED. The harness starts its own X server.
 section_toolkit_launch() {
     run "the Qt window's launch (both lanes, doc/checks/toolkit-launch.toml)" \
         '^toolkit launch' \
@@ -1149,6 +1150,8 @@ section_gates_cost() {
     for name in $named; do
         grep -qE "^$name +exit=" "$log" || unrun="$unrun $name"
     done
+    # A merge without `--clocks` leaves the windows' launches out by rule, and its log says so.
+    grep -E '^NO CLOCK ROW JUDGED' "$log" | tail -1 || true
     for name in $unrun; do
         printf '  %-24s no line in this log\n' "$name"
     done

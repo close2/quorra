@@ -14,7 +14,8 @@
 # **Each figure is the minimum of nine fresh launches per lane, the lanes interleaved, each window
 # pinned to the fastest cores on a display of the harness's own**, on `doc/PDF20_AN001-BPC.pdf` —
 # the drive's small page, the one ADR 2071 measured on — with a warm page cache. A run above one
-# runnable task per physical core prints its figures and judges none.
+# runnable task per physical core prints its figures, judges none and fails as `NOT JUDGED`, so
+# `tools/daily-clocks.sh` runs it once a day and a merge only under `--clocks` (ADR 9782).
 #
 # **Every band is `launch-path.toml`'s clock rule over three runs of the gate in one hold**: the
 # smallest of the three × 0.85 to the largest × 1.20, rounded outward to a tenth of a millisecond

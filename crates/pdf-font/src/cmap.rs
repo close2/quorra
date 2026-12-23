@@ -254,6 +254,16 @@ struct Span {
     first: u32,
 }
 
+impl Span {
+    /// Whether every code of the run is below `code`: how a search passes a run over, and what a
+    /// test counts (ADR 9781).
+    fn ends_before(self, code: u32) -> bool {
+        #[cfg(test)]
+        crate::cost::add("cmap spans compared", 1);
+        self.high < code
+    }
+}
+
 impl Mapping {
     /// What this mapping holds, in bytes, from its lengths (ADR 4487).
     fn resident_bytes(&self) -> usize {
@@ -284,11 +294,9 @@ impl Mapping {
         }
         // The spans are disjoint and sorted, so the one that can hold the code is the first
         // whose last code is not below it.
-        let span = self.spans.get(self.spans.partition_point(|span| {
-            #[cfg(test)]
-            SPANS_COMPARED.with(|compared| compared.set(compared.get().saturating_add(1)));
-            span.high < code
-        }))?;
+        let span = self
+            .spans
+            .get(self.spans.partition_point(|span| span.ends_before(code)))?;
         if span.low > code {
             return None;
         }
@@ -1295,7 +1303,7 @@ fn selector_of(target: &Token<'_>, bf: bool) -> Option<u32> {
 mod tests {
     use std::fmt::Write as _;
 
-    use super::{CMap, Code, Mapping, SPANS_COMPARED};
+    use super::{CMap, Code, Mapping};
 
     /// The example of §9.7.5.4, reduced to the parts that decide a mapping.
     const SHIFT_JIS: &[u8] = b"
@@ -1629,10 +1637,10 @@ mod tests {
 
     /// Review 2492's U07: 2^15 ranges (`MAX_RANGES`) of two codes each, and 2^10 codes asked of
     /// the last. Walked in file order, each code was 2^15 comparisons; bisected spans are at most
-    /// sixteen (ADR 5928), counted by the comparisons themselves (ADR 8742).
+    /// sixteen (ADR 5928), counted by the comparisons themselves (ADR 9781).
     #[test]
     fn a_code_in_the_last_of_many_ranges_is_found_by_bisection() {
-        const CODES: usize = 1 << 10;
+        const CODES: u64 = 1 << 10;
         let mut text = String::from(
             "1 begincodespacerange <0000> <FFFF> endcodespacerange\n32768 begincidrange\n",
         );
@@ -1642,15 +1650,14 @@ mod tests {
         }
         text.push_str("endcidrange\n");
         let map = CMap::parse(text.as_bytes(), None);
-        let before = SPANS_COMPARED.with(std::cell::Cell::get);
-        for _ in 0..CODES {
-            assert_eq!(map.cid(map.next_code(&[0xFF, 0xFF])), Some(0xFFFF));
-        }
-        let compared = SPANS_COMPARED
-            .with(std::cell::Cell::get)
-            .saturating_sub(before);
+        let ((), compared) = crate::cost::of("cmap spans compared", || {
+            for _ in 0..CODES {
+                assert_eq!(map.cid(map.next_code(&[0xFF, 0xFF])), Some(0xFFFF));
+            }
+        });
+        // A search that compares no span answers from somewhere this does not count.
         assert!(
-            compared <= CODES * 16,
+            (CODES..=CODES * 16).contains(&compared),
             "{compared} comparisons for {CODES} codes over 2^15 spans"
         );
     }
@@ -1905,11 +1912,4 @@ mod tests {
         assert!(!again.damaged(), "{sections}");
         assert!(map.reads_alike(&again), "{sections}");
     }
-}
-
-#[cfg(test)]
-thread_local! {
-    /// The spans [`Mapping::get`] compared a code with on this thread: the instrument U07's test
-    /// counts with (ADR 7885).
-    static SPANS_COMPARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }

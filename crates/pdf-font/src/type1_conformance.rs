@@ -1045,7 +1045,7 @@ fn tokens(
         }
         // A procedure defined with `readstring` in it reads charstrings, whatever it is called.
         if matches!(&item, Item::Word(word) if word == b"readstring")
-            && let Some(name) = brackets.procedure_being_defined(&out)
+            && let Some(name) = brackets.procedure_being_defined(Tokens(&out))
         {
             readers.insert(name);
         }
@@ -1107,7 +1107,7 @@ impl Brackets {
 
     /// The name of the procedure whose body the last tokens of `out` are, where they open with
     /// `/name {`; asked for once a procedure, since its name is then known.
-    fn procedure_being_defined(&mut self, out: &[Token]) -> Option<Vec<u8>> {
+    fn procedure_being_defined(&mut self, out: Tokens<'_>) -> Option<Vec<u8>> {
         match &out.get(self.defining.take()?)?.item {
             Item::Literal(name) => Some(name.clone()),
             _ => None,

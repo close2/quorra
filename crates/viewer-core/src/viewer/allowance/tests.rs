@@ -114,6 +114,21 @@ fn shown(bytes: Vec<u8>) -> (Viewer, Vec<Event>) {
     (viewer, events)
 }
 
+/// Every event of one press and release in the middle of the page.
+fn clicked(viewer: &mut Viewer) -> Vec<Event> {
+    [PointerAction::Pressed, PointerAction::Released]
+        .into_iter()
+        .flat_map(|action| {
+            viewer
+                .handle(Command::Pointer {
+                    at: (200.0, 200.0),
+                    action,
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
 /// The decoded bytes a list of events carries, file by file.
 fn carried(events: &[Event]) -> Vec<usize> {
     events
@@ -146,10 +161,16 @@ fn cuts(events: &[Event]) -> Vec<&str> {
 
 /// Asserts that `events` carry [`HELD`] files of [`NAMED`] and one sentence counting the rest.
 fn one_budget(events: &[Event], files: &str) {
+    one_budget_after(events, 0, files);
+}
+
+/// Asserts that `events` carry [`HELD`] files, the first `before` of them outside the list of
+/// [`NAMED`], and one sentence counting those of the list left out.
+fn one_budget_after(events: &[Event], before: usize, files: &str) {
     assert_eq!(carried(events), [SHARED; HELD]);
     let cut = cuts(events);
     assert_eq!(cut.len(), 1, "one sentence: {cut:?}");
-    let count = format!("{} of the {NAMED} {files} ", NAMED - HELD);
+    let count = format!("{} of the {NAMED} {files} ", NAMED + before - HELD);
     assert!(cut[0].starts_with(&count), "{}", cut[0]);
     assert!(cut[0].contains(&format!("at most {} byte(s)", SHARED * HELD)));
 }
@@ -176,18 +197,37 @@ fn one_click_hands_over_one_budget_of_associated_files() {
     }
     let (mut viewer, _) = shown(one_page(&objects));
     for _ in 0..2 {
-        let events: Vec<Event> = [PointerAction::Pressed, PointerAction::Released]
-            .into_iter()
-            .flat_map(|action| {
-                viewer
-                    .handle(Command::Pointer {
-                        at: (200.0, 200.0),
-                        action,
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .collect();
+        let events = clicked(&mut viewer);
         one_budget(&events, "embedded files asked for");
+    }
+}
+
+/// ISO 32000-2 §7.11.4.2's related files array pairs names with embedded file streams, and nothing
+/// in the clause stops every pair from naming one stream. The file asked for and the files related
+/// to it are one click, so they share one budget: the file, and as many of the fifty as it leaves
+/// room for.
+#[test]
+fn one_click_hands_over_one_budget_of_related_files() {
+    let pairs: Vec<String> = (0..NAMED)
+        .map(|index| format!("(related{index}) 8 0 R"))
+        .collect();
+    let (mut viewer, _) = shown(one_page(&[
+        "<< /Type /Annot /Subtype /Square /Rect [0 0 100 100] /AF [7 0 R] >>".to_owned(),
+        "<< /Type /Filespec /F (whole) /UF (whole) /EF << /F 8 0 R >> /RF << /F 9 0 R >> >>"
+            .to_owned(),
+        format!(
+            "<< /Type /EmbeddedFile /Length {SHARED} >>\nstream\n{}\nendstream",
+            "r".repeat(SHARED)
+        ),
+        format!("[{}]", pairs.join(" ")),
+    ]));
+    for _ in 0..2 {
+        let events = clicked(&mut viewer);
+        one_budget_after(
+            &events,
+            1,
+            "files related to the embedded file \"whole\" (§7.11.4.2)",
+        );
     }
 }
 

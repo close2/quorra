@@ -40,7 +40,7 @@
 //!     cargo test --profile gates -p viewer-confined --test awkward_classes -- --ignored --nocapture
 //! ```
 
-// no sandbox worker: `pdf-view-worker` decodes JBIG2, JPEG 2000 and CCITT in its own process (`Isolation::InProcess`, a confined process may spawn nothing), so there is no second program to be missing — the program that has to be built beside this walk is the confined viewer, which `cargo test` builds as this package's own binary before it runs an integration test (`tools/conformance/tests/sandbox_gates.rs`).
+// no sandbox worker: `pdf-view-worker` decodes `DCTDecode`, `JBIG2Decode`, `JPXDecode` and `CCITTFaxDecode` images in its own process (`Isolation::InProcess`, a confined process may spawn nothing), so there is no second program to be missing — the program that has to be built beside this walk is the confined viewer, which `cargo test` builds as this package's own binary before it runs an integration test (`tools/conformance/tests/sandbox_gates.rs`).
 
 #![expect(
     clippy::expect_used,
