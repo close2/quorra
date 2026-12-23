@@ -1,0 +1,78 @@
+[
+ {
+  "id": "3254-C01",
+  "kind": "correctness: an inherited entry lost without a word",
+  "severity": "medium",
+  "principle": "ISO 32000-2 §7.7.3.4: \"If such an attribute is omitted from a page object, its value shall be inherited from an ancestor node in the page tree.\"; §7.3.9 and §7.3.10 (a null value, and a reference to an undefined object, is an absent entry); ADR 9693, which makes the reader's own test decide",
+  "summary": "New in round 3209 where the page's /Parent names the node that holds it. In a PDF/A rebuild, a page the converter carries as a dictionary (written directly in /Kids, or read in part) is given the inherited entries by `with_resolved_entries`, which asks only whether the key is missing (`is_none()`). A key that is present and states nothing the reader uses, such as /Rotate or /Resources naming an undefined object, or a /CropBox of no area, counts as stated. The reader draws the page with the ancestor's value. The rebuild leaves the ancestor's value out: `build_page` drops an entry that carries to null, and since the round a direct page has no `old_parent`, so the loop that used to ask the ancestors is skipped. The archived page stands upright or uncropped, or has no fonts, and neither the report nor the history says so.",
+  "code": [
+   "crates/pdf-archive-convert/src/recovered.rs:531-556 (with_resolved_entries: three `is_none()` tests)",
+   "crates/pdf-archive-convert/src/recovered.rs:812-857 (build_page: null dropped, old_parent None for Carried::Direct, the INHERITABLE loop skipped)",
+   "crates/pdf-model/src/page_tree_edit.rs (supplies: the test the other carries use)",
+   "crates/pdf-model/src/page.rs:104-130 (stated_resources: a null reached is an absent entry)"
+  ],
+  "source": "recovered.rs uses `supplies(document, &dict, key)` for a page that is an object, four lines below the arm that gives a direct page no parent.",
+  "failing_test": "tests/archive/recovered.rs, beside `a_direct_page_inherits_from_the_node_it_is_written_in_and_not_another_that_holds_one`: a file with no cross-reference table, node 3 stating /Rotate 90, /MediaBox and /Resources with one font, and in its /Kids the direct page `<< /Type /Page /Parent 3 0 R /Contents 6 0 R /Rotate 99 0 R /Resources 98 0 R >>`, 98 and 99 undefined. The output's page must be turned by 90 and its resources must hold the font. A second case: /CropBox [0 0 0 0] under a node stating a usable one.",
+  "change": "Ask `supplies` in place of `is_none()` in `with_resolved_entries`, writing the reader's resolved value over an entry that supplies nothing.",
+  "fix_group": "F2: crates/pdf-archive-convert/src/recovered.rs, crates/pdf-archive-convert/tests/archive/recovered.rs",
+  "execution": "Nothing was built or run; the evidence is the code read at the lines given.",
+  "remaining": "None."
+ },
+ {
+  "id": "3254-C02",
+  "kind": "correctness: an edit of one page takes two",
+  "severity": "medium",
+  "principle": "CLAUDE.md principle 1 (no silent loss) and the robustness question. ISO 32000-2 §7.7.3 forbids the file (\"A page tree shall not contain multiple indirect references to the same page object.\"), so what an edit of it does is this program's choice, and its reader already chose to show two pages",
+  "summary": "Older than round 3209, in functions it changed. A page object listed twice in one /Kids is shown as two pages. Every page edit finds its place by the object's number, so it takes the first listing whichever page was asked for. Deleting one of the two removes the first listing and frees the object: the other listing then names a free object and the second page goes too, while the report counts one deletion. In a file whose only pages are the two listings, none is left. Replacing the second changes the first listing and frees the object under the other. Inserting beside the second puts the new page beside the first. Nothing is said in any of the three.",
+  "code": [
+   "crates/pdf-transform/src/update.rs:625-730 (delete_page: `freed = vec![victim]`, `kids.iter().position`, `after = count - 1`)",
+   "crates/pdf-transform/src/update.rs:1105-1125 (replace_page: the first position is spliced out)",
+   "crates/pdf-model/src/page_tree_edit.rs:281-300 (splice_into_tree: the first position of the anchor)",
+   "crates/pdf-model/src/page.rs:55-85 (the walk enters a node each time it is named)"
+  ],
+  "source": "`position(|kid| *kid == Object::Reference(victim))` returns the first match; no caller passes which listing the page asked for is.",
+  "failing_test": "tests/update.rs: `/Kids [3 0 R 3 0 R 4 0 R] /Count 3`. Delete page 2: the output, read again, must have two pages, 3 and 4, or the edit must be refused by name. Insert after page 2: the new page must be the third. Replace page 2: page 1 must still show object 3's content.",
+  "change": "Pass the listing with the page (its rank among the page's listings, from the reader's walk) and free the object only where no listing of it is left. A refusal that names the shared page is the smaller answer.",
+  "fix_group": "F3: crates/pdf-transform/src/update.rs, crates/pdf-model/src/page_tree_edit.rs, crates/pdf-transform/tests/update.rs",
+  "execution": "Nothing was built or run; the evidence is the code read at the lines given.",
+  "remaining": "The template actions of `view/pages.rs` use the same splice; the fix round decides whether their anchor can be a shared page. A page object two different nodes hold is the split and merge case round 3209 already lists as left."
+ },
+ {
+  "id": "3254-C03",
+  "kind": "a bound that is reached in silence",
+  "severity": "low",
+  "principle": "CLAUDE.md principle 1 (no silent error); ISO 32000-2 §7.7.3.4; ADR 9693 point 1, which asks as deep as the page reader does",
+  "summary": "The rebuild asks at most 64 nodes above a page for an entry it inherits, the reader walks 1024 deep and the linearised writer asks 256. A page more than 64 nodes below the node stating its /MediaBox, /Resources, /CropBox or /Rotate is read and shown with them, and is archived without them. Nothing says so. Only a hostile or a badly generated tree is so deep.",
+  "code": [
+   "crates/pdf-archive-convert/src/recovered.rs:667 (MAX_ANCESTORS = 64), :725-739 (inherited returns None at the bound)",
+   "crates/pdf-syntax/src/linearize.rs:147 (256)",
+   "crates/pdf-model/src/page.rs:38 (MAX_TREE_DEPTH = 1024)"
+  ],
+  "source": "`inherited` answers None both where no ancestor states the key and where the bound stopped it.",
+  "failing_test": "tests/archive/recovered.rs: a file with no cross-reference table, a root stating /MediaBox and /Rotate 90, seventy nodes of one kid each, one page. The output's page must be turned by 90.",
+  "change": "One bound for the three, the reader's own, or a refusal by name where it is met.",
+  "fix_group": "F2: crates/pdf-archive-convert/src/recovered.rs, crates/pdf-archive-convert/tests/archive/recovered.rs",
+  "execution": "Nothing was built or run; the evidence is the code read at the lines given.",
+  "remaining": "The linearised writer's 256 is crates/pdf-syntax's and has no owner in F2; it can take the same number once the constant is public."
+ },
+ {
+  "id": "3254-C04",
+  "kind": "correctness: the round's own purpose is not met",
+  "severity": "medium",
+  "principle": "ISO 32000-2 §7.3.10 (any object may be labelled as an indirect one); the owner's principle for the converter that a document is not refused for where a thing is written; ADR 9853 points 3 and 6, which contradict each other",
+  "summary": "New in round 3241; no worse than before it, but the refusal it was made to end comes back for ordinary files. The numbered source is used only where every requirement the source failed fails at least as often in it. The pass itself lowers those counts. (1) A source with no /ID: every incremental update writes one, so the file identifier's row is met. (2) Bytes after the last %%EOF: the update ends the file well. (3) One font written directly in the resources of two pages, or in one shared resource dictionary: the check counts a direct font once per page and name, and the pass joins equal dictionaries into one object, so two findings become one; graphics states written directly are joined in the same way. (4) An object whose header or keywords break the syntax rows and that is restated: it is written well. One such row discards the numbering for the whole document, and an annotation, field, element, font or graphics state written inside its parent is refused again as having no object of its own. Nothing says that this is why.",
+  "code": [
+   "crates/pdf-archive-convert/src/numbered.rs:224-275 (numbered, nothing_lost: `total(read) >= total(source)` for every failed row, and None is less than any count)",
+   "crates/pdf-archive-convert/src/numbered.rs:478-495 (resource: equal dictionaries joined)",
+   "crates/pdf-syntax/src/write.rs:1159-1172 (identify writes /ID always)",
+   "crates/pdf-archive/src/table/file_structure.rs:777-791 and :854-860 (the two file rows)",
+   "crates/pdf-archive/src/survey.rs:920-926 (FontKey::Direct(page, name)); crates/pdf-archive/src/table/fonts.rs:2114-2150 (one finding for each)"
+  ],
+  "source": "The tests cannot meet it: their conforming fixture states /ID and ends at %%EOF, their fonts stand on one page, and the inherited-form test has no cross-reference table and so takes the other path. `copies_of_a_dictionary_that_cannot_be_numbered_are_held_to_the_budget` shows the discard at work on purpose.",
+  "failing_test": "tests/archive/numbered.rs. (a) `annotated(target, movie, Written::InThePage)` with the trailer's /ID taken out, and once more with two line ends after %%EOF: each must convert with the decisions of `Written::Numbered`. (b) Two pages, each with the direct `/Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >> >>` and showing text, under at-least-a-scan: it must convert, and the output must hold one font object.",
+  "change": "Hold to the count only the rows whose damage lives in an object the pass restates and would hide, and keep the source's own finding for the file rows an update answers, as `raised_judgements` does for the encryption. Count joined values as the places they were joined from, or compare whether the row still fails rather than how often.",
+  "fix_group": "F1: crates/pdf-archive-convert/src/numbered.rs, crates/pdf-archive-convert/tests/archive/numbered.rs, crates/pdf-archive-convert/tests/archive/shared_copies.rs",
+  "execution": "Nothing was built or run; the evidence is the code read at the lines given.",
+  "remaining": "Comparing only whether a row still fails hides a finding that one restated object takes with it while another keeps the row failed; the fix round weighs that against ADR 9853 point 3. doc/pdf-a-mitigations.md says without a condition that such a node or font is given a number first, and is right once this is fixed."
+ }
+]
