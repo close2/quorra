@@ -386,11 +386,16 @@ fn a_som_expression_in_a_string_is_read_within_its_bounds() {
     assert!(som(&vec!["a"; 65].join(".")).is_err(), "65 names");
     assert!(som(&vec!["a"; 64].join(".")).is_ok(), "64 names");
     assert!(som(&"n".repeat(4097)).is_err(), "a name of 4097 bytes");
+    // XFA 3.3 page 97: a period inside a name is written `\.` (ADR 9650).
+    let escaped = som("a\\.b").expect("a name that holds a period");
+    assert_eq!(escaped.len(), 1);
+    assert_eq!(escaped[0].name, "a.b");
     for refused in [
         "a..b",
         "a.#field",
         "a.[x > 1]",
-        "a\\.b",
+        "a\\b",
+        "a\\",
         "a[",
         "a[x]",
         "a.",
