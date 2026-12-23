@@ -493,7 +493,8 @@ listing this machine's CUPS queues and sending the press's spool to one that tak
 with Table 147's range, copies and duplex, and nothing to one that does not (ADRs 1179, 1180, 1203,
 8998); `quorra-confined` opens the same card on its worker's grant, asks the job's losses and then
 each page of the worker as errands off its loop, and draws, spools and submits the pages that cross
-on its own side, a worker that goes ending the job with nothing sent (ADR 9110). On the press's
+on its own side, a worker that goes while it still owes a page ending the job with nothing sent
+(ADRs 9110, 9681). On the press's
 route a page whose group composites in that same press is drawn in it and written as drawn, with
 nothing converted (§11.4.7, §8.6.5.7; ADR 9142); the press is the job's output device, so a page
 that states no blending space composites in it too, and §10.5's transfer functions go on its

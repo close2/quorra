@@ -94,11 +94,11 @@ fn an_ipps_printer_takes_the_job_over_tls() {
         attribute(&mut job, 0x21, "job-id", &23_i32.to_be_bytes());
         response(request, 0x0000, &job)
     });
-    let id = Printer::trusting(&address, root())
+    let taken = Printer::trusting(&address, root())
         .expect("an ipps address")
         .submit(grant(), &pdf_in_colour(), spool.clone(), "over tls")
         .expect("the job is taken");
-    assert_eq!(id, Some(23));
+    assert_eq!(taken.id, Some(23));
     let job = served
         .join()
         .expect("the endpoint")

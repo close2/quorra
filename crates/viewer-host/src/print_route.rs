@@ -29,17 +29,19 @@
 //! submission are the same, and the worker holds no printer.
 
 use std::fmt::Write as _;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use pdf_model::icc::Rendering;
 use pdf_model::output_intent::PrintPress;
 
-use crate::print_submission::{Accepts, JobTemplate, PrintGrant, Printer, SubmissionError};
+use crate::print_submission::{
+    Accepts, JobPaper, JobTemplate, PrintGrant, Printer, SubmissionError, Taken,
+};
 use crate::printing::PrintedSheet;
-use crate::spool::SpoolingJob;
+use crate::spool::{PaperLies, SpoolingJob};
 
 /// Where this machine's CUPS answers IPP: RFC 3510 section 4's port on the loopback name, which is
 /// where CUPS listens by default and the address its own clients use for a local queue.
@@ -69,6 +71,12 @@ pub const NOT_SCALED: &str = "printing through the dialogue, as the screen shows
 pub const NOT_UNCOLLATED: &str = "printing through the dialogue, as the screen shows the page: \
                                   the press's route sends collated copies";
 
+/// What a job says where the dialogue's paper is one this route cannot ask the printer for.
+#[must_use]
+pub fn not_on_that_paper(why: Unpapered) -> String {
+    format!("printing through the dialogue, as the screen shows the page: {why}")
+}
+
 /// The way a granted print leaves the window.
 #[derive(Debug, Clone)]
 pub enum Route {
@@ -89,8 +97,16 @@ pub struct PressRoute {
     /// Its IPP address.
     printer: Printer,
     /// What it said it takes, which [`Printer::submit_with`] is given rather than asking again.
-    accepts: Accepts,
+    /// Shared, because a printer's list of papers is long and a route is cloned with its windows.
+    accepts: Arc<Accepts>,
+    /// What a test holds shut to keep the job's thread before the page it has just taken.
+    #[cfg(test)]
+    gate: Option<Arc<Mutex<()>>>,
 }
+
+mod paper;
+
+pub use paper::{Paper, Unpapered};
 
 impl PressRoute {
     /// The queue's name, as the dialogue gave it.
@@ -168,7 +184,9 @@ fn press_or_reason(
         Ok(accepts) if accepts.press_cmyk() => Ok(PressRoute {
             queue: queue.to_owned(),
             printer,
-            accepts,
+            accepts: Arc::new(accepts),
+            #[cfg(test)]
+            gate: None,
         }),
         Ok(accepts) if !accepts.pdf() => Err(format!(
             "{queue} takes no PDF (it takes {:?})",
@@ -229,23 +247,106 @@ pub fn own_size_sheet(size: pdf_render::Size, scale: f32) -> viewer_core::Sheet 
     }
 }
 
+/// How many drawn pages a job holds before the next is drawn: the one its thread is converting and
+/// the one that is next (ADR 9678).
+///
+/// **A bound on memory, chosen rather than measured.** A US Letter page at 600 dots an inch is
+/// 5100 by 6600 pixels, 135 MB of RGBA, and a page of text draws in a fraction of what its
+/// conversion and compression cost, so without a bound a long document is held whole as pixels.
+/// Two is the least that keeps both threads at work: a page waits ready when the spool wants it,
+/// and nothing past that one makes the job end sooner.
+const AHEAD: usize = 2;
+
+/// The drawn pages a job holds, counted: handed over and not yet spooled.
+#[derive(Debug, Default)]
+struct Backlog {
+    /// How many.
+    held: Mutex<usize>,
+    /// Told each time one is let go.
+    left: Condvar,
+}
+
+impl Backlog {
+    /// The count. A thread that panicked while it held the lock had changed the number whole or not
+    /// at all, so a poisoned lock's number is still the number.
+    fn count(&self) -> MutexGuard<'_, usize> {
+        self.held.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// One more page held, until the answer is dropped.
+    fn hold(self: &Arc<Self>) -> Held {
+        let mut held = self.count();
+        *held = held.saturating_add(1);
+        drop(held);
+        Held(Arc::clone(self))
+    }
+
+    /// Waits at most `within` until fewer than [`AHEAD`] pages are held, answering whether they are.
+    fn room_within(&self, within: Duration) -> bool {
+        let (held, _) = self
+            .left
+            .wait_timeout_while(self.count(), within, |held| *held >= AHEAD)
+            .unwrap_or_else(PoisonError::into_inner);
+        *held < AHEAD
+    }
+}
+
+/// One page's place in a [`Backlog`], which travels with the page.
+///
+/// **Given back by being dropped, not by the thread's saying so**: a job's thread that ends with
+/// pages still in its queue, however it ends, drops them, and a window waiting for room is told.
+struct Held(Arc<Backlog>);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let mut held = self.0.count();
+        *held = held.saturating_sub(1);
+        drop(held);
+        self.0.left.notify_all();
+    }
+}
+
 /// One message from the window to the job's thread: a page whose draw is over, with the press it
-/// names.
-struct Page(Box<PrintedSheet>, Option<PrintPress>);
+/// names and its place in the backlog.
+struct Page(Box<PrintedSheet>, Option<PrintPress>, Held);
 
 /// What became of the job at the printer.
 #[derive(Debug)]
 pub enum Sent {
-    /// The printer took it, under the `job-id` it gave where it gave one.
-    Job(Option<i32>),
+    /// The printer took it.
+    Job(Taken),
+    /// The printer took it while the reader was stopping it: the submission was under way when the
+    /// stop came, so the job was there to be cancelled and was asked to be (ADR 9681).
+    Overtaken {
+        /// The `job-id` it gave, where it gave one.
+        id: Option<i32>,
+        /// What became of asking it to cancel the job.
+        recall: Recall,
+    },
     /// The reader stopped the job, so nothing was sent.
     Stopped,
     /// No page of the job drew, so nothing was sent.
     Empty,
+    /// A page that drew could not be put in the spool, for this reason, so nothing was sent: a job
+    /// that goes on without a page is the printout ADR 8269 refuses (ADR 9677).
+    LeftOut(String),
     /// The printer did not take it.
     Failed(SubmissionError),
     /// The job's thread could not be started, so nothing was spooled or sent.
     NoThread(String),
+}
+
+/// What became of a job the printer had when the reader stopped it.
+#[derive(Debug)]
+pub enum Recall {
+    /// The printer cancelled it.
+    Cancelled,
+    /// The printer was asked, and did not.
+    Refused(SubmissionError),
+    /// The printer gave the job no number to cancel it by.
+    Unnumbered,
+    /// The printer had already answered for it when the stop came, so it was not asked.
+    TooLate,
 }
 
 /// A press job once it is over: what each page left, and what the printer did.
@@ -262,6 +363,16 @@ pub struct PressOutcome {
 }
 
 impl PressOutcome {
+    /// What a job came to whose thread ended with nothing said.
+    fn unanswered() -> Self {
+        Self {
+            notes: Vec::new(),
+            in_press: 0,
+            in_rgb: 0,
+            sent: Sent::NoThread("the thread spooling it ended without an answer".to_owned()),
+        }
+    }
+
     /// The sentence the job ends on, on `queue`.
     #[must_use]
     pub fn sentence(&self, queue: &str) -> String {
@@ -282,13 +393,54 @@ impl PressOutcome {
             ),
         };
         match &self.sent {
-            Sent::Job(Some(id)) => format!("sent to {queue} over IPP as job {id}: {}", what()),
-            Sent::Job(None) => format!("sent to {queue} over IPP: {}", what()),
+            Sent::Job(taken) => {
+                let job = as_job(taken.id);
+                let mut said = format!("sent to {queue} over IPP{job}: {}", what());
+                if let Some(unmet) = taken.unmet_sentence() {
+                    // Writing into a `String` cannot fail.
+                    let _ = write!(said, "; {unmet}");
+                }
+                said
+            }
+            Sent::Overtaken { id, recall } => overtaken(queue, *id, recall),
             Sent::Stopped => format!("printing stopped; nothing was sent to {queue}"),
             Sent::Empty => format!("nothing was sent to {queue}: no page of the job drew"),
+            Sent::Failed(error @ SubmissionError::Unanswered(_)) => format!(
+                "it is not known whether {queue} took the job, so look at its queue before \
+                 printing again: {error}"
+            ),
             Sent::Failed(error) => format!("nothing printed on {queue}: {error}"),
-            Sent::NoThread(why) => format!("nothing was sent to {queue}: {why}"),
+            Sent::LeftOut(why) | Sent::NoThread(why) => {
+                format!("nothing was sent to {queue}: {why}")
+            }
         }
+    }
+}
+
+/// `id` as a sentence names the job it numbers, or nothing where there is no number.
+fn as_job(id: Option<i32>) -> String {
+    id.map_or_else(String::new, |id| format!(" as job {id}"))
+}
+
+/// The last word on a job `queue` had when the reader stopped it: what is still to be expected of
+/// the printer, with the number the job is known by there.
+fn overtaken(queue: &str, id: Option<i32>, recall: &Recall) -> String {
+    let taken = format!(
+        "the stop came after {queue} had taken the job{}",
+        as_job(id)
+    );
+    match recall {
+        Recall::Cancelled => format!(
+            "{taken}; it has cancelled it, though a sheet already printing may still come out"
+        ),
+        Recall::Refused(error) => {
+            format!("{taken}, and it prints unless it is cancelled there: {error}")
+        }
+        Recall::Unnumbered => format!(
+            "{taken}, and gave it no number to cancel it by; it prints unless it is cancelled \
+             there"
+        ),
+        Recall::TooLate => format!("{taken}; it prints unless it is cancelled there"),
     }
 }
 
@@ -297,8 +449,12 @@ impl PressOutcome {
 pub struct PressJob {
     /// Where drawn pages go, until [`Self::send_off`] closes it.
     pages: Option<Sender<Page>>,
-    /// Raised by [`Self::stop`]: the thread sends nothing.
+    /// The pages handed over and not yet spooled.
+    backlog: Arc<Backlog>,
+    /// Raised by [`Self::stop`] and by letting go of the job: the thread sends nothing more.
     stopped: Arc<AtomicBool>,
+    /// Raised by [`Self::stop`] alone: a job the printer already has is taken back.
+    recalled: Arc<AtomicBool>,
     /// The thread's one answer.
     answer: Receiver<PressOutcome>,
     /// The answer, once it has come.
@@ -307,7 +463,9 @@ pub struct PressJob {
 
 impl PressJob {
     /// Starts the job's thread for `route`, under `grant`, its pages drawn at `scale` pixels a
-    /// point and converted under `rendering`, sent as `title` with `template`'s choices.
+    /// point and converted under `rendering`, sent as `title` with `template`'s choices, each page
+    /// at its own size. Where `template` settles no paper the job asks for its pages' own, and says
+    /// so where it cannot (ADR 9680).
     #[must_use]
     pub fn start(
         route: PressRoute,
@@ -321,42 +479,22 @@ impl PressJob {
         let (answering, answer) = mpsc::channel();
         let stopped = Arc::new(AtomicBool::new(false));
         let stop = Arc::clone(&stopped);
+        let recalled = Arc::new(AtomicBool::new(false));
+        let recall = Arc::clone(&recalled);
         let spawned = std::thread::Builder::new()
             .name("print-spool".to_owned())
             .spawn(move || {
-                let mut job = SpoolingJob::new(scale, route.accepts.press_cmyk(), rendering);
-                for page in arriving {
-                    if stop.load(Ordering::Relaxed) {
-                        break;
-                    }
-                    let Page(sheet, press) = page;
-                    job.add_sheet(*sheet, press.as_ref());
-                }
-                let empty = job.page_count() == 0;
-                let spooled = job.finish();
-                let sent = if stop.load(Ordering::Relaxed) {
-                    Sent::Stopped
-                } else if empty {
-                    Sent::Empty
-                } else {
-                    match route.printer.submit_with(
-                        grant,
-                        &route.accepts,
-                        spooled.bytes,
-                        &title,
-                        template,
-                    ) {
-                        Ok(id) => Sent::Job(id),
-                        Err(error) => Sent::Failed(error),
-                    }
+                let job = SpoolingJob::new(scale, route.accepts.press_cmyk(), rendering);
+                let sending = Sending {
+                    route,
+                    grant,
+                    title,
+                    template,
+                    stop,
+                    recall,
                 };
                 // A window that has gone has nobody to tell.
-                let _ = answering.send(PressOutcome {
-                    notes: spooled.notes,
-                    in_press: spooled.in_press,
-                    in_rgb: spooled.in_rgb,
-                    sent,
-                });
+                let _ = answering.send(sending.spooled(job, arriving));
             });
         let outcome = spawned.err().map(|error| PressOutcome {
             notes: Vec::new(),
@@ -366,7 +504,9 @@ impl PressJob {
         });
         Self {
             pages: outcome.is_none().then_some(pages),
+            backlog: Arc::default(),
             stopped,
+            recalled,
             answer,
             outcome,
         }
@@ -374,7 +514,34 @@ impl PressJob {
 
     /// A page whose draw is over, and the press its `Query::PrintPage` answer named.
     pub fn add(&self, sheet: PrintedSheet, press: Option<PrintPress>) {
-        self.hand(Page(Box::new(sheet), press));
+        self.hand(Page(Box::new(sheet), press, self.backlog.hold()));
+    }
+
+    /// How many drawn pages the job holds: handed over and not yet spooled.
+    #[must_use]
+    pub fn held(&self) -> usize {
+        *self.backlog.count()
+    }
+
+    /// Waits at most `within` until the job holds few enough drawn pages for one more to be drawn,
+    /// answering whether it does (`AHEAD`).
+    #[must_use]
+    pub fn room_within(&self, within: Duration) -> bool {
+        self.backlog.room_within(within)
+    }
+
+    /// Whether the job is over before its last page was handed over: a page it could not spool, or
+    /// a thread that is gone. Never waits; [`Self::outcome_within`] then answers at once.
+    #[must_use]
+    pub fn ended(&mut self) -> bool {
+        if self.outcome.is_none() {
+            self.outcome = match self.answer.try_recv() {
+                Ok(outcome) => Some(outcome),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => Some(PressOutcome::unanswered()),
+            };
+        }
+        self.outcome.is_some()
     }
 
     /// Every page is in: the spool is finished and sent.
@@ -382,8 +549,10 @@ impl PressJob {
         self.pages = None;
     }
 
-    /// The reader stopped the job: nothing more is spooled, and nothing is sent.
+    /// The job is stopped: nothing more is spooled, and nothing is sent; a job the printer takes
+    /// from a submission already under way is cancelled there ([`Sent::Overtaken`]).
     pub fn stop(&mut self) {
+        self.recalled.store(true, Ordering::Relaxed);
         self.stopped.store(true, Ordering::Relaxed);
         self.pages = None;
     }
@@ -396,12 +565,7 @@ impl PressJob {
         match self.answer.recv_timeout(within) {
             Ok(outcome) => Some(outcome),
             Err(RecvTimeoutError::Timeout) => None,
-            Err(RecvTimeoutError::Disconnected) => Some(PressOutcome {
-                notes: Vec::new(),
-                in_press: 0,
-                in_rgb: 0,
-                sent: Sent::NoThread("the thread spooling it ended without an answer".to_owned()),
-            }),
+            Err(RecvTimeoutError::Disconnected) => Some(PressOutcome::unanswered()),
         }
     }
 
@@ -414,7 +578,123 @@ impl PressJob {
     }
 }
 
-/// A job a window let go of before it was over is stopped, so nothing is sent on its behalf.
+/// The job as its own thread holds it: where it goes, and as what.
+struct Sending {
+    /// The queue, and what it takes.
+    route: PressRoute,
+    /// The core's grant, which each exchange is made under.
+    grant: PrintGrant,
+    /// The job's name in the queue.
+    title: String,
+    /// What the dialogue chose.
+    template: JobTemplate,
+    /// Raised by [`PressJob::stop`] and by the window's letting go of the job.
+    stop: Arc<AtomicBool>,
+    /// Raised by [`PressJob::stop`] alone.
+    recall: Arc<AtomicBool>,
+}
+
+impl Sending {
+    /// Whether the job has been stopped.
+    fn stopped(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+
+    /// Spools each page as it arrives into `job`, and once the last is in, sends the spool: what
+    /// the job came to.
+    fn spooled(self, mut job: SpoolingJob, arriving: Receiver<Page>) -> PressOutcome {
+        for page in arriving {
+            if self.stopped() {
+                break;
+            }
+            let Page(sheet, press, held) = page;
+            #[cfg(test)]
+            let _open = self
+                .route
+                .gate
+                .as_ref()
+                .map(|gate| gate.lock().unwrap_or_else(PoisonError::into_inner));
+            job.add_sheet(*sheet, press.as_ref());
+            // The page's pixels are gone, so the next may be drawn.
+            drop(held);
+            if job.left_out().is_some() {
+                break;
+            }
+        }
+        let withheld = if self.stopped() {
+            Some(Sent::Stopped)
+        } else if let Some(why) = job.left_out() {
+            Some(Sent::LeftOut(why.to_owned()))
+        } else if job.page_count() == 0 {
+            Some(Sent::Empty)
+        } else {
+            None
+        };
+        let (paper, unpapered) = self.paper(job.sizes());
+        job.lie_on(paper.as_ref().map_or(PaperLies::Upright, JobPaper::lies));
+        let mut spooled = job.finish();
+        let sent = if let Some(withheld) = withheld {
+            withheld
+        } else {
+            spooled.notes.extend(unpapered);
+            self.submitted(spooled.bytes, paper)
+        };
+        PressOutcome {
+            notes: spooled.notes,
+            in_press: spooled.in_press,
+            in_rgb: spooled.in_rgb,
+            sent,
+        }
+    }
+
+    /// The paper the job asks for: what its window settled, or its pages' own, from the extents
+    /// `sizes` they were spooled at. With none to ask for, the sentence that says so.
+    fn paper(&self, sizes: &[(f32, f32)]) -> (Option<JobPaper>, Option<String>) {
+        if self.template.paper.is_some() {
+            return (self.template.paper.clone(), None);
+        }
+        match paper::of_the_pages(&self.route.accepts, sizes) {
+            Ok(paper) => (Some(paper), None),
+            Err(why) => (None, Some(paper::not_asked(&self.route.queue, why))),
+        }
+    }
+
+    /// The finished `spool`, handed to the printer on `paper`, and what it answered.
+    ///
+    /// Every page is placed at its own size, whoever started the job, so the printer is told not
+    /// to scale one.
+    fn submitted(&self, spool: Vec<u8>, paper: Option<JobPaper>) -> Sent {
+        let template = JobTemplate {
+            paper,
+            own_size: true,
+            ..self.template
+        };
+        match self.route.printer.submit_with(
+            self.grant,
+            &self.route.accepts,
+            spool,
+            &self.title,
+            &template,
+        ) {
+            // Asked again now that the printer has it: the submission of a long job takes long
+            // enough to be stopped in.
+            Ok(Taken { id, .. }) if self.recall.load(Ordering::Relaxed) => Sent::Overtaken {
+                id,
+                recall: match id.map(|id| self.route.printer.cancel(self.grant, id)) {
+                    Some(Ok(())) => Recall::Cancelled,
+                    Some(Err(error)) => Recall::Refused(error),
+                    None => Recall::Unnumbered,
+                },
+            },
+            Ok(taken) => Sent::Job(taken),
+            Err(error) => Sent::Failed(error),
+        }
+    }
+}
+
+/// A job a window let go of before it was over sends nothing more. One the printer is already
+/// taking is left to print, because closing a document is not asking for its printout to be
+/// cancelled, and there would be no window left to say that it had been (ADR 9681).
 impl Drop for PressJob {
     fn drop(&mut self) {
         if self.outcome.is_none() {
@@ -463,6 +743,8 @@ pub struct PressPrint {
     drawing: Option<(crate::printing::PrintingPage, Option<PrintPress>)>,
     /// The job.
     job: PressJob,
+    /// The page the window was told to start and has not yet.
+    asked: Option<usize>,
     /// Whether every page has been handed over or the job stopped.
     closed: bool,
     /// What the pages said that the job will not carry, because it stopped before them.
@@ -495,6 +777,7 @@ impl PressPrint {
             of,
             drawing: None,
             job: PressJob::start(route, grant, scale, rendering, title, template),
+            asked: None,
             closed: false,
             said: Vec::new(),
             stopped: None,
@@ -521,8 +804,12 @@ impl PressPrint {
     }
 
     /// Page `index`'s `Query::PrintPage` answer: drawing starts on a thread of its own, or, where
-    /// the core handed over none, the job stops on the reason.
+    /// the core handed over none, the job stops on the reason. A job already over draws nothing.
     pub fn start(&mut self, index: usize, answer: Option<Box<viewer_core::PrintPage>>) {
+        self.asked = None;
+        if self.closed {
+            return;
+        }
         match answer {
             Some(printed) => {
                 let press = printed.press.clone();
@@ -531,28 +818,42 @@ impl PressPrint {
                     press,
                 ));
             }
-            None => self.stop_on(crate::printing::not_to_print(index)),
+            None => self.end_on(crate::printing::not_to_print(index)),
         }
     }
 
     /// Page `index`'s marks as they crossed from a confined worker, with the press its answer
     /// named: drawn on this side as `crate::printing::PrintingPage::crossed` draws them (ADR 5261),
     /// or, where the worker answered no print page, the job stopped on the reason — the rule
-    /// [`Self::start`] keeps for the page the in-process viewer answers (ADR 9054).
+    /// [`Self::start`] keeps for the page the in-process viewer answers (ADR 9054). A page that
+    /// crosses once the job is over is let go, which stops its draw.
     pub fn start_crossed(
         &mut self,
         index: usize,
         crossed: Option<(crate::printing::PrintingPage, Option<PrintPress>)>,
     ) {
+        self.asked = None;
+        if self.closed {
+            return;
+        }
         match crossed {
             Some(drawing) => self.drawing = Some(drawing),
-            None => self.stop_on(crate::printing::not_to_print(index)),
+            None => self.end_on(crate::printing::not_to_print(index)),
         }
     }
 
-    /// Waits at most `within` for the page drawing or the job, answering what the window does
-    /// next.
+    /// Waits at most `within` for the page drawing, for the spool to have taken enough of the pages
+    /// before it, or for the job, answering what the window does next.
+    ///
+    /// **The next page is asked for only once the job holds few enough drawn ones** (`AHEAD`,
+    /// ADR 9678): drawing outruns the spool, and every page drawn ahead of it is held as pixels.
     pub fn wait(&mut self, within: Duration) -> Progress {
+        if !self.closed && self.job.ended() {
+            // No page still to come can be in it, so the one drawing is let go, which stops it.
+            self.drawing = None;
+            self.pages.clear();
+            self.closed = true;
+        }
         if let Some((drawing, _)) = self.drawing.as_mut() {
             if !drawing.wait_within(within) {
                 return Progress::Waiting;
@@ -562,18 +863,29 @@ impl PressPrint {
             }
         }
         if !self.closed {
-            if let Some(index) = self.pages.pop_front() {
+            if self.pages.is_empty() {
+                self.closed = true;
+                self.job.send_off();
+            } else if !self.job.room_within(within) {
+                return Progress::Waiting;
+            } else if let Some(index) = self.pages.pop_front() {
+                self.asked = Some(index);
                 return Progress::Next(index);
             }
-            self.closed = true;
-            self.job.send_off();
         }
         match self.job.outcome_within(within) {
             None => Progress::Waiting,
             Some(outcome) => {
-                let ending = match &self.stopped {
-                    Some(why) => format!("nothing was sent to {}: {why}", self.queue),
-                    None => outcome.sentence(&self.queue),
+                // What the printer has outranks why the job was stopped: a person told that
+                // nothing was sent prints it again (ADR 9681).
+                let ending = match (&self.stopped, &outcome.sent) {
+                    (Some(why), Sent::Stopped | Sent::Empty) => {
+                        format!("nothing was sent to {}: {why}", self.queue)
+                    }
+                    (Some(_), Sent::Job(taken)) => {
+                        overtaken(&self.queue, taken.id, &Recall::TooLate)
+                    }
+                    _ => outcome.sentence(&self.queue),
                 };
                 let mut notes = outcome.notes;
                 notes.append(&mut self.said);
@@ -582,14 +894,10 @@ impl PressPrint {
         }
     }
 
-    /// The reader stopped the job: the page drawing stops at its next command and nothing is sent.
+    /// The reader stopped the job: the page drawing stops at its next command and nothing is sent,
+    /// or, where the printer is taking the job already, it is cancelled there.
     pub fn stop(&mut self) {
-        if let Some((drawing, _)) = &self.drawing {
-            drawing.stop();
-        }
-        if self.stopped.is_none() {
-            self.stop_on("the reader stopped it".to_owned());
-        }
+        self.end_on("the reader stopped it".to_owned());
     }
 
     /// A page whose draw is over: handed to the job where it drew, the job stopped where it did
@@ -597,24 +905,30 @@ impl PressPrint {
     fn drawn(&mut self, sheet: PrintedSheet, press: Option<PrintPress>) {
         let number = sheet.page.saturating_add(1);
         if sheet.stopped {
-            self.stop_on(format!("printing was stopped at page {number}"));
-        } else if sheet.raster.is_none() && sheet.inked.is_none() {
-            // No raster and not stopped: the page's own reports say why, its refusal last.
-            let why = sheet
-                .reports
-                .last()
-                .cloned()
-                .unwrap_or_else(|| format!("page {number} could not be drawn"));
-            self.said.extend(sheet.reports);
-            self.stop_on(why);
-        } else {
+            self.end_on(format!("printing was stopped at page {number}"));
+        } else if sheet.drew() {
             self.job.add(sheet, press);
+        } else {
+            let why = sheet.undrawn();
+            self.said.extend(sheet.reports);
+            self.end_on(why);
         }
     }
 
-    /// Stops the job on `why`: no more pages, and nothing sent. A window says why where its
-    /// source of pages went away — a confined worker gone while a page was asked of it.
+    /// The window's source of pages went away, for `why`: a confined worker gone. The job stops,
+    /// unless it already has every page it prints, in which case it needs nothing more from there.
     pub fn stop_on(&mut self, why: String) {
+        if !self.pages.is_empty() || self.asked.is_some() {
+            self.end_on(why);
+        }
+    }
+
+    /// Stops the job on `why`: the page drawing ends at its next command, no more are asked for, and
+    /// nothing is sent. The first reason is the one kept.
+    fn end_on(&mut self, why: String) {
+        if let Some((drawing, _)) = &self.drawing {
+            drawing.stop();
+        }
         self.stopped.get_or_insert(why);
         self.pages.clear();
         self.closed = true;

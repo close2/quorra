@@ -14,6 +14,12 @@ use crate::print_submission::tests::{
 use crate::print_submission::{JobTemplate, Sides};
 use crate::printing::{Defaults, Held};
 
+/// A US Letter page, in points.
+const LETTER: pdf_render::Size = pdf_render::Size {
+    width: 612.0,
+    height: 792.0,
+};
+
 /// A job of two pages with nothing stated.
 fn job() -> PanelJob {
     PanelJob::of(&Defaults::of(&ViewerPreferences::default()), 2, "a job")
@@ -186,7 +192,7 @@ fn a_queue_that_takes_pdf_in_colour_is_the_press_s_and_its_job_starts() {
     };
     assert_eq!(route.queue(), "test");
     let route = panel
-        .held(route, Held::Print { said: None })
+        .held(route, Held::Print { said: None }, [LETTER, LETTER])
         .expect("the level lets it print");
     assert_eq!(route.queue(), "test");
     assert!(panel.printing());
@@ -257,6 +263,7 @@ fn a_queue_that_is_not_the_press_s_is_said_and_a_declined_job_is_said() {
                     question,
                     declined: "nothing was printed".to_owned(),
                 },
+                [LETTER],
             )
             .is_none()
     );
@@ -273,6 +280,57 @@ fn a_queue_that_is_not_the_press_s_is_said_and_a_declined_job_is_said() {
     assert!(!panel.printing());
     assert!(matches!(panel.enter(), Enter::Asked), "the list stands");
     drop(panel);
+    served.join().expect("the endpoint");
+}
+
+/// A job whose pages are of two sizes asks for no paper, and what does not fit the printer's own is
+/// cut there, so it is put to the person before anything is drawn or sent, whatever the reader's
+/// level says of the job's losses: declined, the list stands; accepted, it is sent asking for no
+/// paper (ADR 9680).
+#[test]
+fn a_job_whose_paper_cannot_be_asked_for_is_a_question_before_it_is_sent() {
+    let (address, served) = endpoint_at(vec!["/", "/printers/test", "/printers/test"], |request| {
+        if u16::from_be_bytes([request[2], request[3]]) == CUPS_GET_PRINTERS {
+            listing(request, &[("test", None)])
+        } else {
+            takes(request, "application/pdf")
+        }
+    });
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let mut panel = open(&address, &wakes);
+    assert!(matches!(answered(&mut panel), Look::Changed));
+    let tabloid = pdf_render::Size::new(792.0, 1224.0);
+    for prints in [false, true] {
+        assert!(matches!(panel.enter(), Enter::Asked));
+        let Look::Press(route) = answered(&mut panel) else {
+            panic!("the press's route: {:?}", panel.said());
+        };
+        assert!(
+            panel
+                .held(route, Held::Print { said: None }, [LETTER, tabloid])
+                .is_none(),
+            "the job waits for the person"
+        );
+        assert!(!panel.printing());
+        assert!(
+            panel.lines().iter().any(|line| {
+                line.text
+                    .starts_with("no paper is asked of test: its pages are of several sizes")
+                    && line.text.ends_with("what does not fit it is cut")
+            }),
+            "{:?}",
+            panel.lines()
+        );
+        if prints {
+            assert!(matches!(panel.enter(), Enter::Print(_)));
+            assert_eq!(panel.template().paper, None);
+        } else {
+            assert_eq!(
+                panel.escape(),
+                Escape::Declined("nothing was sent to test: the job was not printed".to_owned())
+            );
+        }
+    }
     served.join().expect("the endpoint");
 }
 
@@ -294,6 +352,7 @@ fn the_job_is_the_document_s_print_preferences() {
         JobTemplate {
             copies: std::num::NonZeroU16::new(3),
             sides: Some(Sides::TwoSidedLongEdge),
+            ..JobTemplate::default()
         }
     );
     assert!(job.summary.contains("3 of 5 pages"), "{}", job.summary);

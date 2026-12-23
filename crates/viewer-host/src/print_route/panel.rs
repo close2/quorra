@@ -135,7 +135,11 @@ impl PanelJob {
         summary.push_str(", each page at its own size, as §12.2 Table 147 states");
         Self {
             pages,
-            template: JobTemplate { copies, sides },
+            template: JobTemplate {
+                copies,
+                sides,
+                ..JobTemplate::default()
+            },
             summary,
             title: title.to_owned(),
         }
@@ -377,7 +381,7 @@ impl Panel {
     /// The job's copies and sides.
     #[must_use]
     pub fn template(&self) -> JobTemplate {
-        self.job.template
+        self.job.template.clone()
     }
 
     /// The queues CUPS listed.
@@ -462,8 +466,24 @@ impl Panel {
 
     /// The reader's level for the losses of the job on `route`, as `crate::printing::hold`
     /// answered it: the route to print on now, or the question put on the card, or the refusal
-    /// said and the list back.
-    pub fn held(&mut self, route: PressRoute, held: Held) -> Option<PressRoute> {
+    /// said and the list back. `sizes` are the print extents of the job's pages, which settle the
+    /// paper it asks for.
+    ///
+    /// **A job that asks for no paper is a question whatever the level**, because what it may
+    /// cost, a page cut at the printer's edge, is known here and seen only on the paper: the
+    /// person decides before anything is sent (ADR 9680).
+    pub fn held(
+        &mut self,
+        route: PressRoute,
+        held: Held,
+        sizes: impl IntoIterator<Item = pdf_render::Size>,
+    ) -> Option<PressRoute> {
+        let paper = route.pages_paper(sizes);
+        self.job.template.paper = paper.as_ref().ok().cloned();
+        let held = match paper {
+            Ok(_) => held,
+            Err(why) => asked_of_the_paper(held, &why, route.queue()),
+        };
         match held {
             Held::Print { said } => {
                 self.said = said;
@@ -641,6 +661,30 @@ impl Panel {
                 },
             })
             .collect()
+    }
+}
+
+/// `held`, with what a job that asks for no paper comes to, `why`, put to the person beside
+/// whatever the reader's level puts there. A job refused already is refused.
+fn asked_of_the_paper(held: Held, why: &str, queue: &str) -> Held {
+    let choice = "Printing sends the job all the same; not printing sends nothing, and the list of \
+                  queues stands.";
+    match held {
+        Held::Print { said } => Held::Ask {
+            question: crate::Question {
+                reasons: said.map_or_else(|| why.to_owned(), |said| format!("{said}; {why}")),
+                choice: choice.to_owned(),
+            },
+            declined: format!("nothing was sent to {queue}: the job was not printed"),
+        },
+        Held::Ask { question, declined } => Held::Ask {
+            question: crate::Question {
+                reasons: format!("{}; {why}", question.reasons),
+                ..question
+            },
+            declined,
+        },
+        refused @ Held::Refuse(_) => refused,
     }
 }
 

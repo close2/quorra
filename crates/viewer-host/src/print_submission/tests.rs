@@ -19,6 +19,7 @@ mod ipps;
 
 /// RFC 8011 section 5.4.15's operation codes this module sends.
 pub(crate) const PRINT_JOB: u16 = 0x0002;
+pub(crate) const CANCEL_JOB: u16 = 0x0008;
 pub(crate) const GET_PRINTER_ATTRIBUTES: u16 = 0x000B;
 /// CUPS-Get-Printers, CUPS Implementation of IPP section 4.2.4.
 pub(crate) const CUPS_GET_PRINTERS: u16 = 0x4002;
@@ -195,10 +196,11 @@ pub(crate) fn pdf_in_colour() -> Accepts {
     Accepts {
         formats: vec!["application/pdf".to_owned()],
         colour: Some(true),
+        ..Accepts::default()
     }
 }
 
-/// Get-Printer-Attributes is asked for the two attributes the choice reads, and a printer that
+/// Get-Printer-Attributes is asked for the attributes the choice reads, and a printer that
 /// takes PDF in colour is sent the press's CMYK.
 #[test]
 fn a_printer_that_takes_pdf_in_colour_is_sent_the_presss_colourants() {
@@ -223,6 +225,7 @@ fn a_printer_that_takes_pdf_in_colour_is_sent_the_presss_colourants() {
         Accepts {
             formats: vec!["image/pwg-raster".to_owned(), "application/pdf".to_owned()],
             colour: Some(true),
+            ..Accepts::default()
         }
     );
     assert!(accepts.press_cmyk());
@@ -249,12 +252,14 @@ fn a_printer_that_takes_no_pdf_or_no_colour_is_not_sent_the_press_s_colourants()
     let raster = Accepts {
         formats: vec!["image/urf".to_owned()],
         colour: Some(true),
+        ..Accepts::default()
     };
     assert!(!raster.press_cmyk());
     assert!(!raster.pdf());
     let grey = Accepts {
         formats: vec!["application/pdf".to_owned()],
         colour: Some(false),
+        ..Accepts::default()
     };
     assert!(!grey.press_cmyk());
     assert!(grey.pdf());
@@ -270,11 +275,12 @@ fn print_job_carries_the_spool_and_returns_the_job_id() {
         attribute(&mut job, 0x21, "job-id", &17_i32.to_be_bytes());
         response(request, 0x0000, &job)
     });
-    let id = Printer::at(&address)
+    let taken = Printer::at(&address)
         .expect("an ipp address")
         .submit(grant(), &pdf_in_colour(), spool.clone(), "a spooled page")
         .expect("the job is taken");
-    assert_eq!(id, Some(17));
+    assert_eq!(taken.id, Some(17));
+    assert_eq!(taken.unmet_sentence(), None);
     let received = served.join().expect("the endpoint");
     let job = &received[0];
     assert_eq!(job.operation, PRINT_JOB);
@@ -346,6 +352,71 @@ fn a_refusal_is_reported_with_the_printers_status() {
         "{refused:?}"
     );
     drop(served.join());
+}
+
+/// RFC 8011 appendix B.1.2's other two successes say the job was taken and changed, and section
+/// 4.1.7's Unsupported Attributes group names what was: each is in the sentence (ADR 9682). A
+/// printer that gives the status and names nothing is still not one that did as it was asked, and
+/// one that names something under plain `successful-ok` is believed about it.
+#[test]
+fn a_success_that_changed_the_job_names_what_it_changed() {
+    let unsupported = |names: &[&str]| {
+        let mut group = vec![0x05];
+        for name in names {
+            // RFC 8010 section 3.8: the out-of-band `unsupported`, 0x10, with no value.
+            attribute(&mut group, 0x10, name, b"");
+        }
+        group
+    };
+    for (status, group, says) in [
+        (0x0001_u16, unsupported(&["sides"]), Some("the sides")),
+        (
+            0x0002,
+            unsupported(&["copies", "media-col"]),
+            Some("the number of copies, the paper"),
+        ),
+        (0x0001, unsupported(&[]), Some("does not say what")),
+        (0x0001, Vec::new(), Some("does not say what")),
+        (0x0000, unsupported(&["x-staple"]), Some("x-staple")),
+        (0x0000, Vec::new(), None),
+    ] {
+        let (address, served) = endpoint(1, move |request| response(request, status, &group));
+        let taken = Printer::at(&address)
+            .expect("an ipp address")
+            .submit(grant(), &pdf_in_colour(), b"%PDF-1.7\n".to_vec(), "changed")
+            .expect("the job is taken");
+        let said = taken.unmet_sentence();
+        match says {
+            Some(says) => assert!(
+                said.as_ref().is_some_and(|said| said.contains(says)),
+                "{status:#06x}: {said:?}"
+            ),
+            None => assert_eq!(said, None),
+        }
+        served.join().expect("the endpoint");
+    }
+}
+
+/// A printer that has the whole job and closes the connection may be printing it, so the failure
+/// is that its answer was lost; an address nobody listens at had nothing of it, so the failure is
+/// that it was not sent (ADR 9681).
+#[test]
+fn a_lost_answer_is_not_a_job_that_was_not_sent() {
+    let (address, served) = raw_endpoint(String::new(), Vec::new());
+    let send_to = |address: &str| {
+        Printer::at(address)
+            .expect("an ipp address")
+            .submit(grant(), &pdf_in_colour(), b"%PDF-1.7\n".to_vec(), "lost")
+            .expect_err("no answer came")
+    };
+    let lost = send_to(&address);
+    assert!(matches!(lost, SubmissionError::Unanswered(_)), "{lost:?}");
+    served.join().expect("the endpoint");
+    let nobody = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+    let port = nobody.local_addr().expect("bound").port();
+    drop(nobody);
+    let unsent = send_to(&format!("ipp://127.0.0.1:{port}/printers/test"));
+    assert!(matches!(unsent, SubmissionError::Exchange(_)), "{unsent:?}");
 }
 
 /// Only an `ipp://` or `http://` address with a host is a printer, and only `Event::Printing` is
@@ -521,6 +592,7 @@ fn a_job_template_carries_copies_and_sides_only_where_chosen() {
     let chosen = super::JobTemplate {
         copies: std::num::NonZeroU16::new(3),
         sides: Some(super::Sides::TwoSidedLongEdge),
+        ..super::JobTemplate::default()
     };
     printer
         .submit_with(
@@ -528,12 +600,12 @@ fn a_job_template_carries_copies_and_sides_only_where_chosen() {
             &pdf_in_colour(),
             b"%PDF-1.7\n".to_vec(),
             "copies",
-            chosen,
+            &chosen,
         )
         .expect("the job is taken");
     let one = super::JobTemplate {
         copies: std::num::NonZeroU16::new(1),
-        sides: None,
+        ..super::JobTemplate::default()
     };
     printer
         .submit_with(
@@ -541,7 +613,7 @@ fn a_job_template_carries_copies_and_sides_only_where_chosen() {
             &pdf_in_colour(),
             b"%PDF-1.7\n".to_vec(),
             "one",
-            one,
+            &one,
         )
         .expect("the job is taken");
     let received = served.join().expect("the endpoint");
@@ -560,6 +632,145 @@ fn a_job_template_carries_copies_and_sides_only_where_chosen() {
         value(&received[0], "sides"),
         Some(b"two-sided-long-edge".to_vec())
     );
+    for unasked in ["media-col", "print-scaling"] {
+        assert_eq!(value(&received[0], unasked), None);
+    }
     assert_eq!(value(&received[1], "copies"), None);
     assert_eq!(value(&received[1], "sides"), None);
+}
+
+/// One `media-size-supported` collection in RFC 8010 section 3.1.6's encoding: a
+/// `begCollection`, each member as its name and its value, and an `endCollection`. A dimension is
+/// an integer, or a range of two.
+fn listed_size(out: &mut Vec<u8>, name: &str, dimensions: [&[i32]; 2]) {
+    attribute(out, 0x34, name, b"");
+    for (member, dimension) in ["x-dimension", "y-dimension"].into_iter().zip(dimensions) {
+        attribute(out, 0x4A, "", member.as_bytes());
+        let octets: Vec<u8> = dimension
+            .iter()
+            .flat_map(|side| side.to_be_bytes())
+            .collect();
+        attribute(
+            out,
+            if dimension.len() == 1 { 0x21 } else { 0x33 },
+            "",
+            &octets,
+        );
+    }
+    attribute(out, 0x37, "", b"");
+}
+
+/// A printer's papers, trays and scalings are asked for by name and read from its answer: a named
+/// paper is preferred to the custom range that would hold it, a paper in neither is not there,
+/// and a tray is known by its letters and digits (ADR 9680).
+#[test]
+fn a_printers_papers_trays_and_scalings_are_read_from_its_answer() {
+    let (address, served) = endpoint(1, |request| {
+        let mut printer = vec![0x04];
+        attribute(
+            &mut printer,
+            0x49,
+            "document-format-supported",
+            b"application/pdf",
+        );
+        listed_size(
+            &mut printer,
+            "media-size-supported",
+            [&[10_000, 30_000], &[14_800, 43_000]],
+        );
+        listed_size(&mut printer, "", [&[21_000], &[29_700]]);
+        attribute(&mut printer, 0x44, "media-col-supported", b"media-size");
+        attribute(&mut printer, 0x44, "", b"media-source");
+        attribute(&mut printer, 0x44, "media-source-supported", b"tray-1");
+        attribute(&mut printer, 0x42, "", b"The Big Tray");
+        attribute(&mut printer, 0x44, "print-scaling-supported", b"auto");
+        response(request, 0x0000, &printer)
+    });
+    let paper = Printer::at(&address)
+        .expect("an ipp address")
+        .accepts(grant())
+        .expect("the printer answers")
+        .paper;
+    let size = |x, y| super::MediaSize { x, y };
+    // A4 as a page rounds to it, a hair off what the printer calls it.
+    assert_eq!(paper.size(size(21_010, 29_690)), Some(size(21_000, 29_700)));
+    assert_eq!(paper.size(size(15_000, 20_000)), Some(size(15_000, 20_000)));
+    assert_eq!(paper.size(size(42_000, 59_400)), None);
+    assert_eq!(paper.source("Tray1"), Some("tray-1"));
+    assert_eq!(paper.source("Tray 2"), None);
+    // A name with a space is no keyword, so it is not one this program can send.
+    assert_eq!(paper.source("The Big Tray"), None);
+    assert!(!paper.keeps_the_size());
+    let received = served.join().expect("the endpoint");
+    for name in super::media::ASKED {
+        assert!(
+            received[0]
+                .attributes
+                .iter()
+                .any(|(_, value)| value == name.as_bytes()),
+            "{name} is asked for: {received:?}"
+        );
+    }
+}
+
+/// Silence refuses nothing, and a printer that reads no `media-size` in a `media-col` cannot be
+/// asked for one.
+#[test]
+fn a_printer_that_lists_no_paper_is_asked_for_the_pages() {
+    let silent = super::PaperSupport::default();
+    let a3 = super::MediaSize {
+        x: 29_700,
+        y: 42_000,
+    };
+    assert_eq!(silent.size(a3), Some(a3));
+    assert!(silent.keeps_the_size());
+    let trays_only = super::PaperSupport {
+        members: vec!["media-source".to_owned()],
+        ..silent
+    };
+    assert_eq!(trays_only.size(a3), None);
+}
+
+/// The paper and the tray go as the members of one `media-col`, and a page's own size as
+/// `print-scaling` `none`, in the encoding RFC 8010 section 3.1.6 gives a collection.
+#[test]
+fn a_job_states_its_paper_its_tray_and_that_nothing_is_scaled() {
+    let (address, served) = endpoint(1, |request| response(request, 0x0000, &[]));
+    Printer::at(&address)
+        .expect("an ipp address")
+        .submit_with(
+            grant(),
+            &pdf_in_colour(),
+            b"%PDF-1.7\n".to_vec(),
+            "a poster",
+            &super::JobTemplate {
+                paper: Some(super::JobPaper {
+                    size: super::MediaSize::of_points(1190.55, 841.89),
+                    source: Some("tray-2".to_owned()),
+                }),
+                own_size: true,
+                ..super::JobTemplate::default()
+            },
+        )
+        .expect("the job is taken");
+    let received = served.join().expect("the endpoint");
+    let sent = &received[0].attributes;
+    let after = |name: &str| {
+        let at = sent
+            .iter()
+            .position(|(_, value)| value == name.as_bytes())
+            .expect(name);
+        sent[at + 1].1.clone()
+    };
+    assert!(sent.iter().any(|(name, _)| name == "media-col"), "{sent:?}");
+    // A sheet lying on its side is the same A3, named by its shorter side.
+    assert_eq!(after("x-dimension"), 29_700_i32.to_be_bytes());
+    assert_eq!(after("y-dimension"), 42_000_i32.to_be_bytes());
+    assert_eq!(after("media-source"), b"tray-2");
+    assert_eq!(
+        sent.iter()
+            .find(|(name, _)| name == "print-scaling")
+            .map(|(_, value)| value.as_slice()),
+        Some(&b"none"[..])
+    );
 }

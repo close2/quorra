@@ -62,6 +62,41 @@ pub enum SpoolError {
     /// The sheet's size in points is not a finite positive number.
     #[error("a spooled page needs a finite positive size, not {0} × {1} points")]
     Size(f32, f32),
+    /// The page would take the finished file past the most a spool may hold ([`MOST`]).
+    #[error(
+        "with it the job is larger than the {} MiB this program holds of one; print fewer pages at \
+         a time",
+        .0 / (1024 * 1024)
+    )]
+    Full(usize),
+}
+
+/// The most a finished spool may come to: two gibibytes, a choice (ADR 9678).
+///
+/// A spool is held in memory until the printer has it, so its size is a budget. At 600 dots an inch
+/// this one holds about a thousand pages of text, at 2 MiB each, or thirty of photographs, at 66. It
+/// is also inside what the container can say, whose cross-reference offsets have ten digits
+/// (§7.5.4).
+pub const MOST: usize = 2 * 1024 * 1024 * 1024;
+
+/// Which way the paper a job goes on lies in the printer, which a page is turned to (ADR 9680).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaperLies {
+    /// Higher than it is wide, which is how a printer states a sheet.
+    Upright,
+    /// Wider than it is high: a label.
+    Across,
+}
+
+/// One page of a spool: its objects, and its sheet.
+#[derive(Debug, Clone, Copy)]
+struct Placed {
+    /// The page object's number, held until the paper it goes on is known.
+    number: usize,
+    /// Its image.
+    image: usize,
+    /// Its content stream.
+    content: usize,
 }
 
 /// A spool being written: the file's objects, page by page.
@@ -71,11 +106,17 @@ pub struct Spool {
     out: Vec<u8>,
     /// The byte offset of each object, object `n` at index `n − 1`.
     offsets: Vec<usize>,
-    /// The page objects, in order.
-    pages: Vec<usize>,
+    /// The pages, in order.
+    pages: Vec<Placed>,
+    /// Each page's sheet, in points.
+    sizes: Vec<(f32, f32)>,
     /// Each press profile written, with its object number, so that a job of a hundred pages
     /// carries its profile once.
     profiles: Vec<(Arc<[u8]>, usize)>,
+    /// Which way the paper lies that pages are turned to, where one is known.
+    paper: Option<PaperLies>,
+    /// The most the file may come to: [`MOST`], or what a test sets.
+    most: usize,
 }
 
 /// The object number of the catalog, written last but numbered first.
@@ -100,8 +141,42 @@ impl Spool {
             out,
             offsets: vec![0, 0],
             pages: Vec::new(),
+            sizes: Vec::new(),
             profiles: Vec::new(),
+            paper: None,
+            most: MOST,
         }
+    }
+
+    /// Turns each page that lies the other way than the paper, a quarter turn counterclockwise.
+    ///
+    /// The pages of a job go on one paper, which a printer states upright, and `print-scaling`
+    /// `none` has it centre and clip a page that does not lie on it as it is (PWG 5100.13 section
+    /// 6.2.5). RFC 8011 section 5.2.10's `orientation-requested` is one word for a whole job, and
+    /// that section expects a printer to leave it alone for a document format that states the
+    /// orientation of its own pages, which it says a printer driver writes there. So it is written
+    /// here, page by page, as Table 31's `/Rotate`, and nothing is left for the printer to decide.
+    /// The turn is the one that section's `landscape` makes, which keeps the long edge the edge a
+    /// job is bound on.
+    pub fn lie_on(&mut self, paper: PaperLies) {
+        self.paper = Some(paper);
+    }
+
+    /// `/Rotate` for a page on a sheet `width` by `height`, clockwise, or nothing where it lies as
+    /// its paper does.
+    fn turned(&self, (width, height): (f32, f32)) -> &'static str {
+        let crosswise = match self.paper {
+            None => false,
+            Some(PaperLies::Upright) => width > height,
+            Some(PaperLies::Across) => height > width,
+        };
+        if crosswise { " /Rotate 270" } else { "" }
+    }
+
+    /// Each page's sheet, in points, in the order they were added.
+    #[must_use]
+    pub fn sizes(&self) -> &[(f32, f32)] {
+        &self.sizes
     }
 
     /// How many pages the spool holds.
@@ -213,33 +288,52 @@ impl Spool {
             ),
             samples,
         )?;
+        let sheet = (width, height);
         let (width, height) = (number(width), number(height));
         let content = self.stream(
             "",
             format!("q {width} 0 0 {height} 0 0 cm /P Do Q").as_bytes(),
         )?;
-        let page = self.object(&format!(
-            "<< /Type /Page /Parent {PAGES} 0 R /MediaBox [0 0 {width} {height}] \
-             /Resources << /XObject << /P {image} 0 R >> >> /Contents {content} 0 R >>"
-        ));
-        self.pages.push(page);
+        let number = self.begin();
+        self.pages.push(Placed {
+            number,
+            image,
+            content,
+        });
+        self.sizes.push(sheet);
         Ok(())
     }
 
     /// The finished file: the page tree, the catalog, the cross-reference table and trailer.
     #[must_use]
     pub fn finish(mut self) -> Vec<u8> {
-        let kids: Vec<String> = self
-            .pages
-            .iter()
-            .map(|page| format!("{page} 0 R"))
-            .collect();
+        let mut kids = Vec::new();
+        for (page, sheet) in std::mem::take(&mut self.pages)
+            .into_iter()
+            .zip(self.sizes.clone())
+        {
+            let Placed {
+                number: at,
+                image,
+                content,
+            } = page;
+            let turned = self.turned(sheet);
+            let (width, height) = (number(sheet.0), number(sheet.1));
+            self.object_at(
+                at,
+                &format!(
+                    "<< /Type /Page /Parent {PAGES} 0 R /MediaBox [0 0 {width} {height}]{turned} \
+                     /Resources << /XObject << /P {image} 0 R >> >> /Contents {content} 0 R >>"
+                ),
+            );
+            kids.push(format!("{at} 0 R"));
+        }
         self.object_at(
             PAGES,
             &format!(
                 "<< /Type /Pages /Kids [{}] /Count {} >>",
                 kids.join(" "),
-                self.pages.len()
+                kids.len()
             ),
         );
         self.object_at(CATALOG, &format!("<< /Type /Catalog /Pages {PAGES} 0 R >>"));
@@ -279,6 +373,9 @@ impl Spool {
         let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
         encoder.write_all(data)?;
         let compressed = encoder.finish()?;
+        if self.out.len().saturating_add(compressed.len()) > self.most {
+            return Err(SpoolError::Full(self.most));
+        }
         let number = self.begin();
         self.out.extend_from_slice(
             format!(
@@ -292,15 +389,7 @@ impl Spool {
         Ok(number)
     }
 
-    /// Writes a new object whose body is `body`.
-    fn object(&mut self, body: &str) -> usize {
-        let number = self.begin();
-        self.out
-            .extend_from_slice(format!("{number} 0 obj\n{body}\nendobj\n").as_bytes());
-        number
-    }
-
-    /// Writes object `number`, one of the two held by [`Self::new`].
+    /// Writes object `number`, one of the two held by [`Self::new`] or a page's.
     fn object_at(&mut self, number: usize, body: &str) {
         if let Some(offset) = self.offsets.get_mut(number.saturating_sub(1)) {
             *offset = self.out.len();
@@ -356,6 +445,8 @@ pub struct SpoolingJob {
     press_cmyk: bool,
     /// The transform and compensation a press conversion is made under.
     rendering: Rendering,
+    /// Why the first page the container lacks is not in it, where it lacks one.
+    left_out: Option<String>,
 }
 
 impl SpoolingJob {
@@ -373,12 +464,29 @@ impl SpoolingJob {
             scale,
             press_cmyk,
             rendering,
+            left_out: None,
         }
+    }
+
+    /// Why the first page the container lacks is not in it, or `None` while it holds every page
+    /// it was given. What follows is the caller's: a window's job stops there with nothing sent
+    /// (ADR 9677), and [`spool_granted`] hands back what it has with the sentence among its notes.
+    #[must_use]
+    pub fn left_out(&self) -> Option<&str> {
+        self.left_out.as_deref()
+    }
+
+    /// A page the container lacks, said.
+    fn leave_out(&mut self, why: String) {
+        if self.left_out.is_none() {
+            self.left_out = Some(why.clone());
+        }
+        self.notes.push(why);
     }
 
     /// The core handed over no page for `index`, zero-based: left out, and said.
     pub fn not_given(&mut self, index: usize) {
-        self.notes.push(crate::printing::not_to_print(index));
+        self.leave_out(crate::printing::not_to_print(index));
     }
 
     /// One page once its draw is over: its sentences kept, and its raster, where it has one, added
@@ -389,6 +497,15 @@ impl SpoolingJob {
     /// that table, and nothing stands in for it.
     pub fn add_sheet(&mut self, sheet: crate::printing::PrintedSheet, press: Option<&PrintPress>) {
         let number = sheet.page.saturating_add(1);
+        if !sheet.drew() {
+            let why = sheet.undrawn();
+            // The page's own refusal is the last of its reports, so it is said once.
+            let mut reports = sheet.reports;
+            reports.pop();
+            self.notes.extend(reports);
+            self.leave_out(why);
+            return;
+        }
         self.notes.extend(sheet.reports);
         if let Some(inked) = sheet.inked {
             self.add_inked(number, &inked, press);
@@ -424,9 +541,7 @@ impl SpoolingJob {
         match added {
             Ok(Colourants::PressCmyk) => self.converted_into(press),
             Ok(Colourants::Rgb) => self.in_rgb = self.in_rgb.saturating_add(1),
-            Err(error) => self
-                .notes
-                .push(format!("page {number} did not print: {error}")),
+            Err(error) => self.leave_out(format!("page {number} did not print: {error}")),
         }
     }
 
@@ -456,7 +571,7 @@ impl SpoolingJob {
         press: Option<&PrintPress>,
     ) {
         let Some(press) = press.filter(|_| self.press_cmyk) else {
-            self.notes.push(format!(
+            self.leave_out(format!(
                 "page {number} did not print: it was converted into its press's colourants, \
                  which this job does not send"
             ));
@@ -468,9 +583,7 @@ impl SpoolingJob {
         );
         match self.spool.add_inked_page(converted, width, height, press) {
             Ok(()) => self.converted_into(Some(press)),
-            Err(error) => self
-                .notes
-                .push(format!("page {number} did not print: {error}")),
+            Err(error) => self.leave_out(format!("page {number} did not print: {error}")),
         }
     }
 
@@ -484,7 +597,7 @@ impl SpoolingJob {
         press: Option<&PrintPress>,
     ) {
         let Some(press) = press.filter(|_| self.press_cmyk) else {
-            self.notes.push(format!(
+            self.leave_out(format!(
                 "page {number} did not print: it was drawn in its press's colourants, which this \
                  job does not send"
             ));
@@ -510,16 +623,25 @@ impl SpoolingJob {
                     self.drawn_in_named.push(named);
                 }
             }
-            Err(error) => self
-                .notes
-                .push(format!("page {number} did not print: {error}")),
+            Err(error) => self.leave_out(format!("page {number} did not print: {error}")),
         }
+    }
+
+    /// Each page's sheet, in points: what a job asks its paper by ([`Spool::sizes`]).
+    #[must_use]
+    pub fn sizes(&self) -> &[(f32, f32)] {
+        self.spool.sizes()
     }
 
     /// How many pages the job holds.
     #[must_use]
     pub fn page_count(&self) -> usize {
         self.spool.page_count()
+    }
+
+    /// Turns each page to the paper the job goes on ([`Spool::lie_on`]).
+    pub fn lie_on(&mut self, paper: PaperLies) {
+        self.spool.lie_on(paper);
     }
 
     /// The job, finished.

@@ -11,6 +11,10 @@
 //! each start: one slow start on a shared runner is the pool's spread rather than the worker's, and
 //! the middle of the starts is what moves when the worker does (`doc/questions/A2223`, ADR 6190).
 //!
+//! **Only a figure above its band fails.** One under it says which machine of the pool the run was
+//! given and names no slowdown, so it is printed as below its band and holds
+//! (`doc/questions/A2697`, ADR 9679).
+//!
 //! The file's shape is that file's: comment lines, `[[machine]]` opening a row, `name = "…"`,
 //! one `figure = low .. high` or `figure = none` line per figure, and `why = "…"`. A key the file
 //! does not know, a row without a name or a figure missing from a row is an error, so a row
@@ -28,7 +32,7 @@ pub const FIGURES: [&str; 3] = ["profile_ms", "created_ms", "hello_ms"];
 /// A clock band in milliseconds, both ends included.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Band {
-    /// The least the figure may be.
+    /// The least the figure was expected to be: a figure under it is said and holds.
     pub low: f64,
     /// The most the figure may be.
     pub high: f64,
@@ -67,11 +71,10 @@ pub struct Verdict {
 }
 
 impl Verdict {
-    /// Whether the figure is inside its band; a figure with no band is not outside one.
+    /// Whether the figure is no slower than its band allows; a figure with no band is not judged.
     #[must_use]
     pub fn holds(&self) -> bool {
-        self.band
-            .is_none_or(|band| (band.low..=band.high).contains(&self.milliseconds))
+        self.band.is_none_or(|band| self.milliseconds <= band.high)
     }
 }
 
@@ -80,6 +83,11 @@ impl std::fmt::Display for Verdict {
         let figure = self.figure;
         let taken = self.milliseconds;
         match self.band {
+            Some(band) if self.milliseconds < band.low => write!(
+                formatter,
+                "{figure} {taken:.3} below its band {} .. {}, which holds",
+                band.low, band.high
+            ),
             Some(band) if self.holds() => write!(
                 formatter,
                 "{figure} {taken:.3} in {} .. {}",
@@ -87,7 +95,7 @@ impl std::fmt::Display for Verdict {
             ),
             Some(band) => write!(
                 formatter,
-                "{figure} {taken:.3} OUTSIDE {} .. {}",
+                "{figure} {taken:.3} ABOVE its band {} .. {}",
                 band.low, band.high
             ),
             None => write!(
@@ -246,7 +254,10 @@ mod tests {
         let verdicts = judge(&rows[0], &times);
         assert!(verdicts[0].holds() && verdicts[1].holds(), "{verdicts:?}");
         assert!(!verdicts[2].holds(), "9 ms is past 8.5");
-        assert_eq!(verdicts[2].to_string(), "hello_ms 9.000 OUTSIDE 5 .. 8.5");
+        assert_eq!(
+            verdicts[2].to_string(),
+            "hello_ms 9.000 ABOVE its band 5 .. 8.5"
+        );
         // A row not yet taken judges nothing, and says so.
         let verdicts = judge(&rows[1], &times);
         assert!(verdicts.iter().all(Verdict::holds));
@@ -255,6 +266,34 @@ mod tests {
                 .to_string()
                 .ends_with("(no band taken on this machine)")
         );
+    }
+
+    /// A2697: a figure under its band is a faster machine, so it is printed as that and holds; one
+    /// above it is a slower start and fails. Both ends of the band are inside it.
+    #[test]
+    fn a_figure_below_its_band_is_said_and_holds_and_one_above_it_fails() {
+        let rows = parse(TWO).expect("the two rows read");
+        let hello = |micros: u64| {
+            let times = StartTimes {
+                profile: Duration::from_micros(800),
+                created: Duration::from_micros(6_700),
+                hello: Duration::from_micros(micros),
+            };
+            let [_, _, verdict] = judge(&rows[0], &times);
+            (verdict.holds(), verdict.to_string())
+        };
+        for (micros, holds, said) in [
+            (
+                4_995,
+                true,
+                "hello_ms 4.995 below its band 5 .. 8.5, which holds",
+            ),
+            (5_000, true, "hello_ms 5.000 in 5 .. 8.5"),
+            (8_500, true, "hello_ms 8.500 in 5 .. 8.5"),
+            (8_505, false, "hello_ms 8.505 ABOVE its band 5 .. 8.5"),
+        ] {
+            assert_eq!(hello(micros), (holds, said.to_owned()));
+        }
     }
 
     /// A2223: of two warm starts, one inside the band and one outside it, the median is judged and

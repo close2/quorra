@@ -166,6 +166,7 @@ fn chosen_for_nowhere() -> crate::host::printing::PressChosen {
     let accepts = viewer_host::print_submission::Accepts {
         formats: vec!["application/pdf".to_owned()],
         colour: Some(true),
+        ..viewer_host::print_submission::Accepts::default()
     };
     let route = viewer_host::print_route::Route::of("nowhere", printer, Ok(accepts));
     crate::host::printing::PressChosen {

@@ -295,7 +295,7 @@ pub(crate) fn run_the_print_dialogue(
             fidelity,
             page_count,
             Rc::clone(&ending),
-            offer,
+            offer.map(|offer| (offer, Rc::clone(&by_page_size))),
         );
         let draw = Rc::clone(&side);
         let stopping = Rc::clone(&ending);
@@ -343,21 +343,23 @@ pub(crate) fn run_the_print_dialogue(
         side.say(&the_job_ends_on(
             outcome.map_err(|error| error.to_string()),
             ending.take().or(refused_later),
+            the_file_written(&operation).as_deref(),
         ));
     });
 }
 
 /// `begin-print` for [`run_the_print_dialogue`]: Table 22 bit 12's refused file, the chosen paper
 /// sent, the job's losses held, and — where the dialogue left the press's box chosen — GTK stopped
-/// before its first page, the job handed on in the cell this answers (ADR 8958). `ending` holds the
-/// sentence a job stopped for a reason ends on.
+/// before its first page, the job handed on in the cell this answers (ADR 8958). `pressing` is that
+/// box, with the tray box beside it, whose answer is the paper such a job asks for (ADR 9680).
+/// `ending` holds the sentence a job stopped for a reason ends on.
 fn connect_the_beginning(
     operation: &gtk4::PrintOperation,
     begin: Rc<dyn PrintingWindow>,
     fidelity: viewer_core::Fidelity,
     page_count: usize,
     holding: Ending,
-    pressing: Option<Rc<PressOffer>>,
+    pressing: Option<(Rc<PressOffer>, Rc<std::cell::Cell<bool>>)>,
 ) -> Rc<RefCell<Option<PressChosen>>> {
     let pressed: Rc<RefCell<Option<PressChosen>>> = Rc::default();
     let press_chosen = Rc::clone(&pressed);
@@ -392,15 +394,23 @@ fn connect_the_beginning(
         // The press's route, chosen: GTK is stopped before its first page, so nothing of the
         // toolkit's job reaches a queue, and the job continues on the press's route once
         // `run` returns (ADR 8958).
-        if let Some(route) = pressing.as_ref().and_then(|offer| offer.chosen())
+        if let Some((offer, by_page_size)) = &pressing
+            && let Some(route) = offer.chosen()
             && let Some(settings) = operation.print_settings()
         {
-            match press_job_of(route, &settings, page_count) {
+            let paper = if by_page_size.get() {
+                viewer_host::print_route::Paper::PageSize
+            } else {
+                the_paper_of(&context.page_setup())
+            };
+            match press_job_of(route, &settings, page_count, paper, &|page| {
+                begin.print_size(page)
+            }) {
                 Ok(chosen) => {
                     press_chosen.replace(Some(chosen));
                     operation.cancel();
                 }
-                Err(why) => begin.say(why),
+                Err(why) => begin.say(&why),
             }
         }
     });
@@ -414,16 +424,21 @@ fn connect_the_beginning(
 /// `draw-page` as `Cancel` — `gtk_print_operation_run` ends on `priv->cancelled` — which is also
 /// its answer for the person's own Cancel, so "printing cancelled" would put a cancel the person
 /// did not press in place of the refusal they are owed: Table 22 bit 12's refused file would be
-/// said for an instant and then overwritten. Only a job nothing stopped is said to be sent.
+/// said for an instant and then overwritten. Only a job nothing stopped is said to be sent, and one
+/// that went to `file` is said to be there, since no printer has it (ADR 9684).
 pub(crate) fn the_job_ends_on(
     outcome: Result<gtk4::PrintOperationResult, String>,
     stopped: Option<String>,
+    file: Option<&str>,
 ) -> String {
     match (outcome, stopped) {
         (Err(error), _) => format!("the print job failed: {error}"),
         (Ok(_), Some(reason)) => reason,
         (Ok(gtk4::PrintOperationResult::Cancel), None) => "printing cancelled".to_owned(),
-        (Ok(_), None) => "the print job was sent".to_owned(),
+        (Ok(_), None) => match file {
+            Some(file) => format!("the print job was written to {file}"),
+            None => "the print job was sent".to_owned(),
+        },
     }
 }
 
@@ -1360,41 +1375,72 @@ impl PressOffer {
     }
 }
 
+/// The paper `setup` puts a page on, for a job whose tray box is not checked.
+fn the_paper_of(setup: &gtk4::PageSetup) -> viewer_host::print_route::Paper {
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a paper's side in points is a few thousand, which an f32 holds to far less than \
+                  the millimetre two papers are told apart by"
+    )]
+    let points = |side: f64| side as f32;
+    viewer_host::print_route::Paper::Chosen {
+        width: points(setup.paper_width(gtk4::Unit::Points)),
+        height: points(setup.paper_height(gtk4::Unit::Points)),
+    }
+}
+
 /// The press's job the dialogue's `settings` describe for a document of `page_count` pages, or
-/// the sentence that says which of its choices the press's route cannot carry.
+/// the sentence that says which of its choices the press's route cannot carry. `paper` is what the
+/// dialogue settled on, and `size_of` a page's print extent.
 ///
-/// What it carries: every page or the page ranges, the order, the copies and the sides (RFC 8011 section 5.2's
-/// `copies` and `sides`). What it cannot carry is refused rather than dropped, so the job goes the
-/// toolkit's way instead of printing other paper than the dialogue showed: the current page or
-/// a selection, even or odd pages alone, several pages a sheet, a scale, and uncollated copies (ADR 8958).
+/// What it carries: every page or the page ranges, the order, the copies and the sides (RFC 8011
+/// section 5.2's `copies` and `sides`), and the paper and its tray (ADR 9680). What it cannot carry
+/// is refused rather than dropped, so the job goes the toolkit's way instead of printing other
+/// paper than the dialogue showed: the current page or a selection, even or odd pages alone,
+/// several pages a sheet, a scale, uncollated copies (ADR 8958), and a paper or a tray the printer
+/// does not list, or one its pages do not fit (`viewer_host::print_route::Unpapered`).
 pub(crate) fn press_job_of(
     route: viewer_host::print_route::PressRoute,
     settings: &gtk4::PrintSettings,
     page_count: usize,
-) -> Result<PressChosen, &'static str> {
+    paper: viewer_host::print_route::Paper,
+    size_of: &dyn Fn(usize) -> Option<pdf_render::Size>,
+) -> Result<PressChosen, String> {
     if !matches!(
         settings.print_pages(),
         gtk4::PrintPages::All | gtk4::PrintPages::Ranges
     ) {
-        return Err(viewer_host::print_route::NOT_CURRENT);
+        return Err(viewer_host::print_route::NOT_CURRENT.to_owned());
     }
     if settings.page_set() != gtk4::PageSet::All {
-        return Err(viewer_host::print_route::NOT_EVEN_ODD);
+        return Err(viewer_host::print_route::NOT_EVEN_ODD.to_owned());
     }
     if settings.number_up() > 1 {
-        return Err(viewer_host::print_route::NOT_N_UP);
+        return Err(viewer_host::print_route::NOT_N_UP.to_owned());
     }
     if (settings.scale() - 100.0).abs() > f64::EPSILON {
-        return Err(viewer_host::print_route::NOT_SCALED);
+        return Err(viewer_host::print_route::NOT_SCALED.to_owned());
     }
     let copies = u16::try_from(settings.n_copies().max(1)).unwrap_or(u16::MAX);
     if copies > 1 && !settings.is_collate() {
-        return Err(viewer_host::print_route::NOT_UNCOLLATED);
+        return Err(viewer_host::print_route::NOT_UNCOLLATED.to_owned());
     }
     let mut pages = pages_in_settings(settings, page_count);
     if settings.is_reverse() {
         pages.reverse();
     }
+    // GTK's CUPS backend keeps the tray's option under the queue's own name for it, and under
+    // `default-source` for every backend.
+    let tray = ["cups-InputSlot", "cups-media-source", "default-source"]
+        .into_iter()
+        .find_map(|key| settings.get(key));
+    let paper = route
+        .paper(
+            paper,
+            tray.as_deref(),
+            pages.iter().filter_map(|&page| size_of(page)),
+        )
+        .map_err(viewer_host::print_route::not_on_that_paper)?;
     let sides = match settings.duplex() {
         gtk4::PrintDuplex::Simplex => viewer_host::print_submission::Sides::OneSided,
         // GTK's horizontal duplex turns the sheet about its long edge, as its CUPS backend sends it.
@@ -1414,6 +1460,8 @@ pub(crate) fn press_job_of(
         template: viewer_host::print_submission::JobTemplate {
             copies: std::num::NonZeroU16::new(copies),
             sides: Some(sides),
+            paper: Some(paper),
+            ..viewer_host::print_submission::JobTemplate::default()
         },
     })
 }
@@ -1586,6 +1634,20 @@ fn sheet_of_context(
         // which is not one this program composed (ADRs 1204, 7863).
         page_scale: 1.0,
     }
+}
+
+/// The file this operation's job was written to, as GTK's file backend states it, or `None` where
+/// the job went to a printer.
+fn the_file_written(operation: &gtk4::PrintOperation) -> Option<String> {
+    let uri = operation
+        .print_settings()?
+        .get(gtk4::PRINT_SETTINGS_OUTPUT_URI)?;
+    // A path is what a person knows the file by; an address that is no local file is said whole.
+    Some(
+        gtk4::gio::File::for_uri(&uri)
+            .path()
+            .map_or_else(|| uri.to_string(), |path| path.display().to_string()),
+    )
 }
 
 /// Whether this operation's destination writes a document rather than marking paper.
@@ -2105,23 +2167,34 @@ mod ending_tests {
         assert_eq!(
             the_job_ends_on(
                 Ok(gtk4::PrintOperationResult::Cancel),
-                Some(refusal.to_owned())
+                Some(refusal.to_owned()),
+                None
             ),
             refusal
         );
         assert_eq!(
-            the_job_ends_on(Ok(gtk4::PrintOperationResult::Cancel), None),
+            the_job_ends_on(Ok(gtk4::PrintOperationResult::Cancel), None, None),
             "printing cancelled",
             "the person's own Cancel is still said as one"
         );
         assert_eq!(
-            the_job_ends_on(Ok(gtk4::PrintOperationResult::Apply), None),
+            the_job_ends_on(Ok(gtk4::PrintOperationResult::Apply), None, None),
             "the print job was sent"
         );
         assert_eq!(
             the_job_ends_on(
                 Ok(gtk4::PrintOperationResult::Apply),
-                Some("printing stopped and nothing was sent: page 2 did not print".to_owned())
+                None,
+                Some("/tmp/a.pdf")
+            ),
+            "the print job was written to /tmp/a.pdf",
+            "a file is spoken of as a file"
+        );
+        assert_eq!(
+            the_job_ends_on(
+                Ok(gtk4::PrintOperationResult::Apply),
+                Some("printing stopped and nothing was sent: page 2 did not print".to_owned()),
+                Some("/tmp/a.pdf")
             ),
             "printing stopped and nothing was sent: page 2 did not print",
             "a stopped job is never said to be sent"

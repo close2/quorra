@@ -4,7 +4,9 @@
 use viewer_core::{Answer, Command, Printing, Query};
 use viewer_host::native_window::NativeWindow;
 
-use crate::bridge::ffi::{QtPagePaper, QtPrintCell, QtPrintHold, QtPrintJob};
+use crate::bridge::ffi::{
+    QtPagePaper, QtPressJob, QtPrintCell, QtPrintHold, QtPrintJob, QtPrintPlace,
+};
 
 use super::Host;
 
@@ -34,11 +36,15 @@ pub(super) struct PrintJob {
     arrangement: Option<Arrangement>,
     /// Whether a page of this job has been drawn, which is what makes its end a job that was sent.
     drawn_any: bool,
-    /// One sentence for each page that did not print, kept for the job's last word: each page's
-    /// sentences replace the last page's in the status line (ADR 4045).
-    unprinted: Vec<String>,
-    /// The page, zero-based, the reader stopped the job at, where they did (ADR 4127).
-    stopped: Option<usize>,
+    /// The page, zero-based, last begun, which is where a stop that comes between two pages ends
+    /// the job.
+    last_begun: Option<usize>,
+    /// What ended the job before its last page, where something did: the first of them.
+    cut_short: Option<CutShort>,
+    /// How many pages the print system keeps of a job cut short, because it takes none back.
+    kept: usize,
+    /// The file the job is written to, where it is not sent to a printer.
+    file: Option<String>,
     /// What the job says where its losses are not printed: the sentence a declined question
     /// would end it on, until it is answered, and then the job's last word where it was declined
     /// or refused (ADR 4797).
@@ -65,6 +71,55 @@ struct Arrangement {
     scaling: viewer_host::printing::Scaling,
     /// How many pages share a sheet.
     per_sheet: viewer_host::printing::PagesPerSheet,
+}
+
+/// What ended a job before its last page.
+#[derive(Debug)]
+enum CutShort {
+    /// The reader stopped it at this page, zero-based (ADR 4127).
+    Stopped(usize),
+    /// A page did not print, which this sentence says with its number: a job goes out whole or
+    /// not at all (ADR 8269, ADR 9684).
+    Undrawn(String),
+    /// The print system did not take this page, zero-based (ADR 9684).
+    NotTaken(usize),
+}
+
+impl CutShort {
+    /// The job's last word, where the print system keeps `kept` of its pages, or `file` holds them.
+    fn last_word(&self, kept: usize, file: Option<&str>) -> String {
+        let why = match self {
+            Self::Stopped(page) => {
+                format!("printing was stopped at page {}", page.saturating_add(1))
+            }
+            Self::Undrawn(sentence) => sentence.clone(),
+            Self::NotTaken(page) if file.is_some() => {
+                format!("page {} was not written", page.saturating_add(1))
+            }
+            Self::NotTaken(page) => format!(
+                "the print system did not take page {} of the job",
+                page.saturating_add(1)
+            ),
+        };
+        match (file, kept) {
+            (Some(file), 0) => format!("{why}; no page was written to {file}"),
+            (Some(file), 1) => {
+                format!("{why}; {file} is not the whole job: it was given 1 page of it")
+            }
+            (Some(file), pages) => {
+                format!("{why}; {file} is not the whole job: it was given {pages} pages of it")
+            }
+            (None, 0) => format!("{why}; nothing was sent to the printer"),
+            (None, 1) => format!(
+                "{why}; the print system takes no job back, so the 1 page it was given prints \
+                 unless the job is cancelled in its queue"
+            ),
+            (None, pages) => format!(
+                "{why}; the print system takes no job back, so the {pages} pages it was given \
+                 print unless the job is cancelled in its queue"
+            ),
+        }
+    }
 }
 
 /// The page of the job drawing on a thread of its own, until [`Host::print_page_wait`] finds its
@@ -124,8 +179,10 @@ impl Host {
             sheet_by_cell: None,
             arrangement: None,
             drawn_any: false,
-            unprinted: Vec::new(),
-            stopped: None,
+            last_begun: None,
+            cut_short: None,
+            kept: 0,
+            file: None,
             held_back: None,
             refused: false,
         });
@@ -409,6 +466,9 @@ impl Host {
     /// [`Self::print_stop`] stops it.
     pub(crate) fn print_page_start(&mut self, page: usize) {
         self.printed = None;
+        if let Some(job) = self.print.as_mut() {
+            job.last_begun = Some(page);
+        }
         let drawing = match self.state.viewer.query(Query::PrintPage(page)) {
             Answer::PrintPage(printed) => Some(viewer_host::printing::PrintingPage::start(printed)),
             _ => None,
@@ -421,8 +481,9 @@ impl Host {
     ///
     /// Empty while it is still drawing; `[width, height]` in samples once drawn; `[0, 0]` where
     /// the page is not this document's to print, its marks will not go onto a raster at the job's
-    /// resolution, or the reader stopped it. Every refusal is said, and kept for
-    /// [`Self::print_finish`]'s last word, rather than left a blank sheet (trap 5).
+    /// resolution, or the reader stopped it. Every refusal is said, and is the job's end: the C++
+    /// side draws no further page, and [`Self::print_finish`]'s last word gives the reason
+    /// (trap 5, ADR 9684).
     pub(crate) fn print_page_wait(&mut self, millis: u32) -> Vec<u32> {
         let Some(sheet) = self.sheet.as_mut() else {
             return vec![0, 0];
@@ -447,22 +508,68 @@ impl Host {
         self.sheet_reported(page, printed.raster, &printed.reports)
     }
 
-    /// Stops the page drawing now, and ends the job at it: the reader's cancel (ADR 4127).
+    /// Ends the job at the page last begun, stopping its draw where it is still drawing: the
+    /// reader's cancel (ADR 4127).
     pub(crate) fn print_stop(&mut self) {
-        let Some(sheet) = self.sheet.as_ref() else {
-            return;
-        };
-        if let Some(drawing) = &sheet.drawing {
+        if let Some(drawing) = self.sheet.as_ref().and_then(|sheet| sheet.drawing.as_ref()) {
             drawing.stop();
         }
-        let page = sheet.page;
-        if let Some(job) = self.print.as_mut() {
-            job.stopped.get_or_insert(page);
+        if let Some(job) = self.print.as_mut()
+            && let Some(page) = job.last_begun
+        {
+            job.cut_short.get_or_insert(CutShort::Stopped(page));
         }
     }
 
+    /// The print system did not take page `page`, zero-based: the job ends there (ADR 9684).
+    pub(crate) fn print_not_taken(&mut self, page: usize) {
+        if let Some(job) = self.print.as_mut() {
+            job.cut_short.get_or_insert(CutShort::NotTaken(page));
+        }
+    }
+
+    /// The job is written to `file`, which its last word then speaks of rather than of a printer.
+    pub(crate) fn print_to_file(&mut self, file: &str) {
+        if let Some(job) = self.print.as_mut() {
+            job.file = Some(if file.is_empty() {
+                "the file".to_owned()
+            } else {
+                file.to_owned()
+            });
+        }
+    }
+
+    /// How many `pages` of a job cut short the print system keeps, having been asked to take the
+    /// job back and not doing so, for [`Self::print_finish`]'s last word.
+    pub(crate) fn print_kept(&mut self, pages: usize) {
+        if let Some(job) = self.print.as_mut() {
+            job.kept = pages;
+        }
+    }
+
+    /// The `pages` the dialogue chose, zero-based and in the document's order, as the job prints
+    /// them ([`viewer_host::printing::in_printing_order`]): each route's one order (ADR 9683).
+    #[expect(
+        clippy::unused_self,
+        reason = "the C++ side calls the bridge's functions on the host it holds"
+    )]
+    pub(crate) fn print_order(
+        &self,
+        pages: &[usize],
+        per_sheet: u8,
+        last_first: bool,
+    ) -> Vec<QtPrintPlace> {
+        viewer_host::printing::in_printing_order(pages, pages_per_sheet(per_sheet), last_first)
+            .into_iter()
+            .map(|place| QtPrintPlace {
+                page: place.page,
+                index: place.index,
+            })
+            .collect()
+    }
+
     /// A page whose draw is over: its pixels kept for the C++ side, its sentences said, and a page
-    /// that did not print named for the job's last word.
+    /// that did not print kept as what the job ends on.
     fn sheet_reported(
         &mut self,
         page: usize,
@@ -486,7 +593,7 @@ impl Host {
                     Some(last) => format!("page {number} did not print: {last}"),
                     None => format!("page {number} did not print"),
                 };
-                job.unprinted.push(sentence);
+                job.cut_short.get_or_insert(CutShort::Undrawn(sentence));
             }
         }
         self.printed = Some(PrintedPage { raster });
@@ -505,9 +612,10 @@ impl Host {
     /// states". Harmless where none is running, which is what lets the window send it from
     /// wherever its job actually ended.
     ///
-    /// Where a page of the job was drawn, the job was sent, and its last word says so and names
-    /// every page that did not print: a refused page is a blank cell on the sheet, and the window's
-    /// last sentence is the one a person reads (review 2392-Q03, ADR 4045).
+    /// Where every page of the job was drawn and taken, the job was sent, and its last word says
+    /// so. Where one was not, or the reader stopped it, the last word gives the reason and what is
+    /// still to be expected of the printer: the window's last sentence is the one a person reads
+    /// (ADR 4045, ADR 9684).
     pub(crate) fn print_finish(&mut self) {
         // A page still drawing is stopped by letting go of it (`viewer_host::printing::SheetDrawing`).
         self.sheet = None;
@@ -515,20 +623,12 @@ impl Host {
             if job.refused {
                 return job.held_back;
             }
-            if let Some(page) = job.stopped {
-                let stopped = format!("printing was stopped at page {}", page.saturating_add(1));
-                return Some(if job.unprinted.is_empty() {
-                    stopped
-                } else {
-                    format!("{stopped}, and {}", job.unprinted.join("; "))
-                });
+            if let Some(cut_short) = job.cut_short {
+                return Some(cut_short.last_word(job.kept, job.file.as_deref()));
             }
-            job.drawn_any.then(|| {
-                if job.unprinted.is_empty() {
-                    "the print job was sent".to_owned()
-                } else {
-                    format!("the print job was sent, but {}", job.unprinted.join("; "))
-                }
+            job.drawn_any.then(|| match &job.file {
+                Some(file) => format!("the print job was written to {file}"),
+                None => "the print job was sent".to_owned(),
             })
         });
         self.finish_the_print();
@@ -544,28 +644,21 @@ impl Host {
 impl Host {
     /// The press's route for the job the dialogue settled on, where the person left its box
     /// checked (ADR 8958): `queue` is asked what it takes, and where it takes PDF in colour the job
-    /// goes that way — `pages`, zero-based and in the order they print, each at its own size, with
-    /// the dialogue's copies and sides. Uncollated copies are not a thing the route sends, so a job
-    /// that asks for them goes through the `QPrinter`, and says so. Answers whether it did; where it did not, the window has
-    /// said why and the job goes on through the `QPrinter`.
+    /// goes that way — `job`'s pages, zero-based and in the order they print, each at its own size,
+    /// with the dialogue's copies and sides, and on its paper from its tray (ADR 9680). What the
+    /// route does not send, uncollated copies, even or odd pages alone, several pages a sheet and a
+    /// paper or tray the printer does not list, takes the job through the `QPrinter`. Answers
+    /// whether it went; where it did not, the window has said why.
     ///
     /// Asked here, on the window's thread, once the dialogue has closed: Qt's dialogue says
     /// nothing as its printer changes, so there is no earlier moment to ask, and a print system on
     /// this machine answers in milliseconds.
-    pub(crate) fn print_press_start(
-        &mut self,
-        queue: &str,
-        pages: Vec<usize>,
-        dpi: f32,
-        copies: i32,
-        duplex: i32,
-        collate: bool,
-    ) -> bool {
+    pub(crate) fn print_press_start(&mut self, queue: &str, job: &QtPressJob) -> bool {
         let Some(grant) = self.print.as_ref().and_then(|job| job.grant) else {
             return false;
         };
-        if copies > 1 && !collate {
-            self.say(viewer_host::print_route::NOT_UNCOLLATED);
+        if let Some(why) = not_the_press_s(job) {
+            self.say(why);
             return false;
         }
         let route = match viewer_host::print_route::Route::ask(grant, queue) {
@@ -575,17 +668,41 @@ impl Host {
                 return false;
             }
         };
-        let sides = match duplex {
+        let paper = if job.by_page_size {
+            viewer_host::print_route::Paper::PageSize
+        } else {
+            viewer_host::print_route::Paper::Chosen {
+                width: job.paper_width,
+                height: job.paper_height,
+            }
+        };
+        let tray = option(job, "InputSlot").or_else(|| option(job, "media-source"));
+        let extents = job.pages.iter().filter_map(|&page| {
+            match self.state.viewer.query(Query::PrintSize(page)) {
+                Answer::PrintSize(size) => Some(size),
+                _ => None,
+            }
+        });
+        let paper = match route.paper(paper, tray, extents) {
+            Ok(paper) => paper,
+            Err(why) => {
+                self.say(&viewer_host::print_route::not_on_that_paper(why));
+                return false;
+            }
+        };
+        let sides = match job.duplex {
             0 => Some(viewer_host::print_submission::Sides::OneSided),
             1 => Some(viewer_host::print_submission::Sides::TwoSidedLongEdge),
             2 => Some(viewer_host::print_submission::Sides::TwoSidedShortEdge),
             _ => None,
         };
         let template = viewer_host::print_submission::JobTemplate {
-            copies: u16::try_from(copies.max(1))
+            copies: u16::try_from(job.copies.max(1))
                 .ok()
                 .and_then(std::num::NonZeroU16::new),
             sides,
+            paper: Some(paper),
+            ..viewer_host::print_submission::JobTemplate::default()
         };
         // The name the job goes into the queue under: the window's title, which names the
         // document as the person sees it.
@@ -599,8 +716,8 @@ impl Host {
         self.press_print = Some(viewer_host::print_route::PressPrint::start_job(
             route,
             grant,
-            (dpi > 0.0).then_some(dpi),
-            pages,
+            (job.dpi > 0.0).then_some(job.dpi),
+            job.pages.clone(),
             title,
             template,
         ));
@@ -654,6 +771,33 @@ impl Host {
         if let Some(print) = self.press_print.as_mut() {
             print.stop();
         }
+    }
+}
+
+/// The value of the print system's own option `name`, where the dialogue set it.
+fn option<'job>(job: &'job QtPressJob, name: &str) -> Option<&'job str> {
+    job.options
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .find(|[named, _]| named == name)
+        .map(|[_, value]| value.as_str())
+}
+
+/// Why the press's route does not carry `job`, where the dialogue chose something no Print-Job of
+/// it states (ADR 8958).
+///
+/// `page-set` and `number-up` are CUPS's names for the even or odd pages alone and for the pages
+/// a sheet, which are what Qt's dialogue sets from its own tabs.
+fn not_the_press_s(job: &QtPressJob) -> Option<&'static str> {
+    if job.copies > 1 && !job.collate {
+        Some(viewer_host::print_route::NOT_UNCOLLATED)
+    } else if option(job, "page-set").is_some_and(|set| set != "all") {
+        Some(viewer_host::print_route::NOT_EVEN_ODD)
+    } else if option(job, "number-up").is_some_and(|pages| pages != "1") {
+        Some(viewer_host::print_route::NOT_N_UP)
+    } else {
+        None
     }
 }
 

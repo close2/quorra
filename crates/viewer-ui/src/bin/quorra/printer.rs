@@ -77,8 +77,8 @@ impl App {
     }
 
     /// ADR 4337 point 5 for the panel's job: its pages' losses counted and the reader's
-    /// `--print-losses=` applied by the one decision every print route asks, before anything is
-    /// drawn for the printer (ADR 4797).
+    /// `--print-losses=` applied by the one decision every print route asks, and the paper they
+    /// need settled, before anything is drawn for the printer (ADRs 4797, 9680).
     fn hold_the_press_job(&mut self, route: PressRoute) {
         let Some(panel) = self.print_panel.as_mut() else {
             return;
@@ -88,7 +88,13 @@ impl App {
             panel.pages().to_vec(),
             self.restrictions.print_losses(),
         );
-        let start = panel.held(route, held);
+        let sizes = panel.pages().to_vec().into_iter().filter_map(|page| {
+            match self.viewer.query(Query::PrintSize(page)) {
+                Answer::PrintSize(size) => Some(size),
+                _ => None,
+            }
+        });
+        let start = panel.held(route, held, sizes);
         if let Some(said) = panel.said() {
             println!("note: {said}");
         }

@@ -412,15 +412,67 @@ impl Defaults {
 /// one thing (ADR 2919).
 pub const TRAY_BY_PAGE_SIZE: &str = "Choose the paper source by each page's size";
 
+/// Where one page of a job goes: which page, and which cell of its sheet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Place {
+    /// The page, zero-based.
+    pub page: usize,
+    /// The cell, zero-based, as [`cell`] counts them: the first starts a new sheet.
+    pub index: usize,
+}
+
+/// `pages`, in the document's order, as a job prints them: `per_sheet` to a sheet, the last sheet
+/// first where the dialogue's order is reversed (ADR 9683).
+///
+/// **The sheets turn, not the pages on them.** A reversed job is one for a printer that stacks its
+/// sheets face up, and what it promises is a stack that reads forwards; two pages side by side
+/// read left to right in either.
+#[must_use]
+pub fn in_printing_order(
+    pages: &[usize],
+    per_sheet: PagesPerSheet,
+    last_first: bool,
+) -> Vec<Place> {
+    let sheet = |pages: &[usize]| {
+        pages
+            .iter()
+            .enumerate()
+            .map(|(index, &page)| Place { page, index })
+            .collect::<Vec<_>>()
+    };
+    let sheets = pages.chunks(per_sheet.count());
+    if last_first {
+        sheets.rev().flat_map(sheet).collect()
+    } else {
+        sheets.flat_map(sheet).collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         DEFAULT_DPI, Defaults, MAX_DPI, MIN_DPI, POINTS_PER_INCH, PagesPerSheet, Scaling,
-        TRAY_BY_PAGE_SIZE, cell, destination_refused, paper_for_page, placed, scale, scale_at,
-        sheet, unknown_sheet,
+        TRAY_BY_PAGE_SIZE, cell, destination_refused, in_printing_order, paper_for_page, placed,
+        scale, scale_at, sheet, unknown_sheet,
     };
     use pdf_model::viewer_preferences::{Duplex, PrintScaling, ViewerPreferences};
     use viewer_core::Fidelity;
+
+    /// A reversed job prints its last sheet first, and a sheet of two pages still reads left to
+    /// right; the odd page out is alone on the document's last sheet, which is the first printed.
+    #[test]
+    fn a_reversed_job_turns_its_sheets_and_not_the_pages_on_them() {
+        let order = |per_sheet, last_first| {
+            in_printing_order(&[0, 1, 4], per_sheet, last_first)
+                .into_iter()
+                .map(|place| (place.page, place.index))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(order(PagesPerSheet::One, false), [(0, 0), (1, 0), (4, 0)]);
+        assert_eq!(order(PagesPerSheet::One, true), [(4, 0), (1, 0), (0, 0)]);
+        assert_eq!(order(PagesPerSheet::Two, false), [(0, 0), (1, 1), (4, 0)]);
+        assert_eq!(order(PagesPerSheet::Two, true), [(4, 0), (0, 0), (1, 1)]);
+    }
 
     /// The clamp is RFC 0004 §3's budget, and both ends of it hold.
     #[test]

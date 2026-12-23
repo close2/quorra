@@ -6,7 +6,7 @@ use pdf_model::print_conversion::PrintConversion;
 use pdf_render::{Raster, RasterFormat};
 use pdf_syntax::{Document, Object};
 
-use super::{Colourants, Spool, SpoolError, number};
+use super::{Colourants, PaperLies, Spool, SpoolError, number};
 
 /// A real press profile, carried for the archive's press conversions (`data/icc/PROVENANCE.md`).
 pub(crate) fn press() -> PrintPress {
@@ -254,4 +254,58 @@ fn a_size_is_written_as_a_plain_real() {
     assert_eq!(number(612.0), "612");
     assert_eq!(number(595.276), "595.276");
     assert_eq!(number(10.5), "10.5");
+}
+
+/// A page that lies across its paper is turned a quarter counterclockwise onto it, and one that
+/// lies as its paper does is not: RFC 8011 section 5.2.10's `landscape`, written into the page as
+/// Table 31's `/Rotate`, which counts clockwise. Read back by this tree's own parser, a Letter page
+/// on its side then stands 612 by 792; on a label that is itself wide it is the upright page that
+/// is turned; and a square page, or a job whose paper nobody stated, is left alone.
+#[test]
+fn a_page_across_its_paper_is_turned_onto_it() {
+    let upright = (612.0_f32, 792.0_f32);
+    let across = (792.0_f32, 612.0_f32);
+    let square = (612.0_f32, 612.0_f32);
+    for (paper, turned) in [
+        (None, [0, 0, 0]),
+        (Some(PaperLies::Upright), [0, 270, 0]),
+        (Some(PaperLies::Across), [270, 0, 0]),
+    ] {
+        let mut spool = Spool::new();
+        for (width, height) in [upright, across, square] {
+            spool
+                .add_page(&raster(), width, height, None)
+                .expect("a page of a stated size");
+        }
+        if let Some(paper) = paper {
+            spool.lie_on(paper);
+        }
+        let document = Document::open(spool.finish()).expect("the spool is a PDF");
+        let pages = pdf_model::page::Pages::new(&document);
+        assert_eq!(pages.len(), 3);
+        for (index, turned) in turned.into_iter().enumerate() {
+            let page = pages.get(index).expect("a page").dict;
+            let stated = document.get_key(&page, "Rotate").as_integer().unwrap_or(0);
+            assert_eq!(stated, turned, "page {index} on {paper:?}");
+        }
+    }
+}
+
+/// A spool holds no more than its budget: the page that would take it past is refused by the
+/// figure, the pages before it are still a file, and nothing of the refused page is counted. The
+/// budget here is one small page's worth, so that the test holds nothing itself (ADR 9678).
+#[test]
+fn a_page_past_the_spool_s_budget_is_refused() {
+    let mut spool = Spool::new();
+    spool
+        .add_page(&raster(), 2.0, 1.0, None)
+        .expect("the first page fits");
+    spool.most = spool.out.len();
+    let error = spool
+        .add_page(&raster(), 2.0, 1.0, None)
+        .expect_err("the second does not");
+    assert!(matches!(error, SpoolError::Full(_)), "{error}");
+    assert_eq!(spool.page_count(), 1);
+    assert_eq!(spool.sizes().len(), 1);
+    Document::open(spool.finish()).expect("the spool is still a PDF");
 }

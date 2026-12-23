@@ -718,6 +718,39 @@ pub mod ffi {
         landscape: bool,
     }
 
+    /// Where one page of a job goes (`viewer_host::printing::Place`, ADR 9683).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    struct QtPrintPlace {
+        /// The page, zero-based.
+        page: usize,
+        /// Its cell on the sheet, zero-based; the first starts a new sheet.
+        index: usize,
+    }
+
+    /// What the dialogue settled on, for a job on the press's route (ADR 8958).
+    #[derive(Debug, Clone)]
+    struct QtPressJob {
+        /// The pages, zero-based, in the order they print.
+        pages: Vec<usize>,
+        /// The printer's resolution, in dots per inch.
+        dpi: f32,
+        /// How many copies.
+        copies: i32,
+        /// 0 simplex, 1 long edge, 2 short edge, else the printer's own.
+        duplex: i32,
+        /// Whether the copies are collated.
+        collate: bool,
+        /// Whether each page goes on paper of its own size: §12.2's `/PickTrayByPDFSize` box.
+        by_page_size: bool,
+        /// The width of the paper chosen, in points, where it does not.
+        paper_width: f32,
+        /// And its height.
+        paper_height: f32,
+        /// What the dialogue's own tabs set for the print system: each option's name, then its
+        /// value.
+        options: Vec<String>,
+    }
+
     /// ADR 4337 point 5's decision over a job's losses, asked after the dialogue and before the
     /// first page is drawn (`viewer_host::printing::hold`, ADR 4797).
     #[derive(Debug, Clone)]
@@ -1046,33 +1079,39 @@ pub mod ffi {
         ///
         /// Empty while it is still drawing. Width then height in samples once its draw is over,
         /// both zero where the page is not this document's to print, its marks will not go onto
-        /// a raster at the job's resolution, or the reader stopped it — which is said, and named
-        /// again in the job's last word, rather than swallowed (trap 5, ADRs 4045, 4127).
+        /// a raster at the job's resolution, or the reader stopped it — which is said, ends the
+        /// job, and is the reason its last word gives (trap 5, ADRs 4127, 9684).
         fn print_page_wait(self: &mut Host, millis: u32) -> Vec<u32>;
-        /// Stops the page drawing now, and ends the job at it: the reader's cancel (ADR 4127).
+        /// Ends the job at the page last begun, stopping its draw: the reader's cancel (ADR 4127).
         fn print_stop(self: &mut Host);
+        /// The print system did not take page `page`, zero-based: the job ends there (ADR 9684).
+        fn print_not_taken(self: &mut Host, page: usize);
+        /// The job is written to `file` rather than sent to a printer, which its last word says.
+        fn print_to_file(self: &mut Host, file: &str);
+        /// How many pages of a job cut short the print system keeps, because it took no job back.
+        fn print_kept(self: &mut Host, pages: usize);
+        /// The chosen `pages`, zero-based and in the document's order, as the job prints them:
+        /// `per_sheet` to a sheet, the last sheet first where `last_first` (ADR 9683).
+        fn print_order(
+            self: &Host,
+            pages: &[usize],
+            per_sheet: u8,
+            last_first: bool,
+        ) -> Vec<QtPrintPlace>;
         /// That page's pixels, row-major RGBA8 with no padding, as `QtFrame`'s are.
         fn print_page_pixels(self: &Host) -> &[u8];
-        /// The end of the operation — §8.11.4.5's revert — and, where pages were drawn, the job's
-        /// last word, naming each that did not print. Harmless where none is running.
+        /// The end of the operation — §8.11.4.5's revert — and, where a page was begun, the job's
+        /// last word: that it was sent, or why it was not. Harmless where none is running.
         fn print_finish(self: &mut Host);
         /// The press's route, where the dialogue's box was left checked: `queue` asked what it
-        /// takes, and the job sent that way where it takes PDF in colour — `pages` zero-based, in
-        /// order, at `dpi`, with `copies`, `duplex` (0 simplex, 1 long edge, 2 short edge, else
-        /// the printer's own) and `collate`. `false` where it was not, the reason said (ADR 8958).
-        fn print_press_start(
-            self: &mut Host,
-            queue: &str,
-            pages: Vec<usize>,
-            dpi: f32,
-            copies: i32,
-            duplex: i32,
-            collate: bool,
-        ) -> bool;
+        /// takes, and `job` sent that way where it takes PDF in colour and the route carries what
+        /// the dialogue chose. `false` where it was not, the reason said (ADR 8958).
+        fn print_press_start(self: &mut Host, queue: &str, job: &QtPressJob) -> bool;
         /// Waits at most `millis` for the press's job: the page now drawing, zero-based, `i64::MAX`
         /// while nothing changed, or `-1` once the job is over and said.
         fn print_press_wait(self: &mut Host, millis: u32) -> i64;
-        /// The reader's cancel on the press's route: nothing is sent.
+        /// The reader's cancel on the press's route: nothing is sent, or, where the printer is
+        /// taking the job already, it is cancelled there (ADR 9681).
         fn print_press_stop(self: &mut Host);
 
         /// The archive dialogue's title (ADR 1966).

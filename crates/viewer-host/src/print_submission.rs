@@ -37,6 +37,10 @@ use ipp::prelude::{IppOperationBuilder, IppPayload, Uri};
 use ipp::request::IppRequestResponse;
 use ipp::value::{IPP_NAME_LENGTH, IPP_STRING_MAX_LENGTH, IppKeywordLiteral, IppNameLiteral};
 
+mod media;
+
+pub use media::{JobPaper, ListedSize, MediaSize, PaperSupport};
+
 /// How long one IPP exchange may take before the job is said to have failed.
 ///
 /// A print system on this machine answers in milliseconds; a network printer waking from sleep
@@ -46,10 +50,11 @@ const EXCHANGE: Duration = Duration::from_secs(60);
 
 /// The most of a printer's answer that is read: one mebibyte, a choice (ADR 6277).
 ///
-/// RFC 8011 bounds no answer. What this module asks for is two attributes of a printer and the
-/// `job-id` of a job, a few hundred bytes. Even a whole `Get-Printer-Attributes` answer of a
-/// large print system is tens of kilobytes. A printer that answers more than this is said to have
-/// failed rather than read without end, as `crate::submit::RESPONSE_LIMIT` bounds a form's answer.
+/// RFC 8011 bounds no answer. What this module asks for is six attributes of a printer, whose
+/// list of papers is a few kilobytes, and the `job-id` of a job. Even a whole
+/// `Get-Printer-Attributes` answer of a large print system is tens of kilobytes. A printer that
+/// answers more than this is said to have failed rather than read without end, as
+/// `crate::submit::RESPONSE_LIMIT` bounds a form's answer.
 const ANSWER_LIMIT: u64 = 1024 * 1024;
 
 /// RFC 3510 section 4's default port for an `ipp` URI with none written, and RFC 7472 section 4's
@@ -113,9 +118,16 @@ pub enum SubmissionError {
     /// The printer could not be reached, or answered with something other than IPP.
     #[error("the printer did not take the job: {0}")]
     Exchange(String),
+    /// The whole job went to the printer, and what it answered did not come back or could not be
+    /// read: it may have the job, and nothing here says whether (ADR 9681).
+    #[error("the printer's answer to the job was lost: {0}")]
+    Unanswered(String),
     /// The printer answered, and refused.
     #[error("the printer refused the job: {0}")]
     Refused(String),
+    /// A job the printer has was not cancelled ([`Printer::cancel`]).
+    #[error("the printer did not cancel it: {0}")]
+    NotCancelled(String),
     /// The printer's `document-format-supported` lacks `application/pdf`, so it is not sent the
     /// spool, which is a PDF whatever its colourants; the formats it named are kept (ADR 4095).
     #[error(
@@ -139,6 +151,100 @@ pub enum SubmissionError {
     },
 }
 
+/// How an exchange that brought back no IPP answer ended ([`Printer::send`]).
+enum Broken {
+    /// Before the printer had the whole request, or on an HTTP answer that refused it: whatever was
+    /// asked, it was not done.
+    Unsent(String),
+    /// After it: what the printer did with the request is not known.
+    Unanswered(String),
+}
+
+/// For a request that asks and changes nothing the two are one failure: there is no answer.
+impl From<Broken> for SubmissionError {
+    fn from(broken: Broken) -> Self {
+        let (Broken::Unsent(why) | Broken::Unanswered(why)) = broken;
+        Self::Exchange(why)
+    }
+}
+
+/// A job the printer took, and what it says of having taken it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Taken {
+    /// Its `job-id`, where the printer stated one.
+    pub id: Option<i32>,
+    /// The attributes it says it ignored or changed: the names in its answer's Unsupported
+    /// Attributes group (RFC 8011 section 4.1.7).
+    pub unmet: Vec<String>,
+    /// Whether it says it ignored or changed something, by its status or by naming it: RFC 8011
+    /// appendix B.1.2's second and third successful status codes.
+    pub changed: bool,
+}
+
+/// How many of the attributes a printer changed a job's last word names: more than any job here
+/// states, so that only a printer that answers with somebody else's list is cut short.
+const NAMED: usize = 12;
+
+impl Taken {
+    /// What `response`, a success, says of the job.
+    fn of(response: &IppRequestResponse) -> Self {
+        use ipp::model::{DelimiterTag, StatusCode};
+        let attributes = response.attributes();
+        let id = attributes.groups().iter().find_map(|group| {
+            match group.get("job-id").map(ipp::attribute::IppAttribute::value) {
+                Some(ipp::value::IppValue::Integer(id)) => Some(*id),
+                _ => None,
+            }
+        });
+        let unmet: Vec<String> = attributes
+            .groups_of(DelimiterTag::UnsupportedAttributes)
+            .flat_map(ipp::attribute::IppAttributeGroup::attributes)
+            .take(NAMED)
+            .map(|attribute| attribute.name().to_string())
+            .collect();
+        Self {
+            id,
+            changed: !unmet.is_empty()
+                || response.header().status_code() != StatusCode::SuccessfulOk,
+            unmet,
+        }
+    }
+
+    /// What a person is owed where the job is not the one they asked for, or `None` where the
+    /// printer took it whole.
+    #[must_use]
+    pub fn unmet_sentence(&self) -> Option<String> {
+        if !self.changed {
+            return None;
+        }
+        if self.unmet.is_empty() {
+            return Some(
+                "the printer says it ignored or changed something it was asked for, and does not \
+                 say what"
+                    .to_owned(),
+            );
+        }
+        let mut words: Vec<&str> = self.unmet.iter().map(|name| in_words(name)).collect();
+        words.dedup();
+        Some(format!(
+            "the printer says it ignored or changed what it was asked for: {}",
+            words.join(", ")
+        ))
+    }
+}
+
+/// An attribute this program sends, as a person calls it; another's name as the printer gave it.
+fn in_words(attribute: &str) -> &str {
+    match attribute {
+        "copies" => "the number of copies",
+        "sides" => "the sides of the sheet to print on",
+        "media" | "media-col" => "the paper or its tray",
+        "print-scaling" => "printing each page at its own size",
+        "job-name" => "the job's name",
+        other => other,
+    }
+}
+
 /// What a printer says it takes.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Accepts {
@@ -146,6 +252,8 @@ pub struct Accepts {
     pub formats: Vec<String>,
     /// RFC 8011 section 5.4.24's `color-supported`, where it answered.
     pub colour: Option<bool>,
+    /// The papers, trays and scalings it lists.
+    pub paper: PaperSupport,
 }
 
 impl Accepts {
@@ -175,12 +283,18 @@ impl Accepts {
 /// What a person chose in a print dialogue that a job carries to the printer: RFC 8011 section
 /// 5.2's Job Template attributes, each only where it was chosen, so that a printer's own default
 /// stands wherever the dialogue said nothing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct JobTemplate {
     /// Section 5.2.5's `copies`, "the number of copies to be printed", where more than one.
     pub copies: Option<std::num::NonZeroU16>,
     /// Section 5.2.8's `sides`.
     pub sides: Option<Sides>,
+    /// The paper, as a `media-col`. `None` says nothing of it, and a press's job then asks for its
+    /// own pages' paper where they have one ([`crate::print_route::PressJob`]).
+    pub paper: Option<JobPaper>,
+    /// Whether the printer is told not to scale a page to its paper, `print-scaling` `none`: what
+    /// a spool whose every page is drawn at its own size asks (ADR 9680).
+    pub own_size: bool,
 }
 
 /// RFC 8011 section 5.2.8's `sides`: how pages are placed on the sides of a sheet.
@@ -196,7 +310,11 @@ pub enum Sides {
 
 impl JobTemplate {
     /// The attributes a Print-Job carries for this template.
-    fn attributes(self) -> Vec<ipp::attribute::IppAttribute> {
+    ///
+    /// # Errors
+    ///
+    /// [`SubmissionError::TooLong`] for a tray whose name no keyword holds.
+    fn attributes(&self) -> Result<Vec<ipp::attribute::IppAttribute>, SubmissionError> {
         // Constants, so that `const_new`'s length check is the compiler's and not a run's.
         const COPIES: IppNameLiteral = IppNameLiteral::const_new("copies");
         const SIDES: IppNameLiteral = IppNameLiteral::const_new("sides");
@@ -221,11 +339,16 @@ impl JobTemplate {
                 ipp::value::IppValue::Keyword(keyword.into()),
             ));
         }
-        attributes
+        if let Some(paper) = &self.paper {
+            attributes.extend(paper.attribute()?);
+        }
+        if self.own_size {
+            attributes.push(media::at_its_own_size());
+        }
+        Ok(attributes)
     }
 }
 
-/// The MIME type the spool container is.
 /// One queue of a print system, as [`Printer::queues`] lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Queue {
@@ -237,6 +360,7 @@ pub struct Queue {
     pub info: Option<String>,
 }
 
+/// The MIME type the spool container is.
 const PDF: &str = "application/pdf";
 
 /// A printer, named by the host.
@@ -316,7 +440,7 @@ impl Printer {
         })
     }
 
-    /// RFC 8011 section 4.2.5's Get-Printer-Attributes, for the two attributes [`Accepts`] reads.
+    /// RFC 8011 section 4.2.5's Get-Printer-Attributes, for the attributes [`Accepts`] reads.
     ///
     /// # Errors
     ///
@@ -325,6 +449,7 @@ impl Printer {
     pub fn accepts(&self, _grant: PrintGrant) -> Result<Accepts, SubmissionError> {
         let operation = IppOperationBuilder::get_printer_attributes(self.uri.clone())
             .attributes(["document-format-supported", "color-supported"])
+            .attributes(media::ASKED)
             .build()
             .map_err(|error| SubmissionError::Exchange(error.to_string()))?;
         let response = self.send(operation)?;
@@ -344,7 +469,7 @@ impl Printer {
                             accepts.colour = Some(*colour);
                         }
                     }
-                    _ => {}
+                    _ => accepts.paper.read(attribute),
                 }
             }
         }
@@ -415,12 +540,14 @@ impl Printer {
     /// that takes no PDF is not sent it in RGB instead: it is sent nothing (ADR 4095). `title` is
     /// the job's `job-name`, cut where it is longer than a name (`job_name`, ADR 6334).
     ///
-    /// Returns the job's `job-id` where the printer states one.
+    /// Returns the job as the printer took it: its `job-id` where it states one, and what it says
+    /// it did not do as asked.
     ///
     /// # Errors
     ///
     /// [`SubmissionError::NoPdf`] where `accepts` names no `application/pdf`, before anything is
-    /// sent; [`SubmissionError::Exchange`] where the printer cannot be reached, and
+    /// sent; [`SubmissionError::Exchange`] where the printer did not get the job,
+    /// [`SubmissionError::Unanswered`] where it did and its answer did not come back, and
     /// [`SubmissionError::Refused`] where it answers with an error status.
     pub fn submit(
         &self,
@@ -428,8 +555,8 @@ impl Printer {
         accepts: &Accepts,
         spool: Vec<u8>,
         title: &str,
-    ) -> Result<Option<i32>, SubmissionError> {
-        self.submit_with(grant, accepts, spool, title, JobTemplate::default())
+    ) -> Result<Taken, SubmissionError> {
+        self.submit_with(grant, accepts, spool, title, &JobTemplate::default())
     }
 
     /// [`Self::submit`], carrying what a person chose in a print dialogue as `template`'s Job
@@ -437,15 +564,16 @@ impl Printer {
     ///
     /// # Errors
     ///
-    /// As [`Self::submit`].
+    /// As [`Self::submit`], and [`SubmissionError::TooLong`] for a tray whose name no keyword
+    /// holds, before anything is sent.
     pub fn submit_with(
         &self,
         _grant: PrintGrant,
         accepts: &Accepts,
         spool: Vec<u8>,
         title: &str,
-        template: JobTemplate,
-    ) -> Result<Option<i32>, SubmissionError> {
+        template: &JobTemplate,
+    ) -> Result<Taken, SubmissionError> {
         if !accepts.pdf() {
             return Err(SubmissionError::NoPdf(accepts.formats.clone()));
         }
@@ -453,20 +581,43 @@ impl Printer {
         let operation = IppOperationBuilder::print_job(self.uri.clone(), payload)
             .job_title(job_name(title))
             .document_format(PDF)
-            .attributes(template.attributes())
+            .attributes(template.attributes()?)
             .build()
             .map_err(|error| SubmissionError::Exchange(error.to_string()))?;
-        let response = self.send(operation)?;
+        let response = self.send(operation).map_err(|broken| match broken {
+            Broken::Unsent(why) => SubmissionError::Exchange(why),
+            Broken::Unanswered(why) => SubmissionError::Unanswered(why),
+        })?;
         let status = response.header().status_code();
         if !status.is_success() {
             return Err(SubmissionError::Refused(status.to_string()));
         }
-        Ok(response.attributes().groups().iter().find_map(|group| {
-            match group.get("job-id").map(ipp::attribute::IppAttribute::value) {
-                Some(ipp::value::IppValue::Integer(id)) => Some(*id),
-                _ => None,
-            }
-        }))
+        Ok(Taken::of(&response))
+    }
+
+    /// RFC 8011 section 4.3.3's Cancel-Job: the job this printer gave the number `id` is not to be
+    /// printed. "Since a Job might already be printing by the time a Cancel-Job is received, some
+    /// Media Sheet pages might be printed before the Job is actually terminated."
+    ///
+    /// Sent under no name, as the job was, so to the printer the two come from one person.
+    ///
+    /// # Errors
+    ///
+    /// [`SubmissionError::NotCancelled`], with the printer's status or what became of the exchange.
+    pub fn cancel(&self, _grant: PrintGrant, id: i32) -> Result<(), SubmissionError> {
+        let operation = IppOperationBuilder::cancel_job(self.uri.clone(), id)
+            .build()
+            .map_err(|error| SubmissionError::NotCancelled(error.to_string()))?;
+        let response = self.send(operation).map_err(|broken| {
+            let (Broken::Unsent(why) | Broken::Unanswered(why)) = broken;
+            SubmissionError::NotCancelled(why)
+        })?;
+        let status = response.header().status_code();
+        if status.is_success() {
+            Ok(())
+        } else {
+            Err(SubmissionError::NotCancelled(status.to_string()))
+        }
     }
 
     /// Sends one operation over HTTP (RFC 8010 section 4), or over HTTPS for an `ipps` printer
@@ -481,10 +632,7 @@ impl Printer {
     ///
     /// Built per exchange: a print is an operation after open, so nothing of HTTP or IPP is
     /// constructed until the first job asks (RFC 0009 section 2.11).
-    fn send(
-        &self,
-        operation: impl Into<IppRequestResponse>,
-    ) -> Result<IppRequestResponse, SubmissionError> {
+    fn send(&self, operation: impl Into<IppRequestResponse>) -> Result<IppRequestResponse, Broken> {
         let mut config = ureq::Agent::config_builder()
             .timeout_global(Some(EXCHANGE))
             .max_redirects(0)
@@ -492,19 +640,28 @@ impl Printer {
         if self.uri.scheme_str() == Some("ipps") {
             let roots = match &self.trust {
                 Trust::Machine => crate::submit::machine_roots()
-                    .map_err(|error| SubmissionError::Exchange(error.to_string()))?,
+                    .map_err(|error| Broken::Unsent(error.to_string()))?,
                 #[cfg(test)]
                 Trust::Only(roots) => roots.clone(),
             };
             config = config.tls_config(crate::submit::tls_config(roots));
         }
         let agent: ureq::Agent = config.build().into();
-        let mut request = operation.into().into_read();
-        let mut answer = agent
+        let mut request = Outgoing {
+            body: operation.into().into_read(),
+            whole: false,
+        };
+        let sent = agent
             .post(&http_address(&self.uri))
             .header("Content-Type", "application/ipp")
-            .send(ureq::SendBody::from_reader(&mut request))
-            .map_err(|error| SubmissionError::Exchange(error.to_string()))?;
+            .send(ureq::SendBody::from_reader(&mut request));
+        let mut answer = sent.map_err(|error| {
+            if request.whole {
+                Broken::Unanswered(error.to_string())
+            } else {
+                Broken::Unsent(error.to_string())
+            }
+        })?;
         let status = answer.status();
         if status.is_redirection() {
             let to = answer
@@ -512,12 +669,12 @@ impl Printer {
                 .get("location")
                 .and_then(|value| value.to_str().ok())
                 .unwrap_or("nowhere stated");
-            return Err(SubmissionError::Exchange(format!(
+            return Err(Broken::Unsent(format!(
                 "the printer answered HTTP {status} to {to}, and a redirect is not followed"
             )));
         }
         if !status.is_success() {
-            return Err(SubmissionError::Exchange(format!(
+            return Err(Broken::Unsent(format!(
                 "the printer answered HTTP {status}"
             )));
         }
@@ -528,16 +685,36 @@ impl Printer {
             .take(ANSWER_LIMIT.saturating_add(1))
             .read_to_end(&mut body)
             .map_err(|error| {
-                SubmissionError::Exchange(format!("the answer could not be read: {error}"))
+                Broken::Unanswered(format!("the answer could not be read: {error}"))
             })?;
         if u64::try_from(body.len()).unwrap_or(u64::MAX) > ANSWER_LIMIT {
-            return Err(SubmissionError::Exchange(format!(
+            return Err(Broken::Unanswered(format!(
                 "the printer's answer is longer than {ANSWER_LIMIT} bytes"
             )));
         }
         ipp::parser::IppParser::new(ipp::reader::IppReader::new(std::io::Cursor::new(body)))
             .parse()
-            .map_err(|error| SubmissionError::Exchange(error.to_string()))
+            .map_err(|error| Broken::Unanswered(error.to_string()))
+    }
+}
+
+/// A request's body, which knows when the last of it has been read out to the connection.
+///
+/// A printer acts on a request it has whole (RFC 9112 section 8 makes one cut short an incomplete
+/// message), so a connection lost before that left nothing behind, and one lost after it may have
+/// left a job (ADR 9681).
+struct Outgoing<R> {
+    /// The bytes.
+    body: R,
+    /// Whether the end of them has been read.
+    whole: bool,
+}
+
+impl<R: std::io::Read> std::io::Read for Outgoing<R> {
+    fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+        let read = self.body.read(into)?;
+        self.whole |= read == 0 && !into.is_empty();
+        Ok(read)
     }
 }
 

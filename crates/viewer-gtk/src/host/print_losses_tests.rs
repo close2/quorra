@@ -197,28 +197,50 @@ fn the_level_picked_in_the_restrictions_menu_is_the_one_the_job_is_held_at() {
     assert!(said.contains("object 4"), "{said}");
 }
 
-/// The press's route takes the dialogue's ranges, order, copies and sides, and sends back the
+/// The press's route takes the dialogue's ranges, order, copies, sides, paper and tray, and sends back the
 /// toolkit's way, by name, every choice it cannot carry (ADR 8958). Driven by settings a test
 /// states, since GTK's operation runs only where it found a printer.
 #[gtk4::test]
 fn the_press_s_route_carries_ranges_order_copies_and_sides_and_refuses_the_rest() {
     use super::printing::press_job_of;
     use viewer_host::print_route::{
-        NOT_CURRENT, NOT_EVEN_ODD, NOT_N_UP, NOT_SCALED, NOT_UNCOLLATED, Route,
+        NOT_CURRENT, NOT_EVEN_ODD, NOT_N_UP, NOT_SCALED, NOT_UNCOLLATED, Paper, Route, Unpapered,
+        not_on_that_paper,
     };
-    use viewer_host::print_submission::{Accepts, Printer, Sides};
+    use viewer_host::print_submission::{
+        Accepts, ListedSize, MediaSize, PaperSupport, Printer, Sides,
+    };
+    // A4 and A3, as ISO 216 gives them in millimetres.
+    let a4 = |_: usize| Some(pdf_render::Size::new(595.28, 841.89));
+    let on_a4 = Paper::Chosen {
+        width: 595.28,
+        height: 841.89,
+    };
+    let on_a3 = Paper::Chosen {
+        width: 841.89,
+        height: 1190.55,
+    };
     let route = Route::of(
         "queue",
         Printer::at("ipp://127.0.0.1:9/printers/queue").expect("an ipp address"),
         Ok(Accepts {
             formats: vec!["application/pdf".to_owned()],
             colour: Some(true),
+            paper: PaperSupport {
+                sizes: vec![ListedSize {
+                    x: (21_000, 21_000),
+                    y: (29_700, 29_700),
+                }],
+                sources: vec!["tray-1".to_owned(), "tray-2".to_owned()],
+                ..PaperSupport::default()
+            },
         }),
     )
     .press()
     .cloned()
     .expect("the press's route");
     let settings = gtk4::PrintSettings::new();
+    settings.set("cups-InputSlot", Some("Tray2"));
     settings.set_print_pages(gtk4::PrintPages::Ranges);
     settings.set_page_ranges(&[gtk4::PageRange::new(1, 2)]);
     settings.set_reverse(true);
@@ -226,7 +248,7 @@ fn the_press_s_route_carries_ranges_order_copies_and_sides_and_refuses_the_rest(
     settings.set_collate(true);
     settings.set_duplex(gtk4::PrintDuplex::Horizontal);
     settings.set_resolution(600);
-    let chosen = press_job_of(route.clone(), &settings, 4).expect("carried");
+    let chosen = press_job_of(route.clone(), &settings, 4, on_a4, &a4).expect("carried");
     assert_eq!(chosen.pages, vec![2, 1]);
     assert_eq!(chosen.dpi, Some(600.0));
     assert_eq!(
@@ -237,29 +259,46 @@ fn the_press_s_route_carries_ranges_order_copies_and_sides_and_refuses_the_rest(
     let refused = |change: &dyn Fn(&gtk4::PrintSettings)| {
         let settings = gtk4::PrintSettings::new();
         change(&settings);
-        press_job_of(route.clone(), &settings, 4).err()
+        press_job_of(route.clone(), &settings, 4, on_a4, &a4).err()
     };
     assert_eq!(
         refused(&|settings| settings.set_print_pages(gtk4::PrintPages::Current)),
-        Some(NOT_CURRENT)
+        Some(NOT_CURRENT.to_owned())
     );
     assert_eq!(
         refused(&|settings| settings.set_page_set(gtk4::PageSet::Even)),
-        Some(NOT_EVEN_ODD)
+        Some(NOT_EVEN_ODD.to_owned())
     );
     assert_eq!(
         refused(&|settings| settings.set_number_up(2)),
-        Some(NOT_N_UP)
+        Some(NOT_N_UP.to_owned())
     );
     assert_eq!(
         refused(&|settings| settings.set_scale(50.0)),
-        Some(NOT_SCALED)
+        Some(NOT_SCALED.to_owned())
     );
     assert_eq!(
         refused(&|settings| {
             settings.set_n_copies(3);
             settings.set_collate(false);
         }),
-        Some(NOT_UNCOLLATED)
+        Some(NOT_UNCOLLATED.to_owned())
+    );
+    let paper = chosen.template.paper.expect("a paper");
+    assert_eq!(
+        paper.size,
+        Some(MediaSize {
+            x: 21_000,
+            y: 29_700
+        })
+    );
+    assert_eq!(paper.source.as_deref(), Some("tray-2"));
+    assert_eq!(
+        refused(&|settings| settings.set("cups-InputSlot", Some("Envelope"))),
+        Some(not_on_that_paper(Unpapered::Tray))
+    );
+    assert_eq!(
+        press_job_of(route, &gtk4::PrintSettings::new(), 4, on_a3, &a4).err(),
+        Some(not_on_that_paper(Unpapered::Unlisted))
     );
 }

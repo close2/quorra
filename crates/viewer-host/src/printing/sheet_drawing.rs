@@ -246,6 +246,35 @@ pub struct PrintedSheet {
     pub stopped: bool,
 }
 
+impl PrintedSheet {
+    /// Whether the page's draw left something to print, in whichever of the three forms it was
+    /// drawn: a job asks this before it calls a page undrawn (ADR 9677).
+    ///
+    /// Every field is named, so that a fourth form does not compile until it is answered here.
+    #[must_use]
+    pub fn drew(&self) -> bool {
+        let Self {
+            page: _,
+            raster,
+            inked,
+            converted,
+            reports: _,
+            stopped: _,
+        } = self;
+        raster.is_some() || inked.is_some() || converted.is_some()
+    }
+
+    /// Why a page that left nothing to print did not draw: the last of its own reports, which is
+    /// its refusal, or a sentence that at least names it.
+    #[must_use]
+    pub fn undrawn(&self) -> String {
+        self.reports
+            .last()
+            .cloned()
+            .unwrap_or_else(|| format!("page {} could not be drawn", self.page.saturating_add(1)))
+    }
+}
+
 impl PrintingPage {
     /// Starts drawing the page `Query::PrintPage` answered with.
     #[must_use]

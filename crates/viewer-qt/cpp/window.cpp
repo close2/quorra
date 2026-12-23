@@ -91,6 +91,7 @@
 #include <QtPrintSupport/QAbstractPrintDialog>
 #include <QtPrintSupport/QPrintDialog>
 #include <QtPrintSupport/QPrinter>
+#include "print_options.h"
 #endif
 
 namespace quorra_qt {
@@ -2675,21 +2676,29 @@ void MainWindow::runThePrintDialogue()
     // The ranges the dialogue settled on, several where the document or the person named
     // several; none means the whole document.
     const QPageRanges chosen = printer.pageRanges();
-    const int first = chosen.isEmpty() ? 1 : qBound(1, chosen.firstPage(), pages);
-    const int last = chosen.isEmpty() ? pages : qBound(1, chosen.lastPage(), pages);
-    const auto chosenPage = [&chosen](int page) { return chosen.isEmpty() || chosen.contains(page); };
+    rust::Vec<std::size_t> chosenPages;
+    for (int page = 1; page <= pages; ++page) {
+        if (chosen.isEmpty() || chosen.contains(page)) {
+            chosenPages.push_back(static_cast<std::size_t>(page - 1));
+        }
+    }
+    if (chosenPages.empty()) {
+        host_->print_finish();
+        say(QStringLiteral("nothing was printed: the document has no page in the range chosen"));
+        applyUpdates();
+        return;
+    }
+    // The one order this job's pages print in, whichever route takes them, and each page's cell on
+    // its sheet: a sheet starts at every cell numbered zero (ADR 9683).
+    const rust::Vec<QtPrintPlace> places = host_->print_order(
+        rust::Slice<const std::size_t>(chosenPages.data(), chosenPages.size()), upCount,
+        printer.pageOrder() == QPrinter::LastPageFirst);
 
     // ADR 4337 point 5, once the pages are known and before the first is drawn: the marks the job
     // would leave out are counted and the reader's level applied on the Rust side, by the one
     // decision every print route asks (viewer_host::printing::hold, ADR 4797). A question is put
     // here; a job declined or refused spools nothing, and print_finish's last word names its marks.
-    rust::Vec<std::size_t> counted;
-    for (int page = first; page <= last; ++page) {
-        if (chosenPage(page)) {
-            counted.push_back(static_cast<std::size_t>(page - 1));
-        }
-    }
-    const QtPrintHold hold = host_->print_hold(std::move(counted));
+    const QtPrintHold hold = host_->print_hold(chosenPages);
     if (hold.verdict == 1) {
         QDialog question(this);
         question.setWindowTitle(text(hold.title));
@@ -2729,34 +2738,45 @@ void MainWindow::runThePrintDialogue()
     // Where it does not, the window has said why and the job goes on below (ADR 8958).
     if (press->isChecked() && printer.outputFormat() == QPrinter::NativeFormat &&
         printer.outputFileName().isEmpty()) {
-        rust::Vec<std::size_t> pressed;
-        for (int page = first; page <= last; ++page) {
-            if (chosenPage(page)) {
-                pressed.push_back(static_cast<std::size_t>(page - 1));
-            }
+        QtPressJob pressed;
+        // One page a sheet on this route, whatever the arrangement above was.
+        for (const QtPrintPlace& place :
+             host_->print_order(rust::Slice<const std::size_t>(chosenPages.data(), chosenPages.size()), 1,
+                                printer.pageOrder() == QPrinter::LastPageFirst)) {
+            pressed.pages.push_back(place.page);
         }
-        if (printer.pageOrder() == QPrinter::LastPageFirst) {
-            std::reverse(pressed.begin(), pressed.end());
-        }
-        int sides = -1;
+        pressed.dpi = resolution;
+        pressed.copies = printer.copyCount();
+        pressed.duplex = -1;
         switch (printer.duplex()) {
         case QPrinter::DuplexNone:
-            sides = 0;
+            pressed.duplex = 0;
             break;
         case QPrinter::DuplexLongSide:
-            sides = 1;
+            pressed.duplex = 1;
             break;
         case QPrinter::DuplexShortSide:
-            sides = 2;
+            pressed.duplex = 2;
             break;
         default:
             break;
         }
+        pressed.collate = printer.collateCopies();
+        pressed.by_page_size = byPageSize;
+        pressed.paper_width = paperWidth;
+        pressed.paper_height = paperHeight;
+        // Even or odd pages, several pages a sheet and the tray are choices Qt's dialogue makes on
+        // its own tabs and keeps as options for the print system, names and values in turn. No
+        // public accessor answers them (ADR 9680).
+        for (const QString& word : chosenPrintSystemOptions(printer)) {
+            const QByteArray utf8 = word.toUtf8();
+            pressed.options.push_back(
+                rust::String(utf8.constData(), static_cast<std::size_t>(utf8.size())));
+        }
         const QByteArray queue = printer.printerName().toUtf8();
         if (host_->print_press_start(
                 rust::Str(queue.constData(), static_cast<std::size_t>(queue.size())),
-                std::move(pressed), resolution, printer.copyCount(), sides,
-                printer.collateCopies())) {
+                pressed)) {
             QProgressDialog progress(QStringLiteral("Printing in the press's colourants"),
                                      QStringLiteral("Cancel"), 0, 0, this);
             progress.setWindowModality(Qt::WindowModal);
@@ -2788,10 +2808,9 @@ void MainWindow::runThePrintDialogue()
     // match, so that the print system finds the tray holding it — and the sheet is stated to the
     // core first, so the page is drawn against its own media (ADR 2919). Returns where the page
     // is painted, in points from the sheet's top-left corner.
-    const auto paperFor = [&](int page) -> QRectF {
+    const auto paperFor = [&](std::size_t page) -> QRectF {
         const QtPagePaper own =
-            host_->print_page_paper(static_cast<std::size_t>(page - 1),
-                                    static_cast<float>(printer.resolution()));
+            host_->print_page_paper(page, static_cast<float>(printer.resolution()));
         if (!own.known) {
             return QRectF();
         }
@@ -2803,31 +2822,18 @@ void MainWindow::runThePrintDialogue()
                                           QMarginsF()));
         return printer.pageLayout().fullRect(QPageLayout::Point);
     };
-    QRectF ownPaper;
-    if (byPageSize) {
-        for (int page = first; page <= last; ++page) {
-            if (chosenPage(page)) {
-                ownPaper = paperFor(page);
-                break;
-            }
-        }
-    }
 
-    QPainter painter;
-    if (!painter.begin(&printer)) {
-        host_->print_finish();
-        say(QStringLiteral("the print job could not be started"));
-        applyUpdates();
-        return;
+    // A job written to a file is spoken of as a file: no printer has it, and there is no queue to
+    // cancel it in.
+    if (printer.outputFormat() == QPrinter::PdfFormat || !printer.outputFileName().isEmpty()) {
+        const QByteArray file = printer.outputFileName().toUtf8();
+        host_->print_to_file(rust::Str(file.constData(), static_cast<std::size_t>(file.size())));
     }
     // Points to the printer's own dots, which is the only unit conversion in this function:
     // `setFullPage` put the painter's origin at the paper's top-left corner, and a cell's origin
     // is its *lower*-left one because that is where ISO 32000-2 §8.3.2.3 puts an origin.
     const qreal perPoint = static_cast<qreal>(printer.resolution()) / 72.0;
-    int toPrint = 0;
-    for (int page = first; page <= last; ++page) {
-        toPrint += chosenPage(page) ? 1 : 0;
-    }
+    const int toPrint = static_cast<int>(places.size());
     // Each page is drawn on a thread of its own and this loop turns while it draws, so the window
     // repaints and the reader has a cancel: a page at a printer's resolution can draw for seconds,
     // and on this thread it would take the window with it (ADR 0668's argument; review 2392-Q04,
@@ -2840,32 +2846,25 @@ void MainWindow::runThePrintDialogue()
     progress.setMinimumDuration(kPrintProgressAfter);
     progress.setAutoClose(false);
     progress.setAutoReset(false);
-    std::size_t onSheet = 0;
-    bool begun = false;
-    bool stopped = false;
-    int done = 0;
-    for (int page = first; page <= last && !stopped; ++page) {
-        if (!chosenPage(page)) {
-            continue;
-        }
-        if (byPageSize && begun) {
-            ownPaper = paperFor(page);
-        }
-        if (onSheet == 0 && begun) {
-            printer.newPage();
-        }
-        begun = true;
+    // The painter is begun, and each sheet after the first asked for, once there is a drawn page to
+    // put on it: a job whose first page does not draw has then opened nothing at the print system,
+    // and none leaves an empty sheet behind it (ADR 9684).
+    QPainter painter;
+    bool whole = true;
+    int painted = 0;
+    for (const QtPrintPlace& place : places) {
+        const QRectF ownPaper = byPageSize ? paperFor(place.page) : QRectF();
         progress.setLabelText(QStringLiteral("Drawing page %1 (%2 of %3) to print")
-                                  .arg(page).arg(done + 1).arg(toPrint));
+                                  .arg(place.page + 1).arg(painted + 1).arg(toPrint));
         // Each page's cell is its own shape, from its own print extent, and the sheet it states
         // reaches the core before the page is drawn (ISO 32000-2 Table 31; ADR 5559).
-        const QtPrintCell cell = byPageSize
-            ? QtPrintCell{0.0F, 0.0F, 0.0F, 0.0F}
-            : host_->print_page_cell(static_cast<std::size_t>(page - 1), onSheet);
-        // The page's reports are said by `print_page_wait` itself, and each that did not print is
-        // kept for the job's last word (ADR 4045).
-        host_->print_page_start(static_cast<std::size_t>(page - 1));
+        const QtPrintCell cell = byPageSize ? QtPrintCell{0.0F, 0.0F, 0.0F, 0.0F}
+                                            : host_->print_page_cell(place.page, place.index);
+        // The page's reports are said by `print_page_wait` itself, and one that did not print is
+        // what the job's last word gives as its end.
+        host_->print_page_start(place.page);
         rust::Vec<std::uint32_t> size = host_->print_page_wait(kPrintPoll);
+        bool stopped = false;
         while (size.empty()) {
             QCoreApplication::processEvents(QEventLoop::AllEvents, kPrintPoll);
             if (progress.wasCanceled() && !stopped) {
@@ -2879,41 +2878,55 @@ void MainWindow::runThePrintDialogue()
             stopped = true;
             host_->print_stop();
         }
-        if (stopped) {
-            break;
-        }
-        progress.setValue(++done);
         const std::uint32_t width = size.size() > 0 ? size[0] : 0;
         const std::uint32_t height = size.size() > 1 ? size[1] : 0;
-        if (width != 0 && height != 0) {
-            const rust::Slice<const std::uint8_t> pixels = host_->print_page_pixels();
-            const qsizetype stride = static_cast<qsizetype>(width) * 4;
-            if (rgbaFits("a printed page", width, height, pixels.size())) {
-                const QImage borrowed(pixels.data(), static_cast<int>(width),
-                                      static_cast<int>(height), static_cast<int>(stride),
-                                      QImage::Format_RGBA8888);
-                const QRectF into = byPageSize
-                    ? QRectF(0.0, 0.0, ownPaper.width() * perPoint, ownPaper.height() * perPoint)
-                    : QRectF(static_cast<qreal>(cell.x) * perPoint,
-                             static_cast<qreal>(paperHeight - cell.y - cell.height) * perPoint,
-                             static_cast<qreal>(cell.width) * perPoint,
-                             static_cast<qreal>(cell.height) * perPoint);
-                if (!into.isEmpty()) {
-                    painter.drawImage(into, borrowed);
-                }
-            }
+        if (stopped || width == 0 || height == 0) {
+            whole = false;
+            break;
         }
-        onSheet = (onSheet + 1) % cells.size();
+        const rust::Slice<const std::uint8_t> pixels = host_->print_page_pixels();
+        const qsizetype stride = static_cast<qsizetype>(width) * 4;
+        const QRectF into = byPageSize
+            ? QRectF(0.0, 0.0, ownPaper.width() * perPoint, ownPaper.height() * perPoint)
+            : QRectF(static_cast<qreal>(cell.x) * perPoint,
+                     static_cast<qreal>(paperHeight - cell.y - cell.height) * perPoint,
+                     static_cast<qreal>(cell.width) * perPoint,
+                     static_cast<qreal>(cell.height) * perPoint);
+        // Every answer the print system gives is read: a page it did not take ends the job at that
+        // page, and is not said to have been sent. A page with nowhere to go opens no sheet.
+        bool taken = false;
+        if (!into.isEmpty() && rgbaFits("a printed page", width, height, pixels.size()) &&
+            (painter.isActive() ? place.index != 0 || printer.newPage()
+                                : painter.begin(&printer))) {
+            const QImage borrowed(pixels.data(), static_cast<int>(width), static_cast<int>(height),
+                                  static_cast<int>(stride), QImage::Format_RGBA8888);
+            painter.drawImage(into, borrowed);
+            taken = printer.printerState() != QPrinter::Error;
+        }
+        if (!taken) {
+            host_->print_not_taken(place.page);
+            whole = false;
+            break;
+        }
+        progress.setValue(++painted);
     }
     progress.close();
-    if (stopped) {
-        // Where the print system can take a job back, nothing of it prints; where it cannot, the
-        // sheets already spooled are its to keep, and the last word names the page it stopped at.
-        printer.abort();
+    if (painter.isActive()) {
+        // Where the print system can take a job back, nothing of it prints. Where it cannot, what
+        // was painted is its to keep once the painter ends, and the last word says so: Qt's own
+        // engine for CUPS answers false and hands its spool to the queue all the same.
+        const bool takenBack = !whole && printer.abort();
+        const bool ended = painter.end();
+        if (whole && !ended) {
+            host_->print_not_taken(places[places.size() - 1].page);
+            whole = false;
+        }
+        if (!whole && !takenBack) {
+            host_->print_kept(static_cast<std::size_t>(painted));
+        }
     }
-    painter.end();
-    // The job's last word is the host's: that it was sent or stopped, and which pages did not
-    // print.
+    // The job's last word is the host's: that it was sent, or what ended it and what the printer
+    // still has.
     host_->print_finish();
     applyUpdates();
 #else

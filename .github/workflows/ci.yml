@@ -1176,7 +1176,7 @@ jobs:
             if ($run -gt 1) { $warm += $start }
           }
           & "$bin/examples/start_band.exe" github-windows-latest @warm
-          if ($LASTEXITCODE -ne 0) { Fail "the warm starts' median is outside this runner's band, or the runner has none (start_band exited $LASTEXITCODE)" }
+          if ($LASTEXITCODE -ne 0) { Fail "the warm starts' median is above this runner's band, or the runner has none (start_band exited $LASTEXITCODE)" }
           $here = Join-Path $work 'confined-here.xps'
           $there = Join-Path $work 'confined-there.xps'
           & "$bin/quorra-print.exe" --unconfined --paper Letter --dry-run $here $document | Out-Null

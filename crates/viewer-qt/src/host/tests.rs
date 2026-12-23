@@ -1117,9 +1117,9 @@ fn a_page_with_no_print_page_is_said_with_its_reason() {
     );
 }
 
-/// 2392-Q03: a page that did not print is named in the job's last word, not only in a status
-/// line the next page's sentence replaces — and that word goes through `Host::say`, so the
-/// terminal carries it too (ADR 4045, trap 5).
+/// A page that did not print ends the job, and is named in its last word with nothing said to have
+/// been sent (ADR 8269, ADR 9684) — a word that goes through `Host::say`, so the terminal carries
+/// it too (trap 5).
 #[test]
 fn a_page_that_did_not_print_is_named_in_the_jobs_last_word() {
     let directory =
@@ -1155,8 +1155,120 @@ fn a_page_that_did_not_print_is_named_in_the_jobs_last_word() {
     host.print_finish();
     let last = host.status();
     assert!(
-        last.starts_with("the print job was sent, but page 1 "),
+        last.starts_with("page 1 ") && last.ends_with("; nothing was sent to the printer"),
         "the job's last word names the page: {last:?}"
+    );
+}
+
+/// A page the print system did not take ends the job there, and what the print system keeps of it
+/// is in the last word: nothing, where it took the job back or had none, or the pages before,
+/// where it takes no job back (ADR 9684).
+#[test]
+fn a_page_the_print_system_did_not_take_is_not_said_to_be_sent() {
+    for (kept, says) in [
+        (0, "nothing was sent to the printer"),
+        (1, "so the 1 page it was given prints unless"),
+        (3, "so the 3 pages it was given print unless"),
+    ] {
+        let mut host = opened_under(&committed(), viewer_core::RestrictionLevel::Off);
+        host.key(0x50, true, false);
+        assert!(host.take_update().print_dialogue, "the grant asks for one");
+        host.print_paper(595.0, 842.0, 72.0, 1, 1);
+        assert_ne!(printed_page(&mut host, 0), vec![0, 0], "the page drew");
+        host.print_not_taken(0);
+        // The reader's cancel, read after it, does not replace the reason.
+        host.print_stop();
+        host.print_kept(kept);
+        host.print_finish();
+        let last = host.status();
+        assert!(
+            last.starts_with("the print system did not take page 1 of the job")
+                && last.contains(says),
+            "{last:?}"
+        );
+    }
+}
+
+/// A job written to a file is spoken of as a file, whole or cut short: no sentence of it names a
+/// printer, a queue or a job that was sent, because there is none to look for.
+#[test]
+fn a_job_written_to_a_file_is_spoken_of_as_a_file() {
+    let whole = "the print job was written to /tmp/a.pdf";
+    for (kept, says) in [
+        (None, whole),
+        (
+            Some(0),
+            "page 1 was not written; no page was written to /tmp/a.pdf",
+        ),
+        (
+            Some(6),
+            "page 1 was not written; /tmp/a.pdf is not the whole job: it was given 6 pages of it",
+        ),
+    ] {
+        let mut host = opened_under(&committed(), viewer_core::RestrictionLevel::Off);
+        host.key(0x50, true, false);
+        assert!(host.take_update().print_dialogue, "the grant asks for one");
+        host.print_paper(595.0, 842.0, 72.0, 1, 1);
+        host.print_to_file("/tmp/a.pdf");
+        assert_ne!(printed_page(&mut host, 0), vec![0, 0], "the page drew");
+        if let Some(kept) = kept {
+            host.print_not_taken(0);
+            host.print_kept(kept);
+        }
+        host.print_finish();
+        assert_eq!(host.status(), says);
+    }
+}
+
+/// The reader's cancel read between two pages, with no page drawing, ends the job at the last one
+/// begun: the C++ side has aborted it, so the last word is not that it was sent.
+#[test]
+fn a_stop_after_a_page_was_drawn_is_not_a_job_that_was_sent() {
+    let mut host = opened_under(&committed(), viewer_core::RestrictionLevel::Off);
+    host.key(0x50, true, false);
+    assert!(host.take_update().print_dialogue, "the grant asks for one");
+    host.print_paper(595.0, 842.0, 72.0, 1, 1);
+    assert_ne!(printed_page(&mut host, 0), vec![0, 0], "the page drew");
+    host.print_stop();
+    host.print_finish();
+    assert_eq!(
+        host.status(),
+        "printing was stopped at page 1; nothing was sent to the printer"
+    );
+}
+
+/// What Qt's own tabs chose and the press's route does not carry sends the job through the
+/// `QPrinter`, with the sentence the GTK window says for the same choice, before the queue is
+/// asked anything (ADR 8958). No printer is reached: the last case, which the route would carry,
+/// names a queue that is none.
+#[test]
+fn the_press_s_route_refuses_the_choices_qt_s_own_tabs_make() {
+    use viewer_host::print_route::{NOT_EVEN_ODD, NOT_N_UP, NOT_UNCOLLATED};
+    let mut host = opened_under(&committed(), viewer_core::RestrictionLevel::Off);
+    host.key(0x50, true, false);
+    assert!(host.take_update().print_dialogue, "the grant asks for one");
+    let mut said = |options: &[&str], copies: i32| {
+        let job = crate::bridge::ffi::QtPressJob {
+            pages: vec![0],
+            dpi: 300.0,
+            copies,
+            duplex: 0,
+            collate: false,
+            by_page_size: false,
+            paper_width: 595.0,
+            paper_height: 842.0,
+            options: options.iter().map(|&word| word.to_owned()).collect(),
+        };
+        assert!(!host.print_press_start("", &job), "{options:?}");
+        host.status()
+    };
+    assert_eq!(said(&["page-set", "odd"], 1), NOT_EVEN_ODD);
+    assert_eq!(said(&["InputSlot", "Tray2", "number-up", "2"], 1), NOT_N_UP);
+    assert_eq!(said(&[], 2), NOT_UNCOLLATED);
+    let carried = said(&["page-set", "all", "number-up", "1"], 1);
+    assert!(
+        carried != NOT_EVEN_ODD && carried != NOT_N_UP,
+        "{carried:?}"
     );
 }
 

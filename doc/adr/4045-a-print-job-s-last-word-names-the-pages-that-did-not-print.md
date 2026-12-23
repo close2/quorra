@@ -1,5 +1,8 @@
 # 4045 — A print job's last word names the pages that did not print
 
+**Superseded in part by ADR 9684**: a Qt job ends at the first page that does not print, so its last word is no longer that the
+job was sent without it.
+
 Session 2401. Status: **accepted**. Context: review 2392 finding Q03; trap 5 (a refusal is said out
 loud); ADR 1203 (the Qt print path).
 

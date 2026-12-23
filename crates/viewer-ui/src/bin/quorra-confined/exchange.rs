@@ -83,8 +83,9 @@ pub(crate) enum Answer {
     },
     /// A keystroke left the field's value as it was, so nothing was sent.
     Unchanged,
-    /// A print job's hold: every loss on its pages (`printing`).
-    Counted(Result<Vec<viewer_confined::PageLoss>, ConfinedError>),
+    /// A print job's hold: every loss on its pages, and the print extents its paper is settled by
+    /// (`printing`).
+    Counted(Result<(Vec<viewer_confined::PageLoss>, Vec<pdf_render::Size>), ConfinedError>),
     /// A print job's page: the answer to its sheet, where the page had a size to send one by, and
     /// the page's marks and press.
     Printed {
@@ -406,7 +407,7 @@ impl Host {
             Answer::Focus { focus, fields } => self.focused(focus, fields),
             Answer::Measured { points, reply } => Self::measured(points, reply),
             Answer::Unchanged => {}
-            Answer::Counted(Ok(losses)) => self.print_counted(losses),
+            Answer::Counted(Ok((losses, sizes))) => self.print_counted(losses, sizes),
             Answer::Counted(Err(problem)) => self.died(&problem),
             Answer::Printed { index, paper, page } => self.ahead_of_the_held(|host| {
                 if let Some(Commanded {

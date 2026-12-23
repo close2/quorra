@@ -49,7 +49,7 @@ pub(crate) struct Print {
 /// What the print job asks of the worker, as an errand of its own.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum PrintAsk {
-    /// These pages' losses, zero-based: the job's hold.
+    /// These pages' losses and print extents, zero-based: the job's hold.
     Count(Vec<usize>),
     /// This page, zero-based, on its own sheet at the job's scale: §12.5.6.22's media sent ahead of
     /// the page (ADR 8958), then the page's marks and press.
@@ -169,7 +169,7 @@ impl Host {
         }
         match ask {
             PrintAsk::Count(pages) => {
-                self.start(move |confined| Answer::Counted(confined.print_losses(&pages)));
+                self.start(move |confined| Answer::Counted(counted(confined, &pages)));
             }
             PrintAsk::Page { index, scale } => self.start(move |confined| {
                 let sent = Instant::now();
@@ -195,9 +195,13 @@ impl Host {
     }
 
     /// The worker's count is in: `viewer_host::printing::hold_counted` at the reader's level, the
-    /// decision every print route asks, and the job started, put to the reader on the card, or
+    /// decision every print route asks, the paper settled by `sizes`, and the job started, put to the reader on the card, or
     /// refused with the list back.
-    pub(crate) fn print_counted(&mut self, losses: Vec<viewer_confined::PageLoss>) {
+    pub(crate) fn print_counted(
+        &mut self,
+        losses: Vec<viewer_confined::PageLoss>,
+        sizes: Vec<pdf_render::Size>,
+    ) {
         let Some(route) = self.print.holding.take() else {
             return;
         };
@@ -211,7 +215,7 @@ impl Host {
         let Some(panel) = self.print.panel.as_mut() else {
             return;
         };
-        let start = panel.held(route, held);
+        let start = panel.held(route, held, sizes);
         if let Some(said) = panel.said() {
             println!("note: {said}");
         }
@@ -337,7 +341,11 @@ impl Host {
         if let Some(route) = self.print.holding.take()
             && let Some(panel) = self.print.panel.as_mut()
         {
-            panel.held(route, Hold::Refuse(format!("nothing was printed: {lost}")));
+            panel.held(
+                route,
+                Hold::Refuse(format!("nothing was printed: {lost}")),
+                [],
+            );
             if let Some(said) = panel.said() {
                 println!("note: {said}");
             }
@@ -429,6 +437,23 @@ impl Host {
     }
 }
 
+/// The losses on `pages` and the pages' print extents, which a page the worker has no size for
+/// leaves out: it is refused by name when it is asked for.
+fn counted(
+    confined: &mut viewer_confined::Confined,
+    pages: &[usize],
+) -> Result<(Vec<viewer_confined::PageLoss>, Vec<pdf_render::Size>), viewer_confined::ConfinedError>
+{
+    let losses = confined.print_losses(pages)?;
+    let mut sizes = Vec::new();
+    for &page in pages {
+        if let Reply::PrintSize(size) = confined.query(Query::PrintSize(page))? {
+            sizes.push(size);
+        }
+    }
+    Ok((losses, sizes))
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::{BufRead as _, Read as _, Write as _};
@@ -467,7 +492,12 @@ mod tests {
     /// panel put on a print system at an address nothing answers, so that the only queue a test
     /// prints to is the one it names.
     fn granted(level: PrintLosses) -> Host {
-        let mut host = opened_on(a_stamp_with_no_appearance());
+        granted_on(a_stamp_with_no_appearance(), level)
+    }
+
+    /// [`granted`], on `bytes`.
+    fn granted_on(bytes: Vec<u8>, level: PrintLosses) -> Host {
+        let mut host = opened_on(bytes);
         host.print_losses = level;
         control_p(&mut host);
         assert!(host.busy(), "the print key went to the worker as an errand");
@@ -505,6 +535,7 @@ mod tests {
         let accepts = Accepts {
             formats: vec!["application/pdf".to_owned()],
             colour: Some(true),
+            ..Accepts::default()
         };
         Route::of("test", printer, Ok(accepts))
             .press()
@@ -671,6 +702,39 @@ mod tests {
                 && said.contains("--print-losses=refuse")
                 && said.contains("object 4"),
             "the refusal names the level and the stamp: {said}"
+        );
+    }
+
+    /// **A job whose pages need two papers asks before it is sent** (ADR 9680): the worker answers
+    /// each page's size with its count, so the card says what may be cut while nothing has been
+    /// drawn, whatever the level for the losses, and Escape leaves the list with nothing sent.
+    #[test]
+    fn a_press_job_of_two_page_sizes_asks_before_it_is_sent() {
+        let mut host = granted_on(
+            document(&[
+                "<< /Type /Catalog /Pages 2 0 R >>",
+                "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 900] >>",
+            ]),
+            PrintLosses::Print,
+        );
+        host.hold_the_press_job(route_to("ipp://127.0.0.1:9/printers/nowhere"));
+        turn_until(&mut host, "decided the hold", |host| {
+            host.print.holding.is_none() && !host.busy()
+        });
+        assert!(host.print.job.is_none(), "no job started");
+        let lines = host.print_list_lines();
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.text.contains("its pages are of several sizes")),
+            "{lines:?}"
+        );
+        host.press(&Key::Named(NamedKey::Escape));
+        assert!(
+            host.print.job.is_none() && host.print.panel.is_some(),
+            "nothing is sent, and the list stands"
         );
     }
 
