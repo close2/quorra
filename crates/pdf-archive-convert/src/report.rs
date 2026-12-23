@@ -766,6 +766,48 @@ impl Unstated {
     }
 }
 
+/// A step of a site that did not answer this document, where a later one was then asked or the site
+/// stopped there (ADR 9870).
+///
+/// The step that answered is the site's row in [`Conversion::decided`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tried {
+    /// The requirement whose site named the step.
+    pub site: &'static str,
+    /// The step, where it is one the site names by its word; `None` where it is everything the
+    /// site's row does before its picture, one decision whose sentence names what it asked.
+    pub step: Option<&'static str>,
+    /// Why it did not answer this document.
+    pub because: String,
+}
+
+impl Tried {
+    /// The step as one sentence, for the text report.
+    #[must_use]
+    pub fn sentence(&self) -> String {
+        match self.step {
+            Some(step) => format!("{}: {step} \u{2014} {}", self.site, self.because),
+            None => format!(
+                "{}: the page was kept as a picture because nothing before that step answered it \
+                 \u{2014} {}",
+                self.site, self.because
+            ),
+        }
+    }
+
+    /// The step as JSON.
+    pub(super) fn to_json(&self) -> Value {
+        Value::Object(vec![
+            ("site".to_owned(), Value::text(self.site)),
+            (
+                "step".to_owned(),
+                self.step.map_or(Value::Null, Value::text),
+            ),
+            ("because".to_owned(), Value::text(&self.because)),
+        ])
+    }
+}
+
 /// The answers one embedded file can take.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AttachmentAnswer {
@@ -1629,6 +1671,11 @@ pub struct Conversion {
     /// Empty for every conversion whose statement listed what each such row took, and for every
     /// conversion no row of which names the step.
     pub unstated: Vec<Unstated>,
+    /// Every step of a site that was tried before the one that answered it, or that stopped the
+    /// site, each with why it did not answer this document (ADR 9870).
+    ///
+    /// Empty where the first step a site names answered it, which is nearly every conversion.
+    pub tried: Vec<Tried>,
     /// What the source's encryption asserted about its reader, where the source carried one.
     ///
     /// **`doc/pdf-a-mitigations.md` section 2's `preserve` beside the `discard`**, and
@@ -1733,6 +1780,7 @@ impl Conversion {
             preserved: Vec::new(),
             statement: None,
             unstated: Vec::new(),
+            tried: Vec::new(),
             protection: None,
             recovered_structure: None,
             press_assumed: None,
@@ -2237,6 +2285,10 @@ impl Conversion {
                 Value::Array(self.unstated.iter().map(Unstated::to_json).collect()),
             ),
             (
+                "tried".to_owned(),
+                Value::Array(self.tried.iter().map(Tried::to_json).collect()),
+            ),
+            (
                 "protection".to_owned(),
                 protection_json(self.protection.as_ref()),
             ),
@@ -2715,6 +2767,9 @@ impl Conversion {
         for unstated in &self.unstated {
             let _ = writeln!(out, "  not stated: {}", unstated.sentence());
         }
+        for tried in &self.tried {
+            let _ = writeln!(out, "  tried first: {}", tried.sentence());
+        }
         self.render_preserved(&mut out);
         if !self.supplied.is_empty() {
             let _ = writeln!(
@@ -2791,7 +2846,7 @@ impl Conversion {
             (
                 hover,
                 "kept whose only forbidden bit was ToggleNoView with NoView clear, written clear \
-                 at the loss hidden-on-hover: each is drawn at rest and printed as before, and is \
+                 at the loss hidden-on-hover: each is drawn at rest as before, and is \
                  now drawn too while the pointer is over it or it is selected, where ISO 32000-2 \
                  Table 167 had it hidden",
             ),

@@ -590,7 +590,7 @@ fn held_in_place(object: &Object, numbered: &BTreeMap<ObjectId, &Object>) -> Obj
 /// comes with its font's program, `/CIDToGIDMap` and `/ToUnicode` as streams held directly in the
 /// font's dictionaries (ADR 1425); each is written here under a spare number and the reference
 /// takes its place. The appearance itself keeps the number its caller took for it.
-fn streams_numbered(
+pub(super) fn streams_numbered(
     document: &Document,
     spare: &mut Spare,
     written: &mut Vec<(ObjectId, Object)>,
@@ -724,6 +724,7 @@ pub(super) fn prepare_forbidden_annotations(
             marks_not_kept: None,
         });
     }
+    in_the_order_painted(document, &mut removed);
     let drew_nothing = !removed.is_empty()
         && removed
             .iter()
@@ -733,6 +734,36 @@ pub(super) fn prepare_forbidden_annotations(
         removed,
         drew_nothing,
     })
+}
+
+/// Puts the removed annotations in the order this viewer paints them: by page, and on a page in the
+/// order `/Annots` lists them.
+///
+/// The requirements report them one kind after another, and marks drawn into a page's content in
+/// that order could leave one over another it was under (ADR 9871).
+fn in_the_order_painted(document: &Document, removed: &mut [RemovedAnnotation]) {
+    let mut places: BTreeMap<(usize, ObjectId), usize> = BTreeMap::new();
+    let on: BTreeSet<usize> = removed.iter().map(|annotation| annotation.page).collect();
+    let tree = pdf_model::Pages::new(document);
+    for page in on {
+        let Some(read) = tree.get(page) else {
+            continue;
+        };
+        let listed = pdf_model::page_annots(document, &read.dict);
+        for (place, id) in listed
+            .as_array()
+            .unwrap_or_default()
+            .iter()
+            .enumerate()
+            .filter_map(|(place, entry)| entry.as_reference().map(|id| (place, id)))
+        {
+            places.entry((page, id)).or_insert(place);
+        }
+    }
+    removed.sort_by_key(|annotation| {
+        let place = places.get(&(annotation.page, annotation.at)).copied();
+        (annotation.page, place.unwrap_or(usize::MAX))
+    });
 }
 
 /// The annotations whose stated `/F` ISO 19005 forbids, and what removing each costs.
@@ -816,9 +847,6 @@ pub(super) fn prepare_hidden_annotations(
     target: Target,
     answers: Option<super::super::config::AnnotationFlagAnswers>,
 ) -> Result<HiddenAnnotations, Because> {
-    if answers.is_some_and(super::super::config::AnnotationFlagAnswers::partitions) {
-        super::super::in_place::validate_flag_types(document)?;
-    }
     let mut rows = Vec::new();
     for hidden in pdf_archive::annotations_the_flags_forbid(document, target) {
         let annotation = hidden
@@ -1083,9 +1111,8 @@ pub(super) fn prepare_extra_appearance_states(
 ///
 /// **What the window draws.** `pdf_model::appearance` draws a toggle that states no `/AP` from
 /// Table 192: the border and background in either state, and the caption in the on state alone.
-/// With no caption the two states look the same, and it says so of the on state. A print of the
-/// page carries the same. So writing one drawing under each state changes nothing a reader of this
-/// viewer sees or prints; what it loses is the appearance another reader might have built for the
+/// With no caption the two states look the same, and it says so of the on state. So writing one
+/// drawing under each state changes nothing a reader of this viewer sees; what it loses is the appearance another reader might have built for the
 /// on state, which is [`Loss::FieldAppearances`]' own sentence, and the decision names it (ADR
 /// 3340).
 ///
@@ -1213,7 +1240,7 @@ pub(super) fn attachment_outcomes(
     }) else {
         return Vec::new();
     };
-    if !plan.authorised.grants(Loss::EmbeddedFile) {
+    if !plan.authorised_at(site).grants(Loss::EmbeddedFile) {
         return Vec::new();
     }
     files

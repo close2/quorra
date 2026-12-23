@@ -7,7 +7,7 @@
 //! be stated under it; and §8.9.7 forbids `Crypt` there, so an image naming it has no such form.
 
 use super::*;
-use pdf_archive_convert::profiles::{Contribution, named};
+use pdf_archive_convert::profiles::named;
 
 const FILTERS: &str = "file-structure/inline-image-filters";
 const SMOOTHED: &str = "graphics/inline-image-interpolation-is-off";
@@ -37,9 +37,10 @@ fn lzw() -> Vec<u8> {
 
 /// What a shipped profile contributes at `target`.
 fn authorised_by(profile: &str, target: Target) -> Authorisations {
-    Contribution::read(named(profile).expect("a shipped profile").text, target)
+    let text = named(profile).expect("a shipped profile").text;
+    pdf_archive_convert::Configuration::read(text, target)
         .expect("a shipped profile reads")
-        .authorised
+        .authorisations(target)
 }
 
 /// A document of one page for each of `pages`, painting in `DeviceRGB`, each page's content as

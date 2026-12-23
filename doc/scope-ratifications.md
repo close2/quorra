@@ -153,19 +153,17 @@ the removal wrote and is never walked by it, and a page whose removal is refused
 overlay. ADR 2868 is the construction and ADR 2869 the reading of the line; this is reopened if
 a `/RO` is ever asked to be drawn where the removal did not run first.
 
-### A page photographed as this reader draws it, where no reader could read its text
+### A page, or a document, archived as the picture this reader draws of it
 
-**A page photographed as this reader draws it, where no reader could read its text.** An
-archival conversion may replace a page's content with one image of the window's own rendering
-of it — blank marks included, its annotations left drawn over it — where an unembedded
-`Adobe-Identity` font left text that nothing in the file names (often under an Identity
-CMap, which §9.7.5.2 forbids with such a font), and only there: last in the owner's order after
-`--font`, the shipped faces and re-keying, and refused by name wherever the page's readback
-names any character, the interpreter reports more than the fonts it could not draw, or the
-document states a structure tree or optional content. It chooses no font and composes nothing
-— every mark is the producer's as this reader draws it — and it is carried as the named loss
-`text-as-image`, which the report and the file's own history state. Ratified 2026-10-26
-(`doc/questions/Q570`, `A570`: "agreed, please answer"); ADR 2394 is the construction.
+**A page, or a document, archived as the picture this reader draws of it.** Where a requirement of the target cannot be met by a
+mitigation that keeps more, an archival conversion may write a page's content as one image of the window's own rendering, or
+the whole document as one such image a page. Every mark is the producer's as this reader draws it; the conversion adds none.
+The characters the file itself names for the page may be laid over the image in text rendering mode 3, which marks nothing.
+What the picture loses is named in the report and in the file's history: text, tags, layers, form fields, and any content
+this reader did not draw. It is the last step of a list, taken only by a profile that names it. It is never written
+where no page can be drawn, and never at level U without that text. Ratified 2026-10-26 (A570), widened by A694, A707, A717
+and A1176, and on 2026-12-22 by the project owner: "IMO there are very few cases, where there shouldn't be a possible
+mitigation.  (but all well documented in the profile config files)".
 
 ### A page laid out by a producer's own XFA template
 

@@ -188,6 +188,7 @@ impl Conversion {
             preserved: _,
             statement: _,
             unstated: _,
+            tried: _,
             // The face that ran the conversion says both itself: which source it was given, and
             // which configuration it read.
             source: _,

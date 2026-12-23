@@ -135,7 +135,7 @@ fn convert_at(
             supplies: Vec::new(),
             preservations: Vec::new(),
             annotation_flags: None,
-            stopped: BTreeSet::new(),
+            stopped: pdf_archive_convert::SiteAnswers::default(),
             resolutions: Vec::new(),
             tool_outputs: ToolOutputs::new(),
             external_data: std::collections::BTreeMap::new(),
@@ -1299,9 +1299,9 @@ fn a_halftone_origin_goes_at_the_loss_halftone_where_authorised_and_stays_refuse
 
     // A shipped profile's `discard` at the part 2 halftone row is the same authorisation.
     let shipped = pdf_archive_convert::profiles::named("as-shown").expect("shipped");
-    let authorised = pdf_archive_convert::profiles::Contribution::read(shipped.text, target)
+    let authorised = pdf_archive_convert::Configuration::read(shipped.text, target)
         .expect("it reads")
-        .authorised;
+        .authorisations(target);
     let (report, output) = convert(&source, target, authorised);
     assert!(output.is_some(), "{}", conversion(&report).render());
 }
@@ -1624,13 +1624,15 @@ fn a_mapping_the_namespace_alone_states_is_written_into_the_role_map() {
 /// and `state-every-loss` take it and state it on the appended page; the rest leave it refused.
 #[test]
 fn the_profiles_that_take_an_unmapped_structure_type_discard_it_or_state_it() {
-    use pdf_archive_convert::profiles::{Contribution, named};
+    use pdf_archive_convert::profiles::named;
     for target in [Target::Two(Level::B), Target::Two(Level::U)] {
         let read = |profile: &str| {
-            let authorised =
-                Contribution::read(named(profile).expect("a shipped profile").text, target)
-                    .expect("a shipped profile reads")
-                    .authorised;
+            let authorised = pdf_archive_convert::Configuration::read(
+                named(profile).expect("a shipped profile").text,
+                target,
+            )
+            .expect("a shipped profile reads")
+            .authorisations(target);
             (
                 authorised.grants(Loss::UnmappedStructureType),
                 authorised.unmapped_structure_type_stated,
@@ -1652,9 +1654,10 @@ fn the_profiles_that_take_an_unmapped_structure_type_discard_it_or_state_it() {
         "/RoleMapNS << /Title [/H1 9 0 R] >>",
     );
     let target = Target::Two(Level::B);
-    let authorised = Contribution::read(named("as-shown").expect("shipped").text, target)
-        .expect("it reads")
-        .authorised;
+    let authorised =
+        pdf_archive_convert::Configuration::read(named("as-shown").expect("shipped").text, target)
+            .expect("it reads")
+            .authorisations(target);
     let (report, output) = convert(&named_type.build(), target, authorised);
     assert!(output.is_some(), "{}", conversion(&report).render());
 }
@@ -4573,7 +4576,7 @@ fn a_supplied_profile_is_the_one_embedded_and_its_copyright_tag_is_reported() {
             supplies: Vec::new(),
             preservations: Vec::new(),
             annotation_flags: None,
-            stopped: BTreeSet::new(),
+            stopped: pdf_archive_convert::SiteAnswers::default(),
             resolutions: Vec::new(),
             tool_outputs: ToolOutputs::new(),
             external_data: std::collections::BTreeMap::new(),
@@ -5082,7 +5085,7 @@ fn convert_with_profile(
             supplies: Vec::new(),
             preservations: Vec::new(),
             annotation_flags: None,
-            stopped: BTreeSet::new(),
+            stopped: pdf_archive_convert::SiteAnswers::default(),
             resolutions: Vec::new(),
             tool_outputs: ToolOutputs::new(),
             external_data: std::collections::BTreeMap::new(),
@@ -5607,7 +5610,7 @@ fn no_substitute_turns_the_font_back_into_a_refusal_the_caller_can_take_back() {
             supplies: Vec::new(),
             preservations: Vec::new(),
             annotation_flags: None,
-            stopped: BTreeSet::new(),
+            stopped: pdf_archive_convert::SiteAnswers::default(),
             resolutions: Vec::new(),
             tool_outputs: ToolOutputs::new(),
             external_data: std::collections::BTreeMap::new(),
@@ -10223,7 +10226,7 @@ fn convert_with_departure(
             supplies: Vec::new(),
             preservations: Vec::new(),
             annotation_flags: None,
-            stopped: BTreeSet::new(),
+            stopped: pdf_archive_convert::SiteAnswers::default(),
             resolutions: Vec::new(),
             tool_outputs: ToolOutputs::new(),
             external_data: std::collections::BTreeMap::new(),
@@ -13308,15 +13311,16 @@ fn an_unbalanced_producer_sends_the_marks_to_an_appended_page() {
 fn a_remaining_annotation_over_the_marks_sends_them_to_an_appended_page() {
     // `doc/adr/1123`'s second refusal, by name. §12.5.5 composites an appearance "with a backdrop
     // consisting of the page content along with any previously painted annotations", and the
-    // standard states no painting order among annotations — so marks moved into a page's content
-    // might end up under a mark the producer drew on top. Here a `Square` the part admits (a
-    // remaining, unhidden annotation) overlaps the `Sound`'s rectangle, so the `Sound`'s marks
-    // cannot be relocated and take the appended page. The population is `doc/adr/1120` section 4's:
+    // standard states no painting order among annotations. This viewer paints them in the order the
+    // page lists them, over the content — so marks moved into a page's content come to lie under
+    // every annotation that stays, and one listed before them was under them on the screen (ADR
+    // 9871). Here a `Square` the part admits is listed first and overlaps the `Sound`'s rectangle,
+    // so the `Sound`'s marks take the appended page. The population is `doc/adr/1120` section 4's:
     // remaining, not hidden, rectangle overlapping.
     let marks = b"0 0 40 40 re f\n";
     let square = b"0 0 40 40 re S\n";
     let source = Conforming {
-        page: "/Annots [6 0 R 7 0 R]".to_owned(),
+        page: "/Annots [7 0 R 6 0 R]".to_owned(),
         objects: vec![
             "<< /Type /Annot /Subtype /Sound /Rect [20 30 60 70] /F 4 /AP << /N 8 0 R >> >>"
                 .to_owned(),
@@ -13423,13 +13427,21 @@ fn an_annotation_stating_no_subtype_and_no_appearance_is_preserved_as_the_nothin
 }
 
 #[test]
-fn an_annotation_that_drew_nothing_refuses_a_preserve_by_name() {
-    // The operator asked for what the removal would lose to be kept, and this annotation has
-    // nothing in the file to keep: §12.5.5 makes the normal appearance the marks a reader draws,
-    // and one stating none drew nothing of its own. Constructing an appearance and preserving it
-    // would be keeping a picture this program drew and calling it the producer's, which
-    // `doc/questions/A48` forbids — so the document is refused, naming the annotation.
-    let source = a_sound_annotation("Sound", None);
+fn an_annotation_drawn_from_its_movie_refuses_a_preserve_by_name() {
+    // The operator asked for what the removal would lose to be kept, and what a window shows of this
+    // annotation is a picture out of the movie it plays: ISO 32000-2 Table 306, "If it is the
+    // boolean value true, the poster image shall be retrieved from the movie file". No page the
+    // converter writes holds it, so the document is refused, naming the annotation (ADR 9871).
+    let source = Conforming {
+        page: "/Annots [6 0 R]".to_owned(),
+        objects: vec![
+            "<< /Type /Annot /Subtype /Movie /Rect [20 30 60 70] /F 4 \
+             /Movie << /F (clip.avi) /Poster true >> >>"
+                .to_owned(),
+        ],
+        ..Conforming::default()
+    }
+    .build();
     let target = Target::Four(Flavour::Plain);
     let row = "annotations/subtype-defined-in-iso-32000-2";
     let plan = plan_from(
@@ -14527,7 +14539,7 @@ fn a_supplied_font(target: Target, base_font: &str, program: &[u8]) -> ArchivePl
         supplies: Vec::new(),
         preservations: Vec::new(),
         annotation_flags: None,
-        stopped: BTreeSet::new(),
+        stopped: pdf_archive_convert::SiteAnswers::default(),
         resolutions: Vec::new(),
         tool_outputs: ToolOutputs::new(),
         external_data: std::collections::BTreeMap::new(),
@@ -21232,8 +21244,12 @@ mod optional_content_actions_discarded;
 #[path = "archive/print_statements.rs"]
 mod print_statements;
 
+#[path = "archive/an_answer_at_its_own_site.rs"]
+mod an_answer_at_its_own_site;
 #[path = "archive/annotation_flags.rs"]
 mod annotation_flags;
+#[path = "archive/marks_kept_as_shown.rs"]
+mod marks_kept_as_shown;
 
 #[path = "archive/as_drawn.rs"]
 mod as_drawn;

@@ -77,20 +77,21 @@ every requirement it fails gets one decision. The third is *doing*: the decision
 the document's objects, a removal, a fact the operator supplied, or a page appended. The fourth is
 *checking*: the output is validated again, and where the conversion built content no earlier pass
 saw it is converted once more, or in rounds where a requirement fails at more places than one check
-lists. The fifth is *telling*: the report, for a person and for a program,
+lists; and where the file still fails a row whose site may keep its page as a picture, it is
+written again with that picture. The fifth is *telling*: the report, for a person and for a program,
 and the file's own history.
 
 ```mermaid
 flowchart TD
     ASK["quorra-transform archive --to 2b --profile at-least-a-scan<br/>or a window's archive command"]
     PROFILE["stage 1: the profile, read and checked<br/>pdf-archive-convert/src/profiles.rs, pdf-archive-convert/src/config.rs, pdf-archive-convert/src/toml.rs<br/>ADR 1942, ADR 1954"]
-    PLAN["ArchivePlan: target, authorised, stopped, remedies, tools<br/>pdf-archive-convert/src/lib.rs"]
+    PLAN["ArchivePlan: target, each site's own answer, remedies, tools<br/>pdf-archive-convert/src/lib.rs"]
     CHECK["stage 2: the verdict, then one decision per failure<br/>pdf-archive/src/lib.rs, pdf-archive-convert/src/decision.rs, pdf-archive-convert/src/prepare.rs<br/>ADR 0947"]
     COPY["conforms, structure as written, nothing to cut, no unmet claim: copied byte for byte"]
     REFUSE["a decision that does not proceed: refused by name, nothing written"]
     NOSOURCE["a source with none of its pages, a declined structure, an unstatable loss,<br/>a source asked attached whole and not attached:<br/>Err(Refusal::Reconstructed), exit 4, nothing written<br/>ADR 2670, ADR 2502, ADR 2596, ADR 9166"]
     APPLY["stage 3: the remedy<br/>pdf-archive-convert/src/rewrite.rs and the remedy modules<br/>ADR 0927, ADR 1014"]
-    SETTLE["stage 4: the output held to the target, and settled<br/>pdf-archive-convert/src/settle.rs<br/>ADR 2534, ADR 9856"]
+    SETTLE["stage 4: the output held to the target, and settled<br/>pdf-archive-convert/src/settle.rs<br/>ADR 2534, ADR 9856, ADR 9870"]
     REPORT["stage 5: the report and the file's history<br/>pdf-archive-convert/src/report.rs, pdf-model/src/xmp.rs"]
     TOOLS["a pass that needs an external program returns the request; the caller runs it and converts again<br/>pdf-transform/src/executor.rs"]
 
@@ -119,9 +120,9 @@ flowchart TD
 `crates/pdf-archive-convert/src/settle.rs`, `crates/pdf-archive-convert/src/report.rs`,
 `crates/quorra-transform/src/bin/quorra-transform.rs`, `crates/pdf-archive-convert/src/toml.rs`,
 `crates/pdf-transform/src/executor.rs`, `crates/pdf-model/src/xmp.rs`, ADR 0927, ADR 0947, ADR
-1014, ADR 1942, ADR 1954, ADR 2502, ADR 2534, ADR 2596, ADR 2670, ADR 5725, ADR 9102, ADR 9135, ADR 9166 and ADR 9856.
+1014, ADR 1942, ADR 1954, ADR 2502, ADR 2534, ADR 2596, ADR 2670, ADR 5725, ADR 9102, ADR 9135, ADR 9166, ADR 9856, ADR 9869 and ADR 9870.
 Redraw it when a stage is added
-or two merge — RFC 0014's ordered answer is the first candidate — when an output is written without
+or two merge, when an output is written without
 being validated again, or when `convert` starts a process of its own. The rule it draws — **nothing is
 changed that no failed requirement asked for, and no file is written that does not conform** — is
 ADR 0947's, and it is the one to keep true above all.
@@ -175,7 +176,12 @@ converter asks, so its answer can be written down in advance**, in a file. That 
    lets one line serve six targets, and a list no step of which the target admits is an error
    then and there. What is carried out is two steps per object — a keeping step, then `stop`,
    `discard` or `append-statement` for each object it could not keep — at the rows whose keeping
-   step reports per object; a second step anywhere else is refused by name. A row
+   step reports per object; a second step anywhere else is refused by name. **After those comes the
+   picture**: `picture:page`, the last step of any row a page of its own can answer, keeps the page as
+   the image the window drew, and is asked only where every step before it failed. At PDF/A-2u and
+   PDF/A-2a a page without text does not conform, so the step is passed over there (ADR 9870). At the
+   four rows that forbid an annotation's subtype it stands after the marks' own page and before the
+   annotation is dropped (ADR 9871). A row
    qualified `.target."4f"` wins its site over the unqualified one whatever order the file wrote
    them in. A site the target does not bind is not an error — the refusal never arises there —
    which is why one profile serves all six targets. The exception is a `preserve` that keeps
@@ -191,15 +197,17 @@ converter asks, so its answer can be written down in advance**, in a file. That 
    and `.target."4e"`, and `stop` unqualified.
 3. **The rows become the plan's inputs.**
    `crates/pdf-archive-convert/src/profiles.rs::Contribution` splits the configuration into what a
-   conversion consumes: `authorised` (a `discard` at a site the decision table answers with a
-   loss *is* `--authorise <that loss>`, read off the same table by `config.rs::loss_sites`, and so
-   is a forbidden-annotation row's second step `discard`, which takes the annotation itself where
-   no page carries its marks, ADR 8942, and so is the encryption row's `preserve`, the same removal
-   with its claim kept where its `record` names, ADR 9062, and the signature row's, which takes
-   `signature-assertion` at every target as its loss is asked there and keeps what each signature
-   stated where its `record` names, ADR 9134), `stopped` (the sites the file answers `stop` though
-   each costs a loss: a grant is per loss and for the whole document, so without them a row accepting
-   a loss at one site would answer the site beside it, ADR 9554), the departures,
+   conversion consumes: `stopped`, a `crates/pdf-archive-convert/src/site_answers.rs::SiteAnswers`
+   holding for each site the losses its own row admits and the sites answered `stop`. **An answer
+   belongs to the site it is written at** (ADR 9869): a `discard` admits what
+   `config.rs::loss_sites` says that site costs, there and nowhere else, so a row accepting a loss
+   answers no other row that costs the same one. A forbidden-annotation row's `discard` takes the
+   annotation where no page carries its marks (ADR 8942); the encryption row's `preserve` is the
+   same removal with its claim kept where its `record` names (ADR 9062); and the signature row's
+   takes `signature-assertion` at every target, as its loss is asked there, and keeps what each
+   signature stated where its `record` names (ADR 9134). `authorised` holds the few losses that
+   belong to no site. `elsewhere` names each site the file leaves unanswered for a loss it takes at
+   another, and the command line and the window print the line to add, once. Beside them stand the departures,
    the form answers, the per-object `annotation_flags` answers, the `derive`, `supply` and
    `preserve` rows (among them the permissions row's, which takes nothing a reader saw — no
    processor can consult a handler §12.8.6 does not define — and names each removed handler where
@@ -213,23 +221,24 @@ converter asks, so its answer can be written down in advance**, in a file. That 
    any other remedy the key is refused by name (ADR 9817).
    `crates/quorra-transform/src/bin/quorra-transform.rs::archive_plan` folds them, and each
    `--authorise` flag, into one `crates/pdf-archive-convert/src/lib.rs::ArchivePlan`. A loss a flag
-   names is accepted at the stopped sites too, since the flag is a person speaking after the file.
+   names is accepted at every site, the stopped ones too, since the flag is a person speaking after
+   the file.
 
-The example's profile answers three of the invoice's sites, each with `discard`. Two of them are
-these:
+The example's profile answers three of the invoice's sites, each with `discard` first. Two of them
+are these:
 
 ```toml
 [site."graphics/image-interpolation-is-off"]
-remedy = "discard"
+try = ["discard", "picture:page"]
 
 [site."fonts/font-programs-embedded"]
-remedy = "discard"
+try = ["discard", "picture:page"]
 ```
 
-The first authorises `image-smoothing`. The second authorises every loss the font row can incur —
-among them `machine-face`, a face of this machine's carried by the one this program ships, and the
-photographed page of ADR 2516 where no face can carry the text — and the invoice incurs none of
-them: its `Helvetica` is embedded from the face this program ships, a statement rather than a loss. **A profile
+The first admits `image-smoothing` at its site. The second admits every loss the font row can incur,
+among them `machine-face`, a face of this machine's carried by the one this program ships. Where
+neither `discard` answers, the page is kept as its picture (ADR 2516, ADR 9870). The invoice needs no
+picture, and its font row incurs no loss: its `Helvetica` is embedded from the face this program ships, a statement rather than a loss. **A profile
 is a lower bound on what a conversion may lose, never an instruction to lose it** (ADR 1942): a
 `discard` at a site the document meets does nothing. The third is `annotations/appearance-dictionary-present`, which with
 `forms/need-appearances-absent-or-false` authorises `stand-in-face` and `field-appearances`, losses
@@ -244,8 +253,8 @@ flowchart TD
     TEXT["configuration_text: one or the other, read by the caller"]
     PARSE["toml.rs::parse: the fixed subset"]
     BASE["base.rs: a shipped profile under the operator's file, one level"]
-    READ["Configuration::read against one target<br/>site_identifier, site_remedy, check_rows; qualified rows win<br/>try = [...] resolved per target, pdf-archive-convert/src/config/steps.rs"]
-    CONTRIB["Contribution::read<br/>authorised, stopped, departures, forms, annotation_flags, derivations, supplies, preservations, resolutions, unbuilt, tools, press"]
+    READ["Configuration::read against one target<br/>site_identifier, site_remedy, check_rows; qualified rows win<br/>try = [...] resolved per target, the picture last, pdf-archive-convert/src/config/steps.rs"]
+    CONTRIB["Contribution::read<br/>stopped (each site's own losses and stops), authorised, elsewhere, departures, forms, annotation_flags, derivations, supplies, preservations, resolutions, unbuilt, tools, press"]
     FLAGS["--authorise, --font, --output-intent-profile, --no-substitute"]
     PLAN["archive_plan: one ArchivePlan, data only"]
 
@@ -261,9 +270,10 @@ flowchart TD
 `crates/pdf-archive-convert/src/config/steps.rs`, `crates/pdf-archive-convert/src/base.rs`,
 `crates/pdf-archive-convert/src/lib.rs`, `crates/pdf-archive-convert/src/decision/fonts.rs`,
 `doc/profiles/at-least-a-scan.toml`, `doc/profiles/`, ADR 1942, ADR 1954, ADR 9016, ADR 9062, ADR 9134, ADR 9166,
-ADR 9167, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9554, ADR 9817, ADR 9845 and ADR 9846. Redraw it when a row carries out more than two steps per
+ADR 9167, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9554, ADR 9817, ADR 9845, ADR 9846, ADR 9869, ADR 9870 and ADR 9871, `crates/pdf-archive-convert/src/site_answers.rs`. Redraw it when a row carries out more than two steps per
 object, when a profile can state a `default` other than `stop`, when a remedy word joins `Kind`,
-when a base may name a base, or when the library starts reading the file itself.
+when a base may name a base, when a step may follow the picture anywhere but at the four
+forbidden-annotation rows, or when the library starts reading the file itself.
 
 ## Stage 2 — the verdict, and one decision per failure (`pdf-archive`, `pdf-archive-convert`)
 
@@ -353,7 +363,9 @@ rebuilt document to decide over (ADR 9135).
    program only fonts reaching their glyphs through a `/CIDToGIDMap` stream embed, its row takes
    `unheld-cmap-entries` (`sfnt_format::Followed::leaves_cmap_entries_unheld`, ADR 8333). Where such a row failed at a
    damaged program no page shows text with, the program leaves its descriptor and the row takes
-   `unshown-damaged-program` (`unshown_programs::found`, ADR 9815). So does
+   `unshown-damaged-program` (`unshown_programs::found`, ADR 9815), unless every page naming the font
+   is kept as a picture and the font leaves with them, which is no loss of its own
+   (`unshown_programs::all_gone`, ADR 9874). So does
    the resources row's: where it defined a colour space, pattern or shading name nothing defines
    as what this reader drew for it (the `DeviceGray` it drew the colours in, a pattern whose cell
    marks nothing, a mesh of no triangles), its row, mechanical otherwise, takes `content-as-drawn`
@@ -390,7 +402,8 @@ rebuilt document to decide over (ADR 9135).
    over that preparation (`losses_decided_per_document`, ADR 6973). A page listing every loss lists
    none of the rows the passes below meet at no cost: `Prepared` asks their predicates before it
    composes the page (`rows_met_at_no_cost`, ADR 9553). `decide` takes the validator's
-   report, the failed judgement, the plan's authorisations with the operator's answers, and
+   report, the failed judgement, the plan with the operator's answers, of which it reads what the
+   failing row's own site admits (`ArchivePlan::authorised_at`, ADR 9869), and
    `Prepared`, so its answer depends on this document and not on the identifier alone. It first
    answers the rows a page photograph or a written repair settles, from what `Prepared` built;
    then a requirement the serializer meets by construction (`WRITER_EMITS`) is a whole-file
@@ -409,8 +422,17 @@ rebuilt document to decide over (ADR 9135).
    ADR 9818). Before a document is refused for that want, `with_a_packet_that_takes_the_history` asks
    for a packet that can take the entry: a history that says nothing is replaced by a sequence, and
    otherwise every decision is taken again with a fresh packet in the producer's place, which stands
-   only where the profile's own answer for a packet that cannot be kept lets it (ADR 9854). And where the profile answered the row's own site `stop`, a loss some other row
-   authorised is unauthorised here (`as_the_site_was_answered`, ADR 9554). The three tables are per-family slices under `crates/pdf-archive-convert/src/decision/`;
+   only where the profile's own answer for a packet that cannot be kept lets it (ADR 9854). And where the profile answered the row's own site `stop`, a loss accepted for the
+   whole document is unauthorised here (`as_the_site_was_answered`, ADR 9554). **Then the pictures**:
+   `with_the_pictures_last` takes the decisions with no picture first. Where a row does not proceed
+   and its own site ends in `picture:page`, `pictured_until_answered` takes them again with that
+   row's pages photographed, and again for each row those pictures leave unanswered, and
+   `with_the_fewest_pictures` gives back each picture another row's made needless, the row on the
+   most pages asked first. A picture draws
+   the marks of a forbidden annotation too where the page could not be kept without them, or where
+   no appended page could be written to carry them (`marks_to_take_along`, ADR 9871). What was
+   tried and why it did not answer goes into the report (`report.rs::Tried`, ADR 9870). A document no
+   row of which wants a picture takes its decisions once. The three tables are per-family slices under `crates/pdf-archive-convert/src/decision/`;
    `REMEDIES` and `WRITER_EMITS` are concatenated into one array each, and the refused-by-name rows
    are read through the slices, because a `Because` can carry the error behind it and so is not
    `Copy`, which the concatenation needs (ADR 6653). A
@@ -439,8 +461,8 @@ six different things rather than six degrees of one:
 
 `Because` keeps the kinds of *no* apart, because a person told each has somewhere different to go:
 `TheFence` (the fix would edit a producer's content stream or invent a mark, ADR 0816 — no remedy
-crosses it, but where the profile authorised `page-as-image` and every page the row fails on was
-photographed, the photograph answers the row instead of the fence, ADR 2516, and where every place
+crosses it, but where the row's site ends in `picture:page` and every page the row fails on was
+photographed, the photograph answers the row instead of the fence, ADRs 2516 and 9870, and where every place
 it fails at leaves the output with a resource entry no content stream names, the removal does,
 ADR 8437; the fence's own exceptions are a closed list of edits under which no mark moves, the
 latest an inline image's LZW data written as Flate inside its `BI` … `EI`, ADR 8453),
@@ -503,13 +525,15 @@ flowchart TD
     RESTATED["losses_decided_per_document: a stated per-document loss taken, Prepared::of again<br/>ADR 6973"]
     CHECK -->|"fails"| NUMBERED --> PREPARED --> RESTATED --> EACH
     EACH --> FILE
+    PICTURES["with_the_pictures_last: a row that does not proceed and whose site ends in picture:page<br/>has its pages photographed, and the decisions are taken again<br/>ADR 9870, ADR 9871"]
+    DECISION -->|"a row whose site names the picture does not proceed"| PICTURES --> PREPARED
     FILE -->|"None"| CONFIGURED
     FILE -->|"Some"| MET
     CONFIGURED -->|"None"| DECIDE
     CONFIGURED -->|"Some"| MET
     DECIDE --> MET --> DECISION
     DECISION -->|"a stated loss, or the source asked attached"| UNSTATED
-    DECISION -->|"any does not proceed"| REFUSED
+    DECISION -->|"any does not proceed, and no picture answers it"| REFUSED
     DECISION -->|"all proceed"| STAGE3["stage 3"]
 ```
 
@@ -530,7 +554,8 @@ flowchart TD
 2596, ADR 2670, ADR 5725, ADR 6269, ADR 6597, ADR 6629, ADR 6653, ADR 6686, ADR 6774, ADR 6798
 ADR 6973, ADR 7294, ADR 7382, ADR 7445, ADR 7509, ADR 7621, ADR 7725, ADR 7789, ADR 7853, ADR
 8333, ADR 8437, ADR 8453, ADR 8485, ADR 8621, ADR 8653, ADR 8733, ADR 8768, ADR 8773, ADR 8789, ADR
-8805, ADR 8847, ADR 8863, ADR 8871, ADR 8879, ADR 9134, ADR 9135, ADR 9166, ADR 9167, ADR 9278, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9553, ADR 9554, ADR 9583, ADR 9815, ADR 9818, ADR 9853, ADR 9854 and ADR 9855,
+8805, ADR 8847, ADR 8863, ADR 8871, ADR 8879, ADR 9134, ADR 9135, ADR 9166, ADR 9167, ADR 9278, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9553, ADR 9554, ADR 9583, ADR 9815, ADR 9818, ADR 9853, ADR 9854, ADR 9855, ADR 9869, ADR 9870, ADR 9871 and ADR 9874,
+`crates/pdf-archive-convert/src/site_answers.rs`, `crates/pdf-archive-convert/src/unshown_programs.rs`,
 `crates/pdf-archive-convert/src/numbered.rs` and `crates/pdf-archive-convert/src/content_edits.rs`.
 Redraw it when a refusal joins or leaves the routes outside the decision list, when the
 decision table stops being one answer per requirement, when a sixth kind of *no* joins `Because`,
@@ -607,8 +632,9 @@ The remedies come in five shapes, and they differ by what happens to the documen
    A removal takes only what its reason is about: an annotation whose flags fail only by an
    `Invisible` ISO 32000-2 Table 167 gives no meaning on its subtype is neither hidden nor kept off
    paper, so it stays with that bit clear (`crates/pdf-archive-convert/src/in_place.rs::already_permitted`,
-   ADR 8621). One drawn at rest and printed but hidden under the pointer, ToggleNoView beside a
-   clear NoView, is the flag shape `hidden-on-hover` both shipped profiles keep: the bit is cleared,
+   ADR 8621). One drawn at rest but hidden under the pointer, ToggleNoView beside a clear NoView,
+   is the flag shape `hidden-on-hover` the shipped profiles that answer the row keep, whether it
+   prints or not (ADR 9872): the bit is cleared,
    and the hiding is the loss its `xmpMM:History` entry names (`in_place.rs::hidden_on_hover`,
    ADR 8677).
    An embedded font program whose data stops part way leaves its descriptor where no page shows text
@@ -668,16 +694,18 @@ The remedies come in five shapes, and they differ by what happens to the documen
    not come from the file. `crates/pdf-archive-convert/src/preserve.rs::compose` builds it. Three
    relatives: a producer's appearance put back on its own page where §12.5.5 draws it
    (`crates/pdf-archive-convert/src/preserve.rs`, `crates/pdf-archive-convert/src/rewrite/annotations.rs`,
-   ADR 1123; an annotation whose marks no page can carry goes with them where the row's second
-   step is `discard`, named on its line of the report, ADR 8942; so do marks its flags kept from the
+   ADR 1123; an annotation whose marks no page can carry goes with them where the row's last
+   step is `discard`, named on its line of the report, ADR 8942, and only after the picture of its
+   page was asked where the row names one, ADR 9871; so do marks its flags kept from the
    people the profile answers for, while marks in a layer stay in that layer and marks painted in a
    blend mode keep it, ADRs 9551 and 9552), an annotation kept where it is
    with the flags the target asks for
    (`crates/pdf-archive-convert/src/in_place.rs`, ADR 1285), and a page *photographed*
    as the window draws it where no face can carry its text, where the fence keeps a fault of its
-   content stream, or where a `DeviceCMYK` mark under overprint mode 1 is blended in four components
+   content stream, where a `DeviceCMYK` mark under overprint mode 1 is blended in four components, or
+   where any other row's own steps left the page unanswered and its site ends in `picture:page`
    (`crates/pdf-archive-convert/src/fonts/photographed.rs::photograph`, ADR 2394, ADR 2516, ADR
-   3358, ADR 6821).
+   3358, ADR 6821, ADR 9870).
 5. **A page stating a loss.** A row whose step is `append-statement` removes what its site
    refuses and appends a page saying so, composed by `crates/pdf-archive-convert/src/statement.rs`
    under the second half of the same amendment (owner's answer A706): its text is only facts
@@ -786,7 +814,7 @@ flowchart TD
 `crates/pdf-model/src/appearance.rs`, `crates/pdf-archive-convert/src/inline_filters.rs`,
 `crates/pdf-archive-convert/src/prepare/history_entries.rs`, `crates/pdf-archive-convert/src/xfdf.rs`, ADR 0927, ADR 1014, ADR
 1123, ADR 1285, ADR 2130, ADR 2306, ADR 2394, ADR 2516, ADR 2518, ADR 2562, ADR 2600, ADR 2747, ADR 3358, ADR 4065, ADR 6629,
-ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197, ADR 7229, ADR 7382, ADR 8453, ADR 8501, ADR 8621, ADR 8677, ADR 8701, ADR 8733, ADR 8773, ADR 8878, ADR 9102, ADR 9134, ADR 9166, ADR 9167, ADR 9278, ADR 9407, ADR 9431, ADR 9447, ADR 9601, ADR 9471, ADR 2820, ADR 9487, ADR 9551, ADR 9552, ADR 9592, ADR 9593, ADR 9594, ADR 9597, ADR 9773, ADR 9775, ADR 9777, ADR 9815, ADR 9816, ADR 9818, ADR 9855, ADR 9857 and ADR 9858, `crates/pdf-archive-convert/src/attach.rs`,
+ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197, ADR 7229, ADR 7382, ADR 8453, ADR 8501, ADR 8621, ADR 8677, ADR 8701, ADR 8733, ADR 8773, ADR 8878, ADR 9102, ADR 9134, ADR 9166, ADR 9167, ADR 9278, ADR 9407, ADR 9431, ADR 9447, ADR 9601, ADR 9471, ADR 2820, ADR 9487, ADR 9551, ADR 9552, ADR 9592, ADR 9593, ADR 9594, ADR 9597, ADR 9773, ADR 9775, ADR 9777, ADR 9815, ADR 9816, ADR 9818, ADR 9855, ADR 9857, ADR 9858, ADR 9870, ADR 9871 and ADR 9872, `crates/pdf-archive-convert/src/attach.rs`,
 `crates/pdf-archive-convert/src/content_edits.rs`, `crates/pdf-archive-convert/src/prepare/text_bytes.rs`,
 `crates/pdf-archive-convert/src/decision.rs`,
 `crates/pdf-archive-convert/src/halftones.rs`, `crates/pdf-archive-convert/src/unshown_programs.rs`,
@@ -828,6 +856,13 @@ rounds there are and how many bytes they read, and ends them where they stop red
 past a bound the document is refused and the sentence names the bound (ADR 9856). A round's output
 may still fail, so it goes only to the next round and never to the caller's sink.
 
+**A file refused for a row whose site ends in the picture is made once more with it.** A step can
+answer a row in stage 2 and leave it failing in the file, and then it has not answered it. So
+`lib.rs::run_every_step` runs the pass, and where no file was written and what still fails names a
+site with `picture:page` (`left_for_a_picture`), runs it again with those pages photographed. The
+second report is taken only where it wrote a file; otherwise the first one's refusal stands
+(ADR 9870).
+
 Then the last two checks. `stands_as_departed` is `conforms`, which is the strict verdict (a failure
 the ecosystem tolerates still fails it, ADR 7509), narrowed only by a departure the
 operator named — a departed file is written when the departed requirements, and the identification
@@ -855,14 +890,17 @@ flowchart TD
     SETTLE -->|"yes, and the second stands"| SECOND --> FOLD --> STANDS
     SETTLE -->|"no"| STANDS
     STANDS -->|"yes"| WRITE
+    STANDS -->|"no, and a row still failing has a site ending in picture:page"| PICTURE["run_every_step: the pass once more with those pages photographed<br/>ADR 9870"]
+    PICTURE -->|"a file stands"| WRITE
+    PICTURE -->|"none does"| REFUSED
     STANDS -->|"no"| REFUSED
 ```
 
 **Maintenance note.** Depends on: `crates/pdf-archive-convert/src/lib.rs`,
 `crates/pdf-archive-convert/src/settle.rs`, `crates/pdf-archive-convert/src/report.rs`,
-`crates/pdf-archive/src/lib.rs`, ADR 0947, ADR 2534, ADR 2795, ADR 2803, ADR 9595 and ADR 9856. Redraw it when a
+`crates/pdf-archive/src/lib.rs`, ADR 0947, ADR 2534, ADR 2795, ADR 2803, ADR 9595, ADR 9856 and ADR 9870. Redraw it when a
 second pass may run for a
-reason other than those three or a list cut short, when settling may nest, or when a file can be written
+reason other than those three, a list cut short or a picture still to be asked, when settling may nest, or when a file can be written
 whose output verdict was not taken.
 
 ## Stage 5 — the report, and the file's own history (`pdf-archive-convert`, `pdf-model`)
@@ -907,7 +945,8 @@ caller through `crates/pdf-archive-convert/src/lib.rs::Converted`'s `conversion`
   screens' and the origins' files beside the halftone a press no longer screens with and the origin
   it no longer places it at (`PRESERVED_THRESHOLD_SCREEN`, `PRESERVED_HALFTONE_ORIGIN`, ADR 9471).
   Each named loss the archive took is also a warning on the same stream (`warn_of_the_losses_taken`,
-  ADR 9813), and a rewrite the packet would take no entry for is said to be absent from the file's
+  ADR 9813), each step a site tried before the one that answered it is a line *tried first* with why
+  it did not (`Conversion::tried`, ADR 9870), and a rewrite the packet would take no entry for is said to be absent from the file's
   own history (ADR 9818).
 - **For a program**, `Conversion::to_json` under `--report=json`: the same report as RFC 0002
   section 4.5's JSON, one key per field — `decided` with each row's `decision` word and `rewrite`, the `objects` it was written in and, where the second pass decided the row too, its
@@ -915,7 +954,7 @@ caller through `crates/pdf-archive-convert/src/lib.rs::Converted`'s `conversion`
   (a refused row's `because` word and `reason` instead, and its `cause` where a reader's own error
   stopped the step, ADR 6653; a `tolerated` object where the validator found a tolerance, ADR
   7789), `achieved`, `substituted_fonts`, `constructed_appearances`, `recorded_in_xmp_history`, `settled`,
-  `unmapped_structure_types`, and `cuts`, of the source beside them and of the output inside `achieved`.
+  `unmapped_structure_types`, `tried`, and `cuts`, of the source beside them and of the output inside `achieved`.
   Beside it, the seam's `Report` says what became of a PDF/UA claim: `accessibility`, each entry's
   `loss` the sentence the error stream prints after *accessibility:*, and where the claim was cut
   because the source did not meet its part, `unmet` with each finding and `tolerated` with what
@@ -979,7 +1018,7 @@ flowchart TD
 `crates/pdf-model/src/xmp.rs`,
 `crates/quorra-transform/src/bin/quorra-transform.rs`, `crates/pdf-transform/src/executor.rs`,
 `crates/quorra-transform/src/bin/quorra-transform-worker.rs`, `crates/pdf-transform/src/lib.rs`
-(`Exit`, `Report::exit`, `Report::failure_to_json`, `Unopened`, `shortfall_json`), `crates/pdf-archive-convert/src/profiles.rs`, ADR 0927, ADR 2140, ADR 6269, ADR 6653, ADR 7789, ADR 7853, ADR 9134, ADR 9167, ADR 9367, ADR 9391, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9594, ADR 9595, ADR 9776, ADR 9813 and ADR 9818,
+(`Exit`, `Report::exit`, `Report::failure_to_json`, `Unopened`, `shortfall_json`), `crates/pdf-archive-convert/src/profiles.rs`, ADR 0927, ADR 2140, ADR 6269, ADR 6653, ADR 7789, ADR 7853, ADR 9134, ADR 9167, ADR 9367, ADR 9391, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9594, ADR 9595, ADR 9776, ADR 9813, ADR 9818 and ADR 9870,
 `crates/pdf-archive-convert/src/report/records.rs`. Redraw it
 when an exit status joins or leaves, when a
 field joins the report without joining both its forms, when the statement page

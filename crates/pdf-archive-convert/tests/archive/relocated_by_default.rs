@@ -35,6 +35,17 @@ fn a_document(annotation: &str, more: &[&str]) -> Vec<u8> {
     .build()
 }
 
+/// `bytes` with its page listing the annotation that stays before the one that goes.
+fn listed_after_what_stays(mut bytes: Vec<u8>) -> Vec<u8> {
+    let written: &[u8] = b"/Annots [6 0 R 8 0 R]";
+    let at = bytes
+        .windows(written.len())
+        .position(|window| window == written)
+        .expect("the page's array");
+    bytes[at..][..written.len()].copy_from_slice(b"/Annots [8 0 R 6 0 R]");
+    bytes
+}
+
 const SCREEN: &str = "/Subtype /Screen /Rect [20 30 60 70] /F 4 /Border [0 0 0]";
 const PRIVATE: &str = "/Subtype /SomePrivateCustomAnnotationType /Rect [20 30 60 70] /F 4";
 
@@ -104,11 +115,11 @@ fn an_annotation_that_gives_a_reader_more_than_its_appearance_keeps_its_loss() {
             a_document(&format!("{PRIVATE} /OC << /Type /OCG /Name (l) >>"), &[]),
             "optional content",
         ),
-        // ADR 1123's second refusal would send the marks to an appended page, which a default
-        // does not take: the loss stands instead.
+        // Marks painted over an annotation that stays go to an appended page (ADR 9871), which a
+        // default does not take: the loss stands instead.
         (
-            a_document(SCREEN, &[remaining]),
-            "a remaining annotation over it",
+            listed_after_what_stays(a_document(SCREEN, &[remaining])),
+            "a remaining annotation under it",
         ),
     ] {
         let (report, output) = convert(&source, two, Authorisations::default());

@@ -142,7 +142,8 @@ fn every_shipped_profile_keeps_the_producers_tag() {
     for shipped in SHIPPED {
         let config = Configuration::read(shipped.text, target).expect("it reads");
         let plan = ArchivePlan {
-            authorised: config.authorisations(target),
+            authorised: config.everywhere(),
+            stopped: config.stopped(target),
             ..plan_from(shipped.text, target)
         };
         let (report, output) = convert_with_plan(&source, &plan);

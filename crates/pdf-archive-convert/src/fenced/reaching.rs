@@ -16,7 +16,8 @@ use pdf_syntax::object::{Object, ObjectId};
 use super::{followed, font_parts, reached_from_annotations, resource_entries};
 
 /// How many names of objects one walk keeps before it stops. A walk cut here says of every object
-/// that no page is known to reach it, and each caller then keeps the refusal it had.
+/// that no page is known to reach it, so a caller that refuses what it cannot place keeps its
+/// refusal, and one that would state the absence asks [`Reaching::cut`] first.
 const MOST_NAMES: usize = 1 << 22;
 
 /// What a walk starts from on each page, and what it follows.
@@ -29,6 +30,9 @@ pub(in super::super) enum From {
     /// The same as [`From::Resources`], with the page's own `/Contents` and its annotations'
     /// appearances: every stream this reader draws the page from.
     Drawn,
+    /// The page's `/Resources`, `/Contents` and `/Group`, with every reference written anywhere
+    /// below them: everything a picture takes away with the page, whatever kind of object it is.
+    Everything,
 }
 
 /// What named an object.
@@ -48,11 +52,28 @@ pub(in super::super) struct Reaching {
     /// The pages (zero-based) each starting place is on: one resource dictionary shared by many
     /// pages is one place.
     pages: Vec<Vec<usize>>,
+    /// Whether the walk stopped at its bound, so that no answer of it is an absence.
+    pub(in super::super) cut: bool,
 }
 
 impl Reaching {
     /// Walks `document` once, from every page.
     pub(in super::super) fn of(document: &Document, from: From) -> Self {
+        Self::with(document, from, &super::TakenAlong::default())
+    }
+
+    /// The same walk, with the appearances of the annotations `along` read as their page's content.
+    pub(super) fn with(document: &Document, from: From, along: &super::TakenAlong) -> Self {
+        Self::within(document, from, along, MOST_NAMES)
+    }
+
+    /// [`Self::with`], stopping past `most` names.
+    pub(in super::super) fn within(
+        document: &Document,
+        from: From,
+        along: &super::TakenAlong,
+        most: usize,
+    ) -> Self {
         let mut out = Self::default();
         let mut queue: Vec<(Holder, Object)> = Vec::new();
         let mut leaves: Vec<(Holder, ObjectId)> = Vec::new();
@@ -74,8 +95,32 @@ impl Reaching {
                 let place = out.place(index);
                 dictionaries.insert(address, place);
                 let mut entries = Vec::new();
-                resource_entries(document, &page.resources, &mut entries);
+                if from == From::Everything {
+                    let resources = Object::Dictionary((*page.resources).clone());
+                    entries.extend(super::references_of(&resources));
+                } else {
+                    resource_entries(document, &page.resources, &mut entries);
+                }
                 queue.extend(entries.into_iter().map(|one| (Holder::Page(place), one)));
+            }
+            if along.shown.contains_key(&index) && from != From::Drawn {
+                let place = Holder::Page(out.place(index));
+                let taken = along.page_with(document, (index, &page.dict), true);
+                let appearances = super::super::rewrite::appearance_streams(document, &taken);
+                queue.extend(appearances.into_iter().map(|one| (place, one)));
+            }
+            if from == From::Everything {
+                let place = Holder::Page(out.place(index));
+                let group = page.dict.get("Group");
+                let group = group.into_iter().flat_map(super::references_of);
+                queue.extend(group.map(|one| (place, one)));
+                let contents = super::super::hexadecimal::contents_of(document, &page.dict);
+                queue.extend(
+                    contents
+                        .into_iter()
+                        .map(|id| (place, Object::Reference(id))),
+                );
+                continue;
             }
             if from == From::Drawn {
                 let place = Holder::Page(out.place(index));
@@ -94,11 +139,19 @@ impl Reaching {
                 continue;
             };
             names = names.saturating_add(1);
-            if names > MOST_NAMES {
-                return Self::default();
+            if names > most {
+                return Self {
+                    cut: true,
+                    ..Self::default()
+                };
             }
             out.named_by.entry(id).or_default().push(holder);
             if !visited.insert(id) {
+                continue;
+            }
+            if from == From::Everything {
+                let below = super::references_of(&document.get(id));
+                queue.extend(below.into_iter().map(|one| (Holder::Object(id), one)));
                 continue;
             }
             let mut below = followed(document, id);
@@ -247,7 +300,10 @@ impl<'a> Photographs<'a> {
                 .map(|(index, _)| index)
                 .collect();
             Below {
-                annotations_reach: reached_from_annotations(self.document),
+                annotations_reach: reached_from_annotations(
+                    self.document,
+                    &super::TakenAlong::default(),
+                ),
                 kept: reaching.reached_from(&kept),
                 reaching,
             }

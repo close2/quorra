@@ -103,7 +103,8 @@ fn a_cff_program_under_a_truetype_dictionary_is_the_type1_font_drawing_the_same_
                 .text;
             let config = pdf_archive_convert::Configuration::read(text, target).expect("it reads");
             let plan = ArchivePlan {
-                authorised: config.authorisations(target),
+                authorised: config.everywhere(),
+                stopped: config.stopped(target),
                 ..plan_from(text, target)
             };
             let (report, output) = convert_with_plan(&source, &plan);
@@ -208,7 +209,8 @@ fn a_truetype_row_failed_only_at_the_retyped_font_is_ended_by_the_retyping() {
                 .text;
             let config = pdf_archive_convert::Configuration::read(text, target).expect("it reads");
             let plan = ArchivePlan {
-                authorised: config.authorisations(target),
+                authorised: config.everywhere(),
+                stopped: config.stopped(target),
                 ..plan_from(text, target)
             };
             let (report, output) = convert_with_plan(&source, &plan);

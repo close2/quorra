@@ -10,8 +10,9 @@
 //! the space `cm` sets up) and §7.7.3.3's `/Rotate`; and from A570's reading: the loss is
 //! `text-as-image`, both shipped profiles carry it, and a page whose text a reader can extract is
 //! never photographed.
+use super::annotation_flags::shipped;
+use super::{ArchivePlan, decision, holds, plan_from, written};
 use super::{Conforming, Decision, Level, Target, a_supplied_font, conversion, convert_with_plan};
-use super::{decision, holds};
 use pdf_archive::Verdict;
 use pdf_archive_convert::{Authorisations, Loss};
 use pdf_model::Pages;
@@ -66,7 +67,7 @@ pub(super) fn a_page_no_reader_can_read(
 }
 
 /// A plan converting to `target` with `text-as-image` authorised and nothing else.
-fn photographing(target: Target) -> pdf_archive_convert::ArchivePlan {
+fn photographing(target: Target) -> ArchivePlan {
     let mut plan = a_supplied_font(target, "NotThisFont", &[]);
     let mut authorised = Authorisations::default();
     authorised.authorise(Loss::TextAsImage);
@@ -376,10 +377,34 @@ fn authorised_by(profile: &str, target: Target) -> Authorisations {
 }
 
 /// A plan converting to `target` under what `profile` authorises.
-pub(super) fn printing(profile: &str, target: Target) -> pdf_archive_convert::ArchivePlan {
+pub(super) fn printing(profile: &str, target: Target) -> ArchivePlan {
     let mut plan = a_supplied_font(target, "NotThisFont", &[]);
     plan.authorised = authorised_by(profile, target);
     plan
+}
+
+/// The page of `source`, which fails `row` and which no earlier step of `at-least-a-scan` answers, is
+/// kept as its picture under that profile: the output conforms and draws what the source drew
+/// (ADR 9870).
+pub(super) fn assert_pictured(source: &[u8], target: Target, row: &str) {
+    let text = pdf_archive_convert::profiles::named("at-least-a-scan")
+        .expect("a shipped profile")
+        .text;
+    let config = pdf_archive_convert::Configuration::read(text, target).expect("it reads");
+    let plan = ArchivePlan {
+        authorised: config.everywhere(),
+        stopped: config.stopped(target),
+        ..plan_from(text, target)
+    };
+    let (report, output) = convert_with_plan(source, &plan);
+    let Decision::Authorised { losses, .. } = decision(&report, row) else {
+        panic!("{target}: {row}: {:?}", decision(&report, row));
+    };
+    assert!(losses.contains(Loss::PageAsImage), "{}", losses.words());
+    let output = written(&report, output);
+    assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+    assert_eq!(conversion(&report).photographed.len(), 1, "{target}");
+    assert!(largest_difference(&drawn(source), &drawn(&output)) <= 1);
 }
 
 const OPERATORS: &str = "graphics/only-operators-the-base-standard-defines";
@@ -595,7 +620,7 @@ fn a_page_the_window_could_not_draw_whole_is_not_photographed() {
 #[test]
 fn as_shown_keeps_the_refusal_of_a_fault_of_the_content_stream() {
     let source = a_page_with_text_and_an_undefined_operator();
-    let (report, output) = convert_with_plan(&source, &printing("as-shown", Target::Two(Level::B)));
+    let (report, output) = convert_with_plan(&source, &shipped("as-shown", Target::Two(Level::B)));
     assert!(output.is_none(), "no file is written");
     assert!(matches!(
         decision(&report, OPERATORS),
@@ -706,7 +731,7 @@ fn with_more_pages(mut bytes: Vec<u8>, faulty: usize, clean: usize) -> Vec<u8> {
         .next()
         .expect("offset")
         .to_owned();
-    let first_new = 11_usize;
+    let first_new = 14_usize;
     let pages = faulty + clean;
     let content = first_new + pages;
     let kids = (0..pages).fold(String::new(), |mut kids, index| {
@@ -764,6 +789,157 @@ fn with_more_pages(mut bytes: Vec<u8>, faulty: usize, clean: usize) -> Vec<u8> {
     bytes
 }
 
+/// A page showing an `Adobe-Identity` font no reader can read beside an undefined operator, and two
+/// more showing a `TrueType` font whose program stops part way.
+///
+/// The first page cannot be photographed for its font while the operator stands, so no face is
+/// embedded and the damaged program stays; with the operator's page pictured, both are answered.
+///
+/// `page` is added to the first page's dictionary, `encoding` to the damaged font's and `shown` to
+/// the first page's text; object 12 is an appearance painting red beside an undefined operator, and
+/// object 13 content with a string that does not end.
+fn a_fault_that_holds_back_the_font_of_other_pages(
+    page: &str,
+    encoding: &str,
+    shown: &str,
+) -> Vec<u8> {
+    let whole = super::cut_program::zlib_stored(super::LIBERATION_SANS);
+    let cut = whole.get(..4096).expect("the face is far longer");
+    let advances = super::LIBERATION_SANS_ADVANCES;
+    let marks = b"1 0 0 rg 0 0 40 40 re f 1 2 zz\n";
+    let unended = b"0 0 1 rg 9 9 9 9 re f (ab\n";
+    let first = Conforming {
+        page: page.to_owned(),
+        resources: "/Font << /F1 6 0 R /F2 8 0 R >>".to_owned(),
+        contents: Some((
+            String::new(),
+            format!("BT /F2 12 Tf 10 100 Td <00240025> Tj {shown} ET 1 2 Frobnicate").into_bytes(),
+        )),
+        objects: vec![
+            format!(
+                "<< /Type /Font /Subtype /TrueType /BaseFont /LiberationSans /FirstChar 32 \
+                 /LastChar 126 /Widths [{advances}] /FontDescriptor 7 0 R {encoding} >>"
+            ),
+            "<< /Type /FontDescriptor /FontName /LiberationSans /Flags 32 /FontBBox \
+             [-543 -303 1300 980] /ItalicAngle 0 /Ascent 905 /Descent -212 /CapHeight 716 \
+             /StemV 80 /FontFile2 11 0 R >>"
+                .to_owned(),
+            "<< /Type /Font /Subtype /Type0 /BaseFont /Arial /Encoding /Identity-H \
+             /DescendantFonts [9 0 R] >>"
+                .to_owned(),
+            "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Arial /CIDSystemInfo \
+             << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor 10 0 R \
+             /DW 1000 /W [36 [667 667]] >>"
+                .to_owned(),
+            "<< /Type /FontDescriptor /FontName /Arial /Flags 32 /FontBBox \
+             [-665 -325 2000 1006] /ItalicAngle 0 /Ascent 905 /Descent -212 /CapHeight 716 \
+             /StemV 80 >>"
+                .to_owned(),
+        ],
+        binary_objects: vec![
+            super::stream(
+                &format!(
+                    "/Filter /FlateDecode /Length {} /Length1 {}",
+                    cut.len(),
+                    super::LIBERATION_SANS.len()
+                ),
+                cut,
+            ),
+            super::stream(
+                &format!(
+                    "/Type /XObject /Subtype /Form /BBox [0 0 40 40] /Length {}",
+                    marks.len()
+                ),
+                marks,
+            ),
+            super::stream(&format!("/Length {}", unended.len()), unended),
+        ],
+        ..Conforming::part_two()
+    }
+    .build();
+    with_more_pages(first, 0, 2)
+}
+
+/// The pages (from 1) `at-least-a-scan` keeps as pictures of `source`, whose output conforms.
+fn pictured_pages(source: &[u8]) -> Vec<usize> {
+    let target = Target::Two(Level::B);
+    let (report, output) = convert_with_plan(source, &shipped("at-least-a-scan", target));
+    let text = conversion(&report).render();
+    let output = output.unwrap_or_else(|| panic!("{text}"));
+    assert_eq!(
+        holds(&output, target).verdict(),
+        Verdict::Conforms,
+        "{text}"
+    );
+    conversion(&report)
+        .photographed
+        .iter()
+        .map(|page| page.page)
+        .collect()
+}
+
+const WIN_ANSI: &str = "/Encoding /WinAnsiEncoding";
+
+#[test]
+fn a_page_whose_font_another_pages_picture_answers_keeps_its_text() {
+    // Where the first page shows the damaged font too, that font's row holds all three pages.
+    for shown in ["", "/F1 12 Tf (A) Tj"] {
+        let source = a_fault_that_holds_back_the_font_of_other_pages("", WIN_ANSI, shown);
+        assert_eq!(pictured_pages(&source), [1], "{shown}");
+    }
+}
+
+#[test]
+fn the_row_on_the_most_pages_is_the_first_to_give_its_picture_back() {
+    // Page 2 also holds a string that does not end, which the font's picture of the page answers
+    // too. Were that row's picture given back first, on as many pages, the font's could not be.
+    let source = a_fault_that_holds_back_the_font_of_other_pages("", WIN_ANSI, "");
+    let content = b"/Contents 16 0 R";
+    let at = source
+        .windows(content.len())
+        .position(|bytes| bytes == content)
+        .expect("page 2 names the shared content");
+    let mut source = source;
+    source
+        .get_mut(at..at.saturating_add(content.len()))
+        .expect("it was found there")
+        .copy_from_slice(b"/Contents 13 0 R");
+    assert_eq!(pictured_pages(&source), [1, 2]);
+}
+
+#[test]
+fn a_page_whose_font_fails_two_rows_another_pages_picture_answers_keeps_its_text() {
+    // With no `/Encoding` the font fails section 6.2.11.6's row beside the program's own, and each
+    // row's picture takes the same pages: neither alone gives a page back.
+    let source = a_fault_that_holds_back_the_font_of_other_pages("", "", "");
+    let (report, _) = convert_with_plan(&source, &shipped("as-shown", Target::Two(Level::B)));
+    for row in [
+        "fonts/non-symbolic-truetype-uses-a-standard-encoding",
+        "fonts/sfnt-programs-follow-their-format",
+    ] {
+        assert!(
+            conversion(&report)
+                .decided
+                .iter()
+                .any(|decided| decided.requirement == row),
+            "{row} fails"
+        );
+    }
+    assert_eq!(pictured_pages(&source), [1]);
+}
+
+#[test]
+fn a_page_keeps_its_text_where_the_answering_picture_is_drawn_with_an_annotations_marks() {
+    // The Sound's own marks hold an operator no standard defines, so they are drawn into page 1's
+    // picture (ADR 9871); the font's other pages are answered by it all the same.
+    let sound = "/Annots [<< /Type /Annot /Subtype /Sound /Rect [20 30 60 70] /F 4 /AP << /N 12 0 R \
+                 >> >>]";
+    for encoding in [WIN_ANSI, ""] {
+        let source = a_fault_that_holds_back_the_font_of_other_pages(sound, encoding, "");
+        assert_eq!(pictured_pages(&source), [1], "{encoding}");
+    }
+}
+
 #[test]
 fn only_the_page_holding_the_fault_is_photographed_and_the_others_keep_their_text() {
     let source = with_more_pages(a_page_with_text_and_an_undefined_operator(), 0, 1);
@@ -808,13 +984,15 @@ fn more_faulty_pages_than_the_bound_are_refused_by_name() {
     );
     let (report, output) = convert_with_plan(&past, &printing("at-least-a-scan", target));
     assert!(output.is_none(), "no file is written");
-    let Decision::Refused(because) = decision(&report, "fonts/font-programs-embedded") else {
-        panic!("{:?}", decision(&report, "fonts/font-programs-embedded"));
-    };
+    // The font has its face, so the row left without an answer is the one whose fault stands on
+    // every page, and the picture's own sentence says what the bound is (ADR 9870).
+    assert!(matches!(decision(&report, OPERATORS), Decision::Refused(_)));
+    let tried = &conversion(&report).tried;
     assert!(
-        because.sentence().contains("conversion photographs"),
-        "{}",
-        because.sentence()
+        tried.iter().any(|tried| tried.site == OPERATORS
+            && tried.step == Some("picture:page")
+            && tried.because.contains("conversion photographs")),
+        "{tried:?}"
     );
 }
 
@@ -1483,7 +1661,7 @@ fn a_page_reaching_an_embedded_font_named_in_no_utf8_is_photographed_under_as_if
     let output = output.unwrap_or_else(|| panic!("{:?}", decision(&report, BOUND_NAMES)));
     assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
     assert_eq!(conversion(&report).photographed.len(), 1);
-    let (_, output) = convert_with_plan(&source, &printing("as-shown", Target::Two(Level::B)));
+    let (_, output) = convert_with_plan(&source, &shipped("as-shown", Target::Two(Level::B)));
     assert!(
         output.is_none(),
         "as-shown keeps ADR 2394's gate (A694 item 1)"

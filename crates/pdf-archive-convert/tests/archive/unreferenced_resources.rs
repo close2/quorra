@@ -6,15 +6,18 @@
 //! not apply the exemption fails the file, and the converter removes the entry, which draws
 //! nothing, so that neither reading fails the output.
 
-use pdf_archive_convert::profiles::{Contribution, named};
+use pdf_archive_convert::profiles::named;
 
 use super::*;
 
 /// What a shipped profile contributes at `target`.
 fn authorised_by(profile: &str, target: Target) -> Authorisations {
-    Contribution::read(named(profile).expect("a shipped profile").text, target)
-        .expect("a shipped profile reads")
-        .authorised
+    pdf_archive_convert::Configuration::read(
+        named(profile).expect("a shipped profile").text,
+        target,
+    )
+    .expect("a shipped profile reads")
+    .authorisations(target)
 }
 
 /// A page whose `/XObject` resource names an image the validator fails, interpolated, and whose

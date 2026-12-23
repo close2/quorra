@@ -4,10 +4,11 @@
 //!
 //! One word per step, of a closed grammar whose kind before the first colon is `doc/rfc/0007`
 //! section 2's vocabulary: `stop`, `discard`, `append-statement`, `preserve`, `preserve:attach`,
-//! `preserve:append`, `derive`, `derive:<tool>:attach`, `derive:<tool>:append`, `supply` and
-//! `depart:<name>`. A bare `preserve` or `derive` reads the site's own keys (`placement`,
-//! `tool`) exactly as `remedy` does, so `remedy = "x"` with `on-failure = "y"` is the list
-//! `["x", "y"]` and a file written before the list existed reads unchanged.
+//! `preserve:append`, `derive`, `derive:<tool>:attach`, `derive:<tool>:append`, `supply`,
+//! `depart:<name>`, `discard:<loss>` and `picture:page`. A bare `preserve` or `derive` reads the
+//! site's own keys (`placement`, `tool`) exactly as `remedy` does, so `remedy = "x"` with
+//! `on-failure = "y"` is the list `["x", "y"]` and a file written before the list existed reads
+//! unchanged.
 //!
 //! # How it is resolved
 //!
@@ -18,6 +19,18 @@
 //! the first is its remedy and the second what is done with an object the first could not
 //! answer. A list no step of which a target admits is an error at read time, so an answer that
 //! could never act is found when the file is read rather than when a document arrives.
+//!
+//! # One loss of a site, and the picture
+//!
+//! `discard:<loss>` takes the one loss it names where the site's answer costs it, and the site
+//! stops where its answer costs another: several stand side by side, and with no step but the
+//! picture. `discard` is all of a site's losses at once.
+//!
+//! `picture:page` keeps the page the fault is on as the picture this reader draws of it (ADR 9870).
+//! It is the last step of a list because it keeps the least: it is taken only where nothing before
+//! it answered this document, whichever step that was, so it may stand after one that never hands
+//! an object on. Where the list holds nothing else that a target admits, the site stops at a target
+//! that offers no picture. `picture:document` is no word of this version's.
 //!
 //! # What this version carries out
 //!
@@ -39,11 +52,40 @@ use pdf_archive::Target;
 
 use pdf_transform::tool::Tool;
 
+use super::super::decision::{Loss, Losses};
 use super::super::toml::Table;
 use super::{ConfigError, Kind, Placement, Row, check_rows};
 
 /// The step that takes a site's loss and states it on an appended page (`doc/rfc/0014` section 4).
 pub(crate) const APPEND_STATEMENT: &str = "append-statement";
+
+/// The step that keeps a page a site fails on as the picture this reader draws of it (ADR 9870).
+pub(crate) const PICTURE_PAGE: &str = "picture:page";
+
+/// What a step taking one named loss of a site begins with; the loss's own word follows.
+pub(crate) const DISCARD_ONE: &str = "discard:";
+
+/// Why `picture:page` is refused at a site no page's picture answers.
+const NO_PAGE_HOLDS_IT: &str = "a picture of a page takes the page's content and the objects only \
+     that content reaches out of the file, and nothing else, so it answers a site whose fault a \
+     page's content or resources hold; this site's fault is in the document, in the way the file \
+     is written, in an annotation or in the colour the archive as a whole is given, and stays in \
+     the file whatever becomes of the page";
+
+/// Why `picture:page` is passed over at a target whose level asks for text.
+const NO_PICTURE_AT_THIS_LEVEL: &str = "a page kept as a picture holds no text, and ISO 19005-2's \
+     levels U and A ask every character shown to have a Unicode value, so a picture without text \
+     claims less than this target; it is offered at level B of part 2 and at part 4";
+
+/// Why a `discard:<loss>` is refused where the site's answer never costs that loss.
+const NOT_A_LOSS_OF_THIS_SITE: &str = "discard:<loss> takes one loss of the site it is written at, \
+     and no answer built at this site costs that one; --remedy-sites lists the losses each site \
+     takes";
+
+/// Why a `discard:<loss>` is refused beside a step that answers the whole site.
+const ONE_LOSS_STANDS_APART: &str = "discard:<loss> takes the losses it names and stops for every \
+     other, so it stands beside other discard:<loss> steps and before picture:page, and not beside \
+     a step that answers the whole site";
 
 /// Why `append-statement` after a keeping step is built only where that step reports what it
 /// could not keep one object at a time.
@@ -51,9 +93,10 @@ pub(crate) const STATED_ONLY_PER_OBJECT: &str = "after a step that keeps, the pa
      append-statement appends lists each object the keeping step could not keep, so it is built \
      where that step reports them one object at a time: the two embedded-file rows (ISO 19005-2 \
      section 6.8, ISO 19005-4 section 6.9), the three packet rows after preserve with original = \
-     \"page\" (ISO 19005-2 section 6.6.2.1, ISO 19005-4 section 6.7.2.1) and the two \
+     \"page\" (ISO 19005-2 section 6.6.2.1, ISO 19005-4 section 6.7.2.1), the two \
      document-information rows after preserve with unmapped = \"carry\" (ISO 19005-4 section \
-     6.1.3). As a site's first step, append-statement is built at every site whose discard takes \
+     6.1.3) and the four forbidden-annotation rows after preserve:append (ISO 19005-2 and ISO \
+     19005-4 section 6.3.1). As a site's first step, append-statement is built at every site whose discard takes \
      a loss the decision table names";
 
 /// Why `append-statement` is passed over where the site's answer takes no loss (A1177).
@@ -151,7 +194,8 @@ const SECOND_STEP_UNBUILT: &str = "this version carries out a second step only a
      \"carry\" at the two document-information rows, whose outcome is one per entry \
      (doc/adr/2681), and only where that step is stop, \
      discard or append-statement; and after preserve:append at the four forbidden-annotation \
-     rows, whose outcome is one per annotation, where that step is discard (ADR 8942); and after \
+     rows, whose outcome is one per annotation, where that step is discard or append-statement \
+     (ADRs 8942, 9871); and after \
      append-statement at the three halftone rows (doc/adr/2562); anywhere else the list holds one \
      step and the implicit stop";
 
@@ -188,6 +232,8 @@ enum Step<'a> {
     },
     Supply,
     Depart,
+    DiscardOne(Loss),
+    PicturePage,
 }
 
 impl<'a> Step<'a> {
@@ -199,6 +245,8 @@ impl<'a> Step<'a> {
         match (kind, rest.as_slice()) {
             ("stop", []) => Some(Self::Stop),
             ("discard", []) => Some(Self::Discard),
+            ("discard", [loss]) => Loss::parse(loss).map(Self::DiscardOne),
+            ("picture", ["page"]) => Some(Self::PicturePage),
             (APPEND_STATEMENT, []) => Some(Self::AppendStatement),
             ("supply", []) => Some(Self::Supply),
             ("preserve", []) => Some(Self::Preserve(None)),
@@ -282,7 +330,9 @@ fn alone(row: &Row, step: Step<'_>) -> Result<Result<Row, &'static str>, ConfigE
         ..row.clone()
     };
     match step {
-        Step::Stop => alone.remedy = Kind::Stop,
+        // The last two are read off the list by [`in_part`] before its other steps are resolved,
+        // and stop for whatever they do not answer.
+        Step::Stop | Step::DiscardOne(_) | Step::PicturePage => alone.remedy = Kind::Stop,
         Step::Discard => alone.remedy = Kind::Discard,
         Step::AppendStatement => {
             alone.remedy = Kind::Discard;
@@ -313,6 +363,126 @@ fn alone(row: &Row, step: Step<'_>) -> Result<Result<Row, &'static str>, ConfigE
     Ok(Ok(alone))
 }
 
+/// What a list answers in part, and the steps that are left.
+struct InPart<'a> {
+    /// The losses `discard:<loss>` steps name.
+    named: Losses,
+    /// Whether the last step is the picture and the target offers one.
+    pictured: bool,
+    /// The picture's step, passed over where the target offers none.
+    skipped: Vec<(String, &'static str)>,
+    /// The other steps, in order.
+    rest: Vec<&'a String>,
+}
+
+/// Reads the steps that answer a site in part off its list.
+///
+/// # Errors
+///
+/// [`ConfigError::StepNeverReached`] for a step after the picture, or the picture after `stop`;
+/// [`ConfigError::NotBuiltThatWay`] for the picture at a site no page holds, for a loss the site
+/// does not cost, and for a named loss beside a step that answers the whole site.
+fn in_part(row: &Row, target: Target) -> Result<InPart<'_>, ConfigError> {
+    let refused = |step: &str, why| ConfigError::NotBuiltThatWay {
+        line: row.line,
+        site: row.site.clone(),
+        asked: format!("the step {step:?}"),
+        why,
+    };
+    let unreached = |step: &str, after: &str| ConfigError::StepNeverReached {
+        line: row.line,
+        site: row.site.clone(),
+        step: step.to_owned(),
+        after: after.to_owned(),
+    };
+    let mut out = InPart {
+        named: Losses::default(),
+        pictured: false,
+        skipped: Vec::new(),
+        rest: Vec::new(),
+    };
+    let mut named_by = None;
+    let mut before: Option<&String> = None;
+    for word in &row.steps {
+        if let Some(last) = before.filter(|last| Step::parse(last) == Some(Step::PicturePage))
+            && !hands_marks_on(row, word)
+        {
+            return Err(unreached(word, last));
+        }
+        match Step::parse(word) {
+            Some(Step::DiscardOne(loss)) => {
+                if !super::losses_at(&row.site).is_some_and(|losses| losses.contains(loss)) {
+                    return Err(refused(word, NOT_A_LOSS_OF_THIS_SITE));
+                }
+                out.named = out.named.with(loss);
+                named_by = Some(word);
+            }
+            Some(Step::PicturePage) => {
+                if !super::super::fenced::pictured_by_its_own_step(&row.site)
+                    && !out.keeps_marks(row)
+                {
+                    return Err(refused(word, NO_PAGE_HOLDS_IT));
+                }
+                if let Some(stop) = before.filter(|last| Step::parse(last) == Some(Step::Stop)) {
+                    return Err(unreached(word, stop));
+                }
+                if super::super::fonts::Gate::admits(target) {
+                    out.pictured = true;
+                } else {
+                    out.skipped.push((word.clone(), NO_PICTURE_AT_THIS_LEVEL));
+                }
+            }
+            _ => out.rest.push(word),
+        }
+        before = Some(word);
+    }
+    match named_by {
+        Some(word) if !out.rest.is_empty() => Err(refused(word, ONE_LOSS_STANDS_APART)),
+        _ => Ok(out),
+    }
+}
+
+impl InPart<'_> {
+    /// Whether the picture follows the step that keeps forbidden annotations' marks one by one, and
+    /// so holds the ones that step could not keep (ADR 9871).
+    fn keeps_marks(&self, row: &Row) -> bool {
+        super::super::prepare::SUBTYPE_REQUIREMENTS.contains(&row.site.as_str())
+            && matches!(self.rest.as_slice(), [first] if first.as_str() == APPENDED)
+    }
+}
+
+/// The step that keeps forbidden annotations' marks on their page or on an appended one.
+const APPENDED: &str = "preserve:append";
+
+/// Whether `word` may follow the picture at `row`: at the four forbidden-annotation rows, whose
+/// outcome is one per annotation, the last step takes the marks no picture held (ADR 9871).
+fn hands_marks_on(row: &Row, word: &str) -> bool {
+    super::super::prepare::SUBTYPE_REQUIREMENTS.contains(&row.site.as_str())
+        && matches!(
+            Step::parse(word),
+            Some(Step::Discard | Step::AppendStatement | Step::Stop)
+        )
+}
+
+/// The row of a list that answers its site in part and stops for the rest of it.
+fn only_in_part(
+    row: &Row,
+    skipped: Vec<(String, &'static str)>,
+    named: Losses,
+    pictured: bool,
+) -> Row {
+    Row {
+        remedy: Kind::Stop,
+        on_failure: Kind::Stop,
+        states_the_loss: false,
+        steps: Vec::new(),
+        skipped,
+        named,
+        pictured,
+        ..row.clone()
+    }
+}
+
 /// The row a `try` list resolves to at one target, with the steps it passed over recorded.
 ///
 /// # Errors
@@ -322,9 +492,17 @@ fn alone(row: &Row, step: Step<'_>) -> Result<Result<Row, &'static str>, ConfigE
 /// second step the executor does not carry out, and any error a step's own row is (an undeclared
 /// tool, a `derive` naming none).
 fn resolved(row: &Row, tools: &BTreeMap<String, Tool>, target: Target) -> Result<Row, ConfigError> {
+    let InPart {
+        named,
+        pictured,
+        mut skipped,
+        rest,
+    } = in_part(row, target)?;
+    if rest.is_empty() {
+        return Ok(only_in_part(row, skipped, named, pictured));
+    }
     let mut admitted: Vec<(&str, Step<'_>, Row)> = Vec::new();
-    let mut skipped: Vec<(String, &'static str)> = Vec::new();
-    for word in &row.steps {
+    for word in rest {
         // `listed` parsed every word already; one that does not parse here is still named.
         let Some(step) = Step::parse(word) else {
             return Err(ConfigError::UnknownStep {
@@ -347,6 +525,10 @@ fn resolved(row: &Row, tools: &BTreeMap<String, Tool>, target: Target) -> Result
         }
     }
     let Some((first_word, first, mut resolved)) = admitted.first().cloned() else {
+        // The picture answers where no step before it is built, as it does where none answered.
+        if pictured {
+            return Ok(only_in_part(row, skipped, named, pictured));
+        }
         return Err(ConfigError::NoStepAdmitted {
             line: row.line,
             site: row.site.clone(),
@@ -368,7 +550,8 @@ fn resolved(row: &Row, tools: &BTreeMap<String, Tool>, target: Target) -> Result
             });
         }
         let carried = super::keeps_per_object(&resolved)
-            || (super::keeps_marks_per_annotation(&resolved) && *second == Step::Discard)
+            || (super::keeps_marks_per_annotation(&resolved)
+                && matches!(second, Step::Discard | Step::AppendStatement))
             || (first == Step::AppendStatement && statement_hands_on(&row.site));
         if second.hands_on() || (!carried && *second != Step::Stop) {
             return Err(ConfigError::NotBuiltThatWay {
@@ -393,6 +576,7 @@ fn resolved(row: &Row, tools: &BTreeMap<String, Tool>, target: Target) -> Result
         }
     }
     resolved.skipped = skipped;
+    resolved.pictured = pictured;
     Ok(resolved)
 }
 
@@ -431,6 +615,9 @@ pub(super) fn site_row(tbl: &Table, site: String) -> Result<Row, ConfigError> {
     let steps = listed(tbl, &site)?;
     let mut row = super::row(tbl, site, remedy)?;
     row.states_the_loss |= states_first;
+    if let Some(first) = steps.first() {
+        row.says_stop = Step::parse(first) == Some(Step::Stop);
+    }
     row.steps = steps;
     Ok(row)
 }
@@ -458,6 +645,7 @@ mod tests {
     use pdf_archive::{Flavour, Level, Target};
 
     use super::super::{ConfigError, Configuration, Kind, Placement};
+    use crate::{Loss, Losses};
 
     const TWO_B: Target = Target::Two(Level::B);
     const SITE: &str = "embedded-files/embedded-file-is-itself-pdfa";
@@ -526,6 +714,88 @@ mod tests {
         assert_eq!(derivations.len(), 1, "{derivations:?}");
         assert_eq!(derivations[0].placement, Placement::Append);
         assert_eq!(derivations, keyed.derivations(TWO_B));
+    }
+
+    #[test]
+    fn the_picture_stands_last_after_any_step_and_only_where_a_page_holds_the_fault() {
+        let transfer = "graphics/no-transfer-function-in-a-graphics-state";
+        let reads = |site: &str, steps: &str, target: Target| {
+            Configuration::read(&format!("[site.\"{site}\"]\ntry = [{steps}]\n"), target)
+        };
+        for steps in [
+            "\"picture:page\"",
+            "\"discard\", \"picture:page\"",
+            "\"append-statement\", \"discard\", \"picture:page\"",
+            "\"discard:transfer-function\", \"picture:page\"",
+        ] {
+            let config = reads(transfer, steps, TWO_B).unwrap_or_else(|e| panic!("{steps}: {e}"));
+            let admitted = config.stopped(TWO_B).at(transfer);
+            assert!(admitted.contains(Loss::PageAsImage), "{steps}");
+            assert_eq!(
+                admitted.contains(Loss::TransferFunction),
+                steps.contains("discard"),
+                "{steps}"
+            );
+            assert!(!config.stopped(TWO_B).stops_at(transfer), "{steps}");
+        }
+        for steps in [
+            "\"picture:page\", \"discard\"",
+            "\"stop\", \"picture:page\"",
+        ] {
+            assert!(
+                matches!(
+                    reads(transfer, steps, TWO_B),
+                    Err(ConfigError::StepNeverReached { .. })
+                ),
+                "{steps}"
+            );
+        }
+        assert!(matches!(
+            reads(SITE, "\"picture:page\"", TWO_B),
+            Err(ConfigError::NotBuiltThatWay { .. })
+        ));
+        assert!(matches!(
+            reads(transfer, "\"picture:document\"", TWO_B),
+            Err(ConfigError::UnknownStep { .. })
+        ));
+    }
+
+    #[test]
+    fn a_target_that_offers_no_picture_stops_there_and_lists_the_step() {
+        let transfer = "graphics/no-transfer-function-in-a-graphics-state";
+        let target = Target::Two(Level::U);
+        let config = Configuration::read(
+            &format!("[site.\"{transfer}\"]\ntry = [\"picture:page\"]\n"),
+            target,
+        )
+        .expect("one line serves every target");
+        assert!(config.stopped(target).stops_at(transfer));
+        assert_eq!(config.skipped()[0].step, "picture:page");
+    }
+
+    #[test]
+    fn a_named_loss_is_taken_alone_and_only_where_the_site_costs_it() {
+        let site = "annotations/appearance-dictionary-present";
+        let reads = |steps: &str| {
+            Configuration::read(&format!("[site.\"{site}\"]\ntry = [{steps}]\n"), TWO_B)
+        };
+        let admitted = reads("\"discard:field-appearances\"")
+            .expect("a loss of the site")
+            .stopped(TWO_B)
+            .at(site);
+        assert_eq!(admitted, Losses::one(Loss::FieldAppearances));
+        assert!(matches!(
+            reads("\"discard:encryption\""),
+            Err(ConfigError::NotBuiltThatWay { .. })
+        ));
+        assert!(matches!(
+            reads("\"discard:field-appearances\", \"discard\""),
+            Err(ConfigError::NotBuiltThatWay { .. })
+        ));
+        assert!(matches!(
+            reads("\"discard:no-such-loss\""),
+            Err(ConfigError::UnknownStep { .. })
+        ));
     }
 
     #[test]

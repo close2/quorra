@@ -169,8 +169,8 @@ pub(super) const MARKS_IN_A_TAGGED_DOCUMENT: &str = "these marks are an annotati
      tree would need a structure type for them — which ISO 32000-2 Table 355 makes required and \
      which only the producer knew. This conversion will not choose one: ISO 19005-2 clause 6.7.1 \
      advises a writer against adding structural information the source does not state, and the \
-     Annot type is an association with an annotation this remedy has had to remove. At PDF/A-2b \
-     and PDF/A-4, --authorise tagging-of-preserved-marks keeps the marks on an appended page \
+     Annot type is an association with an annotation this remedy has had to remove. At PDF/A-2b, \
+     PDF/A-2u and PDF/A-4, --authorise tagging-of-preserved-marks keeps the marks on an appended page \
      outside the structure tree, as an artifact; at Level A, whose subject is the logical \
      structure, authorising the loss with --authorise forbidden-annotation is the answer";
 
@@ -201,9 +201,9 @@ pub(super) const DRAWN_FILE_IN_A_TAGGED_DOCUMENT: &str = "this attachment's page
 /// profile has to have taken.
 ///
 /// **Level A is not offered it**: ISO 19005-2's Level A is the level whose subject is the logical
-/// structure, and the owner kept the refusal there (`doc/questions/A1011`). Level U is not named by
-/// that answer either, so it keeps the refusal too (`doc/adr/3509`, `doc/questions/Q1023`); the
-/// three PDF/A-4 flavours require no structure and are all offered it.
+/// structure, and the owner kept the refusal there (`doc/questions/A1011`). Level U adds the
+/// Unicode mapping of text to Level B and asks nothing of the structure, so it is offered it as
+/// Level B is (`doc/questions/A1023`), and so are the three PDF/A-4 flavours, which require none.
 #[must_use]
 pub(super) const fn marks_may_stand_outside(
     authorised: super::Authorisations,
@@ -211,7 +211,7 @@ pub(super) const fn marks_may_stand_outside(
 ) -> bool {
     use pdf_archive::{Level, Target};
     authorised.grants(super::Loss::TaggingOfPreservedMarks)
-        && matches!(target, Target::Two(Level::B) | Target::Four(_))
+        && matches!(target, Target::Two(Level::B | Level::U) | Target::Four(_))
 }
 
 /// Whether the document says its content is described — a structure tree, or a claim of one.

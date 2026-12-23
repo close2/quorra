@@ -21,7 +21,8 @@ pub(super) fn state_every_loss(target: Target) -> ArchivePlan {
         .text;
     let config = Configuration::read(text, target).expect("it reads");
     ArchivePlan {
-        authorised: config.authorisations(target),
+        authorised: config.everywhere(),
+        stopped: config.stopped(target),
         ..plan_from(text, target)
     }
 }
@@ -235,7 +236,8 @@ fn keep_everythings_preserve_writes_the_encryptions_claim_on_the_page() {
         .text;
     let config = Configuration::read(text, target).expect("it reads");
     let plan = ArchivePlan {
-        authorised: config.authorisations(target),
+        authorised: config.everywhere(),
+        stopped: config.stopped(target),
         ..plan_from(text, target)
     };
     let (report, output) = convert_with_plan(&source, &plan);
@@ -305,7 +307,8 @@ fn an_append_statement_at_the_encryption_states_the_loss_without_the_claim() {
 fn plan_of(text: &str, target: Target) -> ArchivePlan {
     let config = Configuration::read(text, target).expect("it reads");
     ArchivePlan {
-        authorised: config.authorisations(target),
+        authorised: config.everywhere(),
+        stopped: config.stopped(target),
         ..plan_from(text, target)
     }
 }

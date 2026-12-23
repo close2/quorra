@@ -162,7 +162,8 @@ fn the_profiles_asking_for_the_evidence_convert_where_the_function_is_kept() {
         ] {
             let config = Configuration::read(shipped.text, target).expect("it reads");
             let plan = ArchivePlan {
-                authorised: config.authorisations(target),
+                authorised: config.everywhere(),
+                stopped: config.stopped(target),
                 ..plan_from(shipped.text, target)
             };
             for (key, row) in [("TR", TR), ("TR2", TR2)] {

@@ -122,7 +122,8 @@ fn closed_hidden_pairs_leave_together_without_erasing_external_references() {
 
 /// Every popup or parent that is not a closed, sole-linked member is refused rather than guessed
 /// at: by Table 167, `/F 0` is visible and fails section 6.3.2 for its clear Print bit, so the
-/// popup has an answer of its own and it is not a hidden one; `/F 286` sets `ToggleNoView`, and
+/// popup has an answer of its own and it is not a hidden one; `/F 284` sets `ToggleNoView`
+/// and hides nothing at rest, and
 /// `/F -1` read as bits sets every flag and every bit §12.5.3 says "shall be set to 0"; Table
 /// 186's `/Open` is a boolean defaulting to
 /// false, so `true` is open and `0` is not its type; a direct `/Parent` breaks Table 186's
@@ -145,7 +146,7 @@ fn linked_pair_proof_refuses_unconsented_or_ambiguous_companions() {
         "/F 28 /Parent 6 0 R /Open true",
         "/F 28 /Parent 6 0 R /AP << /N 9 0 R >>",
         "/F -1 /Parent 6 0 R",
-        "/F 286 /Parent 6 0 R",
+        "/F 284 /Parent 6 0 R",
     ] {
         let source = fixture(target, "/Popup 7 0 R", popup, "6 0 R 7 0 R 8 0 R", "");
         let (report, output) = convert_with_plan(&source, &plan_from(SHAPES, target));
@@ -180,6 +181,22 @@ fn linked_pair_proof_refuses_unconsented_or_ambiguous_companions() {
             .1
             .is_none()
     );
+}
+
+/// `/F 286` is Hidden with `ToggleNoView`: Table 167 has that flag "invert the interpretation of the
+/// `NoView` flag" and no other, so nothing shows the popup and the pair leaves together.
+#[test]
+fn a_hidden_popup_that_also_toggles_no_view_leaves_with_its_parent() {
+    let target = Target::Four(Flavour::Plain);
+    let source = fixture(
+        target,
+        "/Popup 7 0 R",
+        "/F 286 /Parent 6 0 R",
+        "6 0 R 7 0 R 8 0 R",
+        "",
+    );
+    let (report, output) = convert_with_plan(&source, &plan_from(SHAPES, target));
+    assert!(output.is_some(), "{}", conversion(&report).render());
 }
 
 /// A third annotation naming the popup through Table 172's `/Popup` or `/IRT` or Table 186's

@@ -1136,10 +1136,7 @@ fn photographs_beside(
     {
         return Err(Because::NotBuiltYet(BLENDED_NOT_PHOTOGRAPHED));
     }
-    Ok(substitutes
-        .photograph_losses()
-        .iter()
-        .fold(losses, Losses::with))
+    Ok(losses.and(substitutes.losses_of_pictures(&super::super::fenced::BLENDED)))
 }
 
 /// Why a default written beside photographs that were not taken is refused.

@@ -292,11 +292,11 @@ const MAX_PHOTOGRAPHED_PIXELS: u64 = 1 << 28;
 pub(in super::super) struct Gate<'a> {
     /// Whether the target admits a page with no text layer ([`offered`]).
     pub(in super::super) offered: bool,
-    /// Whether the profile authorised [`crate::Loss::PageAsImage`], so that a page is photographed
+    /// Whether the font row admits [`crate::Loss::PageAsImage`], so that a page is photographed
     /// whatever text it shows and the fonts the other routes refused are photographed around.
     pub(in super::super) anywhere: bool,
-    /// The pages (zero-based) that hold a fault of their content stream, with the requirements,
-    /// where `anywhere` (`super::super::fenced::pages`).
+    /// The pages (zero-based) that hold a fault whose site keeps the page as a picture, with the
+    /// requirements, each photographed whatever text it shows (`super::super::fenced::pages`).
     pub(in super::super) fenced: &'a super::super::fenced::Fenced,
     /// What a photograph may take from a document that states more than its pages.
     pub(in super::super) beyond: Beyond,
@@ -306,11 +306,12 @@ pub(in super::super) struct Gate<'a> {
 /// content, each authorised only at a target that offers a photograph.
 #[derive(Debug, Clone, Copy)]
 pub(in super::super) struct Beyond {
-    /// Whether the profile authorised [`crate::Loss::TaggingOfPhotographedPages`], so
+    /// Whether a site that keeps a page as a picture admits
+    /// [`crate::Loss::TaggingOfPhotographedPages`], so
     /// that a document stating a structure tree is photographed and the tree's leaves that name a
     /// photographed page are taken out of it.
     pub(in super::super) untags: bool,
-    /// Whether the profile authorised [`crate::Loss::OptionalContentOfPhotographedPages`],
+    /// Whether such a site admits [`crate::Loss::OptionalContentOfPhotographedPages`],
     /// so that a document stating optional content is photographed in the configuration this
     /// viewer shows.
     pub(in super::super) layers: bool,
@@ -412,9 +413,7 @@ pub(super) fn photograph(
         configuration,
     } = what_the_document_states(document, gate)?;
     let every = Pages::new(document).every();
-    if gate.anywhere {
-        refuse_fenced_pages_past_the_bounds(&every, gate)?;
-    }
+    refuse_fenced_pages_past_the_bounds(&every, gate)?;
     let mut reached = vec![false; substitutes.deferred.len()];
     let mut profile = None;
     // Each page photographed here, by its object and its place in `substitutes.photographed`.
@@ -423,7 +422,8 @@ pub(super) fn photograph(
         let Some(page) = page else {
             continue;
         };
-        let content = pdf_transform::render::page_to_draw(&page, None, false);
+        let along = gate.fenced.along.get(&index);
+        let content = content_to_draw(document, &page, along);
         let (interpretation, ledger) = pdf_model::content::interpret_ledgered(document, &content);
         if ledger.truncated() {
             return Err(Because::NotBuiltYet(LEDGER_TRUNCATED));
@@ -443,7 +443,13 @@ pub(super) fn photograph(
         if wide && held().count() >= MAX_PHOTOGRAPHED_PAGES {
             return Err(Because::NotBuiltYet(TOO_MANY_PAGES));
         }
-        admitted(&interpretation, &shown, &substitutes.deferred, gate)?;
+        // A page another site's fault asks a picture of is photographed whatever text it shows,
+        // which that site answered (ADR 9870).
+        let page_gate = Gate {
+            anywhere: gate.anywhere || fenced.is_some(),
+            ..gate
+        };
+        admitted(&interpretation, &shown, &substitutes.deferred, page_gate)?;
         let id = page.id.ok_or(Because::NotBuiltYet(PAGE_NOT_AN_OBJECT))?;
         let pixels_left = pixels_left(held());
         let raster = taken(
@@ -458,6 +464,7 @@ pub(super) fn photograph(
         let icc = srgb_profile(document, spare, substitutes, &mut profile)?;
         let photograph = written(document, &raster, icc, placed, spare, substitutes)?;
         substitutes.photographs.insert(id, photograph);
+        substitutes.along.extend(along.into_iter().flatten());
         for &font in &shown {
             if let Some(seen) = reached.get_mut(font) {
                 *seen = true;
@@ -499,6 +506,22 @@ pub(super) fn photograph(
         substitutes.done.retain(|font| held.contains(&font.font));
     }
     Ok(())
+}
+
+/// `page` as its picture is drawn: its content alone, with the annotations of `along` where no other
+/// step keeps their marks (ADR 9871).
+fn content_to_draw(
+    document: &Document,
+    page: &pdf_model::Page,
+    along: Option<&BTreeSet<ObjectId>>,
+) -> pdf_model::Page {
+    let mut content = pdf_transform::render::page_to_draw(page, None, along.is_some());
+    if let Some(along) = along {
+        content.dict = super::super::fenced::page_with_annotations(document, &page.dict, |id| {
+            along.contains(&id)
+        });
+    }
+    content
 }
 
 /// What the gate's two conditions on the document as a whole found.
@@ -710,7 +733,7 @@ fn dictionary_at(document: &Document, id: ObjectId) -> Dictionary {
 /// A font a photograph took out of the file is bound by no requirement of ISO 19005 any longer,
 /// because the standard's rows are about what the file holds; the font rows the photograph answers
 /// read this rather than restating a font nothing will write (`doc/adr/3193`).
-pub(super) fn taken_away(
+pub(in super::super) fn taken_away(
     document: &Document,
     substitutes: &Substitutes,
     fonts: impl IntoIterator<Item = ObjectId>,
@@ -756,7 +779,8 @@ fn still_held(
         .into_iter()
         .filter_map(|key| trailer.get(key).cloned())
         .collect();
-    let mut seen = BTreeSet::new();
+    // An annotation drawn into a photograph is on no page of the output.
+    let mut seen = substitutes.along.clone();
     let mut held = BTreeSet::new();
     while let Some(object) = pending.pop() {
         match object {
@@ -1198,10 +1222,18 @@ pub(super) fn recorded(pages: &[PhotographedPage]) -> String {
             if !page.fonts.is_empty() {
                 reasons.push(format!("for the font {}", page.fonts.join(", ")));
             }
-            if !page.requirements.is_empty() {
+            let (marks, content): (Vec<&str>, Vec<&str>) = page
+                .requirements
+                .iter()
+                .map(String::as_str)
+                .partition(|row| super::super::prepare::SUBTYPE_REQUIREMENTS.contains(row));
+            if !content.is_empty() {
+                reasons.push(format!("for the content stream's {}", content.join(", ")));
+            }
+            if !marks.is_empty() {
                 reasons.push(format!(
-                    "for the content stream's {}",
-                    page.requirements.join(", ")
+                    "for the marks of an annotation {} takes off the page",
+                    marks.join(", ")
                 ));
             }
             reasons.push(if page.text.is_empty() {

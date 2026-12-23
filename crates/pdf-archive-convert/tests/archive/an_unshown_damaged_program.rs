@@ -241,7 +241,8 @@ fn each_shipped_profile_answers_as_the_owner_gave() {
     for shipped in SHIPPED {
         let config = Configuration::read(shipped.text, target).expect("it reads");
         let plan = ArchivePlan {
-            authorised: config.authorisations(target),
+            authorised: config.everywhere(),
+            stopped: config.stopped(target),
             ..plan_from(shipped.text, target)
         };
         let (report, output) = convert_with_plan(&source, &plan);
@@ -253,5 +254,31 @@ fn each_shipped_profile_answers_as_the_owner_gave() {
             shipped.name,
             conversion(&report).render()
         );
+    }
+}
+
+#[test]
+fn a_font_that_leaves_with_its_photographed_page_is_no_loss_of_its_program() {
+    // The loss is a program taken out of a descriptor the file keeps (ADR 9815). A picture of the
+    // page takes the page's /Resources with it, so the output holds no such descriptor.
+    let source = a_page(b"0 0 1 rg 10 10 30 30 re f 1 2 zz BT /F1 48 Tf ET");
+    for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
+        let authorised = Authorisations {
+            text_as_image: true,
+            page_as_image: true,
+            ..Authorisations::default()
+        };
+        let (report, output) = convert(&source, target, authorised);
+        let conversion = conversion(&report);
+        let output = output.unwrap_or_else(|| panic!("{target}: {}", conversion.render()));
+        assert_eq!(
+            holds(&output, target).verdict(),
+            Verdict::Conforms,
+            "{target}"
+        );
+        assert_eq!(descriptors(&output), (0, 0), "{target}");
+        assert!(conversion.unshown_programs_removed.is_empty(), "{target}");
+        let packet = String::from_utf8_lossy(&output).into_owned();
+        assert!(!packet.contains("unshown-damaged-program"), "{target}");
     }
 }

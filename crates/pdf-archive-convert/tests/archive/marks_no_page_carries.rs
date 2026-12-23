@@ -3,19 +3,19 @@
 //! shipped `at-least-a-scan` profile answers the four rows so.
 //!
 //! ISO 32000-2 §12.5.5 makes the normal appearance the marks a reader draws and fixes where, so an
-//! annotation stating one has marks a page can carry. One whose subtype this reader constructs an
-//! appearance for but whose file states none has no marks of the producer's (`doc/questions/A48`):
-//! keeping it is refused by name, and `discard` is the answer the operator chose for that case.
+//! annotation stating one has marks a page can carry, and so has one this viewer draws itself. A
+//! movie whose Table 306 `/Poster` is `true` has none: the picture a window shows is in the movie.
+//! Keeping it is refused by name, and `discard` or `append-statement` is the answer for that case.
 
 use super::*;
 use pdf_archive_convert::profiles::named;
-use pdf_archive_convert::{ConfigError, Configuration, RemedyKind};
+use pdf_archive_convert::{Configuration, RemedyKind};
 
 const ROW_TWO: &str = "annotations/subtype-defined-in-iso-32000-1";
 const ROW_FOUR: &str = "annotations/subtype-defined-in-iso-32000-2";
 
-/// Two `Sound` annotations on one page: object 6 draws the producer's form, object 8; object 7
-/// states no appearance dictionary, so no page has marks of the producer's to carry for it.
+/// Two annotations on one page: object 6 draws the producer's form, object 8; object 7 is a movie
+/// whose poster is in the movie file, so no page has marks to carry for it.
 fn one_with_marks_and_one_without(target: Target) -> Vec<u8> {
     let marks = b"0 0 40 40 re f\n";
     let base = match target {
@@ -27,7 +27,9 @@ fn one_with_marks_and_one_without(target: Target) -> Vec<u8> {
         objects: vec![
             "<< /Type /Annot /Subtype /Sound /Rect [20 30 60 70] /F 4 /AP << /N 8 0 R >> >>"
                 .to_owned(),
-            "<< /Type /Annot /Subtype /Sound /Rect [100 30 140 70] /F 4 >>".to_owned(),
+            "<< /Type /Annot /Subtype /Movie /Rect [100 30 140 70] /F 4 \
+             /Movie << /F (clip.avi) /Poster true >> >>"
+                .to_owned(),
         ],
         binary_objects: vec![stream(
             &format!(
@@ -276,16 +278,29 @@ fn as_if_printed_keeps_a_tagged_documents_marks_on_an_appended_page_outside_its_
 }
 
 #[test]
-fn append_statement_after_the_marks_is_still_refused_by_name() {
-    // The statement page lists no marks it did not keep, so only `discard` follows the keeping
-    // step at these rows (ADR 8942).
-    let error = Configuration::read(
-        &format!("[site.\"{ROW_FOUR}\"]\ntry = [\"preserve:append\", \"append-statement\"]\n"),
-        Target::Four(Flavour::Plain),
-    )
-    .expect_err("the step is not carried out");
-    assert!(
-        matches!(error, ConfigError::NotBuiltThatWay { .. }),
-        "{error:?}"
-    );
+fn append_statement_after_the_marks_lists_the_annotation_no_page_carries_and_no_other() {
+    // `doc/rfc/0014` section 4 at these rows (ADR 9871): the page names the requirement, the loss
+    // and the annotation that went, and says nothing of the one whose marks stayed.
+    for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
+        let source = one_with_marks_and_one_without(target);
+        let (report, output, statement) =
+            every_loss_stated::converted_with_statement(&source, target);
+        let page = statement::stated(&output, &statement);
+        for fact in [
+            format!("Requirement: {}", row_for(target)),
+            "Loss: forbidden-annotation,".to_owned(),
+            "Object: Movie annotation 7 0".to_owned(),
+            "Page it was on: 1".to_owned(),
+        ] {
+            assert!(
+                statement::holds_fact(&page, &fact),
+                "{target}: {fact}: {page}"
+            );
+        }
+        assert!(
+            !statement::holds_fact(&page, "annotation 6 0"),
+            "{target}: {page}"
+        );
+        assert_eq!(removed(&report, 6).marks_not_kept, None, "{target}");
+    }
 }

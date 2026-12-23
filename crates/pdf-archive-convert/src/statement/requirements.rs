@@ -20,6 +20,7 @@
 //! (`pdf_archive::Report`'s `total` beside its `places`), and this entry lists at most
 //! [`MOST_PLACES`] and states the count of the rest, which is still a fact computed from the file.
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 
 use pdf_archive::{Finding, Target, table};
@@ -33,14 +34,14 @@ use super::{MOST_STATED_OBJECTS, MOST_STATEMENT_BYTES, STATEMENT_TOO_LONG, TOO_M
 pub(crate) const MOST_PLACES: usize = 32;
 
 /// One requirement whose loss the page states by the places the source failed it at.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) struct RequirementStated<'a> {
     /// The requirement's identifier.
     pub(crate) site: &'static str,
     /// The losses its `discard` takes, read off the decision table.
     pub(crate) losses: Losses,
-    /// The places the input's verdict kept.
-    pub(crate) places: &'a [Finding],
+    /// The places the input's verdict kept, less the ones the row's answer left in the file.
+    pub(crate) places: Cow<'a, [Finding]>,
     /// How many places the validator counted, including any past its own bound.
     pub(crate) total: usize,
     /// What the row says was tried before, and what the target passed over.
@@ -48,6 +49,9 @@ pub(crate) struct RequirementStated<'a> {
     /// Where the row is the encryption's `preserve` with `record` naming the page: what the
     /// source's encryption dictionary asserted, written under the loss (`doc/adr/9062`).
     pub(crate) claim: Option<&'a SourceProtection>,
+    /// Where `Loss::PressAssumed` is among the losses: the profile its colours are read by, which
+    /// the operator's configuration names or this program ships.
+    pub(crate) press: Option<String>,
 }
 
 /// Appends one entry per requirement to a statement's `text`, numbered from `before`, or the
@@ -79,6 +83,9 @@ pub(crate) fn entries(
         );
         for loss in entry.losses.iter() {
             let _ = writeln!(out, "   Loss: {}, {}", loss.word(), loss.describe());
+        }
+        if let Some(press) = &entry.press {
+            let _ = writeln!(out, "   Press assumed: {}", super::escaped(press));
         }
         let listed = entry.places.len().min(MOST_PLACES);
         for finding in entry.places.iter().take(MOST_PLACES) {

@@ -285,7 +285,7 @@ pub struct Contribution {
     /// What a face says where `[profile] base` gives a shipped profile a name it no longer has
     /// ([`renamed`]).
     pub renamed_base: Option<String>,
-    /// The losses its built `discard` remedies stand for.
+    /// The losses it accepts wherever the document costs them: those that belong to no site.
     pub authorised: Authorisations,
     /// The departures from ISO 19005 it names that this version carries out.
     pub departures: Vec<Departure>,
@@ -299,8 +299,12 @@ pub struct Contribution {
     pub preservations: Vec<Preservation>,
     /// Per-object annotation flag answers, where the profile names shape rows.
     pub annotation_flags: Option<crate::AnnotationFlagAnswers>,
-    /// The sites it answers `stop` though each costs a named loss (ADR 9554).
-    pub stopped: std::collections::BTreeSet<String>,
+    /// What it answers site by site: the losses each site admits, and the sites it stops at (ADR
+    /// 9869).
+    pub stopped: crate::SiteAnswers,
+    /// The sites whose loss it admits only at another site, each of which a face tells the person
+    /// who wrote it to name.
+    pub elsewhere: Vec<crate::AdmittedElsewhere>,
     /// The `preserve` remedies it names that fetch what a stream keeps outside the file.
     pub resolutions: Vec<Resolution>,
     /// The sites it answers with a remedy this version does not carry out yet.
@@ -325,7 +329,7 @@ impl Contribution {
         Ok(Self {
             name: config.name.clone(),
             renamed_base: config.renamed(),
-            authorised: config.authorisations(target),
+            authorised: config.everywhere(),
             departures: config.built_departures(target),
             forms: config.form_answers(target),
             derivations: config.derivations(target),
@@ -333,6 +337,7 @@ impl Contribution {
             preservations: config.preservations(target),
             annotation_flags: config.annotation_flags,
             stopped: config.stopped(target),
+            elsewhere: config.admitted_only_elsewhere(target),
             resolutions: config.resolutions(target),
             unbuilt: config.unbuilt(target),
             tools: config.tools().cloned().collect(),

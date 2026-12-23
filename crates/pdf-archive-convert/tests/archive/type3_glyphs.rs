@@ -96,7 +96,8 @@ fn each_conversion(source: &[u8], check: impl Fn(&str, Target, &Converted, Vec<u
                 .text;
             let config = pdf_archive_convert::Configuration::read(text, target).expect("it reads");
             let plan = ArchivePlan {
-                authorised: config.authorisations(target),
+                authorised: config.everywhere(),
+                stopped: config.stopped(target),
                 ..plan_from(text, target)
             };
             let (report, output) = convert_with_plan(source, &plan);

@@ -882,8 +882,8 @@ struct Attempt<'a> {
 enum Job {
     /// Every verb but `archive`.
     Seam(Plan),
-    /// `archive`.
-    Archive(ArchivePlan),
+    /// `archive`, whose plan is several times the other's size.
+    Archive(Box<ArchivePlan>),
 }
 
 impl Job {
@@ -1029,7 +1029,7 @@ fn fall_back(
     );
     let second_plan = archive_plan(io, attempt.arguments, archive.names.clone(), second, false)?;
     refuse_a_tool_across_targets(&second_plan)?;
-    let mut second_job = Job::Archive(second_plan);
+    let mut second_job = Job::Archive(Box::new(second_plan));
     let mut second_done = convert(io, attempt, &mut second_job)?;
     let written = !second_done.report.outputs.is_empty();
     if !written {
@@ -1386,7 +1386,8 @@ fn job(io: &mut dyn World, arguments: &Arguments, output: Option<&str>) -> Resul
         "redact" => redact_plan(arguments, names("redact")?).map(Plan::Redact),
         "archive" => {
             let target = archive_target(arguments)?;
-            return archive_plan(io, arguments, names("archive")?, target, true).map(Job::Archive);
+            return archive_plan(io, arguments, names("archive")?, target, true)
+                .map(|plan| Job::Archive(Box::new(plan)));
         }
         "attachments" => Ok(Plan::Attachments(AttachmentsPlan {
             source: 0,
@@ -1435,9 +1436,9 @@ fn archive_plan(
     let cjk_pack = cjk_pack(io, arguments)?;
     let lgc_pack = lgc_pack(io, arguments)?;
     // `doc/rfc/0007`: the configuration is read by the *caller* and handed in as data, so `apply`
-    // stays the pure function RFC 0002 section 5 tests. What it contributes is the losses its
-    // `discard` remedies stand for — folded into the same `Authorisations` the flags build — and
-    // the departures it names.
+    // stays the pure function RFC 0002 section 5 tests. What it contributes is the losses each of
+    // its sites admits, those that belong to no site — folded into the same `Authorisations` the
+    // flags build — and the departures it names.
     let flagged = authorised;
     let read = read_config(io, arguments, target, &mut authorised, announce)?;
     Ok(ArchivePlan {
@@ -1462,9 +1463,7 @@ fn archive_plan(
         // person at the call site speaking after the file.
         stopped: read
             .stopped
-            .into_iter()
-            .filter(|site| !flagged.grants_the_losses_of(site))
-            .collect(),
+            .stopping_only_where(|site| !flagged.grants_the_losses_of(site)),
         resolutions: read.resolutions,
         tool_outputs: pdf_transform::tool::ToolOutputs::new(),
         // Empty until a pass says which streams keep their data outside the file; `run` resolves
@@ -1588,8 +1587,8 @@ struct FromConfig {
     preservations: Vec<pdf_archive_convert::Preservation>,
     /// Independent answers to bounded annotation flag shapes.
     annotation_flags: Option<pdf_archive_convert::AnnotationFlagAnswers>,
-    /// The sites it answers `stop` though each costs a named loss.
-    stopped: std::collections::BTreeSet<String>,
+    /// What it answers site by site.
+    stopped: pdf_archive_convert::SiteAnswers,
     /// The `preserve` remedies it names that fetch what a stream keeps outside the file.
     resolutions: Vec<pdf_archive_convert::Resolution>,
     /// The operator's CMYK press its `[profile] press` names, read and checked
@@ -1793,7 +1792,7 @@ impl PackFiles for ReadPack {
     }
 }
 
-/// Reads `--config <file>`, folds its built `discard` remedies into `authorised`, and returns its
+/// Reads `--config <file>`, folds the losses it accepts everywhere into `authorised`, and returns its
 /// departures and whether the output claims conformance.
 ///
 /// **The file is read here, in the binary — the caller** — so `apply` opens no path (RFC 0002
@@ -1820,7 +1819,7 @@ fn read_config(
             supplies: Vec::new(),
             preservations: Vec::new(),
             annotation_flags: None,
-            stopped: std::collections::BTreeSet::new(),
+            stopped: pdf_archive_convert::SiteAnswers::default(),
             resolutions: Vec::new(),
             press: None,
         });
@@ -1877,6 +1876,11 @@ fn read_config(
             unbuilt.site,
             unbuilt.remedy.word()
         );
+    }
+    // An answer is its own site's (ADR 9869), so a file that admits a loss at one site and leaves
+    // another that costs it unanswered is told which site to name.
+    for elsewhere in config.elsewhere.iter().filter(|_| announce) {
+        errln!(io, "note: {label}: {}", elsewhere.sentence());
     }
     // **`doc/questions/A56`'s warning, where the operator meets it.** The answer put it at the
     // configuration site rather than in a security document nobody opens, and the two places an
@@ -2066,6 +2070,11 @@ fn print_remedy_sites_at(
             remedy.push_str("\n      ");
             remedy.push_str(kept);
         }
+        // ADR 9870: the step that keeps least, beside whatever keeps more.
+        if site.photographed && remedy != PICTURE_OF_THE_PAGE {
+            remedy.push_str("\n      ");
+            remedy.push_str(PICTURE_OF_THE_PAGE);
+        }
         // `doc/adr/1673`: a requirement that splits into two shapes is answered half by half, and
         // the listing names both halves and which one a row is carried out for — the operator
         // meets the distinction here, before writing the row, rather than in an error after it.
@@ -2123,6 +2132,11 @@ fn print_remedy_sites_at(
     }
     Ok(())
 }
+
+/// What `--remedy-sites` prints of the step `picture:page` at a site it answers (ADR 9870).
+const PICTURE_OF_THE_PAGE: &str = "picture:page, the last step of a `try` list, at 2b, 4, 4f and \
+     4e — each page holding the fault becomes a picture as this reader draws it, its text named in \
+     the report and no longer text in the file; tried only where nothing named before it answers";
 
 /// The first line `--remedy-sites` prints under a site: the answer built there, or that none is.
 ///
@@ -2184,14 +2198,8 @@ fn first_answer(site: &pdf_archive_convert::Site) -> String {
         None if site.answered_by_profile.is_some() => {
             site.answered_by_profile.map_or_default(str::to_owned)
         }
-        // `doc/adr/2516`: a content-stream fault no rewrite reaches is answered by the page's
-        // photograph, which the converter takes before it reads the decision table.
-        None if site.photographed => {
-            "photographed, where `page-as-image` is authorised (the `discard` at-least-a-scan \
-             carries) and every place the validator keeps names a page — the page is drawn as \
-             this reader draws it and its text named in the report (doc/adr/2516)"
-                .to_owned()
-        }
+        // `doc/adr/2516`: a fault nothing repairs on the page has the picture as its one answer.
+        None if site.photographed => PICTURE_OF_THE_PAGE.to_owned(),
         None if site.departable => {
             "stop; discard/preserve/derive not built yet; departable (doc/rfc/0007 section 4.7)"
                 .to_owned()
@@ -2240,6 +2248,14 @@ fn print_unbuilt_answers(
             "  {site:?} is answered with `{}` ({from})",
             remedy.word()
         );
+    }
+    // A site answered for one of its losses, or by a picture of its page, keeps its refusal for the
+    // rest, so the line above says `stop` of it and this says what it does take (ADR 9869, 9870).
+    for (site, steps) in config.answered_in_part() {
+        outln!(io, "  {site:?} takes {} before it stops", steps.join(", "));
+    }
+    for elsewhere in config.admitted_only_elsewhere(target) {
+        outln!(io, "  {}", elsewhere.sentence());
     }
     for answer in &unbuilt {
         outln!(

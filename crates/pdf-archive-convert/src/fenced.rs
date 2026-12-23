@@ -1,5 +1,6 @@
-//! The pages that hold a fault of their content stream the target refuses, found so that
-//! `at-least-a-scan` can photograph them (`doc/adr/2516`, owner answer A694 item 1).
+//! The pages that hold a fault the target refuses, found so that a site naming the step
+//! `picture:page` can keep each of them as a picture (`doc/adr/2516`, ADR 9870, owner answer A694
+//! item 1).
 //!
 //! # Why a page, and which pages
 //!
@@ -11,11 +12,17 @@
 //! and the requirement stops being failed because the content stream that failed it is no longer
 //! in the output.
 //!
+//! # When it is asked
+//!
+//! **Last.** A site's picture is taken only where nothing before it answered this document, so the
+//! rows are handed in by the caller once a preparation without them has been decided
+//! (`super::with_the_pictures_last`): a page whose fault another step answers keeps its text.
+//!
 //! This module only says **which pages**. A requirement is covered when every place the validator
-//! kept for it names a page and the list is whole; one that reports an object, or a list past the
-//! validator's bound, is left to its refusal, because the page that reaches the object is not
-//! known from the report. The output is held to the target afterwards (`super::hold_the_output_to_the_target`),
-//! so a page missed here makes the file refused rather than wrong.
+//! kept for it names a page or an object that only pages reach, and the list is whole; an object
+//! an annotation reaches, or a list past the validator's bound, is left to its refusal. The output
+//! is held to the target afterwards (`super::hold_the_output_to_the_target`), so a page missed here
+//! makes the file refused rather than wrong.
 
 use crate::every_page::EveryPage;
 use std::cell::LazyCell;
@@ -27,7 +34,7 @@ use pdf_archive::report::Outcome;
 use pdf_archive::survey::Survey;
 use pdf_model::Pages;
 use pdf_syntax::Document;
-use pdf_syntax::object::{Dictionary, Object, ObjectId};
+use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
 use pdf_syntax::repair::Site;
 
 mod reaching;
@@ -75,12 +82,139 @@ pub(super) const ROWS: [&str; 14] = [
     "implementation-limits/graphics-state-nesting",
 ];
 
+/// The other sites `picture:page` answers: a fault in a font, an image, a colour space, a halftone,
+/// a graphics state or a group that a page's content draws with, or in a stream it is made of
+/// (ADR 9870), in the order of their names.
+///
+/// The picture takes the page's `/Contents`, `/Resources` and `/Group`, so an object only those
+/// reach leaves the file with them ([`held_pages`]). **The rows not here are the ones a picture
+/// leaves failing**, each for one of four reasons: the fault is the document's (its catalog, page
+/// tree, structure, metadata, attachments, encryption, signatures), the way the file is written, an
+/// annotation's or a form field's, whose appearance a picture of the page's content leaves, or the
+/// output intent's, by which the picture itself is read. The `DeviceRGB` and `DeviceGray` rows are
+/// among the last: the archive's intent answers them, and the picture is drawn under it.
+pub(super) const HELD_BY_A_PAGE: &[&str] = &[
+    "file-structure/no-external-stream-data",
+    "file-structure/stream-filters-are-standard",
+    "fonts/charset-lists-every-glyph-in-the-program",
+    "fonts/cid-system-info-agrees-with-the-cmap",
+    "fonts/cid-to-gid-map-only-on-embedded-type2",
+    "fonts/cid-to-gid-map-present",
+    "fonts/cidfonttype0-glyphs-selected-by-cid",
+    "fonts/cidset-lists-every-cid-in-the-program",
+    "fonts/compact-font-programs-follow-their-format",
+    "fonts/compact-font-reals-state-a-number",
+    "fonts/descendant-fonts-holds-one-cidfont",
+    "fonts/embedded-cmap-states-its-own-write-mode",
+    "fonts/embedded-programs-define-every-glyph-shown",
+    "fonts/encoding-cmap-maps-codes-to-cids",
+    "fonts/font-maps-read-as-written",
+    "fonts/font-programs-filed-by-their-format",
+    "fonts/no-notdef-glyph-shown",
+    "fonts/non-symbolic-truetype-differences-are-listed-names",
+    "fonts/non-symbolic-truetype-differences-need-the-unicode-cmap",
+    "fonts/non-symbolic-truetype-program-maps-every-code",
+    "fonts/non-symbolic-truetype-uses-a-standard-encoding",
+    "fonts/sfnt-programs-follow-their-format",
+    "fonts/simple-font-states-its-widths",
+    "fonts/symbolic-truetype-program-has-a-usable-cmap",
+    "fonts/symbolic-truetype-states-no-encoding",
+    "fonts/to-unicode-values-are-usable",
+    "fonts/truetype-codes-reach-glyphs-by-the-standard-route",
+    "fonts/type1-programs-follow-their-format",
+    "fonts/vertical-metrics-agree-with-the-program",
+    "fonts/widths-agree-with-the-program",
+    "fonts/widths-array-covers-character-range",
+    "graphics/a-transparent-page-has-a-blending-space",
+    "graphics/a-transparent-page-has-a-blending-space-or-an-output-intent",
+    "graphics/content-streams-have-an-explicit-resources-dictionary",
+    "graphics/graphics-state-blend-modes-are-defined",
+    "graphics/halftone-type-is-one-or-five",
+    "graphics/icc-profiles-carry-the-tags-a-permitted-edition-requires",
+    "graphics/icc-profiles-carry-the-tags-their-version-requires",
+    "graphics/icc-profiles-claim-a-permitted-edition",
+    "graphics/icc-profiles-conform-to-the-base-standard",
+    "graphics/image-interpolation-is-off",
+    "graphics/indexed-and-pattern-base-spaces-obey-the-colour-rules",
+    "graphics/indexed-and-pattern-base-spaces-obey-the-colour-rules-of-part-four",
+    "graphics/jpeg2000-bit-depth",
+    "graphics/jpeg2000-channel-count",
+    "graphics/jpeg2000-colour-specification-method",
+    "graphics/jpeg2000-no-ciejab-colour-space",
+    "graphics/jpeg2000-one-best-colour-space-specification",
+    "graphics/jpeg2000-uses-the-baseline-feature-set",
+    "graphics/named-resources-are-defined",
+    "graphics/no-form-xobject-opi",
+    "graphics/no-halftone-name",
+    "graphics/no-halftone-origin-in-a-graphics-state",
+    "graphics/no-halftone-phase-in-a-graphics-state",
+    "graphics/no-icc-space-duplicating-the-output-intent-profile",
+    "graphics/no-image-alternates-or-opi",
+    "graphics/no-overprint-mode-one-under-icc-cmyk",
+    "graphics/no-postscript-passthrough-in-a-form-xobject",
+    "graphics/no-postscript-xobjects",
+    "graphics/no-reference-xobjects",
+    "graphics/rendering-intent-entries-name-one-of-four",
+    "graphics/separation-alternate-space-does-not-duplicate-a-current-profile",
+    "graphics/separation-alternate-spaces-obey-the-colour-rules",
+    "graphics/separation-alternate-spaces-obey-the-colour-rules-of-part-four",
+    "graphics/separations-of-one-name-agree",
+    "graphics/spot-colourants-appear-in-the-colorants-dictionary",
+    "graphics/transparency-group-colour-spaces-obey-the-colour-rules",
+    "graphics/transparency-group-colour-spaces-obey-the-colour-rules-of-part-four",
+    "implementation-limits/character-identifiers",
+    "implementation-limits/devicen-colourants",
+    "implementation-limits/integer-values",
+    "implementation-limits/name-lengths",
+    "implementation-limits/real-values",
+    "implementation-limits/string-lengths",
+];
+
+/// The rows whose place may be a page object for its `/Group`, which the picture takes with the
+/// page's content; any other row naming a page object names something of the page that stays.
+const OF_A_PAGE_GROUP: [&str; 4] = [
+    "graphics/a-transparent-page-has-a-blending-space",
+    "graphics/a-transparent-page-has-a-blending-space-or-an-output-intent",
+    "graphics/transparency-group-colour-spaces-obey-the-colour-rules",
+    "graphics/transparency-group-colour-spaces-obey-the-colour-rules-of-part-four",
+];
+
+/// Whether the step `picture:page` is built at `site`.
+pub(super) fn pictured_by_its_own_step(site: &str) -> bool {
+    site == super::fonts::EMBEDDED_PROGRAMS
+        || PICTURED_BY_THE_FONT_ROW.contains(&site)
+        || HELD_BY_A_PAGE.contains(&site)
+}
+
+/// The sites whose pages the font row's `discard` was once read as keeping as pictures, which a
+/// file written against that reading is told to name
+/// (`super::Configuration::admitted_only_elsewhere`).
+pub(super) const PICTURED_BY_THE_FONT_ROW: [&str; 18] = {
+    let mut sites = [OPERATORS; 18];
+    let mut at = 0_usize;
+    while at < ROWS.len() {
+        sites[at] = ROWS[at];
+        at = at.saturating_add(1);
+    }
+    sites[14] = VALUES;
+    sites[15] = BASE_STANDARD;
+    sites[16] = BLENDED_PART_TWO;
+    sites[17] = BLENDED_PART_FOUR;
+    sites
+};
+
 /// ISO 19005-2 section 6.1.10's and ISO 19005-4 section 6.1.9's inline image filter row.
 pub(super) const INLINE_IMAGE_FILTERS: &str = "file-structure/inline-image-filters";
 
 /// ISO 19005-2 section 6.2.6's row for the `ri` operator's operand.
 pub(super) const RENDERING_INTENT_OPERATOR: &str =
     "graphics/rendering-intent-operator-names-one-of-four";
+
+/// Why a picture was not taken though its site names one, where no page refused it.
+pub(super) const NO_PAGE_TAKES_IT: &str = "no picture was taken: a picture of a page takes its \
+     content and what only that content draws with, and this fault is at a place no page's content \
+     holds, or that an annotation's appearance draws with too, which a picture of the page's \
+     content leaves in the file";
 
 /// The row whose places name a composite font naming a `CMap` neither embedded nor predefined.
 const CMAP_EMBEDDED: &str = "fonts/cmap-embedded-or-predefined";
@@ -91,12 +225,18 @@ const CMAP_PREDEFINED: &str = "fonts/cmap-uses-only-predefined-cmaps";
 /// What the failed fenced rows hold on the document's pages.
 #[derive(Debug, Default)]
 pub(super) struct Fenced {
-    /// The pages (zero-based) each failed row holds a fault on, keyed by page.
+    /// The pages (zero-based) each failed row holds a fault on, keyed by page. Every page here is
+    /// kept as a picture, so none has an empty set: a page no row holds a fault on is absent.
     pub(super) pages: BTreeMap<usize, BTreeSet<&'static str>>,
     /// The spellings of the operators no standard defines that the content streams used: the one
     /// kind of operator the interpreter reports and the photograph may still be taken over, since
     /// no reader draws anything for it.
     pub(super) operators: BTreeSet<String>,
+    /// The annotations each page's picture is drawn with, whose marks no other step keeps
+    /// ([`TakenAlong`]).
+    pub(super) along: BTreeMap<usize, BTreeSet<ObjectId>>,
+    /// The rows of [`TakenAlong::of_the_marks`] the pictures answer.
+    pub(super) of_the_marks: BTreeSet<&'static str>,
 }
 
 /// The rows whose pages [`Fenced::blended`] adds: the `DeviceCMYK` row of ISO 19005-2 and of ISO
@@ -112,11 +252,64 @@ const BLENDED_PART_FOUR: &str =
     "graphics/device-cmyk-needs-a-default-a-blending-space-or-a-cmyk-output-intent";
 
 /// The one of [`BLENDED`] that is `part`'s own row.
-const fn blended_row(part: pdf_archive::Part) -> &'static str {
+pub(super) const fn blended_row(part: pdf_archive::Part) -> &'static str {
     match part {
         pdf_archive::Part::Two => BLENDED_PART_TWO,
         pdf_archive::Part::Four => BLENDED_PART_FOUR,
     }
+}
+
+/// The annotations a picture may take along: those a target forbids and the window shows, which the
+/// output removes from their page whatever becomes of their marks (ADR 9871).
+///
+/// A picture leaves a page's `/Annots`, so an annotation's marks are in it only where they are
+/// drawn into it, and that is asked for only where neither step before the picture keeps them: a
+/// fault in the appearance itself, which the page would then hold as well, or an appended page this
+/// conversion cannot write.
+#[derive(Debug, Default)]
+pub(super) struct TakenAlong {
+    /// Each page's (zero-based) annotations no annotation that stays lies under, so that drawing
+    /// them into the picture keeps what the window painted over what.
+    pub(super) shown: BTreeMap<usize, BTreeSet<ObjectId>>,
+    /// The pages whose marks were to go onto an appended page none could be written as, with the
+    /// row that asked for it.
+    pub(super) unplaced: BTreeMap<usize, &'static str>,
+    /// The failed rows whose own site keeps no page as a picture, and which these annotations'
+    /// site answers where the fault is in nothing but their marks ([`stands_in_marks_alone`]).
+    pub(super) of_the_marks: Vec<&'static str>,
+}
+
+impl TakenAlong {
+    /// `page`'s dictionary with only the annotations `taken` says yes to.
+    fn page_with(
+        &self,
+        document: &Document,
+        (index, page): (usize, &Dictionary),
+        taken: bool,
+    ) -> Dictionary {
+        let none = BTreeSet::new();
+        page_with_annotations(document, page, |id| {
+            self.shown.get(&index).unwrap_or(&none).contains(&id) == taken
+        })
+    }
+}
+
+/// `page` with the annotations `keep` says yes to and no other, in the order the page lists them.
+pub(super) fn page_with_annotations(
+    document: &Document,
+    page: &Dictionary,
+    keep: impl Fn(ObjectId) -> bool,
+) -> Dictionary {
+    let mut page = page.clone();
+    let kept: Vec<Object> = pdf_model::page_annots(document, &page)
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|one| one.as_reference().is_some_and(&keep))
+        .cloned()
+        .collect();
+    page.insert(Name::new(&b"Annots"[..]), Object::Array(kept.into()));
+    page
 }
 
 impl Fenced {
@@ -185,23 +378,6 @@ fn named_pages(judgement: &pdf_archive::Judgement) -> Option<BTreeSet<usize>> {
     }
 }
 
-/// Whether a fenced row failed at a place no inline image rewrite wrote: what is left of
-/// [`ROWS`] once those two rows' own rewrites have been made.
-pub(super) fn left_by_the_inline_rewrites(input: &Report, written: Written<'_>) -> bool {
-    input.failures().any(|judgement| {
-        ROWS.contains(&judgement.id)
-            && !match judgement.id {
-                INLINE_IMAGE_FILTERS => written
-                    .inline_filters
-                    .is_some_and(|reencoded| reencoded.obstacle().is_none()),
-                super::inline_smoothing::SITE => written
-                    .inline_smoothing
-                    .is_some_and(|unsmoothed| unsmoothed.left.is_empty()),
-                _ => false,
-            }
-    })
-}
-
 /// The pages an inline image row's faults are still on after its rewrite, or `None` where they are
 /// not all known.
 ///
@@ -240,13 +416,15 @@ fn inline_image_pages<'a>(
     Some(pages)
 }
 
-/// The pages each failed fenced row holds a fault on.
+/// The pages each failed row of `pictured` holds a fault on.
 ///
-/// A row whose pages are not all known is absent from every value, so the requirement keeps the
-/// refusal it had. Where `drawn` is given, `super::as_drawn` wrote the number this reader draws
-/// in place of every run it salvages in the streams it could read, so an operator that is such a
-/// run, in such a stream, holds no page: its page converts as text (`doc/adr/2638`). A run in a
-/// stream it could not read is still in the output, and its page is photographed (ADR 2803).
+/// `pictured` is the rows whose site keeps its page as a picture and that nothing before it
+/// answered. A row whose pages are not all known is absent from every value, so the requirement
+/// keeps the refusal it had. Where `drawn_admitted_at` holds of the operators' row, `super::as_drawn`
+/// wrote the number this reader draws in place of every run it salvages in the streams it could
+/// read, so an operator that is such a run, in such a stream, holds no page: its page converts as
+/// text (`doc/adr/2638`). A run in a stream it could not read is still in the output, and its page
+/// is photographed (ADR 2803).
 ///
 /// **An operator in a stream an annotation's appearance reaches holds no page either**, and its
 /// row keeps the refusal (ADR 2803): a photograph replaces the page's `/Contents` and
@@ -259,9 +437,108 @@ fn inline_image_pages<'a>(
 /// — another filter, a dictionary that does not read — is photographed (ADR 9855).
 pub(super) fn pages(
     document: &Document,
-    input: &Report,
+    (input, pictured, along): (&Report, &[&'static str], Option<&TakenAlong>),
     survey: &Survey,
     written: Written<'_>,
+    drawn_admitted_at: &dyn Fn(&str) -> bool,
+) -> Fenced {
+    let none = TakenAlong::default();
+    let asked = |pictured: &[&'static str], along| {
+        pages_with(
+            document,
+            (input, pictured, along),
+            survey,
+            written,
+            drawn_admitted_at,
+        )
+    };
+    let Some(along) = along else {
+        return asked(pictured, &none);
+    };
+    let named: Vec<&'static str> = pictured
+        .iter()
+        .copied()
+        .filter(|row| !along.of_the_marks.contains(row))
+        .collect();
+    let mut found = asked(&named, &none);
+    let mut with = asked(pictured, along);
+    let content = LazyCell::new(|| Reaching::of(document, From::Everything));
+    for row in &along.of_the_marks {
+        // No page holding it is a fault nothing here draws, which no picture takes.
+        if !with.pages.values().any(|held| held.contains(row)) {
+            continue;
+        }
+        if input
+            .failures()
+            .find(|judgement| judgement.id == *row)
+            .is_some_and(|judgement| stands_in_marks_alone(judgement, &content))
+        {
+            found.of_the_marks.insert(row);
+        } else {
+            for held in with.pages.values_mut() {
+                held.remove(row);
+            }
+        }
+    }
+    if named.contains(&OPERATORS) || found.of_the_marks.contains(&OPERATORS) {
+        found.operators.extend(with.operators);
+    }
+    let unplaced = along
+        .unplaced
+        .iter()
+        .map(|(&page, &row)| (page, BTreeSet::from([row])));
+    for (page, rows) in with.pages.into_iter().chain(unplaced) {
+        // A page every row was taken from above holds nothing a site asked a picture for, and an
+        // entry here is a page kept as one.
+        if rows.is_empty() {
+            continue;
+        }
+        let own = found.pages.entry(page).or_default();
+        if rows.is_subset(own) {
+            continue;
+        }
+        own.extend(rows);
+        if let Some(shown) = along.shown.get(&page) {
+            found.along.insert(page, shown.clone());
+        }
+    }
+    found
+}
+
+/// Whether every object `judgement` names is one no page's content or resources reach, by a walk
+/// that was not cut short, so that a row answered at its own site is not answered here at another's.
+fn stands_in_marks_alone(
+    judgement: &pdf_archive::Judgement,
+    content: &LazyCell<Reaching, impl FnOnce() -> Reaching>,
+) -> bool {
+    let Outcome::Failed { places, total } = &judgement.outcome else {
+        return false;
+    };
+    let named = &judgement.named;
+    if named.cut_short() || (named.elsewhere() && places.len() != *total) {
+        return false;
+    }
+    let Some(placed) = places
+        .iter()
+        .map(|finding| finding.place.object)
+        .collect::<Option<Vec<ObjectId>>>()
+    else {
+        return false;
+    };
+    let mut objects = placed
+        .into_iter()
+        .chain(named.objects().iter().copied())
+        .peekable();
+    objects.peek().is_some() && !content.cut && content.pages(objects).is_empty()
+}
+
+/// [`pages`], with the annotations of `along` read as part of their page's content.
+fn pages_with(
+    document: &Document,
+    (input, pictured, along): (&Report, &[&'static str], &TakenAlong),
+    survey: &Survey,
+    written: Written<'_>,
+    drawn_admitted_at: &dyn Fn(&str) -> bool,
 ) -> Fenced {
     let Written {
         drawn,
@@ -271,12 +548,22 @@ pub(super) fn pages(
     } = written;
     let mut found = Fenced::default();
     let pages_of = EveryPage::of(document);
-    let mut annotations_reach: Option<BTreeSet<ObjectId>> = None;
-    let reaching = LazyCell::new(|| Reaching::of(document, From::Resources));
+    let annotations_reach = LazyCell::new(|| reached_from_annotations(document, along));
+    let reaching = LazyCell::new(|| Reaching::with(document, From::Resources, along));
+    let holding = LazyCell::new(|| Holding::of(document, along));
     for judgement in input.failures() {
+        if !pictured.contains(&judgement.id) {
+            continue;
+        }
         let Some(row) = ROWS.iter().copied().find(|row| *row == judgement.id) else {
+            if let Some(row) = HELD_BY_A_PAGE.iter().find(|row| **row == judgement.id) {
+                for page in held_pages(judgement, &holding).unwrap_or_default() {
+                    found.pages.entry(page).or_default().insert(*row);
+                }
+            }
             continue;
         };
+        let drawn = drawn.filter(|_| drawn_admitted_at(row));
         // A string holding a byte this reader skipped, written without it where the page draws
         // the same, holds no page (`doc/adr/3735`).
         if row == STRAY_BYTES && drawn.is_some_and(|drawn| drawn.strays_written) {
@@ -291,8 +578,7 @@ pub(super) fn pages(
                     })
                 })
             };
-            let reached =
-                annotations_reach.get_or_insert_with(|| reached_from_annotations(document));
+            let reached = &*annotations_reach;
             if unwritten().any(|unlisted| {
                 unlisted
                     .place
@@ -308,12 +594,11 @@ pub(super) fn pages(
             }
             unwritten().map(|unlisted| unlisted.page).collect()
         } else {
-            let reached =
-                annotations_reach.get_or_insert_with(|| reached_from_annotations(document));
+            let reached = &*annotations_reach;
             let left = if let Some(applies) = transfer_function_of(row) {
                 transfer_pages(document, judgement, (reached, &reaching), applies)
             } else if row == BOUND_NAMES {
-                bound_name_pages(document, survey, judgement, (reached, unreferenced))
+                bound_name_pages(document, survey, judgement, (reached, unreferenced), along)
             } else if (row == RENDERING_INTENT_OPERATOR
                 && drawn.is_some_and(super::as_drawn::Drawn::intents_written))
                 || (row == TYPE3_WIDTHS && type3_restated)
@@ -323,7 +608,11 @@ pub(super) fn pages(
                 // (`super::type3_widths`, `doc/adr/2907`): the pages keep their text and take no
                 // photograph.
                 continue;
-            } else if row == TYPE3_WIDTHS || row == CMAP_EMBEDDED || row == CMAP_PREDEFINED {
+            } else if row == CMAP_EMBEDDED || row == CMAP_PREDEFINED {
+                // Reported at the font or at the `CMap` stream, and a stream is reached through the
+                // font's `/Encoding`, which only the walk of everything follows.
+                held_pages(judgement, &holding)
+            } else if row == TYPE3_WIDTHS {
                 type3_pages(judgement, reached, &reaching)
             } else {
                 written.pages_left(document, judgement)
@@ -337,13 +626,21 @@ pub(super) fn pages(
             found.pages.entry(page).or_default().insert(row);
         }
     }
-    if let Some(pages) = content_repair_pages(document, input, drawn, &reaching) {
+    if pictured.contains(&BASE_STANDARD)
+        && let Some(pages) = content_repair_pages(
+            document,
+            input,
+            drawn.filter(|_| drawn_admitted_at(BASE_STANDARD)),
+            &reaching,
+            along,
+        )
+    {
         for page in pages {
             found.pages.entry(page).or_default().insert(BASE_STANDARD);
         }
     }
-    if input.failures().any(|judgement| judgement.id == VALUES) {
-        let reached = annotations_reach.get_or_insert_with(|| reached_from_annotations(document));
+    if pictured.contains(&VALUES) && input.failures().any(|judgement| judgement.id == VALUES) {
+        let reached = &*annotations_reach;
         for page in value_pages(document, survey, reached).unwrap_or_default() {
             found.pages.entry(page).or_default().insert(VALUES);
         }
@@ -438,13 +735,6 @@ fn content_repair_holders(
         .collect()
 }
 
-/// Whether the input failed section 5.1 on a repair inside a content stream that a photograph is
-/// the one answer to, so that a profile granting `page-as-image` asks for the survey the
-/// photographs are found in (`doc/adr/3557`).
-pub(super) fn content_repaired(document: &Document, input: &Report) -> bool {
-    content_repair_holders(document, input, None).is_none_or(|holders| !holders.is_empty())
-}
-
 /// **The pages section 5.1's content repairs sit on** (`doc/adr/3557`): a repair this reader made
 /// inside a page's content stream, or inside a form, pattern or glyph procedure the page's
 /// resources reach, is in the output only while that stream is, and a photograph takes the page's
@@ -462,6 +752,7 @@ fn content_repair_pages(
     input: &Report,
     drawn: Option<&super::as_drawn::Drawn>,
     reaching: &LazyCell<Reaching, impl FnOnce() -> Reaching>,
+    along: &TakenAlong,
 ) -> Option<BTreeSet<usize>> {
     let holders = content_repair_holders(document, input, drawn)?;
     if holders.is_empty() {
@@ -481,7 +772,7 @@ fn content_repair_pages(
         .filter_map(|holder| index_of.get(holder).copied())
         .collect();
     if !below.is_empty() {
-        pages.extend(reaching.pages_taking(&below, &reached_from_annotations(document))?);
+        pages.extend(reaching.pages_taking(&below, &reached_from_annotations(document, along))?);
     }
     Some(pages)
 }
@@ -516,6 +807,7 @@ fn bound_name_pages(
     survey: &Survey,
     judgement: &pdf_archive::Judgement,
     (annotations_reach, unreferenced): (&BTreeSet<ObjectId>, Option<&super::unreferenced::Removal>),
+    along: &TakenAlong,
 ) -> Option<BTreeSet<usize>> {
     let Outcome::Failed { places, total } = &judgement.outcome else {
         return None;
@@ -553,7 +845,7 @@ fn bound_name_pages(
     {
         return None;
     }
-    let reaching = Reaching::of(document, From::ResourcesAndFontParts);
+    let reaching = Reaching::with(document, From::ResourcesAndFontParts, along);
     if !holders.iter().all(|holder| reaching.reached(*holder)) {
         return None;
     }
@@ -633,13 +925,12 @@ fn with_font_parts(document: &Document, mut reached: BTreeSet<ObjectId>) -> BTre
 /// The row whose places name a Type 3 font rather than a page (ISO 19005-4 section 6.2.10.5).
 const TYPE3_WIDTHS: &str = "fonts/type3-glyph-procedures-state-their-width";
 
-/// The pages a Type 3 width row's or a `CMap` row's faults are on, or `None` where they are not all
-/// known.
+/// The pages a Type 3 width row's faults are on, or `None` where they are not all known.
 ///
 /// ISO 19005-4 section 6.2.10.5's glyph procedure width is reported at its font, which no page
-/// holds, and the `CMap` rows at the font or at the `CMap` stream it names; so the pages are the ones
-/// whose resources reach the object, and every one of them is photographed, which leaves the
-/// object in no page of the output (A1176, `doc/adr/3996`). The validator keeps every
+/// holds; so the pages are the ones whose resources reach the font, and every one of them is
+/// photographed, which leaves the font in no page of the output (A1176, `doc/adr/3996`). The
+/// validator keeps every
 /// object it named past the places it lists (`pdf_archive::Named`), and a font written directly
 /// in a resource dictionary is reported at its page. A font an annotation's appearance reaches
 /// keeps the refusal, as an operator there does, because a photograph leaves `/Annots` (ADR
@@ -664,6 +955,104 @@ fn type3_pages(
     let objects: BTreeSet<ObjectId> = named.objects().iter().copied().collect();
     pages.extend(reaching.pages_taking(&objects, annotations_reach)?);
     Some(pages)
+}
+
+/// What a page's content and resources reach through every reference below them, for the rows of
+/// [`HELD_BY_A_PAGE`]: a colour space, a profile, a font program or an image's mask is named from
+/// places the content rows' own walk does not follow.
+struct Holding {
+    /// Every object a page reaches so, with what named it.
+    reaching: Reaching,
+    /// Every object an annotation's appearance reaches the same way, which a picture leaves.
+    annotations_reach: BTreeSet<ObjectId>,
+    /// Each page object's index.
+    index_of: BTreeMap<ObjectId, usize>,
+}
+
+impl Holding {
+    /// Both walks, and the page objects.
+    fn of(document: &Document, along: &TakenAlong) -> Self {
+        let mut annotations_reach = BTreeSet::new();
+        let mut queue: Vec<Object> = Vec::new();
+        let mut index_of = BTreeMap::new();
+        for (index, page) in Pages::new(document).every().into_iter().enumerate() {
+            let Some(page) = page else {
+                continue;
+            };
+            let staying = along.page_with(document, (index, &page.dict), false);
+            queue.extend(super::rewrite::appearance_streams(document, &staying));
+            if let Some(id) = page.id {
+                index_of.insert(id, index);
+            }
+        }
+        while let Some(next) = queue.pop() {
+            if annotations_reach.len() >= MOST_REACHED {
+                break;
+            }
+            if let Some(id) = next.as_reference()
+                && annotations_reach.insert(id)
+            {
+                queue.extend(references_of(&document.get(id)));
+            }
+        }
+        Self {
+            reaching: Reaching::with(document, From::Everything, along),
+            annotations_reach,
+            index_of,
+        }
+    }
+}
+
+/// The pages a row of [`HELD_BY_A_PAGE`] fails on, or `None` where a picture of them would leave a
+/// fault in the file or they are not all known ([`type3_pages`]' two conditions).
+fn held_pages(judgement: &pdf_archive::Judgement, holding: &Holding) -> Option<BTreeSet<usize>> {
+    let Outcome::Failed { places, total } = &judgement.outcome else {
+        return None;
+    };
+    let named = &judgement.named;
+    if named.cut_short() || (named.elsewhere() && places.len() != *total) {
+        return None;
+    }
+    let mut pages: BTreeSet<usize> = places
+        .iter()
+        .filter(|finding| finding.place.object.is_none())
+        .map(|finding| finding.place.page)
+        .collect::<Option<_>>()?;
+    let mut below: BTreeSet<ObjectId> = BTreeSet::new();
+    for &object in named.objects() {
+        match holding.index_of.get(&object) {
+            Some(&index) if OF_A_PAGE_GROUP.contains(&judgement.id) => {
+                pages.insert(index);
+            }
+            Some(_) => return None,
+            None => {
+                below.insert(object);
+            }
+        }
+    }
+    pages.extend(
+        holding
+            .reaching
+            .pages_taking(&below, &holding.annotations_reach)?,
+    );
+    (!pages.is_empty()).then_some(pages)
+}
+
+/// Every reference written in `object`, at any depth of its own arrays and dictionaries, none of
+/// them followed.
+fn references_of(object: &Object) -> Vec<Object> {
+    let mut found = Vec::new();
+    let mut inside: Vec<&Object> = vec![object];
+    while let Some(next) = inside.pop() {
+        match next {
+            Object::Reference(_) => found.push(next.clone()),
+            Object::Array(items) => inside.extend(items.iter()),
+            Object::Dictionary(dict) => inside.extend(dict.iter().map(|(_, value)| value)),
+            Object::Stream(stream) => inside.extend(stream.dict.iter().map(|(_, value)| value)),
+            _ => {}
+        }
+    }
+    found
 }
 
 /// The row whose places name a graphics state stating `/TR` (ISO 19005-2 section 6.2.5, ISO
@@ -788,10 +1177,14 @@ const MOST_REACHED: usize = 1 << 16;
 /// Every stream an annotation's appearance reaches: the appearance streams themselves (§12.5.5's
 /// Table 168) and, through each one's `/Resources`, every form `XObject`, pattern, Type 3 glyph
 /// procedure and soft mask group below them.
-fn reached_from_annotations(document: &Document) -> BTreeSet<ObjectId> {
+fn reached_from_annotations(document: &Document, along: &TakenAlong) -> BTreeSet<ObjectId> {
     let mut queue: Vec<Object> = Vec::new();
-    for page in Pages::new(document).every().into_iter().flatten() {
-        queue.extend(super::rewrite::appearance_streams(document, &page.dict));
+    for (index, page) in Pages::new(document).every().into_iter().enumerate() {
+        let Some(page) = page else {
+            continue;
+        };
+        let staying = along.page_with(document, (index, &page.dict), false);
+        queue.extend(super::rewrite::appearance_streams(document, &staying));
     }
     reached_from(document, queue)
 }

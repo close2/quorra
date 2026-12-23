@@ -64,11 +64,13 @@ use annotations_and_attachments::{
     prepare_forbidden_annotations, prepare_hidden_annotations, the_attached_files,
 };
 use appended_pages::{
-    FlagAnswers, fonts_may_be_stated, names_discarded, names_removed, packets_may_be_preserved,
-    runs_may_be_stated, stated_runs, stated_type3_widths, the_preserved_pages,
-    type3_widths_may_be_stated,
+    FlagAnswers, Unplaced, annotations_may_be_stated, fonts_may_be_stated, marks_may_go,
+    names_discarded, names_removed, packets_may_be_preserved, runs_may_be_stated, stated_runs,
+    stated_type3_widths, the_preserved_pages, type3_widths_may_be_stated,
 };
-pub(super) use appended_pages::{MOST_ATTACHMENTS_AS_PAGES, SUBTYPE_REQUIREMENTS, attached_bytes};
+pub(super) use appended_pages::{
+    MOST_ATTACHMENTS_AS_PAGES, SUBTYPE_REQUIREMENTS, attached_bytes, shown_and_removed,
+};
 pub(super) use colour_and_graphics::DEVICE_CMYK_ROWS;
 pub(super) use colour_and_graphics::{
     ASSUMED_INKS, CMYK, DefaultCmyk, Intent, ReplacedDestination, SRGB, SuppliedDestination,
@@ -246,7 +248,7 @@ const DYNAMIC_XFA_DECLINED: &str = "this document states NeedsRendering true, wh
 /// Never reported: `decide` reads a preparation's reason only for a requirement the table answers
 /// with the rewrite that preparation builds, and such a requirement is exactly what makes the
 /// preparation happen. It says so rather than borrowing another reason's sentence.
-const NOT_ASKED_FOR: &str = "no requirement this document failed asked for this construction, so \
+pub(super) const NOT_ASKED_FOR: &str = "no requirement this document failed asked for this construction, so \
      none was prepared";
 
 /// Why neither construction could be prepared for a document with no readable catalog.
@@ -617,6 +619,9 @@ pub(super) struct Prepared {
     /// says otherwise, so nothing is composed, no font is loaded and no page is measured for a
     /// document that asked for none.
     pub(super) preserved: Result<Composed, Because>,
+    /// The pages (zero-based) whose forbidden annotations' marks an appended page was to carry and
+    /// none could be written for, with the row that asked (ADR 9871).
+    pub(super) unplaced_marks: BTreeMap<usize, &'static str>,
     /// The parent tree's rebuilt keys and entries, or why none can be (`doc/adr/2674`).
     pub(super) parent_tree: Result<super::parent_tree::Rebuilt, Because>,
     /// What became of each embedded file the embedded-file requirements failed at, one entry per
@@ -661,6 +666,13 @@ pub(super) struct Prepared {
     pub(super) derived_pages_need_an_intent: bool,
 }
 
+/// Whether an appearance row admits a toggle written with no mark of its state
+/// (`Loss::FieldAppearances`), so that one is prepared: the decision asks the row that failed.
+fn blank_toggles_admitted(plan: &ArchivePlan) -> bool {
+    plan.authorised_at_any(&super::decision::APPEARANCE_ROWS)
+        .grants(Loss::FieldAppearances)
+}
+
 /// What this conversion has to write into the document's own provenance.
 ///
 /// One argument rather than three, and the three are one question: *what does a reader of this
@@ -695,6 +707,12 @@ pub(super) struct Provenance<'a> {
     /// The requirements a departure leaves failing, whose repairs are not made (`doc/rfc/0007`
     /// section 4.7).
     pub(super) departed: Option<&'a BTreeSet<&'static str>>,
+    /// The failed rows whose site keeps its pages as pictures and that nothing before that step
+    /// answered: none in a first preparation, which is what says so (ADR 9870).
+    pub(super) pictured: &'a [&'static str],
+    /// The annotations those pictures may be drawn with, where neither step before the picture
+    /// keeps their marks (ADR 9871).
+    pub(super) along: Option<&'a super::fenced::TakenAlong>,
 }
 
 /// The requirements that failed, and the device rows an output intent is prepared as where this
@@ -782,6 +800,12 @@ impl FailedRows {
         }
         // And for one the operator row may compose over the runs it writes (`doc/adr/2638`).
         if runs_may_be_stated(plan, &failed) {
+            derived_pages_need_an_intent = true;
+            failed.insert(DEVICE_GRAY_ROW);
+        }
+        // And for one listing an annotation no page could carry the marks of, or that no reader was
+        // shown (ADR 9871).
+        if annotations_may_be_stated(plan, &failed) {
             derived_pages_need_an_intent = true;
             failed.insert(DEVICE_GRAY_ROW);
         }
@@ -1004,11 +1028,11 @@ struct Surveyed {
     odd_digits: bool,
     /// The part 4 page overrides a `/DefaultRGB` is written for, or why none is.
     rgb_page_contexts: Result<Option<super::default_rgb::PageContexts>, Because>,
-    /// Whether a fenced row's pages are photographed.
-    photographs_fenced: bool,
-    /// Whether a page whose `DeviceCMYK` marks are blended under a non-zero overprint mode may be
-    /// photographed beside the `ICCBased` default, a condition of [`Self::photographs_blended`].
-    blended_beside_a_default: bool,
+    /// Whether a page whose `DeviceCMYK` marks are blended under a non-zero overprint mode is
+    /// photographed beside the `ICCBased` default.
+    photographs_blended: bool,
+    /// Whether the pages of ISO 19005-2 section 6.2.8.1's inline image row are kept as pictures.
+    smoothing_pictured: bool,
     /// Whether a run the reader draws as a number is written so.
     runs_drawn: bool,
     /// Whether an operator this reader repaired is written out.
@@ -1026,7 +1050,7 @@ impl Surveyed {
     fn of(
         plan: &ArchivePlan,
         document: &Document,
-        input: &pdf_archive::Report,
+        (input, pictured): (&pdf_archive::Report, &[&'static str]),
         failed: &BTreeSet<&'static str>,
         intent: &Result<Intent, Because>,
         (cmyk_by_supply, departed): (bool, &BTreeSet<&'static str>),
@@ -1054,35 +1078,43 @@ impl Surveyed {
         // the one intent that moves a grey the window drew (`doc/adr/4066`).
         let grey_by_default =
             wanted(Rewrite::DefaultGray) && intent.as_ref().is_ok_and(super::default_gray::beside);
-        // The pages that hold a fault of their content stream are found in the survey, so a
-        // profile that photographs them asks for it as a font rewrite does (A694 item 1).
-        let photographs_anywhere =
-            plan.authorised.grants(Loss::PageAsImage) && fonts::Gate::admits(plan.target);
-        let photographs_fenced = photographs_anywhere
-            && input
-                .failures()
-                .any(|judgement| super::fenced::ROWS.contains(&judgement.id));
-        // So are the pages holding a repair this reader made inside their content, which section
-        // 5.1 refuses and a photograph takes out of the file (`doc/adr/3557`).
-        let photographs_repaired =
-            photographs_anywhere && super::fenced::content_repaired(document, input);
-        let blended_beside_a_default = photographs_anywhere && cmyk_by_supply;
-        // A run the reader draws as a number is found in the content streams the survey reaches,
-        // where the profile authorised writing it so (`doc/adr/2638`).
-        // A row the operator's departure leaves failing asks for no write.
-        let as_drawn_for =
-            |id: &str| plan.authorised.grants(Loss::ContentAsDrawn) && !departed.contains(id);
-        let runs_drawn = as_drawn_for(super::fenced::OPERATORS)
+        // The pages a row keeps as pictures are found in the survey, so a site that names that
+        // step asks for it as a font rewrite does (A694 item 1, ADR 9870).
+        let photographs = !pictured.is_empty();
+        // A page whose `DeviceCMYK` mark is blended in four components under a non-zero overprint
+        // mode is photographed where the `ICCBased` default is written for the rest, at 2b as at
+        // part 4: the `DeviceN` default would move that page's window too (ADR 6798), and A694
+        // item 1 grants the photograph at both (`super::overprint::blended_pages`, `doc/adr/3358`,
+        // ADR 6821). Beside another row's pictures only where those left the `DeviceCMYK` row
+        // unanswered (`with_the_pictures_last` then names it): they answer it where they take its
+        // page groups (ADR 2804), and a further page this reader does not draw whole would refuse
+        // every photograph.
+        let blended_row = super::fenced::blended_row(plan.target.part());
+        let photographs_blended = cmyk_by_supply
+            && (!photographs || pictured.contains(&blended_row))
+            && plan.pictures_at(blended_row);
+        // Each of the three writes below is asked of the row it answers (ADR 9869). A run the
+        // reader draws as a number is found in the content streams the survey reaches, where the
+        // operators' row admits writing it so (`doc/adr/2638`). A row the operator's departure
+        // leaves failing asks for no write.
+        let as_drawn_at = |sites: &[&str]| {
+            sites.iter().any(|site| {
+                !departed.contains(site) && plan.authorised_at(site).grants(Loss::ContentAsDrawn)
+            })
+        };
+        let runs_drawn = as_drawn_at(&[super::fenced::OPERATORS])
             && input
                 .failures()
                 .any(|judgement| judgement.id == super::fenced::OPERATORS);
         // So is an operator this reader repaired, written out where the page draws the same
         // without it (`doc/adr/3558`).
-        let operators_drawn = as_drawn_for(pdf_archive::repairs::BASE_STANDARD)
-            && super::base_standard::operators_repaired(document, input);
+        let operators_drawn = as_drawn_at(&[
+            pdf_archive::repairs::BASE_STANDARD,
+            super::fenced::STRAY_BYTES,
+        ]) && super::base_standard::operators_repaired(document, input);
         // And an `ri` operand naming no intent ISO 32000-2 Table 69 lists, written as the one
         // §8.6.5.8 draws, before any photograph is asked for its page (A1176, `doc/adr/3997`).
-        let intents_drawn = as_drawn_for(super::fenced::RENDERING_INTENT_OPERATOR)
+        let intents_drawn = as_drawn_at(&[super::fenced::RENDERING_INTENT_OPERATOR])
             && input
                 .failures()
                 .any(|judgement| judgement.id == super::fenced::RENDERING_INTENT_OPERATOR);
@@ -1099,39 +1131,20 @@ impl Surveyed {
             || rgb_by_default
             || grey_by_default
             || cmyk_by_supply
-            || photographs_fenced
-            || photographs_repaired)
+            || photographs
+            || photographs_blended)
             .then(|| Survey::of(document));
         Self {
             odd_digits,
             rgb_page_contexts,
-            photographs_fenced,
-            blended_beside_a_default,
+            photographs_blended,
+            smoothing_pictured: pictured.contains(&super::inline_smoothing::SITE),
             runs_drawn,
             operators_drawn,
             intents_drawn,
             refused_maps,
             survey,
         }
-    }
-
-    /// Whether a page whose `DeviceCMYK` mark is blended in four components under a non-zero
-    /// overprint mode is photographed where the `ICCBased` default is written for the rest.
-    ///
-    /// At 2b as at part 4: the `DeviceN` default would move that page's window too (ADR 6798), and
-    /// A694 item 1 grants the photograph at both (`super::overprint::blended_pages`,
-    /// `doc/adr/3358`, ADR 6821). Not beside a fenced row's photographs: those answer the
-    /// `DeviceCMYK` row where they take its page groups (ADR 2804), and a further page this reader
-    /// does not draw whole would refuse every photograph. A row the inline image rewrites answered
-    /// whole takes none.
-    fn photographs_blended(
-        &self,
-        input: &pdf_archive::Report,
-        written: super::fenced::Written<'_>,
-    ) -> bool {
-        self.blended_beside_a_default
-            && !(self.photographs_fenced
-                && super::fenced::left_by_the_inline_rewrites(input, written))
     }
 }
 
@@ -1234,7 +1247,7 @@ impl ColourDefaults {
         document: &Document,
         failed: &BTreeSet<&'static str>,
         destinations: &Destinations<'_>,
-        (surveyed, photographs_blended): (&Surveyed, bool),
+        surveyed: &Surveyed,
         spare: &mut Spare,
     ) -> Self {
         let wanted = |rewrite: Rewrite| wanted_by(failed, rewrite);
@@ -1263,8 +1276,10 @@ impl ColourDefaults {
                     destinations.assumed_press,
                     surveyed.survey.as_ref(),
                     super::supplied_cmyk::Reach {
-                        zero_modes: plan.authorised.grants(Loss::OverprintMode),
-                        photographed: photographs_blended,
+                        zero_modes: plan
+                            .authorised_at(super::overprint::SITE)
+                            .grants(Loss::OverprintMode),
+                        photographed: surveyed.photographs_blended,
                     },
                     spare,
                 ) {
@@ -1391,12 +1406,15 @@ impl StreamRepairs {
         if let Ok(drawn) = &as_drawn {
             edits.take(&drawn.at);
         }
-        // Written before any page is photographed for its row, because it keeps the page's text
-        // (ADR 9855). A profile that grants the photograph and not `image-smoothing` has the
-        // photograph for its answer; one that grants neither is told the loss.
+        // Written before any page is kept as a picture for its row, because it keeps the page's text
+        // (ADR 9855). A site that names the picture and not `image-smoothing` has the picture for
+        // its answer; one that names neither is told the loss.
         let inline_smoothing = asked(
             wanted(Rewrite::InlineInterpolationOff)
-                && (plan.authorised.grants(Loss::ImageSmoothing) || !surveyed.photographs_fenced),
+                && (!surveyed.smoothing_pictured
+                    || plan
+                        .authorised_at(super::inline_smoothing::SITE)
+                        .grants(Loss::ImageSmoothing)),
             || super::inline_smoothing::write(document, survey, &edits),
         );
         if let Ok(unsmoothed) = &inline_smoothing {
@@ -1412,7 +1430,9 @@ impl StreamRepairs {
         }
         // Prepared wherever the row failed, so that a profile that does not grant the loss is told
         // which loss it is; written, recorded and kept from the photograph only where it does.
-        let type3_granted = plan.authorised.grants(Loss::Type3WidthAsDrawn);
+        let type3_granted = plan
+            .authorised_at(super::config::STATED_TYPE3_WIDTHS)
+            .grants(Loss::Type3WidthAsDrawn);
         let type3_widths = asked(wanted(Rewrite::Type3WidthRestated), || {
             let restated = super::type3_widths::restate(document, survey, &edits, spare)?;
             Ok(if type3_granted {
@@ -1803,13 +1823,9 @@ impl NamedLosses {
         // 1964).
         // An inline image's `/I` written false is the same loss and the same entry's second half
         // (`doc/questions/A978`).
-        let inline_smoothing_history = inline_smoothing.map(|unsmoothed| {
-            let citation = input
-                .failures()
-                .find(|judgement| judgement.id == super::inline_smoothing::SITE)
-                .map_or("", |judgement| judgement.citation.as_str());
-            super::inline_smoothing::history(unsmoothed, citation)
-        });
+        let inline_smoothing_history = inline_smoothing
+            .filter(|unsmoothed| unsmoothed.entries() > 0)
+            .map(|unsmoothed| super::inline_smoothing::history(unsmoothed, input));
         let smoothing_history = match (
             wanted(Rewrite::InterpolationOff)
                 .then(|| super::smoothing::history(input))
@@ -2366,12 +2382,14 @@ impl Prepared {
     }
 
     /// `photographs`' losses with those of the repairs that keep a page's text and wrote the pages
-    /// no photograph took, at a row whose other pages a photograph answers: the row costs both (`doc/adr/2638`, ADR
-    /// 9855). Every one was written only where its loss is granted.
+    /// no photograph took, at a row whose other pages a photograph answers: the row costs both
+    /// (`doc/adr/2638`, ADR 9855). One the row does not admit was written for another row, which
+    /// states it (ADR 9869).
     pub(super) fn losses_beside_photographs(
         &self,
         requirement: &str,
         photographs: super::Losses,
+        admitted: super::Authorisations,
     ) -> super::Losses {
         let drawn = self
             .as_drawn
@@ -2394,7 +2412,7 @@ impl Prepared {
             (unsmoothed, Loss::ImageSmoothing),
         ]
         .into_iter()
-        .filter_map(|(taken, loss)| taken.then_some(loss))
+        .filter_map(|(taken, loss)| (taken && admitted.grants(loss)).then_some(loss))
         .fold(photographs, super::Losses::with)
     }
 
@@ -2463,7 +2481,7 @@ impl Prepared {
         let surveyed = Surveyed::of(
             plan,
             document,
-            input,
+            (input, provenance.pictured),
             &failed,
             &destinations.intent,
             (destinations.cmyk_by_supply, departed),
@@ -2512,7 +2530,6 @@ impl Prepared {
             &surveyed,
             &mut spare,
         );
-        let photographs_blended = surveyed.photographs_blended(input, repairs.written(None));
         let ColourDefaults {
             supplied_cmyk,
             cmyk_modes_unauthorised,
@@ -2525,7 +2542,7 @@ impl Prepared {
             document,
             &failed,
             &destinations,
-            (&surveyed, photographs_blended),
+            &surveyed,
             &mut spare,
         );
         let Destinations {
@@ -2548,7 +2565,10 @@ impl Prepared {
             rejected.settle(
                 document,
                 survey.as_ref(),
-                (plan.target, plan.authorised),
+                (
+                    plan.target,
+                    plan.authorised_at_any(&super::rejected_destination::ROWS),
+                ),
                 sites::inherited_copies_fit(document).is_ok(),
             );
         }
@@ -2641,7 +2661,7 @@ impl Prepared {
                 wanted(Rewrite::AppearanceDictionary).then(|| {
                     (
                         forbidden_annotations.as_ref().ok(),
-                        plan.authorised.grants(Loss::FieldAppearances),
+                        blank_toggles_admitted(plan),
                     )
                 }),
                 wanted(Rewrite::NeedAppearancesCleared) && plan.forms.construct_appearances,
@@ -2664,7 +2684,7 @@ impl Prepared {
             metrics,
             recorded: font_history,
         } = prepare_fonts(
-            plan,
+            (plan, &failed, (provenance.pictured, provenance.along)),
             document,
             &mut spare,
             wanted(Rewrite::SubstituteFontProgram) || refused_maps,
@@ -2673,7 +2693,7 @@ impl Prepared {
                 fonts_survey.as_ref().or(survey.as_ref()),
                 input,
                 repairs.written(unreferenced.as_ref()),
-                photographs_blended && supplied_cmyk.is_ok(),
+                surveyed.photographs_blended && supplied_cmyk.is_ok(),
             ),
             &standard_fonts,
         );
@@ -2747,39 +2767,62 @@ impl Prepared {
         if source.is_encrypted() && !document.is_encrypted() {
             stated_raised.push((super::NO_ENCRYPTION, 1));
         }
-        let preserved = the_preserved_pages(
-            plan,
-            document,
-            input,
+        let met_at_no_cost = rows_met_at_no_cost(
             &failed,
-            relocated_by_default,
-            properties.as_ref(),
-            fresh.as_ref(),
-            forbidden_annotations.as_ref(),
-            &flag_answers,
-            embedded_files.as_ref(),
-            intent.is_ok() || states_an_output_intent(document, catalog.as_ref()),
-            remedies,
-            stated,
-            &rows_met_at_no_cost(
-                &failed,
-                input,
-                document,
-                hidden_annotations.as_ref().ok(),
-                extra_appearance_states.as_ref().ok(),
-                actions.as_ref().ok(),
-                properties.as_ref().ok(),
-            ),
-            substitutes.as_ref().ok(),
-            as_drawn.as_ref().ok(),
-            stated_runs(plan, &failed, as_drawn.as_ref().ok()),
-            stated_type3_widths(plan, &failed, type3_widths.as_ref().ok()),
-            parent_tree.as_ref().ok(),
-            &stated_information,
-            &stated_raised,
-            provenance.decided,
-            &mut spare,
+            input,
+            document,
+            hidden_annotations.as_ref().ok(),
+            extra_appearance_states.as_ref().ok(),
+            actions.as_ref().ok(),
+            properties.as_ref().ok(),
         );
+        let preserving = |spare: &mut Spare, unplaced: &mut Unplaced| {
+            the_preserved_pages(
+                plan,
+                document,
+                input,
+                &failed,
+                relocated_by_default,
+                properties.as_ref(),
+                fresh.as_ref(),
+                forbidden_annotations.as_ref(),
+                &flag_answers,
+                embedded_files.as_ref(),
+                intent.is_ok() || states_an_output_intent(document, catalog.as_ref()),
+                remedies,
+                stated,
+                &met_at_no_cost,
+                substitutes.as_ref().ok(),
+                as_drawn.as_ref().ok(),
+                stated_runs(plan, &failed, as_drawn.as_ref().ok()),
+                stated_type3_widths(plan, &failed, type3_widths.as_ref().ok()),
+                parent_tree.as_ref().ok(),
+                &stated_information,
+                &stated_raised,
+                provenance.decided,
+                (spare, unplaced),
+            )
+        };
+        let mut unplaced = Unplaced::default();
+        let before = spare.next;
+        let mut preserved = preserving(&mut spare, &mut unplaced);
+        // Where the page the fallback marks were to go onto cannot be written, the row's last step
+        // takes them, each named with the reason, and everything else is composed without them.
+        if let Err(Because::NotBuiltYet(because)) = &preserved
+            && !unplaced.pages.is_empty()
+            && marks_may_go(plan, &failed)
+        {
+            unplaced.because = Some(because);
+            let taken = std::mem::replace(&mut spare.next, before);
+            let without = preserving(&mut spare, &mut unplaced);
+            if without.is_ok() {
+                preserved = without;
+            } else {
+                spare.next = taken;
+            }
+        } else if preserved.is_ok() {
+            unplaced.pages.clear();
+        }
         // The signed original, where the signatures' `preserve` asks it attached and the removal
         // is carried out: the bytes every signature was made over, which are `source`'s even where
         // `document` is a structure this reader rebuilt from them (ADR 9166).
@@ -2925,7 +2968,8 @@ impl Prepared {
         // entry is asked of the construction rather than of the table alone (ADR 9278).
         // A damaged font program no page shows text with leaves its descriptor, and the file's
         // history names it as it names every loss (ADR 9278, ADR 9815).
-        let unshown_programs = super::unshown_programs::found(document, input, plan.target);
+        let unshown_programs =
+            super::unshown_programs::found(document, input, plan.target, substitutes.as_ref().ok());
         let mut named_rewrites = named_rewrites::entries(
             input,
             &failed,
@@ -3399,7 +3443,7 @@ impl Prepared {
                 document,
                 plan.target,
                 forbidden_annotations.as_ref().ok(),
-                plan.authorised.grants(Loss::FieldAppearances),
+                blank_toggles_admitted(plan),
                 (&mut spare, &mut subset_names),
             )
         });
@@ -3514,6 +3558,7 @@ impl Prepared {
             embedded_files,
             constructs_field_appearances: plan.forms.construct_appearances,
             preserved,
+            unplaced_marks: unplaced.pages,
             parent_tree,
             attachments,
             attached,

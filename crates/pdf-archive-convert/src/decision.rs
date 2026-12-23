@@ -9,6 +9,7 @@
 //! the reading and [`super::prepare`] is the document; this file is a pure function from a failed
 //! requirement's identifier to one of five answers, which is what makes the table reviewable by
 //! somebody who is not reading Rust.
+use super::ArchivePlan;
 use super::prepare::{FlaglessAnnotations, Prepared};
 use super::rewrite::Rewrite;
 use pdf_archive::Judgement;
@@ -1361,6 +1362,18 @@ impl Losses {
         Self(self.0 | (1 << (loss as u64)))
     }
 
+    /// This set and `other` together.
+    #[must_use]
+    pub const fn and(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    /// The losses of this set that are not in `other`.
+    #[must_use]
+    pub const fn without(self, other: Self) -> Self {
+        Self(self.0 & !other.0)
+    }
+
     /// Whether the set holds this loss.
     #[must_use]
     pub const fn contains(self, loss: Loss) -> bool {
@@ -1613,6 +1626,15 @@ impl Authorisations {
     #[must_use]
     pub fn grants_all(self, losses: Losses) -> bool {
         losses.iter().all(|loss| self.grants(loss))
+    }
+
+    /// These authorisations with every loss of `losses` beside them.
+    #[must_use]
+    pub fn with(mut self, losses: Losses) -> Self {
+        for loss in losses.iter() {
+            self.authorise(loss);
+        }
+        self
     }
 
     /// Authorises one loss.
@@ -2597,7 +2619,7 @@ fn drew_nothing_answer(
 /// sentence.
 fn bound_names_answer(
     judgement: &Judgement,
-    authorised: Authorisations,
+    plan: &ArchivePlan,
     prepared: &Prepared,
 ) -> Option<Decision> {
     if judgement.id != super::fonts::UTF8_NAMES_ROW {
@@ -2618,37 +2640,46 @@ fn bound_names_answer(
     // is a font whose embedded program's own name the routes wrote, a Type 0 font named from its
     // descendant as ISO 32000-2 §9.7.6.1's Table 119 composes it, or an object the output no
     // longer reaches (a descriptor a route replaced, a font only a photographed page named), the
-    // row is answered by the substitution, at its losses.
+    // row is answered by the substitution, at the losses the font row asks for: a font no program
+    // is embedded for fails that row too, and a page kept as a picture is its own site's.
     let substitutes = prepared.substitutes.as_ref().ok()?;
     substitutes.font_names_restated.then(|| {
         losing(
             substitutes.losses(),
             Rewrite::SubstituteFontProgram,
-            authorised,
+            plan.authorised_by_photographs()
+                .with(plan.stopped.at(judgement.id))
+                .with(plan.stopped.at(super::fonts::EMBEDDED_PROGRAMS)),
         )
     })
 }
 
 /// The decision the table takes about one requirement the document failed.
 ///
-/// The middle stage, as a pure function of the validator's report and the caller's
-/// authorisations. **A requirement absent from [`REMEDIES`] and [`WRITER_EMITS`] is refused by
+/// The middle stage, as a pure function of the validator's report and what `plan` accepts to lose
+/// at each site ([`ArchivePlan::authorised_at`], ADR 9869). **A requirement absent from [`REMEDIES`] and [`WRITER_EMITS`] is refused by
 /// name** — never passed over, and never answered by a rewrite invented here.
 ///
-/// `answers` is the caller's authorisations and `configured`, the operator's own answer to a row
-/// where the configuration gave one; the table asks it of each rule a compound row names
+/// `answers` is the plan and `configured`, the operator's own answer to a row where the configuration gave one; the table asks it of each rule a compound row names
 /// ([`decide_as_underlying`]), because the conversion answers that rule's places with it whatever
 /// row they are reported under (ADR 2850).
 pub(super) fn decide(
     input: &pdf_archive::Report,
     judgement: &Judgement,
-    answers: (Authorisations, &dyn Fn(&'static str) -> Option<Decision>),
+    answers: (&ArchivePlan, &dyn Fn(&'static str) -> Option<Decision>),
     prepared: &Prepared,
 ) -> Decision {
     // A rewrite whose `xmpMM:History` entry the packet will not take is withdrawn however the row
     // reached it: several rows route on a preparation of their own rather than on
     // `Prepared::obstacle`, so the condition is put on the decision itself (ADR 9278).
-    let decided = decide_by_the_table(input, judgement, answers, prepared);
+    if_recorded(
+        decide_by_the_table(input, judgement, answers, prepared),
+        prepared,
+    )
+}
+
+/// `decided`, refused where the rewrite it takes needs an entry the document's packet will not hold.
+fn if_recorded(decided: Decision, prepared: &Prepared) -> Decision {
     match decided
         .rewrite()
         .and_then(|rewrite| prepared.unrecorded(rewrite))
@@ -2658,28 +2689,136 @@ pub(super) fn decide(
     }
 }
 
+/// The answer of a row whose pages were kept as pictures: `None` where this preparation kept none
+/// for it (ADR 9870).
+///
+/// **A page photographed answers a fault of its content or of what only its content draws with**,
+/// where the row's own site names that step and every page the row fails on was photographed (A694
+/// item 1, ADR 2516), with the tagging of those pages where the document states a structure tree
+/// (A707). The losses are those of the pages this row asked for.
+pub(super) fn kept_as_a_picture(
+    judgement: &Judgement,
+    plan: &ArchivePlan,
+    prepared: &Prepared,
+) -> Option<Decision> {
+    // The `DeviceCMYK` row's photographed pages are half of its answer, and its own decision
+    // carries them (`colour_and_graphics::cmyk_answer_under_part_four`, `doc/adr/3358`).
+    let substitutes = prepared.substitutes.as_ref().ok()?;
+    let of_the_marks = substitutes.of_the_marks.contains(judgement.id);
+    // A forbidden annotation leaves its page whatever holds its marks, and its row's own answer
+    // says where they are.
+    if super::prepare::SUBTYPE_REQUIREMENTS.contains(&judgement.id)
+        || super::fenced::BLENDED.contains(&judgement.id)
+        || !substitutes.fenced.contains(judgement.id)
+        || !(of_the_marks || plan.pictures_at(judgement.id))
+    {
+        return None;
+    }
+    // A fault in nothing but a forbidden annotation's marks leaves with them, as their own site
+    // answered (ADR 9871).
+    let authorised = if of_the_marks {
+        plan.authorised_at_any(&super::prepare::SUBTYPE_REQUIREMENTS)
+    } else {
+        plan.authorised_at(judgement.id)
+    };
+    // The repairs that keep a page's text stand on every page no photograph took, and the row
+    // costs both.
+    let mut losses = prepared.losses_beside_photographs(
+        judgement.id,
+        substitutes.losses_of_pictures(&[judgement.id]),
+        authorised,
+    );
+    // Section 5.1's row is answered by the photographs only for the repairs inside the
+    // content they took; a damaged stream elsewhere is still restated at its own loss, or
+    // refused by the sentence that says why it cannot be (`doc/adr/3557`).
+    if judgement.id == pdf_archive::repairs::BASE_STANDARD {
+        match base_standard_losses(prepared) {
+            Ok(taken) => losses = losses.and(taken),
+            Err(because) => return Some(Decision::Refused(because)),
+        }
+    }
+    // Section 6.1.13's content-stream row is answered by the photographs only where they
+    // took every stream no period answers, and the rest are written as reals; where that
+    // rewrite could not settle, its sentence stands (A1176, ADR 7293).
+    if judgement.id == super::fenced::VALUES
+        && let Err(because) = &prepared.integer_reals
+    {
+        return Some(Decision::Refused(because.clone()));
+    }
+    Some(if_recorded(
+        losing(losses, Rewrite::SubstituteFontProgram, authorised),
+        prepared,
+    ))
+}
+
+/// Whether every place `judgement` failed left the file with a page kept as a picture for a fault of
+/// another row, which costs nothing past that picture.
+///
+/// **A page group a photograph takes off its page needs no default** (ADR 2804): ISO 19005-2
+/// section 6.2.10 and ISO 19005-4 section 6.2.10 judge a transparency group's `CS`, and a
+/// photographed page is written without its `/Group` (ISO 32000-2 §11.6.6's group attributes
+/// describe how the content that went was composited). **A TrueType font a photograph takes out of
+/// the file needs no route** (ADR 3193): ISO 19005-2 section 6.2.11.6 and ISO 19005-4 section
+/// 6.2.10.6 judge the fonts a file holds, and a font whose every route ran through a photographed
+/// page's resources is in no object of the output. **A digit missing in a stream only photographed
+/// pages named** leaves no stream for the repair to write into
+/// (`super::hexadecimal::Completed::leaving_out`, `doc/adr/2640`), as an inline image there leaves
+/// none for its `/I` or its LZW data; and a font no face could be keyed to that only such pages show
+/// goes with them.
+fn gone_with_a_photograph(judgement: &Judgement, prepared: &Prepared) -> bool {
+    let Ok(substitutes) = prepared.substitutes.as_ref() else {
+        return false;
+    };
+    (PAGE_GROUP_ROWS.contains(&judgement.id)
+        && only_on_photographed_page_groups(judgement, substitutes))
+        || (TRUETYPE_ROUTE_ROWS.contains(&judgement.id)
+            && only_on_fonts_photographed_away(judgement, substitutes))
+        || prepared.owed.unshown_programs.all_gone(judgement)
+        || prepared.only_on_photographed_pages(judgement.id)
+        || ([
+            super::fonts::EMBEDDED_PROGRAMS,
+            super::fonts::DESCENDANT_ROW,
+        ]
+        .contains(&judgement.id)
+            && substitutes.only_on_photographed_pages())
+}
+
+/// What the row `id` accepts to lose.
+///
+/// Two rows are answered by a rewrite another row asked for and answered: an embedded face reaches
+/// the descendant row's fonts too, and where the font row failed as well its decision asks for
+/// every face's loss; and an annotation taken out for its subtype leaves no appearance to state.
+fn accepted_at(input: &pdf_archive::Report, id: &str, plan: &ArchivePlan) -> Authorisations {
+    let own = plan.authorised_at(id);
+    if id == super::fonts::DESCENDANT_ROW
+        && input
+            .failures()
+            .any(|judgement| judgement.id == super::fonts::EMBEDDED_PROGRAMS)
+    {
+        own.with(plan.stopped.at(super::fonts::EMBEDDED_PROGRAMS))
+    } else if APPEARANCE_ROWS.contains(&id) {
+        let removed = super::prepare::SUBTYPE_REQUIREMENTS
+            .iter()
+            .any(|site| plan.stopped.at(site).contains(Loss::ForbiddenAnnotation));
+        if removed {
+            own.with(Losses::one(Loss::ForbiddenAnnotation))
+        } else {
+            own
+        }
+    } else {
+        own
+    }
+}
+
 /// [`decide`]'s answer before the condition every recorded rewrite carries is put on it.
 fn decide_by_the_table(
     input: &pdf_archive::Report,
     judgement: &Judgement,
-    (authorised, configured): (Authorisations, &dyn Fn(&'static str) -> Option<Decision>),
+    (plan, configured): (&ArchivePlan, &dyn Fn(&'static str) -> Option<Decision>),
     prepared: &Prepared,
 ) -> Decision {
-    // **A page photographed answers a fault of its content stream** where the profile authorised
-    // `page-as-image` and every page the row fails on was photographed (A694 item 1, ADR 2516),
-    // with the tagging of those pages where the document states a structure tree (A707).
-    // The row keeps its refusal below otherwise: `as-shown` and a caller who authorised nothing
-    // are refused by the fence's sentence.
-    //
-    // The same answer for a repair every one of whose places was in a content stream the
-    // photographs took off its page, so that no stream is left for the repair to write into
-    // (`Prepared::only_on_photographed_pages`, `doc/adr/2640`, ADR 9855).
-    // **A page group a photograph takes off its page needs no default** (ADR 2804): ISO 19005-2
-    // section 6.2.10 and ISO 19005-4 section 6.2.10 judge a transparency group's `CS`, and a
-    // photographed page is written without its `/Group` (ISO 32000-2 §11.6.6's group attributes
-    // describe how the content that went was composited). Where every place the row fails is the
-    // `/Group` of a page photographed for another row, the photograph answers it at the losses it
-    // already takes, and no `/DefaultCMYK` is written for a group that is no longer there.
+    // The picture of this row's own pages is asked before this table (`kept_as_a_picture`).
+    let authorised = accepted_at(input, judgement.id, plan);
     // **An unrecognised intent is written as the one §8.6.5.8 draws** before its page is
     // photographed, the cleaner remedy the owner's answer A1176 asks for first (`doc/adr/3997`).
     let only_photographed = prepared.only_on_photographed_pages(judgement.id);
@@ -2689,62 +2828,16 @@ fn decide_by_the_table(
     {
         return written;
     }
-    if PAGE_GROUP_ROWS.contains(&judgement.id)
+    if gone_with_a_photograph(judgement, prepared)
         && let Ok(substitutes) = prepared.substitutes.as_ref()
-        && only_on_photographed_page_groups(judgement, substitutes)
     {
         return losing(
             substitutes.photograph_losses(),
             Rewrite::SubstituteFontProgram,
-            authorised,
+            plan.authorised_by_photographs(),
         );
     }
-    // **A TrueType font a photograph takes out of the file needs no route** (ADR 3193): ISO
-    // 19005-2 section 6.2.11.6 and ISO 19005-4 section 6.2.10.6 judge the fonts a file holds, and
-    // a font whose every route ran through a photographed page's resources is in no object of the
-    // output. Where every place the row fails is such a font, the photograph answers it at the
-    // losses it already takes, as it answers a page's `/Group`.
-    if TRUETYPE_ROUTE_ROWS.contains(&judgement.id)
-        && let Ok(substitutes) = prepared.substitutes.as_ref()
-        && only_on_fonts_photographed_away(judgement, substitutes)
-    {
-        return losing(
-            substitutes.photograph_losses(),
-            Rewrite::SubstituteFontProgram,
-            authorised,
-        );
-    }
-    // The `DeviceCMYK` row's photographed pages are half of its answer, and its own decision
-    // carries them (`colour_and_graphics::cmyk_answer_under_part_four`, `doc/adr/3358`).
-    if authorised.grants(Loss::PageAsImage)
-        && !super::fenced::BLENDED.contains(&judgement.id)
-        && let Ok(substitutes) = prepared.substitutes.as_ref()
-        && (substitutes.fenced.contains(judgement.id) || only_photographed)
-    {
-        // The repairs that keep a page's text stand on every page no photograph took, and the row
-        // costs both.
-        let mut losses =
-            prepared.losses_beside_photographs(judgement.id, substitutes.photograph_losses());
-        // Section 5.1's row is answered by the photographs only for the repairs inside the
-        // content they took; a damaged stream elsewhere is still restated at its own loss, or
-        // refused by the sentence that says why it cannot be (`doc/adr/3557`).
-        if judgement.id == pdf_archive::repairs::BASE_STANDARD {
-            match base_standard_losses(prepared) {
-                Ok(taken) => losses = taken.iter().fold(losses, Losses::with),
-                Err(because) => return Decision::Refused(because),
-            }
-        }
-        // Section 6.1.13's content-stream row is answered by the photographs only where they
-        // took every stream no period answers, and the rest are written as reals; where that
-        // rewrite could not settle, its sentence stands (A1176, ADR 7293).
-        if judgement.id == super::fenced::VALUES
-            && let Err(because) = &prepared.integer_reals
-        {
-            return Decision::Refused(because.clone());
-        }
-        return losing(losses, Rewrite::SubstituteFontProgram, authorised);
-    }
-    if let Some(answered) = bound_names_answer(judgement, authorised, prepared) {
+    if let Some(answered) = bound_names_answer(judgement, plan, prepared) {
         return answered;
     }
     if WRITER_EMITS.contains(&judgement.id) {
@@ -2778,7 +2871,7 @@ fn decide_by_the_table(
     if let Some(answered) = drew_nothing_answer(judgement, configured, prepared) {
         return answered;
     }
-    if let Some(answered) = integer_reals_answer(judgement, authorised, prepared) {
+    if let Some(answered) = integer_reals_answer(judgement, (plan, authorised), prepared) {
         return answered;
     }
     let Some(remedy) = REMEDIES
@@ -2788,7 +2881,7 @@ fn decide_by_the_table(
         return Decision::Refused(refusal_by_name(judgement.id));
     };
     if let Answer::AsUnderlying(rules) = remedy.answer {
-        return decide_as_underlying(input, rules, (authorised, configured), prepared);
+        return decide_as_underlying(input, rules, (plan, configured), prepared);
     }
     row_answer(judgement.id, remedy.answer, authorised, prepared)
 }
@@ -2835,7 +2928,7 @@ fn only_the_trailer_is_past_a_limit(judgement: &Judgement) -> bool {
 /// through [`REMEDIES`]: by the photographs, or, for the objects' row, through the reader's log.
 fn integer_reals_answer(
     judgement: &Judgement,
-    authorised: Authorisations,
+    (plan, authorised): (&ArchivePlan, Authorisations),
     prepared: &Prepared,
 ) -> Option<Decision> {
     // Where every stream stating a value past one of the row's bounds was taken off its page by a
@@ -2850,7 +2943,7 @@ fn integer_reals_answer(
         return Some(losing(
             substitutes.photograph_losses(),
             Rewrite::SubstituteFontProgram,
-            authorised,
+            plan.authorised_by_photographs(),
         ));
     }
     // **The objects' row, where the reader's log is all that fails it.** A content stream's
@@ -2888,7 +2981,7 @@ fn integer_reals_answer(
 fn decide_as_underlying(
     input: &pdf_archive::Report,
     rules: &[&str],
-    (authorised, configured): (Authorisations, &dyn Fn(&'static str) -> Option<Decision>),
+    (plan, configured): (&ArchivePlan, &dyn Fn(&'static str) -> Option<Decision>),
     prepared: &Prepared,
 ) -> Decision {
     let mut best: Option<Decision> = None;
@@ -2908,8 +3001,10 @@ fn decide_as_underlying(
         if matches!(remedy.answer, Answer::AsUnderlying(_)) {
             continue;
         }
-        let decision = configured(judgement.id)
-            .unwrap_or_else(|| answer_of(remedy.answer, authorised, prepared));
+        let decision = configured(judgement.id).unwrap_or_else(|| {
+            let authorised = accepted_at(input, judgement.id, plan);
+            answer_of(remedy.answer, authorised, prepared)
+        });
         if best
             .as_ref()
             .is_none_or(|held| constraint(&decision) > constraint(held))

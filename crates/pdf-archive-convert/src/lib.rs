@@ -209,6 +209,7 @@ mod sfnt_format;
 mod shown_alternates;
 mod shown_fonts;
 mod signatures;
+mod site_answers;
 mod sites;
 mod smoothing;
 mod spot_separation;
@@ -254,10 +255,10 @@ pub use boundaries::RemovedBoundary;
 pub use census::{Kind, Standing, census, standing, unconsidered};
 pub use cmaps::EmbeddedCMap;
 pub use config::{
-    AnnotationFlagAnswers, ConfigError, Configuration, Coverage, Departure, Derivation,
-    Kind as RemedyKind, Original, Placement, Preservation, Resolution, RoleMapPreset, Site,
-    SiteRefusal, SiteShape, Skipped, Statement, Supplied, Supply, UNTRUSTED_INPUT_WARNING, Unbuilt,
-    Unmapped, Winner, WriteModeSource, sites,
+    AdmittedElsewhere, AnnotationFlagAnswers, ConfigError, Configuration, Coverage, Departure,
+    Derivation, Kind as RemedyKind, Original, Placement, Preservation, Resolution, RoleMapPreset,
+    Site, SiteRefusal, SiteShape, Skipped, Statement, Supplied, Supply, UNTRUSTED_INPUT_WARNING,
+    Unbuilt, Unmapped, Winner, WriteModeSource, sites,
 };
 pub use decision::{
     Authorisations, Because, Cause, Conditional, Decision, Loss, Losses, answered, conditional,
@@ -287,11 +288,12 @@ pub use recovered::{NotHeld, PartlyRead, RecoveredCatalog, RecoveredStructure, S
 pub use report::{
     Achieved, Again, AttachmentAnswer, AttachmentOutcome, Conversion, ConvertedTo, Decided,
     Departed, DepartureOutcome, Derived, DerivedOutcome, Listed, NotChecked, Preserved, Resolved,
-    SetIn, SignatureDecision, StatementPage, SuppliedFact, Tolerated, UnjudgedWriting,
+    SetIn, SignatureDecision, StatementPage, SuppliedFact, Tolerated, Tried, UnjudgedWriting,
     UnmappedType, Unstated,
 };
 pub use rewrite::Rewrite;
 pub use signatures::{Reached, SignatureAt, SourceSignature};
+pub use site_answers::SiteAnswers;
 pub use transcode::TranscodedImage;
 pub use transfer::{PRESERVED_TRANSFER_FUNCTION, RemovedTransferFunction};
 pub use type3_widths::RestatedType3Width;
@@ -307,7 +309,8 @@ use prepare::{
     Provenance, SUBSTITUTED_FONTS_ACTION,
 };
 pub use preserve::{
-    PLACEMENT_OF_MARKS, PLACEMENT_ON_PAGE, PRESERVED_AS_A_PAGE, PRESERVED_MARKS_AS_A_PAGE,
+    PLACEMENT_IN_A_PICTURE, PLACEMENT_OF_MARKS, PLACEMENT_ON_PAGE, PRESERVED_AS_A_PAGE,
+    PRESERVED_MARKS_AS_A_PAGE,
 };
 use remedies::Remedies;
 pub use remedies::{DERIVED_NOT_ORIGINAL, FETCHED_BY_THE_OPERATORS_TOOL, SUPPLIED_BY_THE_OPERATOR};
@@ -396,7 +399,8 @@ pub struct ArchivePlan {
     /// `doc/pdf-a-conversion-limits.md` is the case of a user whose deposit rule names one and
     /// for whom "use PDF/A-4f instead" is a restatement of their problem rather than an answer.
     pub target: Target,
-    /// What the caller has authorised this conversion to lose.
+    /// What the caller has authorised this conversion to lose wherever the document costs it: the
+    /// losses named for the conversion as a whole, and those that belong to no site.
     pub authorised: Authorisations,
     /// The ICC profile an output intent this conversion adds states as its destination profile.
     ///
@@ -474,12 +478,14 @@ pub struct ArchivePlan {
     /// Optional per-object answers for the two bounded annotation flag shapes.
     /// Without shape rows, existing site-wide authorisations and preservation apply unchanged.
     pub annotation_flags: Option<AnnotationFlagAnswers>,
-    /// The sites the caller's configuration answers `stop` though each costs a named loss.
+    /// The answers the caller's configuration gives site by site: the losses each site's own answer
+    /// admits, and the sites answered `stop` though each costs one.
     ///
-    /// [`Self::authorised`] grants a loss for the whole document and one loss may be several
-    /// sites', so a row accepting it at one site would otherwise answer the site beside it. A site
-    /// named here keeps its refusal whatever another row accepted (ADR 9554).
-    pub stopped: BTreeSet<String>,
+    /// A loss named at one site is taken there and at no other ([`Self::authorised_at`], ADR 9869).
+    /// [`Self::authorised`] grants a loss for the whole document, and a configuration states a few
+    /// there (a signature's assertion, an assumed press); a site that stops keeps its refusal
+    /// whatever was accepted for the document (ADR 9554).
+    pub stopped: SiteAnswers,
     /// The font program the caller states for each `/BaseFont` the document does not embed.
     ///
     /// **`doc/rfc/0007`'s `supply` in its oldest form** (`doc/adr/1200` section 4,
@@ -628,7 +634,7 @@ pub fn convert(
         *policy,
         budget,
     )?;
-    let conversion = run_pass(
+    let conversion = run_every_step(
         plan,
         0,
         &documents,
@@ -678,6 +684,80 @@ enum Pass {
     Round,
 }
 
+/// [`run_pass`], and where the file it wrote is refused for a row whose site keeps its page as a
+/// picture, that pass again with the picture taken.
+///
+/// The picture is the last step of its site, and a step that answered a row in the decisions and
+/// left it failing in the file has not answered it. What the first pass reports stands where the
+/// picture does not make a file either (ADR 9870).
+fn run_every_step(
+    plan: &ArchivePlan,
+    at: usize,
+    documents: &[Document],
+    sinks: &dyn Sinks,
+    report: &mut Report,
+    pass: Pass,
+    budget: &Budget,
+) -> Result<Conversion, Refusal> {
+    let mut first = report.clone();
+    let conversion = run_pass(plan, at, documents, sinks, &mut first, (pass, &[]), budget)?;
+    // A file written although it fails a row is one a departure asked for, and it stands.
+    let left = if first.outputs.len() == report.outputs.len() {
+        left_for_a_picture(plan, &conversion)
+    } else {
+        Vec::new()
+    };
+    if !left.is_empty() {
+        let mut second = report.clone();
+        let pictured = run_pass(
+            plan,
+            at,
+            documents,
+            sinks,
+            &mut second,
+            (pass, &left),
+            budget,
+        );
+        if let Ok(mut pictured) = pictured
+            && second.outputs.len() > report.outputs.len()
+        {
+            pictured.tried.extend(left.into_iter().map(|site| Tried {
+                site,
+                step: None,
+                because: STILL_FAILED_WITHOUT_A_PICTURE.to_owned(),
+            }));
+            *report = second;
+            return Ok(pictured);
+        }
+    }
+    *report = first;
+    Ok(conversion)
+}
+
+/// What the report says was tried before a picture the output's own check asked for.
+const STILL_FAILED_WITHOUT_A_PICTURE: &str = "the file written by the step before it still failed \
+     this requirement";
+
+/// The rows a refused output still fails whose site keeps the page as a picture no step has taken.
+fn left_for_a_picture(plan: &ArchivePlan, conversion: &Conversion) -> Vec<&'static str> {
+    conversion
+        .achieved
+        .iter()
+        .filter(|achieved| !achieved.conforms)
+        .flat_map(|achieved| achieved.still_failing.iter().copied())
+        .filter(|id| {
+            fenced::pictured_by_its_own_step(id)
+                && *id != fonts::EMBEDDED_PROGRAMS
+                && !fenced::BLENDED.contains(id)
+                && plan.pictures_at(id)
+                && !conversion
+                    .photographed
+                    .iter()
+                    .any(|page| page.requirements.iter().any(|row| row == id))
+        })
+        .collect()
+}
+
 /// [`convert`]'s conversion of the opened `documents[at]`, as `pass` says. The nested conversions
 /// are [`Pass::Once`] and [`Pass::Round`], so none of them converts anything again itself.
 #[expect(
@@ -692,7 +772,8 @@ fn run_pass(
     documents: &[Document],
     sinks: &dyn Sinks,
     report: &mut Report,
-    pass: Pass,
+    // The pass, and the rows a file written without a picture still failed.
+    (pass, left_failing): (Pass, &[&'static str]),
     budget: &Budget,
 ) -> Result<Conversion, Refusal> {
     let document = documents.get(at).ok_or(Refusal::NoSuchSource {
@@ -781,6 +862,10 @@ fn run_pass(
             && lowering.losses().contains(Loss::UnmappedStructureType)
     });
     let provenance = Provenance {
+        // A first preparation keeps no page as a picture (`with_the_pictures_last`), but where a file
+        // written without one was refused (`run_every_step`).
+        pictured: left_failing,
+        along: None,
         departure: departure_history.as_deref(),
         derived: derived_history.as_deref(),
         supplied: supplied_history.as_deref(),
@@ -869,16 +954,22 @@ fn run_pass(
     }
     // Stage 2: one decision per failed requirement.
     let decided_with = |provenance| {
-        decide_every_failure(
-            plan,
-            document,
-            source,
-            &input,
-            &departed_ids,
-            departures.clone(),
-            omit_identification,
+        with_the_pictures_last(
+            (plan, document),
+            |provenance: Provenance<'_>| {
+                decide_every_failure(
+                    plan,
+                    document,
+                    source,
+                    &input,
+                    &departed_ids,
+                    departures.clone(),
+                    omit_identification,
+                    provenance,
+                    &remedies,
+                )
+            },
             provenance,
-            &remedies,
         )
     };
     let (mut conversion, version, prepared) =
@@ -943,7 +1034,13 @@ fn run_pass(
                 source: plan.source,
                 page: None,
                 subject: format!("{} ({})", decided.requirement, decided.citation),
-                detail: describe_decision(decided, false),
+                detail: conversion
+                    .tried
+                    .iter()
+                    .filter(|tried| tried.site == decided.requirement)
+                    .fold(describe_decision(decided, false), |detail, tried| {
+                        format!("{detail}\n      tried too: {}", tried.sentence())
+                    }),
             });
         }
         if let Some(signed) = &conversion.signatures
@@ -1163,7 +1260,11 @@ fn decide_every_failure(
                     // place the header's decision is made.
                     let losses = lowered_losses(document);
                     if stated.major == 1 && !losses.is_empty() {
-                        decision = decision::losing(losses, Rewrite::FileHeader, plan.authorised);
+                        decision = decision::losing(
+                            losses,
+                            Rewrite::FileHeader,
+                            plan.authorised_at(header::SITE),
+                        );
                     }
                     // A loss the header takes is stated where the row granting it states it
                     // (ADR 6949).
@@ -1239,6 +1340,309 @@ fn decide_every_failure(
     }
     conversion.signatures = signature_decision(plan, &prepared);
     (conversion, version, prepared)
+}
+
+/// The rows no step before `picture:page` answered and whose site names that step, so that their
+/// pages are kept as pictures (ADR 9870).
+///
+/// The font row is not here: its faces and its pictures are one preparation, which asks for a
+/// picture only of a page showing a font no face could be keyed to. Nor is the `DeviceCMYK` row,
+/// whose pictures stand beside the default it writes (`fenced::BLENDED`) and are asked for with it
+/// unless other pages are pictured: see [`blended_beside_pictures`].
+fn rows_to_picture(plan: &ArchivePlan, conversion: &Conversion) -> Vec<&'static str> {
+    conversion
+        .decided
+        .iter()
+        .filter(|row| !row.decision.proceeds())
+        .map(|row| row.requirement)
+        .filter(|id| {
+            fenced::pictured_by_its_own_step(id)
+                && *id != fonts::EMBEDDED_PROGRAMS
+                && !fenced::BLENDED.contains(id)
+                && plan.pictures_at(id)
+        })
+        .collect()
+}
+
+/// The `DeviceCMYK` row where other rows' pictures left it unanswered and its own site names the
+/// picture, so that the pages it blends in four components are pictured beside theirs (ADR 9870).
+fn blended_beside_pictures(
+    plan: &ArchivePlan,
+    conversion: &Conversion,
+) -> impl Iterator<Item = &'static str> {
+    refused(conversion)
+        .filter(|id| fenced::BLENDED.contains(id) && plan.pictures_at(id))
+        .collect::<Vec<_>>()
+        .into_iter()
+}
+
+/// The decisions with the pages of `pictured` kept as pictures, and of every row those pictures
+/// leave unanswered in their turn, until none is added.
+fn pictured_until_answered(
+    plan: &ArchivePlan,
+    decide: &impl Fn(Provenance<'_>) -> (Conversion, Option<Version>, Prepared),
+    provenance: Provenance<'_>,
+    pictured: &mut Vec<&'static str>,
+) -> (Conversion, Option<Version>, Prepared) {
+    loop {
+        let last = decide(Provenance {
+            pictured,
+            ..provenance
+        });
+        let more: Vec<&'static str> = rows_to_picture(plan, &last.0)
+            .into_iter()
+            .chain(blended_beside_pictures(plan, &last.0))
+            .filter(|row| !pictured.contains(row))
+            .collect();
+        if more.is_empty() {
+            return last;
+        }
+        pictured.extend(more);
+    }
+}
+
+/// How many of the pages `prepared` keeps as pictures hold a fault of `row`.
+fn pages_of(prepared: &Prepared, row: &str) -> usize {
+    prepared.substitutes.as_ref().map_or(0, |substitutes| {
+        substitutes
+            .photographed
+            .iter()
+            .filter(|page| page.requirements.iter().any(|held| held == row))
+            .count()
+    })
+}
+
+/// `last`, or the decisions with the picture of each row left out that another row's pictures or its
+/// own earlier steps answer once those are taken.
+///
+/// Rows are given their pictures together, and one may have failed only because of what stood on
+/// another's page: a font no repair could be proved for while a page showing it could not be read.
+/// Its own picture would then take the text of every page it is on. Each row is therefore decided
+/// once more without its picture, and stays without where every row is still answered on no more
+/// pages. **On as many is enough to go on**: two rows one font fails hold the same pages, and taking
+/// either away alone gives none back. What came of it is taken only where it is fewer pages in the
+/// end, so a report otherwise names every row its pages were pictured for. **The row on the most
+/// pages is asked first**: a row whose pages are all among another's can go at no change, and the
+/// larger one could then not, though it alone would have given pages back.
+///
+/// `kept` are the rows whose picture is not in question: the ones the written file still failed
+/// (`provenance.pictured`), and the ones only an annotation's marks hold, which leave with the marks
+/// whoever else asked for the page. A document with one picture or one row has nothing to give back
+/// and is decided no further.
+fn with_the_fewest_pictures(
+    decide: &impl Fn(Provenance<'_>) -> (Conversion, Option<Version>, Prepared),
+    provenance: Provenance<'_>,
+    last: (Conversion, Option<Version>, Prepared),
+    pictured: &mut Vec<&'static str>,
+) -> (Conversion, Option<Version>, Prepared) {
+    let pages = |decided: &(Conversion, Option<Version>, Prepared)| {
+        decided
+            .2
+            .substitutes
+            .as_ref()
+            .map_or(0, |substitutes| substitutes.photographed.len())
+    };
+    if refused(&last.0).next().is_some() {
+        return last;
+    }
+    let kept = |row: &&'static str| {
+        provenance.pictured.contains(row)
+            || provenance.along.is_some_and(|along| {
+                along.of_the_marks.contains(row) || along.unplaced.values().any(|site| site == row)
+            })
+    };
+    let stated = pages(&last);
+    let mut fewest: Option<(Conversion, Option<Version>, Prepared)> = None;
+    let mut rows = pictured.clone();
+    let mut asked: Vec<&'static str> = pictured.iter().copied().filter(|row| !kept(row)).collect();
+    asked.sort_by_cached_key(|row| std::cmp::Reverse(pages_of(&last.2, row)));
+    for row in asked {
+        let held = fewest.as_ref().map_or(stated, pages);
+        if held < 2 || rows.len() < 2 {
+            break;
+        }
+        let without: Vec<&'static str> = rows.iter().copied().filter(|kept| *kept != row).collect();
+        let fewer = decide(Provenance {
+            pictured: &without,
+            ..provenance
+        });
+        if refused(&fewer.0).next().is_none()
+            && pages(&fewer) <= held
+            && fewer.2.unplaced_marks.len() <= last.2.unplaced_marks.len()
+        {
+            fewest = Some(fewer);
+            rows = without;
+        }
+    }
+    match fewest {
+        Some(fewest) if pages(&fewest) < stated => {
+            *pictured = rows;
+            fewest
+        }
+        _ => last,
+    }
+}
+
+/// The failed rows a picture answers whose own site keeps none and which nothing answered.
+fn rows_of_the_marks(plan: &ArchivePlan, conversion: &Conversion) -> Vec<&'static str> {
+    refused(conversion)
+        .filter(|id| {
+            fenced::pictured_by_its_own_step(id)
+                && *id != fonts::EMBEDDED_PROGRAMS
+                && !fenced::BLENDED.contains(id)
+                && !plan.pictures_at(id)
+        })
+        .collect()
+}
+
+/// The rows nothing answered.
+fn refused(conversion: &Conversion) -> impl Iterator<Item = &'static str> {
+    conversion
+        .decided
+        .iter()
+        .filter(|row| !row.decision.proceeds())
+        .map(|row| row.requirement)
+}
+
+/// The forbidden annotations whose marks the pictures are to be drawn with (ADR 9871), or `None`
+/// where their row does not name the picture, where every page's own steps kept them and every row
+/// is answered, or where the document holds none a picture can take.
+fn marks_to_take_along(
+    (plan, document): (&ArchivePlan, &Document),
+    (conversion, _, prepared): &(Conversion, Option<Version>, Prepared),
+) -> Option<fenced::TakenAlong> {
+    let named = prepare::SUBTYPE_REQUIREMENTS
+        .into_iter()
+        .any(|site| plan.pictures_at(site));
+    let of_the_marks = rows_of_the_marks(plan, conversion);
+    let answered = of_the_marks.is_empty()
+        && rows_to_picture(plan, conversion).is_empty()
+        && prepared.unplaced_marks.is_empty();
+    if !named || answered {
+        return None;
+    }
+    let shown = prepare::shown_and_removed(
+        document,
+        plan,
+        prepared.forbidden_annotations.as_ref().ok()?,
+        prepared.hidden_annotations.as_ref().ok(),
+    );
+    (!shown.is_empty()).then(|| fenced::TakenAlong {
+        shown,
+        unplaced: prepared.unplaced_marks.clone(),
+        of_the_marks,
+    })
+}
+
+/// Whether `last` answers every row `before` did and more, or finds a page for marks it had none
+/// for.
+fn answers_more(
+    last: &(Conversion, Option<Version>, Prepared),
+    before: &(Conversion, Option<Version>, Prepared),
+) -> bool {
+    let left: BTreeSet<&str> = refused(&last.0).collect();
+    let was: BTreeSet<&str> = refused(&before.0).collect();
+    left.is_subset(&was)
+        && last.2.unplaced_marks.len() <= before.2.unplaced_marks.len()
+        && (left.len() < was.len() || last.2.unplaced_marks.len() < before.2.unplaced_marks.len())
+}
+
+/// `last`, with what each row its pictures answered said before it was given one. A row they left
+/// refused has no picture to explain.
+fn with_what_came_before(
+    mut last: (Conversion, Option<Version>, Prepared),
+    first: &Conversion,
+    pictured: &[&'static str],
+) -> (Conversion, Option<Version>, Prepared) {
+    let left: BTreeSet<&str> = refused(&last.0).collect();
+    for row in &first.decided {
+        if pictured.contains(&row.requirement)
+            && !row.decision.proceeds()
+            && !left.contains(row.requirement)
+        {
+            last.0.tried.push(Tried {
+                site: row.requirement,
+                step: None,
+                because: describe_decision(row, false),
+            });
+        }
+    }
+    last
+}
+
+/// The decisions, taken again with a page kept as a picture where nothing a site names before that
+/// step answered the document (ADR 9870).
+///
+/// **The picture is last because it keeps least**, and what the steps before it do is known only
+/// once the document has been decided without it. So a first preparation keeps no page as a picture;
+/// each row it leaves unanswered whose site names the step is then given one, and a row the pictures
+/// themselves leave unanswered (a default no longer written beside them) is asked the same until
+/// none is added. A document no site keeps as a picture is prepared once.
+///
+/// Where a picture does not answer its row either, the first decisions stand, whose sentences say
+/// what the document holds, and the report adds why the picture could not be taken.
+fn with_the_pictures_last(
+    (plan, document): (&ArchivePlan, &Document),
+    decide: impl Fn(Provenance<'_>) -> (Conversion, Option<Version>, Prepared),
+    provenance: Provenance<'_>,
+) -> (Conversion, Option<Version>, Prepared) {
+    let mut first = decide(provenance);
+    let mut pictured = provenance.pictured.to_vec();
+    for row in rows_to_picture(plan, &first.0) {
+        if !pictured.contains(&row) {
+            pictured.push(row);
+        }
+    }
+    let kept_alone = (!pictured.is_empty())
+        .then(|| pictured_until_answered(plan, &decide, provenance, &mut pictured));
+    let unanswered = kept_alone
+        .as_ref()
+        .map_or_else(Vec::new, |last| rows_to_picture(plan, &last.0));
+    // The annotations' marks are drawn into the picture only where it does not answer without them,
+    // or where the step before it had no page to put them on.
+    let before = kept_alone.as_ref().unwrap_or(&first);
+    if let Some(along) = marks_to_take_along((plan, document), before) {
+        let mut pictured = pictured.clone();
+        pictured.extend(along.unplaced.values().collect::<BTreeSet<_>>());
+        pictured.extend(&along.of_the_marks);
+        let provenance = Provenance {
+            along: Some(&along),
+            ..provenance
+        };
+        let last = pictured_until_answered(plan, &decide, provenance, &mut pictured);
+        if answers_more(&last, before) {
+            let last = with_the_fewest_pictures(&decide, provenance, last, &mut pictured);
+            return with_what_came_before(last, &first.0, &pictured);
+        }
+    }
+    let Some(last) = kept_alone else {
+        return first;
+    };
+    if unanswered.is_empty() {
+        let last = with_the_fewest_pictures(&decide, provenance, last, &mut pictured);
+        return with_what_came_before(last, &first.0, &pictured);
+    }
+    let because = last
+        .2
+        .substitutes
+        .as_ref()
+        .err()
+        .map(Because::sentence)
+        .filter(|because| *because != prepare::NOT_ASKED_FOR)
+        .unwrap_or(fenced::NO_PAGE_TAKES_IT);
+    for site in unanswered {
+        // A picture that was taken at a loss the site does not admit is refused for that loss.
+        let unauthorised = last.0.decided.iter().find(|row| {
+            row.requirement == site && matches!(row.decision, Decision::Unauthorised { .. })
+        });
+        first.0.tried.push(Tried {
+            site,
+            step: Some(config::PICTURE_PAGE),
+            because: unauthorised
+                .map_or_else(|| because.to_owned(), |row| describe_decision(row, false)),
+        });
+    }
+    first
 }
 
 /// The decisions, taken again with the document's packet replaced where this conversion has to
@@ -1339,7 +1743,8 @@ fn prepared_after_the_stated_decisions(
     }
 }
 
-/// One failed requirement's decision: the file's own answer, a derivation's appended pages, the
+/// One failed requirement's decision: the file's own answer, the picture of its pages where nothing
+/// before that step answered it ([`with_the_pictures_last`]), a derivation's appended pages, the
 /// operator's configured answer, and the decision table, in that order.
 fn decision_for(
     plan: &ArchivePlan,
@@ -1349,6 +1754,7 @@ fn decision_for(
     prepared: &Prepared,
 ) -> Decision {
     decided_by_the_file(judgement.id, prepared)
+        .or_else(|| decision::kept_as_a_picture(judgement, plan, prepared))
         .or_else(|| appended_pages(remedies, judgement.id, prepared))
         .or_else(|| configured(plan, remedies, judgement.id, prepared))
         .unwrap_or_else(|| {
@@ -1356,7 +1762,7 @@ fn decision_for(
             as_the_site_was_answered(
                 plan,
                 judgement.id,
-                decide(input, judgement, (plan.authorised, &operators), prepared),
+                decide(input, judgement, (plan, &operators), prepared),
             )
         })
 }
@@ -1370,7 +1776,7 @@ fn decision_for(
 fn as_the_site_was_answered(plan: &ArchivePlan, id: &str, decision: Decision) -> Decision {
     match decision {
         Decision::Authorised { losses, rewrite }
-            if plan.stopped.contains(id)
+            if plan.stopped.stops_at(id)
                 && config::losses_at(id)
                     .is_some_and(|own| losses.iter().any(|loss| own.contains(loss))) =>
         {
@@ -1405,14 +1811,29 @@ fn losses_decided_per_document(
         .filter_map(
             |judgement| match decision_for(plan, remedies, input, judgement, prepared) {
                 Decision::Authorised { losses, .. } => {
+                    // An appearance row answered by the annotation's removal costs what the
+                    // subtype row says of it: that row lists the annotation where its marks went,
+                    // and nothing where they stayed (ADR 9871).
+                    let losses = if decision::APPEARANCE_ROWS.contains(&judgement.id) {
+                        losses.without(Losses::one(Loss::ForbiddenAnnotation))
+                    } else {
+                        losses
+                    };
                     let own = plan
                         .preservations
                         .iter()
                         .any(|preservation| preservation.site == judgement.id);
-                    match config::granted_elsewhere(judgement.id) {
-                        Some((_, granted)) if !own => losses
-                            .contains(granted)
-                            .then(|| (judgement.id, Losses::one(granted))),
+                    match config::stated_elsewhere(judgement.id) {
+                        // The press an operator names costs its loss at these rows whatever the
+                        // borrowed row states, and that row's page is the one there is for it
+                        // (ADR 9873).
+                        Some((_, granted)) if !own => {
+                            let stated = losses
+                                .iter()
+                                .filter(|loss| *loss == granted || *loss == Loss::PressAssumed)
+                                .fold(Losses::default(), Losses::with);
+                            (!stated.is_empty()).then_some((judgement.id, stated))
+                        }
                         _ => (!losses.is_empty()).then_some((judgement.id, losses)),
                     }
                 }
@@ -1424,14 +1845,14 @@ fn losses_decided_per_document(
 
 /// The row stating `id`'s loss on the appended page, where one does: `append-statement` as its
 /// own step rather than after a keeping one, or the row that grants the loss `id`'s decision takes
-/// ([`config::granted_elsewhere`]).
+/// ([`config::stated_elsewhere`]).
 fn stated_by_its_row<'a>(plan: &'a ArchivePlan, id: &str) -> Option<&'a Preservation> {
     let own = |site: &str| {
         plan.preservations.iter().find(|preservation| {
             preservation.site == site && preservation.statement.is_some() && !preservation.by_page
         })
     };
-    own(id).or_else(|| own(config::granted_elsewhere(id)?.0))
+    own(id).or_else(|| own(config::stated_elsewhere(id)?.0))
 }
 
 /// The requirement no encrypted file meets.
@@ -2079,6 +2500,16 @@ fn unstated(
     prepared: &Prepared,
 ) -> Option<(Option<RemedyKind>, Because)> {
     let preservation = stated_by_its_row(plan, id)?;
+    // Every annotation the flag row was asked about was kept by a shape, so there is no removal to
+    // state (ADR 9872).
+    if id == in_place::PRINTABLE_AND_VISIBLE
+        && prepared
+            .hidden_annotations
+            .as_ref()
+            .is_ok_and(|hidden| hidden.at.is_empty())
+    {
+        return None;
+    }
     if config::stated_by_its_decision(id).is_some()
         && !prepared.decided_losses.iter().any(|(site, _)| *site == id)
     {
@@ -3280,7 +3711,13 @@ fn rewrites_wanted(
     // The `DeviceCMYK` row whose default is written beside photographs of the pages a mark is
     // blended in four components on carries the photographs' losses, and asks for them beside its
     // own rewrite (`doc/adr/3358`).
-    if takes(Loss::PageAsImage) {
+    // So does a picture taken only for a forbidden annotation's marks, whose row states the
+    // annotation's removal (ADR 9871).
+    let holds_marks = conversion
+        .preserved
+        .iter()
+        .any(|kept| kept.placement == PLACEMENT_IN_A_PICTURE);
+    if takes(Loss::PageAsImage) || holds_marks {
         wanted.insert(Rewrite::SubstituteFontProgram);
     }
     // A `CIDFont` whose `/CIDToGIDMap` names something other than `Identity` is answered by the

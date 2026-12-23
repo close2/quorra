@@ -270,8 +270,9 @@ The exclusions, closed, each with its reason (the ratification of each — its d
   appearances (`crates/pdf-model/src/variable_text.rs`) sit on this line, sanctioned by
   §12.7.4.3's own requirement. Four amendments, each ratified by the owner, place four
   constructions on the near side — **a page composed solely of content the document already holds**,
-  **clause-driven relocation of producer-written appearance streams**, **a page photographed as this
-  reader draws it where no reader could read its text**, and **a page laid out by a producer's own XFA
+  **clause-driven relocation of producer-written appearance streams**, **a page or a
+  document archived as the picture this reader draws of it, where nothing that keeps more meets the
+  target**, and **a page laid out by a producer's own XFA
   template** (XFA's static half stays in scope as it was). Each construction's exact boundary is in
   [`doc/scope-ratifications.md`](doc/scope-ratifications.md), read before work touches one.
 

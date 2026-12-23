@@ -5,7 +5,7 @@
 //! (`doc/adr/2889`).
 
 use super::*;
-use pdf_archive_convert::profiles::{Contribution, named};
+use pdf_archive_convert::profiles::named;
 use pdf_syntax::object::Object;
 
 const BOUNDARIES: &str = "implementation-limits/page-boundary-sizes";
@@ -14,9 +14,12 @@ const TRANSFER: &str = "graphics/no-transfer-function-in-a-graphics-state";
 
 /// What a shipped profile contributes at `target`, as the command line and a window fold it in.
 fn authorised_by(profile: &str, target: Target) -> Authorisations {
-    Contribution::read(named(profile).expect("a shipped profile").text, target)
-        .expect("a shipped profile reads")
-        .authorised
+    pdf_archive_convert::Configuration::read(
+        named(profile).expect("a shipped profile").text,
+        target,
+    )
+    .expect("a shipped profile reads")
+    .authorisations(target)
 }
 
 /// A part 2 page whose media box is `media`, written in the fixture's own thirteen bytes so that
@@ -303,7 +306,8 @@ fn an_actual_text_inside_a_content_stream_is_not_removed_here() {
     }
     .build();
     let target = Target::Four(Flavour::Plain);
-    let (report, output) = convert(&source, target, authorised_by("as-shown", target));
+    let (report, output) =
+        convert_with_plan(&source, &annotation_flags::shipped("as-shown", target));
     assert!(output.is_none());
     assert!(matches!(
         decision(&report, ACTUAL_TEXT),
@@ -359,10 +363,9 @@ fn a_transfer_functions_page_is_photographed_as_if_printed_and_stays_refused_as_
     assert!(!states_tr, "no graphics state of the output states /TR");
     assert_eq!(conversion(&report).photographed.len(), 1);
 
-    let (report, output) = convert(
+    let (report, output) = convert_with_plan(
         &an_inverting_transfer_function(),
-        target,
-        authorised_by("as-shown", target),
+        &annotation_flags::shipped("as-shown", target),
     );
     assert!(output.is_none());
     assert!(!matches!(
@@ -464,7 +467,8 @@ fn photographed_as_if_printed_and_refused_as_shown(
         "{target}: no object states /{key}"
     );
 
-    let (report, output) = convert(source, target, authorised_by("as-shown", target));
+    let (report, output) =
+        convert_with_plan(source, &annotation_flags::shipped("as-shown", target));
     assert!(output.is_none(), "{target}");
     assert!(
         !matches!(decision(&report, row), Decision::Authorised { .. }),

@@ -147,7 +147,8 @@ fn data_no_decoding_reads_is_cut_before_the_entry_and_the_filter_are_written() {
         .text;
     let config = pdf_archive_convert::Configuration::read(text, TWO_B).expect("it reads");
     let plan = ArchivePlan {
-        authorised: config.authorisations(TWO_B),
+        authorised: config.everywhere(),
+        stopped: config.stopped(TWO_B),
         ..plan_from(text, TWO_B)
     };
     let (report, output) = convert_with_plan(&source, &plan);

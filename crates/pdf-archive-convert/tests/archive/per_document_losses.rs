@@ -23,7 +23,8 @@ fn under(profile: &str, target: Target) -> ArchivePlan {
         .text;
     let config = Configuration::read(text, target).expect("it reads");
     ArchivePlan {
-        authorised: config.authorisations(target),
+        authorised: config.everywhere(),
+        stopped: config.stopped(target),
         ..plan_from(text, target)
     }
 }

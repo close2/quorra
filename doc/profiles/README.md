@@ -43,12 +43,21 @@ It was called `as-if-printed`. That name still works wherever a profile is named
 
 ## The last resort is a picture
 
-The page is drawn as this program shows it and archived as an image. A profile grants it at `fonts/font-programs-embedded`,
-as the loss `page-as-image`. Today it reaches a page that shows a font no route can carry, and a page whose content stream
-fails a rule.
+The page is drawn as this program shows it and archived as an image. A profile asks for it with the step `picture:page`, at
+each problem it wants it for: the losses are `page-as-image`, or `text-as-image` where the page's text could not be read
+anyway. It loses the page's text as text, its lines and curves as shapes, and what a structure tree or a layer said of it.
 
-**Owed**: the picture for every other problem that sits on a page, as a step a profile can name at any problem; and the
-picture of a whole document whose problem sits on no page. Until then such a problem is a `stop` in every profile.
+It is always the last step. The converter first decides the whole document without it, and takes pictures only of the pages
+whose problem no earlier step answered. It is taken only for a problem that names it, and never where a problem says `stop`.
+The report says, for each such problem, what was tried before and why that did not do.
+
+It answers a problem that sits in a page's content or in what only that content draws with. A problem that sits nowhere on a
+page (the file's structure, its metadata) is not answered by it, and a profile naming it there does not load. At the four
+rows of an annotation PDF/A does not admit it holds the annotation's marks, where neither the page nor an appended one can.
+At PDF/A-2u and PDF/A-2a a page without text does not conform, so the step is passed over there.
+
+**Owed**: the picture of a whole document whose problem sits on no page. Until then such a problem is a `stop` where no
+other mitigation is built.
 
 A `stop` with no mitigation behind it needs its own reason, and there are few: a password nobody has, a file with no page,
 bytes that are not a PDF.
@@ -65,10 +74,21 @@ bytes that are not a PDF.
 | `preserve` | what fails the rule is kept: in place, on an appended page, or attached |
 | `derive` | a declared program makes a copy the target admits |
 | `supply` | the profile gives a value the file does not state |
+| `discard:<loss>` | one loss of the problem is taken, by the name the report gives it; the problem's other losses stop. In `try` only |
+| `picture:page` | the page is kept as a picture of itself, where no step before it worked. In `try` only, and last; at the four rows of a forbidden annotation one step may follow, for marks no picture holds |
 
 `on-failure` names a second step for an object the first cannot answer. `try` names the steps in order instead, and the first
 that works for the object is taken. A problem nobody answered takes `[profile] default`. A key no code reads is not written in
 a shipped profile.
+
+**An answer counts only at the problem it is written at.** Accepting a loss at one problem does not accept it at another,
+even where the two losses have the same name. A profile written when it did is not changed in silence: the command that reads
+it names each problem that takes nothing now though another problem accepts its loss, and the line that would accept it there.
+`quorra-transform archive --remedy-sites` prints the losses each problem can take.
+
+At `fonts/font-programs-embedded` the keys `text-as-image`, `glyphs-from-to-unicode` and `unreadable-program` are an older
+way to write `discard:<loss>`, and `discard` alone there also keeps the page of a font no route can carry as its picture.
+They still work.
 
 ## One problem, worked through: a name that is too long
 

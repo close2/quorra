@@ -1,6 +1,6 @@
 Status: complete
 Given: 2026-11-24, in conversation — transcribed by the round
-Owes: extend A1011's preserved-annotation-marks artifact rule (loss tagging-of-preserved-marks) to PDF/A-2u as well as PDF/A-2b and PDF/A-4 (keeping the refusal for Level A)
+Owes: none
 
 > Q1023: agreed
 

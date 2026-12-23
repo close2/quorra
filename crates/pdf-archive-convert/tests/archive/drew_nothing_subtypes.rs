@@ -5,7 +5,8 @@
 //! ISO 32000-2 §12.5.6.18 and Table 190 state no artwork for a `Screen` with no `/AP`; Table 306's
 //! movie dictionary with no `/Poster` displays none; a `3D` annotation's artwork is clause 13's.
 //! The window draws nothing for each, so a `preserve` that keeps what it drew appends no page.
-//! Table 306's `/Poster true` is the case the window does draw, and keeps the refusal.
+//! Table 306's `/Poster true` is the case the window does draw and no page can hold: the annotation
+//! goes, and the report says its marks went with it.
 
 use super::*;
 
@@ -74,16 +75,25 @@ fn a_subtype_this_reader_draws_nothing_for_is_removed_with_no_page() {
 }
 
 #[test]
-fn a_movie_whose_poster_comes_from_the_movie_file_keeps_the_refusal() {
+fn a_movie_whose_poster_comes_from_the_movie_file_goes_and_is_named() {
     // Table 306: "If it is the boolean value true, the poster image shall be retrieved from the
     // movie file" — a window that shows video draws it (ADR 3609), so the window did draw
-    // something, and none of it is in the file to keep.
+    // something, and none of it is anything a page of this converter's holds. The document converts
+    // without it, which `as-shown` says of this annotation alone (ADR 9871).
     let source = an_annotation("/Subtype /Movie /Movie << /F (clip.avi) /Poster true >>");
-    let (report, output) = convert_with_plan(&source, &as_shown());
-    assert!(output.is_none(), "nothing is written");
-    let Decision::Refused(Because::NotBuiltYet(because)) = decision(&report, SUBTYPE_ROW) else {
-        panic!("refused: {:?}", decision(&report, SUBTYPE_ROW));
-    };
+    let mut plan = as_shown();
+    plan.authorised.forbidden_annotation = true;
+    let (report, output) = convert_with_plan(&source, &plan);
+    let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+    assert_eq!(
+        holds(&output, Target::Two(Level::B)).verdict(),
+        Verdict::Conforms
+    );
+    let because = conversion(&report)
+        .removed_annotations
+        .first()
+        .and_then(|removed| removed.marks_not_kept)
+        .expect("the annotation is named with why its marks went");
     assert!(
         because.contains("states no normal appearance stream"),
         "{because}"

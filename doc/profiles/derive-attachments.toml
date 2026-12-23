@@ -77,6 +77,12 @@ remedy = "discard"
 [site."graphics/no-postscript-xobjects"]
 remedy = "discard"
 
+# An image whose OPI entry names the picture a prepress server would put in its place: the same loss,
+# asked at the image's own row. That row's other loss, `printed-rendition`, is named by no step here,
+# so an image that prints another picture than it shows stops (ADR 9869).
+[site."graphics/no-image-alternates-or-opi"]
+try = ["discard:postscript-for-print"]
+
 # ---------------------------------------------------------------------------------------------
 # The program. EDIT THE PATH: this is a declaration of a program on your machine, not one this
 # project ships.

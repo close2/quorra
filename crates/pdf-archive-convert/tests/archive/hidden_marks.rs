@@ -18,7 +18,8 @@ fn shipped(profile: &str, target: Target) -> ArchivePlan {
     let text = named(profile).expect("a shipped profile").text;
     let config = Configuration::read(text, target).expect("it reads");
     ArchivePlan {
-        authorised: config.authorisations(target),
+        authorised: config.everywhere(),
+        stopped: config.stopped(target),
         ..plan_from(text, target)
     }
 }
@@ -270,10 +271,11 @@ fn marks_under_an_optional_content_group_stay_under_it() {
 #[test]
 fn marks_under_an_optional_content_group_stay_under_it_on_an_appended_page() {
     for target in TARGETS {
-        // A Square over the marks' rectangle sends them to an appended page (ADR 1123).
+        // A Square the page paints under the marks and that stays sends them to an appended page
+        // (ADR 9871).
         let source = Conforming {
             catalog: OFF.to_owned(),
-            page: "/Annots [6 0 R 9 0 R]".to_owned(),
+            page: "/Annots [9 0 R 6 0 R]".to_owned(),
             objects: vec![
                 "<< /Type /Annot /Subtype /Sound /Rect [20 30 60 70] /F 4 /OC 8 0 R \
                  /AP << /N 7 0 R >> >>"
@@ -337,11 +339,12 @@ fn the_annotations_blend_mode_goes_with_its_marks() {
 
 #[test]
 fn marks_over_an_annotation_this_conversion_shows_take_an_appended_page() {
-    // ADR 1123: marks in the page's content go under every annotation that stays, and
+    // ADR 9871: marks in the page's content go under every annotation that stays, and the page
+    // lists this square before the sound, so the sound's marks are painted over it;
     // `keep-everything` shows the Hidden square over the same rectangle in the same conversion.
     for target in TARGETS {
         let source = Conforming {
-            page: "/Annots [6 0 R 8 0 R]".to_owned(),
+            page: "/Annots [8 0 R 6 0 R]".to_owned(),
             objects: vec![
                 "<< /Type /Annot /Subtype /Sound /Rect [20 30 60 70] /F 4 /AP << /N 7 0 R >> >>"
                     .to_owned(),

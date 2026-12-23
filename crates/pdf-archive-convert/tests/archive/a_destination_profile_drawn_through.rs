@@ -291,7 +291,8 @@ fn each_shipped_profile_answers_as_the_owner_gave() {
     for shipped in SHIPPED {
         let config = Configuration::read(shipped.text, target).expect("it reads");
         let plan = ArchivePlan {
-            authorised: config.authorisations(target),
+            authorised: config.everywhere(),
+            stopped: config.stopped(target),
             ..plan_from(shipped.text, target)
         };
         for (class, converts) in [

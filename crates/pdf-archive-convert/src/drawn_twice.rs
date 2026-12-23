@@ -44,6 +44,10 @@ const MOST_PIXELS: u64 = 1 << 26;
 const NO_SECOND_FILE: &str = "the document could not be written a second time without the \
      function, so there is nothing to compare the page with";
 
+/// Why no page is compared where the pages that draw through a function are not known.
+const PAGES_NOT_KNOWN: &str = "which pages draw through the function is not known, because the walk \
+     that finds them stopped at 4194304 names of objects";
+
 /// Why a page past [`MOST_PAGES`] was not drawn.
 const PAST_THE_PAGES: &str = "more pages than the 256 this conversion draws both ways reach a \
      transfer function";
@@ -185,8 +189,27 @@ pub(super) fn compared(
     functions: &TransferFunctions,
     evidence: TransferEvidence,
 ) -> Comparison {
-    let mut out = Comparison::default();
     let reaching = super::fenced::Reaching::of(document, super::fenced::From::Drawn);
+    compared_on(document, functions, evidence, &reaching)
+}
+
+/// [`compared`] on the pages `reaching` says a function is on.
+fn compared_on(
+    document: &Document,
+    functions: &TransferFunctions,
+    evidence: TransferEvidence,
+    reaching: &super::fenced::Reaching,
+) -> Comparison {
+    let mut out = Comparison::default();
+    if reaching.cut {
+        out.named = (1..=Pages::new(document).len())
+            .map(|page| PageDrawnTwice {
+                page,
+                found: WithoutTheFunction::NotDrawn(PAGES_NOT_KNOWN),
+            })
+            .collect();
+        return out;
+    }
     let reached: BTreeSet<usize> =
         reaching.pages(functions.removed().iter().map(|removed| removed.state));
     if reached.is_empty() {
@@ -326,6 +349,55 @@ fn drawn(list: &DisplayList, pixels_left: u64) -> Result<Raster, &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_walk_that_stopped_says_no_page_was_compared_and_not_that_none_reaches_a_function() {
+        // One page whose resources name a form, and a walk that may keep no name at all.
+        let mut pdf = String::from("%PDF-1.7\n");
+        let mut at = Vec::new();
+        for body in [
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] /Resources << /ExtGState << /G 4 0 R \
+             >> >> >>",
+            "<< /Type /ExtGState /TR 5 0 R >>",
+        ] {
+            at.push(pdf.len());
+            let _ = write!(pdf, "{} 0 obj\n{body}\nendobj\n", at.len());
+        }
+        let table = pdf.len();
+        pdf.push_str("xref\n0 5\n0000000000 65535 f \n");
+        for place in at {
+            let _ = writeln!(pdf, "{place:010} 00000 n ");
+        }
+        let _ = write!(
+            pdf,
+            "trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n{table}\n%%EOF\n"
+        );
+        let document = Document::open(pdf.into_bytes()).expect("it opens");
+        let within = |most| {
+            super::super::fenced::Reaching::within(
+                &document,
+                super::super::fenced::From::Drawn,
+                &super::super::fenced::TakenAlong::default(),
+                most,
+            )
+        };
+        assert!(!within(usize::MAX).cut, "a walk with room goes to its end");
+        let comparison = compared_on(
+            &document,
+            &TransferFunctions::default(),
+            TransferEvidence::Always,
+            &within(0),
+        );
+        assert_eq!(
+            comparison.history(),
+            format!(
+                "; drawn at 72 pixels an inch with the function and without it: page 1 was not \
+                 compared: {PAGES_NOT_KNOWN}"
+            )
+        );
+    }
 
     /// A page not drawn is said beside the ones that were, and under `when-it-changes` the pages
     /// that are the same are counted (`doc/pdf-a-conversion-limits.md` section 4.8).

@@ -89,8 +89,9 @@ fn shapes_keep_visible_marks_and_remove_hidden_ones_in_the_same_document() {
 
 #[test]
 fn shapes_refuse_ambiguous_flags_even_if_global_removal_is_authorised() {
-    // 256 and 258 set ToggleNoView, whose screen state is the pointer's; -1 sets every bit.
-    for flags in [256, 258, -1] {
+    // 256 is hidden-on-hover, which these shapes do not name; -1 sets every bit and is no set of
+    // flags Table 167 defines.
+    for flags in [256, -1] {
         let source = an_annotation_stating(&flags.to_string(), "<< /N 7 0 R >>");
         let mut plan = plan_from(SHAPES, Target::Four(Flavour::Plain));
         plan.authorised.hidden_annotation = true;
@@ -237,7 +238,7 @@ fn linked_annotations_are_refused_before_mixed_writes() {
     }
 }
 
-fn raster(bytes: &[u8]) -> pdf_render::Raster {
+pub(super) fn raster(bytes: &[u8]) -> pdf_render::Raster {
     use pdf_render::Rasterizer as _;
     let document = Document::open_with_limits(bytes.to_vec(), Limits::DEFAULT).expect("document");
     let page = pdf_model::Pages::new(&document).get(0).expect("page");
@@ -284,15 +285,12 @@ fn shown_profile_keeps_the_actual_page_at_rest() {
 }
 
 #[test]
-fn shown_profile_distinguishes_absent_flags_from_malformed_values() {
+fn shown_profile_reads_a_malformed_flags_entry_as_the_window_does_as_none() {
+    // Table 166 makes `/F` an integer whose default is 0. A value of another type states no flags,
+    // the window draws the annotation, and section 6.3.2 has the entry written (ADR 9872).
     let target = Target::Four(Flavour::Plain);
     let shipped = include_str!("../../../../doc/profiles/as-shown.toml");
-    for (entry, permitted) in [
-        ("", true),
-        ("/F null", true),
-        ("/F true", false),
-        ("/F /Unknown", false),
-    ] {
+    for entry in ["", "/F null", "/F true", "/F /Unknown"] {
         // With an appearance stream, because without one ISO 32000-2 Table 167 ignores the Print
         // flag and the absent entry decides itself at part 4 (A2235, ADR 6198).
         let source = Conforming {
@@ -309,34 +307,13 @@ fn shown_profile_distinguishes_absent_flags_from_malformed_values() {
         let mut plan = plan_from(shipped, target);
         plan.authorised.hidden_annotation = true;
         let (report, output) = convert_with_plan(&source, &plan);
+        let output = output.unwrap_or_else(|| panic!("{entry}: {}", conversion(&report).render()));
         assert_eq!(
-            output.is_some(),
-            permitted,
-            "{entry}: {}",
-            conversion(&report).render()
+            holds(&output, target).verdict(),
+            Verdict::Conforms,
+            "{entry}"
         );
-        if let Some(output) = output {
-            assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
-            let document = Document::open_with_limits(output, Limits::DEFAULT).expect("output");
-            let page = pdf_model::Pages::new(&document).get(0).expect("page");
-            let annotations = document.get_key(&page.dict, "Annots");
-            let annotation = document.resolve(
-                annotations
-                    .as_array()
-                    .expect("annotations")
-                    .first()
-                    .expect("annotation"),
-            );
-            assert_eq!(
-                document.get_key(annotation.as_dict().expect("annotation"), "F"),
-                Object::Integer(4)
-            );
-        } else {
-            assert!(matches!(
-                decision(&report, "annotations/flags-entry-present"),
-                Decision::Refused(_)
-            ));
-        }
+        assert_eq!(flags_written(&output), [Object::Integer(4)], "{entry}");
         if entry.is_empty() {
             assert!(
                 convert_with_plan(&source, &plan_from(SHAPES, target))
@@ -571,13 +548,14 @@ fn as_if_printed(target: Target) -> pdf_archive_convert::ArchivePlan {
 
 /// The plan the shipped profile `name` makes for `target`, with the authorisations its `discard`
 /// steps stand for.
-fn shipped(name: &str, target: Target) -> pdf_archive_convert::ArchivePlan {
+pub(super) fn shipped(name: &str, target: Target) -> pdf_archive_convert::ArchivePlan {
     let text = pdf_archive_convert::profiles::named(name)
         .expect("a shipped profile")
         .text;
     let config = Configuration::read(text, target).expect("it reads");
     pdf_archive_convert::ArchivePlan {
-        authorised: config.authorisations(target),
+        authorised: config.everywhere(),
+        stopped: config.stopped(target),
         ..plan_from(text, target)
     }
 }
@@ -904,7 +882,8 @@ fn the_shape_answered_with_discard_or_stop_is_removed_or_refused() {
         convert_with_plan(
             &source,
             &pdf_archive_convert::ArchivePlan {
-                authorised: config.authorisations(target),
+                authorised: config.everywhere(),
+                stopped: config.stopped(target),
                 ..plan_from(&text, target)
             },
         )
@@ -945,13 +924,11 @@ fn a_popup_kept_off_the_screen_leaves_with_the_hidden_annotation_it_belongs_to()
 
 #[test]
 fn a_shape_that_keeps_costs_no_document_the_conversion_the_site_s_removal_gave_it() {
-    // 258 is Hidden with ToggleNoView, outside every shape. Under a site that stops, `as-shown`
-    // refuses it; under one that discards it goes, as it went before a shape was named (ADR 9848).
+    // -1 is no set of flags Table 167 defines, so it is outside every shape. Under a site that stops,
+    // `as-shown` refuses it; under one that discards it goes, as it goes where no shape is named
+    // (ADR 9848).
     for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
-        let source = squares(
-            target,
-            &[(0, "/Subtype /Square"), (258, "/Subtype /Square")],
-        );
+        let source = squares(target, &[(0, "/Subtype /Square"), (-1, "/Subtype /Square")]);
         let (report, output) = convert_with_plan(&source, &shipped("at-least-a-scan", target));
         let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
         assert_eq!(flags_written(&output), [Object::Integer(4)], "{target}");
@@ -974,12 +951,13 @@ fn expected<'a>(flags: i64, site: &'a str, shapes: [Option<&'a str>; 4]) -> Opti
     }
     let shape = if print && !hidden && no_view {
         // A configuration that does not name the shape has it where it was: with what is hidden,
-        // or outside every shape where ToggleNoView is set.
-        on_screen.or(if toggles { None } else { at_rest })
-    } else if toggles {
-        if print && !hidden { on_hover } else { None }
+        // whatever ToggleNoView says of the pointer.
+        on_screen.or(at_rest)
     } else if hidden || no_view {
         at_rest
+    } else if toggles {
+        // Drawn at rest, whether it prints or not.
+        on_hover
     } else {
         nonprinting
     };
@@ -1036,7 +1014,8 @@ fn every_combination_of_flags_has_its_shapes_answer_or_the_sites() {
                     let text = rows.concat();
                     let config = Configuration::read(&text, target).expect("it reads");
                     let plan = pdf_archive_convert::ArchivePlan {
-                        authorised: config.authorisations(target),
+                        authorised: config.everywhere(),
+                        stopped: config.stopped(target),
                         ..plan_from(&text, target)
                     };
                     for (flags, source) in every_flags.iter().zip(&sources) {
@@ -1147,5 +1126,79 @@ fn a_history_that_takes_no_entry_costs_the_annotation_and_not_the_document() {
             assert_eq!(removed.len(), 1, "{at}: {text}");
             assert_eq!(removed.first().and_then(|row| row.flags), Some(36), "{at}");
         }
+    }
+}
+
+#[test]
+fn an_annotation_hidden_under_the_pointer_alone_stays_whether_it_prints_or_not() {
+    // ISO 32000-2 Table 167 has ToggleNoView (256) "invert the interpretation of the NoView flag for
+    // annotation selection and mouse hovering": with NoView clear the window draws the annotation at
+    // rest, whatever Print says of paper. It stays, written 4, and the hiding is named (ADR 9872).
+    for profile in ["as-shown", "at-least-a-scan", "state-every-loss"] {
+        for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
+            let at = format!("{profile} {target}");
+            let source = squares(target, &[(256, "/Subtype /Square")]);
+            let (report, output) = convert_with_plan(&source, &shipped(profile, target));
+            let text = conversion(&report).render();
+            let output = output.unwrap_or_else(|| panic!("{at}: {text}"));
+            assert_eq!(holds(&output, target).verdict(), Verdict::Conforms, "{at}");
+            assert_eq!(flags_written(&output), [Object::Integer(4)], "{at}: {text}");
+            assert!(text.contains("the loss hidden-on-hover"), "{at}: {text}");
+            assert!(conversion(&report).statement.is_none(), "{at}: {text}");
+        }
+    }
+}
+
+#[test]
+fn what_the_window_draws_at_rest_decides_whatever_the_pointer_toggles() {
+    // 288 is NoView with ToggleNoView and 258 is Hidden with it: nothing is drawn at rest, so each
+    // goes as an annotation hidden at rest does, where `as-shown` stopped the document (ADR 9872).
+    for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
+        for flags in [288, 258] {
+            let source = squares(
+                target,
+                &[(4, "/Subtype /Square"), (flags, "/Subtype /Square")],
+            );
+            let (report, output) = convert_with_plan(&source, &shipped("as-shown", target));
+            let text = conversion(&report).render();
+            let output = output.unwrap_or_else(|| panic!("{flags} {target}: {text}"));
+            assert_eq!(
+                flags_written(&output),
+                [Object::Integer(4)],
+                "{flags} {target}: {text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn state_every_loss_keeps_what_the_window_drew_and_lists_what_went_alone() {
+    // /F 0 is drawn and does not print; /F 2 is Hidden. The first stays with Print set and costs
+    // nothing; the second goes, and the page names it and not the first (ADR 9872).
+    for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
+        let source = squares(target, &[(0, "/Subtype /Square"), (2, "/Subtype /Square")]);
+        let (_, output, statement) =
+            super::every_loss_stated::converted_with_statement(&source, target);
+        assert_eq!(flags_written(&output), [Object::Integer(4)], "{target}");
+        let page = super::statement::stated(&output, &statement);
+        assert!(
+            super::statement::holds_fact(&page, "Loss: hidden-annotation,"),
+            "{target}: {page}"
+        );
+        assert!(
+            super::statement::holds_fact(&page, "Failed at: object 7 0"),
+            "{target}: {page}"
+        );
+        assert!(
+            !super::statement::holds_fact(&page, "Failed at: object 6 0"),
+            "{target}: {page}"
+        );
+        // Where a shape keeps every annotation there is nothing to state, and no page.
+        let source = squares(target, &[(0, "/Subtype /Square")]);
+        let (report, output) = convert_with_plan(&source, &shipped("state-every-loss", target));
+        let text = conversion(&report).render();
+        let output = output.unwrap_or_else(|| panic!("{target}: {text}"));
+        assert_eq!(flags_written(&output), [Object::Integer(4)], "{target}");
+        assert!(conversion(&report).statement.is_none(), "{target}: {text}");
     }
 }

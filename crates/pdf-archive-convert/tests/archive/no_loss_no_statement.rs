@@ -112,7 +112,8 @@ fn a_packet_nothing_is_cut_from_is_not_laid_out() {
         let text = named(profile).expect("a shipped profile").text;
         let config = Configuration::read(text, target).expect("it reads");
         let plan = ArchivePlan {
-            authorised: config.authorisations(target),
+            authorised: config.everywhere(),
+            stopped: config.stopped(target),
             ..plan_from(text, target)
         };
         assert_nothing_stated(

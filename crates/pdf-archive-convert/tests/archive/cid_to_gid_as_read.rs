@@ -26,7 +26,7 @@ use super::{
     an_embedded_cid_font_stating, an_embedded_cid_font_stating_no_map, conversion, convert,
     decision, document_packet, font_resource, holds,
 };
-use pdf_archive_convert::profiles::{Contribution, named};
+use pdf_archive_convert::profiles::named;
 use pdf_syntax::{Document, Limits};
 use pdf_transform::Budget;
 
@@ -34,9 +34,12 @@ const TARGET: Target = Target::Four(Flavour::Plain);
 const ROW: &str = "fonts/cid-to-gid-map-present";
 
 fn authorised_by(profile: &str) -> Authorisations {
-    Contribution::read(named(profile).expect("a shipped profile").text, TARGET)
-        .expect("a shipped profile reads")
-        .authorised
+    pdf_archive_convert::Configuration::read(
+        named(profile).expect("a shipped profile").text,
+        TARGET,
+    )
+    .expect("a shipped profile reads")
+    .authorisations(TARGET)
 }
 
 /// The page as the window draws it, on the processor at 72 dpi (trap 1).

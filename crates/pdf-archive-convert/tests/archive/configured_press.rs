@@ -11,6 +11,7 @@
 //! shipped one, so the two can be told apart byte for byte.
 
 use super::*;
+use pdf_archive_convert::Configuration;
 
 #[path = "configured_press/shared.rs"]
 mod shared;
@@ -328,4 +329,41 @@ fn a_file_that_is_no_press_the_target_admits_is_refused_by_its_sentence() {
         "{}",
         sentence(&iccmax, four)
     );
+}
+
+#[test]
+fn a_press_named_over_state_every_loss_is_stated_on_the_page_with_its_profile() {
+    // Naming the press takes the loss `press-assumed` (ADR 9846), and the profile's promise is that
+    // every loss it takes is on the appended page (ADR 9873). The profile's description is the ICC
+    // file's own.
+    let target = Target::Four(Flavour::Plain);
+    let config = Configuration::read(
+        "[profile]\nbase = \"state-every-loss\"\npress = \"inks.icc\"\n",
+        target,
+    )
+    .expect("it reads");
+    let text = pdf_archive_convert::profiles::named("state-every-loss")
+        .expect("a shipped profile")
+        .text;
+    let plan = ArchivePlan {
+        authorised: config.everywhere(),
+        stopped: config.stopped(target),
+        press: Some(std::sync::Arc::from(INKS)),
+        ..plan_from(text, target)
+    };
+    let source = with_its_own_rgb_intent(Conforming::default(), "", "1 0 0 0 k 0 0 10 10 re f");
+    let (report, output) = convert_with_plan(&source, &plan);
+    let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+    let statement = conversion(&report)
+        .statement
+        .clone()
+        .unwrap_or_else(|| panic!("no page: {}", conversion(&report).render()));
+    let page = statement::stated(&output, &statement);
+    for fact in [
+        format!("Requirement: {PART_FOUR_ROW}"),
+        "Loss: press-assumed,".to_owned(),
+        "named in the operator's configuration".to_owned(),
+    ] {
+        assert!(statement::holds_fact(&page, &fact), "{fact}: {page}");
+    }
 }

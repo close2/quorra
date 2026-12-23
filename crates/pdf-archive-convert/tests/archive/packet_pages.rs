@@ -33,7 +33,8 @@ fn planned(target: Target) -> ArchivePlan {
     let config =
         pdf_archive_convert::Configuration::read(STATE_EVERY_LOSS, target).expect("it reads");
     ArchivePlan {
-        authorised: config.authorisations(target),
+        authorised: config.everywhere(),
+        stopped: config.stopped(target),
         ..plan_from(STATE_EVERY_LOSS, target)
     }
 }

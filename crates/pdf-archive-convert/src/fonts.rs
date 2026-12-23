@@ -105,7 +105,7 @@ pub use photographed::{
     DOTS_PER_INCH, FixedGroup, FixedGroups, MAX_GROUP_NAME_CHARS, MAX_GROUPS_NAMED,
     MAX_PHOTOGRAPHED_PAGES, MAX_TEXT_CHARS, PhotographedPage,
 };
-pub(super) use photographed::{Gate, elided, leaves_named};
+pub(super) use photographed::{Gate, elided, leaves_named, taken_away};
 pub(super) use truetype_cmap::ANSWERED as TRUETYPE_CMAP_ROWS;
 pub(super) use truetype_cmap::NOTDEF_ROWS as TRUETYPE_NOTDEF_ROWS;
 pub(super) use truetype_cmap::STANDARD_ROUTE_ROWS as TRUETYPE_ENCODING_ROWS;
@@ -568,6 +568,10 @@ pub struct RestatedFont {
 /// The requirement the embedding answers.
 pub(super) const EMBEDDED_PROGRAMS: &str = "fonts/font-programs-embedded";
 
+/// The row whose Type 0 fonts state no one readable `CIDFont` (ISO 32000-2 §9.7.6.1), which the
+/// embedded faces answer as they answer [`EMBEDDED_PROGRAMS`].
+pub(super) const DESCENDANT_ROW: &str = "fonts/descendant-fonts-holds-one-cidfont";
+
 /// Why a program is not cut to the glyphs a font showed where the survey kept only part of that.
 const SHOWN_NOT_ALL_READ: &str = "this document draws more distinct text than this conversion's \
      survey keeps, and the survey kept only part of what this font showed, so a program cut to the \
@@ -734,6 +738,9 @@ fn digest_of(font: &Dictionary) -> u64 {
 /// The font programs to embed, and the fonts they belong to.
 #[derive(Debug, Default)]
 pub(super) struct Substitutes {
+    /// The annotations the photographs were drawn with, whose marks are in them and which no page
+    /// of the output lists (`super::fenced::TakenAlong`).
+    pub(super) along: BTreeSet<ObjectId>,
     /// The font objects this conversion itself added, which `gains` writes whole into `written`
     /// where it would otherwise restate an object of the source (`doc/adr/2522`).
     added_fonts: BTreeSet<ObjectId>,
@@ -797,6 +804,9 @@ pub(super) struct Substitutes {
     /// The content-stream requirements whose every page this conversion photographed, which the
     /// decision of each reads to know the page it fails on is no longer in the output.
     pub(super) fenced: BTreeSet<&'static str>,
+    /// Those of them the site of the annotations' marks answers, no page's content holding the
+    /// fault (`super::fenced::TakenAlong::of_the_marks`).
+    pub(super) of_the_marks: BTreeSet<&'static str>,
     /// The program streams whose decode stopped short after every byte of the program, each
     /// written again whole at its own object (`doc/adr/3256`).
     pub(super) written_whole: BTreeSet<ObjectId>,
@@ -891,14 +901,53 @@ impl Substitutes {
         self.photograph_losses().iter().fold(losses, Losses::with)
     }
 
+    /// The losses the fonts themselves incur: those of every face embedded, and of each page only a
+    /// font asked a photograph of. A page another site's fault asked a picture of is that site's,
+    /// whatever font it shows (ADR 9869).
+    pub(super) fn losses_of_the_fonts(&self) -> Losses {
+        let faces = self
+            .done
+            .iter()
+            .flat_map(|font| font.losses.iter())
+            .fold(Losses::default(), Losses::with);
+        faces.and(self.losses_of_pages(|page| page.requirements.is_empty()))
+    }
+
+    /// Whether every font this preparation could give no face is shown only on pages another site's
+    /// fault asked a picture of, and nothing else was written for a font.
+    pub(super) fn only_on_photographed_pages(&self) -> bool {
+        self.done.is_empty()
+            && self.written_as_read.is_empty()
+            && self.photographed.iter().any(|page| !page.fonts.is_empty())
+            && self
+                .photographed
+                .iter()
+                .all(|page| page.fonts.is_empty() || !page.requirements.is_empty())
+    }
+
+    /// The losses of the pages kept as pictures for a fault of one of `rows`.
+    pub(super) fn losses_of_pictures(&self, rows: &[&str]) -> Losses {
+        self.losses_of_pages(|page| {
+            page.requirements
+                .iter()
+                .any(|requirement| rows.contains(&requirement.as_str()))
+        })
+    }
+
+    /// The losses of the photographed pages `counted` holds of.
+    fn losses_of_pages(&self, counted: impl Fn(&PhotographedPage) -> bool) -> Losses {
+        self.photographed
+            .iter()
+            .filter(|page| counted(page))
+            .flat_map(PhotographedPage::losses)
+            .fold(Losses::default(), Losses::with)
+    }
+
     /// Every loss the photographed pages incur: `text-as-image` for any, `page-as-image` where the
     /// wider gate admitted one, and `tagging-of-photographed-pages` where one lost a leaf of the
     /// document's structure tree (`doc/questions/A707`).
     pub(super) fn photograph_losses(&self) -> Losses {
-        self.photographed
-            .iter()
-            .flat_map(PhotographedPage::losses)
-            .fold(Losses::default(), Losses::with)
+        self.losses_of_pages(|_| true)
     }
 
     /// What the file's `xmpMM:History` states the embedding and the photographs did.
@@ -2492,12 +2541,15 @@ fn embed_pass(
     // Last: a page is photographed whole, so whether it may be is a question about everything it
     // shows rather than about one font (`doc/adr/2394`).
     photographed::photograph(document, gate, spare, &mut substitutes)?;
-    substitutes.photographed_away = photographed::taken_away(
+    substitutes.photographed_away = taken_away(
         document,
         &substitutes,
         survey.fonts().filter_map(|used| used.id),
     );
     substitutes.fenced = gate.fenced.pages.values().flatten().copied().collect();
+    substitutes
+        .of_the_marks
+        .clone_from(&gate.fenced.of_the_marks);
     if substitutes.at.is_empty()
         && substitutes.added_fonts.is_empty()
         && substitutes.described.is_empty()

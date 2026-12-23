@@ -425,6 +425,7 @@ pub fn convert(
         Some(planned) => {
             asked.profile.clone_from(&planned.name);
             lines.extend(planned.renamed_base);
+            lines.extend(planned.elsewhere);
             match passes(planned.plan, &source, &mut lines) {
                 Some((done, sinks)) => said(&done, sinks, &planned.name, &mut lines),
                 None => (None, None),
@@ -498,6 +499,9 @@ struct Planned {
     /// What is said where the profile's `base` is a name a shipped one no longer has (ADR 9845);
     /// the worker says it for itself, so only the conversion in this process does here.
     renamed_base: Option<String>,
+    /// The sites the profile leaves unanswered for a loss it takes at another, each with the line to
+    /// add (ADR 9869); said by the worker for itself, as [`Self::renamed_base`] is.
+    elsewhere: Vec<String>,
 }
 
 /// The plan `asked` names, with the profile's own name, after the lines that say what the profile
@@ -541,6 +545,11 @@ fn planned(asked: &Archiving, lines: &mut Vec<String>) -> Option<Planned> {
             tool.program.display()
         ));
     }
+    let elsewhere = contribution
+        .elsewhere
+        .iter()
+        .map(|elsewhere| format!("the profile: {}", elsewhere.sentence()))
+        .collect();
     let press = match contribution.press.as_deref() {
         Some(named) => Some(configured_press(
             &name,
@@ -590,6 +599,7 @@ fn planned(asked: &Archiving, lines: &mut Vec<String>) -> Option<Planned> {
         file,
         press: press_file,
         renamed_base: contribution.renamed_base,
+        elsewhere,
     })
 }
 
@@ -903,14 +913,9 @@ mod tests {
         );
     }
 
-    /// `doc/rfc/0014` section 6: the directory the host names is offered beside the shipped list,
-    /// a file that does not read is offered with why, and choosing the operator's profile converts
-    /// under it, the JSON naming it.
-    #[test]
-    fn an_operators_profile_is_offered_after_the_shipped_ones_and_converts() {
-        let directory =
-            std::env::temp_dir().join(format!("archive-profiles-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).expect("a directory");
+    /// The operator's profiles the next test offers: one that converts, one that does not read, two
+    /// that name a press and one written before an answer belonged to its site.
+    fn write_an_operators_files(directory: &Path) {
         std::fs::write(
             directory.join("mine.toml"),
             "[profile]\nname = \"mine-as-printed\"\nsentence = \"mine\"\nbase = \"at-least-a-scan\"\n",
@@ -937,6 +942,41 @@ mod tests {
             )
             .expect("written");
         }
+        std::fs::write(
+            directory.join("older.toml"),
+            "[profile]\nname = \"older\"\n\
+             [site.\"graphics/only-operators-the-base-standard-defines\"]\nremedy = \"discard\"\n",
+        )
+        .expect("written");
+    }
+
+    /// A profile that takes a loss at one site and leaves another that costs it is told the line to
+    /// add, once (ADR 9869). The C interface's archiving is this function.
+    fn assert_the_older_profile_is_told_the_line_to_add_once(asked: &Archiving) {
+        let older = convert(DocumentId(1), test_document().into(), asked.clone(), None);
+        let line = "[site.\"graphics/graphics-state-blend-modes-are-defined\"] try = \
+                    [\"discard:content-as-drawn\"]";
+        let told = older
+            .lines
+            .iter()
+            .filter(|said| said.contains(line))
+            .count();
+        assert_eq!(told, 1, "{:#?}", older.lines);
+        // Where a worker converts, it says the line itself, so the window adds none.
+        let mut before_the_worker = Vec::new();
+        assert!(planned(asked, &mut before_the_worker).is_some());
+        assert!(!before_the_worker.iter().any(|said| said.contains(line)));
+    }
+
+    /// `doc/rfc/0014` section 6: the directory the host names is offered beside the shipped list,
+    /// a file that does not read is offered with why, and choosing the operator's profile converts
+    /// under it, the JSON naming it.
+    #[test]
+    fn an_operators_profile_is_offered_after_the_shipped_ones_and_converts() {
+        let directory =
+            std::env::temp_dir().join(format!("archive-profiles-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).expect("a directory");
+        write_an_operators_files(&directory);
         offer_profiles_from(directory.clone());
         let offered = offered();
         let shipped = profiles::SHIPPED.len();
@@ -985,6 +1025,7 @@ mod tests {
             target: Target::Two(pdf_archive::Level::B),
             profile: profile.to_owned(),
         };
+        assert_the_older_profile_is_told_the_line_to_add_once(&asked("older"));
         let pressed = convert(
             DocumentId(1),
             test_document().into(),

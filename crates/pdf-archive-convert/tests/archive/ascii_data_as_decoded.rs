@@ -9,7 +9,7 @@
 //! states none.
 
 use super::*;
-use pdf_archive_convert::profiles::{Contribution, named};
+use pdf_archive_convert::profiles::named;
 
 const SITE: &str = "file-structure/ascii-data-ends-at-its-end-of-data-marker";
 
@@ -37,9 +37,12 @@ fn a_page_under(target: Target, filter: &str, data: &[u8]) -> Vec<u8> {
 
 /// What a shipped profile contributes at `target`.
 fn authorised_by(profile: &str, target: Target) -> Authorisations {
-    Contribution::read(named(profile).expect("a shipped profile").text, target)
-        .expect("a shipped profile reads")
-        .authorised
+    pdf_archive_convert::Configuration::read(
+        named(profile).expect("a shipped profile").text,
+        target,
+    )
+    .expect("a shipped profile reads")
+    .authorisations(target)
 }
 
 fn fails_the_row(bytes: &[u8], target: Target) -> bool {

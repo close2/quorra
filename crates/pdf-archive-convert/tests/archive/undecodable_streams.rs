@@ -8,7 +8,7 @@
 
 use super::*;
 use pdf_archive_convert::UndecodableRole;
-use pdf_archive_convert::profiles::{Contribution, named};
+use pdf_archive_convert::profiles::named;
 use pdf_syntax::object::{Name, Object};
 
 const ROW: &str = "file-structure/stream-filters-are-standard";
@@ -17,9 +17,12 @@ const TARGETS: [Target; 2] = [Target::Two(Level::B), Target::Four(Flavour::Plain
 
 /// What a profile contributes at `target`, as the command line folds it in.
 fn authorised_by(profile: &str, target: Target) -> Authorisations {
-    Contribution::read(named(profile).expect("a shipped profile").text, target)
-        .expect("a shipped profile reads")
-        .authorised
+    pdf_archive_convert::Configuration::read(
+        named(profile).expect("a shipped profile").text,
+        target,
+    )
+    .expect("a shipped profile reads")
+    .authorisations(target)
 }
 
 fn base(target: Target) -> Conforming {
@@ -182,12 +185,14 @@ fn an_image_another_names_as_its_mask_keeps_the_refusal() {
         ..base(target)
     }
     .build();
-    let (report, output) = convert(&source, target, authorised_by("at-least-a-scan", target));
+    let (report, output) =
+        convert_with_plan(&source, &annotation_flags::shipped("as-shown", target));
     assert!(output.is_none(), "nothing is written");
     assert!(matches!(
         decision(&report, ROW),
         Decision::Refused(Because::NotBuiltYet(_))
     ));
+    photographed::assert_pictured(&source, target, ROW);
 }
 
 #[test]
@@ -205,7 +210,8 @@ fn a_filter_named_in_an_object_that_does_not_parse_is_refused_on_the_filter_row(
             ..base(target)
         }
         .build();
-        let (report, output) = convert(&source, target, authorised_by("at-least-a-scan", target));
+        let (report, output) =
+            convert_with_plan(&source, &annotation_flags::shipped("as-shown", target));
         assert!(output.is_none(), "{target}: nothing is written");
         let Decision::Refused(Because::NotBuiltYet(because)) = decision(&report, ROW) else {
             panic!("{target}: {:?}", decision(&report, ROW));
@@ -332,11 +338,13 @@ fn an_icc_profile_of_one_component_or_another_alternate_keeps_the_refusal() {
         ),
     ] {
         let source = filling_in_a_profile(target, dict, colour);
-        let (report, output) = convert(&source, target, authorised_by("at-least-a-scan", target));
+        let (report, output) =
+            convert_with_plan(&source, &annotation_flags::shipped("as-shown", target));
         assert!(output.is_none(), "{dict}: nothing is written");
         let Decision::Refused(Because::NotBuiltYet(because)) = decision(&report, ROW) else {
             panic!("{dict}: {:?}", decision(&report, ROW));
         };
         assert!(because.contains("ICCBased"), "{because}");
+        photographed::assert_pictured(&source, target, ROW);
     }
 }

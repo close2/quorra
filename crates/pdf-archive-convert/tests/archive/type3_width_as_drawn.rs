@@ -8,7 +8,7 @@
 
 use super::statement::{holds_fact, stated};
 use super::*;
-use pdf_archive_convert::profiles::{Contribution, named};
+use pdf_archive_convert::profiles::named;
 use pdf_model::{Pages, interpret};
 use pdf_syntax::object::Object;
 
@@ -19,9 +19,12 @@ const PART_FOUR: Target = Target::Four(Flavour::Plain);
 
 /// What a shipped profile contributes at part 4.
 fn authorised_by(profile: &str) -> Authorisations {
-    Contribution::read(named(profile).expect("a shipped profile").text, PART_FOUR)
-        .expect("a shipped profile reads")
-        .authorised
+    pdf_archive_convert::Configuration::read(
+        named(profile).expect("a shipped profile").text,
+        PART_FOUR,
+    )
+    .expect("a shipped profile reads")
+    .authorisations(PART_FOUR)
 }
 
 /// A page showing each code `differences` names in `/F1` and then `A` in `/F2`, two Type 3 fonts sharing one `/CharProcs`
@@ -233,7 +236,8 @@ fn under(profile: &str) -> ArchivePlan {
     let text = named(profile).expect("a shipped profile").text;
     let config = pdf_archive_convert::Configuration::read(text, PART_FOUR).expect("it reads");
     ArchivePlan {
-        authorised: config.authorisations(PART_FOUR),
+        authorised: config.everywhere(),
+        stopped: config.stopped(PART_FOUR),
         ..plan_from(text, PART_FOUR)
     }
 }

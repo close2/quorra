@@ -3,7 +3,7 @@
 //! nothing ISO 32000-2 defines, a Type 3 font's encoding, and a font written inside another object.
 
 use super::*;
-use pdf_archive_convert::profiles::{Contribution, named};
+use pdf_archive_convert::profiles::named;
 use pdf_syntax::Dictionary;
 
 const TARGET: Target = Target::Two(Level::B);
@@ -55,9 +55,12 @@ fn a_page_in(program: &[u8], entries: &str) -> Vec<u8> {
 }
 
 fn authorised_by(profile: &str) -> Authorisations {
-    Contribution::read(named(profile).expect("a shipped profile").text, TARGET)
-        .expect("a shipped profile reads")
-        .authorised
+    pdf_archive_convert::Configuration::read(
+        named(profile).expect("a shipped profile").text,
+        TARGET,
+    )
+    .expect("a shipped profile reads")
+    .authorisations(TARGET)
 }
 
 fn fails(bytes: &[u8], row: &str) -> bool {
@@ -88,7 +91,8 @@ fn font_and_program(bytes: &[u8]) -> (Dictionary, Vec<u8>) {
 fn a_program_read_past_its_end_fails_the_embedding_row_and_is_written_as_read() {
     let source = a_page_in(&a_program_past_its_end(), "/Encoding /WinAnsiEncoding");
     assert!(fails(&source, "fonts/font-programs-embedded"));
-    let (report, output) = convert(&source, TARGET, authorised_by("as-shown"));
+    let (report, output) =
+        convert_with_plan(&source, &annotation_flags::shipped("as-shown", TARGET));
     assert_eq!(
         decision(&report, "fonts/font-programs-embedded"),
         Decision::Mechanical(Rewrite::FontProgramAsRead)
@@ -155,12 +159,14 @@ fn a_to_unicode_name_is_removed_as_read() {
 fn an_unknown_encoding_the_proof_does_not_hold_for_is_refused_by_name() {
     let source = a_page_in(LIBERATION_SANS, "/Encoding /NULL");
     assert!(fails(&source, "fonts/font-maps-read-as-written"));
-    let (report, output) = convert(&source, TARGET, authorised_by("at-least-a-scan"));
+    let (report, output) =
+        convert_with_plan(&source, &annotation_flags::shipped("as-shown", TARGET));
     assert!(matches!(
         decision(&report, "fonts/font-maps-read-as-written"),
         Decision::Refused(_)
     ));
     assert!(output.is_none());
+    photographed::assert_pictured(&source, TARGET, "fonts/font-maps-read-as-written");
 }
 
 /// ISO 32000-2 §D.1, Table D.1:

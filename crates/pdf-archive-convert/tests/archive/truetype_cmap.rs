@@ -693,6 +693,40 @@ fn programs_past_the_byte_budget_are_refused_with_their_own_sentence() {
     assert!(output.is_none());
 }
 
+#[test]
+fn a_font_row_that_names_no_picture_keeps_its_page_beside_an_annotation_a_picture_may_hold() {
+    // `as-shown` names the picture at the forbidden annotations and at no font row (ADR 9870), so a
+    // font fault in a page's own content keeps its refusal though the page before it, or the same
+    // one, shows a Sound the picture could take.
+    let mut padded = liberation_without_a_unicode_subtable();
+    padded.resize(padded.len().saturating_add(1_258_291), 0);
+    let target = Target::Two(Level::B);
+    let alone = fonts_sharing(30, &padded, false);
+    let page = String::from_utf8_lossy(&alone)
+        .split_once("3 0 obj\n")
+        .and_then(|(_, rest)| rest.split_once(">>\nendobj"))
+        .map(|(page, _)| page.to_owned())
+        .expect("the page is object 3");
+    let sound = with_object_updated(
+        &alone,
+        3,
+        &format!(
+            "{page} /Annots [<< /Type /Annot /Subtype /Sound /Rect [100 30 140 70] /F 4 >>] >>"
+        ),
+    );
+    for source in [alone, sound] {
+        let plan = super::annotation_flags::shipped("as-shown", target);
+        let (report, output) = convert_with_plan(&source, &plan);
+        let text = conversion(&report).render();
+        assert!(output.is_none(), "{text}");
+        assert!(
+            matches!(decision(&report, NEEDS_UNICODE), Decision::Refused(_)),
+            "{text}"
+        );
+        assert_eq!(conversion(&report).photographed, [], "{text}");
+    }
+}
+
 /// The row the composite font of [`fonts_sharing`]'s `refused_font` fails, which the table refuses
 /// by name.
 const CMAP_NAMED: &str = "fonts/cmap-embedded-or-predefined";

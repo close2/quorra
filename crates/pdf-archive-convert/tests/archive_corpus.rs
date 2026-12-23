@@ -702,7 +702,7 @@ fn sweep(root: &Path, part: &str, target: Target, authorised: Authorisations) ->
                 supplies: Vec::new(),
                 preservations: Vec::new(),
                 annotation_flags: None,
-                stopped: BTreeSet::new(),
+                stopped: pdf_archive_convert::SiteAnswers::default(),
                 resolutions: Vec::new(),
                 tool_outputs: ToolOutputs::new(),
                 external_data: BTreeMap::new(),
@@ -1463,7 +1463,7 @@ fn preserve_sweep(root: &Path, part: &str, target: Target) -> Preserved {
                 derivations: Vec::new(),
                 supplies: Vec::new(),
                 annotation_flags: None,
-                stopped: BTreeSet::new(),
+                stopped: pdf_archive_convert::SiteAnswers::default(),
                 preservations: sites
                     .iter()
                     .map(|site| Preservation {
@@ -1621,7 +1621,7 @@ fn separation_sweep(root: &Path, part: &str, target: Target, winner: &str) -> Ag
                 supplies: config.supplies(target),
                 preservations: Vec::new(),
                 annotation_flags: None,
-                stopped: BTreeSet::new(),
+                stopped: pdf_archive_convert::SiteAnswers::default(),
                 resolutions: Vec::new(),
                 tool_outputs: ToolOutputs::new(),
                 external_data: BTreeMap::new(),

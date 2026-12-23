@@ -323,9 +323,9 @@ fn an_operators_directory_offers_the_files_that_read_at_every_target_and_names_t
 fn state_every_loss_photographs_a_page_of_a_layered_document_where_as_if_printed_does() {
     // `doc/questions/A717` names both profiles: a page no font route carries is photographed in
     // the configuration this viewer shows, under `optional-content-of-photographed-pages`, at 2b
-    // and part 4 (`doc/adr/2576`). The font site's `discard` carries the loss in both; in
-    // `state-every-loss` it is reached through `try = ["append-statement", "discard"]`, whose
-    // first step is admitted at this site and states each photographed page (`doc/adr/2600`).
+    // and part 4 (`doc/adr/2576`). Both profiles name `picture:page` last at the font site; in
+    // `state-every-loss` the first step is `append-statement`, which is admitted at this site and
+    // states each page kept as its picture (`doc/adr/2600`).
     let losses = [
         pdf_archive_convert::Loss::PageAsImage,
         pdf_archive_convert::Loss::OptionalContentOfPhotographedPages,
@@ -360,30 +360,113 @@ fn state_every_loss_photographs_a_page_of_a_layered_document_where_as_if_printed
     }
 }
 
-#[test]
-fn state_every_loss_says_why_it_stops_at_a_cmap_chain() {
-    // The profile's sentence is to keep what can be kept and state every loss; a row of it that
-    // stops says why, beside the row (review 2388 finding Y07, ADR 9513).
-    let text = profile("state-every-loss");
+/// Every table of a profile file with the lines that explain it: its header's site, the comment
+/// block above it, and the lines below it down to the next blank one.
+fn explained(text: &str) -> Vec<(String, String)> {
     let lines: Vec<&str> = text.lines().collect();
-    let at = lines
-        .iter()
-        .position(|line| *line == "[site.\"fonts/cmap-uses-only-predefined-cmaps\"]")
-        .expect("the profile answers the chain row");
-    assert_eq!(lines.get(at + 1).copied(), Some("remedy = \"stop\""));
-    let reason: Vec<&str> = lines
-        .get(..at)
-        .unwrap_or_default()
-        .iter()
-        .rev()
-        .take_while(|line| line.starts_with('#'))
-        .copied()
-        .collect();
-    let reason = reason.join(" ");
-    assert!(
-        reason.contains("ADR 1286") && reason.contains("fence") && reason.contains("ADR 9513"),
-        "the stop states its reason above the row: {reason:?}"
+    let mut tables = Vec::new();
+    for (at, line) in lines.iter().enumerate() {
+        let Some(site) = line
+            .strip_prefix("[site.\"")
+            .and_then(|rest| rest.split('"').next())
+        else {
+            continue;
+        };
+        let above = lines[..at]
+            .iter()
+            .rev()
+            .take_while(|line| line.starts_with('#'))
+            .count();
+        let below = lines[at..]
+            .iter()
+            .take_while(|line| !line.is_empty())
+            .count();
+        tables.push((
+            site.to_owned(),
+            lines[at.saturating_sub(above)..at.saturating_add(below)].join("\n"),
+        ));
+    }
+    tables
+}
+
+/// The four rows that take an annotation ISO 19005 does not admit off its page.
+const MARK_SITES: [&str; 4] = [
+    "annotations/subtype-defined-in-iso-32000-1",
+    "annotations/subtype-defined-in-iso-32000-2",
+    "annotations/three-dimensional-only-in-engineering-files",
+    "annotations/file-attachment-only-in-embedded-file-files",
+];
+
+#[test]
+fn every_site_that_names_the_picture_says_what_it_answers_and_names_it_last() {
+    // The owner's words of 2026-12-22: every problem, mitigation and choice is documented where an
+    // operator reads it. The picture's own losses are said once, at the head of the file, and a
+    // table written under one shared paragraph is explained by the first table of the run.
+    // At the four rows of a forbidden annotation, whose outcome is one per annotation, the step after
+    // it takes the marks no picture holds (ADR 9871).
+    let last_steps = [", \"discard\"", ", \"append-statement\""];
+    let mut naming = std::collections::BTreeSet::new();
+    for name in PROFILES {
+        let text = profile(name);
+        let mut explained_run = false;
+        for (site, block) in explained(&text) {
+            let commented = block.contains("# ");
+            explained_run = commented || explained_run;
+            let Some(steps) = block.lines().find(|line| line.starts_with("try = ")) else {
+                continue;
+            };
+            if !steps.contains("\"picture:page\"") {
+                continue;
+            }
+            naming.insert(name);
+            assert!(
+                steps
+                    .split(']')
+                    .next()
+                    .map(|list| last_steps
+                        .iter()
+                        .find_map(|last| list.strip_suffix(last))
+                        .filter(|_| MARK_SITES.contains(&site.as_str()))
+                        .unwrap_or(list))
+                    .is_some_and(|list| list.ends_with("\"picture:page\"")),
+                "{name}.toml, {site}: {steps}"
+            );
+            assert!(explained_run, "{name}.toml, {site}: no comment explains it");
+        }
+        if naming.contains(name) {
+            for said in [
+                "the last resort",
+                "text as text",
+                "text-as-image",
+                "page-as-image",
+                "2u and 2a",
+            ] {
+                assert!(text.contains(said), "{name}.toml does not say {said:?}");
+            }
+        }
+    }
+    assert_eq!(
+        naming.into_iter().collect::<Vec<_>>(),
+        ["as-shown", "at-least-a-scan", "state-every-loss"],
+        "the profiles that take the last resort"
     );
+}
+
+#[test]
+fn no_shipped_profile_accepts_at_one_site_what_another_site_takes() {
+    // ADR 9869: an answer holds at the site it is written at. A shipped profile whose loss is
+    // admitted only elsewhere would refuse a document by an oversight, so each names its own.
+    for name in PROFILES {
+        for target in TARGETS {
+            let config = Configuration::read(&profile(name), target).expect("it loads");
+            let elsewhere: Vec<_> = config
+                .admitted_only_elsewhere(target)
+                .into_iter()
+                .filter(|told| !told.stops)
+                .collect();
+            assert!(elsewhere.is_empty(), "{name} at {target}: {elsewhere:#?}");
+        }
+    }
 }
 
 /// Every answer `at-least-a-scan` and `as-shown` give differently, each with its reason
@@ -393,10 +476,52 @@ fn state_every_loss_says_why_it_stops_at_a_cmap_chain() {
 /// the owner's words for the distance between them are that it is very little. An absent key is `-`.
 const DIFFERENCES: &[(&str, &str, &str, &str, &str)] = &[
     (
+        "site.\"annotations/file-attachment-only-in-embedded-file-files\".target.\"2a\"",
+        "try",
+        "-",
+        "preserve:append",
+        MARK_AT_A,
+    ),
+    (
+        "site.\"annotations/file-attachment-only-in-embedded-file-files\".target.\"2a\"",
+        "keep-attachment",
+        "-",
+        "true",
+        MARK_AT_A,
+    ),
+    (
+        "site.\"annotations/subtype-defined-in-iso-32000-1\".target.\"2a\"",
+        "try",
+        "-",
+        "preserve:append",
+        MARK_AT_A,
+    ),
+    (
+        "site.\"annotations/subtype-defined-in-iso-32000-2\".target.\"2a\"",
+        "try",
+        "-",
+        "preserve:append",
+        MARK_AT_A,
+    ),
+    (
+        "site.\"annotations/three-dimensional-only-in-engineering-files\".target.\"2a\"",
+        "try",
+        "-",
+        "preserve:append",
+        MARK_AT_A,
+    ),
+    (
         "site.\"annotations/appearance-dictionary-present\"",
         "remedy",
         "discard",
         "-",
+        STAND_IN,
+    ),
+    (
+        "site.\"annotations/appearance-dictionary-present\"",
+        "try",
+        "-",
+        "discard:field-appearances",
         STAND_IN,
     ),
     (
@@ -407,32 +532,11 @@ const DIFFERENCES: &[(&str, &str, &str, &str, &str)] = &[
         STAND_IN,
     ),
     (
-        "site.\"annotations/file-attachment-only-in-embedded-file-files\"",
-        "on-failure",
-        "discard",
-        "stop",
-        UNCARRIED_MARKS,
-    ),
-    (
-        "site.\"annotations/subtype-defined-in-iso-32000-1\"",
-        "on-failure",
-        "discard",
-        "stop",
-        UNCARRIED_MARKS,
-    ),
-    (
-        "site.\"annotations/subtype-defined-in-iso-32000-2\"",
-        "on-failure",
-        "discard",
-        "stop",
-        UNCARRIED_MARKS,
-    ),
-    (
-        "site.\"annotations/three-dimensional-only-in-engineering-files\"",
-        "on-failure",
-        "discard",
-        "stop",
-        UNCARRIED_MARKS,
+        "site.\"annotations/appearance-dictionary-present-from-base-standard\"",
+        "try",
+        "-",
+        "discard:field-appearances",
+        STAND_IN,
     ),
     (
         "site.\"annotations/printable-and-visible\"",
@@ -446,29 +550,38 @@ const DIFFERENCES: &[(&str, &str, &str, &str, &str)] = &[
         "site.\"fonts/font-programs-embedded\"",
         "remedy",
         "discard",
+        "-",
+        FACES,
+    ),
+    (
+        "site.\"fonts/font-programs-embedded\"",
+        "try",
+        "-",
+        "discard:text-as-image, discard:glyphs-from-to-unicode, discard:unreadable-program, \
+         discard:layout-from-this-viewer, discard:refused-map-as-drawn",
+        FACES,
+    ),
+    (
+        "site.\"fonts/descendant-fonts-holds-one-cidfont\"",
+        "remedy",
+        "discard",
+        "-",
+        FACES,
+    ),
+    (
+        "site.\"fonts/descendant-fonts-holds-one-cidfont\"",
+        "try",
+        "-",
+        "discard:glyphs-from-to-unicode, discard:unreadable-program, \
+         discard:layout-from-this-viewer, discard:refused-map-as-drawn",
+        FACES,
+    ),
+    (
+        "site.\"graphics/no-transfer-function-in-a-graphics-state\"",
+        "remedy",
+        "-",
         "stop",
-        FACES,
-    ),
-    (
-        "site.\"fonts/font-programs-embedded\"",
-        "glyphs-from-to-unicode",
-        "-",
-        "discard",
-        FACES,
-    ),
-    (
-        "site.\"fonts/font-programs-embedded\"",
-        "text-as-image",
-        "-",
-        "discard",
-        FACES,
-    ),
-    (
-        "site.\"fonts/font-programs-embedded\"",
-        "unreadable-program",
-        "-",
-        "discard",
-        FACES,
+        PICTURES,
     ),
     (
         "site.\"graphics/device-gray-needs-a-default-or-a-current-output-intent\"",
@@ -500,17 +613,24 @@ const DIFFERENCES: &[(&str, &str, &str, &str, &str)] = &[
     ),
 ];
 
+/// Why `as-shown` keeps the refusal of a mark no step keeps at 2a (ADR 9871).
+const MARK_AT_A: &str = "a tagged document at 2a can keep a forbidden annotation's marks neither \
+     outside its structure tree (A1011) nor in a picture without text; as-shown promises what the \
+     window showed and refuses, at-least-a-scan converts and names the annotation";
+
 /// Why `as-shown` does not take the loss `stand-in-face`.
 const STAND_IN: &str = "the drawing written for a font the form does not define is made in this \
      viewer's stand-in, and some outputs carrying it did not pass the font rows (ADR 2858)";
 
-/// Why an annotation whose marks no page can carry stops `as-shown`.
-const UNCARRIED_MARKS: &str = "an annotation whose marks no page can carry goes with marks the \
-     window drew (ADR 8942)";
-
 /// Why `as-shown` answers the font row key by key.
 const FACES: &str = "the site-wide answer embeds a machine's face or a stretched one, which may draw \
-     another shape than the window did; the keys as-shown names draw the window's own (ADR 2162)";
+     another shape than the window did; the losses as-shown names draw the window's own (ADR 2162)";
+
+/// Why `as-shown` answers no site with `picture:page`, and so stops at a transfer function. Every
+/// table of `at-least-a-scan` whose list ends in that step differs by it, for this one reason, so
+/// [`stated_answers`] reads the list without it.
+const PICTURES: &str = "a page kept as a picture loses the text a reader could select in the \
+     window, which as-shown keeps or refuses over (ADR 2394, ADR 9870)";
 
 /// Why `as-shown` does not take the loss `grey-as-the-press-black`.
 const GREY: &str = "a grey composited in four components moves to the press's black ink, a colour the \
@@ -522,6 +642,8 @@ const ONE_INK: &str = "settling on one definition repaints the marks of the othe
 
 /// Every `key = value` of a profile file under its table's header, comments and the two keys that
 /// say who the profile is left out.
+///
+/// A `try` list is read without its `picture:page` step ([`PICTURES`]).
 ///
 /// Read from the text rather than from a [`Configuration`], so that a key of any kind is compared,
 /// one the reader gains later included. The shipped profiles state each value on one line.
@@ -544,9 +666,29 @@ fn stated_answers(text: &str) -> std::collections::BTreeMap<(String, String), St
         {
             header.clone_into(&mut table);
         } else if let Some((key, value)) = line.split_once('=') {
-            let (key, value) = (key.trim(), value.trim().trim_matches('"'));
+            let (mut key, value) = (key.trim(), value.trim().trim_matches('"'));
+            let mut value = value.to_owned();
+            if key == "try" {
+                let steps: Vec<&str> = value
+                    .trim_matches(['[', ']'])
+                    .split(',')
+                    .map(|step| step.trim().trim_matches('"'))
+                    .filter(|step| *step != "picture:page")
+                    .collect();
+                // One step alone is what `remedy` states, and no step at all is a table that names
+                // the picture and nothing else.
+                match steps.as_slice() {
+                    [] => continue,
+                    [only] if !only.contains(':') => {
+                        key = "remedy";
+                        let only = (*only).to_owned();
+                        value = only;
+                    }
+                    steps => value = steps.join(", "),
+                }
+            }
             if table != "profile" || !["name", "sentence"].contains(&key) {
-                answers.insert((table.clone(), key.to_owned()), value.to_owned());
+                answers.insert((table.clone(), key.to_owned()), value);
             }
         }
     }
@@ -587,4 +729,18 @@ fn every_difference_between_the_two_profiles_for_the_screen_is_listed_with_its_r
          differ at {gone:#?}: list the first in DIFFERENCES with why, and delete the second"
     );
     assert!(DIFFERENCES.iter().all(|(.., reason)| !reason.is_empty()));
+}
+
+#[test]
+fn no_shipped_profile_says_a_page_is_not_composed_where_one_is() {
+    // Every loss a site's `append-statement` names is on the appended page where this document's
+    // decision took it (ADR 6973), so a comment saying otherwise tells an operator wrong.
+    for name in PROFILES {
+        let words = profile(name)
+            .replace("\n#", " ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(!words.contains("composes no page at this site"), "{name}");
+    }
 }

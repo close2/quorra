@@ -44,6 +44,14 @@ use super::prepare::{Spare, profile_stream};
 /// The requirement whose profile this module answers for.
 pub(super) const SITE: &str = "graphics/destination-profile-class-and-colour-space";
 
+/// The rows one replacement of a rejected profile answers, each asked for its own admission of
+/// the losses when it is decided.
+pub(super) const ROWS: [&str; 3] = [
+    SITE,
+    "graphics/destination-profile-carries-the-tags-its-class-requires",
+    "graphics/destination-profile-states-a-correct-profile-id",
+];
+
 /// The device classes ISO 32000-2 §8.6.5.5's Table 67 admits for an
 /// `ICCBased` colour space.
 const ICC_BASED_CLASSES: [[u8; 4]; 4] = [*b"scnr", *b"mntr", *b"prtr", *b"spac"];

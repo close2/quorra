@@ -565,9 +565,9 @@ conversion embeds the program of**
 
 ### `file-structure/inline-image-filters`
 ISO 19005-2 6.1.10, ISO 19005-4 6.1.9 · all six · **built for `LZWDecode`** (`Mechanical`, ADR
-8453); `Crypt` and an unlisted name `the-fence`; under `at-least-a-scan` at 2b and every part 4
-flavour, a page holding an image this rewrite cannot write is photographed (the loss `page-as-image`,
-A1176, ADRs 3996 and 9855), and every other page keeps its text
+8453), under every profile; `Crypt` and an unlisted name `the-fence`, and under a profile whose
+answer here ends in `picture:page`, at 2b and every part 4 flavour, the page kept as its picture
+(the loss `page-as-image`, A1176, ADR 3996, ADR 9870)
 
 - **What was built.** §8.9.7 has the bytes after `ID` treated as a stream's data and lets an
   inline image name `FlateDecode`, so the LZW data is decoded and written as one `FlateDecode`
@@ -2494,9 +2494,10 @@ ISO 19005-2 6.3.1, ISO 19005-4 6.3.1 · **two of the four built** (ADR 1099)
   - `preserve` its **normal appearance**, which is content the producer wrote, by appending it as a
     page. **Built**: `remedy = "preserve"`, `placement = "append"`, the producer's stream invoked
     under §12.5.5's own matrix on a page stating the source page's boxes, so no placement choice is
-    this program's. Re-badging it as a `Stamp` remains fenced — that invents an annotation — and an
-    annotation with no `/AP` whose construction here draws a mark (a `Sound`'s icon, a movie's
-    `/Poster true`) refuses by name rather than having that picture preserved; one the window
+    this program's. Re-badging it as a `Stamp` remains fenced — that invents an annotation. An
+    annotation with no `/AP` that this viewer draws (a `Sound`'s icon) keeps that drawing, named as
+    this viewer's (ADR 9871); a movie's `/Poster true` is a picture out of the movie, which no page
+    here holds, and takes the row's second step; one the window
     draws nothing for — no `/Subtype` (ADR 3359), a `Screen`, `3D`, or a `Movie` stating no poster
     (ADR 8470) — is removed with no page, since there is nothing of it to keep. The marks go back onto the page they came off where nothing forbids it
     (`doc/questions/A65`, ADRs 1120 and 1123). A **tagged** document is refused a structure type for
@@ -2511,16 +2512,20 @@ ISO 19005-2 6.3.1, ISO 19005-4 6.3.1 · **two of the four built** (ADR 1099)
     `"append-statement"`, which also lists each annotation on the statement page by its object,
     subtype and page (`state-every-loss` does, ADR 3518). Where the marks are an embedded
     PDF's, converted by its own run before its pages are drawn, the outer report and history name
-    that run's losses on the attachment (ADR 3517). Level A keeps the refusal, and so does Level U, which the owner's answer did not name
-    (`doc/questions/A1011`, `doc/questions/Q1023`, ADR 3509). An operator who knows the type is the
+    that run's losses on the attachment (ADR 3517). Level U takes the loss as Level B does; Level A
+    keeps the refusal (`doc/questions/A1011`, `A1023`, ADRs 3509, 9871). An operator who knows the type is the
     `supply` this site does not have yet. **The outcome is per annotation** (ADR 8942): `on-failure =
     "discard"`, or `try = ["preserve:append", "discard"]`, removes an annotation whose marks no page
-    can carry — no appearance stream of the producer's, no rectangle §12.5.5 can map onto, no page
-    boxes to state, a tagged document without the loss above — named in the report's line for it
+    can carry — a poster taken from the movie file, a tagged document without the loss above — named in the report's line for it
     and in `xmpMM:History`, and every other annotation's marks are kept; the row then grants
     `forbidden-annotation` as `discard` does, so section 6.3.3's appearance row for the same
-    annotation is answered by the same removal. `at-least-a-scan` answers all four rows so, `as-shown`
-    keeps `stop`;
+    annotation is answered by the same removal. `at-least-a-scan` and `as-shown` answer all four rows so, and
+    `state-every-loss` with `append-statement`, which lists the annotation on the appended page; at 2a
+    `as-shown` refuses instead;
+  - `picture:page`, between those two steps in a `try` list: where the appearance itself holds what the target
+    forbids, or no appended page can be written, the page is kept as a picture drawn with the
+    annotation's marks. The page loses its text; the marks stay where the window had them. All three
+    profiles take it, at 2b and every part 4 flavour (ADR 9871);
   - `preserve` the **media stream** of a `Screen`, `Movie` or `Sound` annotation by attaching it,
     which 4f and 4e allow for any file type. The sound is then in the archive, as a file, instead of
     being deleted. **Not built**;
@@ -2603,18 +2608,20 @@ ISO 19005-2 6.3.2, ISO 19005-4 6.3.2 · all six · **the `discard` built** (ADR 
 
 - **Per-object flag shapes** (ADRs 2210–2211). `as-shown` discards `hidden-at-rest`
   and preserves `visible-nonprinting` within one document. The first is Hidden or
-  NoView with Invisible and ToggleNoView clear; the second lacks Print with all
+  NoView with Invisible clear, whatever ToggleNoView says; the second lacks Print with all
   four forbidden flags clear. Shape rows accept only stop/discard/preserve with
   on-failure stop. Typed answers survive until preparation without granting a
   site-wide loss. A third shape, `hidden-on-hover` (ToggleNoView with NoView clear, so drawn at
-  rest and printed), is answered `preserve` by both shipped profiles: the bit is cleared and the
+  rest, whether it prints or not, ADR 9872), is answered `preserve` by both shipped profiles: the bit is cleared and the
   loss of the hiding under the pointer is named per annotation in the report and in
   `xmpMM:History` (A2551, ADR 8677); a profile naming only that shape keeps its site-wide answer
   for the rest. A fourth, `hidden-on-screen` (NoView and Print set, Hidden and Invisible clear, so
   printed and kept off the screen), is answered `preserve` by both as well: NoView is cleared and the
   loss named the same two ways (A2683, ADR 9848). Beside a site-wide `discard`, which
   `at-least-a-scan` states, the flags no shape names leave by that removal; beside a site that stops
-  they refuse, and so do discarded widgets.
+  they refuse, and so do discarded widgets. Beside a row that states its loss, as
+  `state-every-loss` has it, the appended page lists what the row removed and nothing a shape kept
+  (ADR 9872).
   Closed reciprocal hidden markup/Popup pairs may leave together only with independent
   discard answers, once-only same-page membership and no extra relationships
   (ADRs 2218–2219); other linked structures remain refused. The writer unlinks Annots;

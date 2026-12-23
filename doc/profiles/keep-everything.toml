@@ -163,6 +163,12 @@ remedy = "discard"
 [site."graphics/no-postscript-xobjects"]
 remedy = "discard"
 
+# An image whose OPI entry names the picture a prepress server would put in its place: the same loss,
+# asked at the image's own row. That row's other loss, `printed-rendition`, is named by no step here,
+# so an image that prints another picture than it shows stops (ADR 9869).
+[site."graphics/no-image-alternates-or-opi"]
+try = ["discard:postscript-for-print"]
+
 # ---------------------------------------------------------------------------------------------
 # The document's own statements — encryption, signatures, colour destinations, screening.
 # ---------------------------------------------------------------------------------------------
@@ -171,6 +177,12 @@ remedy = "discard"
 remedy = "preserve"
 record = ["report", "history", "page"]   # the permission set the producer asserted, written down
 on-missing-password = "stop"
+
+# A stream whose Crypt filter is another than Identity: the encryption the row above
+# takes off, asked at this row too, at the same loss; what the producer asserted is kept by that row
+# (ADR 9869).
+[site."file-structure/crypt-filter-is-identity"]
+remedy = "discard"
 
 [site."file-structure/permissions-dictionary-keys"]
 remedy = "preserve"

@@ -9,14 +9,14 @@
 
 use std::fmt::Write as _;
 
-use pdf_archive_convert::profiles::{Contribution, named};
+use pdf_archive_convert::profiles::named;
 use pdf_font::{Code, LoadedFont};
 use pdf_syntax::object::{Object, ObjectId};
 use pdf_syntax::{Document, Limits};
 
 use super::{
     Authorisations, Because, Conforming, Decision, LIBERATION_SANS, Level, Rewrite, Target,
-    Verdict, convert, decision, holds, stream, written,
+    Verdict, convert, convert_with_plan, decision, holds, photographed, stream, written,
 };
 
 const EXPLICIT: &str = "graphics/content-streams-have-an-explicit-resources-dictionary";
@@ -28,9 +28,12 @@ const TARGETS: [Target; 2] = [
 
 /// What the shipped profile `profile` authorises at `target`.
 fn authorised_by(profile: &str, target: Target) -> Authorisations {
-    Contribution::read(named(profile).expect("a shipped profile").text, target)
-        .expect("a shipped profile reads")
-        .authorised
+    pdf_archive_convert::Configuration::read(
+        named(profile).expect("a shipped profile").text,
+        target,
+    )
+    .expect("a shipped profile reads")
+    .authorisations(target)
 }
 
 /// A file of `objects`, numbered from 1, each its bytes, with a classic cross-reference table.
@@ -552,12 +555,14 @@ fn fonts_sharing_one_long_widths_array_are_read_to_a_mebi_entry_and_no_further()
         a_page_drawing_in_fonts(2, &truetype("/Widths 7 0 R"), &a_long_widths_array(half));
     converted_whole(&at_the_bound, target);
     let past = a_page_drawing_in_fonts(3, &truetype("/Widths 7 0 R"), &a_long_widths_array(half));
-    let (report, output) = convert(&past, target, authorised_by("at-least-a-scan", target));
+    let (report, output) =
+        convert_with_plan(&past, &super::annotation_flags::shipped("as-shown", target));
     assert!(output.is_none(), "past the bound nothing is written");
     let Decision::Refused(Because::NotBuiltYet(because)) = decision(&report, WIDTHS) else {
         panic!("{:?}", decision(&report, WIDTHS));
     };
     assert!(because.contains("1 048 576"), "{because}");
+    photographed::assert_pictured(&past, target, WIDTHS);
 }
 
 #[test]

@@ -47,7 +47,7 @@ use super::config::Placement;
 use super::decision::Because;
 use super::prepare::Spare;
 use super::preserve::{Marks, Painted, blend_state, group_around, is_a_group, normalise_rect};
-use super::{ArchivePlan, Conversion, Report, run_pass};
+use super::{ArchivePlan, Conversion, Report, run_every_step};
 use pdf_transform::tool::ToolOutputs;
 use pdf_transform::{Budget, MemorySinks, Sinks};
 
@@ -126,7 +126,7 @@ pub(super) fn convert(
     };
     let sinks = MemorySinks::new();
     let mut report = Report::default();
-    let conversion = run_pass(
+    let conversion = run_every_step(
         &inner,
         0,
         std::slice::from_ref(&document),

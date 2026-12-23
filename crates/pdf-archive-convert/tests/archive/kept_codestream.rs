@@ -16,7 +16,7 @@ use pdf_syntax::{Document, Limits, Object};
 
 use super::{
     ArchivePlan, Conforming, Decision, Flavour, Level, Rewrite, Target, Verdict, conversion,
-    convert_with_plan, decision, holds, plan_from, stream,
+    convert_with_plan, decision, holds, photographed, plan_from, stream,
 };
 
 const ROW: &str = "graphics/jpeg2000-uses-the-baseline-feature-set";
@@ -54,7 +54,8 @@ const TARGETS: [Target; 2] = [Target::Two(Level::B), Target::Four(Flavour::Plain
 pub(super) fn planned(text: &str, target: Target) -> ArchivePlan {
     let config = pdf_archive_convert::Configuration::read(text, target).expect("the profile reads");
     ArchivePlan {
-        authorised: config.authorisations(target),
+        authorised: config.everywhere(),
+        stopped: config.stopped(target),
         ..plan_from(text, target)
     }
 }
@@ -302,14 +303,19 @@ fn colour_channels_of_different_depths_are_transcoded_rather_than_kept() {
 
 /// What no profile writes, each refused by name: a bare codestream whose dictionary states no
 /// `/ColorSpace` — its colour is then the data's (§7.4.9), and a colour box this converter chose
-/// would say what it is — under every answering profile; and the site under `refuse-any-loss`,
-/// which answers nothing.
+/// would say what it is — under every answering profile whose answer does not end in the picture;
+/// and the site under `refuse-any-loss`, which answers nothing.
 #[test]
 fn a_codestream_with_no_stated_space_and_a_profile_that_answers_nothing_keep_the_refusal() {
     pdf_sandbox::set_isolation(pdf_sandbox::Isolation::InProcess);
     let target = Target::Two(Level::B);
     let unstated = a_page_with(target, &bare(&[8, 8, 8]), "", vec![]);
+    // The profile whose answer ends in the picture keeps the image as it is drawn (ADR 9870).
+    photographed::assert_pictured(&unstated, target, ROW);
     for (name, text) in ANSWERING {
+        if name == "at-least-a-scan" {
+            continue;
+        }
         let (report, output) = convert_with_plan(&unstated, &planned(text, target));
         assert!(output.is_none(), "{name}");
         let Decision::Refused(because) = decision(&report, ROW) else {

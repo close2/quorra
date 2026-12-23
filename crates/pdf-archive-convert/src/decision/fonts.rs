@@ -602,9 +602,11 @@ pub(super) fn embedded_faces(
     {
         return Decision::Mechanical(Rewrite::FontProgramAsRead);
     }
+    // A page another site's fault asked a picture of is that site's loss, which its own decision
+    // asks for (ADR 9869).
     let losses = prepared.substitutes.as_ref().map_or_else(
         |_| Losses::default(),
-        super::super::fonts::Substitutes::losses,
+        super::super::fonts::Substitutes::losses_of_the_fonts,
     );
     if losses.is_empty() {
         return Decision::Stated {

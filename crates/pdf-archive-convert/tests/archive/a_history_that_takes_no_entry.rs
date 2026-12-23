@@ -192,7 +192,8 @@ fn an_annotation_hidden_on_hover_alone_stays() {
             .build()
         },
         &ArchivePlan {
-            authorised: config.authorisations(target),
+            authorised: config.everywhere(),
+            stopped: config.stopped(target),
             ..plan_from(&rows, target)
         },
         (Rewrite::AnnotationFlagsByShape, "hidden-on-hover"),

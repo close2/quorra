@@ -360,7 +360,7 @@ pub(super) fn hover_history(kept: &[RemovedAnnotation], citation: &str) -> Optio
     (!kept.is_empty()).then(|| {
         let mut out = format!(
             "{citation}: {} annotation(s) whose ToggleNoView was set with NoView clear written with \
-             it clear, each drawn at rest and printed as before and now drawn too under the pointer \
+             it clear, each drawn at rest as before and now drawn too under the pointer \
              or while selected; loss {HIDDEN_ON_HOVER}",
             kept.len()
         );
@@ -407,7 +407,7 @@ fn name_each(out: &mut String, kept: &[RemovedAnnotation]) {
 /// Why an annotation whose flag shape the configuration stops at, or names in no shape, refuses.
 pub(super) const SHAPE_STOPPED: &str = "the annotation flag shape is stopped or outside the \
      configured Hidden/NoView, visible-nonprinting, hidden-on-hover and hidden-on-screen shapes; \
-     Invisible, ToggleNoView beside another forbidden bit and malformed flags need their own answer";
+     Invisible on a subtype no reader has a handler for needs its own answer";
 
 /// Why a profile answering `hidden-on-hover` with `stop`, and the rest site-wide, refuses.
 pub(super) const HOVER_STOPPED: &str = "an annotation's flags set ToggleNoView with NoView clear, \
@@ -442,23 +442,20 @@ pub(super) fn is_hidden_on_screen(row: &RemovedAnnotation) -> bool {
 }
 
 /// Whether flags as [`shape_flags`] reads them are the `hidden-on-hover` shape (ADR 8677):
-/// `ToggleNoView` set, `Print` set, and `Hidden`, `Invisible` and `NoView` clear.
+/// `ToggleNoView` set, and `Hidden`, `Invisible` and `NoView` clear, whatever `Print` says.
 ///
 /// ISO 32000-2 Table 167 has `ToggleNoView` invert what `NoView` means while the annotation is
-/// selected or the pointer is over it. With `NoView` clear the annotation is drawn at rest
-/// and printed, and is hidden only while the pointer is over it or it is selected, which is what
-/// this reader does (ADR 0177). Clearing the bit is section 6.3.2's whole remedy for it, and what
-/// that loses is the hiding under the pointer and nothing a page shows at rest or on paper.
+/// selected or the pointer is over it. With `NoView` clear the annotation is drawn at rest and is
+/// hidden only while the pointer is over it or it is selected, which is what this reader does (ADR
+/// 0177). `Print` is a statement about paper, so a clear one leaves the shape what it is, and
+/// section 6.3.2 has the bit written set as it has for any annotation the screen shows (ADR 9872).
+/// Clearing `ToggleNoView` loses the hiding under the pointer and nothing a page shows at rest.
 pub(super) fn hidden_on_hover(flags: i64) -> bool {
     const INVISIBLE: i64 = 1;
     const HIDDEN: i64 = 1 << 1;
-    const PRINT: i64 = 1 << 2;
     const NO_VIEW: i64 = 1 << 5;
     const TOGGLE_NO_VIEW: i64 = 1 << 8;
-    flags >= 0
-        && flags & TOGGLE_NO_VIEW != 0
-        && flags & PRINT != 0
-        && flags & (INVISIBLE | HIDDEN | NO_VIEW) == 0
+    flags >= 0 && flags & TOGGLE_NO_VIEW != 0 && flags & (INVISIBLE | HIDDEN | NO_VIEW) == 0
 }
 
 /// Whether an annotation of the population is [`hidden_on_hover`]'s shape, its flags read as
@@ -501,31 +498,4 @@ fn flags_read(subtype: &str, flags: i64) -> i64 {
     } else {
         flags
     }
-}
-
-/// Missing flags have Table 166's default zero; an unreadable value has no proven screen state.
-pub(super) fn validate_flag_types(document: &Document) -> Result<(), Because> {
-    let refused = Because::NotBuiltYet(
-        "the flag-shape plan cannot infer the screen state of malformed annotation flags",
-    );
-    for page in pdf_model::Pages::new(document).every() {
-        let page = page.ok_or(refused.clone())?;
-        let annotations = pdf_model::page_annots(document, &page.dict);
-        let Some(annotations) = annotations.as_array() else {
-            continue;
-        };
-        for annotation in annotations {
-            let annotation = document.resolve(annotation);
-            let Some(dict) = annotation.as_dict() else {
-                continue;
-            };
-            if !matches!(
-                document.get_key(dict, "F"),
-                Object::Null | Object::Integer(_)
-            ) {
-                return Err(refused);
-            }
-        }
-    }
-    Ok(())
 }

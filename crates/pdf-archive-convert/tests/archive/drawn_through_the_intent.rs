@@ -254,7 +254,8 @@ const PROFILES: [(&str, &str); 4] = [
 fn convert_under(source: &[u8], text: &str, target: Target) -> (Converted, Option<Vec<u8>>) {
     let config = pdf_archive_convert::Configuration::read(text, target).expect("the profile reads");
     let plan = ArchivePlan {
-        authorised: config.authorisations(target),
+        authorised: config.everywhere(),
+        stopped: config.stopped(target),
         ..plan_from(text, target)
     };
     let sinks = MemorySinks::new();

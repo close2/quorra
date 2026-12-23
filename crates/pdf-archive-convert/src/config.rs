@@ -87,12 +87,14 @@ use pdf_transform::tool::{Bounds, PLACEHOLDERS, Tool};
 use super::base::{Inherited, ReadFrom};
 use super::decision::{self, Answer, Loss, Losses, REMEDIES};
 use super::drawn_twice::TransferEvidence;
+use super::site_answers::{PICTURE, SiteAnswers};
 use super::toml::{self, Value};
 
 mod steps;
 
 pub(crate) use steps::{
-    STATED_FONTS, STATED_GRAPHICS, STATED_RUNS, STATED_TYPE3_WIDTHS, statement_hands_on,
+    PICTURE_PAGE, STATED_FONTS, STATED_GRAPHICS, STATED_RUNS, STATED_TYPE3_WIDTHS,
+    statement_hands_on,
 };
 pub use steps::{Skipped, Statement};
 
@@ -1564,9 +1566,8 @@ fn keeps_per_object(row: &Row) -> bool {
 /// ISO 19005-2 and ISO 19005-4 section 6.3.1's subtype rows, ISO 19005-4's 3D row and its file
 /// attachment row: one removal takes the annotations all four report, and each annotation's marks
 /// are composed for themselves (`doc/adr/1123`), so the outcome is per annotation as an embedded
-/// file's is (`doc/adr/2536`). Only `discard` follows: the statement page lists no marks it did
-/// not keep, so `append-statement` after this step stays refused by [`keeps_per_object`]'s
-/// absence (ADR 8942).
+/// file's is (`doc/adr/2536`). `discard` and `append-statement` may follow, the second listing on
+/// the statement page each annotation whose marks went (ADRs 8942, 9871).
 fn keeps_marks_per_annotation(row: &Row) -> bool {
     row.remedy == Kind::Preserve
         && row.placement == Some(Placement::Append)
@@ -1761,14 +1762,14 @@ pub struct Configuration {
 /// The bounded Table 167 flag shapes, answered independently within one document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AnnotationFlagAnswers {
-    /// `Hidden` or `NoView`, with `Invisible` and `ToggleNoView` clear.
+    /// `Hidden` or `NoView`, with `Invisible` clear: not drawn at rest. `ToggleNoView` beside
+    /// either shows the annotation at most under the pointer, which is no more than nothing at rest.
     pub hidden: Kind,
     /// Missing Print alone, with all four forbidden flags clear.
     pub visible: Kind,
-    /// `ToggleNoView` with `Print` set and `Hidden`, `Invisible` and `NoView` clear: drawn at
-    /// rest and printed, hidden only under the pointer or while selected (ADR 8677). `None` where
-    /// no row names the shape, which leaves it where it was: refused beside the other two shapes,
-    /// and removed with the rest by a site-wide removal.
+    /// `ToggleNoView` with `Hidden`, `Invisible` and `NoView` clear: drawn at rest, hidden only
+    /// under the pointer or while selected, whatever `Print` says (ADRs 8677, 9872). `None` where
+    /// no row names the shape, which leaves it to [`Self::rest`].
     pub hover: Option<Kind>,
     /// `NoView` and `Print` set and `Hidden` clear: kept off the screen and printed (ADR 9848).
     /// `None` where no row names the shape, which leaves it where [`Self::hidden`] has it.
@@ -1792,7 +1793,7 @@ impl AnnotationFlagAnswers {
             self.hover
         } else if super::in_place::hidden_on_screen(flags) && self.on_screen.is_some() {
             self.on_screen
-        } else if flags < 0 || flags & ((1 << 0) | (1 << 8)) != 0 {
+        } else if flags < 0 || flags & (1 << 0) != 0 {
             None
         } else if flags & ((1 << 1) | (1 << 5)) != 0 {
             Some(self.hidden)
@@ -1862,6 +1863,14 @@ struct Row {
     /// The steps of `try` this target does not admit, each with the sentence it was passed over
     /// for.
     skipped: Vec<(String, &'static str)>,
+    /// The losses of the site the row admits one by one, `try`'s `discard:<loss>` steps.
+    named: Losses,
+    /// Whether a page this site fails on is kept as a picture where nothing before it answered,
+    /// `try`'s `picture:page` step.
+    pictured: bool,
+    /// Whether the file's own word at the site is `stop`, written or by naming no remedy. A `try`
+    /// list this target does not ask, or passes over whole, stops and says no such thing.
+    says_stop: bool,
     /// `placement` — which of `preserve`'s two mechanisms, where the row is a `preserve`.
     placement: Option<Placement>,
     /// `original` — what becomes of the packet a fresh one replaces, at the three packet sites.
@@ -1999,6 +2008,9 @@ fn flag_answers(
 }
 
 /// Reads the bounded object qualifier without turning it into a site-wide permission.
+///
+/// The site's own row beside the shapes may state its loss (`try = ["append-statement", …]`): the
+/// page then names what that row removed and nothing a shape kept (ADR 9872).
 fn flag_shape(
     tbl: &toml::Table,
     row: &Row,
@@ -2010,6 +2022,16 @@ fn flag_shape(
                 && candidate.path.get(2).is_some_and(|key| key == "shape")
         });
     if !shaped {
+        return Ok(None);
+    }
+    let names_a_shape = tbl.path.get(2).is_some_and(|key| key == "shape");
+    // Asked before `try` is resolved, so the list is read off the steps the file wrote.
+    let states = row.states_the_loss
+        || row
+            .steps
+            .first()
+            .is_some_and(|step| step == steps::APPEND_STATEMENT);
+    if !names_a_shape && states {
         return Ok(None);
     }
     if !matches!(row.remedy, Kind::Stop | Kind::Discard | Kind::Preserve)
@@ -2205,92 +2227,62 @@ impl Configuration {
             .collect()
     }
 
-    /// The sites this configuration answers `stop` though the decision table costs each a loss some
-    /// other row may accept (ADR 9554).
+    /// What this configuration answers site by site: the losses each site's own answer admits, and
+    /// the sites it answers `stop` though the decision table costs each a loss (ADR 9554, ADR 9869).
     ///
-    /// `doc/rfc/0007` section 1 makes a stop the operator's answer about that site. Not one of
-    /// them: a site a `text-as-image`, `glyphs-from-to-unicode` or `unreadable-program` key takes a
-    /// loss of apart from its remedy, which stops for the others and not for that one, and a site
-    /// answered by annotation flag shapes.
+    /// `doc/rfc/0007` section 1 makes a remedy the operator's answer about that site, and about no
+    /// other. A site one loss of which is admitted apart from its remedy, or that keeps its page as
+    /// a picture, stops for the rest and is no stop; neither is a site answered by annotation flag
+    /// shapes.
     #[must_use]
-    pub fn stopped(&self, target: Target) -> BTreeSet<String> {
+    pub fn stopped(&self, target: Target) -> SiteAnswers {
         let losses = loss_sites();
-        self.sites
-            .iter()
-            .filter(|row| {
-                row.remedy == Kind::Stop
-                    && [
-                        row.text_as_image,
-                        row.glyphs_from_to_unicode,
-                        row.unreadable_program,
-                    ]
-                    .iter()
-                    .all(|key| *key != Kind::Discard)
-                    && !(row.site == super::in_place::PRINTABLE_AND_VISIBLE
-                        && self.annotation_flags.is_some())
-                    && losses.contains_key(row.site.as_str())
-                    && requirement_binds(&row.site, target)
-            })
-            .map(|row| row.site.clone())
-            .collect()
+        let mut answers = SiteAnswers::default();
+        for row in &self.sites {
+            if !requirement_binds(&row.site, target) {
+                continue;
+            }
+            let admitted = admitted_by(row, &losses);
+            answers.admit(&row.site, admitted);
+            if row.remedy == Kind::Stop
+                && admitted.is_empty()
+                && !(row.site == super::in_place::PRINTABLE_AND_VISIBLE
+                    && self.annotation_flags.is_some())
+                && losses.contains_key(row.site.as_str())
+            {
+                answers.stop(&row.site);
+            }
+        }
+        answers
     }
 
-    /// The command-line authorisations the built `discard` remedies stand for.
+    /// Every loss this configuration admits at some site or for the document, as the command line's
+    /// `--authorise` would state them.
     ///
-    /// A `discard` at a site that is one of the seven section 3 losses is exactly
-    /// `--authorise <that loss>`, so a configuration and the flags reach the same conversion. A
-    /// `discard` at any other site authorises nothing: its lossless-or-loss rewrite is unbuilt, so
-    /// the requirement stays refused with the sentence it carries, and [`Self::unbuilt`] names it.
+    /// **A listing, and not what a conversion under the configuration asks**: that is
+    /// [`Self::everywhere`] and [`Self::stopped`], which keep each answer at its own site.
     #[must_use]
     pub fn authorisations(&self, target: Target) -> Authorisations {
+        self.stopped(target)
+            .iter()
+            .fold(self.everywhere(), |held, (_, losses)| held.with(losses))
+    }
+
+    /// The losses this configuration accepts for the document rather than at a site.
+    ///
+    /// The ones `[profile]` states by name belong to no site, because the refusals they lift are
+    /// the source's and not a row's. `ASKED_AT_EVERY_TARGET`'s are asked by the conversion itself
+    /// and once, whichever row states them.
+    #[must_use]
+    pub fn everywhere(&self) -> Authorisations {
         let losses = loss_sites();
         let mut authorised = Authorisations::default();
         for row in &self.sites {
-            // A forbidden-annotation row whose second step is `discard` grants the removal's loss
-            // as a `discard` row does (ADR 8942): that step takes the annotation itself where no
-            // page carries its marks, and every other annotation row the same annotation fails —
-            // section 6.3.3's appearance dictionary, for one stating none — is answered by the
-            // same removal. Its own site is still answered by the `preserve` first.
-            let discards = row.remedy == Kind::Discard
-                || (keeps_marks_per_annotation(row) && row.on_failure == Kind::Discard)
-                || keeps_the_claim(row);
-            if discards && let Some(answered) = losses.get(row.site.as_str()) {
-                let binds = requirement_binds(&row.site, target);
-                for loss in answered.iter() {
-                    if binds || ASKED_AT_EVERY_TARGET.contains(&loss) {
-                        authorised.authorise(loss);
-                    }
+            let admitted = admitted_by(row, &losses);
+            for loss in ASKED_AT_EVERY_TARGET {
+                if admitted.contains(loss) {
+                    authorised.authorise(loss);
                 }
-            }
-            // **One loss of a site, apart from the others**, because A570 asks both shipped
-            // profiles to carry it while `as-shown` stops on the site's other three: a photograph
-            // is the window's own pixels, and only a page whose text no reader can extract is
-            // taken (`doc/adr/2394`).
-            if row.site == "fonts/font-programs-embedded"
-                && row.text_as_image == Kind::Discard
-                && requirement_binds(&row.site, target)
-            {
-                authorised.authorise(Loss::TextAsImage);
-            }
-            // **And a second**, by A832: `as-shown` admits `glyphs-from-to-unicode` while it stops
-            // on `machine-face`. Only the route that embeds the machine's face the window drew,
-            // proved code by code to draw what the window drew, names the first without the
-            // second (`doc/adr/2807`), so admitting the one loss frees that route's fonts and no
-            // other (`doc/adr/2829`).
-            if row.site == "fonts/font-programs-embedded"
-                && row.glyphs_from_to_unicode == Kind::Discard
-                && requirement_binds(&row.site, target)
-            {
-                authorised.authorise(Loss::GlyphsFromToUnicode);
-            }
-            // **And a third**: `as-shown` admits `unreadable-program`, whose program draws the
-            // nothing the window drew for a font it could not read, while it stops on the shapes
-            // a substitute would have drawn instead (`doc/adr/2830`).
-            if row.site == "fonts/font-programs-embedded"
-                && row.unreadable_program == Kind::Discard
-                && requirement_binds(&row.site, target)
-            {
-                authorised.authorise(Loss::UnreadableProgram);
             }
         }
         // The two losses that belong to no site: the refusals they lift are the source's, not a
@@ -2328,11 +2320,86 @@ impl Configuration {
         let stops_at_the_press = self
             .sites
             .iter()
-            .any(|row| row.site == PRESS_ROW && row.remedy == Kind::Stop);
+            .any(|row| row.site == PRESS_ROW && row.says_stop);
         if self.press.is_some() && !stops_at_the_press {
             authorised.authorise(Loss::PressAssumed);
         }
         authorised
+    }
+
+    /// The losses another site's answer admits here though this configuration says nothing of the
+    /// site, or stops at it, and which are therefore not taken here (ADR 9869).
+    ///
+    /// Until an answer belonged to its site, a loss named at one was taken at every other that costs
+    /// it, and `discard` at the font row photographed a page for any fault its content held. A file
+    /// written against that reads the same and refuses more, so what reads it says which site to
+    /// name rather than leave the operator with a refusal alone. A site answered by any other word
+    /// is not listed: its answer is the operator's own.
+    #[must_use]
+    pub fn admitted_only_elsewhere(&self, target: Target) -> Vec<AdmittedElsewhere> {
+        let answers = self.stopped(target);
+        let row_at = |site: &str| self.sites.iter().find(|row| row.site == site);
+        // A picture is lent only by the font row's older spelling: a file that names the step names
+        // it where it wants it.
+        let lends_pictures = row_at(FONTS_EMBEDDED).is_some_and(|row| !row.pictured)
+            && answers.at(FONTS_EMBEDDED).contains(Loss::PageAsImage)
+            && super::fonts::Gate::admits(target);
+        let mut out = Vec::new();
+        for requirement in table::binding(target) {
+            let site = requirement.id;
+            let row = row_at(site);
+            let own = losses_at(site)
+                .unwrap_or_default()
+                .without(PICTURE)
+                .without(losses_of(&ASKED_AT_EVERY_TARGET));
+            let mut losses = Losses::default();
+            let mut admitted_at: BTreeSet<String> = BTreeSet::new();
+            if row.is_none() {
+                for loss in own.iter() {
+                    let lenders: Vec<&str> = answers.admitting(loss).collect();
+                    if !lenders.is_empty() {
+                        losses = losses.with(loss);
+                        admitted_at.extend(lenders.into_iter().map(str::to_owned));
+                    }
+                }
+            }
+            let pictured = lends_pictures
+                && site != FONTS_EMBEDDED
+                && super::fenced::PICTURED_BY_THE_FONT_ROW.contains(&site)
+                && row.is_none_or(|row| row.remedy == Kind::Stop && !row.pictured);
+            if pictured {
+                admitted_at.insert(FONTS_EMBEDDED.to_owned());
+            }
+            if !admitted_at.is_empty() {
+                out.push(AdmittedElsewhere {
+                    site,
+                    losses,
+                    pictured,
+                    stops: row.is_some(),
+                    admitted_at: admitted_at.into_iter().collect(),
+                });
+            }
+        }
+        out
+    }
+
+    /// The sites answered in part, each with the steps that answer it: one named loss of the site,
+    /// or its page kept as a picture (`discard:<word>`, `picture:page`).
+    #[must_use]
+    pub fn answered_in_part(&self) -> Vec<(String, Vec<String>)> {
+        self.sites
+            .iter()
+            .filter(|row| row.answers_in_part())
+            .map(|row| {
+                let mut words: Vec<String> = row
+                    .named
+                    .iter()
+                    .map(|loss| format!("{}{}", steps::DISCARD_ONE, loss.word()))
+                    .collect();
+                words.extend(row.pictured.then(|| PICTURE_PAGE.to_owned()));
+                (row.site.clone(), words)
+            })
+            .collect()
     }
 
     /// The sites whose remedy this round recognised but cannot carry out.
@@ -2867,32 +2934,38 @@ pub(crate) fn stated_by_requirement(site: &str) -> Option<Losses> {
 /// the decision table's answer costs a loss only where the document or the configuration makes the
 /// rewrite costly ([`decision::conditional`], ADR 6973).
 ///
-/// `Some` with every loss the row can incur; the page lists the site only where the decision taken
+/// `Some` with every loss the row can incur, the ones of [`TAKEN_BESIDE`] among them where the
+/// table answers the row with no loss of its own; the page lists the site only where the decision taken
 /// for this document took one, because it is composed after the decisions. Not at the sites whose
 /// page lists records of their own ([`steps::stated_by_its_records`]).
 pub(crate) fn stated_by_its_decision(site: &str) -> Option<Losses> {
-    if steps::stated_by_its_records(site) {
+    // The header's loss is a key's removal, which the page of the row for that key lists
+    // (`super::header_as_stated`).
+    if steps::stated_by_its_records(site) || site == super::header::SITE {
         return None;
     }
-    decision::conditional(site)
-        .map(decision::Conditional::losses)
-        .filter(|losses| !losses.is_empty())
+    let conditional = decision::conditional(site).map(decision::Conditional::losses);
+    let losses = match conditional {
+        Some(losses) => losses,
+        None if stated_by_requirement(site).is_none() => taken_beside(site),
+        None => Losses::default(),
+    };
+    (!losses.is_empty()).then_some(losses)
 }
 
-/// The row granting a loss that `site`'s decision takes and `site`'s own answer does not grant,
-/// with that loss.
+/// The row whose `append-statement` states a loss that `site`'s decision takes where `site` states
+/// none itself, with that loss.
 ///
-/// Three families do, and each is stated by the `append-statement` of the row that grants it, under
-/// the row that took it (ADR 9849):
+/// Three families have one, and each is listed under the row that took it (ADR 9849):
 ///
 /// - ISO 19005-2 and ISO 19005-4 section 6.2.4.3's `DeviceCMYK` rows, answered with a
 ///   `/DefaultCMYK`, make a mark `ICCBased`, and section 6.2.4.2 then holds only with the overprint
 ///   mode written 0 (`doc/adr/2749`).
 /// - Section 6.2.3's destination profile, where it becomes that `/DefaultCMYK`, takes the same loss
 ///   (ADR 9816).
-/// - Section 6.3.3's appearance rows write a check box's states with no mark of the state, under the
-///   loss section 6.4.1's `/NeedAppearances` row grants (`doc/adr/3340`).
-pub(crate) fn granted_elsewhere(site: &str) -> Option<(&'static str, Loss)> {
+/// - Section 6.3.3's appearance rows write a check box's states with no mark of the state, at the
+///   loss section 6.4.1's `/NeedAppearances` row states (`doc/adr/3340`).
+pub(crate) fn stated_elsewhere(site: &str) -> Option<(&'static str, Loss)> {
     if super::prepare::DEVICE_CMYK_ROWS.contains(&site) || site == super::rejected_destination::SITE
     {
         Some((super::overprint::SITE, Loss::OverprintMode))
@@ -2933,6 +3006,7 @@ fn check_what_moves_nothing(row: &Row) -> Result<(), ConfigError> {
     let site = row.site.as_str();
     let stated_here = DERIVABLE.contains(&site)
         || keeps_per_object(row)
+        || keeps_marks_per_annotation(row)
         || steps::stated_by_its_records(site)
         || (row.remedy == Kind::Discard
             && (stated_by_requirement(site).is_some() || stated_by_its_decision(site).is_some()));
@@ -3130,6 +3204,9 @@ fn row(tbl: &toml::Table, site: String, remedy: Kind) -> Result<Row, ConfigError
         states_the_loss,
         steps: Vec::new(),
         skipped: Vec::new(),
+        named: Losses::default(),
+        pictured: false,
+        says_stop: remedy == Kind::Stop,
         placement,
         original,
         construct,
@@ -3580,10 +3657,16 @@ fn transfer_keys(
             });
         }
     };
+    // A list is resolved after its keys are read, so the step that keeps is looked for in it.
+    let keeps = remedy == Kind::Preserve
+        || tbl
+            .get("try")
+            .and_then(Value::as_list)
+            .is_some_and(|listed| listed.iter().any(|step| step.starts_with("preserve")));
     let evidence = match tbl.get("evidence").and_then(Value::as_text) {
         None => None,
         // Drawn for the row that keeps the function, and never read in silence beside another.
-        Some(asked) if remedy != Kind::Preserve => {
+        Some(asked) if !keeps => {
             return Err(ConfigError::NotBuiltThatWay {
                 line: tbl.line,
                 site: site.to_owned(),
@@ -4224,27 +4307,182 @@ fn string_list(tbl: &toml::Table, key: &str) -> Vec<String> {
 /// profile of this renderer's own inks (A780, `doc/adr/2701`).
 const ASKED_AT_EVERY_TARGET: [Loss; 2] = [Loss::SignatureAssertion, Loss::PressAssumed];
 
-/// The requirement identifier → [`Losses`] map, read off the decision table.
+/// The losses a site's answer takes beside the ones its row in the decision table names, each found
+/// where the converter answers the site and none of them conditional on anything a table states.
 ///
-/// The one place a `discard` becomes a built authorisation. Read off [`REMEDIES`] so it cannot
-/// disagree with what the converter actually authorises — a site is a built `discard` exactly
-/// where the decision table answers its requirement with `Answer::Loses`.
-fn loss_sites() -> BTreeMap<&'static str, Losses> {
-    REMEDIES
+/// - An appearance dictionary whose annotation selects no normal appearance is written showing the
+///   nothing the window draws, at `unselected-appearance` (ADR 7093).
+/// - A byte that is no digit in a hexadecimal string, and an `ri` operand naming no intent, are
+///   written as this reader draws them, at `content-as-drawn` (ADR 3735, `doc/adr/3997`).
+/// - The two rows about a destination profile's own bytes are answered by the profile that takes its
+///   place, where this reader drew through it (ADR 9816).
+/// - The header's lowering removes a graphics state's halftone origin, at `halftone` (ADR 6917).
+/// - The font row's one decision carries every loss of the embedding, a `/CIDToGIDMap` this reader
+///   refused among them (ADR 7382), and the row for a `/DescendantFonts` that names no one `CIDFont`
+///   is answered by the same decision (`doc/adr/2262`).
+///
+/// `overprint-mode` is not here. A `/DefaultCMYK` makes a mark `ICCBased`, and ISO 19005-2 and ISO
+/// 19005-4 section 6.2.4.2 then ask the mode to be 0: the requirement that takes the loss is that
+/// one, and it is its own row that is asked ([`super::overprint::SITE`], `doc/adr/2749`).
+const TAKEN_BESIDE: &[(&str, Losses)] = &[
+    (
+        "annotations/appearance-dictionary-holds-only-normal",
+        Losses::one(Loss::UnselectedAppearance),
+    ),
+    (
+        super::fenced::STRAY_BYTES,
+        Losses::one(Loss::ContentAsDrawn),
+    ),
+    (
+        super::fenced::RENDERING_INTENT_OPERATOR,
+        Losses::one(Loss::ContentAsDrawn),
+    ),
+    (
+        "graphics/destination-profile-carries-the-tags-its-class-requires",
+        Losses::one(Loss::DestinationProfileReplaced),
+    ),
+    (
+        "graphics/destination-profile-states-a-correct-profile-id",
+        Losses::one(Loss::DestinationProfileReplaced),
+    ),
+    (super::header::SITE, Losses::one(Loss::Halftone)),
+    (FONTS_EMBEDDED, Losses::one(Loss::RefusedMapAsDrawn)),
+    (
+        super::fonts::DESCENDANT_ROW,
+        Losses::one(Loss::MachineFace)
+            .with(Loss::SubstituteStretch)
+            .with(Loss::GlyphsFromToUnicode)
+            .with(Loss::LayoutFromThisViewer)
+            .with(Loss::UnreadableProgram)
+            .with(Loss::RefusedMapAsDrawn),
+    ),
+];
+
+/// The font row, whose `discard` keeps its own pages as pictures where no face can be embedded.
+const FONTS_EMBEDDED: &str = super::fonts::EMBEDDED_PROGRAMS;
+
+/// What [`TAKEN_BESIDE`] names at `site`.
+fn taken_beside(site: &str) -> Losses {
+    TAKEN_BESIDE
         .iter()
-        .filter_map(|remedy| match remedy.answer {
-            Answer::Loses(loss, _) => Some((remedy.requirement, Losses::one(loss))),
-            // A row whose answer the table does not settle still costs named losses where the
-            // document makes it costly, and a `discard` there authorises exactly those
-            // (`doc/adr/1209`): every one the row can incur, because `discard` says *I accept
-            // what this site costs* and one decision there carries them all (`doc/adr/2262`). A
-            // row waiting on bytes rather than on a document costs nothing and contributes none.
-            _ => decision::conditional(remedy.requirement)
-                .map(decision::Conditional::losses)
-                .filter(|losses| !losses.is_empty())
-                .map(|losses| (remedy.requirement, losses)),
-        })
-        .collect()
+        .filter(|(named, _)| *named == site)
+        .fold(Losses::default(), |held, (_, losses)| held.and(*losses))
+}
+
+/// The set holding every loss of `losses`.
+fn losses_of(losses: &[Loss]) -> Losses {
+    losses.iter().copied().fold(Losses::default(), Losses::with)
+}
+
+/// The requirement identifier → [`Losses`] map: every loss a site's answer can take.
+///
+/// The one place a `discard` becomes a built authorisation. Read off [`REMEDIES`], its conditional
+/// losses and [`TAKEN_BESIDE`], so that `discard` says *I accept what this site costs* and one
+/// decision there carries every loss it incurs (`doc/adr/1209`, `doc/adr/2262`): a loss a site
+/// takes and does not list here could be accepted at no site, and the document would be refused
+/// under the profile that says to take it (ADR 9869). A row waiting on bytes rather than on a
+/// document costs nothing and contributes none.
+fn loss_sites() -> BTreeMap<&'static str, Losses> {
+    let mut sites: BTreeMap<&'static str, Losses> = BTreeMap::new();
+    for remedy in REMEDIES {
+        let stated = match remedy.answer {
+            Answer::Loses(loss, _) => Losses::one(loss),
+            _ => Losses::default(),
+        };
+        let losses = decision::conditional(remedy.requirement)
+            .map_or(stated, |conditional| stated.and(conditional.losses()));
+        let held = sites.entry(remedy.requirement).or_default();
+        *held = held.and(losses);
+    }
+    for (site, losses) in TAKEN_BESIDE {
+        let held = sites.entry(*site).or_default();
+        *held = held.and(*losses);
+    }
+    sites.retain(|_, losses| !losses.is_empty());
+    sites
+}
+
+/// The losses `row`'s own answer admits at its own site.
+fn admitted_by(row: &Row, losses: &BTreeMap<&'static str, Losses>) -> Losses {
+    let own = losses.get(row.site.as_str()).copied().unwrap_or_default();
+    // A forbidden-annotation row whose second step is `discard` admits the removal's loss as a
+    // `discard` row does (ADR 8942): that step takes the annotation itself where no page carries
+    // its marks.
+    let discards = row.remedy == Kind::Discard
+        || (keeps_marks_per_annotation(row) && row.on_failure == Kind::Discard)
+        || keeps_the_claim(row);
+    let mut admitted = if discards { own } else { Losses::default() }.and(row.named);
+    if row.pictured {
+        admitted = admitted.and(PICTURE);
+    }
+    // The font row's three keys are the older spelling of `discard:<loss>` at that site
+    // (`doc/adr/2394`, `doc/adr/2829`, `doc/adr/2830`).
+    if row.site == FONTS_EMBEDDED {
+        for (key, loss) in [
+            (row.text_as_image, Loss::TextAsImage),
+            (row.glyphs_from_to_unicode, Loss::GlyphsFromToUnicode),
+            (row.unreadable_program, Loss::UnreadableProgram),
+        ] {
+            if key == Kind::Discard {
+                admitted = admitted.with(loss);
+            }
+        }
+    }
+    admitted
+}
+
+impl Row {
+    /// Whether the row answers some of its site and stops for the rest: one named loss, or the page
+    /// kept as a picture.
+    fn answers_in_part(&self) -> bool {
+        self.remedy == Kind::Stop && (!self.named.is_empty() || self.pictured)
+    }
+}
+
+/// A site whose loss a configuration admits only at another site
+/// ([`Configuration::admitted_only_elsewhere`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdmittedElsewhere {
+    /// The site that takes nothing.
+    pub site: &'static str,
+    /// The losses of the site that another site admits.
+    pub losses: Losses,
+    /// Whether the font row's `discard` would have been read as keeping this site's page as a
+    /// picture.
+    pub pictured: bool,
+    /// Whether the configuration answers the site `stop`, rather than saying nothing of it.
+    pub stops: bool,
+    /// The sites that admit them.
+    pub admitted_at: Vec<String>,
+}
+
+impl AdmittedElsewhere {
+    /// The site, what is not taken there and the answer to write, as one sentence.
+    #[must_use]
+    pub fn sentence(&self) -> String {
+        let mut steps: Vec<String> = self
+            .losses
+            .iter()
+            .map(|loss| format!("\"{}{}\"", steps::DISCARD_ONE, loss.word()))
+            .collect();
+        if self.pictured {
+            steps.push(format!("\"{PICTURE_PAGE}\""));
+        }
+        format!(
+            "{:?} {}, and an answer is taken only at the site it names: what this configuration \
+             accepts at {} is not taken here. To take it here too, answer the site: \
+             [site.{:?}] try = [{}]",
+            self.site,
+            if self.stops {
+                "is answered `stop`"
+            } else {
+                "is not answered"
+            },
+            self.admitted_at.join(", "),
+            self.site,
+            steps.join(", ")
+        )
+    }
 }
 
 /// The losses [`loss_sites`] names at one site.
@@ -4420,10 +4658,10 @@ pub struct Site {
     /// who met the distinction only in the error naming a shape had answered the half they did
     /// not mean before learning there were two.
     pub shapes: Vec<SiteShape>,
-    /// Whether `at-least-a-scan`'s photograph answers this site: a content-stream fault the
-    /// converter never edits, whose page is drawn as this reader draws it where `page-as-image`
-    /// is authorised and every place the validator keeps names a page (`doc/adr/2516`). The
-    /// route is taken before the decision table is read, so no row of the table shows it.
+    /// Whether the step `picture:page` answers this site: a fault a page holds, whose page is
+    /// kept as the picture this reader draws of it where the site names the step, nothing before
+    /// it answered and every place the validator keeps names a page or an object only pages reach
+    /// (`doc/adr/2516`, ADR 9870). No row of the decision table shows it.
     pub photographed: bool,
     /// The kind of *no* the decision table answers this site with, where it refuses: a gap, the
     /// fence, or a target no conforming file can be made for are three different facts, and a
@@ -4513,7 +4751,7 @@ pub fn sites(target: Target) -> Vec<Site> {
             let is_site = matches!(
                 standing,
                 Row::Refused(_) | Row::Remedy(Standing::Loses | Standing::Conditional(_))
-            );
+            ) || losses.contains_key(requirement.id);
             if !is_site {
                 return None;
             }
@@ -4539,7 +4777,7 @@ pub fn sites(target: Target) -> Vec<Site> {
                         answered: shape.answered,
                     })
                     .collect(),
-                photographed: super::fenced::ROWS.contains(&requirement.id),
+                photographed: super::fenced::pictured_by_its_own_step(requirement.id),
                 refusal: if let Row::Refused(because) = &standing {
                     Some(SiteRefusal {
                         word: because.word(),
@@ -4695,6 +4933,101 @@ mod tests {
         );
     }
 
+    #[test]
+    fn every_site_the_picture_answers_is_a_requirement_and_reads_the_step() {
+        let held = crate::fenced::HELD_BY_A_PAGE;
+        assert!(held.is_sorted(), "in the order of their names");
+        for site in held.iter().chain(&crate::fenced::PICTURED_BY_THE_FONT_ROW) {
+            let target = [TWO_B, Target::Four(Flavour::Plain)]
+                .into_iter()
+                .find(|target| requirement_binds(site, *target))
+                .unwrap_or_else(|| panic!("{site} binds no target that offers a picture"));
+            let text = format!("[site.\"{site}\"]\ntry = [\"picture:page\"]\n");
+            let config = Configuration::read(&text, target)
+                .unwrap_or_else(|error| panic!("{site} at {target}: {error}"));
+            assert!(
+                config.stopped(target).at(site).contains(Loss::PageAsImage),
+                "{site} at {target}"
+            );
+        }
+        for site in crate::fenced::PICTURED_BY_THE_FONT_ROW {
+            assert!(
+                !held.contains(&site),
+                "{site} is answered by its own reading"
+            );
+        }
+    }
+
+    #[test]
+    fn an_answer_is_admitted_at_its_own_site_and_the_reader_is_told_where_else_it_was_wanted() {
+        let operators = crate::fenced::OPERATORS;
+        let blend = "graphics/graphics-state-blend-modes-are-defined";
+        let text = format!("[site.\"{operators}\"]\nremedy = \"discard\"\n");
+        let config = Configuration::read(&text, TWO_B).expect("it reads");
+        let answers = config.stopped(TWO_B);
+        assert!(answers.at(operators).contains(Loss::ContentAsDrawn));
+        assert!(answers.at(blend).is_empty());
+        assert!(!config.everywhere().grants(Loss::ContentAsDrawn));
+        let elsewhere = config.admitted_only_elsewhere(TWO_B);
+        let told = elsewhere
+            .iter()
+            .find(|told| told.site == blend)
+            .expect("the site the answer used to reach");
+        assert_eq!(told.losses, Losses::one(Loss::ContentAsDrawn));
+        assert_eq!(told.admitted_at, [operators]);
+        assert!(
+            told.sentence()
+                .contains("try = [\"discard:content-as-drawn\"]"),
+            "{}",
+            told.sentence()
+        );
+    }
+
+    #[test]
+    fn the_font_row_s_older_spelling_pictures_its_own_pages_and_names_the_sites_it_reached() {
+        let text = "[site.\"fonts/font-programs-embedded\"]\nremedy = \"discard\"\n";
+        let config = Configuration::read(text, TWO_B).expect("the older spelling reads");
+        let answers = config.stopped(TWO_B);
+        assert!(answers.at(FONTS_EMBEDDED).contains(Loss::PageAsImage));
+        let transfer = "graphics/no-transfer-function-in-a-graphics-state";
+        assert!(answers.at(transfer).is_empty());
+        let told = config.admitted_only_elsewhere(TWO_B);
+        assert!(
+            told.iter().any(|told| told.site == transfer
+                && told.pictured
+                && told.sentence().contains("\"picture:page\"")),
+            "{told:?}"
+        );
+        // A file that names the step names it where it wants it.
+        let named = "[site.\"fonts/font-programs-embedded\"]\n\
+                     try = [\"discard\", \"picture:page\"]\n";
+        let config = Configuration::read(named, TWO_B).expect("the step reads");
+        assert!(
+            !config
+                .admitted_only_elsewhere(TWO_B)
+                .iter()
+                .any(|told| told.pictured)
+        );
+    }
+
+    #[test]
+    fn no_shipped_profile_relies_on_an_answer_another_site_gave() {
+        // A loss admitted at one site of a profile and wanted at a site the profile says nothing of
+        // refuses the document there, so every such site has its own answer in the file (ADR 9869).
+        for shipped in crate::profiles::SHIPPED {
+            for target in Target::ALL {
+                let config = Configuration::read(shipped.text, target)
+                    .unwrap_or_else(|error| panic!("{} at {target}: {error}", shipped.name));
+                let told: Vec<String> = config
+                    .admitted_only_elsewhere(target)
+                    .iter()
+                    .map(AdmittedElsewhere::sentence)
+                    .collect();
+                assert_eq!(told, Vec::<String>::new(), "{} at {target}", shipped.name);
+            }
+        }
+    }
+
     /// Reads `try = ["append-statement", "discard"]` at `site` at the first target that binds it,
     /// with the reason the statement step was passed over, where it was.
     fn stating(site: &str) -> Option<(Configuration, Target, Option<&'static str>)> {
@@ -4727,9 +5060,7 @@ mod tests {
                 continue;
             };
             // A conditional row listing records of its own is stated by them, as the font row is.
-            let per_document = decision::conditional(site)
-                .is_some_and(|answer| !answer.losses().is_empty())
-                && !steps::stated_by_its_records(site);
+            let per_document = stated_by_its_decision(site).is_some();
             match remedy.answer {
                 Answer::Loses(loss, _) if !per_document => {
                     let own_records = steps::stated_by_its_records(site)
@@ -4783,14 +5114,23 @@ mod tests {
             }
         }
         assert!(by_requirement > 20, "{by_requirement}");
-        // Every row `decision::conditional` answers at a cost, the stated ones apart.
+        // Every row `decision::conditional` answers at a cost, the stated ones apart, and every
+        // row of the table that takes a loss only beside its answer.
         let conditional = decision::CONDITIONAL
             .iter()
-            .filter(|(site, answer)| {
-                !answer.losses().is_empty()
-                    && !steps::stated_by_its_records(site)
-                    && stating(site).is_some()
-            })
+            .filter(|(_, answer)| !answer.losses().is_empty())
+            .map(|(site, _)| *site)
+            .chain(
+                TAKEN_BESIDE
+                    .iter()
+                    .map(|(site, _)| *site)
+                    .filter(|site| decision::conditional(site).is_none())
+                    .filter(|site| REMEDIES.iter().any(|remedy| remedy.requirement == *site))
+                    .filter(|site| {
+                        stated_by_requirement(site).is_none() && *site != crate::header::SITE
+                    }),
+            )
+            .filter(|site| !steps::stated_by_its_records(site) && stating(site).is_some())
             .count();
         assert_eq!(by_decision, conditional);
         // ADR 3913's removal, named: the row whose stray character data is cut is a stated
@@ -4817,23 +5157,18 @@ remedy = \"discard\"
 
     #[test]
     fn a_discard_at_an_unbuilt_site_authorises_nothing_and_is_named() {
-        // A site whose catalogued mitigation is *none* rather than one nobody has written yet: a
-        // rendering intent operator's operand sits inside the producer's content stream, and
-        // naming one of the four intents in its place would be choosing an intent the producer
-        // did not write, which the fence puts on the far side. So the example cannot go stale the
-        // way a not-built-yet one does.
+        // A site no `discard` answers, because there is no smaller object to drop: ISO 19005-2
+        // section 6.1.13 bounds a DeviceN space's colourants, and a colourant taken out of the
+        // space changes every mark painted in it.
         let text = "\
-[site.\"graphics/rendering-intent-operator-names-one-of-four\"]
+[site.\"implementation-limits/devicen-colourants\"]
 remedy = \"discard\"
 ";
         let config = Configuration::read(text, TWO_B).expect("it reads");
         assert_eq!(config.authorisations(TWO_B), Authorisations::default());
         let unbuilt = config.unbuilt(TWO_B);
         assert_eq!(unbuilt.len(), 1);
-        assert_eq!(
-            unbuilt[0].site,
-            "graphics/rendering-intent-operator-names-one-of-four"
-        );
+        assert_eq!(unbuilt[0].site, "implementation-limits/devicen-colourants");
     }
 
     #[test]

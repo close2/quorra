@@ -9,7 +9,9 @@
 # embedded-file rows (doc/adr/2536) and at the three packet rows answered by page, where a packet
 # whose stream data is not UTF-8 text through the filters it states is removed and listed on the
 # statement page (doc/adr/2678), and a C0 control character other than a line break or a tab in a
-# packet a page lays out is left off that page and listed (doc/adr/2682); every other information site keeps, else stops, until the
+# packet a page lays out is left off that page and listed (doc/adr/2682), and at the four
+# forbidden-annotation rows, where an annotation whose marks no page carries is removed and listed
+# (ADR 9871); every other information site keeps, else stops, until the
 # executor carries the second step there (doc/rfc/0014 section 3, config/steps.rs).
 #
 # At a presentation site the answer is try = ["append-statement", "discard"]. The page lists every
@@ -30,8 +32,25 @@
 # and every other. The page states what was lost; a stated rewrite is the converter saying what it
 # wrote, and the owner drew the line there.
 #
-# The three transfer-function sites keep keep-everything's answer, because a transfer function
-# decides what a screen shows and no shipped profile authorises its removal (doc/adr/1964).
+# A transfer function decides what a screen shows, and no shipped profile takes its removal
+# (doc/adr/1964): 4f and 4e keep it as a file, and elsewhere the page is kept as its picture.
+#
+# A page's picture, the last resort. A site whose answer ends in `picture:page` keeps the page its
+# fault is on as the picture this viewer draws of it, and only where no step before it answered the
+# document. The picture shows what the window showed, and it loses:
+#
+#   - the page's text as text: it can no longer be searched, copied or read aloud, though the report
+#     and the file's history hold it (`text-as-image`, `page-as-image`);
+#   - its lines and curves as shapes: magnified, or printed large, they show the picture's pixels;
+#   - in a tagged document, the structure tree's leaves on that page (`tagging-of-photographed-pages`,
+#     A707); in a layered one, the choice of layers there, each kept as this viewer shows it
+#     (`optional-content-of-photographed-pages`, A717).
+#
+# Every other page is untouched, and annotations stay annotations. It is last because each step before
+# it keeps the page's text. It is offered at 2b, 4, 4f and 4e; 2u and 2a ask every character shown to
+# have a Unicode value, so there the step is passed over and the site stops (ADR 9870). The appended
+# page lists each page kept as its picture where the font row below takes the picture; at every other
+# site the report and xmpMM:History name them.
 
 [profile]
 name = "state-every-loss"
@@ -76,42 +95,63 @@ remedy = "supply"
 media-types = { ".xml" = "application/xml", ".csv" = "text/csv", ".pdf" = "application/pdf" }
 unlisted = "stop"
 
+# The annotation ISO 19005 does not admit has to go, and what the window drew of it stays: its normal
+# appearance, or where the file states none the drawing this viewer makes of it. The steps: put into
+# the page's own content where it was; on an appended page where that content cannot take it - another
+# annotation lies under it, or the page's structure tree does not describe it; drawn into a picture of
+# its page where neither can hold it, since the appearance itself holds what the target forbids or no
+# appended page can be written (ADRs 1123, 9871). What is left is a movie's poster taken from the
+# movie itself, which the converter does not decode, and at 2a any such mark in a tagged document,
+# which 2b, 2u and 4 keep. That annotation goes, named for itself in the report, in xmpMM:History
+# and on the appended page, and every other one's marks stay.
 [site."annotations/subtype-defined-in-iso-32000-1"]
-remedy = "preserve"
-placement = "append"
-on-failure = "stop"
+try = ["preserve:append", "picture:page", "append-statement"]
 
 [site."annotations/subtype-defined-in-iso-32000-2"]
-remedy = "preserve"
-placement = "append"
-on-failure = "stop"
+try = ["preserve:append", "picture:page", "append-statement"]
 
 [site."annotations/three-dimensional-only-in-engineering-files"]
-remedy = "preserve"
-placement = "append"
-on-failure = "stop"
+try = ["preserve:append", "picture:page", "append-statement"]
 
 [site."annotations/three-dimensional-stream-format"]
 remedy = "stop"
 
 [site."annotations/file-attachment-only-in-embedded-file-files"]
-remedy = "preserve"
-placement = "append"
-on-failure = "stop"
+try = ["preserve:append", "picture:page", "append-statement"]
 keep-attachment = true
 
 [site."annotations/flags-entry-present"]
 try = ["append-statement", "discard"]
 # Where every annotation stating no F marks nothing (a Link with no /AP whose border is width 0 or
-# whose /C is empty) the row is no refusal and this is not asked: the links stay, given Print
-# mechanically, rather than removed and stated (A2079, ADR 5013).
+# whose /C is empty) the row is no refusal and this is not asked: Print is given mechanically, with
+# nothing to state (A2079, ADR 5013). Any other annotation stating no F stays too, given Print; what
+# the page states is that it now prints.
 
+# An annotation whose flags ISO 19005 section 6.3.2 forbids. What the window drew stays, by the shapes
+# below; what it never drew goes, and the appended page lists the ones that went and no other
+# (ADR 9872).
 [site."annotations/printable-and-visible"]
 try = ["append-statement", "discard"]
 
+[site."annotations/printable-and-visible".shape."visible-nonprinting"]
+remedy = "preserve"
+# Print clear and nothing else wrong: the window drew it, so it stays, Print written set.
+
+[site."annotations/printable-and-visible".shape."hidden-on-screen"]
+remedy = "preserve"
+# NoView with Print set: printed, and kept off the screen. The archive either shows it or loses it,
+# and it is shown, NoView written clear, named per annotation in the report and in xmpMM:History
+# (doc/questions/A2683, ADR 9848).
+
+[site."annotations/printable-and-visible".shape."hidden-on-hover"]
+remedy = "preserve"
+# ToggleNoView with NoView clear: drawn at rest. It stays, ToggleNoView written clear and Print set;
+# what goes is the hiding under the pointer, named per annotation in the report and in xmpMM:History
+# (A2551, ADRs 8677, 9872).
+
 # An appearance set in this viewer's stand-in for a /DA font the form's /DR does not define, the
-# loss `stand-in-face` (ADR 2858); this version composes no page at this site, so the first step
-# is passed over with its sentence and the report names each annotation, its page and the font.
+# loss `stand-in-face` (ADR 2858), stated on the appended page where this document's decision took it
+# (ADR 6973); the report names each annotation, its page and the font.
 [site."annotations/appearance-dictionary-present"]
 try = ["append-statement", "discard"]
 
@@ -166,6 +206,11 @@ try = ["append-statement", "discard"]
 [site."file-structure/no-encryption"]
 try = ["append-statement", "discard"]
 
+# A stream whose Crypt filter is another than Identity: the encryption the row above
+# takes off, asked at this row too, at the same loss (ADR 9869).
+[site."file-structure/crypt-filter-is-identity"]
+try = ["append-statement", "discard"]
+
 [site."file-structure/permissions-dictionary-keys"]
 remedy = "preserve"
 record = ["report", "history"]   # no "page": the removal takes no loss to state (ADR 9167)
@@ -188,9 +233,19 @@ record = ["report", "history", "page"]
 [site."graphics/destination-profile-class-and-colour-space"]
 try = ["append-statement", "discard"]
 
-# No row for the two other destination-profile sites, nor for an ICC profile claiming no permitted
-# edition or stating the wrong component count: every profile has them restated where that moves no
-# colour, and refused by name where it would, so there is nothing to choose (ADR 9850).
+# The two rows about that profile's own bytes: a tag its class requires is missing, or the
+# identifier it states is not the digest of its bytes. A profile restated where no colour moves asks
+# nothing. Where it cannot be, the profile that takes its place takes its colours too: the loss
+# `destination-profile-replaced`, on the terms of the row above and stated (ADR 9816, ADR 9869).
+[site."graphics/destination-profile-carries-the-tags-its-class-requires"]
+try = ["append-statement", "discard"]
+
+[site."graphics/destination-profile-states-a-correct-profile-id"]
+try = ["append-statement", "discard"]
+
+# No row for an ICC profile claiming no permitted edition or stating the wrong component count: every
+# profile has it restated where that moves no colour, and refused by name where it would, so there is
+# nothing to choose (ADR 9850).
 
 [site."graphics/icc-profiles-carry-the-tags-a-permitted-edition-requires"]
 remedy = "supply"
@@ -203,61 +258,60 @@ description = "This profile stated no description; this text was supplied when i
 copyright = "This profile stated no copyright information; this text was supplied when it was archived."
 
 # At 4f and 4e the function is kept as a file (doc/adr/9431), and each page it reached is drawn with it
-# and without it first; the report and xmpMM:History say what changed (doc/adr/9817).
+# and without it first; the report and xmpMM:History say what changed (doc/adr/9817). At 2b and 4,
+# which hold no such file, and where the function could not be kept, the page is kept as its picture
+# with the function applied in it: it shows the colours the window showed and loses its text and its
+# lines as shapes (doc/adr/2893).
 [site."graphics/no-transfer-function-in-a-graphics-state"]
-remedy = "stop"
+try = ["picture:page"]
 
 [site."graphics/no-transfer-function-in-a-graphics-state".target."4f"]
-remedy = "preserve"
+try = ["preserve", "picture:page"]
 keep = "attach"
 evidence = "always"
-on-failure = "stop"
 
 [site."graphics/no-transfer-function-in-a-graphics-state".target."4e"]
-remedy = "preserve"
+try = ["preserve", "picture:page"]
 keep = "attach"
 evidence = "always"
-on-failure = "stop"
 
 [site."graphics/second-transfer-function-is-default"]
-remedy = "stop"
+try = ["picture:page"]
 
 [site."graphics/second-transfer-function-is-default".target."4f"]
-remedy = "preserve"
+try = ["preserve", "picture:page"]
 keep = "attach"
 evidence = "always"
-on-failure = "stop"
 
 [site."graphics/second-transfer-function-is-default".target."4e"]
-remedy = "preserve"
+try = ["preserve", "picture:page"]
 keep = "attach"
 evidence = "always"
-on-failure = "stop"
 
 [site."graphics/halftone-transfer-function-only-where-required"]
-remedy = "stop"
+try = ["picture:page"]
 
 [site."graphics/halftone-transfer-function-only-where-required".target."4f"]
-remedy = "preserve"
+try = ["preserve", "picture:page"]
 keep = "attach"
-on-failure = "stop"
 
 [site."graphics/halftone-transfer-function-only-where-required".target."4e"]
-remedy = "preserve"
+try = ["preserve", "picture:page"]
 keep = "attach"
-on-failure = "stop"
 
 # The rest of what the window shows no sign of, or shows the same without. Each is taken and stated
 # (ADR 9849): the smoothing an image asked for; the appearance streams nothing selects, their
 # annotation written drawing the nothing the window drew; the states a group takes by itself, the
 # window's own state standing; the request to build a form's appearances, which are built first; and
 # the overprint mode a press leaves its backdrop by, written 0. Where that mode goes beside a
-# DefaultCMYK it is the DeviceCMYK row's cost, and the page names that row with the same loss.
+# DefaultCMYK it is the DeviceCMYK row's cost, and the page names that row with the same loss. An
+# inline image's smoothing goes inside the content stream; a page whose stream this converter cannot
+# write that into is kept as its picture, the image smoothed in it.
 [site."graphics/image-interpolation-is-off"]
 try = ["append-statement", "discard"]
 
 [site."graphics/inline-image-interpolation-is-off"]
-try = ["append-statement", "discard"]
+try = ["append-statement", "discard", "picture:page"]
 
 [site."annotations/normal-appearance-shape"]
 try = ["append-statement", "discard"]
@@ -312,9 +366,14 @@ try = ["append-statement", "discard"]
 # A part 2 file drawing in DeviceCMYK beside an RGB destination profile, where the ICCBased
 # DefaultCMYK of the inks the window drew it through cannot be written: the DeviceN DefaultCMYK of ISO 19005-2 6.2.4.3,
 # whose tint transform is ISO 32000-2 10.4.2.5's formula, the loss `cmyk-by-formula`, stated on the
-# appended page (ADR 4065).
+# appended page (ADR 4065). A page whose transparency blends its CMYK in another space than the output
+# intent's can carry neither: it is kept as its picture, which holds the colours the window
+# composited and loses the page's text. Part 4 has the picture alone.
 [site."graphics/device-cmyk-needs-a-default-or-a-cmyk-output-intent"]
-try = ["append-statement", "discard"]
+try = ["append-statement", "discard", "picture:page"]
+
+[site."graphics/device-cmyk-needs-a-default-a-blending-space-or-a-cmyk-output-intent"]
+try = ["picture:page"]
 
 # A grey beside an added CMYK intent whose DefaultGray is withheld (grey composited in four
 # components): the intent alone draws it as the press's black ink, the loss
@@ -340,14 +399,70 @@ try = ["append-statement", "discard"]
 # A content stream run such as 33600.272.58 that the window draws as the number on its front
 # (ISO 32000-2 7.2.3 and 7.3.3, ADR 1004) is written as that number, the loss `content-as-drawn`,
 # where every operator the base standard does not define is such a run, and the appended page
-# names each run by its pages, its content stream, its bytes and its number (ADR 2638).
+# names each run by its pages, its content stream, its bytes and its number (ADR 2638). A page with
+# any other operator is kept as its picture: the operator is one this viewer passes over, and the
+# picture shows the page drawn without it.
 [site."graphics/only-operators-the-base-standard-defines"]
+try = ["append-statement", "discard", "picture:page"]
+
+# Four more faults this viewer draws past, each written as it drew it: the same loss,
+# `content-as-drawn`, and each asked at its own row (ADR 9869). What goes in each is the producer's
+# spelling, which another reader may read another way. The picture answers where the fault stands in
+# a content stream this converter cannot write.
+#
+# A byte that is no digit inside a hexadecimal string is left out, as this viewer leaves it out
+# (ISO 32000-2 7.3.4.3, ADR 3735).
+[site."file-structure/hexadecimal-string-holds-only-digits"]
+try = ["append-statement", "discard", "picture:page"]
+
+# An ri operator naming none of the four rendering intents is written as the intent this viewer drew
+# with, RelativeColorimetric: ISO 32000-2 8.6.5.8 says "If a PDF processor does not recognise the
+# specified name, it shall use the RelativeColorimetric intent by default" (ADR 3997).
+[site."graphics/rendering-intent-operator-names-one-of-four"]
+try = ["append-statement", "discard", "picture:page"]
+
+# A blend mode no standard defines is written Normal, which is how this viewer composites it
+# (ADR 3643); the second row is the same fault in an annotation's own BM.
+[site."graphics/graphics-state-blend-modes-are-defined"]
 try = ["append-statement", "discard"]
 
+[site."graphics/annotation-blend-modes-are-defined"]
+try = ["append-statement", "discard"]
+
+# A name a content stream uses and no resource dictionary defines: a colour space is written as the
+# DeviceGray this viewer draws it in, and a pattern or a shading as nothing painted, which is what
+# it paints (ADR 8733, ADR 8773).
+[site."graphics/named-resources-are-defined"]
+try = ["append-statement", "discard"]
+
+# The file header, where the target's part states another version than the source's: writing the file
+# at the lower one takes out a graphics state's halftone origin, which that version does not define,
+# the loss `halftone`. The window halftones nothing. The halftone rows above state it on the appended
+# page (ADR 6917, ADR 6949).
+[site."file-structure/file-header"]
+remedy = "discard"
+
+# Content a repair would have to guess at, each kept as the page's picture because no rewrite of it
+# loses less: a colourant or a font name that is no UTF-8; an inline image whose filter cannot be
+# written again as Flate; q nested deeper than 28; and a number, a string or a name past the part's
+# limits inside a content stream. The page shows what it showed and loses its text and its lines as
+# shapes.
+[site."file-structure/bound-names-are-valid-utf8"]
+try = ["picture:page"]
+
+[site."file-structure/inline-image-filters"]
+try = ["picture:page"]
+
+[site."implementation-limits/graphics-state-nesting"]
+try = ["picture:page"]
+
+[site."implementation-limits/values-written-in-content-streams"]
+try = ["picture:page"]
+
 # A stream whose filter no reader of the standard decodes (R07, ADR 2490, ISO 32000-2 7.4) is
-# written as the window drew it, absent, the loss `undecodable-stream`; this version composes no
-# page at this site, so the first step is passed over with its sentence and the report and
-# xmpMM:History name each stream by its role, its filters and its length (ADR 2689).
+# written as the window drew it, absent, the loss `undecodable-stream`, stated on the appended page
+# (ADR 6973); the report and xmpMM:History name each stream by its role, its filters and its length
+# (ADR 2689).
 [site."file-structure/stream-filters-are-standard"]
 try = ["append-statement", "discard"]
 
@@ -355,8 +470,8 @@ try = ["append-statement", "discard"]
 # 7.4.3), which section 5.1 of both parts forbids through the base standard: the cut group states no
 # bytes, and the window drew the bytes decoded from the complete groups (doc/adr/3281). The stream is
 # written as those bytes, re-encoded as FlateDecode; the loss `ascii-data-as-decoded`, each stream
-# named by its stage and its length in the report; this version composes
-# no page at this site, so the first step is passed over with its sentence (doc/adr/3462).
+# named by its stage and its length in the report, and the loss is stated on the appended page
+# (doc/adr/3462, ADR 6973).
 [site."file-structure/ascii-data-ends-at-its-end-of-data-marker"]
 try = ["append-statement", "discard"]
 
@@ -431,11 +546,13 @@ try = ["append-statement", "discard"]
 # 7.4) — which section 5.1 of both parts forbids through the base standard: the data states nothing
 # past the damage, and the window drew the bytes decoded before it. The stream is written as those
 # bytes, re-encoded as FlateDecode; the loss `damaged-data-as-decoded`, each stream named by the
-# stage that reported the damage and its length in the report; this version composes
-# no page at this site, so the first step is passed over with its sentence (ADR 3522). A repair inside a
-# content stream, and data no filter decodes, stay refused by name (ADR 3521).
+# stage that reported the damage and its length in the report, and the loss is stated on the appended
+# page (ADRs 3522, 6973). A page holding a
+# repair inside its content that no rewrite states is kept as its picture, the repair drawn in it, and
+# loses its text and its lines as shapes (ADR 3557). Data no filter decodes stays refused by name
+# (ADR 3521).
 [site."conformance/adheres-to-the-base-standard"]
-try = ["append-statement", "discard"]
+try = ["append-statement", "discard", "picture:page"]
 
 [site."file-structure/no-external-stream-data"]
 remedy = "stop"
@@ -563,17 +680,22 @@ try = ["append-statement", "discard"]
 [site."graphics/separations-of-one-name-agree"]
 remedy = "stop"
 
-# A page no font route can carry, photographed as this viewer draws it (A694 item 1, doc/adr/2516),
-# and in a document that states optional content photographed in the configuration this viewer
-# shows, the groups it fixed named with the state drawn (doc/questions/A717, doc/adr/2576). The
-# one `discard` this row resolves to carries every loss the font site's bundle holds, as it does
-# in at-least-a-scan: `machine-face`, `substitute-stretch`, `glyphs-from-to-unicode`,
-# `layout-from-this-viewer`, `text-as-image`, `page-as-image`, `tagging-of-photographed-pages`,
-# `optional-content-of-photographed-pages` and `unreadable-program` (decision.rs's bundle), each named with its page or
-# font in the report and in xmpMM:History. `append-statement` is first, so the statement page lists
-# each photographed page and each face embedded with a loss, with its loss words (doc/adr/2600);
-# a page that cannot be composed hands them to `discard`, and the report says why.
+# A font this file does not embed, or embeds as a program nothing reads. `discard` takes every loss of
+# embedding one: `machine-face`, `substitute-stretch`, `glyphs-from-to-unicode`,
+# `layout-from-this-viewer`, `unreadable-program` and `refused-map-as-drawn`, each named with its font
+# in the report and in xmpMM:History. A page no font route can carry is kept as its picture
+# (`text-as-image`, `page-as-image`, A694 item 1, doc/adr/2516), last because every route before it
+# keeps the page's text; what the picture loses is what the head of this file says, the layers it
+# fixed named with the state drawn (doc/questions/A717, doc/adr/2576). `append-statement` is first, so
+# the statement page lists each page kept as its picture and each face embedded with a loss, with its
+# loss words (doc/adr/2600); a page that cannot be composed hands them on, and the report says why.
 [site."fonts/font-programs-embedded"]
+try = ["append-statement", "discard", "picture:page"]
+
+# A composite font whose DescendantFonts is not the "one-element array specifying the CIDFont
+# dictionary" ISO 32000-2 Table 119 requires. It is answered by the embedding the row above decides,
+# at the same losses, and it is asked at its own row (ADR 9869).
+[site."fonts/descendant-fonts-holds-one-cidfont"]
 try = ["append-statement", "discard"]
 
 # A simple font outside the standard 14 that states a descriptor and no /Widths is given the widths
@@ -586,9 +708,10 @@ try = ["append-statement", "discard"]
 # where an object states it the entry is removed and the content is read as its own text (ISO 32000-2
 # 14.9.4), the loss `actual-text-private-use`. `append-statement` lists each structure element or
 # property list with the value it held; a page that cannot be composed hands them to `discard`
-# (doc/adr/2889, doc/adr/2892).
+# (doc/adr/2889, doc/adr/2892). Where the entry stands inside a content stream the page is kept as its
+# picture: the marks are the same, and all of its text goes with the one replacement.
 [site."fonts/actual-text-states-no-private-use"]
-try = ["append-statement", "discard"]
+try = ["append-statement", "discard", "picture:page"]
 
 # A Type 3 glyph procedure whose d0 or d1 width disagrees with its font's Widths, which ISO 19005-4
 # section 6.2.10.5 forbids. The window lays a Type 3 glyph out by its font's Widths (ISO 32000-2
@@ -596,9 +719,10 @@ try = ["append-statement", "discard"]
 # procedure two fonts reach at two widths is copied for the second. The loss `type3-width-as-drawn`:
 # `append-statement` lists each width written with its font, its glyph, its procedure and the
 # operand the producer wrote; a page that cannot be composed hands them to `discard`, which writes
-# them all the same (doc/adr/2907, doc/adr/2917).
+# them all the same (doc/adr/2907, doc/adr/2917). A procedure whose operand cannot be written is the
+# picture's: the page keeps its marks and loses its text.
 [site."fonts/type3-glyph-procedures-state-their-width"]
-try = ["append-statement", "discard"]
+try = ["append-statement", "discard", "picture:page"]
 
 [site."fonts/embedded-cmap-states-its-own-write-mode"]
 remedy = "supply"
@@ -608,18 +732,20 @@ write-mode = "program"
 remedy = "supply"
 name-template = "Configuration {n}"
 
+# A CMap the file neither embeds nor may name is embedded where this program ships it, which loses
+# nothing. Where it does not, the page is kept as its picture: the text is drawn as this viewer drew
+# it and is no longer text.
 [site."fonts/cmap-embedded-or-predefined"]
-remedy = "preserve"
+try = ["preserve", "picture:page"]
 source = "shipped-cmaps"
 
 # An embedded CMap building on one the base standard does not predefine (ISO 19005-2 section
-# 6.2.11.3.3, ISO 19005-4 section 6.2.10.3.3) stops, and not for want of trying: no answer at the
-# CMap can be built. The shipped program leaves the reference in place (ADR 1286, refused by name in
-# configuration), and discarding or rewriting the CMap writes the font's encoding, ADR 0816's fence,
-# so there is no loss this page could state. ADR 3996 lists the row among the faults a photograph
-# answers at 2b and part 4; a conversion that photographs such a page is not built yet (ADR 9513).
+# 6.2.11.3.3, ISO 19005-4 section 6.2.10.3.3). No answer at the CMap itself can be built: the shipped
+# program leaves the reference in place (ADR 1286), and discarding or rewriting the CMap writes the
+# font's encoding, ADR 0816's fence. So the page is kept as its picture (ADR 3996), its text drawn as
+# this viewer drew it and no longer text.
 [site."fonts/cmap-uses-only-predefined-cmaps"]
-remedy = "stop"
+try = ["picture:page"]
 
 [site."metadata/extension-schema-container-fields"]
 remedy = "supply"

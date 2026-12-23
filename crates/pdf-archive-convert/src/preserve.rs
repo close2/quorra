@@ -443,6 +443,9 @@ pub(super) struct Painted {
     pub(super) optional_content: Option<Object>,
     /// Table 166's `/BM`, where it names a blend mode ISO 32000-2 defines other than `Normal`.
     pub(super) blend: Option<Name>,
+    /// Whether the form is this viewer's own drawing of an annotation whose file states no
+    /// appearance, which the report says of it (ADR 9871).
+    pub(super) by_this_viewer: bool,
 }
 
 impl Painted {
@@ -470,6 +473,7 @@ impl Painted {
         Self {
             optional_content,
             blend,
+            by_this_viewer: false,
         }
     }
 }
@@ -1287,6 +1291,11 @@ pub const PRESERVED_MARKS_AS_A_PAGE: &str = "the annotation itself is gone — I
      a page this conversion appended otherwise — at the coordinates and the size the producer \
      gave it";
 
+/// How marks drawn into the picture of their page are placed: the one step before a mark is lost
+/// (ADR 9871).
+pub const PLACEMENT_IN_A_PICTURE: &str = "drawn into the picture its page is kept as, where the \
+     window had it, because the page could not keep it as content and no appended page could carry it";
+
 /// How a page of the producer's own marks is placed, in the one sentence the report carries.
 ///
 /// The relocation construction `doc/adr/1123` builds: no page is composed and no layout choice is
@@ -1337,13 +1346,21 @@ pub(super) const CONTENTS_NOT_REFERENCED: &str = "the producer's page states its
 ///
 /// §12.5.5 composites an appearance "with a backdrop consisting of the page content along with any
 /// previously painted annotations", so marks moved into the content go under every annotation that
-/// stays. The standard states no painting order among annotations, so which of two would be on top
-/// is not a fact this converter can read; where a remaining, unhidden annotation's rectangle meets
-/// where the marks would land, the marks go onto an appended page rather than under it.
+/// stays. An annotation painted before these marks was under them, and over them it would hide what
+/// the screen showed, so the marks go onto an appended page. The standard states no painting order
+/// among annotations; the order is this viewer's, the page's own list (ADR 9871).
 pub(super) const REMAINING_ANNOTATION_OVER_THE_MARKS: &str = "a remaining, unhidden annotation's \
-     rectangle overlaps where these marks would land, and ISO 32000-2 states no painting order \
-     among annotations — so relocating them into the page content might put them under a mark the \
-     producer drew on top, which this conversion cannot rule out";
+     rectangle overlaps where these marks would land, and the page lists it before the annotation \
+     they are of, so it was painted under them — in the page's content they would come to lie \
+     under it";
+
+/// Why marks nobody compared with what stays on their page are not in its content.
+///
+/// Each is compared with every remaining annotation painted before it, which is a product a document
+/// chooses; past the bound on it the marks are kept where nothing can lie over them.
+pub(super) const TOO_MANY_ANNOTATIONS_TO_COMPARE: &str = "the document lists more pairs of a \
+     removed and a remaining annotation than this conversion compares, so whether these marks \
+     would come to lie under a remaining one is not known";
 
 /// ISO 32000-1:2008 Annex C Table C.1's implementation limit on `q`/`Q` nesting.
 ///

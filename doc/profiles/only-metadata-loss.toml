@@ -77,6 +77,9 @@ undeterminable = "discard"
 [site."metadata/extension-schema-container-fields"]
 remedy = "discard"         # the container goes, and the properties it described go with it
 
+[site."metadata/extension-property-value-types-are-defined"]
+remedy = "discard"         # a value type nothing defines: the description goes, and its property with it
+
 [site."metadata/xmp-packet-header-attributes"]
 remedy = "discard"         # deprecated framing attributes; nothing a reader of the packet uses
 

@@ -81,9 +81,28 @@ impl UnshownProgramRemoved {
 pub(super) struct Unshown {
     /// Each program, with what the report says of it.
     programs: BTreeMap<ObjectId, UnshownProgramRemoved>,
+    /// The programs that leave the file with a page kept as a picture.
+    gone: BTreeSet<ObjectId>,
 }
 
 impl Unshown {
+    /// Whether every place `judgement` failed is a program that leaves the file with a page kept as
+    /// a picture, with the list whole.
+    pub(super) fn all_gone(&self, judgement: &pdf_archive::report::Judgement) -> bool {
+        let pdf_archive::report::Outcome::Failed { places, total } = &judgement.outcome else {
+            return false;
+        };
+        FORMAT_ROWS.contains(&judgement.id)
+            && !places.is_empty()
+            && places.len() == *total
+            && places.iter().all(|finding| {
+                finding
+                    .place
+                    .object
+                    .is_some_and(|program| self.gone.contains(&program))
+            })
+    }
+
     /// Whether the program `id` is removed.
     pub(super) fn contains(&self, id: ObjectId) -> bool {
         self.programs.contains_key(&id)
@@ -166,7 +185,15 @@ impl Unshown {
 ///
 /// The survey and the object walk are made only where a stream's data was logged as damaged, so a
 /// file whose streams decode whole costs a look at its log.
-pub(super) fn found(document: &Document, input: &pdf_archive::Report, target: Target) -> Unshown {
+///
+/// A program the output reaches only through a page kept as a picture leaves with that page's
+/// `/Resources`, so nothing is taken out of a descriptor and it is no loss of this kind.
+pub(super) fn found(
+    document: &Document,
+    input: &pdf_archive::Report,
+    target: Target,
+    photographed: Option<&super::fonts::Substitutes>,
+) -> Unshown {
     let damaged = document.repairs().iter().any(|logged| {
         [
             repair::STREAM_DATA_DAMAGED.name,
@@ -216,10 +243,16 @@ pub(super) fn found(document: &Document, input: &pdf_archive::Report, target: Ta
             }
         }
     }
-    let mut out = Unshown::default();
+    let mut out = Unshown {
+        gone: photographed.map_or_default(|photographed| {
+            super::fonts::taken_away(document, photographed, candidates.keys().copied())
+        }),
+        ..Unshown::default()
+    };
     for (program, fonts) in candidates {
         if shown.contains(&program)
             || awaited.contains(&program)
+            || out.gone.contains(&program)
             || !(by_the_log || named.contains(&program))
         {
             continue;

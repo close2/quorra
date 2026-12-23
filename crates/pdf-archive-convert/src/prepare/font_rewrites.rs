@@ -95,6 +95,26 @@ pub(super) struct PreparedFonts {
     pub(super) recorded: String,
 }
 
+/// The sites asked what a picture may take beside its page.
+///
+/// Each one that keeps a picture is, and a picture taken for a forbidden annotation's marks is those
+/// rows' own, whichever row failed inside the marks (ADR 9871).
+fn sites_that_keep_a_picture(
+    plan: &ArchivePlan,
+    pictured: &[&'static str],
+    blended: bool,
+    with_marks: bool,
+) -> Vec<&'static str> {
+    let mut sites = pictured.to_vec();
+    if blended {
+        sites.push(super::super::fenced::blended_row(plan.target.part()));
+    }
+    if with_marks {
+        sites.extend(super::SUBTYPE_REQUIREMENTS);
+    }
+    sites
+}
+
 /// Works out both font rewrites, from one walk of the document's content.
 ///
 /// **The content walk is made once and only where a font rewrite asked for it.** Both
@@ -102,8 +122,15 @@ pub(super) struct PreparedFonts {
 /// question about what was drawn — and `pdf_archive::check` has already made this walk for its
 /// own rules without keeping it. Walking a second time is the cost of that seam; a document
 /// whose fonts all conform pays none of it.
+///
+/// `failed` is every failed row with the raised ones, and `pictured` the rows this preparation keeps
+/// the pages of as pictures ([`Provenance::pictured`](super::Provenance::pictured)).
 pub(super) fn prepare_fonts(
-    plan: &ArchivePlan,
+    (plan, failed, (pictured, along)): (
+        &ArchivePlan,
+        &BTreeSet<&'static str>,
+        (&[&'static str], Option<&super::super::fenced::TakenAlong>),
+    ),
     document: &Document,
     spare: &mut Spare,
     wants_substitutes: bool,
@@ -120,13 +147,20 @@ pub(super) fn prepare_fonts(
     ),
     defined: &BTreeMap<Vec<u8>, ObjectId>,
 ) -> PreparedFonts {
-    // **The wider photograph gate, where the profile authorised it** (A694 item 1): the pages that
-    // hold a fault of their content stream are photographed too, which asks for the same
+    // **The pages another site keeps as pictures** (A694 item 1, ADR 9870), which ask for the same
     // preparation a font asks for even when no font failed.
-    let anywhere = plan.authorised.grants(Loss::PageAsImage) && fonts::Gate::admits(plan.target);
     let fenced = match survey {
-        Some(survey) if anywhere => {
-            let mut fenced = super::super::fenced::pages(document, input, survey, written);
+        Some(survey) if blended || !pictured.is_empty() => {
+            // What was written as drawn answers a row only where that row admits it (ADR 9869).
+            let drawn_admitted_at =
+                |row: &str| plan.authorised_at(row).grants(Loss::ContentAsDrawn);
+            let mut fenced = super::super::fenced::pages(
+                document,
+                (input, pictured, along),
+                survey,
+                written,
+                &drawn_admitted_at,
+            );
             if blended {
                 fenced.blended(survey, plan.target.part());
             }
@@ -134,7 +168,23 @@ pub(super) fn prepare_fonts(
         }
         _ => super::super::fenced::Fenced::default(),
     };
-    let substitutes = match (wants_substitutes || !fenced.pages.is_empty(), survey) {
+    // The losses of the faces are the font row's where it failed, and the descendant row's where
+    // only that one did; each decision asks its own site for them.
+    let faces = plan.authorised_at(if failed.contains(fonts::EMBEDDED_PROGRAMS) {
+        fonts::EMBEDDED_PROGRAMS
+    } else {
+        fonts::DESCENDANT_ROW
+    });
+    let of_the_fonts = plan.authorised_at(fonts::EMBEDDED_PROGRAMS);
+    let keeps_pictures = !fenced.pages.is_empty();
+    let keepers = sites_that_keep_a_picture(plan, pictured, blended, along.is_some());
+    let taken_with_a_picture = |loss: Loss| {
+        of_the_fonts.grants(loss)
+            || keepers
+                .iter()
+                .any(|row| plan.authorised_at(row).grants(loss))
+    };
+    let substitutes = match (wants_substitutes || keeps_pictures, survey) {
         (true, _) if !plan.substitute_fonts => Err(Because::Declined(SUBSTITUTION_DECLINED)),
         (true, Some(survey)) => fonts::embed_faces(
             document,
@@ -148,16 +198,16 @@ pub(super) fn prepare_fonts(
                 gate: fonts::Gate::new(
                     plan.target,
                     (
-                        anywhere,
-                        plan.authorised.grants(Loss::TaggingOfPhotographedPages),
-                        plan.authorised
-                            .grants(Loss::OptionalContentOfPhotographedPages),
+                        plan.pictures_at(fonts::EMBEDDED_PROGRAMS),
+                        taken_with_a_picture(Loss::TaggingOfPhotographedPages),
+                        keeps_pictures
+                            || of_the_fonts.grants(Loss::OptionalContentOfPhotographedPages),
                     ),
                     &fenced,
                 ),
                 defined,
-                write_fitting: !plan.authorised.grants(Loss::SubstituteStretch),
-                embed_machine_face: !plan.authorised.grants(Loss::MachineFace),
+                write_fitting: !faces.grants(Loss::SubstituteStretch),
+                embed_machine_face: !faces.grants(Loss::MachineFace),
             },
         ),
         _ => Err(Because::NotBuiltYet(NOT_ASKED_FOR)),

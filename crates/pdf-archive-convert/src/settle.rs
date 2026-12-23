@@ -135,7 +135,7 @@ pub(super) fn converted_again(
         std::slice::from_ref(&document),
         &sinks as &dyn Sinks,
         &mut report,
-        pass,
+        (pass, &[]),
         budget,
     )
     .map_err(|_| None)?;
@@ -253,6 +253,7 @@ pub(super) fn fold(conversion: &mut Conversion, second: Conversion, joined: Join
         supplied,
         preserved,
         unstated,
+        tried,
     } = second;
     fold_decided(
         &mut conversion.decided,
@@ -261,6 +262,11 @@ pub(super) fn fold(conversion: &mut Conversion, second: Conversion, joined: Join
         joined,
     );
     fold_statement(&mut conversion.statement, statement);
+    for step in tried {
+        if !conversion.tried.contains(&step) {
+            conversion.tried.push(step);
+        }
+    }
     conversion.recorded = match (conversion.recorded.take(), recorded) {
         (Some(first), Some(second)) => Some(format!("{first}; {second}")),
         (first, second) => first.or(second),

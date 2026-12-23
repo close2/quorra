@@ -11,8 +11,9 @@
 //! refused under every profile.
 
 use super::{
-    ArchivePlan, Because, Conforming, Decision, Flavour, Level, Loss, Losses, Rewrite, Target,
-    Verdict, conversion, convert_with_plan, decision, document_packet, holds, plan_from,
+    ArchivePlan, Authorisations, Because, Conforming, Decision, Flavour, Level, Loss, Losses,
+    Rewrite, Target, Verdict, conversion, convert_with_plan, decision, document_packet, holds,
+    photographed, plan_from,
 };
 
 const AS_IF_PRINTED: &str = include_str!("../../../../doc/profiles/at-least-a-scan.toml");
@@ -36,9 +37,17 @@ const TARGETS: [Target; 6] = [
 fn planned(text: &str, target: Target) -> ArchivePlan {
     let config = pdf_archive_convert::Configuration::read(text, target).expect("the profile reads");
     ArchivePlan {
-        authorised: config.authorisations(target),
+        authorised: config.everywhere(),
+        stopped: config.stopped(target),
         ..plan_from(text, target)
     }
+}
+
+/// Every loss a profile admits at `target`, at whichever site.
+fn granted(text: &str, target: Target) -> Authorisations {
+    pdf_archive_convert::Configuration::read(text, target)
+        .expect("the profile reads")
+        .authorisations(target)
 }
 
 /// The fixture a conversion to `target` starts from: a PDF 1.7 file for part 2, a 2.0 one for 4.
@@ -68,16 +77,16 @@ fn a_named_halftone(target: Target) -> Vec<u8> {
 fn as_if_printed_authorises_both_press_losses_as_as_shown_does_at_every_target() {
     for target in TARGETS {
         for (name, text) in [("at-least-a-scan", AS_IF_PRINTED), ("as-shown", AS_SHOWN)] {
-            let authorised = planned(text, target).authorised;
+            let authorised = granted(text, target);
             for loss in [Loss::HalftoneName, Loss::OverprintMode] {
                 assert!(authorised.grants(loss), "{name} at {target}: {loss:?}");
             }
         }
         // `no-data-loss` keeps every information and states what a page looks different for, so it
         // takes the mode too (ADR 9849); `keep-everything` takes no loss at all.
-        let authorised = planned(NO_DATA_LOSS, target).authorised;
+        let authorised = granted(NO_DATA_LOSS, target);
         assert!(authorised.grants(Loss::OverprintMode), "at {target}");
-        let authorised = planned(KEEP_EVERYTHING, target).authorised;
+        let authorised = granted(KEEP_EVERYTHING, target);
         assert!(!authorised.grants(Loss::OverprintMode), "at {target}");
     }
 }
@@ -205,18 +214,20 @@ fn keep_everything_keeps_refusing_the_overprint_mode_by_name() {
 }
 
 #[test]
-fn an_overprint_mode_the_window_composites_by_stays_refused_under_as_if_printed() {
+fn an_overprint_mode_the_window_composites_by_is_kept_in_the_pages_picture_or_refused() {
     // §11.7.4.3: inside a page group blending in DeviceCMYK this reader composites the DeviceCMYK
-    // mark by the mode, so the loss would be one the window showed (`doc/adr/1978`).
+    // mark by the mode, so the loss would be one the window showed (`doc/adr/1978`). The mode stays
+    // refused, and a profile whose answer ends in the picture keeps the colours in it (ADR 9870).
     let target = Target::Two(Level::B);
     let source = super::an_overprint_mode(
         "0 0 0 1 k 20 20 5 5 re f",
         "/Group << /S /Transparency /CS /DeviceCMYK >>",
     );
-    let (report, output) = convert_with_plan(&source, &planned(AS_IF_PRINTED, target));
+    let (report, output) = convert_with_plan(&source, &planned(AS_SHOWN, target));
     assert!(matches!(
         decision(&report, OVERPRINT_MODE),
         Decision::Refused(Because::NotBuiltYet(why)) if why.contains("four components")
     ));
     assert!(output.is_none());
+    photographed::assert_pictured(&source, target, OVERPRINT_MODE);
 }

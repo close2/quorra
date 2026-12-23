@@ -100,6 +100,31 @@ fn a_former_name_is_taken_and_the_new_one_said_once() {
     }
 }
 
+/// ADR 9869: a file that takes a loss at one site and leaves another site that costs it unanswered
+/// is told once which line to add. The worker a window starts is this program, so what it says is
+/// what the window shows.
+#[test]
+fn a_file_answering_another_site_is_told_the_line_to_add_once() {
+    let config = operator_file(
+        "over-another-site.toml",
+        "[profile]\nname = \"mine\"\n\
+         [site.\"graphics/only-operators-the-base-standard-defines\"]\nremedy = \"discard\"\n",
+    );
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_quorra-transform"))
+        .arg("archive")
+        .arg(Path::new(env!("CARGO_TARGET_TMPDIR")).join("no-such-document.pdf"))
+        .args(["--to", "2b", "--in-process", "--config"])
+        .arg(&config)
+        .arg("-o")
+        .arg(Path::new(env!("CARGO_TARGET_TMPDIR")).join("never-written.pdf"))
+        .output()
+        .expect("the program runs");
+    let said = String::from_utf8_lossy(&output.stderr);
+    let line = "[site.\"graphics/graphics-state-blend-modes-are-defined\"] try = \
+                [\"discard:content-as-drawn\"]";
+    assert_eq!(said.matches(line).count(), 1, "{said}");
+}
+
 /// `doc/rfc/0014` section 6, `doc/questions/A706` item 5: a run at PDF/A-2b, which the file reads
 /// at, is refused because the file does not read at PDF/A-2u — and refused before any document,
 /// which the input that does not exist shows: a run that had opened it would have said so.

@@ -1,5 +1,5 @@
-//! The four page-only content-stream faults the owner's answer A1176 lets `at-least-a-scan`'s
-//! photograph answer at PDF/A-2b and PDF/A-4, with the refusal kept at PDF/A-2u and PDF/A-2a
+//! The page-only content-stream faults the owner's answer A1176 lets `at-least-a-scan`'s
+//! picture answer at PDF/A-2b and PDF/A-4, with the refusal kept at PDF/A-2u and PDF/A-2a
 //! (`doc/adr/3996`), and the `ri` operand written first as the intent ISO 32000-2 §8.6.5.8 draws
 //! where `content-as-drawn` is granted (`doc/adr/3997`).
 //!
@@ -7,7 +7,7 @@
 //! it, holds the output to the target again, and reads what the output's page now holds.
 
 use super::*;
-use pdf_archive_convert::profiles::{Contribution, named};
+use pdf_archive_convert::profiles::named;
 
 const INLINE_FILTERS: &str = "file-structure/inline-image-filters";
 const INTENT_OPERATOR: &str = "graphics/rendering-intent-operator-names-one-of-four";
@@ -17,9 +17,23 @@ const VALUES: &str = "implementation-limits/values-written-in-content-streams";
 
 /// What a shipped profile contributes at `target`, as the command line and a window fold it in.
 fn authorised_by(profile: &str, target: Target) -> Authorisations {
-    Contribution::read(named(profile).expect("a shipped profile").text, target)
-        .expect("a shipped profile reads")
-        .authorised
+    pdf_archive_convert::Configuration::read(
+        named(profile).expect("a shipped profile").text,
+        target,
+    )
+    .expect("a shipped profile reads")
+    .authorisations(target)
+}
+
+/// The plan a shipped profile makes at `target`, each answer at its own site.
+fn under(profile: &str, target: Target) -> ArchivePlan {
+    let text = named(profile).expect("a shipped profile").text;
+    let config = pdf_archive_convert::Configuration::read(text, target).expect("it reads");
+    ArchivePlan {
+        authorised: config.everywhere(),
+        stopped: config.stopped(target),
+        ..plan_from(text, target)
+    }
 }
 
 /// The photograph's two losses and nothing else: no `content-as-drawn`, so that an `ri` page is
@@ -151,16 +165,13 @@ fn assert_refused(source: &[u8], target: Target, row: &str, authorised: Authoris
 const PHOTOGRAPHED_AT: [Target; 2] = [Target::Two(Level::B), Target::Four(Flavour::Plain)];
 const REFUSED_AT: [Target; 2] = [Target::Two(Level::U), Target::Two(Level::A)];
 
-/// The LZW data is written as Flate inside the image under a profile that would photograph the page
-/// too, because the page then keeps its text (`doc/adr/8453`, ADR 9855).
+/// The LZW data is written as Flate inside the image (`doc/adr/8453`), which loses nothing, so the
+/// page keeps its text and no picture is taken though the profile's answer ends in one (ADR 9870).
 #[test]
-fn an_lzw_inline_image_is_written_as_flate_at_every_target() {
+fn an_lzw_inline_image_is_written_as_flate_at_every_target_and_its_page_stays_text() {
     for target in PHOTOGRAPHED_AT.into_iter().chain(REFUSED_AT) {
-        let (report, output) = convert(
-            &an_lzw_inline_image(target),
-            target,
-            authorised_by("at-least-a-scan", target),
-        );
+        let plan = under("at-least-a-scan", target);
+        let (report, output) = convert_with_plan(&an_lzw_inline_image(target), &plan);
         assert_eq!(
             decision(&report, INLINE_FILTERS),
             Decision::Mechanical(Rewrite::InlineFlateInsteadOfLzw),
@@ -345,30 +356,41 @@ fn a_cmap_building_on_an_unknown_one(target: Target) -> Vec<u8> {
     .build()
 }
 
-/// `state-every-loss` stops at the chain's own row, and the stop is the fence's: no answer at the
-/// `CMap` can be built — the shipped program leaves the reference in place (`doc/adr/1286`), and
-/// rewriting the `CMap` writes the font's encoding (ADR 0816) — and no photograph of a page reaching
-/// it is built yet (review 2388 finding Y07, ADR 9513). The file is refused by the row at every
-/// target, the refusal naming the fence.
+/// No answer at the `CMap` can be built: the shipped program leaves the reference in place
+/// (`doc/adr/1286`), and rewriting the `CMap` writes the font's encoding (ADR 0816). So the profiles
+/// whose answer there is `picture:page` keep the page as its picture, and the page is found through
+/// the font's `/Encoding`, where the row's place is the `CMap` stream (ADR 9870). A level asking for
+/// text keeps the refusal, which is the fence's.
 #[test]
-fn state_every_loss_refuses_a_cmap_chain_by_the_fence_at_every_target() {
+fn a_cmap_chain_is_pictured_at_2b_and_4_and_refused_by_the_fence_at_2u_and_2a() {
     const CHAIN: &str = "fonts/cmap-uses-only-predefined-cmaps";
-    for target in PHOTOGRAPHED_AT.into_iter().chain(REFUSED_AT) {
-        let source = a_cmap_building_on_an_unknown_one(target);
-        assert!(
-            fails(&source, target, CHAIN),
-            "{target}: the fixture fails {CHAIN}"
-        );
-        let plan = every_loss_stated::state_every_loss(target);
-        let (report, output) = convert_with_plan(&source, &plan);
-        assert!(output.is_none(), "{target}");
-        assert!(
-            matches!(
-                decision(&report, CHAIN),
-                Decision::Refused(Because::TheFence(_))
-            ),
-            "{target}: {:?}",
-            decision(&report, CHAIN)
-        );
+    for profile in ["state-every-loss", "at-least-a-scan"] {
+        for target in PHOTOGRAPHED_AT.into_iter().chain(REFUSED_AT) {
+            let source = a_cmap_building_on_an_unknown_one(target);
+            assert!(
+                fails(&source, target, CHAIN),
+                "{target}: the fixture fails {CHAIN}"
+            );
+            let (report, output) = convert_with_plan(&source, &under(profile, target));
+            let decided = decision(&report, CHAIN);
+            if REFUSED_AT.contains(&target) {
+                assert!(output.is_none(), "{profile} at {target}");
+                assert!(
+                    matches!(decided, Decision::Refused(Because::TheFence(_))),
+                    "{profile} at {target}: {decided:?}"
+                );
+                continue;
+            }
+            let Decision::Authorised { losses, .. } = decided else {
+                panic!("{profile} at {target}: {decided:?}");
+            };
+            assert!(losses.contains(Loss::PageAsImage), "{}", losses.words());
+            let output = written(&report, output);
+            assert_eq!(
+                holds(&output, target).verdict(),
+                Verdict::Conforms,
+                "{profile} at {target}"
+            );
+        }
     }
 }

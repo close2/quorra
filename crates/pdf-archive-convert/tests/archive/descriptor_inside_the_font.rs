@@ -51,7 +51,8 @@ fn under(source: &[u8], name: &str, target: Target) -> (Converted, Option<Vec<u8
         .text;
     let config = pdf_archive_convert::Configuration::read(text, target).expect("it reads");
     let plan = ArchivePlan {
-        authorised: config.authorisations(target),
+        authorised: config.everywhere(),
+        stopped: config.stopped(target),
         ..plan_from(text, target)
     };
     convert_with_plan(source, &plan)

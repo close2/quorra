@@ -121,6 +121,11 @@ remedy = "discard"
 [site."file-structure/no-encryption"]
 try = ["append-statement", "discard"]
 
+# A stream whose Crypt filter is another than Identity: the encryption the row above
+# takes off, asked at this row too, at the same loss (ADR 9869).
+[site."file-structure/crypt-filter-is-identity"]
+try = ["append-statement", "discard"]
+
 [site."file-structure/permissions-dictionary-keys"]
 remedy = "preserve"
 record = ["report", "history"]   # no "page": the removal takes no loss to state (ADR 9167)
@@ -216,6 +221,17 @@ try = ["append-statement", "discard"]
 [site."optional-content/no-automatic-states"]
 try = ["append-statement", "discard"]
 
+# A check box or a radio button whose file states no mark for the state it is in, which the window
+# drew as nothing, is written with an appearance that draws nothing: the loss `field-appearances`,
+# that its producer never wrote one (ADR 3340). The appended page states it under the
+# need-appearances row below. `stand-in-face`, the site's other loss, is named by no step here, so it
+# stops.
+[site."annotations/appearance-dictionary-present"]
+try = ["discard:field-appearances"]
+
+[site."annotations/appearance-dictionary-present-from-base-standard"]
+try = ["discard:field-appearances"]
+
 [site."forms/need-appearances-absent-or-false"]
 try = ["append-statement", "discard"]
 construct = true
@@ -248,6 +264,12 @@ try = ["append-statement", "discard"]
 [site."graphics/no-postscript-xobjects"]
 try = ["append-statement", "discard"]
 
+# An image whose OPI entry names the picture a prepress server would put in its place: the same loss,
+# asked at the image's own row. That row's other loss, `printed-rendition`, is named by no step here,
+# so an image that prints another picture than it shows stops (ADR 9869).
+[site."graphics/no-image-alternates-or-opi"]
+try = ["discard:postscript-for-print"]
+
 # A JPEG 2000 image stating several colour space specifications with none, or more than one, marked
 # as the best, or one whose method the part does not admit: the specification this viewer draws the
 # image by is kept and the others go, the loss `jpeg2000-colour-fallback`. No sample is touched and
@@ -266,6 +288,13 @@ try = ["append-statement", "discard"]
 
 [site."graphics/no-halftone-origin-in-a-graphics-state"]
 try = ["append-statement", "discard"]
+
+# The file header, where the target's part states another version than the source's: writing the file
+# at the lower one takes out a graphics state's halftone origin, which that version does not define,
+# the loss `halftone`. The window halftones nothing. The halftone rows above state it on the appended
+# page (ADR 6917, ADR 6949).
+[site."file-structure/file-header"]
+remedy = "discard"
 
 [site."file-structure/no-external-stream-data"]
 remedy = "stop"

@@ -9,7 +9,7 @@
 //! carries unchanged, so it is refused by name.
 
 use super::*;
-use pdf_archive_convert::profiles::{Contribution, named};
+use pdf_archive_convert::profiles::named;
 use pdf_syntax::object::Object;
 
 const SITE: &str = "conformance/adheres-to-the-base-standard";
@@ -45,9 +45,12 @@ fn a_page_under(target: Target, dict: &str, data: &[u8]) -> Vec<u8> {
 
 /// What a shipped profile contributes at `target`.
 fn authorised_by(profile: &str, target: Target) -> Authorisations {
-    Contribution::read(named(profile).expect("a shipped profile").text, target)
-        .expect("a shipped profile reads")
-        .authorised
+    pdf_archive_convert::Configuration::read(
+        named(profile).expect("a shipped profile").text,
+        target,
+    )
+    .expect("a shipped profile reads")
+    .authorisations(target)
 }
 
 /// The bytes this reader decodes from the source's one content stream, which is what it draws.
@@ -178,7 +181,8 @@ fn a_repair_outside_content_is_answered_by_the_rewrite_alone() {
 fn a_string_left_open_in_a_content_stream_is_refused_by_name() {
     for target in TARGETS {
         let source = a_page_under(target, "", b"BT (left open ET\n");
-        let (report, output) = convert(&source, target, authorised_by("as-shown", target));
+        let (report, output) =
+            convert_with_plan(&source, &annotation_flags::shipped("as-shown", target));
         let Decision::Refused(because) = decision(&report, SITE) else {
             panic!("{target}: {:?}", decision(&report, SITE));
         };
@@ -204,7 +208,8 @@ fn data_no_filter_decodes_is_refused_by_name() {
             "/Filter /FlateDecode",
             b"\xff\xff not a zlib stream",
         );
-        let (report, output) = convert(&source, target, authorised_by("as-shown", target));
+        let (report, output) =
+            convert_with_plan(&source, &annotation_flags::shipped("as-shown", target));
         assert!(output.is_none(), "{target}");
         let refusals = format!("{:?}", report.report.refused);
         assert!(
@@ -355,7 +360,8 @@ fn a_cut_image_beside_an_operator_written_out_is_written_as_decoded_too() {
             ..base
         }
         .build();
-        let (report, output) = convert(&source, target, authorised_by("as-shown", target));
+        let (report, output) =
+            convert_with_plan(&source, &annotation_flags::shipped("as-shown", target));
         let Decision::Authorised { losses, rewrite } = decision(&report, SITE) else {
             panic!("{target}: {:?}", decision(&report, SITE));
         };

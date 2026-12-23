@@ -38,7 +38,8 @@ fn planned(profile: &str) -> ArchivePlan {
     let config =
         pdf_archive_convert::Configuration::read(profile, TARGET).expect("the profile reads");
     ArchivePlan {
-        authorised: config.authorisations(TARGET),
+        authorised: config.everywhere(),
+        stopped: config.stopped(TARGET),
         ..plan_from(profile, TARGET)
     }
 }

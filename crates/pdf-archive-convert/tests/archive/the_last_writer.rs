@@ -16,7 +16,8 @@ fn shipped(profile: &str, target: Target) -> ArchivePlan {
     let text = named(profile).expect("a shipped profile").text;
     let config = Configuration::read(text, target).expect("it reads");
     ArchivePlan {
-        authorised: config.authorisations(target),
+        authorised: config.everywhere(),
+        stopped: config.stopped(target),
         ..plan_from(text, target)
     }
 }

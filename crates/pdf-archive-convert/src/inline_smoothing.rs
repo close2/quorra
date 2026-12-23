@@ -133,9 +133,13 @@ pub(super) fn write(
     Ok(out)
 }
 
-/// What `xmpMM:History` says of the entries written: the requirement, the count and the loss, then
-/// the streams that held them, the first [`MOST_NAMED`] by reference.
-pub(super) fn history(unsmoothed: &Unsmoothed, citation: &str) -> String {
+/// What `xmpMM:History` says of the entries written: the requirement as `input` cites it, the count
+/// and the loss, then the streams that held them, the first [`MOST_NAMED`] by reference.
+pub(super) fn history(unsmoothed: &Unsmoothed, input: &pdf_archive::Report) -> String {
+    let citation = input
+        .failures()
+        .find(|judgement| judgement.id == SITE)
+        .map_or("", |judgement| judgement.citation.as_str());
     let mut out = format!(
         "{citation}: {} inline image(s) had /I set to false inside their content stream; loss {}",
         unsmoothed.entries(),

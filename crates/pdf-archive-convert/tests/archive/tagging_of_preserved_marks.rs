@@ -9,7 +9,7 @@
 //! producer's, untouched: nothing was added to it.
 
 use super::*;
-use pdf_archive_convert::profiles::{Contribution, named};
+use pdf_archive_convert::profiles::named;
 use pdf_syntax::object::Object;
 
 const ROW: &str = "annotations/subtype-defined-in-iso-32000-2";
@@ -67,11 +67,14 @@ fn a_plan(target: Target, taken: bool) -> ArchivePlan {
 }
 
 #[test]
-fn at_2b_and_part_4_the_marks_stand_outside_the_tree_as_an_artifact() {
+fn at_every_target_but_level_a_the_marks_stand_outside_the_tree_as_an_artifact() {
     // PDF/A-4f is offered the loss as the other flavours are, and is not converted here only
     // because ISO 19005-4 Annex A.2 requires it to hold an embedded file this fixture has none of.
     for target in [
         Target::Two(Level::B),
+        // Level U adds the Unicode mapping of text and asks nothing of the structure
+        // (`doc/questions/A1023`).
+        Target::Two(Level::U),
         Target::Four(Flavour::Plain),
         Target::Four(Flavour::E),
     ] {
@@ -144,22 +147,20 @@ fn at_2b_and_part_4_the_marks_stand_outside_the_tree_as_an_artifact() {
 }
 
 #[test]
-fn at_level_a_and_level_u_the_refusal_stands_whatever_was_authorised() {
-    // A1011 keeps the refusal at Level A, whose subject is the logical structure, and names 2b and
-    // part 4 only, so Level U keeps it too until the owner says otherwise (`doc/questions/Q1023`).
-    for target in [Target::Two(Level::A), Target::Two(Level::U)] {
-        let source = a_forbidden_annotation_in_a_tagged_document_for(target);
-        let (report, output) = convert_with_plan(&source, &a_plan(target, true));
-        assert!(output.is_none(), "{target:?}: nothing is written");
-        let Decision::Refused(because) = decision(&report, ROW_TWO) else {
-            panic!("{target:?}: the preservation is refused");
-        };
-        assert!(
-            because.sentence().contains("structure type"),
-            "{target:?}: by the sentence that says what it waits on: {}",
-            because.sentence()
-        );
-    }
+fn at_level_a_the_refusal_stands_whatever_was_authorised() {
+    // A1011 keeps the refusal at Level A, whose subject is the logical structure.
+    let target = Target::Two(Level::A);
+    let source = a_forbidden_annotation_in_a_tagged_document_for(target);
+    let (report, output) = convert_with_plan(&source, &a_plan(target, true));
+    assert!(output.is_none(), "{target:?}: nothing is written");
+    let Decision::Refused(because) = decision(&report, ROW_TWO) else {
+        panic!("{target:?}: the preservation is refused");
+    };
+    assert!(
+        because.sentence().contains("structure type"),
+        "{target:?}: by the sentence that says what it waits on: {}",
+        because.sentence()
+    );
 }
 
 #[test]
@@ -186,20 +187,26 @@ fn every_profile_keeping_marks_takes_the_loss_and_only_state_every_loss_states_i
     // is the only thing lost (`doc/questions/A2596`, ADR 9358).
     for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
         let grants = |profile: &str| {
-            Contribution::read(named(profile).expect("a shipped profile").text, target)
-                .expect("a shipped profile reads")
-                .authorised
-                .grants(Loss::TaggingOfPreservedMarks)
+            pdf_archive_convert::Configuration::read(
+                named(profile).expect("a shipped profile").text,
+                target,
+            )
+            .expect("a shipped profile reads")
+            .authorisations(target)
+            .grants(Loss::TaggingOfPreservedMarks)
         };
         assert!(grants("as-shown"), "{target:?}");
         assert!(grants("state-every-loss"), "{target:?}");
         assert!(grants("at-least-a-scan"), "{target:?}");
         // `state-every-loss` states it as well, and `as-shown` only names it (ADR 3518).
         let stated = |profile: &str| {
-            Contribution::read(named(profile).expect("a shipped profile").text, target)
-                .expect("a shipped profile reads")
-                .authorised
-                .tagging_of_preserved_marks_stated
+            pdf_archive_convert::Configuration::read(
+                named(profile).expect("a shipped profile").text,
+                target,
+            )
+            .expect("a shipped profile reads")
+            .authorisations(target)
+            .tagging_of_preserved_marks_stated
         };
         assert!(stated("state-every-loss"), "{target:?}");
         assert!(!stated("as-shown"), "{target:?}");

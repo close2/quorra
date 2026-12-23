@@ -17,7 +17,7 @@
 
 use super::cut_program::zlib_stored;
 use super::*;
-use pdf_archive_convert::profiles::{Contribution, named};
+use pdf_archive_convert::profiles::named;
 
 /// A TrueType font named for the machine's face, its `/FontFile2` a zlib stream whose Adler-32
 /// disowns it, its `/Differences` naming code 65 `/g5167`, showing `A` and `B`.
@@ -84,9 +84,12 @@ fn a_name_no_route_reaches_is_given_the_empty_glyph_under_a_machines_compact_fon
     for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
         // `as-shown`'s answers: `machine-face` withheld, so the face the window drew is the one
         // embedded, as it is for `issue13316_reduced`.
-        let authorised = Contribution::read(named("as-shown").expect("shipped").text, target)
-            .expect("a shipped profile reads")
-            .authorised;
+        let authorised = pdf_archive_convert::Configuration::read(
+            named("as-shown").expect("shipped").text,
+            target,
+        )
+        .expect("a shipped profile reads")
+        .authorisations(target);
         let (report, output) = convert(&source, target, authorised);
         let output = written(&report, output);
         assert_eq!(

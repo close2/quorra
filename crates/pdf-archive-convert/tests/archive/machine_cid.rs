@@ -560,7 +560,8 @@ fn under(profile: &str, target: Target) -> ArchivePlan {
         .text;
     let config = pdf_archive_convert::Configuration::read(text, target).expect("it reads");
     ArchivePlan {
-        authorised: config.authorisations(target),
+        authorised: config.everywhere(),
+        stopped: config.stopped(target),
         ..plan_from(text, target)
     }
 }
@@ -703,8 +704,9 @@ fn which_shipped_profiles_admit_the_glyph_choice() {
                 "as-shown" | "at-least-a-scan" | "state-every-loss"
             );
             assert_eq!(
-                under(shipped.name, target)
-                    .authorised
+                pdf_archive_convert::Configuration::read(shipped.text, target)
+                    .expect("it reads")
+                    .authorisations(target)
                     .grants(Loss::GlyphsFromToUnicode),
                 admits,
                 "{} at {target}",

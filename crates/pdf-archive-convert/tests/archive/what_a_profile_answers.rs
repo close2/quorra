@@ -16,7 +16,8 @@ fn shipped(profile: &str, target: Target) -> ArchivePlan {
     let text = named(profile).expect("a shipped profile").text;
     let config = Configuration::read(text, target).expect("it reads");
     ArchivePlan {
-        authorised: config.authorisations(target),
+        authorised: config.everywhere(),
+        stopped: config.stopped(target),
         ..plan_from(text, target)
     }
 }
@@ -173,15 +174,16 @@ fn a_profile_that_states_a_removal_makes_it() {
 }
 
 #[test]
-fn a_stop_leaves_the_photograph_another_row_grants() {
-    // `at-least-a-scan` stops where a transfer function would be dropped, and its answer at
-    // `fonts/font-programs-embedded` photographs the page with the function applied, as ISO
-    // 32000-2 §10.5 has a print show it (ADR 2889): the stop's own loss is not taken.
+fn a_transfer_functions_page_is_pictured_by_its_own_site_and_the_function_is_not_dropped() {
+    // The site's answer is `picture:page` and nothing else: the picture holds the function applied,
+    // as ISO 32000-2 §10.5 has a screen show it (ADR 2889, ADR 9870), and the loss that would drop
+    // the function is not taken.
     let target = Target::Four(Flavour::Plain);
     let source = finer_remedies::an_inverting_transfer_function();
     let plan = shipped("at-least-a-scan", target);
     let site = "graphics/no-transfer-function-in-a-graphics-state";
-    assert!(plan.stopped.contains(site));
+    assert!(plan.stopped.at(site).contains(Loss::PageAsImage));
+    assert!(!plan.stopped.at(site).contains(Loss::TransferFunction));
     let (report, output) = convert_with_plan(&source, &plan);
     let Decision::Authorised { losses, .. } = decision(&report, site) else {
         panic!("{:?}", decision(&report, site));

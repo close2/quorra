@@ -8,7 +8,7 @@
 //! that the output holds no inline image to state the key (`doc/adr/2516`).
 
 use super::*;
-use pdf_archive_convert::profiles::{Contribution, named};
+use pdf_archive_convert::profiles::named;
 
 const IMAGE: &str = "/Type /XObject /Subtype /Image /Width 1 /Height 1 \
                      /ColorSpace [/CalGray << /WhitePoint [0.9505 1.0 1.089] >>] \
@@ -53,9 +53,12 @@ fn an_inline_smoothed_image(target: Target) -> Vec<u8> {
 
 /// What a shipped profile contributes at `target`, as the command line and a window fold it in.
 fn authorised_by(profile: &str, target: Target) -> Authorisations {
-    Contribution::read(named(profile).expect("a shipped profile").text, target)
-        .expect("a shipped profile reads")
-        .authorised
+    pdf_archive_convert::Configuration::read(
+        named(profile).expect("a shipped profile").text,
+        target,
+    )
+    .expect("a shipped profile reads")
+    .authorisations(target)
 }
 
 #[test]
@@ -165,5 +168,34 @@ fn an_inline_images_interpolation_is_photographed_where_the_smoothing_may_not_go
         assert_eq!(pages.len(), 1, "{pages:?}");
         assert!(pages[0].anywhere);
         assert!(pages[0].text.is_empty(), "a page showing no text");
+    }
+}
+
+/// The profile's answer at this site is `["discard", "picture:page"]`, so the key is written false
+/// inside the content stream first and the page keeps its text; the picture is for a stream that
+/// cannot be written (ADR 9870).
+#[test]
+fn an_inline_images_interpolation_is_written_false_before_any_picture_is_taken() {
+    for target in TARGETS {
+        let source = an_inline_smoothed_image(target);
+        let text = named("at-least-a-scan").expect("a shipped profile").text;
+        let config = pdf_archive_convert::Configuration::read(text, target).expect("it reads");
+        let plan = ArchivePlan {
+            authorised: config.everywhere(),
+            stopped: config.stopped(target),
+            ..plan_from(text, target)
+        };
+        let (report, output) = convert_with_plan(&source, &plan);
+        assert_eq!(
+            decision(&report, INLINE),
+            Decision::Authorised {
+                losses: Losses::one(Loss::ImageSmoothing),
+                rewrite: Rewrite::InlineInterpolationOff,
+            },
+            "at-least-a-scan at {target}"
+        );
+        let output = written(&report, output);
+        assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+        assert!(conversion(&report).photographed.is_empty(), "no picture");
     }
 }

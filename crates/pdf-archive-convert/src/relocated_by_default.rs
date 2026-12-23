@@ -121,7 +121,7 @@ pub(super) fn gives_only_its_appearance(document: &Document, annotation: &Object
 /// Whether the section 6.3.1 removal's marks are relocated though no operator asked for it.
 ///
 /// Where nobody answered the site: no `preserve` row at any of [`SUBTYPE_REQUIREMENTS`], and the
-/// loss not authorised — an authorisation is the operator's answer, and the removal it authorised
+/// loss admitted at none of them — an authorisation is the operator's answer, and the removal it authorised
 /// is what it gets. And where every annotation the removal takes gives only its appearance: one
 /// that gives more keeps the loss, and since one removal takes the whole population
 /// (`doc/adr/2051` section 4), so does the row.
@@ -130,7 +130,9 @@ pub(super) fn applies(
     document: &Document,
     removals: Option<&ForbiddenAnnotations>,
 ) -> bool {
-    let answered = plan.authorised.grants(Loss::ForbiddenAnnotation)
+    let answered = plan
+        .authorised_at_any(&SUBTYPE_REQUIREMENTS)
+        .grants(Loss::ForbiddenAnnotation)
         || plan
             .preservations
             .iter()

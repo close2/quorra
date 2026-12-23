@@ -38,7 +38,8 @@ const HISTORY: &str = "ISO 19005-4 section 6.2.4.2: 1 graphics state(s) had /OPM
 fn planned(text: &str, target: Target) -> ArchivePlan {
     let config = pdf_archive_convert::Configuration::read(text, target).expect("the profile reads");
     ArchivePlan {
-        authorised: config.authorisations(target),
+        authorised: config.everywhere(),
+        stopped: config.stopped(target),
         ..plan_from(text, target)
     }
 }
@@ -47,11 +48,34 @@ fn planned(text: &str, target: Target) -> ArchivePlan {
 /// rectangle with overprinting on under mode 1, set by the graphics state object 8; `page` is
 /// added to the page dictionary. The file of `doc/adr/2749`'s nine, in one mark.
 fn source(base: Conforming, page: &str) -> Vec<u8> {
+    source_before(base, page, Vec::new())
+}
+
+/// The objects 9 to 11 of a second page, the last of them, which paints in `DeviceRGB` through a
+/// transfer function that inverts.
+fn an_inverting_page() -> Vec<String> {
+    let content = "/G1 gs 0 0 1 rg 10 10 50 50 re f";
+    vec![
+        "<< /Type /ExtGState /TR << /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >> >>"
+            .to_owned(),
+        format!(
+            "<< /Length {} >> stream\n{content}\nendstream",
+            content.len()
+        ),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /ExtGState << /G1 \
+         9 0 R >> >> /Contents 10 0 R >>"
+            .to_owned(),
+    ]
+}
+
+/// [`source`] followed by the page `second` ends with, whose objects are 9 and on.
+fn source_before(base: Conforming, page: &str, second: Vec<String>) -> Vec<u8> {
     let mut hex = String::new();
     for byte in SRGB {
         let _ = write!(hex, "{byte:02X}");
     }
     hex.push('>');
+    let more = if second.is_empty() { vec![] } else { vec![11] };
     Conforming {
         catalog: "/OutputIntents [7 0 R]".to_owned(),
         page: page.to_owned(),
@@ -65,7 +89,11 @@ fn source(base: Conforming, page: &str) -> Vec<u8> {
              /DestOutputProfile 6 0 R >>"
                 .to_owned(),
             "<< /Type /ExtGState /OP true /op true /OPM 1 >>".to_owned(),
-        ],
+        ]
+        .into_iter()
+        .chain(second)
+        .collect(),
+        more_pages: more,
         contents: Some((String::new(), b"/G0 gs 0 0 0 1 k 10 10 50 50 re f".to_vec())),
         ..base
     }
@@ -480,5 +508,40 @@ fn the_mode_written_zero_beside_a_default_is_stated_on_the_page_of_each_stating_
                 "{name}: {fact}: {page}"
             );
         }
+    }
+}
+
+#[test]
+fn a_mark_blended_in_four_components_and_another_pages_fault_are_both_pictured() {
+    // Each page converts alone under `at-least-a-scan`, the first at the `DeviceCMYK` row and the
+    // second at the transfer function's, and both rows name the picture (ADR 9870).
+    for (target, row) in [
+        (Target::Four(Flavour::Plain), ROW),
+        (Target::Two(Level::B), ROW_PART_TWO),
+    ] {
+        let base = match target {
+            Target::Two(_) => Conforming::part_two(),
+            Target::Four(_) => Conforming::default(),
+        };
+        let source = source_before(
+            base,
+            "/Group << /S /Transparency /CS /DeviceCMYK >>",
+            an_inverting_page(),
+        );
+        let (report, output) = convert_with_plan(&source, &planned(AS_IF_PRINTED, target));
+        let text = conversion(&report).render();
+        let output = output.unwrap_or_else(|| panic!("{target}: {text}"));
+        let held = holds(&output, target);
+        assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
+        let pictured: Vec<usize> = conversion(&report)
+            .photographed
+            .iter()
+            .map(|page| page.page)
+            .collect();
+        assert_eq!(pictured, [1, 2], "{target}: {text}");
+        let Decision::Authorised { losses, .. } = decision(&report, row) else {
+            panic!("{target}: {:?}", decision(&report, row));
+        };
+        assert!(losses.contains(Loss::PageAsImage), "{losses:?}");
     }
 }

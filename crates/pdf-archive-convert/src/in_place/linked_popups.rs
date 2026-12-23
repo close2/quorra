@@ -101,12 +101,14 @@ pub(super) fn prove(
     let graph = Graph::read(document)?;
     let hidden: BTreeSet<_> = removed
         .iter()
-        // ISO 32000-2 §12.5.3's Table 167 bit positions: Invisible (bit 1, value 1) and
-        // ToggleNoView (bit 9, value 256) clear, and Hidden (bit 2, value 2) or NoView (bit 6,
-        // value 32) set, so the annotation is not drawn on screen whatever a pointer does.
+        // ISO 32000-2 §12.5.3's Table 167 bit positions: Invisible (bit 1, value 1) clear, and
+        // either Hidden (bit 2, value 2) set, or NoView (bit 6, value 32) set with ToggleNoView
+        // (bit 9, value 256) clear. ToggleNoView inverts NoView alone, so the annotation is not
+        // drawn on screen whatever a pointer does.
         .filter(|row| {
-            super::shape_flags(row)
-                .is_some_and(|flags| flags >= 0 && flags & (1 | 256) == 0 && flags & (2 | 32) != 0)
+            super::shape_flags(row).is_some_and(|flags| {
+                flags >= 0 && flags & 1 == 0 && (flags & 2 != 0 || flags & (32 | 256) == 32)
+            })
         })
         .map(|row| row.at)
         .collect();
