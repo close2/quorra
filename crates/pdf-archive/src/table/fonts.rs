@@ -6790,7 +6790,7 @@ mod tests {
         // for rendering, and a glyph index is a position in the program: Liberation Sans's
         // `maxp` states 681 glyphs, so a `/CIDToGIDMap` sending CID 36 to glyph 60 000 names
         // none (ISO 32000-2 §9.7.4.2), however a reader draws it.
-        use super::embedded_programs_define_every_glyph_shown;
+        use super::{embedded_programs_define_every_glyph_shown, widths_agree_with_the_program};
         assert!(
             findings(
                 &cid_page(&[36], 1),
@@ -6805,6 +6805,16 @@ mod tests {
         );
         assert_eq!(past.len(), 1, "{past:?}");
         assert!(past[0].contains("defines no glyph"), "{past:?}");
+        // §9.7.6.3 gives the code CID 0's glyph, which is what section 6.2.11.8 calls a reference
+        // to `.notdef`; section 6.2.11.5 has no width of the program's to compare.
+        let past = cid_page_sending_36_to(&[36], 1, 60_000);
+        let notdef = findings(&past, no_notdef_glyph_shown);
+        assert_eq!(notdef.len(), 1, "{notdef:?}");
+        assert!(notdef[0].contains("selects CID 0"), "{notdef:?}");
+        assert_eq!(
+            findings(&past, widths_agree_with_the_program),
+            Vec::<String>::new()
+        );
     }
 
     #[test]

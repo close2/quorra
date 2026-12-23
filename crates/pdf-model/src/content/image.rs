@@ -1125,12 +1125,7 @@ impl WalkAhead<'_, '_> {
         let Some(stream) = object.as_stream() else {
             return;
         };
-        if self
-            .document
-            .get_key(&stream.dict, "PaintType")
-            .as_integer()
-            == Some(2)
-        {
+        if self.document.integer_key(&stream.dict, "PaintType") == Some(2) {
             return;
         }
         // §8.7.3.3 gives a tiling pattern no fallback resource dictionary, and
@@ -1236,8 +1231,7 @@ fn offerable(document: &Document, stream: &pdf_syntax::Stream) -> Option<usize> 
         // not a repair: a size estimate of this reader's that decides a look-ahead, not a value
         // it draws with.
         document
-            .get_key(dict, key)
-            .as_integer()
+            .integer_key(dict, key)
             .and_then(|value| u64::try_from(value).ok())
             .unwrap_or(0)
     };

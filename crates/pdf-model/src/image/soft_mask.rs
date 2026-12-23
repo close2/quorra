@@ -526,7 +526,7 @@ fn grey_mask(document: &Document, mask: &Stream) -> Option<(u32, u32, ImageStrea
         return None;
     }
     // A depth stated as anything but 8 declines this fast path; the general path reads it.
-    let stated = document.get_key(dict, "BitsPerComponent").as_integer();
+    let stated = document.integer_key(dict, "BitsPerComponent");
     if stated.is_some_and(|bits| bits != 8) {
         return None;
     }
@@ -747,8 +747,7 @@ fn eligible_for_the_device_scale(document: &Document, mask_dict: &Dictionary) ->
     // depth where it reads one (`device_scaled_soft_mask`), and a codec states its own.
     matches!(
         document
-            .get_key(mask_dict, "BitsPerComponent")
-            .as_integer()
+            .integer_key(mask_dict, "BitsPerComponent")
             .unwrap_or(8),
         1 | 2 | 4 | 8 | 16
     )
@@ -804,8 +803,7 @@ pub(super) fn device_scaled_soft_mask(
         return decoded_grey_plane(document, mask);
     }
     let stated = document
-        .get_key(mask_dict, "BitsPerComponent")
-        .as_integer()
+        .integer_key(mask_dict, "BitsPerComponent")
         .and_then(|bits| u32::try_from(bits).ok());
     if stated.is_none() {
         // Table 87 requires the entry where no codec states the depth, and none does here; read

@@ -312,46 +312,21 @@ impl Mapping {
     ///
     /// First match in file order wins. Ranges in a `CMap` are not supposed to overlap, and where
     /// a malformed one does, taking the earliest is the same rule §9.7.4.3 states for a repeated
-    /// CID in `/W`: "the first specification is the one that shall be used". So each range, in
-    /// order, contributes only the codes no earlier range covered: the gaps it finds in
-    /// `covered`, the union of the earlier ranges kept merged. Every interval of the union a
-    /// range passes over is merged into one with it, so the walk is `n log n` in the ranges
-    /// however they overlap.
+    /// CID in `/W`: "the first specification is the one that shall be used".
     fn reindex(&mut self) {
-        let mut covered: BTreeMap<u64, u64> = BTreeMap::new();
-        let mut spans = Vec::new();
-        for &(low, high, first) in &self.ranges {
-            let (start, end) = (u64::from(low), u64::from(high));
-            // The union's intervals the range touches: the one that starts before it and
-            // reaches into it, and every one that starts inside it.
-            let before = covered
-                .range(..start)
-                .next_back()
-                .filter(|&(_, &reach)| reach >= start)
-                .map(|(&from, &reach)| (from, reach));
-            let inside: Vec<(u64, u64)> = covered
-                .range(start..=end)
-                .map(|(&from, &reach)| (from, reach))
-                .collect();
-            let mut cursor = start;
-            for &(from, reach) in before.iter().chain(&inside) {
-                if from > cursor {
-                    spans.push(span_of(cursor, from.saturating_sub(1), low, first));
-                }
-                cursor = cursor.max(reach.saturating_add(1));
-            }
-            if cursor <= end {
-                spans.push(span_of(cursor, end, low, first));
-            }
-            let mut merged = (start, end);
-            for (from, reach) in before.into_iter().chain(inside) {
-                covered.remove(&from);
-                merged = (merged.0.min(from), merged.1.max(reach));
-            }
-            covered.insert(merged.0, merged.1);
-        }
-        spans.sort_unstable_by_key(|span| span.low);
-        self.spans = spans;
+        self.spans = first_to_hold(self.ranges.iter().map(|&(low, high, _)| (low, high)))
+            .into_iter()
+            .filter_map(|held| {
+                self.ranges
+                    .get(held.range)
+                    .map(|&(range_low, _, first)| Span {
+                        low: held.low,
+                        high: held.high,
+                        range_low,
+                        first,
+                    })
+            })
+            .collect();
     }
 
     /// Lays a referencing file's mappings for this length over the ones it inherited.
@@ -394,20 +369,69 @@ impl Mapping {
     }
 }
 
-/// A span of the codes `from..=to`, both within one range's `u32` codes, answered by the range
-/// that starts at `range_low` with the selector `first`.
-fn span_of(from: u64, to: u64, range_low: u32, first: u32) -> Span {
+/// A run of codes that one of several ranges answers, for [`first_to_hold`].
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Held {
+    /// The first code of the run.
+    pub(crate) low: u32,
+    /// The last code of the run.
+    pub(crate) high: u32,
+    /// Which of the ranges answers it, by its place among them.
+    pub(crate) range: usize,
+}
+
+/// The codes `ranges` cover, as disjoint runs sorted by their codes, each with the first range that
+/// holds it: what a lookup bisects in place of walking the ranges (ADR 5928).
+///
+/// Each range, in order, contributes only the codes no earlier range covered: the gaps it finds in
+/// `covered`, the union of the earlier ranges kept merged. Every interval of the union a range
+/// passes over is merged into one with it, so the walk is `n log n` in the ranges however they
+/// overlap.
+pub(crate) fn first_to_hold(ranges: impl IntoIterator<Item = (u32, u32)>) -> Vec<Held> {
+    let mut covered: BTreeMap<u64, u64> = BTreeMap::new();
+    let mut runs = Vec::new();
+    for (range, (low, high)) in ranges.into_iter().enumerate() {
+        let (start, end) = (u64::from(low), u64::from(high));
+        // The union's intervals the range touches: the one that starts before it and reaches into
+        // it, and every one that starts inside it.
+        let before = covered
+            .range(..start)
+            .next_back()
+            .filter(|&(_, &reach)| reach >= start)
+            .map(|(&from, &reach)| (from, reach));
+        let inside: Vec<(u64, u64)> = covered
+            .range(start..=end)
+            .map(|(&from, &reach)| (from, reach))
+            .collect();
+        let mut cursor = start;
+        for &(from, reach) in before.iter().chain(&inside) {
+            if from > cursor {
+                runs.push(held(cursor, from.saturating_sub(1), range));
+            }
+            cursor = cursor.max(reach.saturating_add(1));
+        }
+        if cursor <= end {
+            runs.push(held(cursor, end, range));
+        }
+        let mut merged = (start, end);
+        for (from, reach) in before.into_iter().chain(inside) {
+            covered.remove(&from);
+            merged = (merged.0.min(from), merged.1.max(reach));
+        }
+        covered.insert(merged.0, merged.1);
+    }
+    runs.sort_unstable_by_key(|run| run.low);
+    runs
+}
+
+/// The run of codes `from..=to` that `range` answers.
+fn held(from: u64, to: u64, range: usize) -> Held {
     // not a repair: both ends lie between a range's own `u32` bounds, so neither conversion can
-    //   fail; the unreachable fallback keeps the span empty rather than wrong.
+    //   fail; the unreachable fallback keeps the run empty rather than wrong.
     let low = u32::try_from(from).unwrap_or(u32::MAX);
     // not a repair: the same bound as the line above.
     let high = u32::try_from(to).unwrap_or(0);
-    Span {
-        low,
-        high,
-        range_low,
-        first,
-    }
+    Held { low, high, range }
 }
 
 /// Which kind of section a `CMap` file's buffered operands belong to.

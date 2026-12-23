@@ -1123,8 +1123,8 @@ fn push_down(objects: &mut [Object], pages: &[usize]) {
 }
 
 /// Whether `node` states a value a reader takes for the inheritable entry `key`, rather than
-/// reading on to an ancestor's: a dictionary for `/Resources`, an integer for `/Rotate`, and for
-/// the two boxes four finite numbers enclosing an area.
+/// reading on to an ancestor's: a dictionary for `/Resources`, for `/Rotate` a number that
+/// spells an integer (ADR 9716), and for the two boxes four finite numbers enclosing an area.
 ///
 /// `pdf_model`'s page reader makes the same test, and an entry that fails it there is read as
 /// absent (ADRs 7861 and 9693); the push-down has to agree with the reader or it moves the page.
@@ -1134,7 +1134,7 @@ fn supplies_attribute(objects: &[Object], node: &Dictionary, key: &str) -> bool 
     };
     match key {
         "Resources" => value.as_dict().is_some(),
-        "Rotate" => value.as_integer().is_some(),
+        "Rotate" => value.as_integral().is_some(),
         _ => {
             let edge = |at: usize| {
                 value

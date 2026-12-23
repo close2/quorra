@@ -267,13 +267,8 @@ pub(crate) fn read(
     // Type 5's lattice width is read before the vertices, whichever of the two things a
     // vertex carries.
     let per_row = if kind == 5 {
-        let per_row = usize::try_from(
-            document
-                .get_key(dict, "VerticesPerRow")
-                .as_integer()
-                .unwrap_or(0),
-        )
-        .ok()?;
+        let per_row =
+            usize::try_from(document.integer_key(dict, "VerticesPerRow").unwrap_or(0)).ok()?;
         if per_row < 2 {
             return None;
         }
@@ -383,7 +378,7 @@ impl Refinement {
 
 /// Reads a bit width, checking it against the values the specification permits.
 fn bits(document: &Document, dict: &Dictionary, key: &str, allowed: &[i64]) -> Option<u32> {
-    let value = document.get_key(dict, key).as_integer()?;
+    let value = document.integer_key(dict, key)?;
     allowed
         .contains(&value)
         .then(|| u32::try_from(value).ok())?

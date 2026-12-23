@@ -177,6 +177,37 @@ pub(super) enum FontKey {
     NullSubstitute,
 }
 
+/// Which font of the file a text state's current font is.
+///
+/// What tells two fonts of one resource name apart, for an account kept of each font
+/// ([`super::text::FontAccounts`]): the name is scoped to its resource dictionary by ISO 32000-2
+/// §7.8.3, and the loaded font's address is another one after an eviction.
+#[derive(Debug, Clone)]
+pub(super) enum FontOrigin {
+    /// A font this page keeps under a key.
+    Keyed(FontKey),
+    /// A font a resource dictionary states directly, which is no object and is known by what it
+    /// states. An empty dictionary where no font is selected.
+    Stated(Dictionary),
+}
+
+impl Default for FontOrigin {
+    fn default() -> Self {
+        Self::Stated(Dictionary::default())
+    }
+}
+
+/// What a `Tf` selects: the font, which one of the file's it is, and what its first show owes.
+#[derive(Debug)]
+pub(super) struct Selected {
+    /// The font, or `None` where the name reached none this reader can use.
+    pub(super) font: Option<Font>,
+    /// Which font of the file that is.
+    pub(super) origin: FontOrigin,
+    /// The report a show under the name owes where it reaches no font dictionary.
+    pub(super) owed: Option<String>,
+}
+
 /// How many bytes one open document's [`FontCache`] may hold, charged at each kept font's resident
 /// size ([`pdf_font::LoadedFont::resident_bytes`], [`crate::type3::Type3Font::resident_bytes`]).
 ///
@@ -787,6 +818,11 @@ impl Interpreter<'_> {
             state.text.owed_font_report = font_dict
                 .is_none()
                 .then(|| Absent::NotAFontDictionary.said(&name, substituted));
+            state.text.font_origin = FontOrigin::Keyed(if substituted {
+                FontKey::NullSubstitute
+            } else {
+                FontKey::Referenced(id)
+            });
             state.text.font = if substituted {
                 self.null_font_substitute(&name)
             } else {
@@ -796,6 +832,8 @@ impl Interpreter<'_> {
             if let Some(font) = state.text.font.clone() {
                 let _refused = self.charge_font(&font);
             }
+            // This route's reports call the font by its object, since no resource names it.
+            state.text.font_name = name;
             state.text.size = size;
         } else {
             // A `/Font` this crate cannot read as the clause states it is reported rather
@@ -808,7 +846,8 @@ impl Interpreter<'_> {
     }
 
     /// Loads a font by resource name, caching the result including failures, and returns beside
-    /// it the report a show under the name owes where the name reaches no font dictionary.
+    /// it which font of the file it is and the report a show under the name owes where the name
+    /// reaches no font dictionary.
     ///
     /// A failure is cached too: a page that names an unloadable font on every `Tf` should
     /// pay for the attempt once, and should report it once.
@@ -828,11 +867,7 @@ impl Interpreter<'_> {
     /// the name is not reported incomplete for it: trap 11's condition is the mark (`doc/adr/2550`).
     /// A dictionary that is there and whose program does not load is still reported at its load,
     /// because what it says is about the font and not about a show.
-    pub(super) fn font(
-        &mut self,
-        resources: &Dictionary,
-        name: &Name,
-    ) -> (Option<Font>, Option<String>) {
+    pub(super) fn font(&mut self, resources: &Dictionary, name: &Name) -> Selected {
         // **Keyed by the font's identity, never by the name the stream used.** A resource name
         // is scoped to the resource dictionary that defines it, and §8.10.1 gives a form
         // `XObject` a `/Resources` of its own — so a page's `/F1` and a form's `/F1` are two
@@ -866,7 +901,11 @@ impl Interpreter<'_> {
                     .as_ref()
                     .is_some_and(|entry| self.document.resolve(entry).as_dict().is_none()))
             .then(|| Absent::NotAFontDictionary.detail(&label));
-            return (cached, owed);
+            return Selected {
+                font: cached,
+                origin: key.map_or_else(FontOrigin::default, FontOrigin::Keyed),
+                owed,
+            };
         }
 
         // Which of §7.8.3's two failures this is has to be decided *here*, because it is the
@@ -885,9 +924,22 @@ impl Interpreter<'_> {
         let dict = resolved.as_ref().and_then(Object::as_dict);
         let owed = dict.is_none().then(|| absent.said(&label, substituted));
         if substituted {
-            return (self.null_font_substitute(&label), owed);
+            return Selected {
+                font: self.null_font_substitute(&label),
+                origin: FontOrigin::Keyed(FontKey::NullSubstitute),
+                owed,
+            };
         }
-        (self.load_font(key, dict, &label), owed)
+        let origin = match (&key, dict) {
+            (Some(key), _) => FontOrigin::Keyed(key.clone()),
+            (None, Some(dict)) => FontOrigin::Stated(dict.clone()),
+            (None, None) => FontOrigin::default(),
+        };
+        Selected {
+            font: self.load_font(key, dict, &label),
+            origin,
+            owed,
+        }
     }
 
     /// Whether a `/Font` entry that resolved to `target` is drawn in the reader's substitute.

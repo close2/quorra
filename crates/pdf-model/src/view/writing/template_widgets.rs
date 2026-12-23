@@ -240,7 +240,7 @@ fn write_copied_values(
             && let Some(mut current) = update.current(document, *copy)
         {
             // not a repair: Table 166's `/F` defaults to 0, no flag set.
-            let stated = document.get_key(&current, "F").as_integer().unwrap_or(0);
+            let stated = document.integer_key(&current, "F").unwrap_or(0);
             current.insert(
                 Name::new(&b"F"[..]),
                 Object::Integer(import.annotation_flags.applied_to(stated)),

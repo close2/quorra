@@ -8,6 +8,7 @@
 use pdf_render::display_list::Command;
 use pdf_render::geom::{Rect, Transform};
 use pdf_render::paint::Color;
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use pdf_syntax::{Dictionary, Object, ObjectId};
@@ -36,17 +37,14 @@ pub(super) struct Marked {
     pub(super) presence: super::report::Presence,
     /// Where in the readback this section's text began, for the two rules that need its extent.
     pub(super) starts_at: usize,
-    /// How many descriptions were recorded when the section opened, so that the ones it encloses are
-    /// known by their place in the list. Read only where the section states an `/ActualText`, and
-    /// written only where one could be.
-    pub(super) described_from: usize,
-    /// How many codes the text layer held then, for the same reader.
-    pub(super) placed_from: usize,
     /// §14.9.4's `/ActualText`, which replaces what the section reads back.
     pub(super) actual_text: Option<String>,
     /// The languages §7.9.2.2.2's escape sequences state inside [`Self::actual_text`], each with
     /// the byte offset in it from which the language governs; empty where it states none.
     pub(super) actual_text_languages: Vec<(usize, String)>,
+    /// Where the page's records stood when the section opened, where it states an `/ActualText`:
+    /// what was recorded since is what the replacement restates.
+    pub(super) records: Option<super::text::RecordsMark>,
     /// The structure element whose `/ActualText` [`Self::actual_text`] is, where it came from
     /// one that is an indirect object: §14.9.4 substitutes for the content the element
     /// encloses, once, so the second of its content items a page meets is replaced by nothing.
@@ -88,6 +86,44 @@ impl Marked {
             && self.artifact.is_none()
             && self.associated.is_empty()
             && !self.reversed
+    }
+}
+
+/// The structure elements whose one substitution a page's readback already carries, in the order
+/// they were met.
+///
+/// ISO 32000-2 §14.9.3 and §14.9.4 substitute for all an element encloses at once, so the first of
+/// its content items a page meets carries the text and the rest nothing. The order is what lets a
+/// replaced section take back the substitutions made inside it: the text that carried them is gone,
+/// so an item of such an element that stands outside the section is the first again (ADR 9713).
+#[derive(Debug, Clone, Default)]
+pub(super) struct ElementsMet {
+    /// The elements, for the question whether one has been met.
+    met: BTreeSet<ObjectId>,
+    /// The same elements in the order they were met.
+    order: Vec<ObjectId>,
+}
+
+impl ElementsMet {
+    /// Whether `element` is met here for the first time.
+    pub(super) fn insert(&mut self, element: ObjectId) -> bool {
+        let first = self.met.insert(element);
+        if first {
+            self.order.push(element);
+        }
+        first
+    }
+
+    /// How many have been met.
+    pub(super) fn len(&self) -> usize {
+        self.order.len()
+    }
+
+    /// Forgets every element met after the first `len`.
+    pub(super) fn truncate(&mut self, len: usize) {
+        for element in self.order.drain(len.min(self.order.len())..) {
+            self.met.remove(&element);
+        }
     }
 }
 
@@ -599,7 +635,7 @@ impl Interpreter<'_> {
             || described.expansion.is_none()
             || described.language.is_none();
         let mcid = missing
-            .then(|| self.document.get_key(list, "MCID").as_integer())
+            .then(|| self.marked_content_identifier(list))
             .flatten();
         // §14.9's four change what the page reads back and are spoken as, and no mark: a reading
         // wanted for its marks first leaves the element unread, and says it did, so that the
@@ -703,8 +739,10 @@ impl Interpreter<'_> {
         // is the same reading `ParentTree::for_page` gives a missing one.
         let stated = self
             .document
-            .get_key(dict, "StructParents")
-            .as_integer()
+            .integer(
+                &self.document.get_key(dict, "StructParents"),
+                named.map_or(pdf_syntax::Site::WholeFile, pdf_syntax::Site::Object),
+            )
             .filter(|key| *key >= 0);
         if stated.is_none() {
             // Where the enclosing tree is already empty there is nothing to hide, which keeps an
@@ -845,10 +883,10 @@ pub(super) mod tests {
     /// look at the n - 1 before it (ADR 9841).
     #[test]
     fn closing_a_replaced_section_looks_at_what_it_encloses_and_no_more() {
-        let described = "/Span <</ActualText()>> BDC /Span <</Alt(x)>> BDC EMC EMC\n";
+        let inner = "/Span <</ActualText()>> BDC /Artifact BMC EMC EMC\n";
         let shown = "/Span <</ActualText()>> BDC (x) Tj EMC\n";
         for sections in [10, 400] {
-            assert_eq!(looked_at(&described.repeat(sections)).0, sections);
+            assert_eq!(looked_at(&inner.repeat(sections)).0, sections);
             let shown = format!("BT /F1 12 Tf 10 10 Td\n{}ET", shown.repeat(sections));
             assert_eq!(looked_at(&shown).0, sections);
         }
@@ -861,17 +899,49 @@ pub(super) mod tests {
         // A step too short to read as a space: Helvetica's `x` is half an em wide.
         let shown = "/Span <</ActualText()>> BDC 1 0 0 1 10 10 Tm (x) Tj 6.3 0 Td (y) Tj EMC\n";
         for before in ["", "(a) Tj 40 0 Td (b) Tj\n"] {
-            for sections in [10, 400] {
-                let content = format!(
-                    "BT /F1 12 Tf 10 10 Td\n{before}{}ET",
-                    shown.repeat(sections)
-                );
-                let (_, steps) = looked_at(&content);
-                assert!(
-                    (sections..=sections.saturating_mul(4)).contains(&steps),
-                    "{steps} steps for {sections} sections"
-                );
-            }
+            steps_stay_linear(before, shown);
+        }
+    }
+
+    /// A section inside another stops at the space the outer one still holds, and the outer one
+    /// then takes that space back too: neither forgets what the sections before them looked at.
+    #[test]
+    fn cutting_a_replaced_section_inside_another_looks_at_each_step_once() {
+        steps_stay_linear(
+            "",
+            "/Span <</ActualText()>> BDC 1 0 0 1 10 10 Tm (a) Tj 40 0 Td (b) Tj \
+             /Span <</ActualText()>> BDC (x) Tj EMC EMC\n",
+        );
+    }
+
+    /// A space shown between two replaced sections goes with the word break, and what was recorded
+    /// over it is found from the end of each list.
+    #[test]
+    fn a_space_taken_away_between_sections_looks_at_its_own_records_and_no_more() {
+        let shown = "/Span <</ActualText(a)>> BDC (x) Tj EMC ( ) Tj\n";
+        for sections in [10, 400] {
+            let content = format!("BT /F1 12 Tf 10 10 Td\n{}ET", shown.repeat(sections));
+            let looked = looked_at(&content).0;
+            assert!(
+                (sections..=sections.saturating_mul(4)).contains(&looked),
+                "{looked} records for {sections} sections"
+            );
+        }
+    }
+
+    /// Asserts that the steps looked at for a row of `shown` sections after `before` stay within a
+    /// small multiple of the sections, however many.
+    fn steps_stay_linear(before: &str, shown: &str) {
+        for sections in [10, 400] {
+            let content = format!(
+                "BT /F1 12 Tf 10 10 Td\n{before}{}ET",
+                shown.repeat(sections)
+            );
+            let (_, steps) = looked_at(&content);
+            assert!(
+                (sections..=sections.saturating_mul(4)).contains(&steps),
+                "{steps} steps for {sections} sections"
+            );
         }
     }
 }

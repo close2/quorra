@@ -734,12 +734,12 @@ fn kind_of(
         }
     };
 
-    let kind = document
-        .get_key(&dict, "ShadingType")
-        .as_integer()
-        .ok_or_else(|| ShadingError::Malformed {
-            detail: "no /ShadingType".to_owned(),
-        })?;
+    let kind =
+        document
+            .integer_key(&dict, "ShadingType")
+            .ok_or_else(|| ShadingError::Malformed {
+                detail: "no /ShadingType".to_owned(),
+            })?;
 
     // Table 77's `/ColorSpace`, under §8.6.5.6's defaults and §14.11.5's output intent, so that
     // a `/DeviceCMYK` shading on a page with an intent is the intent's colours, as a fill beside
@@ -970,7 +970,7 @@ pub fn filters(document: &Document, object: &Object) -> bool {
         return false;
     };
     anti_alias(document, &dict)
-        && match document.get_key(&dict, "ShadingType").as_integer() {
+        && match document.integer_key(&dict, "ShadingType") {
             Some(1..=3) => true,
             Some(4..=7) => !matches!(document.get_key(&dict, "Function"), Object::Null),
             _ => false,

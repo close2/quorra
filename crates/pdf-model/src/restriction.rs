@@ -992,8 +992,7 @@ const LOCKED_CONTENTS: i64 = 1 << 9;
 fn locks_contents(document: &Document, annotation: pdf_syntax::ObjectId) -> bool {
     document.get(annotation).as_dict().is_some_and(|dict| {
         document
-            .get_key(dict, "F")
-            .as_integer()
+            .integer_key(dict, "F")
             .is_some_and(|flags| flags & LOCKED_CONTENTS != 0)
     })
 }

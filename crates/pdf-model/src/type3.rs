@@ -885,7 +885,7 @@ fn encoding(document: &Document, dict: &Dictionary) -> BTreeMap<u8, Name> {
     let mut code: Option<u8> = None;
     let mut malformed = false;
     for item in items {
-        match document.resolve(item) {
+        match document.read_as_integer(document.resolve(item), entry_site(dict, "Encoding")) {
             Object::Integer(value) => {
                 code = u8::try_from(value).ok();
                 malformed |= code.is_none();
@@ -923,8 +923,8 @@ fn encoding(document: &Document, dict: &Dictionary) -> BTreeMap<u8, Name> {
 /// absent `/LastChar` lets the array end the range, an element that is no number and a code the
 /// array falls short of are given Table 110's width outside the range, 0.
 fn widths(document: &Document, dict: &Dictionary) -> (i64, Vec<f32>) {
-    let stated_first = document.get_key(dict, "FirstChar").as_integer();
-    let stated_last = document.get_key(dict, "LastChar").as_integer();
+    let stated_first = document.integer_key(dict, "FirstChar");
+    let stated_last = document.integer_key(dict, "LastChar");
     let array = document.get_key(dict, "Widths");
     let mut malformed = stated_first.is_none() || stated_last.is_none();
     // not a repair: a `/FirstChar` that is no integer is logged just above, and read from code 0

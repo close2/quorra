@@ -265,6 +265,42 @@ impl Document {
             .map_or(Object::Null, |object| self.resolve(object))
     }
 
+    /// The integer the entry `key` of `dict` states, where a table types that entry as one.
+    ///
+    /// A real of integral value is the integer it spells ([`Object::as_integral`]), logged at the
+    /// object the entry refers to, or at the file where the value stands in the dictionary, which
+    /// comes here without its own object.
+    #[must_use]
+    pub fn integer_key(&self, dict: &Dictionary, key: &str) -> Option<i64> {
+        let entry = dict.get(key)?;
+        let at = || entry.as_reference().map_or(Site::WholeFile, Site::Object);
+        self.integer_at(&self.resolve(entry), at)
+    }
+
+    /// The integer `value` states for an entry a table types as one, logged at `at` where the file
+    /// wrote it as a real (ISO 32000-2 §7.3.3; `doc/questions/A31` and `A39`, ADR 9716).
+    #[must_use]
+    pub fn integer(&self, value: &Object, at: Site) -> Option<i64> {
+        self.integer_at(value, || at)
+    }
+
+    /// `value`, a real of integral value replaced by the integer it spells: [`Self::integer`] for a
+    /// reader that decides by the type of what stands where an integer may.
+    #[must_use]
+    pub fn read_as_integer(&self, value: Object, at: Site) -> Object {
+        self.integer(&value, at).map_or(value, Object::Integer)
+    }
+
+    /// [`Self::integer`] with its site worked out only where it is logged.
+    fn integer_at(&self, value: &Object, at: impl FnOnce() -> Site) -> Option<i64> {
+        if let Object::Integer(stated) = value {
+            return Some(*stated);
+        }
+        let spelled = value.as_integral()?;
+        self.record_repair(&repair::INTEGER_WRITTEN_AS_A_REAL, at());
+        Some(spelled)
+    }
+
     /// Looks up a key stated by a **name the document itself supplies**, and resolves the result.
     ///
     /// [`Self::get_key`] is for a key ISO 32000-2 names — `/Type`, `/Kids`, `/CharProcs` — which

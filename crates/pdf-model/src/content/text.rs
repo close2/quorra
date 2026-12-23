@@ -10,6 +10,7 @@ use pdf_render::{Path, Rect, Transform};
 use super::overlap::PaintedBoxes;
 use super::transparency::AlphaSourcesSeen;
 
+mod accounts;
 mod end_object;
 mod glyph_painting;
 mod paint;
@@ -19,6 +20,8 @@ mod show;
 mod type3;
 mod word_gaps;
 
+pub(super) use accounts::FontAccounts;
+pub(super) use readback::{RecordsMark, Replacement};
 pub(super) use word_gaps::WordGaps;
 
 /// What a text object owns, as against what the graphics state does.
@@ -243,6 +246,169 @@ mod tests {
         let pages = crate::Pages::new(&document);
         let page = pages.get(0).expect("one page");
         crate::interpret(&document, &page)
+    }
+
+    /// ISO 32000-2 §14.9.4: "The `ActualText` value shall be used as a replacement, not a
+    /// description, for the content". A section inside the replaced one recorded a range over text
+    /// that is gone, so its range may not reach `world`, which is read back after it (ADR 9713).
+    #[test]
+    fn a_record_made_inside_a_replaced_section_stays_inside_its_replacement() {
+        let page = |inner: &str| {
+            interpretation_in(
+                "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+                &format!(
+                    "BT /F1 20 Tf 10 100 Td /Span <</ActualText (x)>> BDC {inner} (hello) Tj EMC \
+                     EMC (world) Tj ET"
+                ),
+            )
+        };
+
+        // The artifact was the marks the replacement stands for, and the replacement is not one.
+        let artifact = page("/Artifact BMC");
+        assert_eq!(artifact.text, "xworld");
+        let ranges: Vec<_> = artifact
+            .artifacts
+            .iter()
+            .map(|a| (a.range.start, a.range.end))
+            .collect();
+        assert_eq!(ranges, [(0, 0)]);
+
+        // A language stated for part of the content is not one for the text in its place.
+        let language = page("/Span <</Lang (de)>> BDC");
+        assert_eq!(language.text, "xworld");
+        assert!(language.described.is_empty(), "{:?}", language.described);
+
+        // A content item inside is what the replacement is the text of.
+        let item = page("/P <</MCID 0>> BDC");
+        assert_eq!(item.text, "xworld");
+        let ranges: Vec<_> = item
+            .marked
+            .iter()
+            .map(|m| (m.range.start, m.range.end))
+            .collect();
+        assert_eq!(ranges, [(0, 1)]);
+    }
+
+    /// Two content items inside one replaced section share its text as ADR 2976 has two items of
+    /// one element share theirs: the first carries it and the second nothing. A section that is an
+    /// item itself keeps it from both.
+    #[test]
+    fn a_replacement_is_the_text_of_one_content_item() {
+        let page = |outer: &str| {
+            let read = interpretation_in(
+                "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+                &format!(
+                    "BT /F1 20 Tf 10 100 Td /Span <<{outer} /ActualText (x)>> BDC \
+                     /P <</MCID 0>> BDC (he) Tj EMC /P <</MCID 1>> BDC (llo) Tj EMC EMC \
+                     (world) Tj ET"
+                ),
+            );
+            assert_eq!(read.text, "xworld");
+            read.marked
+                .iter()
+                .map(|m| (m.mcid, m.range.start, m.range.end))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(page(""), [(0, 0, 1), (1, 0, 0)]);
+        assert_eq!(page("/MCID 2"), [(0, 0, 0), (1, 0, 0), (2, 0, 1)]);
+    }
+
+    /// A glyph is given the replacement of the section that showed it and of no other: the hyphen's
+    /// section reads back as nothing, at the byte where the next one's text begins.
+    #[test]
+    fn a_glyph_replaced_by_nothing_is_not_given_the_next_sections_text() {
+        let read = interpretation_in(
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+            "BT /F1 20 Tf 10 100 Td /Span <</ActualText ()>> BDC (-) Tj EMC \
+             /Span <</ActualText (x)>> BDC (k) Tj EMC ET",
+        );
+        assert_eq!(read.text, "x");
+        let spans: Vec<_> = read
+            .text_layer
+            .iter()
+            .map(|g| (g.span.start, g.span.end))
+            .collect();
+        assert_eq!(spans, [(0, 0), (0, 1)]);
+    }
+
+    /// ISO 32000-2 §14.9.4 takes the word break between two consecutive replaced sections away. A
+    /// space shown between them goes with it, and a section opened after that space begins where
+    /// the space was, not past the text its content becomes.
+    #[test]
+    fn a_space_taken_away_between_two_replacements_leaves_no_range_past_the_text() {
+        let read = interpretation_in(
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+            "BT /F1 20 Tf 10 100 Td /Span <</ActualText (a)>> BDC (k) Tj EMC ( ) Tj \
+             /Artifact BMC /Span <</ActualText (b)>> BDC (k) Tj EMC EMC ET",
+        );
+        assert_eq!(read.text, "ab");
+        let spans: Vec<_> = read
+            .text_layer
+            .iter()
+            .map(|g| (g.span.start, g.span.end))
+            .collect();
+        assert_eq!(spans, [(0, 1), (1, 1), (1, 2)]);
+        let ranges: Vec<_> = read
+            .artifacts
+            .iter()
+            .map(|a| (a.range.start, a.range.end))
+            .collect();
+        assert_eq!(ranges, [(1, 2)]);
+    }
+
+    /// ISO 32000-2 §7.8.3 scopes a resource name to the dictionary that defines it, so the `/F1` of
+    /// a form and the `/F1` of the page that draws it are two fonts, and the form's font drawing
+    /// nothing is said although the page's drew (ADR 9712). The form's font reaches its program's
+    /// space for a code its `/ToUnicode` calls `A`: a mark the file names and the program lacks.
+    #[test]
+    fn a_forms_font_that_drew_nothing_is_said_beside_the_pages_font_of_its_name() {
+        let mut program = String::new();
+        for byte in include_bytes!("../../../../data/standard-fonts/LiberationSans-Regular.ttf") {
+            let _ = write!(program, "{byte:02X}");
+        }
+        program.push('>');
+        let blank = [
+            "<< /Type /Font /Subtype /TrueType /BaseFont /Blank /FirstChar 65 /LastChar 65 \
+             /Widths [500] /FontDescriptor 8 0 R /ToUnicode 10 0 R \
+             /Encoding << /Type /Encoding /Differences [65 /space] >> >>"
+                .to_owned(),
+            "<< /Type /FontDescriptor /FontName /Blank /Flags 32 /FontBBox [0 0 1000 1000] \
+             /ItalicAngle 0 /Ascent 900 /Descent -200 /CapHeight 700 /StemV 80 \
+             /FontFile2 9 0 R >>"
+                .to_owned(),
+            stream("/Filter /ASCIIHexDecode", &program),
+            stream(
+                "",
+                "/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n\
+                 1 begincodespacerange <00> <FF> endcodespacerange\n\
+                 1 beginbfchar <41> <0041> endbfchar\nendcmap end end",
+            ),
+        ];
+        let page = |helvetica: &str| {
+            let mut objects = vec![
+                "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
+                stream(
+                    "/Type /XObject /Subtype /Form /BBox [0 0 200 200] \
+                     /Resources << /Font << /F1 7 0 R >> >>",
+                    "BT /F1 20 Tf 10 50 Td (A) Tj ET",
+                ),
+            ];
+            objects.extend(blank.iter().cloned());
+            let interpretation = interpretation_of(
+                "<< /Font << /F1 5 0 R >> /XObject << /Fm 6 0 R >> >>",
+                &objects,
+                &format!("{helvetica} /Fm Do"),
+            );
+            format!("{:?}", interpretation.unsupported)
+        };
+        let said = "font /F1's program has no outline for any of the 1 code(s)";
+
+        // The form alone: the font that draws nothing is said.
+        let alone = page("");
+        assert!(alone.contains(said), "{alone}");
+        // And beside a page's `/F1` that drew its own string.
+        let beside = page("BT /F1 20 Tf 10 100 Td (A) Tj ET");
+        assert!(beside.contains(said), "{beside}");
     }
 
     /// A `TJ` of `words` words, each `(ab) -10 (ab)` and then `gap` before the next.

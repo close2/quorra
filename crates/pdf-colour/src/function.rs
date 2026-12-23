@@ -547,12 +547,11 @@ impl Function {
         })?;
         let range = pairs(document, &dict, "Range", MAX_VALUES);
 
-        let kind = document
-            .get_key(&dict, "FunctionType")
-            .as_integer()
-            .ok_or_else(|| FunctionError::Malformed {
+        let kind = document.integer_key(&dict, "FunctionType").ok_or_else(|| {
+            FunctionError::Malformed {
                 detail: "no /FunctionType".to_owned(),
-            })?;
+            }
+        })?;
 
         let kind = match kind {
             0 => Kind::Sampled(Arc::new(Self::parse_sampled(
@@ -1177,10 +1176,7 @@ impl Function {
         }
         interpolates_within_bound(&size)?;
 
-        let bits = document
-            .get_key(dict, "BitsPerSample")
-            .as_integer()
-            .unwrap_or(8);
+        let bits = document.integer_key(dict, "BitsPerSample").unwrap_or(8);
         if !matches!(bits, 1 | 2 | 4 | 8 | 12 | 16 | 24 | 32) {
             return Err(FunctionError::Malformed {
                 detail: format!("/BitsPerSample is {bits}"),
@@ -1284,11 +1280,11 @@ impl Function {
 
         let order = match document.get_key(dict, "Order") {
             Object::Null => 1,
-            stated => stated
-                .as_integer()
-                .ok_or_else(|| FunctionError::Malformed {
+            stated => document.integer(&stated, Site::WholeFile).ok_or_else(|| {
+                FunctionError::Malformed {
                     detail: format!("/Order is a {}", stated.type_name()),
-                })?,
+                }
+            })?,
         };
         match order {
             1 => Ok(Interpolation::Multilinear),

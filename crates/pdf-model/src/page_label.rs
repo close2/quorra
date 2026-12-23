@@ -522,8 +522,8 @@ impl PageLabels {
 /// `PAGE_LABEL_ENTRY_UNUSABLE`.
 fn start(document: &Document, dict: &Dictionary) -> u32 {
     let stated = document.get_key(dict, "St");
-    let usable = stated
-        .as_integer()
+    let usable = document
+        .integer(&stated, Site::WholeFile)
         .and_then(|value| u32::try_from(value).ok())
         .filter(|value| *value >= 1);
     usable.unwrap_or_else(|| {

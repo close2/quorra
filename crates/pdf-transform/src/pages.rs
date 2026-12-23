@@ -466,17 +466,18 @@ fn marked(positions: &[usize], len: usize) -> Vec<bool> {
 }
 
 /// §7.7.3.4's effective `/Rotate` for one page: its own, else its nearest ancestor's, else `None`,
-/// each read as the page reader reads it — a value that is no integer is passed over.
+/// each read as the page reader reads it — a value that spells no integer is passed over.
 fn effective_rotation(document: &Document, pages: &Pages<'_>, index: usize) -> Option<i64> {
     let id = pages.get(index).and_then(|page| page.id)?;
+    // As the page reader reads it: a real of integral value is the integer it spells (ADR 9716).
     let object = document.get(id);
     let dict = object.as_dict()?;
-    if let Some(own) = document.get_key(dict, "Rotate").as_integer() {
+    if let Some(own) = document.get_key(dict, "Rotate").as_integral() {
         return Some(own);
     }
     let parent = dict.get("Parent").and_then(Object::as_reference)?;
     let inherited = inherited_from(document, parent, "Rotate")?;
-    document.resolve(&inherited).as_integer()
+    document.resolve(&inherited).as_integral()
 }
 
 /// [`Refusal::DuplicateWidget`] where an edit would put a §12.7 widget on two pages.

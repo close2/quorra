@@ -295,15 +295,18 @@ entry, and takes whatever it did not state from the element and its ancestors:
 `/Lang` and the outermost `/ActualText`, `/Alt` and `/E`, because an ancestor's replacement covers
 everything below it (ADR 2976). In a tagged file this is the common case: the replacement sits on
 the element, not in the content stream. Where one element owns several sequences, the first one
-met carries its `/ActualText` and the rest are replaced by nothing. A reading wanted only for its
+met carries its `/ActualText` and the rest are replaced by nothing; one met inside a section that is
+itself replaced does not count, since its text is gone (ADR 9713). A reading wanted only for its
 marks leaves the element unread and records that it did (`structure_deferred`), so the readback is
 taken from a reading that asked (ADR 3285).
 
 1. **A replacement cuts what the section read back and writes the stated text in its place.**
    `crates/pdf-model/src/content/text/readback.rs::cut_replaced` takes away `k-`, and
-   `crates/pdf-model/src/content/text/readback.rs::push_replacement` writes `c` — and gives **each** code the
+   `crates/pdf-model/src/content/text/readback.rs::replace_content`, which calls it, writes `c` — and gives **each** code the
    section showed the whole replacement as its range, so both the `k` and the `-` read back as `c`
-   and a drag over either finds it (ADR 1515).
+   and a drag over either finds it (ADR 1515). Every other record made inside the section is restated there
+   as well, because the bytes it was over are gone: the first content item inside carries the replacement
+   and the others nothing, a description goes, and an artifact covers nothing (ADR 9713).
 2. **What the cut leaves alone is the reader's, not the content's** (ADR 1948). The separator
    inferred before the section's first glyph stays. And a replacement that takes away the hyphen its
    content ended on joins its line to the next: `k-` ended on a hyphen and `c` does not, so the line
@@ -311,8 +314,8 @@ taken from a reading that asked (ADR 3285).
    is the clause's EXAMPLE read as it is written — the producer replaced the line-end hyphen, which
    is the statement that the word goes on.
 3. **Two replacements in a row have no break between them** — "they shall be treated as if no word
-   break is present between them", §14.9.4 again — so `crates/pdf-model/src/content/run/marked_ops.rs::end_marked_content` takes back the whitespace between
-   one replaced section's end and the next one's text.
+   break is present between them", §14.9.4 again — so `replace_content` takes back the whitespace between
+   one replaced section's end and the next one's text, and ends there whatever was recorded over it.
 4. **The soft hyphen is a character and stays one here.** §14.8.2.3:
 
    > In tagged PDF, the visible hyphen that is introduced through the incidental division of a word at the end of a line but which would not be present otherwise, may be represented as a soft hyphen , mapped to the Unicode value U+00AD
@@ -362,7 +365,7 @@ flowchart TD
     OPEN["Marked: where the section began<br/>its ActualText, MCID, artifact, ReversedChars"]
     EMC["EMC<br/>pdf-model/src/content/run/marked_ops.rs::end_marked_content"]
     CUT["the content's readback cut<br/>pdf-model/src/content/text/readback.rs::cut_replaced<br/>clause 14.9.4, ADR 1948"]
-    REPL["the replacement written, every code spanning all of it<br/>pdf-model/src/content/text/readback.rs::push_replacement<br/>ADR 1515"]
+    REPL["the replacement written, every code spanning all of it<br/>pdf-model/src/content/text/readback.rs::replace_content<br/>ADR 1515, ADR 9713"]
     SHY["U+00AD stays in the readback<br/>clause 14.8.2.3"]
     SPANS["MarkedSpan, ArtifactSpan, ObjectSpan, Described<br/>pdf-model/src/content/report.rs, pdf-model/src/accessibility.rs<br/>clause 14.7.5.2, 14.8.2.2, ADR 1970"]
     KEPT["Interpreted's Readback: text, placed, marked, artifacts, objects, hidden_objects, hidden_identifiers, described<br/>settled once the structure is asked<br/>viewer-core/src/open.rs, ADR 3285"]
@@ -381,7 +384,7 @@ flowchart TD
 `crates/pdf-model/src/content/marked.rs`, `crates/pdf-model/src/content/text/readback.rs`,
 `crates/pdf-model/src/content/report.rs`, `crates/pdf-model/src/accessibility.rs`,
 `crates/pdf-model/src/structure.rs`, `crates/viewer-core/src/open.rs`, ADR 0060, ADR 1100,
-ADR 1515, ADR 1948, ADR 1970, ADR 1971, ADR 2304, ADR 2976, ADR 3285, ADR 3625, ADR 7189, ADR 7213, ADR 7286, ADR 8669 and ADR 8685. Redraw it when a replacement stops being applied to the readback during
+ADR 1515, ADR 1948, ADR 1970, ADR 1971, ADR 2304, ADR 2976, ADR 3285, ADR 3625, ADR 7189, ADR 7213, ADR 7286, ADR 8669, ADR 8685 and ADR 9713. Redraw it when a replacement stops being applied to the readback during
 interpretation, when the line-end rule changes, when the soft hyphen starts being removed before a
 copy asks, when §14.9's entries stop being read from the element an `/MCID` names, or when a span
 is recorded before the replacements rather than after them.

@@ -30,6 +30,8 @@ use std::collections::BTreeMap;
 
 use pdf_syntax::{Lexer, Token};
 
+use crate::cmap::first_to_hold;
+
 /// One statement a `/ToUnicode` `CMap` makes, in the shape the file made it.
 ///
 /// [`ToUnicode::append`] answers *per code*, which is what extraction wants. This is the same
@@ -77,6 +79,9 @@ pub enum Mapping<'a> {
 /// a little under four times the population it has to admit.
 /// `no_carried_unicode_cmap_is_cut_by_these_bounds` is that measurement.
 const MAX_SINGLES: usize = 1 << 16;
+
+/// How many bytes a source code may be written in, shortest first ([`code_of`]).
+const CODE_LENGTHS: std::ops::RangeInclusive<u8> = 1..=4;
 
 /// Bounds the ranges, which are cheap individually but not unbounded.
 ///
@@ -215,6 +220,13 @@ pub struct ToUnicode {
     singles: BTreeMap<(u32, u8), Box<str>>,
     /// Spans of codes mapping to consecutive characters.
     ranges: Vec<Span>,
+    /// The spans a lookup bisects, sorted by code length and then by code and disjoint within a
+    /// length, each code answered by the first range in file order that holds it — empty where
+    /// `ranges` is in that order as written, which is how producers write it and which then costs
+    /// no second copy. A walk of the ranges was up to [`MAX_RANGES`] comparisons for every code a
+    /// page shows (ADR 9714). Built once, by [`Self::index_ranges`]; `ranges` stays as written for
+    /// [`Self::mappings`].
+    by_code: Vec<Span>,
     /// Which code lengths this map's own statements were written in: bit `n` for `n` bytes.
     ///
     /// A lookup that knows its code's length matches only statements of that length where the
@@ -269,7 +281,12 @@ impl ToUnicode {
                 .saturating_add(line.len())
         });
         singles
-            .saturating_add(self.ranges.len().saturating_mul(size_of::<Span>()))
+            .saturating_add(
+                self.ranges
+                    .len()
+                    .saturating_add(self.by_code.len())
+                    .saturating_mul(size_of::<Span>()),
+            )
             .saturating_add(unread)
             .saturating_add(self.base.as_deref().map_or(0, |base| {
                 size_of::<Self>().saturating_add(base.resident_bytes())
@@ -372,7 +389,58 @@ impl ToUnicode {
         }
 
         map.ranges.shrink_to_fit();
+        map.index_ranges();
         map
+    }
+
+    /// Builds [`Self::by_code`] where the ranges are not already in its order.
+    ///
+    /// ISO 32000-2 §9.10.3 does not say what two ranges holding one code mean; the first the file
+    /// states is taken, as [`crate::cmap`] takes it.
+    fn index_ranges(&mut self) {
+        let in_order = self
+            .ranges
+            .is_sorted_by(|one, next| (one.length, one.high) < (next.length, next.low));
+        if in_order {
+            return;
+        }
+        for length in CODE_LENGTHS {
+            let written: Vec<Span> = self
+                .ranges
+                .iter()
+                .filter(|span| span.length == length)
+                .copied()
+                .collect();
+            let runs = first_to_hold(written.iter().map(|span| (span.low, span.high)));
+            self.by_code.extend(runs.into_iter().filter_map(|run| {
+                written.get(run.range).map(|span| Span {
+                    low: run.low,
+                    high: run.high,
+                    first: span.first.saturating_add(run.low.saturating_sub(span.low)),
+                    length,
+                })
+            }));
+        }
+        self.by_code.shrink_to_fit();
+    }
+
+    /// The span of this map's own that answers `value` written in `length` bytes.
+    fn span_of(&self, length: u8, value: u32) -> Option<&Span> {
+        let spans = if self.by_code.is_empty() {
+            &self.ranges
+        } else {
+            &self.by_code
+        };
+        // Disjoint and sorted within a length, so the one that can hold the code is the first
+        // whose last code is not below it.
+        let at = spans.partition_point(|span| {
+            #[cfg(test)]
+            SPANS_COMPARED.with(|compared| compared.set(compared.get().saturating_add(1)));
+            (span.length, span.high) < (length, value)
+        });
+        spans
+            .get(at)
+            .filter(|span| span.length == length && span.low <= value)
     }
 
     /// Records that a bound discarded a mapping, keeping the first bound to do so.
@@ -655,21 +723,14 @@ impl ToUnicode {
         {
             return Some(Own::Text(text));
         }
-        let mut spans: Vec<&Span> = self
-            .ranges
-            .iter()
-            .filter(|span| fits(span.length) && (span.low..=span.high).contains(&code.value))
-            .collect();
-        spans.sort_by_key(|span| span.length);
-        let scalar = |span: &&Span| {
+        let span = CODE_LENGTHS
+            .filter(|&length| self.lengths & (1 << length) != 0 && fits(length))
+            .find_map(|length| self.span_of(length, code.value))?;
+        Some(Own::Scalar(
             span.first
                 .checked_add(code.value.saturating_sub(span.low))
-                .and_then(char::from_u32)
-        };
-        if spans.is_empty() {
-            return None;
-        }
-        Some(Own::Scalar(spans.iter().find_map(scalar)))
+                .and_then(char::from_u32),
+        ))
     }
 
     /// Appends the text a character code represents, reporting whether any was found.
@@ -1370,5 +1431,118 @@ mod code_length_tests {
                 .mappings()
                 .all(|mapping| !matches!(mapping, Mapping::Span { high, .. } if high > 1))
         );
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The spans [`ToUnicode::span_of`] compared a code with on this thread, which is what the
+    /// lookup's cost is counted in.
+    static SPANS_COMPARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+mod lookup_tests {
+    //! A code is found among a map's ranges by bisection, and answered as the file-order walk of
+    //! them answers it (ADR 9714).
+
+    use std::fmt::Write as _;
+
+    use super::{MAX_RANGES, SPANS_COMPARED, SourceCode, Span, ToUnicode};
+
+    /// `value` asked for as a code of `length` bytes, or by its value alone.
+    fn asked(value: u32, length: Option<u8>) -> SourceCode {
+        SourceCode { value, length }
+    }
+
+    /// The most ranges a map keeps, of two codes each, and 2^10 codes asked of the last. Walked in
+    /// file order, each code was 2^14 comparisons; bisected spans are at most fifteen.
+    #[test]
+    fn a_code_in_the_last_of_many_ranges_is_found_by_bisection() {
+        const CODES: usize = 1 << 10;
+        let mut body = format!("{MAX_RANGES} beginbfrange\n");
+        for range in 0..u32::try_from(MAX_RANGES).expect("2^14 fits") {
+            let low = range * 2;
+            let _ = writeln!(body, "<{low:04X}> <{:04X}> <0041>", low + 1);
+        }
+        body.push_str("endbfrange\n");
+        let map = ToUnicode::parse(body.as_bytes());
+        assert_eq!(map.truncated(), None);
+        assert!(
+            map.by_code.is_empty(),
+            "ranges written in order are bisected as written"
+        );
+
+        for length in [Some(2), None] {
+            let before = SPANS_COMPARED.with(std::cell::Cell::get);
+            for _ in 0..CODES {
+                assert_eq!(map.char_for(asked(0x7FFF, length)), Some('B'));
+            }
+            let compared = SPANS_COMPARED
+                .with(std::cell::Cell::get)
+                .saturating_sub(before);
+            assert!(
+                compared <= CODES * 15,
+                "{compared} comparisons for {CODES} codes over 2^14 ranges"
+            );
+        }
+    }
+
+    /// The character the walk of `ranges` gives a code: the shortest length first, and within one
+    /// the first range the file states.
+    fn by_file_order(map: &ToUnicode, code: SourceCode) -> Option<char> {
+        let exact = code
+            .length
+            .filter(|length| map.ranges.iter().any(|span| span.length == *length));
+        let mut holding: Vec<&Span> = map
+            .ranges
+            .iter()
+            .filter(|span| exact.is_none_or(|exact| exact == span.length))
+            .filter(|span| (span.low..=span.high).contains(&code.value))
+            .collect();
+        holding.sort_by_key(|span| span.length);
+        holding.first().and_then(|span| {
+            char::from_u32(
+                span.first
+                    .saturating_add(code.value.saturating_sub(span.low)),
+            )
+        })
+    }
+
+    /// Two hundred ranges of one- and two-byte codes that overlap, nest and repeat, each code
+    /// asked with either length and with none.
+    #[test]
+    fn overlapping_ranges_answer_as_the_file_order_walk_does() {
+        // A fixed linear congruential sequence, so the fixture is the same on every run.
+        let mut state: u32 = 0x3203_0006;
+        let mut next = |bound: u32| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state >> 8) % bound
+        };
+        let mut body = String::from("200 beginbfrange\n");
+        for _ in 0..200 {
+            let digits = if next(2) == 0 { 2 } else { 4 };
+            let low = next(256);
+            let high = (low + next(24)).min(255);
+            let _ = writeln!(
+                body,
+                "<{low:0digits$X}> <{high:0digits$X}> <{:04X}>",
+                0x4E00 + next(4096)
+            );
+        }
+        body.push_str("endbfrange\n");
+        let map = ToUnicode::parse(body.as_bytes());
+        assert!(!map.by_code.is_empty(), "the fixture is out of order");
+        for value in 0..=256 {
+            for length in [None, Some(1), Some(2), Some(3)] {
+                let code = asked(value, length);
+                assert_eq!(map.char_for(code), by_file_order(&map, code), "{code:?}");
+                assert_eq!(
+                    map.states(code),
+                    by_file_order(&map, code).is_some(),
+                    "{code:?}"
+                );
+            }
+        }
     }
 }

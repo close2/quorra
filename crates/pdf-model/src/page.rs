@@ -386,13 +386,14 @@ fn stated_crop_box(document: &Document, entry: &Object, id: Option<ObjectId>) ->
     None
 }
 
-/// A `/Rotate` as the node at `id` states it: Table 31 makes it an integer, so anything else is
-/// read as absent — the ancestor's value, or none — and logged (ADR 3541).
+/// A `/Rotate` as the node at `id` states it: Table 31 makes it an integer, so a real of integral
+/// value is the integer it spells (ADR 9716) and anything else is read as absent — the ancestor's
+/// value, or none. Both are logged.
 fn stated_rotation(document: &Document, entry: &Object, id: Option<ObjectId>) -> Option<i64> {
     if entry.is_null() {
         return None;
     }
-    let read = entry.as_integer();
+    let read = document.integer(entry, site_of(id));
     if read.is_none() {
         document.record_repair(&repair::ROTATE_NOT_AN_INTEGER, site_of(id));
     }
@@ -448,7 +449,7 @@ pub(crate) fn supplies_attribute(document: &Document, key: &str, value: &Object)
     match key {
         "Resources" => value.as_dict().is_some(),
         "MediaBox" | "CropBox" => rectangle(document, value).is_some_and(has_area),
-        "Rotate" => value.as_integer().is_some(),
+        "Rotate" => value.as_integral().is_some(),
         _ => false,
     }
 }
@@ -1000,7 +1001,7 @@ impl Read {
         let declared = root
             .as_ref()
             .filter(|_| root_has_kids)
-            .and_then(|node| document.get_key(node, "Count").as_integer())
+            .and_then(|node| document.integer(&document.get_key(node, "Count"), site_of(root_id)))
             .and_then(|value| usize::try_from(value).ok());
 
         // `count > 0` was this reader's plausibility test and is the entry's own floor since
@@ -1859,7 +1860,7 @@ fn states_too_few(stated: usize, kids: &[Object]) -> bool {
 fn stated_count(document: &Document, node: Node<'_>) -> Option<usize> {
     node.key(document, "Count")
         .as_ref()
-        .and_then(Object::as_integer)
+        .and_then(|count| document.integer(count, site_of(node.id())))
         // not a repair: a negative count is none a node can have; the caller then walks the node.
         .and_then(|value| usize::try_from(value).ok())
         .filter(|&count| count > 0)

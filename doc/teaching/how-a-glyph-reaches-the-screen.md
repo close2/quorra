@@ -145,7 +145,8 @@ composite font's registered collection (ADR 8709).
   single-character row of the Adobe Glyph List or Table D.6 (`encoding::listed_character`, whose
   one lookup decides the membership and answers the character, ADR 8886); a name the lists do not map — `o.sc`,
   or `uni0041`, whose character the List Specification only derives — goes to `post` first, and the
-  derivation is the last recovery (`truetype.rs::named_glyph`, ADR 8797). A code
+  derivation is the last recovery (`truetype.rs::named_glyph`, ADR 8797). A `cmap` slot that holds glyph 0
+  answers nothing: the clause's next route is asked, and `.notdef` is drawn where none has a glyph (ADR 9709). A code
   the table does not answer reaches no glyph — the code is never used as a glyph index by default.
 - **For the running example there is no program**, and the table is built against a face this tree
   carries: `crates/pdf-font/src/substituted.rs::substitute_code_table` turns each name of
@@ -169,7 +170,8 @@ composite font's registered collection (ADR 8709).
   ("If no glyph exists for that CID, the glyph for CID 0 (which shall be present) shall be
   substituted."); the CID becomes a glyph index through `CidToGlyph`
   (`crates/pdf-font/src/composite.rs::cid_to_glyph`): a CID-keyed CFF's charset, a `/CIDToGIDMap`
-  stream bounded at two bytes for each of 65 536 CIDs, or the identity.
+  stream bounded at two bytes for each of 65 536 CIDs, or the identity. An index past the program's last
+  glyph is no glyph, so such a CID goes on to CID 0 (ADR 9710).
 
 One sentence of the standard is deliberately *not* applied here. §9.6.5.2:
 
@@ -217,8 +219,8 @@ flowchart TD
 `crates/pdf-font/src/glyph_names.rs`, `crates/pdf-font/src/loading/drawing.rs`,
 `crates/pdf-font/src/loading/substitution.rs`,
 `crates/pdf-model/src/content/text/show.rs`, `crates/pdf-model/src/content/font.rs`,
-`crates/pdf-font/src/encoding.rs`, `crates/pdf-model/src/content/run/text_ops.rs` and ADRs 0133, 0152, 1094, 1943, 3067, 8709, 8797
-and 8886.
+`crates/pdf-font/src/encoding.rs`, `crates/pdf-model/src/content/run/text_ops.rs` and ADRs 0133, 0152, 1094, 1943, 3067, 8709, 8797,
+8886, 9709 and 9710.
 Redraw it when the code-to-glyph decision stops being taken once at load, or when a standard 14
 name starts being answered from the machine in more than the one case above.
 
@@ -372,7 +374,8 @@ nothing and does not read back as a space. Its questions run narrowest first: wa
 to a repair of the program (`glyph_lost_to_repair`, ADR 0808); did the evaluator refuse it
 (`outline_refusal`); is it a glyph the program holds and describes as blank; else the code reached
 no glyph at all. The answers are tallied per font into `Coverage`
-(`crates/pdf-model/src/content/text.rs`), once per string by `tally_glyph`, beside a count of the
+(`crates/pdf-model/src/content/text.rs`), once per string by `tally_glyphs`, under the object the font is and
+not its resource name, which a page and a form may each give to a font of their own (ADR 9712), beside a count of the
 codes drawn as a `.notdef` stand-in. When the page is complete,
 `crates/pdf-model/src/content.rs::complete` calls `report_glyph_coverage`, which writes each
 font's tally as one `Unsupported::Font` sentence per kind of loss: glyphs lost to a repair, glyphs
@@ -424,7 +427,7 @@ flowchart TD
     NONE["None: nothing drawn"]
     MISSING["account_for_a_missing_mark<br/>pdf-model/src/content/text/show.rs"]
     Q["repair loss, then outline_refusal, then blank, then no glyph"]
-    COV["Coverage per font, tally_glyph"]
+    COV["Coverage per font, tally_glyphs, ADR 9712"]
     DONE["complete, report_glyph_coverage: one Unsupported::Font per font and kind of loss<br/>pdf-model/src/content.rs, ADR 2586, ADR 2880"]
 
     ASK --> DRAWN --> LOOK
@@ -446,7 +449,7 @@ flowchart TD
 `crates/pdf-model/src/content/text.rs`, `crates/pdf-model/src/content.rs`,
 `crates/pdf-model/src/content/font.rs`, `crates/pdf-model/src/content/run/text_ops.rs`,
 `crates/pdf-font/src/loading/findings.rs`, `crates/pdf-font/src/repair.rs` and ADRs 0808, 2550,
-2586, 2612, 2880, 3067, 3894, 4027, 4487, 6261, 8709 and 9203.
+2586, 2612, 2880, 3067, 3894, 4027, 4487, 6261, 8709, 9203 and 9712.
 Redraw it when the cache gains an eviction or a second home, when a refusal stops being cached,
 or when the report's order of questions changes.
 

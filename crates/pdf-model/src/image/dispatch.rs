@@ -658,8 +658,7 @@ fn samples_of(
                 1
             } else {
                 let stated = document
-                    .get_key(dict, "BitsPerComponent")
-                    .as_integer()
+                    .integer_key(dict, "BitsPerComponent")
                     .and_then(|bits| u32::try_from(bits).ok());
                 if stated.is_none() {
                     document.record_repair(&repair::IMAGE_DEPTH_ABSENT, Site::WholeFile);
@@ -959,8 +958,7 @@ pub fn filter_samples(document: &Document, stream: &Stream) -> Result<FilterSamp
             let stated = source
                 .parms
                 .as_ref()
-                .map(|parms| document.get_key(parms, "ColorTransform"))
-                .and_then(|value| value.as_integer());
+                .and_then(|parms| document.integer_key(parms, "ColorTransform"));
             let DecodedJpeg {
                 samples,
                 stated_components: components,
@@ -1046,7 +1044,7 @@ pub(super) fn inconsistent_entries(
     let decode = document.get_key(dict, "Decode");
     let decode = decode.as_array();
     if is_mask {
-        if let Some(bits) = document.get_key(dict, "BitsPerComponent").as_integer()
+        if let Some(bits) = document.integer_key(dict, "BitsPerComponent")
             && bits != 1
         {
             return Some(format!(
@@ -1240,7 +1238,8 @@ fn grid_bytes(
     let (bits, components) = if is_mask {
         (1u64, 1u64)
     } else {
-        let bits = match document.get_key(dict, "BitsPerComponent") {
+        let stated = document.get_key(dict, "BitsPerComponent");
+        let bits = match document.read_as_integer(stated, Site::WholeFile) {
             // not a repair: a decline: no length is inferred, and the decode keeps the document's bound.
             Object::Integer(bits @ (1 | 2 | 4 | 8 | 16)) => u64::try_from(bits).ok()?,
             Object::Null => 8,

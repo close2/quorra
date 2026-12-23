@@ -16,13 +16,13 @@ use std::collections::BTreeMap;
 
 use pdf_syntax::{Dictionary, Document, Object};
 use skrifa::raw::TableProvider;
-use skrifa::raw::tables::cmap::{Cmap, CmapSubtable, PlatformId};
-use skrifa::{FontRef, GlyphId, MetadataProvider};
+use skrifa::raw::tables::cmap::{Cmap, CmapIterLimits, CmapSubtable, PlatformId};
+use skrifa::{FontRef, GlyphId};
 
 use crate::cff::CodeToGlyph;
 use crate::encoding;
 use crate::glyph_names::{GlyphNames, encoding_names, no_names};
-use crate::loading::{CodeSet, CodeTable, FontError};
+use crate::loading::{CodeSet, CodeTable, FontError, NOTDEF_GLYPH};
 use crate::name_keyed::NameKeyed;
 use crate::post::PostNames;
 use crate::tounicode::ToUnicode;
@@ -83,6 +83,80 @@ impl<'a> Subtables<'a> {
             }
         }
         found
+    }
+}
+
+/// What one route answers for a code: a step of ISO 32000-2 §9.6.5.4's, or a mapping of this
+/// processor's choosing.
+///
+/// **A `cmap` slot holding glyph 0 is no mapping.** Formats 0, 6 and 10 are arrays with a slot for
+/// every code in their span, and a format 4 segment's delta may come to 0, so a program states
+/// "this code has no glyph" by answering 0: the OpenType specification's `cmap` chapter reserves that
+/// value for it. A code in such a slot is therefore one §9.6.5.4 has not mapped, and its next step
+/// is owed exactly as where the subtable does not reach the code at all. The two are still told
+/// apart, because a code no route maps draws the program's `.notdef` where a slot says so and
+/// nothing where none does (ADR 9709).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reached {
+    /// The route has no entry for the code.
+    Nothing,
+    /// A `cmap` slot covers the code and maps it to no glyph.
+    EmptySlot,
+    /// The route's glyph. Glyph 0 where the program's own names give it, which is a name mapped
+    /// as the clause specifies: an encoding naming `.notdef` asks for that glyph.
+    Glyph(u16),
+}
+
+impl Reached {
+    /// A `cmap` lookup's answer.
+    fn by_cmap(glyph: Option<GlyphId>) -> Self {
+        match glyph {
+            Some(GlyphId::NOTDEF) => Self::EmptySlot,
+            Some(glyph) => narrow_glyph(glyph).map_or(Self::Nothing, Self::Glyph),
+            None => Self::Nothing,
+        }
+    }
+
+    /// An index stated outright rather than looked up in a `cmap`: a glyph name's, or the code's
+    /// own.
+    fn stated(glyph: Option<u16>) -> Self {
+        glyph.map_or(Self::Nothing, Self::Glyph)
+    }
+
+    /// This answer where it is a glyph, and otherwise the next route's, an empty slot being kept
+    /// where that has nothing to say.
+    fn or(self, next: impl FnOnce() -> Self) -> Self {
+        match self {
+            Self::Glyph(_) => self,
+            Self::Nothing => next(),
+            Self::EmptySlot => match next() {
+                Self::Nothing => Self::EmptySlot,
+                answered => answered,
+            },
+        }
+    }
+
+    /// This answer where the code has one at all, an empty slot included, and otherwise the next
+    /// mapping of this processor's choosing.
+    ///
+    /// The clause's own steps pass an empty slot by; a choice does not. The program has said it has
+    /// no glyph for the code, and a reading the standard does not ask for would put another
+    /// character's in its place: Liberation Sans keeps its `fi` at U+F001, which is where code 1 is
+    /// looked for last (ADR 9709).
+    fn or_chosen(self, next: impl FnOnce() -> Self) -> Self {
+        match self {
+            Self::Nothing => next(),
+            Self::EmptySlot | Self::Glyph(_) => self,
+        }
+    }
+
+    /// What the code draws once every route has been asked.
+    fn drawn(self) -> Option<u16> {
+        match self {
+            Self::Nothing => None,
+            Self::EmptySlot => Some(NOTDEF_GLYPH),
+            Self::Glyph(glyph) => Some(glyph),
+        }
     }
 }
 
@@ -272,13 +346,13 @@ pub(crate) fn truetype_code_table(
     // The `post` names are inverted once for the whole table, and only if some code's name
     // reaches them (ADR 1584).
     let post = PostNames::new(&font);
-    let mut table: CodeTable = [None; 256];
+    let mut reached = [Reached::Nothing; 256];
 
     // "When the font has no Encoding entry, or the font descriptor's Symbolic flag is set
     // (in which case the Encoding entry is ignored)".
     let unencoded = matches!(document.get_key(dict, "Encoding"), Object::Null);
     if symbolic || unencoded {
-        for (code, slot) in table.iter_mut().enumerate() {
+        for (code, slot) in reached.iter_mut().enumerate() {
             let Ok(code) = u32::try_from(code) else {
                 continue;
             };
@@ -286,13 +360,10 @@ pub(crate) fn truetype_code_table(
         }
     }
 
-    for (code, slot) in table.iter_mut().enumerate() {
-        if slot.is_some() {
-            continue;
+    for (slot, glyph_name) in reached.iter_mut().zip(names.iter()) {
+        if !glyph_name.is_empty() {
+            *slot = slot.or(|| named_glyph(&post, &subtables, charset.as_ref(), glyph_name));
         }
-        let glyph_name = names.get(code).map(Cow::as_ref).filter(|n| !n.is_empty());
-        *slot = glyph_name
-            .and_then(|glyph_name| named_glyph(&post, &subtables, charset.as_ref(), glyph_name));
     }
 
     // The tiers the specification leaves to the processor; see the note above. Which codes they
@@ -301,55 +372,50 @@ pub(crate) fn truetype_code_table(
     // and nowhere afterwards — the table that comes out cannot say how a slot was filled.
     let mut reader_chosen = CodeSet::default();
     if !symbolic && !unencoded {
-        for (code, slot) in table.iter_mut().enumerate() {
-            if slot.is_some() {
-                continue;
-            }
+        for (code, slot) in reached.iter_mut().enumerate() {
             let Ok(code) = u32::try_from(code) else {
                 continue;
             };
-            *slot = stated_character(&subtables, stated, code);
-            if slot.is_some() {
+            let chosen = slot.or_chosen(|| stated_character(&subtables, stated, code));
+            if chosen != *slot {
+                *slot = chosen;
                 reader_chosen.insert(code);
             }
         }
     }
-    for (code, slot) in table.iter_mut().enumerate() {
-        if slot.is_some() {
-            continue;
-        }
-        let Ok(code) = u32::try_from(code) else {
+    for (index, slot) in reached.iter_mut().enumerate() {
+        let Ok(code) = u32::try_from(index) else {
             continue;
         };
-        *slot = as_character(&subtables, code)
-            .or_else(|| {
+        let ignored_name = ignored_names
+            .as_ref()
+            .and_then(|ignored| ignored.get(index))
+            .filter(|name| !name.is_empty());
+        let chosen = slot
+            .or_chosen(|| as_character(&subtables, code))
+            .or_chosen(|| {
+                let Some(glyph_name) = ignored_name else {
+                    return Reached::Nothing;
+                };
+                let answer = named_glyph(&post, &subtables, charset.as_ref(), glyph_name);
                 // The ignored `/Encoding`'s name, for a symbolic font only, and recorded in
-                // `names` because §9.10.2's second method applies where "the glyph selection
-                // algorithm (see 9.6.5) uses a glyph name" — which here it now has.
-                let ignored = ignored_names.as_ref()?;
-                // not a repair: a width conversion that declines where the value does not fit;
-                // nothing is substituted.
-                let index = usize::try_from(code).ok()?;
-                let glyph_name = ignored.get(index).filter(|n| !n.is_empty())?;
-                let glyph = named_glyph(&post, &subtables, charset.as_ref(), glyph_name)?;
-                if let Some(selected) = names.get_mut(index) {
+                // `names` where it selected a glyph, because §9.10.2's second method applies
+                // where "the glyph selection algorithm (see 9.6.5) uses a glyph name" — which
+                // here it now has.
+                if matches!(answer, Reached::Glyph(_))
+                    && let Some(selected) = names.get_mut(index)
+                {
                     selected.clone_from(glyph_name);
                 }
-                Some(glyph)
+                answer
             })
-            .or_else(|| {
-                subtables
-                    .all
-                    .is_none()
-                    // not a repair: a width conversion that declines where the value does not fit;
-                    // nothing is substituted.
-                    .then(|| u16::try_from(code).ok())
-                    .flatten()
-            });
-        if slot.is_some() {
+            .or_chosen(|| code_as_index(&subtables, code));
+        if chosen != *slot {
+            *slot = chosen;
             reader_chosen.insert(code);
         }
     }
+    let table: CodeTable = reached.map(Reached::drawn);
 
     if table.iter().all(Option::is_none) {
         // The font loaded and the encoding resolved, and between them they addressed not
@@ -386,22 +452,37 @@ pub(crate) fn ignored_encoding_names(
 /// Every glyph a font's Unicode subtable names, keyed by glyph.
 ///
 /// The first character wins where several map to one glyph, which happens in every subset that
-/// unifies a letter with its presentation form. Deterministic because `Charmap::mappings`
-/// walks the subtable in code order.
+/// unifies a letter with its presentation form. Deterministic because the subtable is walked in
+/// code order.
 ///
-/// **A (3, 0) subtable is no Unicode subtable, and inverts to nothing.** ISO 32000-2 §9.6.5.4
+/// **A (3, 0) subtable is no Unicode subtable, and is not read here.** ISO 32000-2 §9.6.5.4
 /// describes what such a subtable's keys are: it "should map from character codes in the range
 /// 0xF000 to 0xF0FF by prepending the single-byte codes in the (1, 0) subtable with 0xF0" — a
-/// code with a high byte prepended, not a character. `Charmap` falls back to that subtable when
-/// a font has no Unicode one, and reading its keys as characters handed every such font's text
-/// to the Private Use Area (ADR 4263).
+/// code with a high byte prepended, not a character — and reading its keys as characters hands a
+/// font's text to the Private Use Area (ADR 4263). The Unicode subtable is therefore chosen by
+/// [`unicode_subtable`] and not by `skrifa`'s `Charmap`, which takes the (3, 0) one before any
+/// other a font carries.
+///
+/// A program with both may restate the first in the second, key for key. Such a key is still the
+/// prefixed code, so it names no character: a choice of this processor's, since the standard says
+/// nothing of a (3, 1) subtable written so.
 pub(crate) fn invert_charmap(font: &FontRef<'_>) -> BTreeMap<u16, char> {
     let mut out = BTreeMap::new();
-    let charmap = font.charmap();
-    if charmap.is_symbol() {
+    let Some(subtable) = unicode_subtable(font) else {
         return out;
-    }
-    for (code, glyph) in charmap.mappings() {
+    };
+    let symbol = Subtables::read(font).symbol;
+    let prefixed = |code: u32, glyph: GlyphId| {
+        (0xF000..=0xF0FF).contains(&code)
+            && symbol
+                .as_ref()
+                .is_some_and(|symbol| symbol.map_codepoint(code) == Some(glyph))
+    };
+    for (code, glyph) in subtable.iter_with_limits(CmapIterLimits::default_for_font(font)) {
+        // A slot holding glyph 0 maps nothing, as [`Reached`] says.
+        if glyph == GlyphId::NOTDEF || prefixed(code, glyph) {
+            continue;
+        }
         let (Some(character), Ok(glyph)) = (char::from_u32(code), u16::try_from(glyph.to_u32()))
         else {
             continue;
@@ -411,6 +492,42 @@ pub(crate) fn invert_charmap(font: &FontRef<'_>) -> BTreeMap<u16, char> {
     out
 }
 
+/// The subtable whose keys are Unicode characters: one of the full repertoire where the program
+/// has one, and otherwise one of the Basic Multilingual Plane; the last listed of several.
+///
+/// Which platform and encoding IDs those are is the OpenType specification's `cmap` chapter's to
+/// say. Only a format that lists its mappings is taken, which leaves out format 14's variation
+/// sequences under the Unicode platform's own encoding 5.
+fn unicode_subtable<'a>(font: &FontRef<'a>) -> Option<CmapSubtable<'a>> {
+    // not a repair: a program without a readable `cmap` states no characters.
+    let cmap = font.cmap().ok()?;
+    let mut best: Option<(bool, CmapSubtable<'a>)> = None;
+    for record in cmap.encoding_records().iter().rev() {
+        let full = match (record.platform_id(), record.encoding_id()) {
+            (PlatformId::Windows, 10) | (PlatformId::Unicode, 4) => true,
+            (PlatformId::Windows, 1) | (PlatformId::Unicode | PlatformId::ISO, _) => false,
+            _ => continue,
+        };
+        let Ok(subtable) = record.subtable(cmap.offset_data()) else {
+            continue;
+        };
+        if !matches!(
+            subtable,
+            CmapSubtable::Format4(_)
+                | CmapSubtable::Format6(_)
+                | CmapSubtable::Format10(_)
+                | CmapSubtable::Format12(_)
+                | CmapSubtable::Format13(_)
+        ) {
+            continue;
+        }
+        if best.as_ref().is_none_or(|(held, _)| full && !*held) {
+            best = Some((full, subtable));
+        }
+    }
+    best.map(|(_, subtable)| subtable)
+}
+
 /// A code's glyph through the font's own codes: the (3, 0) subtable, then the (1, 0) one.
 ///
 /// §9.6.5.4 says a (3, 0) subtable's codes lie in one of four ranges — `0x0000`, `0xF000`,
@@ -418,19 +535,23 @@ pub(crate) fn invert_charmap(font: &FontRef<'_>) -> BTreeMap<u16, char> {
 /// byte of *the* range the font uses. Which range that is is not recorded anywhere in the
 /// font, so the four are tried in the order the subclause lists them. A subtable holding
 /// two of them at once would be malformed; one holding none maps nothing, which is the
-/// answer either way.
-fn symbol_glyph(subtables: &Subtables<'_>, code: u32) -> Option<u16> {
+/// answer either way. A slot holding glyph 0 is no evidence that its range is the font's, so
+/// the ranges after it are still asked.
+fn symbol_glyph(subtables: &Subtables<'_>, code: u32) -> Reached {
     if let Some(symbol) = subtables.symbol.as_ref() {
-        return [0x0000, 0xF000, 0xF100, 0xF200]
-            .into_iter()
-            .find_map(|high: u32| symbol.map_codepoint(high.saturating_add(code)))
-            .and_then(narrow_glyph);
+        return [0x0000, 0xF000, 0xF100, 0xF200].into_iter().fold(
+            Reached::Nothing,
+            |reached, high: u32| {
+                reached.or(|| Reached::by_cmap(symbol.map_codepoint(high.saturating_add(code))))
+            },
+        );
     }
-    subtables
-        .macintosh
-        .as_ref()?
-        .map_codepoint(code)
-        .and_then(narrow_glyph)
+    Reached::by_cmap(
+        subtables
+            .macintosh
+            .as_ref()
+            .and_then(|macintosh| macintosh.map_codepoint(code)),
+    )
 }
 
 /// A glyph name's glyph: through the (3, 1) subtable, the (1, 0) subtable, or `post`.
@@ -439,7 +560,7 @@ fn named_glyph(
     subtables: &Subtables<'_>,
     charset: Option<&NameKeyed>,
     glyph_name: &str,
-) -> Option<u16> {
+) -> Reached {
     // The (3, 1) route's character, reached through `encoding::listed_character` for a listed
     // name so the lookup that decides membership also answers the character.
     let by_character = |character: Option<char>| {
@@ -486,19 +607,21 @@ fn named_glyph(
         .then(|| through_character(glyph_name, listed_character))
         .flatten();
 
-    listed_route
-        .and_then(narrow_glyph)
-        .or_else(|| post.glyph(glyph_name))
-        .or_else(|| charset.and_then(|charset| charset.by_name.get(glyph_name).copied()))
+    Reached::by_cmap(listed_route)
+        .or(|| Reached::stated(post.glyph(glyph_name)))
+        .or(|| {
+            Reached::stated(charset.and_then(|charset| charset.by_name.get(glyph_name).copied()))
+        })
         // Last, and only for a name the lists do not hold: the specification's algorithmic
         // forms. A font with no `post` entry for `o.sc` or `uni0041` states nothing better than
         // the character the name derives, and drawing it beats drawing nothing — but it is a
         // recovery rather than the clause's route, which is why it sits below `post`.
-        .or_else(|| {
-            (!listed)
-                .then(|| through_character(glyph_name, None))
-                .flatten()
-                .and_then(narrow_glyph)
+        .or(|| {
+            Reached::by_cmap(
+                (!listed)
+                    .then(|| through_character(glyph_name, None))
+                    .flatten(),
+            )
         })
 }
 
@@ -508,13 +631,13 @@ fn named_glyph(
 /// The first mapping of this processor's choosing for a font whose codes select glyph names; see
 /// [`truetype_code_table`]. Only a code the `CMap` maps to exactly one character is answered,
 /// because a subtable is keyed by one character and a ligature's text names no single glyph.
-fn stated_character(subtables: &Subtables<'_>, stated: &ToUnicode, code: u32) -> Option<u16> {
-    let character = stated.char_for(code)?;
-    subtables
-        .unicode
-        .as_ref()?
-        .map_codepoint(character)
-        .and_then(narrow_glyph)
+fn stated_character(subtables: &Subtables<'_>, stated: &ToUnicode, code: u32) -> Reached {
+    Reached::by_cmap(
+        stated
+            .char_for(code)
+            .zip(subtables.unicode.as_ref())
+            .and_then(|(character, unicode)| unicode.map_codepoint(character)),
+    )
 }
 
 /// A code's glyph by treating the code itself as a character, in any subtable the font has.
@@ -523,12 +646,24 @@ fn stated_character(subtables: &Subtables<'_>, stated: &ToUnicode, code: u32) ->
 /// rules. `Cmap::map_codepoint` asks every subtable in the order the font lists them, which
 /// is what reaches the ones the subclause does not name. The private-use variant is where
 /// symbolic `TrueType` fonts conventionally put their glyphs.
-fn as_character(subtables: &Subtables<'_>, code: u32) -> Option<u16> {
-    in_turn(subtables.all.as_ref()?, code).and_then(narrow_glyph)
+fn as_character(subtables: &Subtables<'_>, code: u32) -> Reached {
+    Reached::by_cmap(subtables.all.as_ref().and_then(|cmap| in_turn(cmap, code)))
+}
+
+/// A code's glyph by treating the code as a glyph index, for a font with no readable `cmap` at
+/// all; [`truetype_code_table`] says why for no other.
+fn code_as_index(subtables: &Subtables<'_>, code: u32) -> Reached {
+    if subtables.all.is_some() {
+        return Reached::Nothing;
+    }
+    // not a repair: a width conversion that declines where the value does not fit; nothing is
+    // substituted.
+    Reached::stated(u16::try_from(code).ok())
 }
 
 /// [`as_character`]'s reading of `cmap`: `code` as a character, then 0xF000 more, each asked of
-/// every subtable in the order the records list them.
+/// every subtable in the order the records list them. The first subtable with a slot for the code
+/// answers, a slot holding glyph 0 included.
 ///
 /// The one reading in this tree that takes the records' order as meaning, so
 /// `sfnt_conformance::with_format_followed` asks it too before sorting them (ADR 7622).
@@ -562,13 +697,29 @@ fn is_symbolic(document: &Document, descriptor: &Dictionary) -> bool {
 
 #[cfg(test)]
 pub(crate) mod truetype_encoding_tests {
-    use super::{
-        PostNames, Subtables, ToUnicode, as_character, named_glyph, symbol_glyph,
-        truetype_code_table,
-    };
+    use super::{PostNames, Subtables, ToUnicode, truetype_code_table};
     use crate::fixture::font_dictionary;
     use crate::sfnt::{Directory, be32, glyph_length, sfnt_tables};
     use skrifa::{FontRef, MetadataProvider};
+
+    /// What [`super::symbol_glyph`]'s answer draws.
+    fn symbol_glyph(subtables: &Subtables<'_>, code: u32) -> Option<u16> {
+        super::symbol_glyph(subtables, code).drawn()
+    }
+
+    /// What [`super::as_character`]'s answer draws.
+    fn as_character(subtables: &Subtables<'_>, code: u32) -> Option<u16> {
+        super::as_character(subtables, code).drawn()
+    }
+
+    /// What [`super::named_glyph`]'s answer draws, for a program with no CFF charset.
+    fn named_glyph(
+        post: &PostNames<'_>,
+        subtables: &Subtables<'_>,
+        glyph_name: &str,
+    ) -> Option<u16> {
+        super::named_glyph(post, subtables, None, glyph_name).drawn()
+    }
 
     /// `repair` of a program under the directory it states.
     fn repaired(
@@ -1301,11 +1452,11 @@ pub(crate) mod truetype_encoding_tests {
         let subtables = Subtables::read(&font);
 
         assert_eq!(
-            named_glyph(&PostNames::new(&font), &subtables, None, "eacute"),
+            named_glyph(&PostNames::new(&font), &subtables, "eacute"),
             Some(GLYPH)
         );
         assert_eq!(
-            named_glyph(&PostNames::new(&font), &subtables, None, "egrave"),
+            named_glyph(&PostNames::new(&font), &subtables, "egrave"),
             None
         );
     }
@@ -1324,11 +1475,11 @@ pub(crate) mod truetype_encoding_tests {
         let subtables = Subtables::read(&font);
 
         assert_eq!(
-            named_glyph(&PostNames::new(&font), &subtables, None, "eacute"),
+            named_glyph(&PostNames::new(&font), &subtables, "eacute"),
             Some(GLYPH)
         );
         assert_eq!(
-            named_glyph(&PostNames::new(&font), &subtables, None, "adieresis"),
+            named_glyph(&PostNames::new(&font), &subtables, "adieresis"),
             None
         );
     }
@@ -1350,11 +1501,11 @@ pub(crate) mod truetype_encoding_tests {
 
         assert_eq!(PostNames::new(&font).glyph("gid2436"), Some(GLYPH));
         assert_eq!(
-            named_glyph(&PostNames::new(&font), &subtables, None, "gid2436"),
+            named_glyph(&PostNames::new(&font), &subtables, "gid2436"),
             Some(GLYPH)
         );
         assert_eq!(
-            named_glyph(&PostNames::new(&font), &subtables, None, "gid9999"),
+            named_glyph(&PostNames::new(&font), &subtables, "gid9999"),
             None
         );
     }
@@ -1385,19 +1536,19 @@ pub(crate) mod truetype_encoding_tests {
         let subtables = Subtables::read(&font);
 
         assert_eq!(
-            named_glyph(&PostNames::new(&font), &subtables, None, "o.sc"),
+            named_glyph(&PostNames::new(&font), &subtables, "o.sc"),
             Some(GLYPH)
         );
         // And the unsuffixed name still takes the clause's first route.
         assert_eq!(
-            named_glyph(&PostNames::new(&font), &subtables, None, "o"),
+            named_glyph(&PostNames::new(&font), &subtables, "o"),
             Some(1)
         );
         // A suffixed name the program does not carry falls back to the base letter, which
         // is a recovery rather than the clause's route — better than drawing nothing, and
         // last precisely because it is not what the subclause says.
         assert_eq!(
-            named_glyph(&PostNames::new(&font), &subtables, None, "o.alt"),
+            named_glyph(&PostNames::new(&font), &subtables, "o.alt"),
             Some(1)
         );
     }
@@ -1420,14 +1571,11 @@ pub(crate) mod truetype_encoding_tests {
         let subtables = Subtables::read(&font);
         let names = PostNames::new(&font);
 
-        assert_eq!(
-            named_glyph(&names, &subtables, None, "uni0041"),
-            Some(GLYPH)
-        );
+        assert_eq!(named_glyph(&names, &subtables, "uni0041"), Some(GLYPH));
         // A listed name still takes the clause's first route.
-        assert_eq!(named_glyph(&names, &subtables, None, "A"), Some(5));
+        assert_eq!(named_glyph(&names, &subtables, "A"), Some(5));
         // A derived name the program does not carry falls back to the derivation.
-        assert_eq!(named_glyph(&names, &subtables, None, "u0041"), Some(5));
+        assert_eq!(named_glyph(&names, &subtables, "u0041"), Some(5));
     }
 
     /// The mapping of this processor's choosing reaches a subtable §9.6.5.4 never names.
@@ -1601,6 +1749,85 @@ pub(crate) mod truetype_encoding_tests {
             "without a statement the code is offered to every subtable, as before"
         );
         assert!(chosen.contains(0xA0));
+    }
+
+    /// ISO 32000-2 §9.6.5.4, for a font whose descriptor sets the Nonsymbolic flag:
+    ///
+    /// > In any of these cases, if the glyph name cannot be mapped as specified, the glyph name
+    /// > shall be looked up in the font program's "post" table (if one is present) and the
+    /// > associated glyph description shall be used.
+    ///
+    /// The (1, 0) subtable is a whole array of 256 slots and every one holds glyph 0, which is how
+    /// that format says it maps nothing; `post` names glyph 7 `A`. A code neither maps keeps the
+    /// `.notdef` its slot states.
+    #[test]
+    fn a_cmap_slot_holding_glyph_0_sends_the_name_to_the_post_table() {
+        let empty = [0_u16; 256];
+        for (platform, encoding) in [(1, 0), (3, 1)] {
+            let data = sfnt(&[
+                (*b"cmap", cmap(platform, encoding, 0, &empty)),
+                (*b"post", post(GLYPH, "A")),
+            ]);
+            let (document, dict) = font_dictionary("/Encoding /MacRomanEncoding");
+            let (table, _, chosen) =
+                truetype_code_table(&document, &dict, None, &data, &ToUnicode::default(), "F0")
+                    .expect("the fixture loads");
+            assert_eq!(table[0x41], Some(GLYPH), "({platform}, {encoding})");
+            assert!(!chosen.contains(0x41), "`post` is the clause's own step");
+            assert_eq!(
+                table[0x42],
+                Some(0),
+                "nothing maps `B`, and its slot says so"
+            );
+            assert!(!chosen.contains(0x42), "no reader's choice drew it");
+        }
+    }
+
+    /// The clause's four ranges of a (3, 0) subtable, where the subtable spans two of them and
+    /// holds glyph 0 throughout the first: the code's glyph is the one the second maps.
+    #[test]
+    fn an_empty_slot_in_one_symbol_range_does_not_hide_the_next() {
+        // 0x0041 to glyph 0 and 0xF041 to the glyph, each by its segment's delta.
+        let delta = GLYPH.wrapping_sub(0xF041).cast_signed();
+        let data = sfnt(&[(
+            *b"cmap",
+            under(
+                (3, 0),
+                format_4(&[
+                    (0x41, 0x41, -0x41, None),
+                    (0xF041, 0xF041, delta, None),
+                    (0xFFFF, 0xFFFF, 1, None),
+                ]),
+            ),
+        )]);
+        let font = FontRef::new(&data).expect("readable");
+        assert_eq!(symbol_glyph(&Subtables::read(&font), 0x41), Some(GLYPH));
+    }
+
+    /// `table`, a `cmap` of one subtable, with its record's platform and encoding IDs replaced.
+    fn under((platform, encoding): (u16, u16), mut table: Vec<u8>) -> Vec<u8> {
+        table[4..6].copy_from_slice(&platform.to_be_bytes());
+        table[6..8].copy_from_slice(&encoding.to_be_bytes());
+        table
+    }
+
+    /// A name nothing maps leaves its code on the `.notdef` the code's own slot states: the reading
+    /// this processor chooses, the code as a character of the private-use range, is not asked for a
+    /// code the program says it has no glyph for.
+    #[test]
+    fn a_code_whose_slot_is_empty_is_given_no_glyph_of_a_readers_choosing() {
+        let empty = [0_u16; 256];
+        let data = sfnt(&[(
+            *b"cmap",
+            cmap_of(&[(1, 0, 0, &empty), (3, 1, 0xF001, &[GLYPH])]),
+        )]);
+        let (document, dict) = font_dictionary(
+            "/Encoding << /BaseEncoding /WinAnsiEncoding /Differences [1 /uni4E00] >>",
+        );
+        let (table, _, _) =
+            truetype_code_table(&document, &dict, None, &data, &ToUnicode::default(), "F0")
+                .expect("the fixture loads");
+        assert_eq!(table[1], Some(0));
     }
 
     /// A font with no `cmap` at all is the only one whose codes may be glyph indices.

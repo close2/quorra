@@ -346,7 +346,7 @@ impl Inherited {
     pub(crate) fn integer(&self, document: &Document, key: &str) -> Option<i64> {
         self.chain()
             .into_iter()
-            .find_map(|dict| document.get_key(dict, key).as_integer())
+            .find_map(|dict| document.integer_key(dict, key))
     }
 
     /// `key`'s value where the nearest dictionary of [`Inherited::chain`] that states a name for

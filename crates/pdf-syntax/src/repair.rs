@@ -524,6 +524,13 @@ classes! {
         "compressed objects no cross-reference stream listed were entered from the object \
          streams' own headers";
 
+    // ---- numbers, §7.3.3 -------------------------------------------------------------------
+
+    /// An integer entry written as a real of integral value (ADR 9716).
+    INTEGER_WRITTEN_AS_A_REAL = "syntax/integer-written-as-a-real", "ISO 32000-2 §7.3.3",
+        "an entry typed as an integer and written as a real of integral value was read as that \
+         integer";
+
     // ---- text strings, §7.9.2.2 -----------------------------------------------------------
 
     /// A text string whose bytes contradict the encoding they are read in.

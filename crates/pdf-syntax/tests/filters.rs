@@ -153,13 +153,20 @@ fn a_table_8_entry_the_table_does_not_admit_is_refused_by_name() {
         &encoded,
     );
     assert_eq!(reported(&control), Ok(vec![10, 20, 30, 40, 11, 21, 31, 41]));
+    // §7.3.3: a real of integral value where an integer is expected is that integer (ADR 9716).
+    let as_reals = document_with_stream(
+        "/Filter /FlateDecode \
+         /DecodeParms << /Predictor 12.0 /Colors 1.0 /BitsPerComponent 8.0 /Columns 4.0 >>",
+        &encoded,
+    );
+    assert_eq!(reported(&as_reals), reported(&control));
 
     for (parms, key) in [
-        ("/Predictor 12.0 /Columns 4", "Predictor"),
+        ("/Predictor 12.5 /Columns 4", "Predictor"),
         ("/Predictor 3 /Columns 4", "Predictor"),
         ("/Predictor 0", "Predictor"),
         ("/Predictor 12 /Colors -1 /Columns 4", "Colors"),
-        ("/Predictor 12 /Colors 1.0 /Columns 4", "Colors"),
+        ("/Predictor 12 /Colors 1.5 /Columns 4", "Colors"),
         (
             "/Predictor 12 /BitsPerComponent -8 /Columns 4",
             "BitsPerComponent",

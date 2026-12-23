@@ -87,7 +87,7 @@ impl Quadding {
     /// wants consulted, nearest first.
     pub(crate) fn read(document: &Document, sources: &[&Dictionary]) -> Self {
         for source in sources {
-            match document.get_key(source, "Q").as_integer() {
+            match document.integer_key(source, "Q") {
                 Some(1) => return Self::Centred,
                 Some(2) => return Self::Right,
                 Some(0) => return Self::Left,

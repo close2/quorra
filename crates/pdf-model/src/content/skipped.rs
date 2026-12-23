@@ -331,7 +331,7 @@ impl Interpreter<'_> {
             }
             _ => return None,
         };
-        self.document.get_key(&list, "MCID").as_integer()
+        self.marked_content_identifier(&list)
     }
 }
 

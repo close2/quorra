@@ -1830,7 +1830,7 @@ pub(crate) fn opacity(
 /// same way, and logged as `ANNOTATION_ENTRY_UNUSABLE`.
 pub(crate) fn flags_as_stated(document: &Document, annotation: &Dictionary) -> i64 {
     let stated = document.get_key(annotation, "F");
-    let flags = stated.as_integer();
+    let flags = document.integer(&stated, pdf_syntax::Site::WholeFile);
     if flags.is_none() && !stated.is_null() {
         annotation_entry_unusable(document);
     }

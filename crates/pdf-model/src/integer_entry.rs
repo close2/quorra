@@ -10,6 +10,17 @@
 //! and differently; ADR 0912 is the sweep that found it had made it five times, and ADR 0913 is
 //! this module.
 //!
+//! # A real of integral value is the integer it spells
+//!
+//! `pdf_syntax::Document::integer` reads `90.0` as 90, logs that the file wrote it so, and reads
+//! `90.5` as no integer at all. The project owner chose it for every entry a table types as an
+//! integer ([`A31`](../../../doc/questions/A31-how-far-a-readers-tolerance-of-7-3-3-travels.md)),
+//! with no exception ([`A39`](../../../doc/questions/A39-a-population-that-does-not-discriminate.md)).
+//! The entries that decide what a page shows are asked through it; ADR 9716 lists the ones still
+//! to come.
+//!
+//! What follows is about the other real, the one with a fraction.
+//!
 //! # There is not one answer, and the families are why
 //!
 //! A real arriving where an integer is typed carries one of two defects, and a reader cannot
@@ -47,18 +58,12 @@
 //! `pdf_font`'s `/FontWeight` against a threshold — nothing has to become an integer, so
 //! `Object::as_number` reads the file as written and the question does not arise.
 //!
-//! # Which entries this module answers for, and why it is not all of them
+//! # Which entries a fraction is read in
 //!
 //! `/Width` and `/Height`, and nothing else, which is the scope a measurement found exercised:
 //! `crates/pdf-model/examples/integer_entry_census.rs` derives every key name the Arlington
 //! model types `integer` or `bitmask` and never `number`, and counts what stands at each over
-//! every corpus on the disk. How far the tolerance *should* travel is answered by the owner in
-//! [`A31`](../../../doc/questions/A31-how-far-a-readers-tolerance-of-7-3-3-travels.md): its
-//! question's option 2, one accessor applied wherever a table types an entry as an integer, with
-//! a warning where one is easily given. That accessor is not built — `pdf_syntax::Object` offers
-//! `as_integer` and `as_number` and nothing between them — and ADR 2564 lists it owed, `/Rotate`
-//! with it. What holds meanwhile is the shape: wherever the tolerance goes, it goes into one
-//! function rather than into each call site.
+//! every corpus on the disk.
 //!
 //! # The nearest integer, not the truncated one
 //!

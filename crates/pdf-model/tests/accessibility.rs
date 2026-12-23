@@ -840,6 +840,113 @@ fn a_replacement_keeps_the_break_before_it() {
     }
 }
 
+/// §14.9.4: "The value of `ActualText` is a character substitution for the content enclosed by the
+/// structure element or marked-content sequence." A sequence inside the replaced one is part of that
+/// content, and so is the description it states: the page is spoken as the replacement and not as a
+/// phrase about content that is no longer read (ADR 9713).
+#[test]
+fn a_description_inside_a_replaced_sequence_is_not_spoken() {
+    let drawn = interpret(
+        "BT /F1 12 Tf 10 50 Td /Span << /ActualText (star) >> BDC \
+         /Span << /Alt (six points) >> BDC (AB) Tj EMC EMC ( rises) Tj ET",
+        "",
+        "",
+        "",
+    );
+    assert_eq!(drawn.text, "star rises");
+    assert_eq!(runs(&drawn.speech()), vec![("star rises", None)]);
+
+    // The replaced sequence's own description stands beside its replacement, as the clauses put
+    // them: the second is what a person copies, the first what a page is spoken as.
+    let own = interpret(
+        "BT /F1 12 Tf 10 50 Td /Span << /ActualText (star) /Alt (six points) >> BDC (AB) Tj EMC ET",
+        "",
+        "",
+        "",
+    );
+    assert_eq!(own.text, "star");
+    // With the break §14.9.3 puts after a phrase.
+    assert_eq!(runs(&own.speech()), vec![("six points ", None)]);
+}
+
+/// §14.9.3 and §14.9.4 substitute once for all an element encloses, so the first of its items a page
+/// reads carries the text. An item whose own text a replaced sequence took away is not that one: the
+/// element's next item is (ADR 9713).
+#[test]
+fn an_elements_text_taken_away_with_one_item_is_carried_by_the_next() {
+    for (entry, text, spoken) in [
+        ("/Alt (six points)", "starB", "star six points"),
+        (
+            "/ActualText (six points)",
+            "starsix points",
+            "starsix points",
+        ),
+    ] {
+        let drawn = interpret(
+            "BT /F1 12 Tf 10 50 Td /Span << /ActualText (star) >> BDC \
+             /P << /MCID 0 >> BDC (A) Tj EMC EMC /P << /MCID 1 >> BDC (B) Tj EMC ET",
+            "/StructTreeRoot 6 0 R",
+            &format!(
+                "6 0 obj\n<< /Type /StructTreeRoot /ParentTree 7 0 R /K 8 0 R >>\nendobj\n\
+                 7 0 obj\n<< /Nums [3 [8 0 R 8 0 R]] >>\nendobj\n\
+                 8 0 obj\n<< /Type /StructElem /S /P /P 6 0 R /Pg 3 0 R /K [0 1] {entry} \
+                 >>\nendobj\n"
+            ),
+            "/StructParents 3",
+        );
+        assert_eq!(drawn.text, text, "{entry}");
+        let said: String = drawn.speech().iter().map(|run| run.text.as_str()).collect();
+        assert_eq!(said.trim_end(), spoken, "{entry}");
+    }
+}
+
+/// What a form's replaced sequence is to the page that draws the form. §14.9.4's replacement is for
+/// "the content enclosed", and a page's sequence around the `Do` encloses what the form shows: a page's
+/// content item is the one the form's replacement is the text of, and a page's replacement takes the
+/// form's text with everything recorded over it. Two sequences are consecutive only within one
+/// content stream, so the word break between the page's and the form's stays (ADR 9713).
+#[test]
+fn a_replaced_sequence_in_a_form_lies_in_what_the_page_has_open() {
+    let form = "BT /F1 12 Tf 30 50 Td /Span << /ActualText (x) >> BDC \
+                /P << /MCID 0 >> BDC (hello) Tj EMC EMC ET";
+    let page = |content: &str| {
+        interpret(
+            content,
+            "",
+            &format!(
+                "40 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 200 100] /Resources \
+                 << /Font << /F1 5 0 R >> >> /Length {} >>\nstream\n{form}\nendstream\nendobj\n",
+                form.len() + 1
+            ),
+            "",
+        )
+    };
+    let items = |read: &pdf_model::Interpretation| {
+        read.marked
+            .iter()
+            .map(|item| (item.mcid, read.text[item.range.clone()].to_owned()))
+            .collect::<Vec<_>>()
+    };
+
+    let alone = page("/Fm Do");
+    assert_eq!(alone.text, "x");
+    assert_eq!(items(&alone), [(0, "x".to_owned())]);
+
+    let inside_an_item = page("/P << /MCID 5 >> BDC /Fm Do EMC");
+    assert_eq!(inside_an_item.text, "x");
+    assert_eq!(
+        items(&inside_an_item),
+        [(0, String::new()), (5, "x".to_owned())]
+    );
+
+    let replaced = page("/Span << /ActualText (page) >> BDC /Fm Do EMC");
+    assert_eq!(replaced.text, "page");
+    assert_eq!(items(&replaced), [(0, "page".to_owned())]);
+
+    let after = page("BT /F1 12 Tf 10 50 Td /Span << /ActualText (a) >> BDC (k) Tj EMC ET /Fm Do");
+    assert_eq!(after.text, "a x");
+}
+
 /// §14.9.4's EXAMPLE, run as the clause writes it — with the `TL` its `'` needs, which the clause
 /// does not show.
 ///

@@ -432,12 +432,18 @@ fn a_table_11_entry_of_the_wrong_type_is_refused_by_name() {
         &FOUR_BLACK_LINES,
     ));
     assert!(said.is_empty(), "control: {said:?}");
+    // §7.3.3: a real of integral value where an integer is expected is that integer (ADR 9716).
+    let (_, said) = interpret(page_with_ccitt_image(
+        "/K 0.0 /Columns 8.0",
+        &FOUR_BLACK_LINES,
+    ));
+    assert!(said.is_empty(), "the same entries as reals: {said:?}");
     for (parms, key) in [
         ("/K 0 /Columns 8 /BlackIs1 1", "/BlackIs1"),
         ("/K 0 /Columns 8 /EndOfBlock /true", "/EndOfBlock"),
         ("/K 0 /Columns 8 /EndOfLine (true)", "/EndOfLine"),
         ("/K 0 /Columns 8 /EncodedByteAlign 0", "/EncodedByteAlign"),
-        ("/K 0.0 /Columns 8", "/K"),
+        ("/K 0.5 /Columns 8", "/K"),
         ("/K 0 /Columns 8 /Rows -4", "/Rows"),
         (
             "/K 0 /Columns 8 /DamagedRowsBeforeError -1",

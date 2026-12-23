@@ -135,6 +135,134 @@ fn a_rotation_of_forty_five_is_logged_at_the_page() {
     );
 }
 
+/// §7.3.3: "A real number shall not be present when an integer is expected." The clause binds the
+/// writer; a reader takes `90.0` for the 90 it spells and logs it (`doc/questions/A31`, `A39`). A
+/// value between two integers names neither, so `90.5` turns nothing and is logged as before.
+#[test]
+fn a_rotation_written_as_a_real_turns_the_page_and_is_logged() {
+    let turned = |entry: &str| {
+        let document = page("0 0 m 1 1 l S", entry);
+        let rotate = Pages::new(&document)
+            .get(0)
+            .expect("the page is read")
+            .rotate;
+        (rotate, document)
+    };
+    let (rotate, document) = turned("/Rotate 90.0");
+    assert_eq!(rotate, 90);
+    let at = Site::Object(PAGE);
+    has(
+        &document,
+        &pdf_syntax::repair::INTEGER_WRITTEN_AS_A_REAL,
+        at,
+    );
+    assert!(!logged(&document).contains(&(repair::ROTATE_NOT_AN_INTEGER.name, at)));
+
+    let (rotate, document) = turned("/Rotate 90.5");
+    assert_eq!(rotate, 0);
+    has(&document, &repair::ROTATE_NOT_AN_INTEGER, at);
+    assert!(!logged(&document).contains(&(pdf_syntax::repair::INTEGER_WRITTEN_AS_A_REAL.name, at)));
+
+    let (rotate, document) = turned("/Rotate 90");
+    assert_eq!(rotate, 90);
+    assert_eq!(logged(&document), []);
+}
+
+/// §7.3.3, over the entries that decide what a page shows: the page written with integers and the
+/// same page with each of them written as a real, `1` as `1.0`, are one display list, and the second
+/// logs what it needed (`doc/questions/A31`, ADR 9716).
+#[test]
+fn a_page_whose_integers_are_written_as_reals_is_the_same_page() {
+    // `#` stands after every integer entry's value, and is dropped or becomes `.0`.
+    let written = |after: &str| {
+        let whole = |body: &str| body.replace('#', after);
+        let stream = |entries: &str, data: &str| {
+            format!(
+                "<< {} /Length {} >>\nstream\n{data}\nendstream",
+                whole(entries),
+                data.len()
+            )
+        };
+        let content = "/GS gs 0 0 m 5 5 l S /Tile cs /Tile scn 0 0 4 4 re f /Shade sh \
+                       q 4 0 0 4 0 0 cm /Im Do Q q 4 0 0 4 5 5 cm /Keyed Do Q \
+                       BT /F1 4 Tf 1 1 Td (AB) Tj /F3 4 Tf (a) Tj ET"
+            .replace("/Tile cs", "/Pattern cs");
+        file(&[
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [14 0 R] >> >>".to_owned(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+            whole(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Contents 4 0 R /Rotate 90# \
+                 /Annots [13 0 R 14 0 R] /Resources << /ExtGState << /GS 5 0 R >> \
+                 /Pattern << /Tile 6 0 R >> /Shading << /Shade 7 0 R >> \
+                 /XObject << /Im 8 0 R /Keyed 9 0 R >> /Font << /F1 10 0 R /F3 11 0 R >> >> >>",
+            ),
+            stream("", &content),
+            whole("<< /LC 1# /LJ 2# /OPM 1# /OP true >>"),
+            stream(
+                "/PatternType 1# /PaintType 1# /TilingType 2# /BBox [0 0 2 2] /XStep 2 /YStep 2 \
+                 /Resources << >>",
+                "1 0 0 rg 0 0 1 1 re f",
+            ),
+            whole(
+                "<< /ShadingType 2# /ColorSpace [/Indexed /DeviceRGB 1# <FF000000FF00>] \
+                 /Coords [0 0 10 0] >>",
+            )
+            .replace("[/Indexed /DeviceRGB 1.0 <FF000000FF00>]", "/DeviceGray")
+            .replace("[/Indexed /DeviceRGB 1 <FF000000FF00>]", "/DeviceGray")
+            .replace(
+                ">>",
+                &whole("/Function << /FunctionType 2# /Domain [0 1] /C0 [0] /C1 [1] /N 1 >> >>"),
+            ),
+            stream(
+                "/Type /XObject /Subtype /Image /Width 2 /Height 1 /BitsPerComponent 8# \
+                 /ColorSpace [/Indexed /DeviceRGB 1# <FF000000FF00>] /Filter [/ASCIIHexDecode \
+                 /LZWDecode] /DecodeParms [null << /Predictor 1# /EarlyChange 1# >>]",
+                "800000500808>",
+            ),
+            stream(
+                "/Type /XObject /Subtype /Image /Width 2 /Height 1 /BitsPerComponent 8# \
+                 /ColorSpace /DeviceGray /Mask [0# 1#] /Filter /ASCIIHexDecode",
+                "00FF>",
+            ),
+            whole(
+                "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /FirstChar 65# /LastChar 66# \
+                 /Widths [2000 500] /Encoding << /Differences [66# /C] >> >>",
+            ),
+            whole(
+                "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1 1] /FontMatrix [1 0 0 1 0 0] \
+                 /FirstChar 97# /LastChar 97# /Widths [1] /CharProcs << /box 12 0 R >> \
+                 /Encoding << /Differences [97# /box] >> /Resources << >> >>",
+            ),
+            stream("", "1 0 0 0 1 1 d1 0 0 1 1 re f"),
+            // Hidden by Table 167's bit 2, so its appearance is no mark.
+            whole("<< /Type /Annot /Subtype /Square /Rect [1 1 9 9] /F 2# /C [1 0 0] >>"),
+            whole(
+                "<< /Type /Annot /Subtype /Widget /FT /Tx /T (f) /Rect [0 0 9 3] /F 4# /V (ab) \
+                 /DA (/Helv 2 Tf 0 g) /Q 2# /Ff 0# /MaxLen 2# /MK << /R 90# /BC [0] >> >>",
+            ),
+        ])
+    };
+    let drawn = |document: &Document| {
+        let page = Pages::new(document).get(0).expect("the page is read");
+        let read = content::interpret(document, &page);
+        assert!(read.unsupported.is_empty(), "{:?}", read.unsupported);
+        (format!("{:?}", read.display_list), read.text, page.rotate)
+    };
+    let integers = written("");
+    let reals = written(".0");
+    let expected = drawn(&integers);
+    assert!(expected.1.contains("AC"), "{:?}", expected.1);
+    let is_real = |document: &Document| {
+        document
+            .repairs()
+            .iter()
+            .any(|repair| repair.class.name == pdf_syntax::repair::INTEGER_WRITTEN_AS_A_REAL.name)
+    };
+    assert!(!is_real(&integers));
+    assert!(drawn(&reals) == expected, "the reals' page is another page");
+    assert!(is_real(&reals));
+}
+
 /// Table 31: `/MediaBox` is a rectangle.
 #[test]
 fn a_media_box_that_is_a_name_is_logged_at_the_page() {

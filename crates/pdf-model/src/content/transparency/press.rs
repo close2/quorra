@@ -200,8 +200,7 @@ fn may_state_four_components(document: &Document, entry: &Object) -> bool {
             .and_then(Object::as_stream)
             .is_some_and(|stream| {
                 document
-                    .get_key(&stream.dict, "N")
-                    .as_integer()
+                    .integer_key(&stream.dict, "N")
                     .is_none_or(|count| count == 4)
             }),
         _ => false,

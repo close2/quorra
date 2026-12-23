@@ -6,6 +6,7 @@ use super::operands::name_at;
 use pdf_syntax::{Dictionary, Name, Object};
 
 use crate::content::marked::Marked;
+use crate::content::text::Replacement;
 
 use crate::content::reader::Operator;
 use crate::content::report::{ArtifactSource, ArtifactSpan, MarkedSpan, Presence, Unsupported};
@@ -200,15 +201,15 @@ impl Interpreter<'_> {
             hides,
             presence: Presence::of(hides || self.is_hidden()),
             starts_at: self.text.len(),
-            described_from: self.described.len(),
-            placed_from: self.text_layer.len(),
-            mcid: list.and_then(|list| self.document.get_key(list, "MCID").as_integer()),
+            mcid: list.and_then(|list| self.marked_content_identifier(list)),
             // §14.9.4's replacement text, which belongs to *extraction* and not to
             // drawing: the marks are unchanged and what a reader copies is not.
             actual_text_owner: actual_text.as_ref().and_then(|(_, owner)| *owner),
             actual_text_languages: actual_text
                 .as_ref()
                 .map_or_default(|((_, languages), _)| languages.clone()),
+            // Taken for such a section alone, so that every other one pays nothing for it.
+            records: actual_text.as_ref().map(|_| self.records_mark()),
             actual_text: actual_text.map(|((text, _), _)| text),
             described,
             artifact,
@@ -217,22 +218,10 @@ impl Interpreter<'_> {
         }
     }
 
-    /// Drops the languages sequences inside a replaced section stated for the text the
-    /// replacement took away.
-    ///
-    /// ISO 32000-2 §14.9.4 makes the `/ActualText` value "a replacement, not a description, for
-    /// the content", so a language stated for that content governs nothing that is left; kept, it
-    /// would be the innermost statement over whatever part of the replacement its range still
-    /// covers. A sequence that also states a phrase keeps it, with the language the phrase is in.
-    /// What the section encloses is what was recorded since it opened, `from` on. Where a range
-    /// begins does not say so: sections that add no text all begin at one byte, and each `EMC`
-    /// would walk every one before it (ADR 9841).
-    fn forget_replaced_languages(&mut self, from: usize) {
-        let mut kept = self.described.split_off(from.min(self.described.len()));
-        #[cfg(test)]
-        super::super::marked::tests::look_at(kept.len());
-        kept.retain(|described| described.alt.is_some() || described.expansion.is_some());
-        self.described.append(&mut kept);
+    /// §14.7.5.2's `/MCID`, as a property list states it.
+    pub(in crate::content) fn marked_content_identifier(&self, list: &Dictionary) -> Option<i64> {
+        self.document
+            .integer(&self.document.get_key(list, "MCID"), self.content_site())
     }
 
     /// `EMC`: closes the innermost marked-content section, and records what it enclosed over the
@@ -242,7 +231,7 @@ impl Interpreter<'_> {
         marked: &mut Vec<Marked>,
         replaced_ends_at: &mut Option<usize>,
     ) {
-        if let Some(section) = marked.pop() {
+        if let Some(mut section) = marked.pop() {
             if section.hides {
                 self.hidden = self.hidden.saturating_sub(1);
             }
@@ -253,6 +242,10 @@ impl Interpreter<'_> {
             // description, for the content" — so whatever the enclosed operators
             // read back is discarded and the stated text stands in its place.
             let replaced_here = section.actual_text.is_some();
+            // Before this section's own element is asked for, which one inside may have named.
+            if let Some(records) = section.records {
+                self.forget_replaced_elements(records);
+            }
             let mut replacement_languages = Vec::new();
             // §14.9.4 substitutes a structure element's `/ActualText` for the whole of the
             // content the element encloses, so where the element owns several content items
@@ -261,12 +254,11 @@ impl Interpreter<'_> {
             let repeated = section
                 .actual_text_owner
                 .is_some_and(|owner| !self.replaced_elements.insert(owner));
-            if let Some(replacement) = section.actual_text
+            if let Some(replacement) = section.actual_text.take()
+                && let Some(records) = section.records
                 && section.starts_at <= self.text.len()
             {
                 let replacement = if repeated { String::new() } else { replacement };
-                self.cut_replaced(section.starts_at, &replacement);
-                self.forget_replaced_languages(section.described_from);
                 // "If each of two (or more) consecutive structure or marked-content
                 // sequences has an ActualText entry, they shall be treated as if no
                 // word break is present between them." The space between them is no
@@ -276,15 +268,17 @@ impl Interpreter<'_> {
                 // go. Only whitespace is removed, and only where the previous
                 // section's replacement ended where this one's text began: a real
                 // character between the two means they are not consecutive.
-                if let Some(end) = *replaced_ends_at
-                    && self.text.get(end..).is_some_and(|between| {
-                        !between.is_empty() && between.chars().all(char::is_whitespace)
-                    })
-                {
-                    self.truncate_readback(end);
+                let replaced_from = self.replace_content(&Replacement {
+                    text: &replacement,
+                    starts_at: section.starts_at,
+                    records,
+                    follows: *replaced_ends_at,
+                });
+                // A space shown before the section and taken away with the word break is no longer
+                // text of the page, so nothing still open begins after it.
+                for open in marked.iter_mut().chain(std::iter::once(&mut section)) {
+                    open.starts_at = open.starts_at.min(replaced_from);
                 }
-                let replaced_from = self.text.len();
-                self.push_replacement(&replacement, section.placed_from);
                 *replaced_ends_at = Some(self.text.len());
                 replacement_languages = language_runs(
                     replaced_from,

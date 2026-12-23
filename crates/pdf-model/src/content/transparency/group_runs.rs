@@ -32,7 +32,7 @@ pub(super) struct ReadbackMark {
     codes_without_a_glyph: usize,
     codes_reaching_a_blank_glyph: usize,
     codes_without_a_vertical_form: usize,
-    glyph_coverage: std::collections::BTreeMap<String, crate::content::Coverage>,
+    glyph_coverage: crate::content::FontAccounts,
     text_operations: usize,
 }
 

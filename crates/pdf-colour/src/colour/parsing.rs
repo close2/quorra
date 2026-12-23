@@ -265,7 +265,7 @@ impl ColourSpace {
             });
         }
         let space = stated_alternate.unwrap_or_else(|| {
-            match document.get_key(&stream.dict, "N").as_integer() {
+            match document.integer_key(&stream.dict, "N") {
                 Some(1) => Self::Gray,
                 Some(4) => Self::Cmyk,
                 // Three is the common case, and an absent or nonsensical `/N` is far more
@@ -406,7 +406,7 @@ impl ColourSpace {
             items
                 .get(2)
                 .map(|item| document.resolve(item))
-                .and_then(|item| item.as_integer())?,
+                .and_then(|item| document.integer(&item, Site::WholeFile))?,
         )
         .ok()?;
         let table = items.get(3).map(|item| document.resolve(item))?;

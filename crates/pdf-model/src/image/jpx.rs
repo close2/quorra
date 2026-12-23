@@ -396,7 +396,8 @@ fn jpx_decode_pairs(
 /// premultiplied. A value that is no integer is read as 0, and logged as
 /// `SOFT_MASK_IN_DATA_UNUSABLE`.
 fn smask_in_data(document: &Document, dict: &Dictionary) -> i64 {
-    match document.get_key(dict, "SMaskInData") {
+    let stated = document.get_key(dict, "SMaskInData");
+    match document.read_as_integer(stated, pdf_syntax::Site::WholeFile) {
         Object::Null => 0,
         Object::Integer(code) => code,
         _ => {

@@ -462,12 +462,17 @@ impl Document {
         Err(StreamRefusal::Cut(cut))
     }
 
-    /// `parms` with each indirect value replaced by the object it names, streams excepted.
+    /// `parms` with each indirect value replaced by the object it names, streams excepted, and
+    /// each real of integral value by the integer it spells: every number in Tables 8, 11, 12 and
+    /// 13 is typed as an integer (ADR 9716).
     fn with_values_resolved(&self, parms: Dictionary) -> Dictionary {
         let resolved: Vec<(Name, Object)> = parms
             .iter()
-            .filter(|(_, value)| matches!(value, Object::Reference(_)))
-            .map(|(key, value)| (key.clone(), self.resolve(value)))
+            .filter(|(_, value)| matches!(value, Object::Reference(_) | Object::Real(_)))
+            .map(|(key, value)| {
+                let value = self.read_as_integer(self.resolve(value), Site::WholeFile);
+                (key.clone(), value)
+            })
             // not a repair: a parameter whose value is a stream — `/JBIG2Globals`, Table 22 — is
             // read by its filter as the reference it is.
             .filter(|(_, value)| !matches!(value, Object::Stream(_)))

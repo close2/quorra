@@ -126,8 +126,7 @@ fn colour_transform(at: Dictionaries, source: &ImageStream) -> Option<i64> {
     source
         .parms
         .as_ref()
-        .map(|parms| at.document.get_key(parms, "ColorTransform"))
-        .and_then(|value| value.as_integer())
+        .and_then(|parms| at.document.integer_key(parms, "ColorTransform"))
 }
 
 /// A `DCTDecode` image's frame, decoded by the codec and nothing more: what [`samples_of_frame`]

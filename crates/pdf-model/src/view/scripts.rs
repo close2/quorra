@@ -739,7 +739,7 @@ fn within_max_len(
     let limit = field
         .chain()
         .into_iter()
-        .find_map(|dictionary| document.get_key(dictionary, "MaxLen").as_integer())
+        .find_map(|dictionary| document.integer_key(dictionary, "MaxLen"))
         .and_then(|limit| {
             // A negative `/MaxLen` is no length: read as absent, logged as
             // `FIELD_ENTRY_UNUSABLE`.

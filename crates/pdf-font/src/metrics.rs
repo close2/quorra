@@ -16,7 +16,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
-use pdf_syntax::{Dictionary, Document, Object};
+use pdf_syntax::{Dictionary, Document, Object, Site};
 use skrifa::prelude::{LocationRef, Size};
 use skrifa::raw::TableProvider;
 use skrifa::{FontRef, GlyphId, MetadataProvider};
@@ -100,12 +100,12 @@ pub(crate) struct SimpleMetrics<'a> {
 pub(crate) fn stated_widths(document: &Document, dict: &Dictionary) -> BTreeMap<u32, f32> {
     // `/Widths` is indexed from `/FirstChar`, which Table 109 requires beside it: widths stated
     // with no integer `/FirstChar` are read from code 0, and logged as `WIDTHS_MALFORMED`.
-    let first = document.get_key(dict, "FirstChar").as_integer();
+    let first = document.integer_key(dict, "FirstChar");
     if first.is_none() && document.get_key(dict, "Widths").as_array().is_some() {
         widths_malformed(document, dict);
     }
     let first = first.unwrap_or(0);
-    let last = document.get_key(dict, "LastChar").as_integer();
+    let last = document.integer_key(dict, "LastChar");
     let mut widths = BTreeMap::new();
     let array = document.get_key(dict, "Widths");
     let Some(items) = array.as_array() else {
@@ -783,8 +783,8 @@ pub(crate) fn composite_widths(document: &Document, descendant: &Dictionary) -> 
     let mut index = 0usize;
     let mut malformed = false;
     while let Some(first) = at(index) {
-        let Some(first) = first
-            .as_integer()
+        let Some(first) = document
+            .integer(&first, Site::WholeFile)
             // A first element that is no CID ends the read, and the array is logged as
             // CID_WIDTHS_MALFORMED below.
             .and_then(|value| u32::try_from(value).ok())
@@ -805,8 +805,8 @@ pub(crate) fn composite_widths(document: &Document, descendant: &Dictionary) -> 
                 index = index.saturating_add(2);
             }
             Some(second) => {
-                let Some(last) = second
-                    .as_integer()
+                let Some(last) = document
+                    .integer(second, Site::WholeFile)
                     // A range end that is no CID ends the read, and the array is logged as
                     // CID_WIDTHS_MALFORMED below.
                     .and_then(|value| u32::try_from(value).ok())
@@ -887,8 +887,7 @@ pub(crate) fn flag(document: &Document, descriptor: &Dictionary, mask: u32) -> b
 #[must_use]
 pub fn descriptor_flags(document: &Document, descriptor: &Dictionary) -> u32 {
     let word = document
-        .get_key(descriptor, "Flags")
-        .as_integer()
+        .integer_key(descriptor, "Flags")
         .and_then(|flags| u32::try_from(flags).ok());
     word.unwrap_or_else(|| {
         crate::repair::noted(
@@ -1257,8 +1256,8 @@ fn composite_vertical_metrics(document: &Document, descendant: &Dictionary) -> R
     let mut index = 0usize;
     let mut malformed = false;
     while let Some(first) = at(index) {
-        let Some(first) = first
-            .as_integer()
+        let Some(first) = document
+            .integer(&first, Site::WholeFile)
             // A first element that is no CID ends the read, and the array is logged as
             // CID_WIDTHS_MALFORMED below.
             .and_then(|value| u32::try_from(value).ok())
@@ -1283,8 +1282,8 @@ fn composite_vertical_metrics(document: &Document, descendant: &Dictionary) -> R
                 index = index.saturating_add(2);
             }
             Some(second) => {
-                let Some(last) = second
-                    .as_integer()
+                let Some(last) = document
+                    .integer(second, Site::WholeFile)
                     // A range end that is no CID ends the read, and the array is logged as
                     // CID_WIDTHS_MALFORMED below.
                     .and_then(|value| u32::try_from(value).ok())
@@ -1399,7 +1398,11 @@ mod flag_tests {
             !symbolic("4294967300"),
             "a word wider than 32 bits with bit 3 set is not one either"
         );
-        assert!(!symbolic("4.0"), "a real is not an integer");
+        assert!(
+            symbolic("4.0"),
+            "a real of integral value is that integer (ADR 9716)"
+        );
+        assert!(!symbolic("4.5"), "a fraction is not an integer");
     }
 
     /// Table 120 requires `/Flags` and §9.8.2 states its type, so a descriptor that omits the
@@ -1413,7 +1416,7 @@ mod flag_tests {
             ("/Flags 32", &[][..]),
             ("", unusable),
             ("/Flags -4", unusable),
-            ("/Flags 4.0", unusable),
+            ("/Flags 4.5", unusable),
         ] {
             let (document, dict) = font_dictionary(&format!("/FontDescriptor << {flags} >>"));
             let descriptor = document.get_key(&dict, "FontDescriptor");

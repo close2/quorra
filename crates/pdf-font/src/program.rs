@@ -72,9 +72,10 @@ pub(crate) fn embedded_program(
     descriptor: &Dictionary,
     name: &str,
 ) -> Result<Embedded, FontError> {
-    // `/FontFile2` is TrueType and `/FontFile3` is CFF or OpenType, both of which skrifa
-    // reads. `/FontFile` is bare Type1, which it does not.
-    for key in ["FontFile2", "FontFile3"] {
+    // Table 120 says "At most, only one of the FontFile , FontFile2 , and FontFile3 entries shall
+    // be present", and a file writing two has said nothing about which it means: `/FontFile` is
+    // asked last, a choice of this reader's.
+    for key in ["FontFile2", "FontFile3", "FontFile"] {
         let object = document.get_key_as(descriptor, key, StreamRole::FontProgram);
         let Some(stream) = object.as_stream() else {
             continue;
@@ -97,18 +98,26 @@ pub(crate) fn embedded_program(
         // catches a program whose stream decoded whole and whose directory still overruns it.
         let data = whole_program(document, &stream.dict, &decoded, key, name)?;
 
-        // `/FontFile3` holds either a full OpenType file or a *bare* CFF font program.
-        // Its `/Subtype` says which — `Type1C` and `CIDFontType0C` for a bare CFF — but
-        // the leading bytes say the same thing and cannot be mislabelled by a producer,
-        // so the signature decides, and a `/Subtype` naming the other format is logged as read
-        // past rather than consulted.
-        let program = if is_bare_cff(&data) {
-            Program::BareCff
+        // **The bytes' own signature decides the reader, under every key.** §9.9's Table 124 files
+        // a Type 1 program under `/FontFile`, a TrueType one under `/FontFile2` and either of a
+        // bare CFF and an OpenType file under `/FontFile3`, where `/Subtype` says which; the leading
+        // bytes say the same thing and cannot be mislabelled by a producer. A key or a `/Subtype`
+        // naming another format is logged as read past rather than consulted, and the key decides
+        // only for bytes that open as none of the three.
+        //
+        // `issue5751.pdf` is a witness: a `CIDFontType0` whose descriptor writes `/FontFile`, whose
+        // stream states only `/Length`, and whose first bytes are `01 00 04 03` followed by the Name
+        // INDEX string `MyriadArabic-Regular` — a bare CFF.
+        //
+        // not a repair: bytes that open as none of the three are left to the reader the key names,
+        // which refuses what it cannot read.
+        let program = signature(&data).unwrap_or(if key == "FontFile" {
+            Program::Type1
         } else {
             Program::Sfnt
-        };
+        });
         let at = repair::site(descriptor, key);
-        if key == "FontFile3" && subtype_disagrees(document, &stream.dict, program) {
+        if format_disagrees(document, &stream.dict, key, program) {
             noted(document, &repair::FONT_FILE_SUBTYPE_DISAGREES, at);
         }
 
@@ -166,76 +175,13 @@ pub(crate) fn embedded_program(
             noted(document, &repair::SFNT_TABLE_PAST_THE_PROGRAM, at);
         }
 
-        return Ok(Embedded { data, program });
-    }
-
-    // `/FontFile` is a bare Type 1 program. Read last, because Table 120 says "At most,
-    // only one of the FontFile , FontFile2 , and FontFile3 entries shall be present" and a
-    // file writing two has said nothing about which it means — preferring the formats with
-    // a self-identifying signature keeps that choice from turning on the key's spelling.
-    if let Some(stream) = document
-        .get_key_as(descriptor, "FontFile", StreamRole::FontProgram)
-        .as_stream()
-    {
-        let decoded = document
-            .decoded_stream_data_reported(stream)
-            .map_err(|refusal| FontError::ProgramNotDecoded {
-                name: name.to_owned(),
-                key: "FontFile",
-                refusal,
-            })?;
-        // The same rule the loop above applies to the other two of Table 120's three keys, and
-        // it is stated in one place and applied in three: a stream carrying no bytes carries no
-        // program. This is the last key, so the refusal returned here is the one the tail of
-        // this function returns.
-        if no_program(&decoded.data) {
-            return Err(FontError::NotEmbedded {
-                name: name.to_owned(),
-            });
-        }
-        // Type 1's own structure is a sequence of PostScript definitions rather than a table
-        // directory, but its eexec-encrypted private portion is one blob with a checksum, so a
-        // prefix is no more readable than a truncated sfnt is. Same refusal, same reason — and
-        // the same exception, for the same clause: [`stated_extent`] adds this program's three
-        // sections up, and a decode that reaches their sum is not a prefix of anything.
-        let decoded_data = whole_program(document, &stream.dict, &decoded, "FontFile", name)?;
-        // **The signature decides here too.** This module's own first paragraph says the reader
-        // is chosen "by the bytes' own signature rather than by the key's spelling", and
-        // `/FontFile3` above asks; `/FontFile` asks as well rather than assuming Type 1 from the
-        // key alone, so the rule is applied at all three doors.
-        //
-        // `issue5751.pdf` is the witness the oracle supplied: a `CIDFontType0` whose descriptor
-        // writes `/FontFile`, whose stream states only `/Length`, and whose first bytes are
-        // `01 00 04 03` followed by the Name INDEX string `MyriadArabic-Regular` — a bare CFF.
-        // Read as Type 1 it is `InvalidFontFormat` and the page draws nothing where four
-        // reference renderers draw *Open Access*.
-        //
-        // Three statements the file makes disagree with the key, and the standard supplies all
-        // three. Table 124 gives `/FontFile` "Type 1 font program, in the original (noncompact)
-        // format" and says it "may appear in the font descriptor for a Type1 or MMType1 font
-        // dictionary" — this is neither. Table 125 makes `/Length1`, `/Length2` and `/Length3`
-        // "Required for Type 1 font programs" and the stream states none of them. And §9.7.4.2
-        // puts a Type 0 CIDFont's CFF under `/FontFile3`. The bytes are the only one of the four
-        // a producer cannot mislabel, so they are what is believed — the same choice, for the
-        // same reason, that `/FontFile3` makes above by ignoring its `/Subtype`.
-        //
-        // Type 1's own formats cannot collide with it: a PFA begins `%!`, a PFB `80 01`, and
-        // neither can begin `01 00`. So this reroutes a program that could not be read at all
-        // and leaves every readable one where it was.
-        let program = if is_bare_cff(&decoded_data) {
-            Program::BareCff
-        } else {
-            Program::Type1
-        };
-        // §9.9.1's Table 125 puts one requirement on a *processor* reading these three lengths,
-        // and [`with_fixed_content`] is it. Asked only of a Type 1 program, because the entry and
-        // the portion it describes are Type 1's: the branch above has just found that some
-        // `/FontFile` streams carry a CFF instead, and a CFF has no fixed-content portion to be
-        // missing.
+        // §9.9.1's Table 125 puts one requirement on a *processor* reading the three lengths, and
+        // [`with_fixed_content`] is it. Asked only of a Type 1 program, because the entry and the
+        // portion it describes are Type 1's.
         let data = if program == Program::Type1 {
-            with_fixed_content(document, &stream.dict, decoded_data)
+            with_fixed_content(document, &stream.dict, data)
         } else {
-            decoded_data
+            data
         };
         return Ok(Embedded { data, program });
     }
@@ -353,21 +299,27 @@ fn one_repaired_face(
     }
 }
 
-/// Whether a `/FontFile3` stream's `/Subtype` names a format other than the one its bytes are.
+/// Whether a program stream's key, or a `/FontFile3`'s `/Subtype`, names a format other than the
+/// one its bytes are.
 ///
-/// ISO 32000-2 §9.9 Table 125: the `/Subtype` of a `/FontFile3` is required and names the
-/// format — `Type1C` and `CIDFontType0C` a bare CFF program, `OpenType` an OpenType file. The
-/// leading bytes decide what is read, so a disagreement is read as the bytes and is a repair. A
-/// `/Subtype` that is absent or names nothing this table lists states no format to disagree with.
-fn subtype_disagrees(document: &Document, stream: &Dictionary, program: Program) -> bool {
-    let subtype = document.get_key(stream, "Subtype");
-    let Some(stated) = subtype.as_name().map(pdf_syntax::Name::as_bytes) else {
-        return false;
-    };
-    match stated {
-        b"Type1C" | b"CIDFontType0C" => program != Program::BareCff,
-        b"OpenType" => program != Program::Sfnt,
-        _ => false,
+/// ISO 32000-2 §9.9 Table 124: `/FontFile` is a Type 1 program and `/FontFile2` a TrueType one, and
+/// the required `/Subtype` of a `/FontFile3` names its format — `Type1C` and `CIDFontType0C` a bare
+/// CFF program, `OpenType` an OpenType file. The leading bytes decide what is read, so a
+/// disagreement is read as the bytes and is a repair. A `/Subtype` that is absent or names nothing
+/// this table lists states no format to disagree with, but `/FontFile3` holds a Type 1 program in
+/// its original format under none.
+fn format_disagrees(document: &Document, stream: &Dictionary, key: &str, program: Program) -> bool {
+    match key {
+        "FontFile" => program != Program::Type1,
+        "FontFile2" => program != Program::Sfnt,
+        _ => {
+            let subtype = document.get_key(stream, "Subtype");
+            match subtype.as_name().map(pdf_syntax::Name::as_bytes) {
+                Some(b"Type1C" | b"CIDFontType0C") => program != Program::BareCff,
+                Some(b"OpenType") => program != Program::Sfnt,
+                _ => program == Program::Type1,
+            }
+        }
     }
 }
 
@@ -680,23 +632,25 @@ fn extracted_cff(program: Program, data: &[u8]) -> Option<Vec<u8>> {
     Some(data.get(at..at.checked_add(length)?)?.to_vec())
 }
 
-/// Returns `true` for a bare CFF font program.
+/// The format a font program's first bytes say it is, or `None` where they say none of the three.
 ///
-/// A CFF file starts with a header whose first two bytes are its major and minor version,
-/// conventionally 1 and 0. An sfnt file starts with a recognisable tag instead — `0x00010000`,
-/// `OTTO`, `true` or `ttcf` — so a leading `01` that is none of those is CFF.
+/// The three cannot be confused. An sfnt starts with one of four container tags. A CFF header
+/// starts with its major version, 1, which begins none of those tags. A Type 1 program starts `%!` as text, or
+/// `80 01` where its segments are framed.
 ///
-/// The minor version is not asked. Adobe Technical Note #5176 section 6 makes the major version
+/// A CFF's minor version is not asked. Adobe Technical Note #5176 section 6 makes the major version
 /// the one a reader must understand and a change of the minor version a compatible one, so a
 /// program stating major 1 is read as CFF whatever its minor version says; a header that is not
 /// the program's own is then the CFF reader's to refuse, by the grammar that follows it.
-fn is_bare_cff(data: &[u8]) -> bool {
-    match data.get(..4) {
-        // The four sfnt container signatures.
-        Some([0x00, 0x01, 0x00, 0x00] | b"OTTO" | b"true" | b"ttcf") => false,
-        // A CFF header begins with its major version.
-        Some([1, ..]) => true,
-        _ => false,
+fn signature(data: &[u8]) -> Option<Program> {
+    match data {
+        [0x00, 0x01, 0x00, 0x00, ..]
+        | [b'O', b'T', b'T', b'O', ..]
+        | [b't', b'r', b'u', b'e', ..]
+        | [b't', b't', b'c', b'f', ..] => Some(Program::Sfnt),
+        [b'%', b'!', ..] | [0x80, 0x01, ..] => Some(Program::Type1),
+        [1, _, _, _, ..] => Some(Program::BareCff),
+        _ => None,
     }
 }
 
@@ -731,7 +685,7 @@ pub(crate) fn simple_units_per_em(
 /// one; see [`type1::Program`].
 ///
 /// **This paragraph was welded onto [`simple_units_per_em`]'s comment**, the second of the two
-/// this module carried — see [`is_bare_cff`] for the shape and where it is written down.
+/// this module carried — see [`signature`] for the shape and where it is written down.
 ///
 /// # Errors
 ///
@@ -873,6 +827,53 @@ mod font_file_signature {
         assert_eq!(program_of(b"%!PS-AdobeFont-1.0: Fixture\n"), Program::Type1);
         // The PFB segment header, which is the other way a Type 1 program arrives.
         assert_eq!(program_of(b"\x80\x01\x20\x00\x00\x00rest"), Program::Type1);
+    }
+
+    /// The same at every key: a program filed under another format's key is read as what it is, and
+    /// bytes that open as no format are left to the format the key names, whose reader refuses them.
+    #[test]
+    fn a_programs_format_is_its_bytes_whatever_the_key() {
+        let face = include_bytes!("../../../data/standard-fonts/LiberationSans-Regular.ttf");
+        let type_1 = b"%!PS-AdobeFont-1.0: Fixture\n";
+        for key in [&b"FontFile"[..], b"FontFile2", b"FontFile3"] {
+            assert_eq!(embedded_of(key, face).program, Program::Sfnt);
+            assert_eq!(embedded_of(key, type_1).program, Program::Type1);
+            assert_eq!(
+                embedded_of(key, b"\x01\x00\x04\x03rest").program,
+                Program::BareCff
+            );
+        }
+        assert_eq!(program_of(b"\n%!PS-AdobeFont-1.0"), Program::Type1);
+    }
+
+    /// A program under the wrong key is a repair, and one under its own is none.
+    #[test]
+    fn a_program_under_another_formats_key_is_a_recorded_repair() {
+        let face = include_bytes!("../../../data/standard-fonts/LiberationSans-Regular.ttf");
+        let type_1 = b"%!PS-AdobeFont-1.0: Fixture\n";
+        let noted = |key: &[u8], entries: &str, bytes: &[u8]| {
+            let document = descriptor_with(key, entries, bytes);
+            let descriptor = document
+                .get(ObjectId {
+                    number: 1,
+                    generation: 0,
+                })
+                .as_dict()
+                .expect("object 1 is the descriptor")
+                .clone();
+            embedded_program(&document, &descriptor, "/F1").expect("a program");
+            document
+                .repairs()
+                .iter()
+                .any(|repair| repair.class.name == "font/font-file-subtype-disagrees")
+        };
+        assert!(noted(b"FontFile", "", face));
+        assert!(noted(b"FontFile2", "", type_1));
+        assert!(noted(b"FontFile3", "", type_1));
+        assert!(noted(b"FontFile3", "/Subtype /Type1C", face));
+        assert!(!noted(b"FontFile", "", type_1));
+        assert!(!noted(b"FontFile2", "", face));
+        assert!(!noted(b"FontFile3", "/Subtype /OpenType", face));
     }
 
     /// A Type 1 program in the three parts §9.9.1's NOTE 2 describes, minus the third.

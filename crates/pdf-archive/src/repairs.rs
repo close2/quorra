@@ -117,6 +117,8 @@ pub static MAPPING: &[Mapped] = &[
     base("syntax/object-stream-unreadable"),
     base("syntax/object-stream-member-a-reference"),
     base("syntax/object-stream-members-enumerated"),
+    // A real where an integer is typed (ADR 9716).
+    base("syntax/integer-written-as-a-real"),
     // Stream data.
     // A text string read with U+FFFD for bytes its encoding does not give (ADR 3621).
     base("syntax/text-string-undecodable"),
@@ -308,7 +310,7 @@ pub static MAPPING: &[Mapped] = &[
     // A program the loader refused is one `fonts/font-programs-embedded` refuses on its own
     // reading of the same stream, so the log adds only section 5.1 for it.
     base("font/program-unreadable"),
-    // `fonts/font-programs-filed-by-their-format` reads a `/FontFile3`'s `/Subtype` against the
+    // `fonts/font-programs-filed-by-their-format` reads the key and a `/Subtype` against the
     // program's bytes on its own, so the log adds only section 5.1.
     base("font/font-file-subtype-disagrees"),
     // An OpenType Type 1 program's `CFF ` table that did not read, so its codes were mapped through

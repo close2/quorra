@@ -241,7 +241,7 @@ fn halftone_transfer(
             return None;
         }
     };
-    if document.get_key(&halftone, "HalftoneType").as_integer() == Some(5) {
+    if document.integer_key(&halftone, "HalftoneType") == Some(5) {
         // "Its keys shall be name objects representing the names of individual colourants or
         // colour components", and "Default" is "[a] halftone that shall be used for any colourant
         // or colour component that does not have an entry of its own".
@@ -402,6 +402,15 @@ impl Interpreter<'_> {
         value
     }
 
+    /// [`Self::typed_entry`] for an entry Table 57 types as an integer, which a real of integral
+    /// value states as well (ADR 9716).
+    fn integer_entry(&mut self, dict: &Dictionary, key: &str) -> Option<i64> {
+        let document = self.document;
+        self.typed_entry(dict, key, |entry| {
+            document.integer(entry, pdf_syntax::Site::WholeFile)
+        })
+    }
+
     /// An alpha constant `/CA` or `/ca`, which ISO 32000-2 §11.3.7.2 bounds:
     ///
     /// > All of the shape and opacity inputs shall have values in the range 0.0 to 1.0
@@ -497,10 +506,10 @@ impl Interpreter<'_> {
         // Table 57's `/LC`, `/LJ` and `/ML`: the same three parameters `J`, `j` and `M` set,
         // through the other of §8.4.1 NOTE 1's two routes. `issue16287.pdf`, `issue7878.pdf`
         // and `extgstate.pdf` set all three this way, and none of them reached the stroke.
-        if let Some(code) = self.typed_entry(dict, "LC", Object::as_integer) {
+        if let Some(code) = self.integer_entry(dict, "LC") {
             state.stroke.cap = line_cap(code);
         }
-        if let Some(code) = self.typed_entry(dict, "LJ", Object::as_integer) {
+        if let Some(code) = self.integer_entry(dict, "LJ") {
             state.stroke.join = line_join(code);
         }
         if let Some(limit) = self.typed_entry(dict, "ML", finite_number) {
@@ -620,7 +629,7 @@ impl Interpreter<'_> {
         if let Some(overprint) = filling.or(stroking) {
             state.overprint_filling = overprint;
         }
-        if let Some(mode) = self.document.get_key(dict, "OPM").as_integer() {
+        if let Some(mode) = self.document.integer_key(dict, "OPM") {
             state.overprint_mode = mode;
         }
         // ISO 32000-2 §8.6.5.9 and its table entry: `/UseBlackPtComp` takes ON, OFF or

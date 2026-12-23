@@ -390,6 +390,29 @@ impl Object {
         }
     }
 
+    /// The integer an entry typed as one states, written as an integer or as a real of integral
+    /// value: `90` and `90.0` are both 90, and `90.5` is none.
+    ///
+    /// ISO 32000-2 §7.3.3 forbids the second to a writer — "A real number shall not be present when
+    /// an integer is expected" — and says nothing of what a reader does with one. That it is read
+    /// as the integer it spells is the project owner's choice (`doc/questions/A31`, `A39`). The
+    /// file has still broken a `shall`, so a caller with somewhere to say it says it, and one that
+    /// judges the file asks [`Self::as_integer`].
+    #[must_use]
+    pub fn as_integral(&self) -> Option<i64> {
+        /// The largest magnitude below which every integer is a double of its own.
+        const EXACT: f64 = 9_007_199_254_740_992.0;
+        match self {
+            Self::Integer(value) => Some(*value),
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "the guard admits only an integral value inside 2^53, which i64 holds"
+            )]
+            Self::Real(value) if value.fract() == 0.0 && value.abs() < EXACT => Some(*value as i64),
+            _ => None,
+        }
+    }
+
     /// Returns the numeric value, accepting either an integer or a real.
     ///
     /// PDF's `number` type covers both, and a file may write `0` where `0.0` is meant,

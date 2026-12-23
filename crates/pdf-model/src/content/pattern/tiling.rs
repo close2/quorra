@@ -127,8 +127,7 @@ impl Interpreter<'_> {
         // world, and take each of them off the oracle's judged list to say it.
         let tiling_type = self
             .document
-            .get_key(dict, "TilingType")
-            .as_integer()
+            .integer_key(dict, "TilingType")
             .and_then(pdf_render::TilingType::from_code);
         // `/XStep` and `/YStep` may differ from the cell's bounding box, which is how a
         // pattern tiles with gaps or with overlap. Table 74 makes both "(Required)" and says of
@@ -205,7 +204,7 @@ impl Interpreter<'_> {
 
         // `/PaintType 2` describes a stencil rather than a picture: the cell carries no
         // colour and the current colour is poured through it.
-        let tint = match self.document.get_key(dict, "PaintType").as_integer() {
+        let tint = match self.document.integer_key(dict, "PaintType") {
             Some(2) => {
                 let space = if fill {
                     &state.fill_space

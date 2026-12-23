@@ -96,10 +96,11 @@ classes! {
     COLLECTION_CUT_TO_ONE_FACE = "font/collection-cut-to-one-face", "ISO 32000-2 §9.9",
         "an embedded program that is a TrueType collection was read as the one face its \
          descriptor's /FontName names, or as its first face where no face is so named";
-    /// A `/FontFile3` whose `/Subtype` names a format other than the one its bytes are.
+    /// A program stream whose key, or whose `/Subtype` under `/FontFile3`, names a format other than
+    /// the one its bytes are.
     FONT_FILE_SUBTYPE_DISAGREES = "font/font-file-subtype-disagrees", "ISO 32000-2 §9.9",
-        "a /FontFile3 stream whose /Subtype disagrees with its program's own leading bytes was \
-         read as the format the bytes are";
+        "an embedded program whose own leading bytes disagree with the format its descriptor key, \
+         or its /Subtype under /FontFile3, names was read as the format the bytes are";
     /// A CID-keyed CFF program whose Font DICTs cannot be read as the program states them.
     CFF_FONT_DICTS_REWRITTEN = "font/cff-font-dicts-rewritten", "ISO 32000-2 §9.9",
         "a CID-keyed CFF program whose FDArray or Font DICTs could not be read was read with \

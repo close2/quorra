@@ -195,7 +195,8 @@ fn apply_differences(document: &Document, dict: &Dictionary, names: &mut GlyphNa
 
     let mut code: Option<usize> = None;
     for item in items {
-        match document.resolve(item) {
+        let item = document.resolve(item);
+        match document.read_as_integer(item, crate::repair::site(dict, "Encoding")) {
             Object::Integer(value) => {
                 // A negative code names no slot of Table 112's array; it is logged by
                 // `malformed` (`DIFFERENCES_MALFORMED`) and its names are passed over.

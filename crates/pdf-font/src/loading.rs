@@ -1192,7 +1192,7 @@ pub struct LoadedFont {
     /// font by CID through its `CMap` and `/CIDToGIDMap`. Built once and only for a font that
     /// reaches this far — see [`LoadedFont::text_from_program`], which is the only reader and
     /// explains the choice the clause permits.
-    program_by_glyph: OnceLock<BTreeMap<u16, char>>,
+    program_by_glyph: OnceLock<BTreeMap<u16, codes::ProgramText>>,
     /// Every class of repair logged while this font was loaded, each once, in order
     /// ([`Self::repaired`], ADR 6261).
     repaired: Box<[&'static pdf_syntax::RepairClass]>,
@@ -2986,6 +2986,48 @@ mod simple_font_subtype_tests {
             None,
             "the fixture has no vmtx"
         );
+    }
+
+    /// A simple font whose program is a CID-keyed CFF: ISO 32000-2 §9.7.4.2 reads such a program by
+    /// CID, and §9.6.5.2 a simple font's by glyph name, of which it has none. It is drawn from a
+    /// substitute, as every program that cannot be read is (ADR 2870), and code 65 is
+    /// `WinAnsiEncoding`'s `A`.
+    #[test]
+    fn a_simple_font_holding_a_cid_keyed_program_is_drawn_from_a_substitute() {
+        let cff = include_bytes!("../../../data/standard-fonts/FoxitSerif.pfb");
+        let system = crate::embed::SystemInfo {
+            registry: b"Adobe".to_vec(),
+            ordering: b"Identity".to_vec(),
+            supplement: 0,
+        };
+        let program = crate::cff::cid_keyed_by_map(cff, &[0, 1, 2], &system)
+            .expect("the shipped face is name-keyed");
+        let mut stream = format!(
+            "2 0 obj\n<< /Subtype /CIDFontType0C /Length {} >>\nstream\n",
+            program.len()
+        )
+        .into_bytes();
+        stream.extend_from_slice(&program);
+        stream.extend_from_slice(b"\nendstream\nendobj\n");
+        let (document, dict) = crate::fixture::document_of(&[
+            b"1 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman \
+              /Encoding /WinAnsiEncoding /FontDescriptor << /Type /FontDescriptor \
+              /FontName /Times-Roman /Flags 34 /Ascent 700 /Descent -200 \
+              /FontFile3 2 0 R >> >>\nendobj\n",
+            &stream,
+        ]);
+
+        let Err(refusal) = LoadedFont::load(&document, &dict, "F1") else {
+            panic!("a CID-keyed program names no glyph for a simple font");
+        };
+        assert!(
+            matches!(refusal, FontError::Malformed { .. }),
+            "a program this font cannot use, not {refusal:?}"
+        );
+        let font = LoadedFont::substitute_for_unreadable(&document, &dict, "F1", &refusal)
+            .expect("a substitute is drawn for a program that cannot be read");
+        assert!(font.is_substituted());
+        assert!(font.outline(crate::Code::single_byte(65)).is_some());
     }
 }
 

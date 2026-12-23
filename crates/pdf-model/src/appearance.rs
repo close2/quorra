@@ -2485,7 +2485,7 @@ fn fitted_image(
     fitted_as: Fitted,
 ) -> Outcome {
     let side = |key| {
-        let samples = document.get_key(image, key).as_integer()?;
+        let samples = document.integer_key(image, key)?;
         #[expect(
             clippy::cast_precision_loss,
             reason = "only the ratio of the two sides is used, and an f32 keeps it to seven digits"
@@ -4301,7 +4301,8 @@ impl CaptionPosition {
 
     /// Table 192's `/TP`, or `None` for a value outside the seven codes it defines.
     fn read(document: &Document, characteristics: &Dictionary) -> Option<Self> {
-        match document.get_key(characteristics, "TP") {
+        let stated = document.get_key(characteristics, "TP");
+        match document.read_as_integer(stated, pdf_syntax::Site::WholeFile) {
             Object::Null | Object::Integer(0) => Some(Self::CaptionOnly),
             Object::Integer(1) => Some(Self::IconOnly),
             Object::Integer(6) => Some(Self::Overlaid),
@@ -4554,7 +4555,7 @@ impl Rotation {
     /// meant. Refused by name rather than rounded, because rounding would draw a widget the
     /// document did not ask for and say nothing.
     fn read(document: &Document, source: &Dictionary) -> Option<Self> {
-        let Some(degrees) = document.get_key(source, "R").as_integer() else {
+        let Some(degrees) = document.integer_key(source, "R") else {
             return Some(Self::None);
         };
         match degrees.rem_euclid(360) {
@@ -6421,8 +6422,8 @@ impl Field {
             let sources: Vec<&Dictionary> = self.chain().into_iter().collect();
             let length = sources
                 .iter()
-                .find_map(|source| document.get_key(source, "MaxLen").as_integer())
-                .or_else(|| document.get_key(annotation, "MaxLen").as_integer())
+                .find_map(|source| document.integer_key(source, "MaxLen"))
+                .or_else(|| document.integer_key(annotation, "MaxLen"))
                 .and_then(|value| {
                     // A negative `/MaxLen` is no length: read as absent, logged as
                     // `FIELD_ENTRY_UNUSABLE`.

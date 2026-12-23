@@ -288,10 +288,7 @@ impl ViewState {
             // not a repair: a script's override of the hidden state when one has set it, else the
             //   stored state stands; nothing is replaced.
             let hidden = self.annotation_hidden(*annotation).unwrap_or(*hidden);
-            let flags = document
-                .get_key(&dict, "F")
-                .as_integer()
-                .unwrap_or_default();
+            let flags = document.integer_key(&dict, "F").unwrap_or_default();
             let flags = if hidden {
                 flags | HIDDEN
             } else {
@@ -375,7 +372,7 @@ fn read_one(document: &Document, id: ObjectId, dict: &Dictionary, page: usize) -
     if !SCRIPTED_KINDS.contains(&kind) {
         return None;
     }
-    let flags = document.get_key(dict, "F").as_integer().unwrap_or_default();
+    let flags = document.integer_key(dict, "F").unwrap_or_default();
     let popup = dict
         .get("Popup")
         .and_then(Object::as_reference)

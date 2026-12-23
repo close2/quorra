@@ -501,8 +501,7 @@ fn stated_code_range(
     //   (`WIDTHS_MALFORMED`).
     let bound = |key: &str| {
         document
-            .get_key(dict, key)
-            .as_integer()
+            .integer_key(dict, key)
             .and_then(|value| usize::try_from(value).ok())
     };
     match (bound("FirstChar"), bound("LastChar")) {

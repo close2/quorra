@@ -97,7 +97,7 @@ const HELD: &[(&str, usize)] = &[
     ("pdf-colour/src/function.rs", 100),
     ("pdf-colour/src/function/cubic_spline.rs", 14),
     ("pdf-colour/src/icc.rs", 61),
-    ("pdf-colour/src/mesh.rs", 11),
+    ("pdf-colour/src/mesh.rs", 10),
     ("pdf-colour/src/planckian.rs", 4),
     ("pdf-colour/src/print_conversion.rs", 6),
     ("pdf-colour/src/shading.rs", 10),

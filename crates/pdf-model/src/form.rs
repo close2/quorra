@@ -807,7 +807,7 @@ pub(crate) fn selected(document: &Document, field: &Field, options: &[Choice]) -
             Some(
                 items
                     .iter()
-                    .filter_map(|entry| document.resolve(entry).as_integer())
+                    .filter_map(|entry| document.integer(&document.resolve(entry), Site::WholeFile))
                     .filter_map(|index| {
                         // An index that is negative or past the options names none of them: it
                         // is dropped, and logged as `FIELD_ENTRY_UNUSABLE`.
@@ -898,8 +898,8 @@ pub(crate) fn inherited_number(
     let stated = field
         .chain()
         .into_iter()
-        .find_map(|source| document.get_key(source, key).as_integer())
-        .or_else(|| document.get_key(annotation, key).as_integer())?;
+        .find_map(|source| document.integer_key(source, key))
+        .or_else(|| document.integer_key(annotation, key))?;
     // A count or an index the table states as an integer is no count when it is negative: it is
     // read as absent, and logged as `FIELD_ENTRY_UNUSABLE`.
     let number = u32::try_from(stated).ok();

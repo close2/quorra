@@ -495,7 +495,7 @@ impl Interpreter<'_> {
     ///   hyphen is the statement that the word goes on; so the next line break inferred is
     ///   withheld. A replacement that keeps a hyphen keeps the break, as a hard hyphen at a line's
     ///   end does everywhere else in the readback.
-    pub(in crate::content) fn cut_replaced(&mut self, starts_at: usize, replacement: &str) {
+    fn cut_replaced(&mut self, starts_at: usize, replacement: &str) {
         // not a repair: a slice of the text this reader accumulated, not a value the file states.
         let cut = self.text.get(starts_at..).unwrap_or_default();
         let separator =
@@ -505,26 +505,152 @@ impl Interpreter<'_> {
         self.truncate_readback(starts_at.saturating_add(usize::from(separator)));
     }
 
-    /// Writes §14.9.4's replacement where the enclosed operators' readback was cut away, and gives
-    /// each code they showed the whole of it.
+    /// Where every record that lies over the readback stands.
+    pub(in crate::content) fn records_mark(&self) -> RecordsMark {
+        RecordsMark {
+            text_layer: self.text_layer.len(),
+            described: self.described.len(),
+            artifacts: self.artifacts.len(),
+            marked: self.marked.len(),
+            associated: self.associated.len(),
+            object_items: self.object_items.len(),
+            replaced_elements: self.replaced_elements.len(),
+            described_elements: self.described_elements.len(),
+        }
+    }
+
+    /// Takes back the substitutions made inside a section whose own replacement now stands for
+    /// them: an element's second content item, outside the section, then carries what its first
+    /// one no longer does.
+    pub(in crate::content) fn forget_replaced_elements(&mut self, since: RecordsMark) {
+        self.replaced_elements.truncate(since.replaced_elements);
+        self.described_elements.truncate(since.described_elements);
+    }
+
+    /// Writes §14.9.4's replacement in place of what a section read back, restates every record
+    /// made since the section opened, and answers where the replacement begins.
     ///
-    /// §14.9.4 makes `/ActualText` a replacement for the content rather than a description of it,
-    /// so a glyph inside the sequence reads back as the replacement and nothing narrower: its span
-    /// covers the replacement, rather than whatever bytes of it its own readback once occupied —
-    /// which would make what a selection or a caret finds there depend on how many spaces the cut
-    /// text happened to hold (ADR 1515).
-    ///
-    /// Those codes are the text layer's from `placed_from` on, which is how many it held when the
-    /// sequence opened: a code shown before it may stand at the same byte, where the sequence that
-    /// held it was replaced by nothing, and is no part of this one (ADR 9841).
-    pub(in crate::content) fn push_replacement(&mut self, replacement: &str, placed_from: usize) {
+    /// The one place a replacement is written, so that no record can be left over bytes that now
+    /// say something else (ADR 9713).
+    pub(in crate::content) fn replace_content(&mut self, replacement: &Replacement<'_>) -> usize {
+        self.cut_replaced(replacement.starts_at, replacement.text);
+        if let Some(end) = replacement.follows
+            && self.text.get(end..).is_some_and(|between| {
+                !between.is_empty() && between.chars().all(char::is_whitespace)
+            })
+        {
+            self.truncate_readback(end);
+            if end < replacement.starts_at {
+                self.clamp_ranges(end);
+            }
+        }
         let from = self.text.len();
-        self.text.push_str(replacement);
-        let to = self.text.len();
-        for placed in self.text_layer.iter_mut().skip(placed_from) {
+        self.text.push_str(replacement.text);
+        self.restate_replaced(replacement, from..self.text.len());
+        from
+    }
+
+    /// Restates what was recorded inside a section over `range`, the replacement written for it.
+    ///
+    /// ISO 32000-2 §14.9.4 makes `/ActualText` "a replacement, not a description, for the
+    /// content", so what the records were over is gone, and each kind keeps what is still true of
+    /// it:
+    ///
+    /// - **A glyph reads back as the whole replacement** and nothing narrower: any other span would
+    ///   make what a selection or a caret finds there depend on how many characters the cut text
+    ///   happened to hold (ADR 1515). An associated file stays with its graphics objects, and so
+    ///   with the same bytes.
+    /// - **A description goes.** The language, the alternate description or the expansion of a part
+    ///   of the content says nothing of the text that replaces the content, which states its own.
+    ///   That its element was described is forgotten with it ([`Self::forget_replaced_elements`]).
+    /// - **An artifact covers nothing**: the text is the section's, and §14.8.2.2's artifact was the
+    ///   marks inside it.
+    /// - **The first content item that read back anything carries the replacement and the others
+    ///   nothing**, as ADR 2976 has it where one element's replacement covers several items — unless
+    ///   the section is a content item itself or lies in one, whose text it then is. A form's
+    ///   section lies in the item the page drew the form in, which encloses what the form shows.
+    fn restate_replaced(&mut self, replacement: &Replacement<'_>, range: std::ops::Range<usize>) {
+        let since = replacement.records;
+        let nothing = range.start..range.start;
+        let has_item = !self.marking.is_empty();
+        for placed in self.text_layer.iter_mut().skip(since.text_layer) {
             #[cfg(test)]
             super::super::marked::tests::look_at(1);
-            placed.span = from..to;
+            placed.span = range.clone();
+        }
+        for (associated, _) in self.associated.iter_mut().skip(since.associated) {
+            *associated = range.clone();
+        }
+        self.described.truncate(since.described);
+        for artifact in self.artifacts.iter_mut().skip(since.artifacts) {
+            #[cfg(test)]
+            super::super::marked::tests::look_at(1);
+            artifact.range = nothing.clone();
+        }
+        let marked = self.marked.iter_mut().skip(since.marked);
+        let objects = self.object_items.iter_mut().skip(since.object_items);
+        let mut items: Vec<&mut std::ops::Range<usize>> = marked
+            .map(|marked| &mut marked.range)
+            .chain(objects.map(|object| &mut object.range))
+            .collect();
+        // not a repair: which of this reader's own records carries the replacement; where none of
+        // them read anything back, the first does.
+        let carrier = items
+            .iter()
+            .position(|item| item.start < item.end)
+            .unwrap_or(0);
+        for (at, item) in items.iter_mut().enumerate() {
+            **item = if at == carrier && !has_item {
+                range.clone()
+            } else {
+                nothing.clone()
+            };
+        }
+    }
+
+    /// Ends at `end` every range recorded over a readback just cut to it.
+    ///
+    /// Only what was recorded since the last replacement ended can reach past `end`, and that is
+    /// each list's tail, so the ranges before it are not looked at: a page may cut its readback
+    /// once for every section (ADR 9841).
+    fn clamp_ranges(&mut self, end: usize) {
+        fn cut<'r>(ranges: impl Iterator<Item = &'r mut std::ops::Range<usize>>, end: usize) {
+            for range in ranges.take_while(|range| range.end > end) {
+                #[cfg(test)]
+                super::super::marked::tests::look_at(1);
+                *range = range.start.min(end)..end;
+            }
+        }
+        cut(self.text_layer.iter_mut().rev().map(|p| &mut p.span), end);
+        cut(self.described.iter_mut().rev().map(|d| &mut d.range), end);
+        cut(self.artifacts.iter_mut().rev().map(|a| &mut a.range), end);
+        cut(self.marked.iter_mut().rev().map(|m| &mut m.range), end);
+        cut(self.associated.iter_mut().rev().map(|(r, _)| r), end);
+        cut(
+            self.object_items.iter_mut().rev().map(|o| &mut o.range),
+            end,
+        );
+    }
+
+    /// Applies `restate` to every range this page has recorded over the readback.
+    fn each_range(&mut self, restate: impl Fn(&mut std::ops::Range<usize>)) {
+        for placed in &mut self.text_layer {
+            restate(&mut placed.span);
+        }
+        for described in &mut self.described {
+            restate(&mut described.range);
+        }
+        for artifact in &mut self.artifacts {
+            restate(&mut artifact.range);
+        }
+        for marked in &mut self.marked {
+            restate(&mut marked.range);
+        }
+        for (range, _) in &mut self.associated {
+            restate(range);
+        }
+        for object in &mut self.object_items {
+            restate(&mut object.range);
         }
     }
 
@@ -573,27 +699,7 @@ impl Interpreter<'_> {
         self.text = kept;
         let moved =
             |position: usize| position.saturating_sub(removed.partition_point(|&at| at < position));
-        let span = |range: &mut std::ops::Range<usize>| {
-            *range = moved(range.start)..moved(range.end);
-        };
-        for placed in &mut self.text_layer {
-            span(&mut placed.span);
-        }
-        for described in &mut self.described {
-            span(&mut described.range);
-        }
-        for artifact in &mut self.artifacts {
-            span(&mut artifact.range);
-        }
-        for marked in &mut self.marked {
-            span(&mut marked.range);
-        }
-        for (range, _) in &mut self.associated {
-            span(range);
-        }
-        for object in &mut self.object_items {
-            span(&mut object.range);
-        }
+        self.each_range(|range| *range = moved(range.start)..moved(range.end));
     }
 
     /// Leaves the readback's cursor where a glyph of the page's left the pen, which is where
@@ -609,6 +715,31 @@ impl Interpreter<'_> {
             self.text_cursor = Some((to_page.e, to_page.f));
         }
     }
+}
+
+/// Where every record that lies over the readback stood at one moment: how many of each there were.
+#[derive(Debug, Clone, Copy)]
+pub(in crate::content) struct RecordsMark {
+    text_layer: usize,
+    described: usize,
+    artifacts: usize,
+    marked: usize,
+    associated: usize,
+    object_items: usize,
+    replaced_elements: usize,
+    described_elements: usize,
+}
+
+/// One section's §14.9.4 replacement, for [`Interpreter::replace_content`].
+pub(in crate::content) struct Replacement<'r> {
+    /// The text the section states.
+    pub(in crate::content) text: &'r str,
+    /// Where in the readback the section began.
+    pub(in crate::content) starts_at: usize,
+    /// Where the page's records stood when it did.
+    pub(in crate::content) records: RecordsMark,
+    /// Where the last section's replacement ended, where only whitespace can have followed it.
+    pub(in crate::content) follows: Option<usize>,
 }
 
 /// The codes one show operator draws, and the spacing §9.4.4 adds after each: what

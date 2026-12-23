@@ -14,7 +14,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use pdf_syntax::lexer::{Lexer, Token};
-use pdf_syntax::{Dictionary, Document, Name, Object, ObjectId};
+use pdf_syntax::{Dictionary, Document, Name, Object, ObjectId, Site};
 
 use crate::encoding::{self, BaseEncoding, SymbolicEncoding};
 use crate::glyph_names::PERMITTED_ENCODING_NAMES;
@@ -184,11 +184,15 @@ pub fn notdef_reference(font: &LoadedFont, code: Code) -> Option<NotdefReference
 
 /// Whether `font`'s program defines the glyph `code` selects: a glyph other than `.notdef`, and
 /// inside the program's count where `glyphs` states one ([`program_glyph_count`]).
+///
+/// A code whose CID names an index past the program's last glyph selects none, though §9.7.6.3 has
+/// a reader draw CID 0's in its place ([`LoadedFont::names_a_glyph_past_the_program`]).
 #[must_use]
 pub fn defines(font: &LoadedFont, glyphs: Option<u32>, code: Code) -> bool {
-    font.glyph_index(code).is_some_and(|glyph| {
-        glyph != NOTDEF_GLYPH && glyphs.is_none_or(|count| u32::from(glyph) < count)
-    })
+    !font.names_a_glyph_past_the_program(code)
+        && font.glyph_index(code).is_some_and(|glyph| {
+            glyph != NOTDEF_GLYPH && glyphs.is_none_or(|count| u32::from(glyph) < count)
+        })
 }
 
 /// A code whose width the dictionary and the embedded program state differently.
@@ -206,8 +210,14 @@ pub struct WidthDisagreement {
 /// Whether the width `font`'s dictionary states for `code` disagrees with its program's, by more
 /// than [`consistent`] allows — the program's advance first, then an OpenType program's CFF
 /// charstring width.
+///
+/// None for a code whose CID names no glyph of the program: the width stated is that CID's, and the
+/// program states none to compare it with.
 #[must_use]
 pub fn width_disagreement(font: &LoadedFont, code: Code) -> Option<WidthDisagreement> {
+    if font.names_a_glyph_past_the_program(code) {
+        return None;
+    }
     let program = font.program_advance(code)?;
     let stated = font.advance(code);
     if !consistent(stated, program) {
@@ -435,13 +445,17 @@ pub fn type3_encoding(document: &Document, font: &Dictionary) -> Vec<(i64, Strin
     let Some(items) = differences.as_array() else {
         return table.into_iter().collect();
     };
-    let mut code = 0_i64;
+    // §9.6.5.1: "The first character name after the code becomes the name corresponding to that
+    // code." A name before any code therefore corresponds to none.
+    let mut code: Option<i64> = None;
     for item in items {
-        match document.resolve(item) {
-            Object::Integer(next) => code = next,
+        match document.read_as_integer(document.resolve(item), Site::WholeFile) {
+            Object::Integer(next) => code = Some(next),
             Object::Name(name) => {
-                table.insert(code, String::from_utf8_lossy(name.as_bytes()).into_owned());
-                code = code.saturating_add(1);
+                if let Some(at) = code {
+                    table.insert(at, String::from_utf8_lossy(name.as_bytes()).into_owned());
+                    code = Some(at.saturating_add(1));
+                }
             }
             _ => {}
         }
@@ -471,6 +485,18 @@ mod tests {
         // CID 0 -> glyph 0, CID 1 -> glyph 5, CID 2 -> glyph 7.
         let map = [0, 0, 0, 5, 0, 7];
         assert_eq!(present_under_a_map_stream(&map, &[0, 7]), [0, 2]);
+    }
+
+    /// ISO 32000-2 §9.6.5.1: "The first character name after the code becomes the name
+    /// corresponding to that code." The first name here follows no code, and is given to none.
+    #[test]
+    fn a_name_before_the_first_code_of_a_differences_array_has_no_code() {
+        let (document, font) =
+            crate::fixture::font_dictionary("/Encoding << /Differences [/a 65 /b /c] >>");
+        assert_eq!(
+            type3_encoding(&document, &font),
+            [(65, "b".to_owned()), (66, "c".to_owned())]
+        );
     }
 
     #[test]

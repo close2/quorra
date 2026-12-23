@@ -9,41 +9,19 @@ use pdf_render::{ClipId, Transform};
 use crate::content::font::Font;
 use crate::content::overprint::FirstBullet;
 use crate::content::report::{Placed, Presence, Unsupported};
-use crate::content::{GraphicsState, Interpreter};
+use crate::content::{GraphicsState, Interpreter, TextState};
 
 impl Interpreter<'_> {
-    /// Adds one show string's worth of coverage to a font's tally.
+    /// Adds one show string's worth of coverage to the tally of the font it was shown through.
     ///
-    /// Per *string* rather than per glyph, which is not a style choice: the map is keyed by the
-    /// resource name and a lookup per glyph costs **2%** of interpretation on the specification's
-    /// own page, measured by `callgrind_interpret`. The font cannot
-    /// change inside a show string — only `Tf` changes it — so the counts are accumulated in
-    /// three integers and applied once.
-    fn tally_glyph(&mut self, name: &str, counted: Coverage) {
-        // `entry` would take the resource name by value, which is an allocation per show
-        // string whether or not the font is already in the map — **2.2% of interpretation**
-        // on the specification's own page, measured by stubbing this function out. A page
-        // names two or three fonts and shows thousands of strings through them, so the
-        // lookup that allocates is the one that almost never has to.
-        if let Some(entry) = self.glyph_coverage.get_mut(name) {
-            entry.drawn = entry.drawn.saturating_add(counted.drawn);
-            entry.empty = entry.empty.saturating_add(counted.empty);
-            entry.uncovered = entry.uncovered.saturating_add(counted.uncovered);
-            entry.unreached = entry.unreached.saturating_add(counted.unreached);
-            if entry.first_unreached.is_none() {
-                entry.first_unreached = counted.first_unreached;
-            }
-            entry.lost = entry.lost.saturating_add(counted.lost);
-            if entry.shortfall.is_none() {
-                entry.shortfall = counted.shortfall;
-            }
-            entry.refused = entry.refused.saturating_add(counted.refused);
-            if entry.refusal.is_none() {
-                entry.refusal = counted.refusal;
-            }
-        } else {
-            self.glyph_coverage.insert(name.to_owned(), counted);
-        }
+    /// Per *string* rather than per glyph, which is not a style choice: a lookup per glyph costs
+    /// **2%** of interpretation on the specification's own page, measured by
+    /// `callgrind_interpret`. The font cannot change inside a show string — only `Tf` changes
+    /// it — so the counts are accumulated in integers and applied once.
+    fn tally_glyphs(&mut self, text: &TextState, counted: Coverage) {
+        self.glyph_coverage
+            .of(&text.font_origin, &text.font_name)
+            .add(counted);
     }
 
     /// Files `bytes` under the font the text state's survey names, where a survey is being made
@@ -168,13 +146,13 @@ impl Interpreter<'_> {
         }
 
         if show.coverage.drawn > 0 || show.coverage.empty > 0 {
-            self.tally_glyph(&state.text.font_name, show.coverage);
+            self.tally_glyphs(&state.text, show.coverage);
         }
         // Cold: only a font that has drawn `.notdef` for a refused glyph is asked (ADR 4027).
         if let Font::Program(program) = &font
             && program.has_drawn_a_stand_in()
         {
-            self.count_stand_ins(&state.text.font_name, program, &codes);
+            self.count_stand_ins(&state.text, program, &codes);
         }
         self.append_reversed(&show.pieces, show.reversed_quads, show.vertical);
     }
@@ -275,18 +253,18 @@ impl Interpreter<'_> {
         self.list_spent(held) || self.abandoned()
     }
 
-    /// Counts into `name`'s page-wide tally the codes of one show string that drew `.notdef` in
-    /// place of a glyph refused for a defect of the charstring evaluator (A1264, ADR 4027).
+    /// Counts into the page-wide tally of the font `text` selects the codes of one show string that
+    /// drew `.notdef` in place of a glyph refused for a defect of the charstring evaluator (A1264, ADR 4027).
     ///
     /// Out of the glyph loop and behind [`LoadedFont::has_drawn_a_stand_in`], so that a font that
     /// never refused such a glyph costs the show string one load and its glyphs nothing.
     #[cold]
-    fn count_stand_ins(&mut self, name: &str, program: &LoadedFont, codes: &[Code]) {
+    fn count_stand_ins(&mut self, text: &TextState, program: &LoadedFont, codes: &[Code]) {
         for &code in codes {
             let Some(refused) = program.notdef_stand_in(code) else {
                 continue;
             };
-            let entry = self.glyph_coverage.entry(name.to_owned()).or_default();
+            let entry = self.glyph_coverage.of(&text.font_origin, &text.font_name);
             let stand_in = entry.stand_in.get_or_insert_with(|| {
                 Box::new(super::StandIn {
                     codes: 0,
@@ -957,7 +935,7 @@ impl<'a> ShowString<'a> {
         // that they can be paired with their pieces when those are appended backwards.
         let reversed_quads: Vec<[f32; 8]> = Vec::new();
         // One show string's worth of glyph coverage, applied to the font's tally once at the
-        // end: see `tally_glyph` for why it is not applied per code.
+        // end: see `tally_glyphs` for why it is not applied per code.
         let coverage = Coverage::default();
 
         // How far the font's glyphs reach above and below the baseline: Table 120's `/Ascent`

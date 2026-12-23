@@ -260,28 +260,25 @@ impl Program {
             // unmapped code already comes back as `None` and the array below has nothing to say
             // about it. Only the custom form is pre-filled with `.notdef`; see `Self::assigned`.
             let custom = encoding.predefined().is_none();
+            // An array written in neither form the scan reads: the resolved map is all there is, and
+            // a code it sends to a glyph other than the fill's is one the program assigned.
+            let unread = custom && !self.assigned.contains(&true);
             for (code, slot) in builtin.iter_mut().enumerate() {
                 let Ok(code) = u8::try_from(code) else {
                     continue;
                 };
-                // not a repair: an index computation guarded against overflow, this reader's
-                // arithmetic.
-                if custom
-                    && !self
-                        .assigned
-                        .get(usize::from(code))
-                        .copied()
-                        // not a repair: an index lookup in this reader's
-                        // own table of assigned codes.
-                        .unwrap_or(false)
-                {
+                let glyph = encoding.map(code);
+                let assigned = if unread {
+                    glyph.is_some_and(|glyph| glyph != GlyphId::NOTDEF)
+                } else {
+                    self.assigned.get(usize::from(code)) == Some(&true)
+                };
+                if custom && !assigned {
                     continue;
                 }
-                *slot = encoding
-                    .map(code)
-                    // not a repair: a width conversion that declines where the value does not fit;
-                    // nothing is substituted.
-                    .and_then(|glyph| u16::try_from(glyph.to_u32()).ok());
+                // not a repair: a width conversion that declines where the value does not fit;
+                // nothing is substituted.
+                *slot = glyph.and_then(|glyph| u16::try_from(glyph.to_u32()).ok());
             }
         }
 
@@ -305,6 +302,11 @@ impl Program {
             }
         }
         Ok(keyed)
+    }
+
+    /// How many glyphs the program's `CharStrings` dictionary holds.
+    pub(crate) fn glyph_count(&self) -> u32 {
+        self.font.num_glyphs()
     }
 
     /// Every glyph's name, by glyph index, as `read-fonts` orders them.
@@ -486,24 +488,33 @@ fn agrees(exact: f64, rounded: f64) -> bool {
 ///
 /// ISO 32000-2 §9.6.2.1 calls a Type 1 program "a stylised PostScript language program", and the
 /// `/Encoding` array is in the **cleartext** part of it, before `eexec` — which is why this can
-/// be read without decrypting anything. The array is written one assignment per code, in the
-/// shape PostScript gives it:
+/// be read without decrypting anything. The array is written in one of two shapes. The Adobe
+/// Type 1 Font Format's own is a fill of `.notdef` and one assignment per code after it:
 ///
 /// ```text
 /// dup 32 /space put
 /// ```
 ///
-/// so the codes it mentions are the codes it assigns. A program that names a predefined encoding
+/// so the codes it mentions are the codes it assigns. The other is PostScript's literal array,
+/// which `read-fonts` resolves as well:
+///
+/// ```text
+/// /Encoding [ /.notdef /.notdef … /space … ] def
+/// ```
+///
+/// whose elements are the names of codes 0, 1, 2 and on. An element there that is `/.notdef` is
+/// what the fill is in the first shape, a code left without a glyph of its own, so it assigns
+/// nothing (ADR 9711). A program that names a predefined encoding
 /// instead — `/Encoding StandardEncoding def` — mentions no code here, and its caller does not
 /// ask: [`Program::assigned`] says why.
 ///
 /// # What this deliberately does not do
 ///
-/// It does not parse PostScript. It reads `dup <integer> /<name> put` and nothing else, because
+/// It does not parse PostScript. It reads those two shapes and nothing else, because
 /// the only question it answers is *which codes are mentioned* — the name, the glyph and every
 /// other property stay `read-fonts`' answer. A program that builds its encoding by some other
-/// PostScript construction is read as mentioning no codes, which restores exactly the behaviour
-/// this file had before: the resolved map, `.notdef` and all.
+/// PostScript construction is read as mentioning no codes, and [`Program::code_to_glyph`] then
+/// takes the codes `read-fonts`' resolved map sends to a glyph other than `.notdef`.
 ///
 /// The scan stops at `eexec` because everything after it is encrypted and cannot contain the
 /// array. On the load path this is one pass over a header that is a few kilobytes in a real
@@ -521,7 +532,22 @@ fn assigned_codes(data: &[u8]) -> Box<[bool; 256]> {
     // assignment — a `Subrs` entry is `dup <index> <length> RD <binary> NP` — and requiring the
     // `/name put` shape is what makes this one an assignment rather than a guess.
     let mut window: [&[u8]; 4] = [b"", b"", b"", b""];
+    // Inside a literal array, the code the next name is the element for. It ends at the first
+    // token that is no name, which is where `read-fonts` ends it.
+    let mut element: Option<usize> = None;
     for token in tokens {
+        element = match element {
+            Some(code) if token.starts_with(b"/") => {
+                if token != b"/.notdef"
+                    && let Some(slot) = assigned.get_mut(code)
+                {
+                    *slot = true;
+                }
+                code.checked_add(1)
+            }
+            None if token == b"[" && window[3] == b"/Encoding" => Some(0),
+            _ => None,
+        };
         window.rotate_left(1);
         window[3] = token;
         let [keyword, code, name, put] = window;
@@ -967,6 +993,58 @@ pub(crate) mod tests {
             assigned_codes(subrs).iter().filter(|slot| **slot).count(),
             0
         );
+    }
+
+    /// ISO 32000-2 §9.6.5.2: "A Type 1 font's built -in encoding shall be defined by an 'encoding'
+    /// array that is part of the font program". This one is PostScript's literal array: its
+    /// elements are the codes' names in order, so the 66th names code 65.
+    #[test]
+    fn a_literal_encoding_array_assigns_the_codes_it_names() {
+        let mut data = Vec::new();
+        let sparse = b"/Encoding 256 array\n\
+            0 1 255 {1 index exch /.notdef put} for\n\
+            dup 65 /A put\n\
+            readonly def\n";
+        let written = program(&plain_glyph(250), &plain_glyph(500), &[]);
+        let at = written
+            .windows(sparse.len())
+            .position(|window| window == sparse)
+            .expect("the fixture writes the sparse form");
+        let mut literal = String::from("/Encoding [");
+        for code in 0..256 {
+            literal.push_str(if code == 65 { "/A " } else { "/.notdef " });
+        }
+        literal.push_str("] readonly def\n");
+        data.extend_from_slice(&written[..at]);
+        data.extend_from_slice(literal.as_bytes());
+        data.extend_from_slice(&written[at + sparse.len()..]);
+
+        let assigned = assigned_codes(&data);
+        assert!(assigned[65]);
+        assert_eq!(assigned.iter().filter(|slot| **slot).count(), 1);
+        let program = Program::parse(&data).expect("the fixture parses");
+        let keyed = program.code_to_glyph().expect("it names its glyphs");
+        assert_eq!(keyed.builtin[65], Some(glyph_named(&program, "A")));
+        assert_eq!(keyed.builtin[66], None, "`.notdef` assigns no code");
+        assert_eq!(keyed.builtin_names[66].as_deref(), Some(".notdef"));
+    }
+
+    /// An array in neither form the scan reads: `read-fonts` takes a code and a name whatever
+    /// surrounds them, and its resolved map is what the font is read by.
+    #[test]
+    fn an_encoding_array_of_another_form_keeps_the_resolved_map() {
+        let written = program(&plain_glyph(250), &plain_glyph(500), &[]);
+        let (from, to): (&[u8], &[u8]) = (b"dup 65 /A put\n", b"dup 65 /A PUT\n");
+        let at = written
+            .windows(from.len())
+            .position(|window| window == from)
+            .expect("the fixture assigns code 65");
+        let mut data = written;
+        data[at..at + to.len()].copy_from_slice(to);
+        let program = Program::parse(&data).expect("the fixture parses");
+        let keyed = program.code_to_glyph().expect("it names its glyphs");
+        assert_eq!(keyed.builtin[65], Some(glyph_named(&program, "A")));
+        assert_eq!(keyed.builtin[66], None);
     }
 
     #[test]

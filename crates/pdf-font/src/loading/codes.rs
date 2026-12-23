@@ -12,6 +12,30 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
+/// What the embedded program says a glyph is.
+///
+/// Nearly every glyph of nearly every program is one character, which is held without an
+/// allocation of its own; a ligature's name (`f_i`) states several.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum ProgramText {
+    /// One character.
+    Character(char),
+    /// A name's several.
+    Several(Box<str>),
+}
+
+impl ProgramText {
+    /// A glyph name's text, by [`encoding::text_for`].
+    fn of_name(name: &str) -> Option<Self> {
+        let text = encoding::text_for(name)?;
+        let mut characters = text.chars();
+        match (characters.next(), characters.next()) {
+            (Some(only), None) => Some(Self::Character(only)),
+            _ => Some(Self::Several(text.into_boxed_str())),
+        }
+    }
+}
+
 impl LoadedFont {
     /// Splits a PDF string into character codes.
     ///
@@ -302,9 +326,13 @@ impl LoadedFont {
             // the document's own to ask about.
             CodeMapping::Substituted { .. } | CodeMapping::MetricsOnly { .. } => None,
         };
-        match glyph.and_then(|glyph| self.program_characters().get(&glyph).copied()) {
-            Some(character) => {
-                out.push(character);
+        match glyph.and_then(|glyph| self.program_characters().get(&glyph)) {
+            Some(ProgramText::Character(character)) => {
+                out.push(*character);
+                true
+            }
+            Some(ProgramText::Several(text)) => {
+                out.push_str(text);
                 true
             }
             // §9.10.2's closing permission — "a PDF processor may choose a character code of
@@ -362,23 +390,29 @@ impl LoadedFont {
     /// every glyph and deferring it would buy a branch rather than a table walk. The walk
     /// is one pass over the mappings the font states, once per font, and only for a font that
     /// got this far.
-    fn program_characters(&self) -> &BTreeMap<u16, char> {
+    ///
+    /// A `post` name is read by [`encoding::text_for`], as every other glyph name is, so a
+    /// ligature's gives back the characters it joins.
+    fn program_characters(&self) -> &BTreeMap<u16, ProgramText> {
         self.program_by_glyph.get_or_init(|| {
             let Ok(font) = FontRef::new(&self.data) else {
                 return BTreeMap::new();
             };
-            let mut by_glyph = invert_charmap(&font);
+            let mut by_glyph: BTreeMap<u16, ProgramText> = invert_charmap(&font)
+                .into_iter()
+                .map(|(glyph, character)| (glyph, ProgramText::Character(character)))
+                .collect();
             // Resolved once for the face: asking `read-fonts` glyph by glyph would step over
             // every earlier name for each one (ADR 1584).
             let post = PostNames::new(&font);
             let glyphs = font.maxp().map_or(0, |maxp| maxp.num_glyphs());
             for glyph in 0..glyphs {
-                if let Some(character) = post
+                if let Some(text) = post
                     .name(glyph)
                     .filter(|name| !name.is_empty())
-                    .and_then(read_fonts::ps::agl::name_to_char)
+                    .and_then(ProgramText::of_name)
                 {
-                    by_glyph.insert(glyph, character);
+                    by_glyph.insert(glyph, text);
                 }
             }
             by_glyph
@@ -535,34 +569,52 @@ mod tests {
 
     use crate::cmap::Code;
     use crate::loading::LoadedFont;
-    use crate::truetype::truetype_encoding_tests::sfnt;
+    use crate::truetype::truetype_encoding_tests::{post, sfnt};
 
-    /// A (3, 0) subtable in format 4, mapping `0xF001` and `0xF002` to glyphs 1 and 2.
-    ///
-    /// Format 4 because it is one `Charmap` selects; the code table's format 6 fixtures are not.
-    fn symbol_cmap() -> Vec<u8> {
-        let words: [u16; 16] = [
-            4, 32, 0, // format, length, language
-            4, 4, 1, 0, // segCountX2, searchRange, entrySelector, rangeShift
-            0xF002, 0xFFFF, // endCode
-            0,      // reservedPad
-            0xF001, 0xFFFF, // startCode
-            0x1000, 1, // idDelta: 0xF001 + 0x1000 wraps to glyph 1, and 0xFFFF to 0
-            0, 0, // idRangeOffset
-        ];
-        let mut subtable: Vec<u8> = words.iter().flat_map(|word| word.to_be_bytes()).collect();
+    /// A `cmap` of format 4 subtables, each a Windows encoding ID and the first of two consecutive
+    /// keys, which it maps to glyphs 1 and 2.
+    fn cmap_of(subtables: &[(u16, u16)]) -> Vec<u8> {
+        /// A subtable's length in bytes: the sixteen words below.
+        const LENGTH: u16 = 32;
+
+        let count = u16::try_from(subtables.len()).expect("a few subtables");
         let mut table = Vec::new();
-        for word in [0_u16, 1, 3, 0] {
+        for word in [0, count] {
             table.extend_from_slice(&word.to_be_bytes());
         }
-        table.extend_from_slice(&12_u32.to_be_bytes());
-        table.append(&mut subtable);
+        let mut offset = u32::from(count).saturating_mul(8).saturating_add(4);
+        for (encoding, _) in subtables {
+            table.extend_from_slice(&3_u16.to_be_bytes());
+            table.extend_from_slice(&encoding.to_be_bytes());
+            table.extend_from_slice(&offset.to_be_bytes());
+            offset = offset.saturating_add(u32::from(LENGTH));
+        }
+        for (_, first) in subtables {
+            let words: [u16; 16] = [
+                4,
+                LENGTH,
+                0,                       // language
+                4,                       // segCountX2
+                4,                       // searchRange
+                1,                       // entrySelector
+                0,                       // rangeShift
+                first.saturating_add(1), // endCode
+                0xFFFF,
+                0,      // reservedPad
+                *first, // startCode
+                0xFFFF,
+                1_u16.wrapping_sub(*first), // idDelta: the first key wraps to glyph 1
+                1,                          // and 0xFFFF to glyph 0
+                0,                          // idRangeOffset
+                0,
+            ];
+            table.extend(words.iter().flat_map(|word| word.to_be_bytes()));
+        }
         table
     }
 
-    /// A shipped face with its `cmap` replaced by [`symbol_cmap`] and its `post` names dropped, so
-    /// that nothing the program states names glyphs 1 and 2.
-    fn symbol_only_program() -> Vec<u8> {
+    /// A shipped face with its `cmap` and its `post` replaced, or its `post` dropped.
+    fn program(cmap: Vec<u8>, post: Option<Vec<u8>>) -> Vec<u8> {
         let face = include_bytes!("../../../../data/standard-fonts/LiberationSans-Regular.ttf");
         let tables = crate::sfnt::sfnt_tables(face).expect("the face has a table directory");
         let mut kept: Vec<([u8; 4], Vec<u8>)> = tables
@@ -574,23 +626,25 @@ mod tests {
                 (tag, face[*offset..end].to_vec())
             })
             .collect();
-        kept.push((*b"cmap", symbol_cmap()));
+        kept.push((*b"cmap", cmap));
+        kept.extend(post.map(|post| (*b"post", post)));
         kept.sort_by_key(|(tag, _)| *tag);
         sfnt(&kept)
     }
 
-    /// A symbolic `TrueType` font whose `/Differences` names codes 1 and 2, with the program
-    /// above embedded as an `ASCIIHexDecode` stream.
-    fn symbolic_font_naming_h_and_i() -> LoadedFont {
+    /// A symbolic `TrueType` font of codes 1 and 2 with `encoding` in its dictionary and `program`
+    /// embedded as an `ASCIIHexDecode` stream.
+    fn symbolic_font(encoding: &str, program: &[u8]) -> LoadedFont {
         let mut hex = String::new();
-        for byte in symbol_only_program() {
+        for byte in program {
             let _ = write!(hex, "{byte:02X}");
         }
         let objects = [
-            "1 0 obj\n<< /Type /Font /Subtype /TrueType /BaseFont /Fixture /FirstChar 1 \
-             /LastChar 2 /Widths [500 500] /Encoding << /Differences [1 /h /i] >> \
-             /FontDescriptor << /Flags 4 /FontFile2 2 0 R >> >>\nendobj\n"
-                .to_owned(),
+            format!(
+                "1 0 obj\n<< /Type /Font /Subtype /TrueType /BaseFont /Fixture /FirstChar 1 \
+                 /LastChar 2 /Widths [500 500] {encoding} \
+                 /FontDescriptor << /Flags 4 /FontFile2 2 0 R >> >>\nendobj\n"
+            ),
             format!(
                 "2 0 obj\n<< /Filter /ASCIIHexDecode /Length {} >>\nstream\n{hex}>\nendstream\n\
                  endobj\n",
@@ -631,11 +685,48 @@ mod tests {
     /// character (ADR 4263).
     #[test]
     fn a_symbolic_fonts_unselected_name_is_the_character_chosen_where_every_method_fails() {
-        let font = symbolic_font_naming_h_and_i();
+        let font = symbolic_font(
+            "/Encoding << /Differences [1 /h /i] >>",
+            &program(cmap_of(&[(0, 0xF001)]), None),
+        );
         for (code, wanted) in [(1, "h"), (2, "i")] {
             let mut text = String::new();
             assert!(font.text(Code::single_byte(code), &mut text));
             assert_eq!(text, wanted, "code {code}");
         }
+    }
+
+    /// The text `font` gives for `code`, or `None` where it gives none.
+    fn text(font: &LoadedFont, code: u8) -> Option<String> {
+        let mut text = String::new();
+        font.text(Code::single_byte(code), &mut text)
+            .then_some(text)
+    }
+
+    /// A program with a (3, 0) and a (3, 1) subtable draws by the first (ISO 32000-2 §9.6.5.4) and
+    /// says what its glyphs are by the second, whose keys are characters: no `/ToUnicode`, no
+    /// `/Encoding` and no `post` name says anything before it.
+    #[test]
+    fn a_program_with_both_subtables_is_read_back_through_its_unicode_one() {
+        let both = program(cmap_of(&[(0, 0xF001), (1, 0x0416)]), None);
+        let font = symbolic_font("", &both);
+        assert_eq!(font.glyph_index(Code::single_byte(1)), Some(1));
+        assert_eq!(text(&font, 1).as_deref(), Some("\u{416}"));
+        assert_eq!(text(&font, 2).as_deref(), Some("\u{417}"));
+
+        let restated = program(cmap_of(&[(0, 0xF001), (1, 0xF001)]), None);
+        assert_eq!(
+            text(&symbolic_font("", &restated), 1),
+            None,
+            "a (3, 0) subtable's prefixed code is no character wherever it is repeated"
+        );
+    }
+
+    /// A ligature's `post` name gives back the characters it joins, by the Adobe Glyph List
+    /// Specification's reading of an underscore, as the same name in an `/Encoding` does.
+    #[test]
+    fn a_ligatures_post_name_is_every_character_it_joins() {
+        let named = program(cmap_of(&[(0, 0xF001)]), Some(post(2, "f_i")));
+        assert_eq!(text(&symbolic_font("", &named), 2).as_deref(), Some("fi"));
     }
 }

@@ -6,7 +6,7 @@
 
 use std::collections::BTreeSet;
 
-use pdf_syntax::{Dictionary, Document, Object, ObjectId, tree};
+use pdf_syntax::{Dictionary, Document, Object, ObjectId, Site, tree};
 
 use super::{
     Child, MAX_ANCESTRY, MAX_CHILDREN, MAX_DEPTH, MAX_OBJECT_SEARCH, OwnerSearch, PageElements,
@@ -139,7 +139,8 @@ impl Tree {
         // "For a content stream containing marked-content sequences that are content items, the
         // value shall be an array of indirect references to the sequences' parent structure
         // elements."
-        let key = document.get_key(page, "StructParents").as_integer()?;
+        let stated = document.get_key(page, "StructParents");
+        let key = document.integer(&stated, Site::WholeFile)?;
         let items = self.parent_tree_array(document, key)?;
         let mut out = PageElements {
             elements: items
@@ -301,7 +302,7 @@ impl Tree {
                 .is_some_and(|subtype| subtype.as_bytes() == b"Widget")
                 && document
                     .get_key(dict, "StructParent")
-                    .as_integer()
+                    .as_integral()
                     .is_none()
             {
                 out.insert(id);
@@ -538,7 +539,8 @@ impl Tree {
         document: &Document,
         object: &Dictionary,
     ) -> Option<ObjectId> {
-        let key = document.get_key(object, "StructParent").as_integer()?;
+        let stated = document.get_key(object, "StructParent");
+        let key = document.integer(&stated, Site::WholeFile)?;
         self.parent_tree_entry(document, key)?.as_reference()
     }
 
@@ -560,7 +562,8 @@ impl Tree {
     /// words are quoted at [`Self::elements_on_page`] — and its array names elements that are on
     /// this page and reachable no other way.
     fn stream_owners(&self, document: &Document, stream: &Dictionary, out: &mut PageElements) {
-        let Some(key) = document.get_key(stream, "StructParents").as_integer() else {
+        let stated = document.get_key(stream, "StructParents");
+        let Some(key) = document.integer(&stated, Site::WholeFile) else {
             return;
         };
         let Some(items) = self.parent_tree_array(document, key) else {

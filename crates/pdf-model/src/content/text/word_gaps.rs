@@ -66,9 +66,11 @@ pub(in crate::content) struct WordGaps {
     fonts: Vec<Font>,
     /// Every step along a line, in the order the walk measured them.
     pub(super) steps: Vec<Step>,
-    /// Steps known to hold no provisional space, by their places in [`Self::steps`]: what the last
-    /// [`Self::discard_from`] looked at, so that the next one goes past them (ADR 9841).
-    without_space: std::ops::Range<usize>,
+    /// The runs of steps known to hold no provisional space, by their places in [`Self::steps`] and
+    /// in that order: what [`Self::discard_from`] has looked at, so that the next cut goes past
+    /// them. Between two runs stands a step that still held its space when a cut stopped at it; a
+    /// section nested in another stops there, and the outer one passes both (ADR 9841).
+    without_space: Vec<std::ops::Range<usize>>,
     /// The byte of the readback the last inferred separator — a space or a line break — was
     /// written at, for [`Interpreter::cut_replaced`](crate::content::Interpreter::cut_replaced) to tell it from what a section read back.
     pub(super) last_separator: Option<usize>,
@@ -143,8 +145,8 @@ impl WordGaps {
         }
         let mut unseen = self.steps.len();
         loop {
-            if unseen == self.without_space.end {
-                unseen = self.without_space.start;
+            if let Some(known) = self.without_space.pop_if(|known| known.end == unseen) {
+                unseen = known.start;
             }
             let Some(before) = unseen.checked_sub(1) else {
                 break;
@@ -161,7 +163,9 @@ impl WordGaps {
             }
             unseen = before;
         }
-        self.without_space = unseen..self.steps.len();
+        if unseen < self.steps.len() {
+            self.without_space.push(unseen..self.steps.len());
+        }
     }
 
     /// How many steps are held, for a rewind to come back to.
@@ -176,9 +180,15 @@ impl WordGaps {
     /// a byte something else is written to next.
     pub(in crate::content) fn truncate(&mut self, len: usize) {
         self.steps.truncate(len);
-        let known = &mut self.without_space;
-        // not a repair: this reader's own places, held inside the list they are places in.
-        *known = known.start.min(len)..known.end.min(len);
+        while self
+            .without_space
+            .pop_if(|known| known.start >= len)
+            .is_some()
+        {}
+        if let Some(known) = self.without_space.last_mut() {
+            // not a repair: this reader's own place, held inside the list it is a place in.
+            known.end = known.end.min(len);
+        }
         self.last_separator = None;
         self.joins_next_line = false;
         self.run_start = None;

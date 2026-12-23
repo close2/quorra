@@ -135,8 +135,7 @@ pub(super) fn mask_entry(
     // cannot have the loser applied.
     let overridden = document.get_key(dict, "SMask").as_stream().is_some()
         || document
-            .get_key(dict, "SMaskInData")
-            .as_integer()
+            .integer_key(dict, "SMaskInData")
             .is_some_and(|value| value != 0);
     if overridden {
         return MaskEntry::Overridden;
@@ -280,7 +279,7 @@ fn colour_key_entry(
     let values: Vec<i64> = items
         .iter()
         .map(|item| document.resolve(item))
-        .filter_map(|item| item.as_integer())
+        .filter_map(|item| document.integer(&item, pdf_syntax::Site::WholeFile))
         .collect();
     if values.len() != components.saturating_mul(2) {
         return MaskEntry::Unusable(format!(
@@ -299,8 +298,7 @@ fn colour_key_entry(
         .and_then(|codec| codec_depth(codec.as_bytes()));
     let bits = jpx_bits.or(codec_bits).unwrap_or_else(|| {
         let stated = document
-            .get_key(dict, "BitsPerComponent")
-            .as_integer()
+            .integer_key(dict, "BitsPerComponent")
             .and_then(|bits| u32::try_from(bits).ok());
         if stated.is_none() {
             document.record_repair(
@@ -462,7 +460,7 @@ pub(super) fn codec_depth(codec: &[u8]) -> Option<u32> {
 /// value that disagrees is the file's departure, recorded rather than absorbed; an absent one is
 /// not, since the codec states the depth.
 pub(super) fn note_contradicted_depth(document: &Document, dict: &Dictionary, delivered: u32) {
-    let stated = document.get_key(dict, "BitsPerComponent").as_integer();
+    let stated = document.integer_key(dict, "BitsPerComponent");
     if stated.is_some_and(|stated| stated != i64::from(delivered)) {
         document.record_repair(
             &crate::repair::IMAGE_DEPTH_CONTRADICTS_CODEC,
@@ -658,7 +656,7 @@ pub fn short_of_its_grid(
     let (bits, components) = if is_mask {
         (1usize, 1usize)
     } else {
-        let stated = document.get_key(dict, "BitsPerComponent").as_integer();
+        let stated = document.integer_key(dict, "BitsPerComponent");
         if stated.is_none() {
             document.record_repair(
                 &crate::repair::IMAGE_DEPTH_ABSENT,
@@ -751,7 +749,7 @@ pub fn ccitt_bound_below_its_height(document: &Document, stream: &Stream) -> Opt
         return None;
     }
     // not a repair: an unreadable entry yields no report, and no value is substituted.
-    let rows = u32::try_from(document.get_key(parms, "Rows").as_integer()?).ok()?;
+    let rows = u32::try_from(document.integer_key(parms, "Rows")?).ok()?;
     (rows > 0 && rows < height).then(|| {
         format!(
             "its /EndOfBlock is false and /Rows {rows} stops the filter short of the {height} \
@@ -780,8 +778,7 @@ pub fn ccitt_bound_below_its_height(document: &Document, stream: &Stream) -> Opt
 pub fn overrides_graphics_state_mask(document: &Document, dict: &Dictionary) -> bool {
     !matches!(document.get_key(dict, "SMask"), Object::Null)
         || document
-            .get_key(dict, "SMaskInData")
-            .as_integer()
+            .integer_key(dict, "SMaskInData")
             .is_some_and(|value| value != 0)
         || (!matches!(document.get_key(dict, "Mask"), Object::Null) && !stencil(document, dict))
 }

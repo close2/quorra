@@ -14,6 +14,7 @@ use std::sync::Arc;
 use pdf_syntax::walk::WALK_ENTRIES;
 use pdf_syntax::{Allowance, Depth, Dictionary, Document, Mode, Object, Visit, Walk};
 use skrifa::FontRef;
+use skrifa::raw::TableProvider;
 
 use crate::cff::CodeToGlyph;
 use crate::cmap::CMap;
@@ -21,6 +22,7 @@ use crate::loading::FontError;
 use crate::predefined;
 use crate::program::Program;
 use crate::tounicode::ToUnicode;
+use crate::type1;
 
 /// How a `CIDFont` turns a CID into a glyph index (ISO 32000-2 §9.7.4.2).
 ///
@@ -41,7 +43,7 @@ pub(crate) enum CidToGlyph {
     /// And a CFF program whose Top DICT carries no `CIDFont` operators (§9.7.4.2):
     ///
     /// > The CIDs shall be used directly as GID values
-    Identity,
+    Identity(Held),
     /// A CID-keyed CFF's charset, inverted (§9.7.4.2).
     ///
     /// > The CIDs shall be used to determine the GID value for the glyph procedure using the
@@ -51,19 +53,85 @@ pub(crate) enum CidToGlyph {
     ///
     /// > the glyph index for a particular CID value c shall be a 2-byte value stored in bytes
     /// > 2 × 𝑐 and 2 × 𝑐 + 1 , where the first byte shall be the high-order byte.
-    Stream(Arc<[u8]>),
+    Stream(Arc<[u8]>, Held),
+}
+
+/// How many glyphs the descendant's program holds, which is what says whether a CID's glyph
+/// exists.
+///
+/// ISO 32000-2 §9.7.6.3 begins with "a CID for which no such glyph exists in the descendant
+/// `CIDFont`". A charset lists the glyphs there are; the identity and a `/CIDToGIDMap` stream are
+/// arithmetic, and name an index whether or not the program has one there.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Held(pub(crate) Option<u32>);
+
+impl Held {
+    /// The count `program` states, or none where it states none this reader can read, which
+    /// leaves every index to the drawing step to refuse.
+    ///
+    /// `cff` is the program's `CFF ` table or the bare program itself, whose `CharStrings` INDEX
+    /// is what its glyphs are drawn from. A `glyf` program's glyphs are the ones `maxp` counts, and
+    /// any its `loca` places beyond that: a glyph the program describes exists, though `maxp`
+    /// understates it (ADR 9710).
+    fn by(
+        program: Program,
+        data: &[u8],
+        cff: Option<&[u8]>,
+        type1: Option<&type1::Program>,
+    ) -> Self {
+        if let Some(cff) = cff {
+            // not a repair: a CFF that does not open is refused by `cid_to_glyph` before this.
+            return Self(crate::cff::glyph_count(cff).ok());
+        }
+        match program {
+            Program::Sfnt => {
+                // not a repair: a program that states no count bounds nothing here, and what it
+                // draws is the outline reader's answer.
+                let font = FontRef::new(data).ok();
+                let counted = font
+                    .as_ref()
+                    .and_then(|font| font.maxp().ok())
+                    .map(|maxp| u32::from(maxp.num_glyphs()));
+                // not a repair: `maxp`'s count stands alone where `loca` cannot be read.
+                let placed = font
+                    .as_ref()
+                    .and_then(|font| font.loca(None).ok())
+                    .and_then(|loca| u32::try_from(loca.len()).ok());
+                Self(counted.max(placed))
+            }
+            Program::Type1 => Self(type1.map(type1::Program::glyph_count)),
+            Program::BareCff => Self(None),
+        }
+    }
+
+    /// `glyph`, where the program holds one at that index.
+    fn holds(self, glyph: u16) -> Option<u16> {
+        self.0
+            .is_none_or(|count| u32::from(glyph) < count)
+            .then_some(glyph)
+    }
 }
 
 impl CidToGlyph {
-    /// The glyph index a CID selects, or `None` where the `CIDFont` has none for it.
+    /// The glyph index a CID selects, or `None` where the `CIDFont` has none for it: a CID the
+    /// route reaches no index for, and one whose index is past the program's last glyph.
     pub(crate) fn glyph(&self, cid: u32) -> Option<u16> {
+        let index = self.index(cid)?;
+        match self {
+            Self::Identity(held) | Self::Stream(_, held) => held.holds(index),
+            Self::Charset(_) => Some(index),
+        }
+    }
+
+    /// The glyph index the route names for a CID, whether or not the program holds a glyph there.
+    pub(crate) fn index(&self, cid: u32) -> Option<u16> {
         match self {
             // Glyph indices are 16 bits wide, so a larger CID cannot name one.
             // not a repair: a CID wider than a glyph index names no glyph, and the caller is told
             // so.
-            Self::Identity => u16::try_from(cid).ok(),
+            Self::Identity(_) => u16::try_from(cid).ok(),
             Self::Charset(by_cid) => by_cid.get(&u16::try_from(cid).ok()?).copied(),
-            Self::Stream(bytes) => {
+            Self::Stream(bytes, _) => {
                 let at = usize::try_from(cid).ok()?.checked_mul(2)?;
                 let pair = bytes.get(at..at.checked_add(2)?)?;
                 let (Some(&high), Some(&low)) = (pair.first(), pair.get(1)) else {
@@ -178,7 +246,8 @@ pub fn composite_cmap(
     // `read_cmap` reads the file's `usecmap` where `/UseCMap` is silent (ADR 9802). An entry of
     // another type, or neither 0 nor 1, is read as the nearer mode. Both are `WMODE_UNUSABLE`.
     let stated = encoding.as_stream().map_or(Object::Null, |stream| {
-        document.get_key(&stream.dict, "WMode")
+        let value = document.get_key(&stream.dict, "WMode");
+        document.read_as_integer(value, crate::repair::site(&stream.dict, "WMode"))
     });
     let dictionary_wmode = match stated {
         Object::Null => {
@@ -364,6 +433,7 @@ pub(crate) fn cid_to_glyph(
     descendant: &Dictionary,
     data: &[u8],
     program: Program,
+    type1: Option<&type1::Program>,
     name: &str,
 ) -> Result<CidToGlyph, FontError> {
     // A CFF, bare or wrapped. `read` reports whether the Top DICT uses CIDFont operators,
@@ -400,11 +470,11 @@ pub(crate) fn cid_to_glyph(
         // the page came out as mojibake with nothing reported.
         Program::Type1 => None,
     };
-    if let Some(cff) = cff {
+    if let Some(cff) = &cff {
         // A bare CFF has already been read once, to decide it was one; a wrapped one is read
         // here for the first time. Either way a program this crate cannot parse is a font it
         // cannot draw, so the error is propagated rather than falling through to the identity.
-        let read = CodeToGlyph::read(&cff).map_err(|e| FontError::Malformed {
+        let read = CodeToGlyph::read(cff).map_err(|e| FontError::Malformed {
             name: name.to_owned(),
             detail: e.to_string(),
         })?;
@@ -413,12 +483,13 @@ pub(crate) fn cid_to_glyph(
         }
     }
 
+    let held = Held::by(program, data, cff.as_deref(), type1);
     Ok(match document.get_key(descendant, "CIDToGIDMap") {
         // Absent, or `Identity`: the CID is the glyph index. A producer that omits the entry
         // has said nothing to prefer over the identity — which is also what §9.7.5.2 describes
         // for `Identity-H` with an embedded `TrueType` program.
-        Object::Null => CidToGlyph::Identity,
-        Object::Name(map) if map == "Identity" => CidToGlyph::Identity,
+        Object::Null => CidToGlyph::Identity(held),
+        Object::Name(map) if map == "Identity" => CidToGlyph::Identity(held),
         Object::Name(other) => {
             return Err(FontError::UnsupportedEncoding {
                 name: name.to_owned(),
@@ -455,7 +526,7 @@ pub(crate) fn cid_to_glyph(
             // not a repair: a bound of this reader's (`MAX_MAP`) applied to the stream's length,
             // not a value the file states.
             let kept = bytes.get(..bytes.len().min(MAX_MAP)).unwrap_or(&bytes);
-            CidToGlyph::Stream(Arc::from(kept))
+            CidToGlyph::Stream(Arc::from(kept), held)
         }
     })
 }

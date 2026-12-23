@@ -125,11 +125,14 @@ impl LoadedFont {
                 })?;
                 // A CID-keyed program has no glyph names for `/Encoding` to address, and
                 // §9.7.4.2 puts one in a *composite* font, so a simple font naming one is
-                // malformed rather than unsupported.
+                // malformed rather than unsupported, and a caller draws it with a substitute as
+                // it does every program that cannot be read (ADR 2870).
                 let CodeToGlyph::Named(keyed) = cff else {
-                    return Err(FontError::UnsupportedEncoding {
+                    return Err(FontError::Malformed {
                         name: name.to_owned(),
-                        encoding: "CID-keyed CFF in a simple font".to_owned(),
+                        detail: "the program is a CID-keyed CFF, which names no glyph for a \
+                                 simple font's encoding"
+                            .to_owned(),
                     });
                 };
                 let (table, resolved, by_program) =
@@ -390,7 +393,7 @@ impl LoadedFont {
         } else {
             CodeMapping::Composite {
                 cmap: Box::new(cmap),
-                glyphs: cid_to_glyph(document, &descendant, &data, program, name)?,
+                glyphs: cid_to_glyph(document, &descendant, &data, program, type1.as_ref(), name)?,
             }
         };
 

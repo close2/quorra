@@ -523,7 +523,7 @@ impl Interpreter<'_> {
             }
         };
 
-        match self.document.get_key(&dict, "PatternType").as_integer() {
+        match self.document.integer_key(&dict, "PatternType") {
             Some(1) => {
                 return self
                     .tiling(&label, &object, source, &dict, tint, state, fill)

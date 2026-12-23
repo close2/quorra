@@ -36,10 +36,11 @@ use crate::reference::Supply;
 pub use crate::transfer::Transfer;
 use colour::{BlackPoint, Intent, output_intent_space};
 use ext_gstate::TransferState;
-use font::{Font, FontKey};
+use font::{Font, FontKey, FontOrigin};
+use marked::ElementsMet;
 use overprint::ProcessTints;
 use pattern::{PatternInitial, PatternPaint};
-use text::Coverage;
+use text::FontAccounts;
 use transparency::{PagePress, Readings, page_blending_space, page_cmyk_group, page_press};
 
 pub(crate) use ext_gstate::resources_blend;
@@ -342,6 +343,9 @@ struct TextState {
     font: Option<Font>,
     /// The `/Font` resource name `Tf` last selected, for a report that has to name it.
     font_name: String,
+    /// Which font of the file [`Self::font`] is, which its resource name does not say: §7.8.3
+    /// scopes the name to the dictionary that defines it.
+    font_origin: FontOrigin,
     /// The font the last `Tf` named, as its resource dictionary holds it — kept only while a
     /// [`Survey`] is being made, so that a show is filed under the dictionary rather than under
     /// the loaded program, which knows no object. `None` costs every other reading one word per
@@ -382,6 +386,7 @@ impl Default for TextState {
         Self {
             font: None,
             font_name: String::new(),
+            font_origin: FontOrigin::default(),
             surveyed_font: None,
             owed_font_report: None,
             size: 0.0,
@@ -1756,7 +1761,7 @@ impl<'a> Interpreter<'a> {
             notes_raised: 0,
             text_operations: 0,
             segments_without_a_current_point: 0,
-            glyph_coverage: BTreeMap::new(),
+            glyph_coverage: FontAccounts::default(),
             glyphs: 0,
             codes_without_a_glyph: 0,
             codes_reaching_a_blank_glyph: 0,
@@ -1774,8 +1779,8 @@ impl<'a> Interpreter<'a> {
             references,
             text: String::new(),
             described: Vec::new(),
-            replaced_elements: BTreeSet::new(),
-            described_elements: BTreeSet::new(),
+            replaced_elements: ElementsMet::default(),
+            described_elements: ElementsMet::default(),
             structure_deferred: std::cell::Cell::new(false),
             artifacts: Vec::new(),
             marked: Vec::new(),
@@ -2241,7 +2246,7 @@ struct Checkpoint {
     /// the whole page, and a page whose content half drew a font's glyphs and whose annotation
     /// half draws none of them must not report the font as blank. That report is why this is a
     /// checkpoint of the interpreter rather than a merge of two interpretations.
-    glyph_coverage: BTreeMap<String, Coverage>,
+    glyph_coverage: FontAccounts,
     /// See [`Interpretation::glyphs`].
     glyphs: usize,
     /// See [`Interpretation::codes_without_a_glyph`].
@@ -2267,9 +2272,9 @@ struct Checkpoint {
     /// See [`Interpretation::described`].
     described: Vec<crate::accessibility::Described>,
     /// See [`Interpreter::replaced_elements`].
-    replaced_elements: BTreeSet<ObjectId>,
+    replaced_elements: ElementsMet,
     /// See [`Interpreter::described_elements`].
-    described_elements: BTreeSet<ObjectId>,
+    described_elements: ElementsMet,
     /// See [`Interpretation::structure_deferred`].
     structure_deferred: bool,
     /// See [`Interpretation::artifacts`].
@@ -2646,7 +2651,7 @@ fn report_glyph_coverage(interpreter: &mut Interpreter<'_>) {
     // for a code that reached no glyph whether or not §9.10.2 could also *name* it, because a
     // font whose codes reach no glyph *and* no character otherwise draws a blank page with
     // nothing to report it. `text.rs` divides that branch on the glyph (ADR 0520).
-    for (name, coverage) in std::mem::take(&mut interpreter.glyph_coverage) {
+    for (name, coverage) in std::mem::take(&mut interpreter.glyph_coverage).into_named() {
         // The one kind of empty outline with a known reason: a glyph the program's repair could
         // not supply (ADR 0808). Said whether or not the font drew anything else, because a
         // page that shows such a glyph is short of it either way, and said once per font with
@@ -3209,7 +3214,7 @@ struct Interpreter<'a> {
     /// [`Unsupported::UndefinedCurrentPoint`]. Counted rather than noted per occurrence for the
     /// same reason `text_operations` is: `issue6342.pdf` states thirteen of them on one page.
     segments_without_a_current_point: usize,
-    /// Per font resource name, what its codes got out of its program. Drained into one report
+    /// Per font, what the page's codes got out of its program. Drained into one report
     /// per font at the end of the page.
     ///
     /// **The condition is "drew none", and it was narrowed to that by measurement.** Reporting
@@ -3219,7 +3224,7 @@ struct Interpreter<'a> {
     /// draws *nothing* is the case where a page is blank and nobody is told, which is
     /// `issue8372.pdf`, and it is the same condition the simple-font path applies at load time:
     /// "the face draws none of the codes the document declares".
-    glyph_coverage: BTreeMap<String, Coverage>,
+    glyph_coverage: FontAccounts,
     /// Glyphs that marked the page; see [`Interpretation::glyphs`].
     glyphs: usize,
     /// Codes shown that reached no glyph; see `Interpretation::codes_without_a_glyph`.
@@ -3442,11 +3447,11 @@ struct Interpreter<'a> {
     described: Vec<crate::accessibility::Described>,
     /// The structure elements whose `/ActualText` this page's readback already carries, so that
     /// §14.9.4's substitution for an element's enclosed content is made once.
-    replaced_elements: BTreeSet<ObjectId>,
+    replaced_elements: ElementsMet,
     /// The structure elements whose `/Alt` or `/E` this page's speech already carries, so that
     /// §14.9.3's description — "a complete (or whole) word or phrase substitution for the current
     /// element" — is spoken once over all the element encloses (ADR 3625).
-    described_elements: BTreeSet<ObjectId>,
+    described_elements: ElementsMet,
     /// Whether a marked-content sequence named a structure element whose §14.9 statements this
     /// reading left unread, under [`crate::view::ViewState::set_structure_deferred`]: what makes
     /// [`Interpretation::structure_deferred`]. A cell because [`Self::accessibility`] reads.

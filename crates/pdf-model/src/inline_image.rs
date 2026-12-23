@@ -746,13 +746,10 @@ fn unfiltered_length(document: &Document, dict: &Dictionary) -> Option<usize> {
         // (`model/image-depth-absent`) when it decodes. Here it only predicts where `EI` stands,
         // and a prediction the data does not confirm is searched past and logged by `scan` as the
         // extent's own repair.
-        let bits = usize::try_from(
-            document
-                .get_key(dict, "BitsPerComponent")
-                .as_integer()
+        let bits = usize::try_from(document
+                .integer_key(dict, "BitsPerComponent")
                 // not a repair: a prediction the bytes confirm, or `scan` logs, as said above.
-                .unwrap_or(8),
-        )
+                .unwrap_or(8))
         .ok()?;
         let space = document.get_key(dict, "ColorSpace");
         // The resource lookup has already happened, so nothing here names anything outside

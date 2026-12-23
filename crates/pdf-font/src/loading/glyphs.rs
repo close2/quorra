@@ -126,6 +126,23 @@ impl LoadedFont {
         }
     }
 
+    /// Whether a code's own CID is sent to a glyph index the program holds no glyph at.
+    ///
+    /// ISO 32000-2 §9.7.6.3 then draws another CID's glyph, as [`Self::drawn_cid`] says. A check of
+    /// what the *file* states asks this instead: the file names a glyph its program does not define,
+    /// whatever a reader draws for it.
+    #[must_use]
+    pub fn names_a_glyph_past_the_program(&self, code: Code) -> bool {
+        match &self.mapping {
+            CodeMapping::Composite { cmap, glyphs } => cmap
+                .cid(code)
+                .is_some_and(|cid| glyphs.index(cid).is_some() && glyphs.glyph(cid).is_none()),
+            CodeMapping::Named(_)
+            | CodeMapping::Substituted { .. }
+            | CodeMapping::MetricsOnly { .. } => false,
+        }
+    }
+
     /// The CID whose glyph a composite font draws for a code, once ISO 32000-2 §9.7.6.3's
     /// fallbacks are taken in the order [`Self::glyph_index`] takes them.
     ///
@@ -265,10 +282,12 @@ fn composite_selection(cmap: &CMap, glyphs: &CidToGlyph, code: Code) -> Option<(
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+    use std::sync::Arc;
 
     use super::composite_selection;
     use crate::cmap::CMap;
-    use crate::composite::CidToGlyph;
+    use crate::composite::{CidToGlyph, Held};
+    use crate::loading::LoadedFont;
 
     /// One-byte codes; `<41>` maps to CID 5, and a notdef range sends every code to CID 7.
     const CMAP: &[u8] = b"
@@ -329,6 +348,74 @@ mod tests {
             composite_selection(&cmap, &holding(&[0, 5, 7]), cmap.next_code(b"B")),
             Some((7, 107)),
             "a code with no character mapping goes to its notdef mapping"
+        );
+    }
+
+    /// The clause asks whether the *program* has the glyph, and the identity and a `/CIDToGIDMap`
+    /// stream name an index whether or not it does. [`CMAP`] sends `A` to CID 5 and every code's
+    /// notdef mapping to CID 7, so a program of six glyphs has the first and not the second, and one
+    /// of eight whose map sends CID 5 past its end has the second and not the first.
+    #[test]
+    fn a_cid_past_the_programs_last_glyph_has_no_glyph() {
+        let cmap = CMap::parse(CMAP, None);
+        let mapped = cmap.next_code(b"A");
+        let selected = |glyphs: &CidToGlyph, code| composite_selection(&cmap, glyphs, code);
+
+        let six = CidToGlyph::Identity(Held(Some(6)));
+        assert_eq!(selected(&six, mapped), Some((5, 5)));
+        assert_eq!(
+            selected(&six, cmap.next_code(b"B")),
+            Some((0, 0)),
+            "neither the code's CID nor its notdef mapping's has a glyph"
+        );
+        let three = CidToGlyph::Identity(Held(Some(3)));
+        assert_eq!(selected(&three, mapped), Some((0, 0)));
+        let uncounted = CidToGlyph::Identity(Held(None));
+        assert_eq!(selected(&uncounted, mapped), Some((5, 5)));
+
+        // CIDs 0 to 7 as themselves, but CID 5 as glyph 9.
+        let map: Vec<u8> = [0_u16, 1, 2, 3, 4, 9, 6, 7]
+            .iter()
+            .flat_map(|glyph| glyph.to_be_bytes())
+            .collect();
+        let eight = CidToGlyph::Stream(Arc::from(map), Held(Some(8)));
+        assert_eq!(
+            selected(&eight, mapped),
+            Some((7, 7)),
+            "a map entry past the program's end is a CID with no glyph"
+        );
+    }
+
+    /// The same, through a whole font: `/Identity-H` over a `TrueType` descendant whose
+    /// `/CIDToGIDMap` is `Identity`, shown a code far past the count its `maxp` states. No notdef
+    /// mapping exists under `Identity-H`, so what is drawn is CID 0's glyph.
+    #[test]
+    fn a_font_draws_cid_0_for_a_code_past_its_programs_last_glyph() {
+        let face = include_bytes!("../../../../data/standard-fonts/LiberationSans-Regular.ttf");
+        let mut program = format!("4 0 obj\n<< /Length {} >>\nstream\n", face.len()).into_bytes();
+        program.extend_from_slice(face);
+        program.extend_from_slice(b"\nendstream\nendobj\n");
+        let (document, dict) = crate::fixture::document_of(&[
+            b"1 0 obj\n<< /Type /Font /Subtype /Type0 /BaseFont /Fixture \
+              /Encoding /Identity-H /DescendantFonts [2 0 R] >>\nendobj\n",
+            b"2 0 obj\n<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Fixture \
+              /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> \
+              /CIDToGIDMap /Identity /FontDescriptor 3 0 R >>\nendobj\n",
+            b"3 0 obj\n<< /Type /FontDescriptor /FontName /Fixture /Flags 4 \
+              /Ascent 1000 /Descent 0 /FontFile2 4 0 R >>\nendobj\n",
+            &program,
+        ]);
+        let font = LoadedFont::load(&document, &dict, "F1").expect("the fixture loads");
+        let codes = font.decode(&[0x00, 0x24, 0xFF, 0xF0]);
+        let [held, past] = codes[..] else {
+            panic!("two-byte codes, two of them: {codes:?}");
+        };
+        assert_eq!(font.glyph_index(held), Some(0x24));
+        assert_eq!(font.glyph_index(past), Some(crate::NOTDEF_GLYPH));
+        assert_eq!(font.drawn_cid(past), Some(0));
+        assert!(
+            font.outline(past).is_some(),
+            "the program's .notdef is a box"
         );
     }
 }

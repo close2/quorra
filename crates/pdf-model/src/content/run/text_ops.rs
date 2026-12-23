@@ -7,7 +7,7 @@ use super::operands::{FlatArray, integer_at, matrix_from, name_at, number_at, st
 use pdf_render::Transform;
 use pdf_syntax::{Dictionary, Object};
 
-use crate::content::font::Font;
+use crate::content::font::{Font, FontOrigin};
 
 use crate::content::reader::Operator;
 use crate::content::report::{
@@ -126,7 +126,10 @@ impl Interpreter<'_> {
                 // or leaves what it does not state unset — never the previous font's size under
                 // the new font, which nothing in the file states (ADR 0303, ADR 3355).
                 if let Some(name) = name_at(operands, 0) {
-                    (state.text.font, state.text.owed_font_report) = self.font(resources, &name);
+                    let selected = self.font(resources, &name);
+                    state.text.font = selected.font;
+                    state.text.font_origin = selected.origin;
+                    state.text.owed_font_report = selected.owed;
                     // What the font holds is a line of the page's resident account; a font
                     // that passes its total stops the run at the next operator (ADR 4487).
                     if let Some(font) = state.text.font.clone() {
@@ -138,6 +141,7 @@ impl Interpreter<'_> {
                     state.text.font_name = String::from_utf8_lossy(name.as_bytes()).into_owned();
                 } else {
                     state.text.font = None;
+                    state.text.font_origin = FontOrigin::default();
                     state.text.owed_font_report = None;
                     state.text.font_name.clear();
                 }

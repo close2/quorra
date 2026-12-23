@@ -44,7 +44,7 @@ mod tables;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use pdf_syntax::{Dictionary, Document, Name, Object, ObjectId, tree};
+use pdf_syntax::{Dictionary, Document, Name, Object, ObjectId, Site, tree};
 
 pub use inline::{InlineStatements, TextDecoration, TextPosition};
 
@@ -93,7 +93,9 @@ impl ParentTree {
     /// missing any of them has no structure for this page, which is not an error.
     #[must_use]
     pub fn for_page(document: &Document, page: &Dictionary) -> Self {
-        let Some(key) = document.get_key(page, "StructParents").as_integer() else {
+        // The page's dictionary comes without its object, so a repair in it is the file's.
+        let stated = document.get_key(page, "StructParents");
+        let Some(key) = document.integer(&stated, Site::WholeFile) else {
             return Self::default();
         };
         let Ok(catalog) = document.catalog() else {
@@ -379,7 +381,9 @@ impl Tree {
     /// instrument.
     fn child(document: &Document, entry: &Object, page: Option<ObjectId>) -> Option<Child> {
         let resolved = document.resolve(entry);
-        if let Some(mcid) = resolved.as_integer() {
+        // not a repair: where a repair is logged, for a kid written directly in its element.
+        let site = entry.as_reference().map_or(Site::WholeFile, Site::Object);
+        if let Some(mcid) = document.integer(&resolved, site) {
             // §14.7.5.2 on the bare-integer form: it "may be done in the common case where the
             // marked-content sequence is contained in the content stream of the page that is
             // specified in the Pg entry of the structure element dictionary". So an integer names
@@ -399,7 +403,7 @@ impl Tree {
             // Table 357: a marked-content reference names the sequence and may move both the
             // page and the stream it lives in.
             Some(b"MCR") => Some(Child::MarkedContent {
-                mcid: document.get_key(&dict, "MCID").as_integer()?,
+                mcid: document.integer(&document.get_key(&dict, "MCID"), site)?,
                 page: dict.get("Pg").and_then(Object::as_reference).or(page),
                 // The *reference*, like `/Pg` above and for the same reason: Table 357 makes
                 // `/Stm` an indirect reference, and what identifies a content stream is which
@@ -3035,7 +3039,7 @@ pub fn annotation_languages(document: &Document, page: &Dictionary) -> BTreeMap<
             continue;
         };
         if let Object::String(bytes) = document.get_key(&dict, "Lang") {
-            let tag = document.text_string(&bytes, pdf_syntax::Site::WholeFile);
+            let tag = document.text_string(&bytes, Site::WholeFile);
             out.insert(object, tag);
         }
     }
@@ -3938,7 +3942,7 @@ fn enclosing_unremembered(
 fn text_entry(document: &Document, element: &Dictionary, key: &str) -> Option<String> {
     match document.get_key(element, key) {
         Object::String(bytes) => {
-            let text = document.text_string(&bytes, pdf_syntax::Site::WholeFile);
+            let text = document.text_string(&bytes, Site::WholeFile);
             (!text.is_empty()).then_some(text)
         }
         _ => None,

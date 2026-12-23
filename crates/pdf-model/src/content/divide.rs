@@ -1289,7 +1289,7 @@ struct Readback {
     text: String,
     text_layer: Vec<super::Placed>,
     word_gaps: super::text::WordGaps,
-    glyph_coverage: std::collections::BTreeMap<String, super::Coverage>,
+    glyph_coverage: super::FontAccounts,
     glyphs: usize,
     codes_without_a_glyph: usize,
     codes_reaching_a_blank_glyph: usize,
