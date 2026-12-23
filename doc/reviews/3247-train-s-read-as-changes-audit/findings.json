@@ -1,0 +1,115 @@
+[
+  {
+    "id": "3247-C01",
+    "kind": "correctness",
+    "severity": "medium",
+    "principle": "2 round 3227 (new)",
+    "summary": "In the quorra window, with a continuous page layout, a word found within the find bar's height of the top of any page but the first is scrolled down by a step that carries the view into the row before. The current page becomes the page before, and the next Enter starts there from offset 0 and finds the same word, or an earlier one, again: 'next' never gets past it. The page also turns back, with its page events. The comment, ADR 9770 and the record say only a word at the top of the first page is an exception; in SinglePage a word at the top of any page stays under the bar, because the scroll clamps at 0.",
+    "code": [
+      "crates/viewer-ui/src/bin/quorra/find.rs:180-204",
+      "crates/viewer-core/src/layout.rs:385-388 (a negative scroll goes to the previous row)",
+      "crates/viewer-core/src/viewer/search.rs:41-58 (a search starts after the selection only where that is on the current page)",
+      "crates/viewer-core/src/viewer/layout.rs:284-287 (the core's guard against exactly this, which the window's own scroll undoes)"
+    ],
+    "source": "viewer/layout.rs:284: 'The page found on is the current one, and its row stays so: the room left above a word on its first line would otherwise carry a continuous view back into the row before.' ADR 9770.",
+    "failing_test": "Headless, in the quorra window's search tests: three pages in OneColumn, the word on each page's first line (baseline 195 of 200), the find bar open. Press Enter three times; the page of the word found must be 0, 1, 2 and CurrentPage must be that page each time.",
+    "change": "Clear the bar without leaving the row: hold the step to the page's own top (the guard the core uses), or give the core the covered height so that it settles once. State the exception as it is, a word at the top of any page.",
+    "fix_group": "F1: crates/viewer-ui/src/bin/quorra/find.rs and its tests",
+    "execution": "Nothing was built or run; the evidence is the code read at the lines given.",
+    "remaining": "Whether a word that stays under the bar is acceptable in SinglePage, or the bar should have a band of its own as in the toolkits, is a choice for the fix round."
+  },
+  {
+    "id": "3247-C02",
+    "kind": "correctness",
+    "severity": "medium",
+    "principle": "5 (ISO 32000-2 Table 147); in Qt a regression of round 3227, in GTK older",
+    "summary": "A document that opens full screen and asks for its outline on leaving it (/PageMode /FullScreen, /NonFullScreenPageMode /UseOutlines) shows no panel on leaving full screen in the Qt and GTK windows. Opening in full screen leaves the panel closed, and leaving it chooses the tab without opening the panel. In Qt the panel began open before round 3227, so the outline appeared. The quorra window and the C library do open it.",
+    "code": [
+      "crates/viewer-qt/src/host/presentation.rs:32-36 (sets panel_asked only)",
+      "crates/viewer-qt/src/host/panels.rs:300-309 (panel_shown = tab.is_some())",
+      "crates/viewer-qt/src/host/window.rs:40 (other_windows && panel_shown)",
+      "crates/viewer-gtk/src/host/window.rs:97-101 (sets the notebook page only)",
+      "crates/viewer-gtk/src/host/window.rs:145 (other_windows && panel_wanted)"
+    ],
+    "source": "ISO 32000-2 Table 147, NonFullScreenPageMode: how to display the document on exiting full-screen mode, UseOutlines being the document outline visible. ADR 9772 says that entry states what is shown then.",
+    "failing_test": "Qt and GTK opening-panel tests: open a document with that catalog, leave full screen, and assert that the panel is shown and is the outline. A second document with /UseNone must show none.",
+    "change": "On leaving full screen set the panel's shown flag from the same rule as the tab, in both hosts.",
+    "fix_group": "F2: crates/viewer-qt/src/host/presentation.rs, crates/viewer-gtk/src/host/{window,presentation}.rs, and both hosts' opening-panel tests",
+    "execution": "Nothing was built or run; the evidence is the code read at the lines given.",
+    "remaining": "The confined GTK window's exit from full screen was not followed to the end."
+  },
+  {
+    "id": "3247-C03",
+    "kind": "correctness",
+    "severity": "low",
+    "principle": "2 round 3227 (new)",
+    "summary": "The core remembers whether the page last arrived at carries files, and an edit or an undo does not refresh it. Delete the only file annotation of page 2, turn away and back, undo, and turn away: no AttachmentsChanged is sent, and the panel keeps page 2's file, whose row then names nothing or another page's file.",
+    "code": [
+      "crates/viewer-core/src/viewer/navigation.rs:521-538",
+      "crates/viewer-core/src/viewer/navigation.rs:50 (undo sends its event and leaves files_of)",
+      "crates/viewer-core/src/viewer/editing.rs:1855-1866"
+    ],
+    "source": "ADR 9766: the list is asked about the page the reader is left on.",
+    "failing_test": "tests/the_files_of_the_page_in_view.rs: page 2, delete its file annotation, page 1, page 2, Undo, page 1. The last turn must send AttachmentsChanged.",
+    "change": "Forget the remembered answer (files_of's second field to None) wherever moves_the_files answers yes, in the edit and in undo and redo.",
+    "fix_group": "F3: crates/viewer-core/src/viewer/{navigation,editing}.rs, crates/viewer-core/tests/the_files_of_the_page_in_view.rs",
+    "execution": "Nothing was built or run; the evidence is the code read at the lines given.",
+    "remaining": "The opposite order only sends a spare event."
+  },
+  {
+    "id": "3247-C04",
+    "kind": "usability",
+    "severity": "low",
+    "principle": "2 round 3227 (new cost of the new event)",
+    "summary": "In the confined GTK window and the Windows window every panel is rebuilt when only the files or the layers moved, and round 3227 made both events come on page turns. Pressing an outline entry that leads to a page with an attached file therefore scrolls the outline to its top and, on Windows, clears what the reader had folded. The in-process GTK and Qt windows rebuild only the panel that moved.",
+    "code": [
+      "crates/viewer-gtk/src/confined.rs:1741-1745",
+      "crates/viewer-gtk/src/confined/panels.rs (build_panels)",
+      "crates/viewer-ffi/src/window/shown.rs:307 (owe_the_panels, one record for all)",
+      "hosts/windows/Quorra.App/Panels.cs:88-122"
+    ],
+    "source": "ADR 9769 accepts this for a layer switch only; it does not speak of page turns.",
+    "failing_test": "Confined panels test: unfold and scroll the outline, turn to a page that carries a file, and assert the outline's list is the same widget. C interface: after such a turn the owed record names the files panel and no other.",
+    "change": "Let what is owed name its panels, and rebuild those.",
+    "fix_group": "F4: crates/viewer-gtk/src/confined.rs, crates/viewer-gtk/src/confined/panels.rs, crates/viewer-ffi/src/window/{owed,shown}.rs and the header, hosts/windows/Quorra.App/Panels.cs",
+    "execution": "Nothing was built or run; the evidence is the code read at the lines given.",
+    "remaining": "The Windows half was read and cannot be exercised on this machine. It is none of H11 to H15 or H22 to H27."
+  },
+  {
+    "id": "3247-C05",
+    "kind": "reporting",
+    "severity": "low",
+    "principle": "1 (no silent limit); round 3233 (new)",
+    "summary": "Where the walk that says which pages reach a transfer function is cut at its bound, it answers with nothing, and the comparison then writes in xmpMM:History that no page reaches one. Pages may, and none was compared.",
+    "code": [
+      "crates/pdf-archive-convert/src/drawn_twice.rs:147-155",
+      "crates/pdf-archive-convert/src/drawn_twice.rs:182-196",
+      "crates/pdf-archive-convert/src/fenced/reaching.rs:18-20 and 97-99"
+    ],
+    "source": "ADR 9817 point 4: a page not drawn is named with why. reaching.rs:18 says each caller 'keeps the refusal it had', which is not so for this one.",
+    "failing_test": "With the bound lowered in a test, convert a page that reaches a transfer function: the history and the report must say the pages were not compared and why, and not that no page reaches one.",
+    "change": "Let the walk say it was cut, and let the comparison state that. Correct the comment.",
+    "fix_group": "F5: crates/pdf-archive-convert/src/{drawn_twice,unshown_programs,prepare}.rs, crates/pdf-archive-convert/src/fenced/reaching.rs, and their tests",
+    "execution": "Nothing was built or run; the evidence is the code read at the lines given.",
+    "remaining": "It takes a file of more than four million names, so only a hostile or an enormous file meets it."
+  },
+  {
+    "id": "3247-C06",
+    "kind": "over-refusal",
+    "severity": "low",
+    "principle": "1; round 3233 (new)",
+    "summary": "A damaged font program that no page shows is counted as a loss even where the only page naming its font is photographed and the font leaves with it. Under an operator's own answers that grant page-as-image and not unshown-damaged-program, such a file is now refused where it converted before. No shipped profile meets it.",
+    "code": [
+      "crates/pdf-archive-convert/src/prepare.rs:2882-2884",
+      "crates/pdf-archive-convert/src/unshown_programs.rs (found takes no account of photographed pages)",
+      "crates/pdf-archive-convert/src/decision.rs (the photograph's answer adds base_standard's losses)",
+      "crates/pdf-archive-convert/src/base_standard.rs:406"
+    ],
+    "source": "ADR 9815: the loss is the removal of the program from the file's font descriptor. A font that leaves with its page has no descriptor left to change.",
+    "failing_test": "A page with a fault only a photograph answers and an unshown, cut font program, authorised for page_as_image alone: it must convert, and must not name unshown-damaged-program.",
+    "change": "Leave out of the unshown programs those whose fonts only photographed pages reach.",
+    "fix_group": "F5: crates/pdf-archive-convert/src/{drawn_twice,unshown_programs,prepare}.rs, crates/pdf-archive-convert/src/fenced/reaching.rs, and their tests",
+    "execution": "Nothing was built or run; the evidence is the code read at the lines given.",
+    "remaining": "Followed by reading only; the fix round should see the test fail before it changes anything."
+  }
+]
