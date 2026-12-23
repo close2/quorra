@@ -346,6 +346,8 @@ impl Viewer {
     pub fn read_the_rest(&mut self) -> impl Iterator<Item = Event> + use<> {
         let mut events = Vec::new();
         self.settle(&mut events);
+        self.say_whether_the_files_moved(&mut events);
+        self.say_whether_the_layers_moved(&mut events);
         events.into_iter()
     }
 }

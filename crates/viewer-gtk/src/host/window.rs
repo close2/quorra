@@ -150,6 +150,19 @@ impl Host {
         } else if self.ui.split.start_child().is_some() {
             self.ui.split.set_start_child(None::<&gtk4::Widget>);
         }
+        // Table 158's `/Direction` `N` gives the files the page's half as well, and only while they
+        // are on the screen: put away with `o` or by full screen they leave the page, because a
+        // window of neither shows nothing at all. Taken out and not hidden, for the reason above
+        // (ADR 9772).
+        if self.files_take_the_window && self.ui.split.start_child().is_some() {
+            if self.ui.split.end_child().is_some() {
+                self.ui.split.set_end_child(None::<&gtk4::Widget>);
+            }
+        } else if self.ui.split.end_child().is_none() {
+            let page_area = self.ui.page_area.clone();
+            self.ui.split.set_end_child(Some(&page_area));
+            self.ui.split.set_position(PANEL_WIDTH);
+        }
         self.show_the_tabs();
         // **A layout asked for from outside the allocation**, because the first caller is inside
         // one: page one opens from `resized`, which is `GtkDrawingArea::resize`, and a widget

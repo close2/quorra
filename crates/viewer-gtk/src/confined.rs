@@ -1473,6 +1473,9 @@ impl ConfinedWindow {
             // Destroyed rather than closed: a close is the reader's decline.
             prompt.destroy();
         }
+        if std::mem::take(&mut self.pages_left) > 0 && self.stopped.is_none() {
+            self.say(viewer_host::finding::CUT_SHORT);
+        }
         if let Some(lost) = self.edits.worker_gone() {
             self.say(lost);
             self.retitle();
@@ -1613,6 +1616,8 @@ impl ConfinedWindow {
             self.let_go();
             self.edits = viewer_host::unsaved::Edits::Saved;
             self.owed = viewer_host::saving::Owed::default();
+            // The worker's plan was of the file that was here before.
+            self.pages_left = 0;
             self.strip.rename(&self.column, self.file.name());
             self.retitle();
         }
@@ -1732,8 +1737,8 @@ impl ConfinedWindow {
                 ..
             } => self.extracted(asked, &name, bytes, fragment),
             // The list a shown panel was built from has moved: asked again, as the in-process
-            // window builds its files tab again; a hidden panel asks when it is shown.
-            Event::AttachmentsChanged { .. } => {
+            // window builds its files and layers tabs again; a hidden panel asks when it is shown.
+            Event::AttachmentsChanged { .. } | Event::LayersChanged { .. } => {
                 if self.side.notebook.is_visible() {
                     self.want_panels();
                 }
@@ -2207,6 +2212,7 @@ fn unserved(event: &Event) -> &'static str {
         | Event::Archiving { .. }
         | Event::ListOpens { .. }
         | Event::AttachmentsChanged { .. }
+        | Event::LayersChanged { .. }
         | Event::Extracted { .. }
         | Event::Printing { .. }
         | Event::Refused { .. }

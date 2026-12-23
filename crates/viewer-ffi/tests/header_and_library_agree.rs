@@ -356,6 +356,7 @@ fn the_event_kinds(expected: &mut BTreeMap<String, i64>) {
             EventKind::FreshCopyOffered,
         ),
         ("QUORRA_EVENT_FRESH_COPY", EventKind::FreshCopy),
+        ("QUORRA_EVENT_LAYERS_CHANGED", EventKind::LayersChanged),
     ] {
         expected.insert(name.to_owned(), i64::from(kind.code()));
     }

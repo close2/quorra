@@ -183,6 +183,8 @@ impl Host {
                 self.refresh();
                 self.show_the_drawing();
             }
+            // A turn's read may have come in with nothing behind it, and a search waited for it.
+            self.pump_search();
             self.pump_drawing();
             return;
         }

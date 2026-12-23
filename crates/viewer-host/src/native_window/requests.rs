@@ -1067,7 +1067,7 @@ fn supply_remote<W: NativeWindow + ?Sized>(
         if purpose.is_a_jump() {
             bring_forward(window, document, queue);
         }
-        window.offer_a_name(path, read, purpose, queue);
+        window.offer_a_name(path, read, (document, purpose), queue);
         if purpose == Purpose::LaunchDocument {
             launched_elsewhere(window, document, name, path, read);
         }

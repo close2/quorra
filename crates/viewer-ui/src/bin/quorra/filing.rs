@@ -45,11 +45,7 @@ impl App {
             println!("note: {}", crate::said(attaching::NOTHING_TO_DETACH));
             return;
         }
-        if self.find.shown {
-            self.find.toggle();
-            self.pages_left = 0;
-            self.dispatch(viewer_core::Command::Find(viewer_core::Find::Stop));
-        }
+        self.close_the_find_bar();
         if self.opener.shown {
             self.opener.toggle();
         }

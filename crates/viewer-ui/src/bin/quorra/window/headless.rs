@@ -40,6 +40,11 @@ mod pcm_stream;
 mod held_annotation;
 #[path = "headless/replaced_file.rs"]
 mod replaced_file;
+#[path = "headless/searches.rs"]
+mod searches;
+
+#[path = "headless/the_panel_of_the_document_in_front.rs"]
+mod the_panel_of_the_document_in_front;
 #[path = "headless/two_questions.rs"]
 mod two_questions;
 

@@ -159,9 +159,10 @@ What follows is why each later addition passed the test.
   `FRAME_FORM_ANSWER` (ADR 5501).
 
 Each of these crosses the confined window's wire, whose greeting moves whenever the wire's shape
-does: it is `PDFVCF34`, the `MAGIC` in `crates/viewer-confined/src/protocol.rs`, and
-`tools/conformance/tests/greetings.rs` holds this sentence to it. It last moved when a
-question gained its number and an answer the number of the question it is to (ADR 9837); it moved before that when a
+does: it is `PDFVCF35`, the `MAGIC` in `crates/viewer-confined/src/protocol.rs`, and
+`tools/conformance/tests/greetings.rs` holds this sentence to it. It last moved when the
+layers gained an event that says a switch moved (ADR 9769); it moved before that when a question gained its
+number and an answer the number of the question it is to (ADR 9837), and before that when a
 page's structure answer gained two more bounds it says it met (ADRs 9761 and 9762), and before that when a
 file supplied gained the name of the document that asked for it (ADR 9742), and before that when a
 form's refusal of a script's question gained a relative index in a qualified reference and the bound on
@@ -331,7 +332,9 @@ host toolkit  ──Command──▶  viewer-core (no threads, no I/O, no clock)
   rule 2 gives the host the filesystem, so what crosses is bytes and never a path — and `AttachHome`
   chooses §7.11.4.1's `/EmbeddedFiles` tree or §12.5.6.15's annotation under a viewport point.
   `Edit::Detach { name }` removes one by the key `Query::Attachments` answers with, and that answer
-  is the **log's** view, which is why `Event::AttachmentsChanged` exists. The name is one namespace
+  is the **log's** view and the page in view's (§12.5.6.15, §14.13.4), which is why
+  `Event::AttachmentsChanged` exists: an edit raises it, and so does a turn between pages of which
+  one carries files (ADR 9766). The name is one namespace
   across both homes, under §7.9.6's "[t]he keys contained within the various nodes' Names entries
   shall not overlap"; `operation_of` answers
   `Operation::Annotate` for a page and `Operation::Modify` for the tree (ADR 0814).

@@ -441,6 +441,8 @@ PanelModel::PanelModel(QObject* parent) : QAbstractItemModel(parent)
 void PanelModel::setRows(const rust::Vec<QtRow>& rows)
 {
     beginResetModel();
+    // Kept by file name, and another document's file, or another page's, may have the same one.
+    previews_.clear();
     rows_.clear();
     nodes_.clear();
     nodeOfFlat_.clear();
@@ -479,6 +481,28 @@ void PanelModel::setRows(const rust::Vec<QtRow>& rows)
         open.push_back(id);
     }
     endResetModel();
+}
+
+bool PanelModel::follow(const rust::Vec<QtRow>& rows)
+{
+    if (rows.size() != rows_.size()) {
+        return false;
+    }
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        QtRow shown = rows_[i];
+        shown.on = rows[i].on;
+        if (!(shown == rows[i])) {
+            return false;
+        }
+    }
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        if (rows_[i].on != rows[i].on) {
+            rows_[i].on = rows[i].on;
+            const QModelIndex at = indexOfFlatRow(static_cast<int>(i));
+            Q_EMIT dataChanged(at, at, {Qt::CheckStateRole});
+        }
+    }
+    return true;
 }
 
 void PanelModel::setHost(const Host* host)
@@ -2216,6 +2240,11 @@ void MainWindow::buildFindBar()
     auto* open = new QAction(this);
     open->setShortcuts({QKeySequence::Find, QKeySequence(Qt::Key_Slash)});
     connect(open, &QAction::triggered, this, [this] {
+        // A shortcut of an action asks nobody whether the window presents, and the key table gives
+        // these keys no meaning in full screen: Table 29's FullScreen is a page and nothing else.
+        if (host_->chrome().full_screen) {
+            return;
+        }
         find_->show();
         needle_->setFocus();
         needle_->selectAll();
@@ -2258,10 +2287,16 @@ void MainWindow::buildFindBar()
 
 void MainWindow::pumpSearch()
 {
-    if (!host_->searching()) {
+    // One step is posted at a time: every update ends here, a pointer's move among them, so a step
+    // posted by each would add a chain of steps per event. The mark is taken down before `busy_` is
+    // asked, so that a step dropped by a busy window is posted again by the update that ends it.
+    // ADR 9765.
+    if (searchPosted_ || !host_->searching()) {
         return;
     }
+    searchPosted_ = true;
     QTimer::singleShot(0, this, [this] {
+        searchPosted_ = false;
         if (busy_) {
             return;
         }
@@ -3209,8 +3244,8 @@ void MainWindow::applyUpdates()
         return;
     }
     const QtUpdate update = host_->take_update();
-    if (update.panels) {
-        rebuildPanels();
+    if (update.panels != 0) {
+        rebuildPanels(update.panels);
     }
     // Taken whichever is done: a control that all of them are rebuilt with is not made again too.
     const rust::Vec<std::uint32_t> again = host_->controls_made_again();
@@ -3750,6 +3785,7 @@ void MainWindow::applyChrome()
     statusBar()->setVisible(chrome.window_ui);
     // Table 29: "or any other window visible".
     tabs_->setVisible(chrome.other_windows);
+    shareTheWindow(chrome.other_windows);
     documents_->tabBar()->setVisible(documents_->count() > 1 && !chrome.full_screen);
     // §12.2's `/HideMenubar` takes the key table's command menus, every command still on its key
     // (ADR 4140), and **leaves the levels' menus**: those hold the reader's own restriction levels,
@@ -3775,8 +3811,8 @@ void MainWindow::applyChrome()
         showNormal();
     }
     // Table 29's `/PageMode` when the document opens and §12.2's `/NonFullScreenPageMode` when
-    // full screen ends — one question, because the Rust side answers with whichever of the two
-    // clauses applies and this window has no business knowing which.
+    // full screen ends — one question, answered once for each, so that every other change of the
+    // furniture leaves the reader on the tab they chose.
     const int wanted = host_->panel_wanted();
     if (wanted >= 0 && wanted < tabs_->count()) {
         tabs_->setCurrentIndex(wanted);
@@ -3844,8 +3880,12 @@ void MainWindow::showFrame()
     }
 }
 
-void MainWindow::rebuildPanels()
+// `asked` holds one bit per place in `viewer_host::Tab::ALL`: a panel whose answer has not moved
+// keeps its scroll and the rows a person opened.
+void MainWindow::rebuildPanels(std::uint8_t asked)
 {
+    const bool everyPanel = asked == ((1u << models_.size()) - 1u);
+    const auto isAsked = [asked](int place) { return place >= 0 && ((asked >> place) & 1) != 0; };
     // Timed, because it is on the launch path and it is the one thing Qt's model made *eager*:
     // `GtkTreeListModel` pulls a subtree when a person opens it, `QAbstractItemModel` must answer
     // for every node at any moment, so a document whose outline is a thousand items builds a
@@ -3857,12 +3897,18 @@ void MainWindow::rebuildPanels()
     for (std::size_t which = 0; which < models_.size(); ++which) {
         // §12.3.4's slot is a `QListView` and holds no rows at all; its page count is set below and
         // its miniatures are asked for a row at a time.
-        if (models_[which] == nullptr) {
+        if (models_[which] == nullptr || !isAsked(static_cast<int>(which))) {
             continue;
         }
         const rust::Vec<QtRow> rows = host_->rows(static_cast<unsigned char>(which));
         if (which == static_cast<std::size_t>(filesPanel_)) {
             models_[which]->setHost(host_.operator->());
+        }
+        // One panel asked for alone, with no more of it moved than its switches: the layers. Every
+        // panel at once is another document's, which starts from what that document states.
+        if (!everyPanel && which != static_cast<std::size_t>(filesPanel_) &&
+            models_[which]->follow(rows)) {
+            continue;
         }
         models_[which]->setRows(rows);
         // §12.3.3 gives an outline item's `/Count` a sign for it — "[i]f the outline item is open,
@@ -3883,11 +3929,13 @@ void MainWindow::rebuildPanels()
     // miniatures do not until a row is laid out. `CLAUDE.md` section 2 names thumbnail generation on the
     // launch path as the thing not to do, and this is the line that keeps this panel off it.
     int pages = 0;
-    if (pageModel_ != nullptr) {
+    if (pageModel_ != nullptr && isAsked(host_->pages_panel())) {
         pages = static_cast<int>(host_->page_count());
         pageModel_->setCount(pages);
     }
-    arrangeTheCollection();
+    if (isAsked(filesPanel_)) {
+        arrangeTheCollection();
+    }
     // The rows asked the machine for any character the compiled-in face lacks; this arms the look
     // for the answer, and leaves it stopped where nothing was asked (ADR 1418).
     pumpFaces();
@@ -3937,13 +3985,16 @@ void MainWindow::arrangeTheCollection()
                                 index);
         }
     }
-    const bool whole = host_->collection_takes_the_window();
+    shareTheWindow(host_->chrome().other_windows);
+}
+
+void MainWindow::shareTheWindow(bool panelShown)
+{
+    // ISO 32000-2 Table 158's /Direction N takes the page out for the files, and only while the
+    // files are on the screen: put away with `o` or by full screen, they leave the page, because a
+    // window of neither shows nothing at all. Decided here for both callers. ADR 9772.
     if (page_ != nullptr) {
-        page_->setVisible(!whole);
-    }
-    if (whole) {
-        tabs_->setVisible(true);
-        tabs_->setCurrentIndex(static_cast<int>(filesPanel_));
+        page_->setVisible(!(panelShown && host_->collection_takes_the_window()));
     }
 }
 

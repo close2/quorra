@@ -196,9 +196,17 @@ pub struct Showing {
     /// into its file-select fields, by the field's name — which is this document's name for it, and
     /// another document may hold a field of the same one (ADRs 9603, 9752).
     pub typed_paths: crate::TypedPaths,
+    /// The search this document has running, which waits with its tab ([`crate::finding::Search`],
+    /// ADR 9765).
+    pub search: crate::finding::Search,
     /// Which file of all the files this program has shown this is ([`Self::sitting`]).
     sitting: Sitting,
 }
+
+/// What a window says of a row pressed while its panels are still those of the document that was in
+/// front ([`NativeWindow::a_row_may_act`]).
+pub const PANELS_BEHIND: &str = "the panels still show the document that was in front; they show this \
+                             one as soon as the page being read is read";
 
 /// One file's stay in a window: no two [`Showing`]s share one, whatever their names or tabs.
 ///
@@ -257,6 +265,7 @@ impl Showing {
             uncentred: false,
             signed_shown: 0,
             typed_paths: crate::TypedPaths::default(),
+            search: crate::finding::Search::default(),
             sitting: Sitting::next(),
         }
     }
@@ -325,11 +334,10 @@ pub struct WindowState {
     /// What the find bar is looking for, kept because the *page's* highlights are asked for on
     /// every repaint while the document-wide search is a plan inside `viewer-core`.
     pub needle: String,
-    /// How many pages a search still has to read. Zero when nothing is being searched for.
-    ///
-    /// A count rather than a flag because it is also what the status line says: a person watching
-    /// a thousand-page document wants to see it come down.
-    pub pages_left: usize,
+    /// The panels to be built again, and the file those shown are of ([`crate::panel::PanelsOwed`]):
+    /// owed here, and taken by the window at the end of its pump
+    /// ([`WindowState::take_the_panels_owed`]).
+    pub panels: crate::panel::PanelsOwed,
     /// §12.4.4.1's clock, while a presentation is running.
     ///
     /// **`None` is a window with no timer armed at all**, rather than a timer that wakes to find
@@ -578,7 +586,7 @@ impl WindowState {
             warned: None,
             trace,
             needle: String::new(),
-            pages_left: 0,
+            panels: crate::panel::PanelsOwed::default(),
             clock: None,
             pump: crate::presentation_pump::Pump::default(),
             arming: None,
@@ -679,6 +687,68 @@ impl WindowState {
     #[must_use]
     pub fn asker(&self, document: DocumentId) -> crate::asker::Asker {
         self.pump.files().asker(document)
+    }
+
+    /// The panels to build again now that the window's commands have run, in the order they are
+    /// offered; none while a command waits behind a turn's read, which leaves them owed.
+    ///
+    /// A command that waits may be the `Command::Focus` or `Command::Close` that brings the
+    /// window's document to the front of the core as well, and the panels are the core's answers
+    /// (ADR 9767).
+    pub fn take_the_panels_owed(&mut self) -> Vec<crate::panel::Tab> {
+        if self.behind_the_turn.is_empty() {
+            self.panels.take()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Whether the document in front is to have its catalog's `/PageMode` and `/PageLayout` obeyed
+    /// now, which it then has been: not while a command waits behind a turn's read, for the reason
+    /// [`Self::take_the_panels_owed`] gives — `Query::Opening` would answer for the other document.
+    pub fn take_the_catalog_owed(&mut self) -> bool {
+        self.behind_the_turn.is_empty() && std::mem::take(&mut self.showing.catalog_due)
+    }
+
+    /// Every panel has been built from the core's answers for the document in front.
+    pub fn panels_built(&mut self) {
+        self.panels.built_for(self.showing.sitting());
+    }
+
+    /// The next step of the search the document in front has running, or nothing: where it has
+    /// none, and while a turn's read is out.
+    ///
+    /// A step is a command that may turn the page, so one sent while a read is out waits behind it.
+    /// A window that asked on every idle notice would queue a step for each, and the read's end
+    /// would run them all in one turn of its loop (ADR 9765).
+    #[must_use]
+    pub fn search_step(&self) -> Option<Command> {
+        (self.showing.search.runs() && self.turning.is_none() && self.behind_the_turn.is_empty())
+            .then_some(Command::Find(viewer_core::Find::Continue))
+    }
+
+    /// The find bar was closed: what it looks for is forgotten, and so is every search it began, in
+    /// the document in front, in each tab behind it, and still waiting for a turn's read.
+    ///
+    /// The bar is the window's, so a tab whose search it began has nothing left to show one with.
+    pub fn forget_the_searches(&mut self) {
+        self.needle.clear();
+        self.showing.search = crate::finding::Search::default();
+        for parked in self.documents.every_parked_mut() {
+            parked.search = crate::finding::Search::default();
+        }
+        self.behind_the_turn
+            .retain(|command| !matches!(command, Command::Find(_)));
+    }
+
+    /// The search `document` has running, whether it is in front or behind.
+    fn search_of(&mut self, document: DocumentId) -> Option<&mut crate::finding::Search> {
+        if self.documents.focused() == document {
+            return Some(&mut self.showing.search);
+        }
+        self.documents
+            .parked_mut(document)
+            .map(|parked| &mut parked.search)
     }
 
     /// Whether anything this window runs on a thread of its own is still out, so that the
@@ -1091,9 +1161,6 @@ pub trait NativeWindow {
     /// `app.beep`: the display's one system sound, whichever of the five was asked for (ADR 1702).
     fn beep(&mut self, document: DocumentId, sound: pdf_model::view::Sound);
 
-    /// §7.11.4's list moved: the panel that shows it is built again from the same answer.
-    fn attachments_changed(&mut self);
-
     /// The bar a page still being read showed, handed over to the page being drawn (ADR 1825):
     /// while a draw is shown as it stands the bar carries how much of the page's drawing there is,
     /// and it goes when the page lands.
@@ -1161,7 +1228,13 @@ pub trait NativeWindow {
     fn react(&mut self, event: Event, queue: &mut VecDeque<Command>) {
         crate::presentation_pump::follow_the_files(self, &event);
         match event {
-            Event::Opened { document, pages } => self.opened(document, pages, queue),
+            Event::Opened { document, pages } => {
+                // The core's plan went with the file that was here before this one.
+                if let Some(search) = self.state_mut().search_of(document) {
+                    *search = crate::finding::Search::default();
+                }
+                self.opened(document, pages, queue);
+            }
             Event::OpenFailed { document, reason } => self.open_failed(document, &reason),
             // §7.6.5.1's failed match, said with the words that supply a key (ADR 2822).
             Event::RecipientRequired { document } => {
@@ -1184,12 +1257,16 @@ pub trait NativeWindow {
             // been scheduled by the time this arrives.
             Event::Closed(_) | Event::Damage(_) => {}
             Event::PageChanged {
+                document,
                 index,
                 label,
                 of,
                 section,
-                ..
-            } => self.turned(index, label.as_deref(), of, section.as_deref()),
+            } => {
+                let caption =
+                    crate::documents::caption(index, label.as_deref(), of, section.as_deref());
+                self.turned(document, caption);
+            }
             Event::NeedsRender(request) => self.needs_render(request),
             Event::OpenUri { document, uri } => self.follow_the_link(document, &uri),
             Event::Submit {
@@ -1234,11 +1311,11 @@ pub trait NativeWindow {
             Event::FreshCopy { document, bytes } => self.write_fresh_copy(document, &bytes),
             Event::Dirty { document, dirty } => self.dirtied(document, dirty),
             Event::Searched {
+                document,
                 found,
                 remaining,
                 wrapped,
-                ..
-            } => self.searched(found, remaining, wrapped),
+            } => self.searched(document, found.as_ref(), remaining, wrapped),
             Event::Reported { page, notes, .. } => self.reported(page, &notes),
             Event::Refused { notes, .. } => self.refused(&notes),
             Event::Warned { notes, .. } => self.warned(&notes),
@@ -1335,18 +1412,68 @@ pub trait NativeWindow {
                 );
                 self.look_at_the_pictures();
             }
-            Event::AttachmentsChanged { .. } => self.attachments_changed(),
+            Event::AttachmentsChanged { document } => {
+                self.panel_moved(document, crate::panel::Tab::Files);
+            }
+            Event::LayersChanged { document } => {
+                self.panel_moved(document, crate::panel::Tab::Layers);
+            }
         }
     }
 
     /// A page turn: the title bar, and what the pages now on the screen could not draw.
     ///
     /// §12.4.2: "Page labels and page indices need not coincide". Both are shown, because a
-    /// label alone cannot say "of 320".
-    fn turned(&mut self, index: usize, label: Option<&str>, of: usize, section: Option<&str>) {
-        self.state_mut().showing.caption = crate::documents::caption(index, label, of, section);
-        self.retitle();
-        self.restate();
+    /// label alone cannot say "of 320" ([`crate::documents::caption`]). A turn of a document behind
+    /// the front, whose command waited for a page being read, is its own tab's caption.
+    fn turned(&mut self, document: DocumentId, caption: String) {
+        let state = self.state_mut();
+        if state.documents.focused() == document {
+            state.showing.caption = caption;
+            self.retitle();
+            self.restate();
+        } else if let Some(showing) = state.documents.parked_mut(document) {
+            showing.caption = caption;
+        }
+    }
+
+    /// The files `document` lists are others than they were: §7.11.4's list was edited, or the page
+    /// in view became one that carries files of its own. The panel that lists them is owed.
+    ///
+    /// One that is not in front owes nothing, since every panel is built again when its tab comes
+    /// back.
+    fn panel_moved(&mut self, document: DocumentId, tab: crate::panel::Tab) {
+        let state = self.state_mut();
+        if state.documents.focused() == document {
+            state.panels.owe(tab);
+        }
+    }
+
+    /// §8.11.4.3's switch on a layer's row was moved.
+    ///
+    /// The panel is built again whatever comes of it, because a toolkit's switch already shows
+    /// what the person asked for, and the reader's level for a locked layer may have refused it or
+    /// may still be asking (ADR 4008). Nothing moved in the document then, so nothing else says so.
+    fn switch_the_layer(&mut self, group: pdf_syntax::ObjectId, on: bool) {
+        if self.a_row_may_act() {
+            self.state_mut().panels.owe(crate::panel::Tab::Layers);
+            self.dispatch(Command::SetGroup { group, on });
+        }
+    }
+
+    /// Whether a row of the panels may be acted on: only while the panels are the front document's.
+    ///
+    /// A row names an object, a page or a file of the document it was built from, and between a
+    /// change of tab and the end of a page's read the panels are still the other document's. The
+    /// row's command would wait behind the `Command::Focus` and reach the document in front, where
+    /// the same number is another object. The window says so rather than doing nothing (ADR 9767).
+    fn a_row_may_act(&mut self) -> bool {
+        let state = self.state();
+        if state.panels.are_of(state.showing.sitting()) {
+            return true;
+        }
+        self.say(PANELS_BEHIND);
+        false
     }
 
     /// Says again what the pages now on the screen could not draw.
@@ -1892,8 +2019,13 @@ pub trait NativeWindow {
             page: request.page,
             declined,
         });
-        if self.state_mut().showing.declined.insert(request.page) {
-            self.retitle();
+        let state = self.state_mut();
+        if state.documents.focused() == request.document {
+            if state.showing.declined.insert(request.page) {
+                self.retitle();
+            }
+        } else if let Some(showing) = state.documents.parked_mut(request.document) {
+            showing.declined.insert(request.page);
         }
     }
 
@@ -2643,7 +2775,7 @@ pub trait NativeWindow {
         if state.reading_ahead.is_some()
             || state.turning.is_some()
             || !state.behind_the_turn.is_empty()
-            || state.pages_left > 0
+            || state.showing.search.runs()
             || state.read_ahead_at == Some(state.frames_answered)
         {
             return;
@@ -2744,17 +2876,34 @@ pub trait NativeWindow {
         queue.extend(behind);
     }
 
-    /// A step of the search reported. Says what it found, and how much is left to read.
-    fn searched(&mut self, found: Option<viewer_core::Found>, remaining: usize, wrapped: bool) {
-        self.state_mut().pages_left = remaining;
-        let said =
-            crate::finding::searched(&self.state().needle, found.as_ref(), remaining, wrapped);
-        self.say(&said);
+    /// A step of `document`'s search reported. Says what it found, and how much is left to read.
+    ///
+    /// A document that is not in front counts its own pages and says nothing: a step that waited
+    /// for a turn's read may answer after its tab went behind, and Annex O's `search` may be in the
+    /// address of a document opened behind (ADR 9765).
+    fn searched(
+        &mut self,
+        document: DocumentId,
+        found: Option<&viewer_core::Found>,
+        remaining: usize,
+        wrapped: bool,
+    ) {
+        let front = self.state().documents.focused() == document;
+        let Some(search) = self.state_mut().search_of(document) else {
+            return;
+        };
+        search.heard(remaining);
+        if front {
+            let said = crate::finding::searched(search.needle(), found, remaining, wrapped);
+            self.say(&said);
+        }
     }
 
     /// The next occurrence anywhere in the document, or the previous one.
     fn find(&mut self, backward: bool) {
         if let Some(command) = crate::finding::start(&self.state().needle, backward) {
+            let state = self.state_mut();
+            state.showing.search = crate::finding::Search::of(&state.needle);
             self.dispatch(command);
         }
     }
@@ -3255,18 +3404,18 @@ pub trait NativeWindow {
     ///
     /// The file waits beside the name in [`crate::Arrivals`], so that a document which opens under
     /// it gets its tab and one that asks for §7.6.4.1's password is asked about as itself
-    /// (ADR 1332).
+    /// (ADR 1332). `asked` is the document that named the file and what for.
     fn offer_a_name(
         &mut self,
         path: &Path,
         read: &[u8],
-        purpose: Purpose,
+        asked: (DocumentId, Purpose),
         queue: &mut VecDeque<Command>,
     ) {
         let state = self.state_mut();
         let name = state
             .arrivals
-            .offer(&mut state.documents, path.to_owned(), read, purpose);
+            .offer(&mut state.documents, path.to_owned(), read, asked);
         queue.push_back(Command::Beside(Some(name)));
     }
 

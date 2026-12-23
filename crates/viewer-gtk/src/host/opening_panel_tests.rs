@@ -132,3 +132,30 @@ fn a_reopen_stops_the_preparation_of_the_document_it_replaces() {
     assert!(host.state.preparing.is_none(), "the answer is dropped");
     assert!(stop.raised(), "and the preparation is told");
 }
+
+/// §12.3.5.1's Table 158 gives a collection's files the whole window under `/Direction` `N`, and a
+/// window that shows neither the files nor the page shows nothing: put away, they leave the page
+/// (ADR 9772).
+#[gtk4::test]
+fn files_that_have_the_whole_window_give_the_page_back_when_put_away() {
+    let document = a_document(
+        "whole-window",
+        " /Collection << /Type /Collection /Split << /Type /CollectionSplit /Direction /N >> >>",
+    );
+    let host = a_window_on(&document);
+    let _ = std::fs::remove_file(&document);
+    let mut host = host.borrow_mut();
+    let halves = |host: &super::Host| {
+        (
+            host.ui.split.start_child().is_some(),
+            host.ui.split.end_child().is_some(),
+        )
+    };
+    assert_eq!(halves(&host), (true, false), "the files have the window");
+    host.panel_wanted = false;
+    host.apply_chrome();
+    assert_eq!(halves(&host), (false, true), "and now the page");
+    host.panel_wanted = true;
+    host.apply_chrome();
+    assert_eq!(halves(&host), (true, false));
+}

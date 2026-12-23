@@ -545,7 +545,7 @@ impl App {
         // own speed down to sixty pages a second — while returning before the redraw was asked
         // for would leave a reprojection on the screen for the length of the search, which is
         // rule 1's failure.
-        if self.pages_left > 0 {
+        if self.search.runs() {
             self.dispatch(Command::Find(Find::Continue));
             event_loop.set_control_flow(ControlFlow::Poll);
             return;

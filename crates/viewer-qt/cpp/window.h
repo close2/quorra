@@ -112,6 +112,11 @@ public:
     /// Replaces every row. The whole model resets, because a new document is a new tree.
     void setRows(const rust::Vec<QtRow>& rows);
 
+    /// Moves the switches to the states these rows give them, and answers whether that was all it
+    /// took: false for another list, which `setRows` replaces. The view keeps what a person opened
+    /// and how far they scrolled, which a reset would lose. ADR 9769.
+    bool follow(const rust::Vec<QtRow>& rows);
+
     /// Where §12.3.6's preview pictures come from, for the one panel that has them.
     ///
     /// A model asks `data` for the rows a view is laying out and no others, so this is what makes
@@ -588,7 +593,7 @@ private:
     /// Moves the controls the page already has and writes their values back into them.
     void placeControls();
     /// Rebuilds the three trees.
-    void rebuildPanels();
+    void rebuildPanels(std::uint8_t asked);
     /// Brings the strip of open documents level with what the host holds.
     ///
     /// One tab per document, and the one view this window has moved into whichever is current.
@@ -754,6 +759,8 @@ private:
     ScatterView* buildScatter(unsigned char which);
     /// §12.3.6's `FreeForm` and Table 158's `/Direction` `N`, applied to the widgets.
     void arrangeTheCollection();
+    /// Whether the page has its half of the window beside the panel, which a collection may take.
+    void shareTheWindow(bool panelShown);
     /// ISO 32000-2 §12.3.4's panel: a `QListView` of miniatures, built once and filled on demand.
     QListView* buildPages();
     /// Puts the window in the state Table 29 and ISO 32000-2 §12.2 ask for.
@@ -900,6 +907,8 @@ private:
     /// real rather than theoretical, and `Busy` in `window.cpp` is what makes the promise
     /// mechanical. ADR 0246.
     bool busy_ = false;
+    /// Whether a step of the search is on Qt's event queue, so that `pumpSearch` posts one at a time.
+    bool searchPosted_ = false;
 };
 
 } // namespace quorra_qt

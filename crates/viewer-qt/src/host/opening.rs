@@ -9,7 +9,7 @@ use viewer_host::native_window::NativeWindow;
 use viewer_host::panel::Tab;
 use viewer_host::trace::Topic;
 
-use super::panels::flatten;
+use super::panels::{flatten, panel_bit};
 use super::{DOCUMENT, Host};
 
 impl Host {
@@ -111,7 +111,7 @@ impl Host {
             let rows = flatten(&self.panel_of(Tab::Contents));
             if let Some(tree) = self.trees.get_mut(Tab::Contents.index()) {
                 *tree = rows;
-                self.update.panels = true;
+                self.update.panels |= panel_bit(Tab::Contents);
             }
         }
         self.drain(queue);

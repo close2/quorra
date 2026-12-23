@@ -60,6 +60,8 @@ mod opening;
 mod opening_tests;
 mod owed;
 #[cfg(test)]
+mod panels_tests;
+#[cfg(test)]
 mod picture_tests;
 mod pictures;
 mod placement;
@@ -75,6 +77,8 @@ mod replaced_file_tests;
 mod restrictions;
 #[cfg(test)]
 mod revocation_tests;
+#[cfg(test)]
+mod search_tests;
 mod shown;
 #[cfg(test)]
 mod trusted_list_tests;
@@ -335,8 +339,8 @@ impl Window {
         self.take_the_preparation();
         self.look_for_the_withdrawal();
         // Annex O's search, one page per tick, as `viewer-qt`'s zero-length timer steps it.
-        if self.state.pages_left > 0 {
-            self.dispatch(Command::Find(viewer_core::Find::Continue));
+        if let Some(step) = self.state.search_step() {
+            self.dispatch(step);
         }
         let mut queue = VecDeque::new();
         #[cfg(not(test))]
@@ -423,7 +427,7 @@ impl Window {
             interval = Some(interval.map_or(left, |interval| interval.min(left)));
         }
         // A search with pages left takes its next page as soon as the caller's loop is idle.
-        if self.state.pages_left > 0 {
+        if self.state.search_step().is_some() {
             interval = Some(std::time::Duration::ZERO);
         }
         interval.map(|interval| u32::try_from(interval.as_millis()).unwrap_or(u32::MAX))
@@ -619,8 +623,7 @@ impl Window {
 
     /// The find bar closed: the search ends and its highlights go.
     pub fn find_stop(&mut self) {
-        self.state.needle.clear();
-        self.state.pages_left = 0;
+        self.state.forget_the_searches();
         self.dispatch(Command::Find(viewer_core::Find::Stop));
         self.settle();
     }
@@ -670,8 +673,8 @@ impl Window {
             self.leave_the_fields();
         }
         if self.take_the_front(id, false) {
+            self.state.panels.owe_every();
             self.dispatch(Command::Focus(id));
-            self.owing.owe(Owed::Panels);
         }
         self.settle();
         Ok(())
@@ -717,12 +720,12 @@ impl Window {
                 let label = viewer_host::documents::label(&state.path);
                 drop(state);
                 self.state.kept.forget(closing);
+                self.state.panels.owe_every();
                 self.drain(VecDeque::from([
                     Command::Close(closing),
                     Command::Focus(focused),
                 ]));
                 self.retitle();
-                self.owing.owe(Owed::Panels);
                 self.owing.owe(Owed::Strip);
                 self.say(&viewer_host::documents::closed(
                     &label,
@@ -1187,7 +1190,7 @@ impl Window {
                 self.react(event, &mut queue);
             }
         }
-        self.owing.owe(Owed::Panels);
+        self.state.panels.owe(viewer_host::Tab::Contents);
         self.drain(queue);
     }
 
@@ -1231,7 +1234,7 @@ impl Window {
             .add(id, label.clone(), Showing::new(path, bytes, None));
         self.owing.owe(Owed::Strip);
         if self.take_the_front(id, behind.is_some()) {
-            self.owing.owe(Owed::Panels);
+            self.state.panels.owe_every();
         }
         self.say(&viewer_host::documents::opened_beside(
             &label,
@@ -1429,7 +1432,7 @@ impl NativeWindow for Window {
         self.obey_the_catalog(queue, behind.is_none());
         self.state.pump.owe_synchronizing();
         self.state.showing.catalog_due = behind.is_some();
-        self.owing.owe(Owed::Panels);
+        self.state.panels.owe_every();
         if let Some(front) = behind
             && self.take_the_front(front, true)
         {
@@ -1447,7 +1450,7 @@ impl NativeWindow for Window {
     fn bring_to_front(&mut self, document: DocumentId, queue: &mut VecDeque<Command>) {
         if self.take_the_front(document, false) {
             queue.push_back(Command::Focus(document));
-            self.owing.owe(Owed::Panels);
+            self.state.panels.owe_every();
         }
     }
 
@@ -1593,10 +1596,6 @@ impl NativeWindow for Window {
         ));
     }
 
-    fn attachments_changed(&mut self) {
-        self.owing.owe(Owed::Panels);
-    }
-
     /// Owed, for the caller's control is the one that drops down (ADR 2791).
     fn open_list(&mut self, field: &pdf_model::view::QualifiedName) {
         self.owing.owe(Owed::ListOpens(field.clone()));
@@ -1623,8 +1622,12 @@ impl NativeWindow for Window {
         if self.state.presenting.full_screen() {
             self.say("presenting full screen (§7.7.2's FullScreen page mode) — Escape comes back");
         }
+        let collection = match self.state.viewer.query(Query::Collection) {
+            Answer::Collection { collection, .. } => Some(collection),
+            _ => None,
+        };
         let panel = (mode != pdf_model::viewer_preferences::PageMode::FullScreen).then(|| {
-            viewer_host::Tab::of_page_mode(mode)
+            viewer_host::Tab::at_opening(mode, collection.as_ref())
                 .and_then(|tab| i32::try_from(tab.index()).ok())
                 .unwrap_or(-1)
         });
@@ -1660,7 +1663,7 @@ impl NativeWindow for Window {
             if !self.holding {
                 self.take_the_drawn(&mut queue);
             }
-            if queue.is_empty() && std::mem::take(&mut self.state.showing.catalog_due) {
+            if queue.is_empty() && self.state.take_the_catalog_owed() {
                 self.obey_the_catalog(&mut queue, true);
                 self.state.pump.owe_synchronizing();
             }
@@ -1669,6 +1672,7 @@ impl NativeWindow for Window {
                 break;
             }
         }
+        self.owe_the_panels();
         // Idempotent and after every drain, which keeps the window a function of the viewer's
         // state rather than of the order events arrived in (ADR 0244 finding 5).
         self.repaint();

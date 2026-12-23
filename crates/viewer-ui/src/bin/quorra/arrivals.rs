@@ -21,11 +21,7 @@ impl App {
     /// The two bars are one band of this window's chrome and never up together, so opening this
     /// one closes the other and stops the search it held.
     pub(crate) fn choose_a_document(&mut self) {
-        if self.find.shown {
-            self.find.toggle();
-            self.pages_left = 0;
-            self.dispatch(Command::Find(viewer_core::Find::Stop));
-        }
+        self.close_the_find_bar();
         self.close_filing();
         if !self.opener.shown {
             self.opener.toggle();

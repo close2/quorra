@@ -14,11 +14,17 @@ fn document(path: &Path) {
 
 /// Two pages, the first displayed for `dur` seconds in a presentation (§12.4.4.1).
 fn document_lasting(path: &Path, dur: &str) {
+    document_stating(path, "", dur);
+}
+
+/// The same, with `catalog` in its catalog besides.
+fn document_stating(path: &Path, catalog: &str, dur: &str) {
+    let catalog = format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>");
     let first = format!(
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 40 40] /Resources << >> /Dur {dur} >>"
     );
     let objects = [
-        "<< /Type /Catalog /Pages 2 0 R >>",
+        catalog.as_str(),
         "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
         first.as_str(),
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 40 40] /Resources << >> >>",
@@ -125,7 +131,7 @@ fn background_open_preserves_clock_and_face_replacement_clears_old_mode() {
         &mut window.state.documents,
         path.clone(),
         &bytes,
-        viewer_core::Purpose::RemoteDocument,
+        (id, viewer_core::Purpose::RemoteDocument),
     );
     window.dispatch(Command::Open {
         id,
@@ -430,4 +436,33 @@ fn a_standing_print_holds_the_clock_and_the_tabs_until_it_ends() {
     assert_eq!(window.state.documents.len(), 2, "the waiting file opens");
     drop(window);
     std::fs::remove_file(path).expect("remove fixture");
+}
+
+/// A caller is asked for the panel the other windows open on: Table 29's, or the files of a
+/// §12.3.5 collection whose `/View` does not hide them (`viewer_host::Tab::at_opening`, ADR 9772).
+#[test]
+fn a_collection_asks_for_its_files_as_it_opens() {
+    let files = i32::try_from(viewer_host::Tab::Files.index()).expect("one of six panels");
+    for (name, catalog, asked) in [
+        ("none", "", -1),
+        ("outline", "/PageMode /UseOutlines", 0),
+        ("files", "/Collection << /Type /Collection >>", files),
+        ("hidden", "/Collection << /Type /Collection /View /H >>", -1),
+    ] {
+        let path = std::env::temp_dir().join(format!(
+            "quorra-opening-panel-{}-{name}.pdf",
+            std::process::id()
+        ));
+        document_stating(&path, catalog, "1");
+        let mut window =
+            Window::open(&path, None, viewer_host::policy::Words::default()).expect("open");
+        window.resize(200, 200, 1.0).expect("resize");
+        window.settle();
+        let _ = std::fs::remove_file(&path);
+        let owed = window.take_owed();
+        let panels: Vec<i32> = (0..owed.len())
+            .filter_map(|index| owed.chrome_panel(index).ok())
+            .collect();
+        assert_eq!(panels, [asked], "{name}");
+    }
 }

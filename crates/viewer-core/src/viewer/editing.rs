@@ -1852,10 +1852,23 @@ pub(super) fn commit(
     done: crate::open::Done,
     events: &mut Vec<Event>,
 ) {
-    let attachments = open.commit(done);
+    let files = moves_the_files(open, &done);
+    open.commit(done);
     say_the_mark(id, open, events);
-    if attachments {
+    if files {
         events.push(Event::AttachmentsChanged { document: id });
+    }
+}
+
+/// Whether `done`, applied or taken back, moves the files `Query::Attachments` answers: a file
+/// attached or detached, or an annotation deleted that carries one, whose file the page then no
+/// longer offers (ADR 9766).
+pub(super) fn moves_the_files(open: &Open, done: &crate::open::Done) -> bool {
+    match done {
+        crate::open::Done::Delete { annotation } => {
+            !super::pointer::carried_files(open, *annotation).is_empty()
+        }
+        other => other.moves_attachments(),
     }
 }
 

@@ -1,5 +1,7 @@
 //! The find bar and the search it drives.
 
+use std::rc::Rc;
+
 use gtk4::glib;
 use gtk4::prelude::*;
 use viewer_core::{Command, Find};
@@ -24,8 +26,7 @@ impl Host {
             self.ui.find_entry.grab_focus();
             return;
         }
-        self.state.needle.clear();
-        self.state.pages_left = 0;
+        self.state.forget_the_searches();
         self.dispatch(Command::Find(Find::Stop));
     }
 
@@ -35,13 +36,25 @@ impl Host {
     /// pages on (rule 4) and this host must not block the main loop for the 5.84 s that would
     /// cost, so each step is posted back through `glib::idle_add_local_once`: the window keeps
     /// repainting, the status line counts down, and the search finishes when it finishes.
+    ///
+    /// **One step is posted at a time.** Every pump ends here, a pointer's move among them, so a
+    /// step posted by each would add a chain of steps per event. The mark is taken down before the
+    /// host is borrowed, so that a step GTK raised while the host was busy is posted again by the
+    /// pump that keeps it so (ADR 9765).
     pub(super) fn pump_search(&mut self) {
-        if self.state.pages_left == 0 {
+        if self.state.search_step().is_none() || self.search_posted.replace(true) {
             return;
         }
         let me = self.me.clone();
+        let posted = Rc::clone(&self.search_posted);
         glib::idle_add_local_once(move || {
-            with(&me, |host| host.dispatch(Command::Find(Find::Continue)));
+            posted.set(false);
+            with(&me, |host| {
+                // Asked again: the document in front may have changed since this was posted.
+                if let Some(step) = host.state.search_step() {
+                    host.dispatch(step);
+                }
+            });
         });
     }
 }

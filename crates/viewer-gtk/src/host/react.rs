@@ -52,7 +52,7 @@ impl Host {
             self.take_the_drawn(&mut queue);
             // A tab opened behind is in front for the first time once `Command::Focus` has run,
             // which is when the core answers `Query::Opening` for it (ADR 1303).
-            if queue.is_empty() && std::mem::take(&mut self.state.showing.catalog_due) {
+            if queue.is_empty() && self.state.take_the_catalog_owed() {
                 self.obey_the_catalog(&mut queue, true);
                 self.state.pump.owe_synchronizing();
             }
@@ -63,9 +63,7 @@ impl Host {
                 break;
             }
         }
-        if std::mem::take(&mut self.panels_due) {
-            self.build_panels();
-        }
+        self.build_the_panels_owed();
         self.refresh();
         // The window has run dry and is repainted: the next page is read while it rests, and the
         // drawing look armed below takes the read in (ADR 4243).
@@ -147,7 +145,6 @@ impl Host {
         // The core has already focused this document, so its panels are built now rather than
         // after the pump — unless a front given back below asks for them again.
         self.build_panels();
-        self.panels_due = false;
         // A document named behind the first gives the front back once it has its tab, and
         // the next one waiting starts. The first document's own start is its first frame,
         // unless it has no page to put in one (ADR 1275).

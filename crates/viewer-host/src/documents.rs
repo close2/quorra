@@ -254,6 +254,12 @@ impl<T> Documents<T> {
         self.tabs[index].parked.as_mut()
     }
 
+    /// What the host keeps about every document that is not in front, for a fact of the window's
+    /// that ends something in each of them.
+    pub fn every_parked_mut(&mut self) -> impl Iterator<Item = &mut T> {
+        self.tabs.iter_mut().filter_map(|tab| tab.parked.as_mut())
+    }
+
     /// The document in front, which is the one every message this window sends is about.
     #[must_use]
     pub fn focused(&self) -> DocumentId {
@@ -590,8 +596,9 @@ pub struct Arriving {
     /// file §O.2.1's `ef` opened, whose [`Named::path`] is a name and not a file.
     held: Option<pdf_syntax::FileBytes>,
     /// What the file was supplied to the core for, where it is a file a document named that asked
-    /// for §7.6.4.1's password — the purpose [`Arrivals::cancel`] declines it under.
-    supplied_for: Option<viewer_core::Purpose>,
+    /// for §7.6.4.1's password — the document that named it and the purpose, which
+    /// [`Arrivals::cancel`] declines it to and under.
+    supplied_for: Option<(DocumentId, viewer_core::Purpose)>,
     /// The document and the signature whose signed revision this is, where it is one
     /// (`doc/questions/A1198`, ADR 3992): opened by `viewer_core::Command::OpenSignedRevision`
     /// rather than by `Command::Open`, from the prefix the core holds.
@@ -647,8 +654,9 @@ pub struct Arrivals {
     now: Option<Arriving>,
     /// §12.6.4.3's file, under the name held out to `viewer_core::Command::Beside` for it.
     offered: Option<Offered>,
-    /// The purpose of a file whose password prompt was cancelled, not yet declined to the core.
-    declining: Option<viewer_core::Purpose>,
+    /// The document that named a file whose password prompt was cancelled, and what for, not yet
+    /// declined to the core.
+    declining: Option<(DocumentId, viewer_core::Purpose)>,
 }
 
 /// A file a document named, supplied to the core under a name held out for it.
@@ -719,14 +727,15 @@ impl Arrivals {
     /// The answer is the name to send as `viewer_core::Command::Beside`, before the file is
     /// supplied. The bytes are the file opened again where it lies, which reads nothing but its
     /// length; `read` — what was supplied — is kept instead where that open fails, so the file
-    /// the prompt is about is always the one the core was handed. `purpose` is what it is being
-    /// supplied for, which is what a cancelled prompt about it declines ([`Self::cancel`]).
+    /// the prompt is about is always the one the core was handed. Beside them stand the document
+    /// that named the file, which need not be the one in front, and what it is supplied for: a
+    /// cancelled prompt declines it to that document and for that purpose ([`Self::cancel`]).
     pub fn offer<T>(
         &mut self,
         documents: &mut Documents<T>,
         path: std::path::PathBuf,
         read: &[u8],
-        purpose: viewer_core::Purpose,
+        (asker, purpose): (DocumentId, viewer_core::Purpose),
     ) -> DocumentId {
         let id = documents.reserve();
         let bytes = pdf_syntax::FileBytes::on_disk(&path)
@@ -735,7 +744,7 @@ impl Arrivals {
             id,
             named: Named::file(path),
             bytes,
-            from: documents.focused(),
+            from: asker,
             purpose,
         });
         id
@@ -767,7 +776,7 @@ impl Arrivals {
             behind: None,
             asking: crate::Asking::new(),
             held: Some(offered.bytes),
-            supplied_for: Some(offered.purpose),
+            supplied_for: Some((offered.from, offered.purpose)),
             signed: None,
         });
         true
@@ -778,9 +787,10 @@ impl Arrivals {
     ///
     /// Where the name is a file a document named, the core is still holding that file for the
     /// password, and the references a §12.7.8 import made into it are still waiting. What ends
-    /// both is `viewer_core::Command::Supply` with no bytes under the purpose the file was supplied
-    /// for — the file not given after all — which [`Self::declined`] hands a window to send once
-    /// it is out of the pump that raised the prompt (ADR 1345).
+    /// both is `viewer_core::Command::SupplyFor` with no bytes, to the document that named the file
+    /// and under the purpose it was supplied for — the file not given after all — which
+    /// [`Self::declined`] hands a window to send once it is out of the pump that raised the prompt
+    /// (ADR 1345).
     pub fn cancel(&mut self, id: DocumentId) -> bool {
         let Some(arriving) = self.settle(id) else {
             return false;
@@ -797,7 +807,8 @@ impl Arrivals {
     pub fn declined(&mut self) -> Option<viewer_core::Command> {
         self.declining
             .take()
-            .map(|purpose| viewer_core::Command::Supply {
+            .map(|(document, purpose)| viewer_core::Command::SupplyFor {
+                document,
                 purpose,
                 bytes: None,
             })
@@ -1339,7 +1350,7 @@ mod tests {
                 &mut documents,
                 path.clone(),
                 b"%PDF-1.7 second",
-                viewer_core::Purpose::RemoteDocument,
+                (DocumentId(0), viewer_core::Purpose::RemoteDocument),
             );
             assert_ne!(offered, DocumentId(0), "a name of its own");
             let asked = if beside { offered } else { DocumentId(0) };
@@ -1373,7 +1384,7 @@ mod tests {
             &mut documents,
             path.clone(),
             b"",
-            viewer_core::Purpose::RemoteDocument,
+            (DocumentId(0), viewer_core::Purpose::RemoteDocument),
         );
         assert!(
             arrivals.settle(DocumentId(5)).is_none(),
@@ -1401,7 +1412,7 @@ mod tests {
             &mut documents,
             path.clone(),
             b"%PDF-1.7 second",
-            viewer_core::Purpose::RemoteDocument,
+            (DocumentId(0), viewer_core::Purpose::RemoteDocument),
         );
         let Some(arriving) = arrivals.settle(DocumentId(0)) else {
             panic!("the source's own name opened, and it is the offered file");
@@ -1418,7 +1429,7 @@ mod tests {
             &mut documents,
             path,
             b"%PDF-1.7 second",
-            viewer_core::Purpose::RemoteDocument,
+            (DocumentId(0), viewer_core::Purpose::RemoteDocument),
         );
         arrivals.supplied();
         assert!(
@@ -1441,11 +1452,12 @@ mod tests {
         let path = std::path::PathBuf::from("/documents/library.pdf");
         let mut documents: Documents<()> = Documents::new(DocumentId(0), "form.pdf".to_owned());
         let mut arrivals = super::Arrivals::new();
+        // Named by a document whose tab is behind the one in front.
         let offered = arrivals.offer(
             &mut documents,
             path,
             b"%PDF-1.7 library",
-            viewer_core::Purpose::NamedPage,
+            (DocumentId(7), viewer_core::Purpose::NamedPage),
         );
         assert!(arrivals.locked(offered), "the prompt is about the offer");
         assert!(
@@ -1456,12 +1468,13 @@ mod tests {
         assert!(
             matches!(
                 arrivals.declined(),
-                Some(viewer_core::Command::Supply {
+                Some(viewer_core::Command::SupplyFor {
+                    document: DocumentId(7),
                     purpose: viewer_core::Purpose::NamedPage,
                     bytes: None,
                 })
             ),
-            "the file is declined under the purpose it was supplied for"
+            "the file is declined to the document that named it, under its purpose"
         );
         assert!(arrivals.declined().is_none(), "and only once");
 

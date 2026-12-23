@@ -146,6 +146,9 @@ pub enum EventKind {
     /// [`viewer_core::Event::FreshCopy`] — the whole copy, which `quorra_event_bytes` hands
     /// over for the caller to write to the file the person chose (ADR 4219).
     FreshCopy = 35,
+    /// [`viewer_core::Event::LayersChanged`] — ask `quorra_layers_read` again: a group's state
+    /// moved, or the list did with the pages on the screen (ADR 9769).
+    LayersChanged = 36,
 }
 
 impl EventKind {
@@ -154,7 +157,7 @@ impl EventKind {
     /// **The number a C caller checks its header against**, which is the whole of what this ABI
     /// can offer in place of a build failure. It is written out rather than counted by a macro so
     /// that adding a variant is a line a person writes beside the variant, in the same commit.
-    pub const COUNT: u32 = 36;
+    pub const COUNT: u32 = 37;
 
     /// Which kind an event is.
     ///
@@ -183,6 +186,7 @@ impl EventKind {
             Event::Asking { .. } => Self::Asking,
             Event::Warned { .. } => Self::Warned,
             Event::AttachmentsChanged { .. } => Self::AttachmentsChanged,
+            Event::LayersChanged { .. } => Self::LayersChanged,
             Event::Submit { .. } => Self::Submit,
             Event::Copied { .. } => Self::Copied,
             Event::Printing { .. } => Self::Printing,
@@ -247,6 +251,7 @@ impl EventKind {
             Self::Poster => "Poster\0",
             Self::FreshCopyOffered => "FreshCopyOffered\0",
             Self::FreshCopy => "FreshCopy\0",
+            Self::LayersChanged => "LayersChanged\0",
         }
     }
 
@@ -294,6 +299,7 @@ impl EventKind {
             33 => Self::Poster,
             34 => Self::FreshCopyOffered,
             35 => Self::FreshCopy,
+            36 => Self::LayersChanged,
             _ => return None,
         })
     }

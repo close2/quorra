@@ -82,6 +82,8 @@ mod event_kind {
     // The grant of ISO 19005's conversion. Its bytes do not cross: the window holds the file the
     // worker was given, and the conversion reads it there in `quorra-transform-worker` (ADR 4444).
     pub(in crate::protocol) const ARCHIVING: u8 = 35;
+    /// The list of layers or a state in it moved. ADR 9769.
+    pub(in crate::protocol) const LAYERS_CHANGED: u8 = 36;
 }
 
 /// Encodes one event.
@@ -347,6 +349,9 @@ pub(super) fn encode_event(event: &Event) -> Result<Vec<u8>, Uncarried> {
         }
         Event::AttachmentsChanged { document } => {
             writer.u8(k::ATTACHMENTS_CHANGED).document(*document);
+        }
+        Event::LayersChanged { document } => {
+            writer.u8(k::LAYERS_CHANGED).document(*document);
         }
         Event::AskingToRunScripts {
             document,
@@ -720,6 +725,9 @@ pub(super) fn decode_event(bytes: &[u8]) -> Result<Event, ProtocolError> {
             notes: reader.strings("a warning's notes")?,
         },
         k::ATTACHMENTS_CHANGED => Event::AttachmentsChanged {
+            document: reader.document(what)?,
+        },
+        k::LAYERS_CHANGED => Event::LayersChanged {
             document: reader.document(what)?,
         },
         k::ASKING_TO_RUN_SCRIPTS => Event::AskingToRunScripts {

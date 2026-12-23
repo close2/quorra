@@ -483,6 +483,8 @@ impl Viewer {
         self.ask_for_sounds(&mut events);
         self.say_unsaved_marks(&mut events);
         self.settle(&mut events);
+        self.say_whether_the_files_moved(&mut events);
+        self.say_whether_the_layers_moved(&mut events);
         for open in self.documents.values_mut() {
             open.allowance.renew();
         }

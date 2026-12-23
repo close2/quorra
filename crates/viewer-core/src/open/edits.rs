@@ -360,10 +360,7 @@ impl Open {
     }
 
     /// Adds one resolved edit to the log and applies it.
-    ///
-    /// Answers whether the attachment list moved, which the caller has an event for.
-    pub(crate) fn commit(&mut self, done: Done) -> bool {
-        let attachments = done.moves_attachments();
+    pub(crate) fn commit(&mut self, done: Done) {
         // The state is the replay of the log up to the cursor already — an undo or a redo replayed
         // it and every commit since applied its own entry — so the new entry is applied to it
         // alone (ADR 1787).
@@ -371,7 +368,6 @@ impl Open {
         self.log_applied(done);
         // The page's ink depends on the values, so the display list and every readback are stale.
         self.stale();
-        attachments
     }
 
     /// Logs an edit the state already holds, as the last step an undo takes back.

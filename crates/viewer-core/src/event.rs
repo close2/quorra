@@ -573,14 +573,32 @@ pub enum Event {
         /// What the person asked for, as [`crate::Command::Archive`] stated it.
         asked: crate::Archiving,
     },
-    /// §7.11.4's list of embedded files is not what [`crate::Query::Attachments`] last answered:
-    /// a file was attached or detached, or an undo or a redo crossed such an edit. Ask again.
+    /// The files [`crate::Query::Attachments`] and [`crate::Query::ExternalFiles`] answer are not
+    /// what they last answered: a file was attached or detached, an undo or a redo crossed such an
+    /// edit, or the page in view became another and one of the two carries files of its own —
+    /// §14.13.4's `/AF`, and what its annotations carry. Ask again.
+    ///
+    /// A turn between two pages that carry none says nothing, which is every turn of most
+    /// documents: the document's own files are the same on every page (ADR 9766).
     ///
     /// A fact a host cannot work out for itself, which is the test this vocabulary applies to a
     /// message: a host sent the edit, but it did not send the *verdict* — an attach under
     /// [`crate::RestrictionLevel::On`] changed nothing — and an undo names no edit at all. Sent
     /// once per command that moved the list, however many entries it moved by. ADR 0814.
     AttachmentsChanged {
+        /// Which document.
+        document: DocumentId,
+    },
+    /// The list [`crate::Query::Layers`] answers, or the state of a group in it, is not what it
+    /// last was. Ask again.
+    ///
+    /// Sent once a command has ended, whatever moved a group: the panel's own switch, the others
+    /// Table 99's `/RBGroups` turned off with it, §12.6.4.13's set-OCG-state action, a script, or
+    /// §8.11.4.4's readjustment to the magnification — and where `/ListMode` is `VisiblePages`, a
+    /// change of the pages on the screen. Never sent by a command that moved nothing, so a panel
+    /// whose switch a level refused or is still asking about has to be put back by the host that
+    /// moved it (ADR 9769).
+    LayersChanged {
         /// Which document.
         document: DocumentId,
     },

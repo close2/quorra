@@ -66,7 +66,7 @@ impl Host {
             self.take_the_drawn(&mut queue);
             // A tab opened behind is in front for the first time once `Command::Focus` has run,
             // which is when the core answers `Query::Opening` for it (ADR 1303).
-            if queue.is_empty() && std::mem::take(&mut self.state.showing.catalog_due) {
+            if queue.is_empty() && self.state.take_the_catalog_owed() {
                 self.obey_the_catalog(&mut queue, true);
                 self.state.pump.owe_synchronizing();
             }
@@ -77,9 +77,8 @@ impl Host {
                 break;
             }
         }
-        if std::mem::take(&mut self.panels_due) {
-            self.build_panels();
-        }
+        let owed = self.state.take_the_panels_owed();
+        self.build_the_panels(&owed);
         self.refresh();
         // The window has run dry and its update is flagged: the next page is read while it
         // rests, and the drawing timer, which `drawing_wait` keeps running while the read is out,
@@ -162,7 +161,7 @@ impl Host {
             && self.take_the_front(front, true)
         {
             queue.push_back(Command::Focus(front));
-            self.panels_due = true;
+            self.state.panels.owe_every();
         }
         if document != DOCUMENT || pages == 0 {
             self.later_open_the_next();

@@ -303,9 +303,15 @@ impl Events {
                     .join(", ")
             ),
             Event::AttachmentsChanged { document } => format!(
-                "document {}'s embedded files changed; read the panel again",
+                "the files of document {} or of its page in view changed; read the panel again",
                 document.0
             ),
+            Event::LayersChanged { document } => {
+                format!(
+                    "the layers of document {} changed; read the panel again",
+                    document.0
+                )
+            }
             Event::Reported { page, notes, .. } => match page {
                 Some(page) => format!("page {}: {}", page.saturating_add(1), notes.join(" ")),
                 None => notes.join(" "),
@@ -428,6 +434,7 @@ impl Events {
             | Event::Asking { document, .. }
             | Event::Warned { document, .. }
             | Event::AttachmentsChanged { document }
+            | Event::LayersChanged { document }
             | Event::Submit { document, .. }
             | Event::Copied { document, .. }
             | Event::Printing { document, .. }

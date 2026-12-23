@@ -46,6 +46,41 @@ use pdf_render::Image;
 use pdf_syntax::{Object, ObjectId};
 use viewer_core::{Answer, Layer, Query, Viewer};
 
+/// Whether two lists of rows are the same list with its switches at other states, so that a window
+/// can move the switches it shows and leave the list where the person scrolled and opened it
+/// (ADR 9769).
+#[must_use]
+pub fn alike_but_for_switches(one: &[PanelRow], other: &[PanelRow]) -> bool {
+    fn unswitched(row: &PanelRow) -> PanelRow {
+        let mut row = PanelRow {
+            children: Vec::new(),
+            ..row.clone()
+        };
+        if let RowAction::Toggle { on, .. } = &mut row.action {
+            *on = false;
+        }
+        row
+    }
+    one.len() == other.len()
+        && one.iter().zip(other).all(|(one, other)| {
+            unswitched(one) == unswitched(other)
+                && alike_but_for_switches(&one.children, &other.children)
+        })
+}
+
+/// The state every switch among these rows and below them shows, by its group.
+#[must_use]
+pub fn switch_states(rows: &[PanelRow]) -> std::collections::BTreeMap<ObjectId, bool> {
+    let mut states = std::collections::BTreeMap::new();
+    for row in rows {
+        if let RowAction::Toggle { group, on, .. } = row.action {
+            states.insert(group, on);
+        }
+        states.append(&mut switch_states(&row.children));
+    }
+    states
+}
+
 /// What a row does when a person acts on it.
 ///
 /// Every one of these is a `viewer_core` message and none of them is a payload: §12.3.3's own
@@ -2105,6 +2140,59 @@ pub enum Tab {
     Document,
 }
 
+/// Which of a window's panels are to be built again once its commands have run, and which file the
+/// ones it shows were built for.
+///
+/// **One value for the GTK, Qt and C ABI windows**, because when a panel is out of date and when it
+/// may be asked for are the same in each. Every panel is an answer about the document the *core*
+/// has in front, and a window swaps its own fields for another tab's at once while the
+/// `Command::Focus` behind that swap may wait for a page being read (ADR 2344). A panel asked for
+/// in between would be filled from the document left behind, with nothing to fill it again (ADR
+/// 9767).
+#[derive(Debug, Default)]
+pub struct PanelsOwed {
+    /// Whether the panel at each place in [`Tab::ALL`] is owed.
+    due: [bool; Tab::ALL.len()],
+    /// The file the panels shown were built for, once they have been.
+    built_for: Option<crate::native_window::Sitting>,
+}
+
+impl PanelsOwed {
+    /// Has one panel built again.
+    pub fn owe(&mut self, tab: Tab) {
+        if let Some(due) = self.due.get_mut(tab.index()) {
+            *due = true;
+        }
+    }
+
+    /// Has every panel built again, which is what another document in front is.
+    pub fn owe_every(&mut self) {
+        self.due = [true; Tab::ALL.len()];
+    }
+
+    /// The panels owed, in the order they are offered, which are then owed no more.
+    pub fn take(&mut self) -> Vec<Tab> {
+        let due = std::mem::take(&mut self.due);
+        Tab::ALL
+            .iter()
+            .zip(due)
+            .filter_map(|(tab, due)| due.then_some(*tab))
+            .collect()
+    }
+
+    /// Every panel has been built, for this file.
+    pub fn built_for(&mut self, sitting: crate::native_window::Sitting) {
+        self.due = [false; Tab::ALL.len()];
+        self.built_for = Some(sitting);
+    }
+
+    /// Whether the panels shown were built for this file.
+    #[must_use]
+    pub fn are_of(&self, sitting: crate::native_window::Sitting) -> bool {
+        self.built_for == Some(sitting)
+    }
+}
+
 impl Tab {
     /// Every panel, in the order they are offered.
     ///
@@ -2190,10 +2278,11 @@ impl Tab {
     ///
     /// > H The collection view shall be initially hidden.
     ///
-    /// So a collection is presented when the document opens, unless it asks to be hidden; Table
-    /// 158's `/Direction` `N` is [`whole_window`]'s, read once the panel's rows are built.
+    /// So a collection is presented when the document opens, unless it asks to be hidden. One that
+    /// states Table 158's `/Direction` `N` ([`whole_window`]) opens on its files whatever the mode
+    /// names: a window dedicated to them has no room for another panel (ADR 9772).
     ///
-    /// **`/PageMode` naming a panel is taken first, and that is a choice**: the two entries can
+    /// **Otherwise `/PageMode` naming a panel is taken first, and that is a choice**: the two entries can
     /// name two panels of one notebook, and the standard ranks neither. The catalog's entry is the
     /// one Table 29 states as how "the document shall be displayed when opened", and a document
     /// that names a panel there has said which it wants in front; its default `UseNone` names none
@@ -2201,6 +2290,10 @@ impl Tab {
     /// the same panel in and out of process (ADR 5317).
     #[must_use]
     pub fn at_opening(mode: PageMode, collection: Option<&Collection>) -> Option<Self> {
+        // Table 158's `/Direction` `N` gives the files the whole window, whatever the mode names.
+        if collection.is_some_and(whole_window) {
+            return Some(Self::Files);
+        }
         Self::of_page_mode(mode).or_else(|| {
             collection
                 .is_some_and(|collection| collection.view != View::Hidden)
@@ -2216,7 +2309,62 @@ mod tests {
     use pdf_model::viewer_preferences::PageMode;
     use pdf_syntax::ObjectId;
 
-    use super::{Held, KEPT_MINIATURES, Miniatures, Tab, article_rows, property_rows};
+    use super::{Held, KEPT_MINIATURES, Miniatures, PanelsOwed, Tab, article_rows, property_rows};
+    use crate::native_window::Showing;
+
+    /// A window moves its switches where the list is the one it shows, and builds it again where it
+    /// is another (ADR 9769).
+    #[test]
+    fn a_list_with_its_switches_moved_is_the_same_list() {
+        let row = |label: &str, on: bool, children: Vec<super::PanelRow>| super::PanelRow {
+            action: super::RowAction::Toggle {
+                group: ObjectId::new(5, 0),
+                on,
+                locked: false,
+            },
+            children,
+            ..super::PanelRow::saying(label)
+        };
+        let shown = [row("Plans", true, vec![row("Walls", true, Vec::new())])];
+        let moved = [row("Plans", true, vec![row("Walls", false, Vec::new())])];
+        let other = [row("Plans", true, vec![row("Doors", true, Vec::new())])];
+        assert!(super::alike_but_for_switches(&shown, &moved));
+        assert!(!super::alike_but_for_switches(&shown, &other));
+        assert!(!super::alike_but_for_switches(&shown, &[]));
+        assert_eq!(
+            super::switch_states(&moved).get(&ObjectId::new(5, 0)),
+            Some(&false)
+        );
+    }
+
+    /// A panel owed twice before it is built is built once, and a document brought to the front
+    /// owes every one of them (ADR 9767).
+    #[test]
+    fn a_panel_owed_is_taken_once() {
+        let mut owed = PanelsOwed::default();
+        assert_eq!(owed.take(), []);
+        owed.owe(Tab::Files);
+        owed.owe(Tab::Files);
+        assert_eq!(owed.take(), [Tab::Files]);
+        assert_eq!(owed.take(), []);
+        owed.owe_every();
+        assert_eq!(owed.take(), Tab::ALL);
+    }
+
+    /// The panels are one file's: another file in the same tab is another sitting.
+    #[test]
+    fn panels_built_for_one_file_are_not_anothers() {
+        let bytes = || pdf_syntax::FileBytes::from(Vec::new());
+        let one = Showing::new("one.pdf".into(), bytes(), None);
+        let other = Showing::new("one.pdf".into(), bytes(), None);
+        let mut owed = PanelsOwed::default();
+        assert!(!owed.are_of(one.sitting()), "nothing was built yet");
+        owed.owe(Tab::Contents);
+        owed.built_for(one.sitting());
+        assert!(owed.take().is_empty(), "a panel built is not owed");
+        assert!(owed.are_of(one.sitting()));
+        assert!(!owed.are_of(other.sitting()));
+    }
 
     /// [`Tab::ALL`] is the list three hosts are held to, so it has to be the whole enumeration.
     ///
@@ -2305,6 +2453,18 @@ mod tests {
         assert_eq!(
             Tab::at_opening(PageMode::UseOutlines, Some(&shown)),
             Some(Tab::Contents)
+        );
+        let whole = Collection {
+            split: Some(pdf_model::collection::Split {
+                direction: pdf_model::collection::SplitDirection::None,
+                position: None,
+            }),
+            ..Collection::default()
+        };
+        assert_eq!(
+            Tab::at_opening(PageMode::UseOutlines, Some(&whole)),
+            Some(Tab::Files),
+            "Table 158's /Direction N leaves room for the files alone"
         );
         assert_eq!(Tab::at_opening(PageMode::UseThumbs, None), Some(Tab::Pages));
     }

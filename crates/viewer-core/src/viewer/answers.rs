@@ -17,6 +17,15 @@ use crate::query::{Answer, FrameView, Layer, PageReadback, PageReports, PageText
 use crate::readback::ReadbackCache;
 
 impl Viewer {
+    /// Whether the reader's level has Table 99's `/Locked` stand in the panel, where a locked
+    /// group's switch is then not offered (ADR 4008).
+    pub(super) fn layer_locks_stand(&self, open: &Open) -> bool {
+        self.restrictions
+            .under(open.restrictions)
+            .level(pdf_model::restriction::Operation::SwitchLockedLayer)
+            == crate::RestrictionLevel::On
+    }
+
     /// What one open document's readback cache is holding, or `None` for a document that is not
     /// open.
     ///
@@ -89,13 +98,7 @@ impl Viewer {
             // note's fourteen take **481 ns**. Against ADR 0246's 3.66 ms to build the three
             // panel models those 988 rows go into, the clone is 2% of what a host does with it.
             Query::Outline => Answer::Outline(open.outline().clone()),
-            Query::Layers => Answer::Layers(layers(
-                open,
-                self.restrictions
-                    .under(open.restrictions)
-                    .level(pdf_model::restriction::Operation::SwitchLockedLayer)
-                    == crate::RestrictionLevel::On,
-            )),
+            Query::Layers => Answer::Layers(layers(open, self.layer_locks_stand(open))),
             // The log's view rather than the file's (ADR 0814): a file attached this sitting is
             // in the list before anything is saved, and
             // one detached is out of it. `ViewState::attachments` says which home the list is.
@@ -486,6 +489,25 @@ fn layers(open: &Open, locks_stand: bool) -> Vec<Layer> {
     )
 }
 
+/// Every group Table 99's `/Order` lists, in its order and through its nesting, with the state it
+/// stands at: what a list of layers shows that a command may have moved (ADR 9769).
+pub(super) fn layer_states(
+    content: &OptionalContent,
+) -> impl Iterator<Item = (ObjectId, Option<bool>)> + '_ {
+    let mut levels = vec![content.presentation().iter()];
+    std::iter::from_fn(move || {
+        loop {
+            match levels.last_mut()?.next() {
+                Some(Presented::Group(group)) => return Some((*group, content.state(*group))),
+                Some(Presented::Collection { children, .. }) => levels.push(children.iter()),
+                None => {
+                    levels.pop();
+                }
+            }
+        }
+    })
+}
+
 /// One level of `/Order`, and its children.
 ///
 /// `language` is the catalog's `/Lang`, which §14.9.2.1 gives "names for optional content
@@ -604,26 +626,7 @@ pub(super) fn attachments_in_view(open: &Open) -> Vec<pdf_model::attachment::Att
     let Some(page) = open.page(open.page_index) else {
         return distinct_keys(out);
     };
-    let annotations = pdf_model::page_annots(&open.document, &page.dict);
-    let carried = annotations
-        .as_array()
-        .unwrap_or_default()
-        .iter()
-        // A `/Subtype` and an `/AF` lookup per annotation the first frame has already resolved,
-        // and a walk only of a `RichMedia` one's tree: the cost this adds to the launch path's
-        // `Query::Attachments`. One a person deleted carries nothing the page still offers.
-        .filter(|item| {
-            item.as_reference()
-                .is_none_or(|annotation| !open.view.is_removed(annotation))
-        })
-        .flat_map(|item| match open.document.resolve(item).as_dict() {
-            Some(annotation) => carried_by(open, annotation),
-            None => Vec::new(),
-        });
-    for file in pdf_model::attachment::associated(&open.document, &page.dict)
-        .into_iter()
-        .chain(carried)
-    {
+    for file in carried_by_the_page(open, &page) {
         if out
             .iter()
             .any(|seen| Arc::ptr_eq(&seen.stream, &file.stream))
@@ -633,6 +636,52 @@ pub(super) fn attachments_in_view(open: &Open) -> Vec<pdf_model::attachment::Att
         out.push(file);
     }
     distinct_keys(out)
+}
+
+/// The embedded files a page carries: §14.13.4's `/AF` of the page itself, then what each of its
+/// annotations carries.
+///
+/// A `/Subtype` and an `/AF` lookup per annotation the first frame has already resolved, and a
+/// walk only of a `RichMedia` one's tree: the cost this adds to the launch path's
+/// `Query::Attachments`. An annotation a person deleted carries nothing the page still offers.
+fn carried_by_the_page(
+    open: &Open,
+    page: &pdf_model::Page,
+) -> Vec<pdf_model::attachment::Attachment> {
+    let mut files = pdf_model::attachment::associated(&open.document, &page.dict);
+    let annotations = pdf_model::page_annots(&open.document, &page.dict);
+    files.extend(
+        annotations
+            .as_array()
+            .unwrap_or_default()
+            .iter()
+            .filter(|item| {
+                item.as_reference()
+                    .is_none_or(|annotation| !open.view.is_removed(annotation))
+            })
+            .flat_map(|item| match open.document.resolve(item).as_dict() {
+                Some(annotation) => carried_by(open, annotation),
+                None => Vec::new(),
+            }),
+    );
+    files
+}
+
+/// Whether the page at `index` carries files that [`attachments_in_view`] or
+/// [`external_files_in_view`] lists while it is in view and not otherwise.
+///
+/// A document presented inside a collection lists the collection's embedded files whichever of its
+/// pages is in view.
+pub(super) fn page_carries_files(open: &Open, index: usize) -> bool {
+    let carries = |page: &pdf_model::Page| {
+        !pdf_model::attachment::external_associated(&open.document, &page.dict).is_empty()
+            || (collection_frame(open).is_none() && !carried_by_the_page(open, page).is_empty())
+    };
+    // A page on the screen is built already, which spares a page turn the walk of the page tree.
+    match open.on(index) {
+        Some(on_screen) => carries(&on_screen.object),
+        None => open.page(index).as_ref().is_some_and(carries),
+    }
 }
 
 /// The files one annotation carries: §12.5.6.15's `/FS` for a file attachment, §14.13.9's `/AF`
@@ -738,13 +787,17 @@ pub(super) fn external_files_in_view(
 ///
 /// **One level.** The nested document is asked for a page's `/Thumb` and never for *its*
 /// attachments, so a document embedding itself is one open rather than a walk.
+///
+/// **The name is one of the panel's rows**, so it is looked for in the list the panel is built
+/// from and its bytes are read out of the document that list is of: the collection's, where one
+/// of its files is presented (ADR 3040), and the page's own files with the names the list gave
+/// them (ADR 9771).
 fn attachment_preview(open: &Open, name: &str) -> Option<pdf_model::thumbnail::Thumbnail> {
-    let file = open
-        .view
-        .attachments(&open.document)
+    let file = attachments_in_view(open)
         .into_iter()
         .find(|file| file.name == name)?;
-    let bytes = open.document.decoded_stream_data(&file.stream)?;
+    let holder = collection_frame(open).unwrap_or(&open.document);
+    let bytes = holder.decoded_stream_data(&file.stream)?;
     let embedded = pdf_syntax::Document::open(bytes.to_vec()).ok()?;
     let page = pdf_model::Pages::new(&embedded).get(0)?;
     pdf_model::thumbnail::read(&embedded, &page.dict)?.ok()

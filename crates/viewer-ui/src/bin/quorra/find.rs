@@ -66,17 +66,58 @@ impl App {
         crate::overlays::highlight_list(&quads, MATCH, width, height)
     }
 
-    /// A step of the search reported: what it found, and how much is left to read.
+    /// The search `document` has running, whether it is in front or behind.
+    pub(crate) fn search_of(
+        &mut self,
+        document: viewer_core::DocumentId,
+    ) -> Option<&mut viewer_host::finding::Search> {
+        if self.documents.focused() == document {
+            return Some(&mut self.search);
+        }
+        self.documents
+            .parked_mut(document)
+            .map(|parked| &mut parked.search)
+    }
+
+    /// Takes the find bar away, where it is up, and forgets every search it began: in the document
+    /// in front, in each tab behind it, and still waiting for a turn's read
+    /// (`viewer_host::native_window::WindowState::forget_the_searches`, in this window).
+    pub(crate) fn close_the_find_bar(&mut self) {
+        if !self.find.shown {
+            return;
+        }
+        self.find.toggle();
+        self.search = viewer_host::finding::Search::default();
+        for parked in self.documents.every_parked_mut() {
+            parked.search = viewer_host::finding::Search::default();
+        }
+        self.behind_the_turn
+            .retain(|command| !matches!(command, Command::Find(_)));
+        self.dispatch(Command::Find(Find::Stop));
+    }
+
+    /// A step of `document`'s search reported: what it found, and how much is left to read.
+    ///
+    /// A document that is not in front counts its own pages and says nothing here (ADR 9765).
     ///
     /// The sentence goes into the bar rather than only onto stdout, because a person watching a
     /// thousand-page document being read is the reason a step is one page.
     pub(crate) fn searched(
         &mut self,
-        found: Option<viewer_core::Found>,
+        document: viewer_core::DocumentId,
+        found: Option<&viewer_core::Found>,
         remaining: usize,
         wrapped: bool,
     ) {
-        self.pages_left = remaining;
+        let front = self.documents.focused() == document;
+        let Some(search) = self.search_of(document) else {
+            return;
+        };
+        search.heard(remaining);
+        if !front {
+            return;
+        }
+        self.found_under_the_bar = found.is_some();
         self.find.note = match found {
             Some(found) => format!(
                 "page {}{}",
@@ -88,14 +129,14 @@ impl App {
         };
         if found.is_some() || remaining == 0 {
             println!(
-                "note: search for {:?} — {}",
-                self.find.needle, self.find.note
+                "note: {}",
+                viewer_host::finding::searched(self.search.needle(), found, remaining, wrapped)
             );
             // What the search left behind, which is the legible half of `viewer-core`'s readback
             // budget: a bound nobody can read is a bound nobody can check. Printed at the end of
             // a search rather than per step, because it changes by one entry a step and the flood
             // is what `--trace`'s topics exist to avoid (ADR 0227).
-            if let Some(held) = self.viewer.readback_cache(crate::DOCUMENT) {
+            if let Some(held) = self.viewer.readback_cache(document) {
                 self.trace.say(
                     Topic::Search,
                     format_args!(
@@ -130,6 +171,38 @@ impl App {
         }
     }
 
+    /// Scrolls the word a search just found out from under the find bar.
+    ///
+    /// The core brings a word found into the viewport, and in this window the bar lies over the
+    /// viewport's top, where the two toolkits give theirs a band of its own. So a word the bar
+    /// covers is brought down to stand its own height below it. One at the very top of the first
+    /// page stays: there is no more page above it to scroll to.
+    pub(crate) fn clear_the_word_of_the_bar(&mut self) {
+        if !std::mem::take(&mut self.found_under_the_bar) {
+            return;
+        }
+        let Answer::Selected(selection) = self.viewer.query(Query::Selection) else {
+            return;
+        };
+        let (mut top, mut bottom) = (f32::INFINITY, f32::NEG_INFINITY);
+        for down in selection
+            .quads
+            .iter()
+            .flat_map(|quad| quad.iter().skip(1).step_by(2))
+        {
+            top = top.min(*down);
+            bottom = bottom.max(*down);
+        }
+        let scale = self.window().map_or(1.0, |(_, _, scale)| scale);
+        let covered = self.find.covers(scale);
+        if top < covered && top <= bottom {
+            self.dispatch(Command::Scroll {
+                dx: 0.0,
+                dy: top - (covered + (bottom - top)),
+            });
+        }
+    }
+
     /// A key press while the find bar is open. Answers whether the bar took it.
     ///
     /// Every printable key is a character of the string, which is what makes this the first
@@ -139,9 +212,7 @@ impl App {
     pub(crate) fn find_key(&mut self, key: &Key<&str>) -> bool {
         match key {
             Key::Named(NamedKey::Escape) => {
-                self.find.toggle();
-                self.pages_left = 0;
-                self.dispatch(Command::Find(Find::Stop));
+                self.close_the_find_bar();
             }
             Key::Named(NamedKey::Enter) => {
                 if self.find.needle.is_empty() {
@@ -153,6 +224,7 @@ impl App {
                 } else {
                     FindDirection::Forward
                 };
+                self.search = viewer_host::finding::Search::of(&needle);
                 self.dispatch(Command::Find(Find::Start { needle, direction }));
             }
             Key::Named(NamedKey::Backspace) => {

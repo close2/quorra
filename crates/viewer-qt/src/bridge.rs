@@ -62,7 +62,7 @@ pub mod ffi {
     /// answers `index`, `parent` and `rowCount` for the whole tree at any moment, so the host
     /// hands over every row at once and the C++ side rebuilds the parentage from the depths.
     /// ADR 0246.
-    #[derive(Debug, Clone)]
+    #[derive(Debug, Clone, PartialEq)]
     struct QtRow {
         /// What the row says.
         label: String,
@@ -540,8 +540,8 @@ pub mod ffi {
     struct QtUpdate {
         /// The page's pixels or their position moved.
         frame: bool,
-        /// The three trees must be rebuilt.
-        panels: bool,
+        /// Which panels must be shown again: one bit per place in `viewer_host::Tab::ALL`.
+        panels: u8,
         /// The set of controls changed, so the widgets must be rebuilt rather than moved.
         controls: bool,
         /// The selection or §12.5.1's focus ring moved.
@@ -1147,14 +1147,10 @@ pub mod ffi {
         /// A function rather than a constant in the header because the text is
         /// `viewer_host::NOTICE` and only Rust has it; asked once, when the flag says so.
         fn notices(self: &Host) -> String;
-        /// Which of `viewer_host::Tab`'s panels the document asks to be showing, as a tab index.
-        ///
-        /// `-1` for a page mode that names no panel — `UseNone` and `FullScreen`. `UseThumbs` was
-        /// among them until §12.3.4's panel was built. Answered
-        /// rather than pushed, because the same question is asked twice for two different clauses:
-        /// §7.7.2 when the document opens and §12.2's `/NonFullScreenPageMode` when full screen
-        /// ends.
-        fn panel_wanted(self: &Host) -> i32;
+        /// Which of `viewer_host::Tab`'s panels to turn to, as a tab index, answered once for each
+        /// time a document asks: §7.7.2 when it opens and §12.2's `/NonFullScreenPageMode` when
+        /// full screen ends. `-1` where nothing asks, and the reader's own choice stands.
+        fn panel_wanted(self: &mut Host) -> i32;
         /// One placement snapshot, copied synchronously before any host mutation or reentry.
         fn collect_frames(self: &Host, sink: Pin<&mut QtFrameSink>, probing: bool);
         /// Panel `tree`'s rows, depth first. §12.3.4's panel has none — see `page_row`.

@@ -10,6 +10,7 @@ mod language_question;
 mod launch_refusals;
 mod made_again;
 mod menus_and_keys;
+mod opening_panel;
 mod played_here;
 mod print_defaults_spec_audit;
 mod print_holds_the_tabs;
@@ -606,9 +607,9 @@ fn a_document_with_no_layers_and_no_files_says_so_rather_than_showing_nothing() 
         assert!(rows[0].note, "{tab:?} says nothing about being empty");
     }
     // §12.3.4's panel is the one with no rows at all: its pictures are `page_row`'s.
-    assert!(host.rows(index(Tab::Pages)).is_empty());
+    assert_eq!(host.rows(index(Tab::Pages)), []);
     // And a panel number this host does not have answers nothing rather than the first one.
-    assert!(host.rows(99).is_empty());
+    assert_eq!(host.rows(99), []);
 }
 
 /// A panel's place in the shared list, as the C++ side spells one.
@@ -772,9 +773,20 @@ fn the_frame_and_its_pixels_agree_about_how_many_bytes_there_are() {
 fn taking_the_update_leaves_nothing_behind() {
     let mut host = opened(&committed());
     let first = host.take_update();
-    assert!(first.frame && first.panels, "opening changes both");
+    assert!(first.frame && first.panels != 0, "opening changes both");
     let second = host.take_update();
-    assert!(!second.frame && !second.panels && !second.controls);
+    assert!(!second.frame && second.panels == 0 && !second.controls);
+}
+
+/// `rebuildPanels` reads the bit at a panel's place in the list, so each panel's bit is the one at
+/// its place.
+#[test]
+fn every_panel_has_the_bit_of_its_place() {
+    for (place, tab) in Tab::ALL.iter().enumerate() {
+        let place = u32::try_from(place).expect("six panels");
+        assert_eq!(super::panels::panel_bit(*tab).trailing_zeros(), place);
+        assert_eq!(super::panels::panel_bit(*tab).count_ones(), 1);
+    }
 }
 
 /// The flattening is depth first and carries §8.11.4.3's switch state with it.

@@ -408,6 +408,7 @@ fn every_carried_event_round_trips() {
             notes: Vec::new(),
         },
         Event::AttachmentsChanged { document },
+        Event::LayersChanged { document },
         // §12.7.6.2. `owed` is deliberately empty on the far side — `interact::perform` has
         // already sent those sentences as an `Event::Reported`, so the encoder drops them
         // rather than have a host print them twice, and this pins that rather than hiding

@@ -373,6 +373,17 @@ impl App {
             scale,
         );
         drop(layers);
+        // The lists are still those of the document left, whose objects, pages and files are not
+        // this one's (`viewer_host::native_window::PANELS_BEHIND`, ADR 9767).
+        if self.lists_due
+            && matches!(
+                hit,
+                Some(Hit::Activate(_) | Hit::Extract(_) | Hit::SetGroup { .. } | Hit::GoTo(_))
+            )
+        {
+            println!("note: {}", viewer_host::native_window::PANELS_BEHIND);
+            return;
+        }
         match hit {
             Some(Hit::Activate(object)) => self.dispatch(Command::Activate(object)),
             Some(Hit::Extract(name)) => self.dispatch(Command::Extract { name }),

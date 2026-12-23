@@ -262,7 +262,7 @@ impl App {
     }
 
     /// Runs commands until nothing is left, reacting to what each produces.
-    fn pump(&mut self, mut queue: VecDeque<Command>) {
+    pub(crate) fn pump(&mut self, mut queue: VecDeque<Command>) {
         while let Some(command) = queue.pop_front() {
             // **A second turn waits for the first turn's read, and every command after it**, in
             // order (ADR 2344): the core cannot stop a read part-way, so two reads handed out
@@ -362,9 +362,15 @@ impl App {
                 self.arrivals.supplied();
             }
         }
-        // A tab given back its place in front inside this pump has had its `Command::Focus` taken
-        // by now, so the lists asked of the focused document are that document's.
-        if std::mem::take(&mut self.lists_due) {
+        // A command still waiting behind a turn's read may be the one that brings this window's
+        // document to the front of the core, and both questions below are about the one there:
+        // they are asked by the pump the read's end starts (ADR 9767).
+        if !self.behind_the_turn.is_empty() {
+            return;
+        }
+        // A tab brought to the front has had its `Command::Focus` taken by now, so the lists asked
+        // of the focused document are that document's.
+        if self.lists_due {
             self.take_the_lists();
             self.retitle();
         }
@@ -372,6 +378,9 @@ impl App {
         // which is when the core answers `Query::Opening` for it (ADR 1303).
         if std::mem::take(&mut self.catalog_due) {
             self.obey_page_mode(true);
+        }
+        if self.turning.is_none() {
+            self.clear_the_word_of_the_bar();
         }
     }
 
@@ -888,6 +897,10 @@ answers in two places"
             // hosts say the sentence into a status bar and stay up (ADR 0564). The wording is
             // `viewer_host`'s so that the three say one thing.
             Event::Opened { document, pages } => {
+                // The core's plan went with the file that was here before this one.
+                if let Some(search) = self.search_of(document) {
+                    *search = viewer_host::finding::Search::default();
+                }
                 // A document that arrived under the name this window held out for
                 // `/NewWindow true` is a *second* document rather than this one reopened, so it
                 // gets a tab of its own before anything else is said about it (ADR 1263).
@@ -962,12 +975,20 @@ answers in two places"
             Event::Closed(document) if self.arrivals.is(document) => self.given_up(document),
             Event::Closed(_) => {}
             Event::PageChanged {
+                document,
                 index,
                 label,
                 of,
                 section,
-                ..
-            } => self.page_changed(index, label.as_deref(), of, section.as_deref()),
+            } => {
+                let caption = viewer_host::documents::caption(
+                    index,
+                    label.as_deref(),
+                    of,
+                    section.as_deref(),
+                );
+                self.page_changed(document, caption);
+            }
             Event::NeedsRender(request) => {
                 // Page one's display list arriving is the launch milestone between
                 // `document joined` and the first frame: interpretation, which the trace
@@ -1299,20 +1320,27 @@ answers in two places"
                     viewer_host::script_asks::withdrawn(&self.documents.label_of(document))
                 );
             }
-            // §7.11.4's list moved: the copy `gather` took when the document opened is stale,
-            // which is the one way "a property of an immutable document" stopped being true of
-            // this list. Read again, and only this list.
-            Event::AttachmentsChanged { .. } => {
-                if let Answer::Attachments(files) = self.viewer.query(Query::Attachments) {
-                    self.attachments = files;
+            // The files moved — attached, detached, or another page's now in view — so the copies
+            // taken when the document came to the front are stale. Read again, and only these; one
+            // of a tab behind is read when the tab comes back.
+            Event::AttachmentsChanged { document } => {
+                if document == self.documents.focused() {
+                    self.take_the_files();
+                    self.redraw();
+                }
+            }
+            // The layers are asked for as the panel is drawn, so a drawing is all it takes.
+            Event::LayersChanged { document } => {
+                if document == self.documents.focused() {
+                    self.redraw();
                 }
             }
             Event::Searched {
+                document,
                 found,
                 remaining,
                 wrapped,
-                ..
-            } => self.searched(found, remaining, wrapped),
+            } => self.searched(document, found.as_ref(), remaining, wrapped),
         }
     }
 }
@@ -1325,16 +1353,15 @@ impl App {
     /// index is shown beside it rather than instead of it, because a title saying only `iv`
     /// cannot say `of 320`. §12.3.3's outline is a table of contents, so the item covering this
     /// page is the section a reader is in: after the page number rather than before it, because
-    /// it is context for a position rather than the position itself.
-    fn page_changed(
-        &mut self,
-        index: usize,
-        label: Option<&str>,
-        of: usize,
-        section: Option<&str>,
-    ) {
-        self.caption = viewer_host::documents::caption(index, label, of, section);
-        self.retitle();
+    /// it is context for a position rather than the position itself. A turn of a document behind the
+    /// front, whose command waited for a page being read, is its own tab's caption.
+    fn page_changed(&mut self, document: viewer_core::DocumentId, caption: String) {
+        if document == self.documents.focused() {
+            self.caption = caption;
+            self.retitle();
+        } else if let Some(parked) = self.documents.parked_mut(document) {
+            parked.caption = caption;
+        }
     }
 
     /// §7.6.4.1: a processor tries the default user password and then prompts.
@@ -2028,7 +2055,7 @@ impl App {
                         &mut self.documents,
                         path,
                         bytes.as_deref().unwrap_or_default(),
-                        purpose,
+                        (document, purpose),
                     );
                     queue.push_back(Command::Beside(Some(name)));
                 }
@@ -2061,7 +2088,11 @@ impl App {
             self.bring_forward_for(document, purpose);
             // Table 203's `/NewWindow true` opens the destination beside this document rather
             // than in place of it, where this window has a name free for one (ADR 1263).
-            self.offer_a_name(path, bytes.as_deref().unwrap_or_default(), purpose);
+            self.offer_a_name(
+                path,
+                bytes.as_deref().unwrap_or_default(),
+                (document, purpose),
+            );
             if purpose == Purpose::LaunchDocument {
                 self.launched_elsewhere(document, name, path, bytes.as_deref().unwrap_or_default());
             }

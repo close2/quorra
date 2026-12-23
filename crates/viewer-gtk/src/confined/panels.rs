@@ -74,6 +74,9 @@ pub(super) struct Side {
     pub(super) files: Option<(Vec<PanelRow>, bool)>,
     /// The page area beside the notebook, which Table 158's `/Direction` `N` takes out.
     pub(super) page: Option<gtk4::Widget>,
+    /// Whether the panels' last answers stated that `N`, kept because the next exchange replaces
+    /// the window's `Heard` while the panels stand.
+    pub(super) whole: bool,
     /// Where the question of the panel the document opens on stands (ADR 5317).
     pub(super) opening: AtOpening,
     /// The reader showed or hid the panels, which no answer about the opening overrules.
@@ -129,6 +132,7 @@ impl Side {
             wanted_previews: Rc::default(),
             files: None,
             page: None,
+            whole: false,
             opening: AtOpening::Unasked,
             chosen: false,
             #[cfg(test)]
@@ -144,6 +148,17 @@ impl Side {
         beside.append(page);
         beside
     }
+
+    /// Shows the notebook or hides it, and gives the page what is left: Table 158's `/Direction`
+    /// `N` takes the page out only while the files are on the screen, because a window of neither
+    /// shows nothing at all (ADR 9772).
+    fn show_panels(&self, shown: bool) {
+        self.notebook.set_visible(shown);
+        self.notebook.set_hexpand(self.whole);
+        if let Some(page) = self.page.as_ref() {
+            page.set_visible(!(self.whole && shown));
+        }
+    }
 }
 
 impl ConfinedWindow {
@@ -152,7 +167,7 @@ impl ConfinedWindow {
     pub(super) fn toggle_panels(&mut self) {
         self.side.chosen = true;
         let shown = !self.side.notebook.is_visible();
-        self.side.notebook.set_visible(shown);
+        self.side.show_panels(shown);
         if shown {
             self.want_panels();
         }
@@ -165,6 +180,8 @@ impl ConfinedWindow {
         if afresh {
             self.side.opening = AtOpening::Unasked;
             self.side.chosen = false;
+            self.side.whole = false;
+            self.side.show_panels(self.side.notebook.get_visible());
         }
         if self.side.opening != AtOpening::Answered && !self.side.chosen {
             self.side.opening = AtOpening::Due;
@@ -205,7 +222,7 @@ impl ConfinedWindow {
         if self.side.chosen {
             return;
         }
-        self.side.notebook.set_visible(true);
+        self.side.show_panels(true);
         self.side.notebook.set_current_page(Some(at));
         self.want_panels();
     }
@@ -254,7 +271,8 @@ impl ConfinedWindow {
                 continue;
             }
             let rows = panel::rows(*tab, &self.heard).unwrap_or_default();
-            slot.append(&crate::tree::tree(&rows, &act, &pictures));
+            let switches = crate::tree::Switches::default();
+            slot.append(&crate::tree::tree(&rows, &act, &pictures, &switches));
         }
         #[cfg(test)]
         {
@@ -281,29 +299,21 @@ impl ConfinedWindow {
         if *scattered {
             slot.append(&crate::tree::scatter(rows, &act, &pictures));
         } else {
-            slot.append(&crate::tree::tree(rows, &act, &pictures));
+            let switches = crate::tree::Switches::default();
+            slot.append(&crate::tree::tree(rows, &act, &pictures, &switches));
         }
     }
 
     /// Table 158's `/Direction` `N`, obeyed as the in-process window obeys it: the page area
-    /// taken out and the files panel shown, and put back for a document that does not ask.
+    /// taken out while the panels are shown, and put back for a document that does not ask.
     ///
     /// §12.3.5.1, Table 158:
     ///
     /// > N indicates that the window is not split. The entire window region shall be dedicated to
     /// > the file navigation view.
-    fn dedicate_to_the_collection(&self) {
-        let whole = self.heard.collection().is_some_and(panel::whole_window);
-        if let Some(page) = self.side.page.as_ref() {
-            page.set_visible(!whole);
-        }
-        self.side.notebook.set_hexpand(whole);
-        if whole {
-            let files = SHOWN.iter().position(|tab| *tab == Tab::Files);
-            self.side
-                .notebook
-                .set_current_page(files.and_then(|at| u32::try_from(at).ok()));
-        }
+    fn dedicate_to_the_collection(&mut self) {
+        self.side.whole = self.heard.collection().is_some_and(panel::whole_window);
+        self.side.show_panels(self.side.notebook.get_visible());
     }
 
     /// §12.3.6's preview of one file, where the worker has answered for it, and otherwise the

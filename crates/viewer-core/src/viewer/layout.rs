@@ -239,8 +239,60 @@ impl Viewer {
             }
         }
 
+        self.select_what_was_found(id, events);
         self.visibility(id, events);
         self.schedule(id, events);
+    }
+
+    /// Selects what a search found once its page has been interpreted, and scrolls to it.
+    ///
+    /// The one range made *after* a page turn rather than before it (`Open::pending_selection`),
+    /// and so the one whose place on the screen nobody has seen: the turn lands at the top of the
+    /// page and the word may be anywhere on it. Made here rather than at the turn because this is
+    /// the first place that holds both what is needed to know where the word is, the page's
+    /// readback and the magnification, and after a pending view because that decides the
+    /// magnification (ADR 9770).
+    fn select_what_was_found(&mut self, id: DocumentId, events: &mut Vec<Event>) {
+        let (viewport, scale) = (self.viewport, self.scale);
+        let Some(open) = self.documents.get_mut(&id) else {
+            return;
+        };
+        let Some(chosen) = open.pending_selection else {
+            return;
+        };
+        if open.interpretation(chosen.from.page).is_none() {
+            return;
+        }
+        open.pending_selection = None;
+        open.selection = Some(chosen);
+
+        let Some(open) = self.documents.get(&id) else {
+            return;
+        };
+        let (from, to) = chosen.ordered();
+        let quads = self.device_quads(open, from.page, (from.offset, to.offset));
+        let (across, down) = to_show(&quads, viewport);
+        if across == 0.0 && down == 0.0 {
+            return;
+        }
+        let Some(open) = self.documents.get_mut(&id) else {
+            return;
+        };
+        let Some(magnification) = open.magnification(viewport, scale) else {
+            return;
+        };
+        // The page found on is the current one, and its row stays so: the room left above a word on
+        // its first line would otherwise carry a continuous view back into the row before.
+        let down = down.max(-open.scroll.1.max(0.0));
+        open.scroll = (open.scroll.0 + across, open.scroll.1 + down);
+        // Settled as any scroll is: held inside the arrangement, with a page that becomes current
+        // on the way announced.
+        if let Some(left) = crate::layout::settle_scroll(open, viewport, scale, magnification) {
+            self.announce_page(events);
+            self.page_events(id, Some(left), events);
+        }
+        self.arrange(id, magnification, events);
+        events.push(damage(viewport));
     }
 
     /// Places Table 29's arrangement and interprets whatever of it is not interpreted yet.
@@ -349,14 +401,6 @@ impl Viewer {
             };
             Self::install(open, id, index, read, events);
         }
-        // …unless a search put one there for a page that has only now been interpreted, which is
-        // the one range made *after* a turn rather than before it. See `Open::pending_selection`.
-        if let Some(chosen) = open.pending_selection
-            && open.interpretation(chosen.from.page).is_some()
-        {
-            open.pending_selection = None;
-            open.selection = Some(chosen);
-        }
     }
 
     /// Asks for a render of every page whose pixels are not the pixels it should have.
@@ -435,6 +479,35 @@ impl Viewer {
         }
         events.extend(requests);
     }
+}
+
+/// How far to scroll for these shapes to be inside the viewport, across and down, in device
+/// pixels: nothing where they are already.
+///
+/// The least that does it and the shapes' own extent beyond it, so that a word found stands with a
+/// line of its surroundings and not at the very edge. Shapes larger than the viewport are brought
+/// in by their top left corner, where reading begins.
+fn to_show(quads: &[[f32; 8]], viewport: (u32, u32)) -> (f32, f32) {
+    let along = |axis: usize, extent: f32| {
+        let (mut least, mut most) = (f32::INFINITY, f32::NEG_INFINITY);
+        for at in quads
+            .iter()
+            .flat_map(|quad| quad.iter().skip(axis).step_by(2))
+        {
+            least = least.min(*at);
+            most = most.max(*at);
+        }
+        if least > most || (least >= 0.0 && most <= extent) {
+            return 0.0;
+        }
+        let beyond = (most - least).min((extent - (most - least)) / 2.0).max(0.0);
+        if least < 0.0 || most - least > extent {
+            least - beyond
+        } else {
+            most - extent + beyond
+        }
+    };
+    (along(0, px(viewport.0)), along(1, px(viewport.1)))
 }
 
 /// The whole viewport, which is what changes when a frame arrives or a page scrolls.

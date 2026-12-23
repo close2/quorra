@@ -1,0 +1,64 @@
+//! The panel the Qt window opens a document on, by the rule of every window
+//! (`viewer_host::panel::Tab::at_opening`), and whose choice it is afterwards (ADR 9772).
+
+use viewer_host::Tab;
+
+use super::super::Host;
+use super::{opened, written};
+
+/// A window on one page whose catalog states `catalog` besides.
+fn window_on(name: &str, catalog: &str) -> Host {
+    let catalog = format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>");
+    let path = std::env::temp_dir().join(format!(
+        "viewer-qt-opening-panel-{}-{name}.pdf",
+        std::process::id()
+    ));
+    let bytes = written(&[
+        &catalog,
+        "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] >>",
+    ]);
+    std::fs::write(&path, bytes).expect("the temporary directory takes a test's document");
+    let host = opened(&path);
+    let _ = std::fs::remove_file(&path);
+    host
+}
+
+/// Table 29's modes, and §12.3.5's collection where the mode names no panel.
+#[test]
+fn a_document_opens_on_the_panel_it_asks_for_and_on_none_where_it_asks_for_none() {
+    for (name, catalog, asked) in [
+        ("none", "", None),
+        ("outlines", "/PageMode /UseOutlines", Some(Tab::Contents)),
+        (
+            "collection",
+            "/Collection << /Type /Collection >>",
+            Some(Tab::Files),
+        ),
+        (
+            "hidden",
+            "/Collection << /Type /Collection /View /H >>",
+            None,
+        ),
+    ] {
+        let mut host = window_on(name, catalog);
+        assert_eq!(host.chrome().other_windows, asked.is_some(), "{name}");
+        let place = asked.map_or(-1, |tab| {
+            i32::try_from(tab.index()).expect("one of six panels")
+        });
+        assert_eq!(host.panel_wanted(), place, "{name}");
+    }
+}
+
+/// A document's request is answered once, so the panel put away and brought back is the one the
+/// reader had.
+#[test]
+fn a_panel_put_away_and_brought_back_is_the_readers() {
+    let mut host = window_on("asked-once", "/PageMode /UseOutlines");
+    assert_eq!(host.panel_wanted(), 0, "the outline, as it opens");
+    for shown in [false, true] {
+        host.key(0x4f, false, false);
+        assert_eq!(host.chrome().other_windows, shown);
+        assert_eq!(host.panel_wanted(), -1, "nothing asks for another tab");
+    }
+}

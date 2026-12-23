@@ -131,7 +131,7 @@ fn the_command_menus_are_furnished_once_page_one_is_up() {
 }
 
 /// The window's loop, turned until `done` holds or two minutes pass.
-fn turn_until(host: &Rc<RefCell<Host>>, what: &str, done: impl Fn(&Host) -> bool) {
+pub(super) fn turn_until(host: &Rc<RefCell<Host>>, what: &str, done: impl Fn(&Host) -> bool) {
     let began = Instant::now();
     let context = glib::MainContext::default();
     while !done(&host.borrow()) {

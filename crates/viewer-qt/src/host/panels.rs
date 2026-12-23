@@ -3,6 +3,7 @@
 //! them flat (ADR 0246; filed here by ADR 1908).
 
 use viewer_core::{Answer, Command, PageTarget, Query};
+use viewer_host::native_window::NativeWindow as _;
 use viewer_host::panel::{Icon, PanelRow, RowAction, Tab};
 use viewer_host::trace::Topic;
 
@@ -29,13 +30,16 @@ impl Host {
         let Some(flat) = self.flat(tree, index) else {
             return;
         };
-        match flat.action.clone() {
-            RowAction::Activate(object) => self.dispatch(Command::Activate(object)),
-            RowAction::Extract { name } => self.dispatch(Command::Extract { name }),
+        let command = match flat.action.clone() {
+            RowAction::Activate(object) => Command::Activate(object),
+            RowAction::Extract { name } => Command::Extract { name },
             // A switch is moved by `toggle_row` and a heading does nothing: §8.11.4.3's leading
             // text string is "a collection of related groups" under a heading, and the heading is
             // not a layer.
-            RowAction::Toggle { .. } | RowAction::Inert => {}
+            RowAction::Toggle { .. } | RowAction::Inert => return,
+        };
+        if self.a_row_may_act() {
+            self.dispatch(command);
         }
     }
 
@@ -52,7 +56,7 @@ impl Host {
                 self.say("that group is locked (Table 99) and its state cannot be changed");
                 return;
             }
-            self.dispatch(Command::SetGroup { group, on });
+            self.switch_the_layer(group, on);
         }
     }
 
@@ -197,7 +201,9 @@ impl Host {
     ///
     /// A page index rather than a destination, because a thumbnail *is* the page.
     pub(crate) fn show_page(&mut self, index: usize) {
-        self.dispatch(Command::GoTo(PageTarget::Index(index)));
+        if self.a_row_may_act() {
+            self.dispatch(Command::GoTo(PageTarget::Index(index)));
+        }
     }
 
     /// The rows of one panel, or none at all for the one panel that has no rows.
@@ -286,19 +292,51 @@ impl Host {
         }
     }
 
-    /// Builds every panel that has rows from its own answer.
+    /// Opens the panel a document that has just come to the front asks for, or leaves the panels
+    /// hidden where it asks for none.
+    ///
+    /// The rule is [`Tab::at_opening`]'s, as in the other windows. Decided once per opening, so `o`
+    /// and the tab a person chose decide from then on (ADR 9772).
+    fn open_on_the_asked_panel(&mut self) {
+        let Some(mode) = self.opening_mode.take() else {
+            return;
+        };
+        let collection = match self.state.viewer.query(Query::Collection) {
+            Answer::Collection { collection, .. } => Some(collection),
+            _ => None,
+        };
+        let tab = Tab::at_opening(mode, collection.as_ref());
+        self.panel_shown = tab.is_some();
+        self.panel_asked = tab;
+        self.update.window = true;
+    }
+
+    /// Builds every panel from its own answer.
     pub(super) fn build_panels(&mut self) {
-        let trees = std::array::from_fn(|index| {
-            Tab::at(index).map_or_default(|tab| flatten(&self.panel_of(tab)))
-        });
-        self.trees = trees;
-        for (tab, rows) in Tab::ALL.iter().zip(&self.trees) {
+        self.build_the_panels(Tab::ALL);
+    }
+
+    /// Builds these panels from their own answers, and has the C++ side show them and no others,
+    /// so that a page turn that moves the files list leaves the outline scrolled and opened as the
+    /// reader left it.
+    pub(super) fn build_the_panels(&mut self, tabs: &[Tab]) {
+        if tabs.len() == Tab::ALL.len() {
+            self.open_on_the_asked_panel();
+        }
+        for &tab in tabs {
+            let rows = flatten(&self.panel_of(tab));
             self.state.trace.say(
                 Topic::Panel,
                 format_args!("{}: {} row(s)", tab.label(), rows.len()),
             );
+            if let Some(tree) = self.trees.get_mut(tab.index()) {
+                *tree = rows;
+            }
+            self.update.panels |= panel_bit(tab);
         }
-        self.update.panels = true;
+        if tabs.len() == Tab::ALL.len() {
+            self.state.panels_built();
+        }
     }
 
     /// One tree's rows, where the number names one.
@@ -309,6 +347,19 @@ impl Host {
     /// One row of one tree, where both indices name one.
     fn flat(&self, tree: u8, index: usize) -> Option<&Flat> {
         self.tree(tree).and_then(|rows| rows.get(index))
+    }
+}
+
+/// The bit of `QtUpdate::panels` that says one panel is to be shown again: its place in
+/// [`Tab::ALL`], which `every_panel_has_the_bit_of_its_place` holds it to.
+pub(super) const fn panel_bit(tab: Tab) -> u8 {
+    match tab {
+        Tab::Contents => 0b1,
+        Tab::Pages => 0b10,
+        Tab::Layers => 0b100,
+        Tab::Files => 0b1000,
+        Tab::Articles => 0b1_0000,
+        Tab::Document => 0b10_0000,
     }
 }
 

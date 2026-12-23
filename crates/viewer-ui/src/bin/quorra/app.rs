@@ -282,6 +282,10 @@ pub(crate) struct Showing {
     /// How many of this document's signed revisions Shift with `o` has opened, which says which
     /// signature the next press takes (ADR 3992).
     pub(crate) signed_shown: usize,
+    /// The search this document has running, which waits with its tab (ADR 9765).
+    pub(crate) search: viewer_host::finding::Search,
+    /// Where the person left this document's lists in the panel (ADR 9768).
+    pub(crate) places: viewer_ui::chrome::Places,
 }
 
 #[expect(
@@ -314,8 +318,10 @@ pub(crate) struct App {
     /// The line one of §7.11.4's three chords puts in the same band, for a path to attach or a
     /// name to remove — this window's counterpart of the other two's file dialogues (ADR 8887).
     pub(crate) filing: crate::filing::Filing,
-    /// Whether the panel's lists are to be asked again when the pump now running has finished,
-    /// because a `Command::Focus` on its queue has moved the front (`App::give_back_the_front`).
+    /// Whether the panel's lists are to be asked again once the core has this window's document in
+    /// front, which is when the `Command::Focus` that brings it there has run: at the end of a
+    /// pump, and not while a command waits behind a turn's read (ADR 9767). Until then the lists
+    /// and the properties are those of the document left, and no row of them is acted on.
     pub(crate) lists_due: bool,
     /// Whether the first frame has reached the window, which is when the command line's later
     /// documents may start.
@@ -681,31 +687,31 @@ pub(crate) struct App {
     pub(crate) about: About,
     /// The find bar, and what a search has said. Opened with `/`.
     pub(crate) find: FindBar,
-    /// How many pages the search in progress still has to read, zero when there is none.
-    ///
-    /// What makes the next frame ask for another step: `viewer-core` reads one page per
-    /// `Find::Continue` and this host pumps them from its own event loop, so the window keeps
-    /// drawing while a thousand-page document is searched. A count rather than a flag because it
-    /// is also what the bar says.
-    pub(crate) pages_left: usize,
+    /// The search the document in front has running, whose pages left to read are what makes the
+    /// loop ask for another step: `viewer-core` reads one page per `Find::Continue` and this host
+    /// pumps them from its own event loop, so the window keeps drawing while a thousand-page
+    /// document is searched. The document's rather than the window's, because the core steps the
+    /// plan of the document in front (ADR 9765).
+    pub(crate) search: viewer_host::finding::Search,
+    /// Whether the search has just found a word that the bar, which lies over the page's top, may
+    /// cover: looked at once no page is being read, which is when the word is selected and has a
+    /// place (ADR 9770).
+    pub(crate) found_under_the_bar: bool,
     /// When the find bar's progress count was last repainted, for
     /// [`SEARCH_PROGRESS`](crate::find::SEARCH_PROGRESS).
     ///
     /// A clock, in a host, which is where `doc/ui-boundary.md` puts one: rule 3 leaves
     /// `viewer-core` without one precisely so that a host can spend its own.
     pub(crate) searched_at: Option<std::time::Instant>,
-    /// §12.3.3's outline and §7.11.4's embedded files, taken once when the document opened.
+    /// §12.3.3's outline, taken when the document comes to the front.
     ///
-    /// Copied out of the queries rather than asked for per frame, and not for speed: both are
-    /// properties of an immutable document that no edit reaches, so a copy taken at open cannot
-    /// go stale — which is exactly not true of §8.11's layers, whose whole point is that a click
-    /// changes them, so those are asked for every time.
-    ///
-    /// (This note read "`Answer::Outline` borrows the viewer, and a panel that is about to send
-    /// it a command cannot be holding a borrow of it" until ADR 0247 made that answer owned. The
-    /// reason above is the one that survives, and it is the one that was always the stronger.)
+    /// Copied out of the queries rather than asked for per frame, and not for speed: the outline is
+    /// a property of an immutable document that no edit reaches, and what moves the files says so
+    /// (`Event::AttachmentsChanged`) — which is exactly not true of §8.11's layers, whose whole
+    /// point is that a click changes them, so those are asked for every time.
     pub(crate) outline: pdf_model::outline::Outline,
-    /// §7.11.4's embedded files, likewise.
+    /// §7.11.4's embedded files, and those of the page in view: taken with the outline, and again
+    /// whenever `Event::AttachmentsChanged` says that a page turn or an edit moved them (ADR 9766).
     pub(crate) attachments: Vec<pdf_model::attachment::Attachment>,
     /// §14.13.2's associated files outside the document, from `Query::ExternalFiles`, taken
     /// with [`Self::attachments`] and listed after them (ADR 2799).
@@ -1119,7 +1125,8 @@ impl App {
             panel: Sidebar::default(),
             about: About::default(),
             find: FindBar::default(),
-            pages_left: 0,
+            search: viewer_host::finding::Search::default(),
+            found_under_the_bar: false,
             searched_at: None,
             outline: pdf_model::outline::Outline::default(),
             attachments: Vec::new(),
@@ -1299,6 +1306,8 @@ impl App {
             drawing: self.drawing.take(),
             filing: std::mem::take(&mut self.filing),
             signed_shown: std::mem::take(&mut self.signed_shown),
+            search: std::mem::take(&mut self.search),
+            places: self.panel.take_places(),
         }
     }
 
@@ -1329,6 +1338,8 @@ impl App {
             drawing,
             filing,
             signed_shown,
+            search,
+            places,
         } = showing;
         self.presenting = presenting;
         self.uncentred = uncentred;
@@ -1354,6 +1365,8 @@ impl App {
         self.drawing = drawing;
         self.filing = filing;
         self.signed_shown = signed_shown;
+        self.search = search;
+        self.panel.put_places(places);
     }
 
     /// Takes the keyboard out of whatever field of the document in front had it, and what was
@@ -1373,13 +1386,15 @@ impl App {
         self.find.note.clear();
     }
 
-    /// Lets go of what a person held of the page and of how far its signed revisions were gone
-    /// through, where another document takes this one's place in its tab: a held annotation is an
-    /// object number, and the number is another annotation's there (ADR 9746).
+    /// Lets go of what a person held of the page, of how far its signed revisions were gone through
+    /// and of where its lists were left, where another document takes this one's place in its tab:
+    /// a held annotation is an object number, and the number is another annotation's there (ADR
+    /// 9746).
     pub(crate) fn let_go_of_the_document(&mut self) {
         self.arranging = viewer_host::Annotating::default();
         self.drawing = None;
         self.signed_shown = 0;
+        drop(self.panel.take_places());
     }
 
     /// Brings the strip's own picture level with what this window holds.
@@ -1409,11 +1424,12 @@ impl App {
         }
         self.unpark(parked);
         self.restrip();
+        // The panel's lists are the document's, so a tab brought to the front brings its own —
+        // the outline, the files, the threads and Table 349 are all asked of the focused document,
+        // so they are asked once the core has it there.
+        self.lists_due = true;
         self.dispatch(Command::Focus(id));
         self.bring_the_presentation_forward();
-        // The panel's lists are the document's, so a tab brought to the front brings its own —
-        // the outline, the files, the threads and Table 349 are all asked of the focused document.
-        self.take_the_lists();
         self.retitle();
         self.redraw();
     }
@@ -1469,16 +1485,16 @@ impl App {
     ///
     /// The file waits beside the name in `viewer_host::Arrivals`, so that a document which opens
     /// under it gets its tab and one that asks for §7.6.4.1's password is asked about as itself
-    /// (ADR 1332).
+    /// (ADR 1332). `asked` is the document that named the file and what for.
     pub(crate) fn offer_a_name(
         &mut self,
         path: &std::path::Path,
         read: &[u8],
-        purpose: viewer_core::Purpose,
+        asked: (viewer_core::DocumentId, viewer_core::Purpose),
     ) {
         let name = self
             .arrivals
-            .offer(&mut self.documents, path.to_path_buf(), read, purpose);
+            .offer(&mut self.documents, path.to_path_buf(), read, asked);
         self.dispatch(Command::Beside(Some(name)));
     }
 
@@ -1543,6 +1559,8 @@ impl App {
             drawing: None,
             filing: crate::filing::Filing::default(),
             signed_shown: 0,
+            search: viewer_host::finding::Search::default(),
+            places: viewer_ui::chrome::Places::default(),
         };
         // One opened behind gives the front back in this same turn, and a person typing in the
         // front one goes on typing.
@@ -1614,8 +1632,14 @@ impl App {
                 }
                 self.posters.closed(closing);
                 self.show_the_pictures();
-                self.dispatch(Command::Close(closing));
-                self.dispatch(Command::Focus(focused));
+                // One pump for the two, so that what the arriving document owes — its lists, its
+                // catalog's page mode — is asked for once the core has it in front, and not
+                // between them, where the core's own choice of the next document is.
+                self.lists_due = true;
+                self.pump(std::collections::VecDeque::from([
+                    Command::Close(closing),
+                    Command::Focus(focused),
+                ]));
                 self.bring_the_presentation_forward();
                 self.retitle();
                 self.redraw();
@@ -1810,7 +1834,8 @@ impl App {
     /// not be read (ADRs 0186, 1429). The last of those is printed by [`Self::gather`], because it
     /// is the one case where this program failed at something.
     pub(crate) fn named(&self) -> String {
-        if !self.display_doc_title() {
+        // While the lists are owed, the properties held are those of the document left.
+        if self.lists_due || !self.display_doc_title() {
             return self.title.clone();
         }
         viewer_host::documents::document_title(&self.information, self.metadata.as_ref())
@@ -1825,11 +1850,12 @@ impl App {
         )
     }
 
-    /// Takes the lists a document cannot change, once, when it opens.
+    /// Takes the lists of the document in front when it opens.
     ///
-    /// §12.3.3's outline, §7.11.4's embedded files and §12.4.3's article threads — all three
-    /// properties of an immutable document, so what the panel holds is a copy that cannot go
-    /// stale. §8.11's layers are *not* here for exactly that reason.
+    /// §12.3.3's outline and §12.4.3's article threads are properties of an immutable document, so
+    /// what the panel holds is a copy that cannot go stale; §7.11.4's files are taken again when
+    /// `Event::AttachmentsChanged` says they moved. §8.11's layers are *not* here, because nothing
+    /// of them is copied.
     ///
     /// `in_front` is false for a document opened behind the one showing: Table 29's `/PageMode` is
     /// "how the document shall be displayed when opened", and one opened behind is not displayed,
@@ -1859,21 +1885,25 @@ impl App {
     }
 
     /// The lists the panel shows and the dictionary the tab is named from, asked of the document
-    /// in front: once when it opens and again whenever its tab is brought to the front.
+    /// in front: once when it opens and again whenever its tab is brought to the front, as when
+    /// the tab that was in front is closed.
+    ///
+    /// The miniatures and the pictures of a collection's files are forgotten here, because they are
+    /// kept by page and by file name and every document has a page one (ADR 9768).
     pub(crate) fn take_the_lists(&mut self) {
+        self.lists_due = false;
+        self.pages.clear();
         // Not while the launch document's outline is being read off this thread: asking here
         // would read it on the thread that draws, in front of page one (ADR 1543). The answer's
         // arrival asks again.
         let reading = self.preparing.is_some() && self.documents.focused() == crate::DOCUMENT;
-        if !reading && let Answer::Outline(outline) = self.viewer.query(Query::Outline) {
+        // Until then the panel has no outline, rather than that of the tab last in front.
+        if reading {
+            self.outline = pdf_model::outline::Outline::default();
+        } else if let Answer::Outline(outline) = self.viewer.query(Query::Outline) {
             self.outline = outline;
         }
-        if let Answer::Attachments(files) = self.viewer.query(Query::Attachments) {
-            self.attachments = files;
-        }
-        if let Answer::ExternalFiles(files) = self.viewer.query(Query::ExternalFiles) {
-            self.external_files = files;
-        }
+        self.take_the_files();
         if let Answer::Articles(threads) = self.viewer.query(Query::Articles) {
             self.articles = threads;
         }
@@ -1897,6 +1927,19 @@ impl App {
         let label = viewer_host::documents::titled(&self.information, &self.path);
         self.documents.relabel(self.documents.focused(), label);
         self.restrip();
+    }
+
+    /// The files of the document in front and of its page in view, for the panel, with no picture
+    /// kept of the ones listed before: a picture is kept by file name, and two pages may each
+    /// carry a file of one name.
+    pub(crate) fn take_the_files(&mut self) {
+        self.previews.clear();
+        if let Answer::Attachments(files) = self.viewer.query(Query::Attachments) {
+            self.attachments = files;
+        }
+        if let Answer::ExternalFiles(files) = self.viewer.query(Query::ExternalFiles) {
+            self.external_files = files;
+        }
     }
 
     /// The one line a terminal is told about what the panel holds, when a document opens.
@@ -1981,7 +2024,7 @@ impl App {
         } else if self.presenting.full_screen()
             || opening.mode != pdf_model::viewer_preferences::PageMode::FullScreen
         {
-            self.show_page_mode(opening.mode);
+            self.open_on_the_asked_panel(opening.mode);
         }
         if opening.layout != PageLayout::SinglePage {
             println!(
@@ -1989,6 +2032,24 @@ impl App {
                  next of Table 29's six",
                 opening.layout
             );
+        }
+    }
+
+    /// Shows a document that has just come to the front the way it asks to be: Table 29's
+    /// `FullScreen`, or the panel `viewer_host::Tab::at_opening` names from the page mode and the
+    /// collection — the rule of every window — and no panel where it names none (ADR 9772).
+    fn open_on_the_asked_panel(&mut self, mode: pdf_model::viewer_preferences::PageMode) {
+        if matches!(mode, pdf_model::viewer_preferences::PageMode::FullScreen) {
+            self.show_page_mode(mode);
+            return;
+        }
+        let collection = self
+            .collection
+            .as_ref()
+            .map(|(collection, _, _)| collection);
+        match viewer_host::Tab::at_opening(mode, collection) {
+            Some(tab) => self.panel.show(tab),
+            None => self.panel.shown = false,
         }
     }
 

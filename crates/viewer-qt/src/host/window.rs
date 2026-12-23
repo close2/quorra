@@ -2,9 +2,7 @@
 //! and how large, which chrome Table 29 and §12.2 let it show, and the viewport's size (filed here
 //! by ADR 1908).
 
-use viewer_core::{Answer, Query};
 use viewer_host::native_window::{Extents, FirstSize, NativeWindow, Placement, Sizing};
-use viewer_host::panel::Tab;
 use viewer_host::trace::Topic;
 
 use crate::bridge::ffi::{QtChrome, QtWindowExtents};
@@ -43,27 +41,12 @@ impl Host {
         }
     }
 
-    /// Which of Table 29's six panels the document asks to be showing, as a tab index.
-    ///
-    /// The page mode in force: `/NonFullScreenPageMode` while full screen is ending and
-    /// nothing while it is not, because §12.2 states no page mode for a window that never left.
-    /// `-1` where this host has no panel for the name.
-    pub(crate) fn panel_wanted(&self) -> i32 {
-        let mode = if self.state.presenting.full_screen() {
-            return -1;
-        } else if let Some(mode) = self.state.presenting.on_exit() {
-            mode
-        } else {
-            let Answer::Opening(opening) = self.state.viewer.query(Query::Opening) else {
-                return -1;
-            };
-            opening.mode
-        };
-        // Which panel a page mode opens is `viewer_host::Tab`'s, shared with the other two hosts,
-        // and **`UseThumbs` is no longer among the names that reach none**: this host reported it
-        // as a mode it had no panel for until §12.3.4's list was built. `UseNone` asks for nothing
-        // and `FullScreen` is the window rather than a panel, so those two still answer -1.
-        Tab::of_page_mode(mode)
+    /// The panel to turn to, as a tab index, answered once for each time a document asks: when it
+    /// opens, and when full screen ends with §12.2's `/NonFullScreenPageMode` naming one. `-1` where
+    /// nothing asks, which leaves the reader on the panel they chose (ADR 9772).
+    pub(crate) fn panel_wanted(&mut self) -> i32 {
+        self.panel_asked
+            .take()
             .and_then(|tab| i32::try_from(tab.index()).ok())
             .unwrap_or(-1)
     }

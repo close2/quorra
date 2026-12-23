@@ -92,7 +92,9 @@ impl Window {
     /// Activates an object: an outline item's or a thread's row, or a push-button's widget, whose
     /// look the producer drew and whose click is the page's (ADR 1357).
     pub fn activate(&mut self, number: u32, generation: u16) {
-        self.dispatch(Command::Activate(ObjectId::new(number, generation)));
+        if self.a_row_may_act() {
+            self.dispatch(Command::Activate(ObjectId::new(number, generation)));
+        }
         self.settle();
     }
 
@@ -286,7 +288,7 @@ impl Window {
         if locked(&layers, group) {
             self.say("that group is locked (Table 99) and its state cannot be changed");
         } else {
-            self.dispatch(Command::SetGroup { group, on });
+            self.switch_the_layer(group, on);
         }
         self.settle();
     }
@@ -294,8 +296,23 @@ impl Window {
     /// §7.11.4: an attachment's row was activated, and the file it names is taken out — written,
     /// or opened beside under the level the window holds (ADR 1331).
     pub fn extract(&mut self, name: String) {
-        self.dispatch(Command::Extract { name });
+        if self.a_row_may_act() {
+            self.dispatch(Command::Extract { name });
+        }
         self.settle();
+    }
+
+    /// The panels the window owes, as the one record that has the caller build them all again: once
+    /// the core has the window's document in front, since the caller asks as soon as it is told.
+    pub(super) fn owe_the_panels(&mut self) {
+        let owed = self.state.take_the_panels_owed();
+        if owed.is_empty() {
+            return;
+        }
+        if owed.len() == viewer_host::Tab::ALL.len() {
+            self.state.panels_built();
+        }
+        self.owing.owe(Owed::Panels);
     }
 
     /// What changed of the controls and the popups since the caller was last told, owed as the

@@ -32,6 +32,7 @@ impl Host {
             match self.state.presenting.on_exit() {
                 Some(mode) => {
                     self.say(&format!("§12.2's /NonFullScreenPageMode asks for {mode:?}"));
+                    self.panel_asked = viewer_host::Tab::of_page_mode(mode);
                 }
                 None => self.say("presentation stopped"),
             }

@@ -259,3 +259,28 @@ fn an_initial_document_that_asks_for_a_password_is_asked_about() {
     });
     assert_eq!(shown, Some(3), "{:?}", said(&other));
 }
+
+/// §12.3.6's layouts show the collection's files by their pictures, and the panel lists the
+/// collection's files while one of them is presented: so the picture asked for by a row's name is
+/// the collection's file's (ADR 9771). The picture is Table 31's `/Thumb` of the file's first page.
+#[test]
+fn a_presented_file_of_a_collection_does_not_hide_the_others_pictures() {
+    let child = assembled(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Thumb 4 0 R >>".to_vec(),
+        b"<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray \
+          /BitsPerComponent 8 /Length 1 >>\nstream\n0\nendstream"
+            .to_vec(),
+    ]);
+    let (viewer, _, _) = opened(collection_holding("/D (a.pdf)", true, &child));
+    let preview = |name: &str| viewer.query(Query::AttachmentPreview(name));
+    assert!(
+        matches!(preview("a.pdf"), Answer::Thumbnail(_)),
+        "the collection's own file, whichever document is on the screen"
+    );
+    assert!(
+        matches!(preview("notes.txt"), Answer::None),
+        "a file that is no PDF has no picture"
+    );
+}

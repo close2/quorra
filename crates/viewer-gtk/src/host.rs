@@ -69,6 +69,8 @@ mod observation;
 mod opening_panel_tests;
 #[cfg(test)]
 mod print_losses_tests;
+#[cfg(test)]
+mod search_tests;
 /// The check a test makes before it spawns another package's worker program (trap 10, ADR 4750).
 #[cfg(test)]
 use crate::worker_programs;
@@ -454,12 +456,9 @@ pub struct Host {
     /// GTK puts no position in a scroll event, so the point a Control + wheel zoom keeps still is
     /// the last one the motion controller reported; `None` before the pointer has entered.
     pointer_at: Option<(f64, f64)>,
-    /// Whether the panels are to be built again when the pump now running has finished.
-    ///
-    /// A tab brought to the front sends `Command::Focus` on the pump's queue, and every panel is an
-    /// answer about the *focused* document — so building them before that command has run would
-    /// fill the new tab's panels from the document that was in front.
-    panels_due: bool,
+    /// Whether a step of the search is on GTK's idle queue, outside the host so that the step
+    /// takes it down before it borrows the host ([`Host::pump_search`]).
+    search_posted: Rc<Cell<bool>>,
     /// The frame of a transition in flight, which the page area shows in place of the pages; the
     /// presentation pump rasterises it (`viewer_host::presentation_pump`, ADR 2300).
     playing: Option<pdf_render::Raster>,
@@ -507,6 +506,9 @@ pub struct Host {
     /// `Linear` are made of pictures of the attachments, and a preview is an embedded document
     /// opened (ADR 1251).
     previews: Rc<RefCell<panel::Previews<gtk4::gdk::MemoryTexture>>>,
+    /// The switches of the layers panel, which follow the document's states without the panel being
+    /// built again (ADR 9769).
+    layer_switches: crate::tree::Switches,
     /// The controls over the page, and which fields they are for.
     placed: Vec<Placed>,
     /// Whether [`Self::placed`] were built with their names as their descriptions, for an
@@ -581,6 +583,9 @@ pub struct Host {
     /// reader had rather than what the document last permitted. `o` is the key, in all three hosts
     /// since ADR 0526.
     panel_wanted: bool,
+    /// Whether the collection in front gives its files the whole window (Table 158's `/Direction`
+    /// `N`), which it has while the panel is shown.
+    files_take_the_window: bool,
     /// Table 29's `/PageMode` of the document that has just opened in front, waiting for the panels
     /// to be built from its answers.
     ///
@@ -657,7 +662,7 @@ impl Host {
             RefCell::new(Self {
                 state: launch.state(path, trace),
                 pointer_at: None,
-                panels_due: false,
+                search_posted: Rc::new(Cell::new(false)),
                 playing: None,
                 shown: pictures::HeldUp::default(),
                 drawing_armed: None,
@@ -671,6 +676,7 @@ impl Host {
                 scale: 1.0,
                 miniatures: Rc::new(RefCell::new(Miniatures::new())),
                 previews: Rc::new(RefCell::new(panel::Previews::new())),
+                layer_switches: crate::tree::Switches::default(),
                 placed: Vec::new(),
                 placed_described: false,
                 placed_in: None,
@@ -693,6 +699,7 @@ impl Host {
                 // Nothing is shown beside the page until the document says which panel it opens
                 // on (`Tab::at_opening`, ADR 5333); `o` is the reader's own way in.
                 panel_wanted: false,
+                files_take_the_window: false,
                 opening_mode: None,
                 // Table 147's and Table 29's own defaults, replaced by what the catalog states
                 // the moment the document opens.
@@ -914,12 +921,6 @@ impl NativeWindow for Host {
 
     fn ask_for_a_script(&mut self, document: DocumentId, question: viewer_core::ScriptQuestion) {
         Self::ask_for_a_script(self, document, &question);
-    }
-
-    /// The files tab is rebuilt from the same answer it was built from: a file attached this
-    /// sitting is in it before anything is saved, and one detached is out of it.
-    fn attachments_changed(&mut self) {
-        self.rebuild_panel(panel::Tab::Files);
     }
 }
 

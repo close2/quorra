@@ -75,8 +75,8 @@ impl Host {
             self.leave_the_fields();
         }
         if self.take_the_front(id, false) {
+            self.state.panels.owe_every();
             self.dispatch(Command::Focus(id));
-            self.build_panels();
         }
     }
 
@@ -266,11 +266,11 @@ impl Host {
                 drop(state);
                 self.state.kept.forget(closing);
                 self.documents_moved = true;
+                self.state.panels.owe_every();
                 self.pump(vec![Command::Close(closing), Command::Focus(focused)]);
                 self.update.title = true;
                 self.update.controls = true;
                 self.update.popups = true;
-                self.build_panels();
                 self.say(&viewer_host::documents::closed(
                     &label,
                     self.state.documents.len(),

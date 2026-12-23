@@ -39,7 +39,8 @@ pub enum OwedKind {
     Clipboard = 5,
     /// `app.beep`: the display's one system sound.
     Beep = 6,
-    /// The panels are to be built again, because §7.11.4's list moved.
+    /// The panels are to be built again: another document is in front, or the files or the outline
+    /// they list moved.
     Panels = 7,
     /// Read effective chrome and apply the optional one-shot `quorra_owed_chrome_panel` request.
     Chrome = 8,

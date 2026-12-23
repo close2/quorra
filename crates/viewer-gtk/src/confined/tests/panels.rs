@@ -413,3 +413,34 @@ fn a_document_opens_on_the_panel_it_asks_for() {
         let _ = std::fs::remove_file(&path);
     }
 }
+
+/// Table 158's `/Direction` `N` takes the page out while the files are on the screen, and the
+/// panel's key gives it back with them put away, in the confined window as in the other (ADR 9772).
+#[gtk4::test]
+fn files_that_have_the_whole_window_give_the_page_back_when_put_away() {
+    let document = written(
+        "whole-window",
+        &an_outlined_document_opening(
+            " /PageMode /UseOutlines /Collection << /Type /Collection /Split << /Direction /N >> >>",
+        ),
+    );
+    let window = super::a_window(&document);
+    turn_until(&window, "built the panels", |window| {
+        window.side.built.is_some()
+    });
+    let page = |window: &crate::confined::ConfinedWindow| {
+        window
+            .side
+            .page
+            .as_ref()
+            .is_some_and(WidgetExt::get_visible)
+    };
+    assert_eq!(shown_on(&window.borrow()), Some(Tab::Files));
+    assert!(!page(&window.borrow()), "the files have the window");
+    window.borrow_mut().toggle_panels();
+    assert_eq!(shown_on(&window.borrow()), None);
+    assert!(page(&window.borrow()), "and now the page");
+    window.borrow_mut().toggle_panels();
+    assert!(!page(&window.borrow()));
+    let _ = std::fs::remove_file(&document);
+}

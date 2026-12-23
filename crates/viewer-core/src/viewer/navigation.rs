@@ -41,12 +41,19 @@ impl Viewer {
             return;
         }
         let crossed = open.cursor.min(cursor)..open.cursor.max(cursor);
-        let attachments = open
-            .log
-            .get(crossed)
-            .is_some_and(|entries| entries.iter().any(crate::open::Done::moves_attachments));
+        // Asked on both sides of the step: a deleted annotation carries its file only on the side
+        // where it is still on the page.
+        let files_among = |open: &crate::open::Open| {
+            open.log.get(crossed.clone()).is_some_and(|entries| {
+                entries
+                    .iter()
+                    .any(|done| super::editing::moves_the_files(open, done))
+            })
+        };
+        let before = files_among(open);
         open.cursor = cursor;
         open.replay();
+        let attachments = before || files_among(open);
         super::editing::say_the_mark(id, open, events);
         if attachments {
             events.push(Event::AttachmentsChanged { document: id });
@@ -496,6 +503,88 @@ impl Viewer {
             of: open.page_count,
             section,
         });
+    }
+
+    /// Says that the files `Query::Attachments` and `Query::ExternalFiles` answer are others than
+    /// they were, where the page in view has become another since the last command ended and
+    /// either page carries files of its own.
+    ///
+    /// ISO 32000-2 §14.13.4 associates files with a page and §12.5.6.15 with an annotation on
+    /// one, and both queries answer the page in view, so a page turn moves them and nothing else
+    /// tells a host so. Asked once a command has ended rather than at each turn inside it, because
+    /// a script or a `/PO` action may turn the page again, and the list is asked about the page
+    /// the reader is left on (ADR 9766).
+    ///
+    /// **The opening page is asked nothing**: what is remembered of it is its index, since the host
+    /// asks for the list itself when the document opens, and the launch path does not pay for it
+    /// twice. The first turn away asks both pages, and every later one the page arrived at.
+    pub(super) fn say_whether_the_files_moved(&mut self, events: &mut Vec<Event>) {
+        let Some(id) = self.focused else { return };
+        let Some(open) = self.focused_mut() else {
+            return;
+        };
+        let page = open.page_index;
+        let Some((before, known)) = open.files_of else {
+            open.files_of = Some((page, None));
+            return;
+        };
+        if before == page {
+            return;
+        }
+        let carries = super::answers::page_carries_files(open, page);
+        open.files_of = Some((page, Some(carries)));
+        if carries || known.unwrap_or_else(|| super::answers::page_carries_files(open, before)) {
+            events.push(Event::AttachmentsChanged { document: id });
+        }
+    }
+
+    /// Says that `Query::Layers` answers another list or other states than it did, where a group
+    /// moved since the last command ended, or the pages on the screen did under Table 99's
+    /// `/ListMode` `VisiblePages`.
+    ///
+    /// A switch in a panel is one of the ways a group moves and not the only one: Table 99's
+    /// `/RBGroups` turns a group's others off with it, and a set-OCG-state action, a script and
+    /// §8.11.4.4's magnification move groups no panel was pressed for. A window that keeps the
+    /// states it built its switches from has no other way to hear of those (ADR 9769).
+    pub(super) fn say_whether_the_layers_moved(&mut self, events: &mut Vec<Event>) {
+        use pdf_model::optional_content::ListMode;
+
+        let (Some(id), Some(open)) = (self.focused, self.focused()) else {
+            return;
+        };
+        let Some(content) = open.view.optional_content() else {
+            return;
+        };
+        let locks_stand = self.layer_locks_stand(open);
+        let by_page = content.list_mode() == ListMode::VisiblePages;
+        let pages = || open.on_screen.iter().map(|shown| shown.page);
+        let states = || super::answers::layer_states(content);
+        // Compared before anything is copied: this runs at the end of every command, a pointer
+        // move among them.
+        let stands = open.layers_at.as_ref().is_some_and(|before| {
+            before.locks_stand == locks_stand
+                && (!by_page || before.pages.iter().copied().eq(pages()))
+                && before.states.iter().copied().eq(states())
+        });
+        if stands {
+            return;
+        }
+        let now = crate::open::LayersAt {
+            states: states().collect(),
+            pages: if by_page {
+                pages().collect()
+            } else {
+                Vec::new()
+            },
+            locks_stand,
+        };
+        let Some(open) = self.focused_mut() else {
+            return;
+        };
+        // The first look is the opening command's, whose host asks for the list itself.
+        if open.layers_at.replace(now).is_some() {
+            events.push(Event::LayersChanged { document: id });
+        }
     }
 
     /// §12.6.3's four page-scoped events and Table 198's two, in the order the clause states.

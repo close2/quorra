@@ -52,21 +52,24 @@ impl Host {
         NativeWindow::find(self, backward);
     }
 
-    /// One more page of the search in progress. The C++ calls this from a zero-delay timer.
+    /// One more page of the search in progress. The C++ calls this from a zero-delay timer, by when
+    /// another document may be in front, so whether there is a step is asked again.
     pub(crate) fn find_continue(&mut self) {
-        self.dispatch(Command::Find(Find::Continue));
+        if let Some(step) = self.state.search_step() {
+            self.dispatch(step);
+        }
     }
 
     /// The find bar was closed: forget the plan and the highlights.
     pub(crate) fn find_stop(&mut self) {
-        self.state.needle.clear();
-        self.state.pages_left = 0;
+        self.state.forget_the_searches();
         self.dispatch(Command::Find(Find::Stop));
         self.update.chrome = true;
     }
 
-    /// Whether a search still has pages to read, which is what the C++ pumps on.
+    /// Whether the search of the document in front has a step to take now, which is what the C++
+    /// pumps on.
     pub(crate) fn searching(&self) -> bool {
-        self.state.pages_left > 0
+        self.state.search_step().is_some()
     }
 }

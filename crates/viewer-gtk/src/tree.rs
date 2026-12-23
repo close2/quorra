@@ -17,12 +17,15 @@
 //! bound, so the trade goes the other way here: fresh widgets, and a handler that cannot outlive
 //! the row it names.
 
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use gtk4::prelude::*;
 use gtk4::{gio, glib, pango};
 
-use viewer_host::panel::{PanelRow, Picture, RowAction};
+use pdf_syntax::ObjectId;
+use viewer_host::panel::{self, PanelRow, Picture, RowAction};
 
 /// A file's own preview picture, where this host has decoded one.
 ///
@@ -41,16 +44,92 @@ pub(crate) enum Preview {
     Busy,
 }
 
+/// The switches one tree shows, and the states they are to show.
+///
+/// A switch's widget is built when its row comes on to the screen, so the states are kept beside
+/// the rows for the rows still to come, and the widgets on the screen are moved as they stand.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Switches(Rc<RefCell<Shown>>);
+
+/// What [`Switches`] holds.
+#[derive(Debug, Default)]
+struct Shown {
+    /// The rows the tree was built from, once it has been.
+    rows: Option<Vec<PanelRow>>,
+    /// The state every switch among them shows.
+    states: BTreeMap<ObjectId, bool>,
+    /// The switches built for rows that came on to the screen.
+    built: Vec<(ObjectId, glib::WeakRef<gtk4::CheckButton>)>,
+}
+
+impl Switches {
+    /// The tree is built from these rows.
+    fn begin(&self, rows: &[PanelRow]) {
+        *self.0.borrow_mut() = Shown {
+            rows: Some(rows.to_vec()),
+            states: panel::switch_states(rows),
+            built: Vec::new(),
+        };
+    }
+
+    /// The state a group's switch is to show.
+    fn state(&self, group: ObjectId) -> Option<bool> {
+        self.0.borrow().states.get(&group).copied()
+    }
+
+    /// A switch says it stands at `on`, and this answers whether that is a person's doing: one
+    /// moved by [`Self::follow`] stands at the state held here already.
+    fn pressed(&self, group: ObjectId, on: bool) -> bool {
+        self.0.borrow_mut().states.insert(group, on) != Some(on)
+    }
+
+    /// A row's switch was built.
+    fn built(&self, group: ObjectId, switch: &gtk4::CheckButton) {
+        let mut shown = self.0.borrow_mut();
+        // Rows scrolled away take their widgets with them.
+        shown.built.retain(|(_, held)| held.upgrade().is_some());
+        shown.built.push((group, switch.downgrade()));
+    }
+
+    /// Moves every switch to the state these rows give it, and answers whether that was all it
+    /// took: `false` for another list, which is a tree to be built.
+    pub(crate) fn follow(&self, rows: &[PanelRow]) -> bool {
+        let built = {
+            let mut shown = self.0.borrow_mut();
+            if !shown
+                .rows
+                .as_deref()
+                .is_some_and(|before| panel::alike_but_for_switches(before, rows))
+            {
+                return false;
+            }
+            shown.states = panel::switch_states(rows);
+            shown.built.clone()
+        };
+        // The borrow has ended, because a switch moved here says so to its own handler, which asks
+        // `pressed` whether a person moved it.
+        for (group, switch) in built {
+            if let (Some(switch), Some(on)) = (switch.upgrade(), self.state(group)) {
+                switch.set_active(on);
+            }
+        }
+        true
+    }
+}
+
 /// A scrollable tree over these rows, with `act` called for every row a person acts on.
 ///
 /// `pictures` answers a file's own preview where the row asks for one, and is called from `bind`
 /// — so a collection of a hundred files opens the embedded documents of the rows on the screen
-/// and no others, which is the demand-driven rule §12.3.4's page list already follows.
+/// and no others, which is the demand-driven rule §12.3.4's page list already follows. `switches`
+/// holds this tree's switches from here on.
 pub(crate) fn tree(
     rows: &[PanelRow],
     act: &Rc<dyn Fn(&RowAction)>,
     pictures: &Previews,
+    switches: &Switches,
 ) -> gtk4::Widget {
+    switches.begin(rows);
     let model = gtk4::TreeListModel::new(store(rows), false, false, |parent| {
         let row = parent.downcast_ref::<glib::BoxedAnyObject>()?;
         let children = row.borrow::<PanelRow>().children.clone();
@@ -64,7 +143,8 @@ pub(crate) fn tree(
     let factory = gtk4::SignalListItemFactory::new();
     let act = Rc::clone(act);
     let pictures = Rc::clone(pictures);
-    factory.connect_bind(move |_, item| bind(item, &act, &pictures));
+    let switches = switches.clone();
+    factory.connect_bind(move |_, item| bind(item, &act, &pictures, &switches));
 
     let selection = gtk4::SingleSelection::new(Some(model));
     selection.set_autoselect(false);
@@ -113,8 +193,47 @@ fn open_what_the_document_asked_for(model: &gtk4::TreeListModel) {
     }
 }
 
+/// The switch of one layer's row, showing what the document has it at and saying so to `act` when a
+/// person moves it.
+fn switch_for(
+    group: ObjectId,
+    on: bool,
+    locked: bool,
+    act: &Rc<dyn Fn(&RowAction)>,
+    switches: &Switches,
+) -> gtk4::CheckButton {
+    let switch = gtk4::CheckButton::new();
+    switch.set_active(switches.state(group).unwrap_or(on));
+    // Table 99's `/Locked`: "[t]he state of a locked group cannot be changed through the user
+    // interface of an interactive PDF processor". An insensitive switch is the platform's own
+    // way of saying so, and it is the clause obeyed rather than merely carried.
+    switch.set_sensitive(!locked);
+    // Connected *after* the state is set, so that showing the document's own answer is not
+    // mistaken for a person changing it.
+    let act = Rc::clone(act);
+    let states = switches.clone();
+    switch.connect_toggled(move |switch| {
+        // Moved by `Switches::follow` to what the document has, and not by a person.
+        if !states.pressed(group, switch.is_active()) {
+            return;
+        }
+        act(&RowAction::Toggle {
+            group,
+            on: switch.is_active(),
+            locked,
+        });
+    });
+    switches.built(group, &switch);
+    switch
+}
+
 /// Builds the widgets for one row and wires what acting on it does.
-fn bind(item: &glib::Object, act: &Rc<dyn Fn(&RowAction)>, pictures: &Previews) {
+fn bind(
+    item: &glib::Object,
+    act: &Rc<dyn Fn(&RowAction)>,
+    pictures: &Previews,
+    switches: &Switches,
+) {
     let Some(item) = item.downcast_ref::<gtk4::ListItem>() else {
         return;
     };
@@ -135,23 +254,7 @@ fn bind(item: &glib::Object, act: &Rc<dyn Fn(&RowAction)>, pictures: &Previews) 
         line.append(&picture_for(&row, picture, pictures));
     }
     if let RowAction::Toggle { group, on, locked } = row.action {
-        let switch = gtk4::CheckButton::new();
-        switch.set_active(on);
-        // Table 99's `/Locked`: "[t]he state of a locked group cannot be changed through the user
-        // interface of an interactive PDF processor". An insensitive switch is the platform's own
-        // way of saying so, and it is the clause obeyed rather than merely carried.
-        switch.set_sensitive(!locked);
-        // Connected *after* the state is set, so that showing the document's own answer is not
-        // mistaken for a person changing it.
-        let act = Rc::clone(act);
-        switch.connect_toggled(move |switch| {
-            act(&RowAction::Toggle {
-                group,
-                on: switch.is_active(),
-                locked,
-            });
-        });
-        line.append(&switch);
+        line.append(&switch_for(group, on, locked, act, switches));
     }
 
     let text = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
@@ -393,7 +496,7 @@ pub(crate) fn scatter(
         let action = row.action.clone();
         click.connect_released(move |_, _, _, _| act(&action));
         item.add_controller(click);
-        let (across, down) = viewer_host::panel::scattered(name);
+        let (across, down) = panel::scattered(name);
         let room = f64::from(SCATTER_ROOM);
         surface.put(&item, f64::from(across) * room, f64::from(down) * room);
     }
@@ -433,7 +536,48 @@ mod tests {
     use viewer_host::panel::{Icon, Picture};
     use viewer_host::{ItemStyle, PanelRow, RowAction};
 
-    use super::{Preview, Previews, item_style, picture_for};
+    use super::{Preview, Previews, Switches, item_style, picture_for};
+
+    /// The switches on the screen go to the states the document has without the tree being built
+    /// again, and one moved so is not taken for a person's press; another list is another tree
+    /// (ADR 9769).
+    #[gtk4::test]
+    fn switches_follow_the_document_and_press_nothing() {
+        let group = |number| pdf_syntax::ObjectId::new(number, 0);
+        let row = |number, on| PanelRow {
+            action: RowAction::Toggle {
+                group: group(number),
+                on,
+                locked: false,
+            },
+            ..PanelRow::saying("a layer")
+        };
+        let switches = Switches::default();
+        assert!(!switches.follow(&[row(1, true)]), "no tree is built yet");
+        switches.begin(&[row(1, true), row(2, false)]);
+        let presses = Rc::new(Cell::new(0_u32));
+        let built: Vec<gtk4::CheckButton> = [(1, true), (2, false)]
+            .map(|(number, on)| {
+                let switch = gtk4::CheckButton::new();
+                switch.set_active(on);
+                let (states, presses) = (switches.clone(), Rc::clone(&presses));
+                switch.connect_toggled(move |switch| {
+                    if states.pressed(group(number), switch.is_active()) {
+                        presses.set(presses.get().saturating_add(1));
+                    }
+                });
+                switches.built(group(number), &switch);
+                switch
+            })
+            .into();
+        built[1].set_active(true);
+        assert_eq!(presses.get(), 1, "a person's press is one");
+        assert!(switches.follow(&[row(1, false), row(2, true)]));
+        assert!(!built[0].is_active(), "the other of the pair went off");
+        assert!(built[1].is_active());
+        assert_eq!(presses.get(), 1, "and nobody pressed it");
+        assert!(!switches.follow(&[row(1, false)]), "another list");
+    }
 
     /// A preview asked for while the host is held is drawn once the host is free: the row starts
     /// with the kind's icon and the retry puts the file's own picture in its place (review 2393,

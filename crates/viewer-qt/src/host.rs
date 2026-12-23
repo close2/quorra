@@ -147,10 +147,6 @@ pub struct Host {
     /// The document in front whose frame `painted` found on the screen while it still owed what
     /// `viewer_host::report::owed` asks, answered on [`Host::arrive`] if it is still in front.
     owes_its_report: Option<DocumentId>,
-    /// Whether the panels are to be built again when the pump now running has finished, because
-    /// a `Command::Focus` on its queue has moved the front and every panel is an answer about the
-    /// focused document.
-    panels_due: bool,
     /// Whether the strip of documents has changed since C++ last asked.
     documents_moved: bool,
     /// Whether the last document was closed, so the window should go with it.
@@ -163,6 +159,12 @@ pub struct Host {
     /// clause allows one and the person asked for one, so leaving full screen puts back what the
     /// reader had. `o` is the key, in all three hosts since ADR 0526.
     panel_shown: bool,
+    /// The page mode a document that has just come to the front opens in, until the panel it asks
+    /// for has been decided, which takes the collection the panels are built from.
+    opening_mode: Option<pdf_model::viewer_preferences::PageMode>,
+    /// The panel the C++ side is to turn to, once: what a document opened on or left full screen
+    /// for. Which one is showing is the reader's from then on (ADR 9772).
+    panel_asked: Option<Tab>,
     /// What the grant said about the job, for the dialogue that opens on it.
     ///
     /// `None` where none is running. Read once rather than queried per dialogue field, because
@@ -327,7 +329,7 @@ fn quad(corners: [f32; 8]) -> QtQuad {
 fn nothing_changed() -> QtUpdate {
     QtUpdate {
         frame: false,
-        panels: false,
+        panels: 0,
         controls: false,
         chrome: false,
         popups: false,
@@ -440,12 +442,15 @@ impl Host {
             arrival_due: false,
             next_due: false,
             owes_its_report: None,
-            panels_due: false,
             documents_moved: false,
             closing: false,
             scale: 1.0,
             // The panel is what this window opens with, and `o` is what takes it away.
-            panel_shown: true,
+            // Nothing is shown beside the page until the document says which panel it opens on
+            // (`Tab::at_opening`, ADR 9772); `o` is the reader's own way in.
+            panel_shown: false,
+            opening_mode: None,
+            panel_asked: None,
             print: None,
             archive_choice: None,
             press_print: None,
@@ -552,7 +557,7 @@ impl NativeWindow for Host {
     fn bring_to_front(&mut self, document: DocumentId, queue: &mut VecDeque<Command>) {
         if self.take_the_front(document, false) {
             queue.push_back(Command::Focus(document));
-            self.panels_due = true;
+            self.state.panels.owe_every();
         }
     }
 
@@ -599,7 +604,8 @@ impl NativeWindow for Host {
         self.update.window = true;
     }
 
-    fn show_the_page_mode(&mut self, _mode: pdf_model::viewer_preferences::PageMode) {
+    fn show_the_page_mode(&mut self, mode: pdf_model::viewer_preferences::PageMode) {
+        self.opening_mode = Some(mode);
         if self.state.presenting.full_screen() {
             self.say("presenting full screen (§7.7.2's FullScreen page mode) — Escape comes back");
         }
@@ -670,10 +676,5 @@ impl NativeWindow for Host {
 
     fn ask_for_a_script(&mut self, document: DocumentId, question: viewer_core::ScriptQuestion) {
         Self::ask_for_a_script(self, document, question);
-    }
-
-    /// Every panel is rebuilt from the answers they were built from, the files tab's among them.
-    fn attachments_changed(&mut self) {
-        self.build_panels();
     }
 }

@@ -1230,7 +1230,39 @@ pub struct Sidebar {
     dedicated: Option<f32>,
 }
 
+/// Where a person left the panel's lists of one document: which outline items they opened or
+/// closed, and how far each list is scrolled.
+///
+/// An outline item is named by its place in the document's own list, so these are the document's
+/// and wait with its tab: kept across a change of document they would open the same places of an
+/// outline nobody touched (ADR 9768).
+#[derive(Debug, Clone, Default)]
+pub struct Places {
+    /// [`Sidebar`]'s outline items opened or closed by hand.
+    toggled: std::collections::BTreeSet<usize>,
+    /// How far each list is scrolled.
+    scroll: [f32; 6],
+}
+
 impl Sidebar {
+    /// Takes where the person left the lists of the document in front, which leaves them as a
+    /// document just opened has them.
+    pub fn take_places(&mut self) -> Places {
+        self.hovered = None;
+        Places {
+            toggled: std::mem::take(&mut self.toggled),
+            scroll: std::mem::take(&mut self.scroll),
+        }
+    }
+
+    /// Puts the lists back where the person left them in this document.
+    pub fn put_places(&mut self, places: Places) {
+        let Places { toggled, scroll } = places;
+        self.hovered = None;
+        self.toggled = toggled;
+        self.scroll = scroll;
+    }
+
     /// Table 158's `/Direction` `N`: give the whole window region to the file navigation view.
     ///
     /// `Some(width)` is the window's logical width and `None` puts the panel back at its own. A
@@ -2562,6 +2594,12 @@ impl FindBar {
     /// Removes the last character. Answers whether anything changed.
     pub fn backspace(&mut self) -> bool {
         self.needle.pop().is_some()
+    }
+
+    /// How much of the window's top the bar covers, in device pixels: nothing while it is hidden.
+    #[must_use]
+    pub fn covers(&self, scale: f32) -> f32 {
+        if self.shown { FIND_HEIGHT * scale } else { 0.0 }
     }
 
     /// The bar, in device pixels of the window.
@@ -4557,9 +4595,28 @@ impl Refusal {
 #[cfg(test)]
 mod tests {
     use super::{
-        CHOICE_ROWS, ChoiceList, Chrome, PASSWORD_ECHO, PasswordCard, RestrictionsCard, Set, Style,
+        CHOICE_ROWS, ChoiceList, Chrome, PASSWORD_ECHO, PasswordCard, RestrictionsCard, Set,
+        Sidebar, Style,
     };
     use pdf_render::{Color, DisplayList};
+
+    /// ISO 32000-2 §12.3.3's items are named here by their place in one document's outline, so
+    /// what a person opened, and how far they scrolled, leaves the panel with its document and
+    /// comes back with it (ADR 9768).
+    #[test]
+    fn a_documents_places_leave_the_panel_and_come_back() {
+        let mut panel = Sidebar::default();
+        panel.toggled.insert(3);
+        panel.scroll = [40.0; 6];
+        panel.hovered = Some(2);
+        let left = panel.take_places();
+        assert!(panel.toggled.is_empty(), "the next document's outline");
+        assert!(panel.scroll.iter().all(|at| *at <= 0.0), "from its top");
+        assert_eq!(panel.hovered, None, "no row of it is under the pointer");
+        panel.put_places(left);
+        assert!(panel.toggled.contains(&3));
+        assert!(panel.scroll.iter().all(|at| *at > 0.0));
+    }
 
     /// An arrow moves one option from the selection's edge, is held at either end of `/Opt`, and
     /// starts at the first option where nothing is selected (ADR 1786).

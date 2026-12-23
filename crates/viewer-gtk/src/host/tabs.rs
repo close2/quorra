@@ -112,7 +112,7 @@ impl Host {
         // behind, which gives the front back before anything is placed, costs nobody their widget.
         queue.push_back(Command::Focus(id));
         self.retitle();
-        self.panels_due = true;
+        self.state.panels.owe_every();
     }
 
     /// Moves the one view this window has into the notebook page that should be showing it.
@@ -338,12 +338,12 @@ impl Host {
                 let label = viewer_host::documents::label(&state.path);
                 drop(state);
                 self.state.kept.forget(closing);
+                self.state.panels.owe_every();
                 self.pump(VecDeque::from([
                     Command::Close(closing),
                     Command::Focus(focused),
                 ]));
                 self.retitle();
-                self.build_panels();
                 self.say(&viewer_host::documents::closed(
                     &label,
                     self.state.documents.len(),

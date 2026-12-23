@@ -57,7 +57,7 @@ extern "C" {
  * This is what stands in for the Rust rule that a new message fails to compile in every consumer.
  * It cannot fail a build, so it fails a startup instead, once, naming the number that moved.
  */
-#define QUORRA_EVENT_KIND_COUNT 36u
+#define QUORRA_EVENT_KIND_COUNT 37u
 
 /* What an entry point returns. `QUORRA_OK` is zero; everything else is a refusal.
  *
@@ -186,6 +186,11 @@ extern "C" {
 /* The whole copy encrypted afresh under the document's own handler (ADR 4219).
  * quorra_event_bytes is the file, for the caller to write where the person chose. */
 #define QUORRA_EVENT_FRESH_COPY 35u
+
+/* A layer's state moved, or the list of layers did with the pages on the screen: ask
+ * quorra_layers_read again. A switch turned in one group may have turned another off, as
+ * §8.11.4.3's Table 99 /RBGroups has it, and an action or a script may have moved any (ADR 9769). */
+#define QUORRA_EVENT_LAYERS_CHANGED 36u
 
 /* §12.5.5's three situations, of which a press is two. What `quorra_pointer` takes. */
 #define QUORRA_POINTER_MOVED     0u

@@ -280,11 +280,7 @@ impl App {
                 self.opener.toggle();
             }
             self.close_filing();
-            if self.find.shown {
-                self.find.toggle();
-                self.pages_left = 0;
-                self.dispatch(Command::Find(viewer_core::Find::Stop));
-            }
+            self.close_the_find_bar();
         }
         // The page's viewport is the window less the panel, so a panel that appeared or went is a
         // resize as far as the core is concerned — and this also redraws.

@@ -6,12 +6,13 @@ use gtk4::glib;
 use gtk4::prelude::*;
 use viewer_core::{Answer, Command, PageTarget, Query};
 
+use viewer_host::native_window::NativeWindow as _;
 use viewer_host::panel::{self, RowAction, Tab};
 use viewer_host::trace::Topic;
 
 use crate::{page, pages, tree};
 
-use super::{DOCUMENT, Host, PANEL_WIDTH, Panel, with};
+use super::{DOCUMENT, Host, Panel, with};
 
 impl Host {
     /// What one of [`Tab`]'s panels holds, once its answer has been asked for.
@@ -88,21 +89,48 @@ impl Host {
     pub(super) fn build_panels(&mut self) {
         self.miniatures.borrow_mut().clear();
         self.previews.borrow_mut().clear();
+        // Another document's switches, or none yet.
+        self.layer_switches = tree::Switches::default();
         self.dedicate_to_the_collection();
         for tab in Tab::ALL {
             self.rebuild_panel(*tab);
+        }
+        self.state.panels_built();
+    }
+
+    /// Builds the panels owed, where the core has the window's document in front
+    /// (`WindowState::take_the_panels_owed`).
+    pub(super) fn build_the_panels_owed(&mut self) {
+        let owed = self.state.take_the_panels_owed();
+        if owed.len() == Tab::ALL.len() {
+            self.build_panels();
+            return;
+        }
+        for tab in owed {
+            // Kept by file name, and two pages may each carry a file of one name.
+            if tab == Tab::Files {
+                self.previews.borrow_mut().clear();
+            }
+            self.rebuild_panel(tab);
         }
     }
 
     /// Builds one panel from its own answer, replacing whatever its slot held.
     ///
-    /// Every panel at launch, and §7.11.4's files tab again whenever
-    /// `Event::AttachmentsChanged` says the list it was built from has moved.
+    /// Every panel at launch, and one alone where the answer it was built from has moved:
+    /// §7.11.4's files tab at `Event::AttachmentsChanged`.
     pub(super) fn rebuild_panel(&mut self, tab: Tab) {
         let act = self.row_sink();
         let row = self.page_sink();
         let show = self.show_page_sink();
         let filled = self.panel_of(tab);
+        // The list of layers stays where the person scrolled and opened it when only its switches
+        // moved, the one just pressed among them.
+        if let (Tab::Layers, Panel::Rows(rows)) = (tab, &filled)
+            && self.layer_switches.follow(rows)
+        {
+            return;
+        }
         let Some(slot) = self.ui.slots.get(tab.index()) else {
             return;
         };
@@ -122,7 +150,11 @@ impl Host {
                 if tab == Tab::Files && self.scatters_the_files() {
                     slot.append(&tree::scatter(rows, &act, &pictures));
                 } else {
-                    slot.append(&tree::tree(rows, &act, &pictures));
+                    let switches = tree::Switches::default();
+                    slot.append(&tree::tree(rows, &act, &pictures, &switches));
+                    if tab == Tab::Layers {
+                        self.layer_switches = switches;
+                    }
                 }
             }
             Panel::Pages(count) => {
@@ -209,7 +241,9 @@ impl Host {
         let me = self.me.clone();
         Rc::new(move |index| {
             with(&me, |host| {
-                host.dispatch(Command::GoTo(PageTarget::Index(index)));
+                if host.a_row_may_act() {
+                    host.dispatch(Command::GoTo(PageTarget::Index(index)));
+                }
             });
         })
     }
@@ -222,32 +256,17 @@ impl Host {
     /// > N indicates that the window is not split. The entire window region shall be dedicated to
     /// > the file navigation view.
     ///
-    /// The page's half of the splitter is **taken out rather than hidden**, which is the move
-    /// `apply_chrome` already makes in the other direction and for the same reason: a `GtkPaned`
-    /// carries a `position` that was set, and a hidden child would leave a hole where the page
-    /// was. Put back for any document that does not ask for this, so nothing survives a second
-    /// file. The panel is opened and the files tab selected, because a window dedicated to a view
-    /// a person cannot see would be obeying the letter of the sentence and none of it (ADR 1252).
+    /// The page's half of the splitter is taken out by [`Self::apply_chrome`], which knows whether
+    /// the panel is on the screen to have the window. The files panel is opened with the document,
+    /// because a window dedicated to a view a person cannot see would be obeying the letter of the
+    /// sentence and none of it (ADR 1252), and is the person's to put away after (ADR 9772).
     fn dedicate_to_the_collection(&mut self) {
         let collection = match self.state.viewer.query(Query::Collection) {
             Answer::Collection { collection, .. } => Some(collection),
             _ => None,
         };
         self.open_on_the_asked_panel(collection.as_ref());
-        let whole = collection.as_ref().is_some_and(panel::whole_window);
-        if whole {
-            self.panel_wanted = true;
-            self.ui
-                .tabs
-                .set_current_page(Some(notebook_page(Tab::Files)));
-            if self.ui.split.end_child().is_some() {
-                self.ui.split.set_end_child(None::<&gtk4::Widget>);
-            }
-        } else if self.ui.split.end_child().is_none() {
-            let page_area = self.ui.page_area.clone();
-            self.ui.split.set_end_child(Some(&page_area));
-            self.ui.split.set_position(PANEL_WIDTH);
-        }
+        self.files_take_the_window = collection.as_ref().is_some_and(panel::whole_window);
         self.apply_chrome();
     }
 
@@ -322,13 +341,19 @@ impl Host {
         let me = self.me.clone();
         Rc::new(move |action| {
             let action = action.clone();
-            with(&me, |host| match action {
-                RowAction::Activate(object) => host.dispatch(Command::Activate(object)),
-                RowAction::Toggle { group, on, .. } => {
-                    host.dispatch(Command::SetGroup { group, on });
+            with(&me, |host| {
+                let command = match action {
+                    RowAction::Activate(object) => Command::Activate(object),
+                    RowAction::Toggle { group, on, .. } => {
+                        host.switch_the_layer(group, on);
+                        return;
+                    }
+                    RowAction::Extract { name } => Command::Extract { name },
+                    RowAction::Inert => return,
+                };
+                if host.a_row_may_act() {
+                    host.dispatch(command);
                 }
-                RowAction::Extract { name } => host.dispatch(Command::Extract { name }),
-                RowAction::Inert => {}
             });
         })
     }

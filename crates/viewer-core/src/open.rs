@@ -218,6 +218,14 @@ pub(crate) struct Open {
     /// `SinglePage` — Table 29's default and every document that states nothing — puts one entry
     /// here, which is what this crate has always held.
     pub(crate) on_screen: Vec<OnScreen>,
+    /// The page whose files `Query::Attachments` and `Query::ExternalFiles` were last known to
+    /// list, and whether it carries any, once that has been asked: what a page turn is compared
+    /// with (`Viewer::say_whether_the_files_moved`). `None` until the opening command has ended.
+    pub(crate) files_of: Option<(usize, Option<bool>)>,
+    /// What `Query::Layers`' answer was last known to rest on, which is what a command's end is
+    /// compared with (`Viewer::say_whether_the_layers_moved`). `None` until the opening command
+    /// has ended, and for a document with no optional content.
+    pub(crate) layers_at: Option<LayersAt>,
     /// How long the page showing has been shown, in seconds — §12.4.4.1's `/Dur` clock.
     ///
     /// Accumulated from [`crate::Command::Tick`] and reset by every page change, because the
@@ -576,6 +584,20 @@ impl Chosen {
     }
 }
 
+/// What the list of layers rests on: ISO 32000-2 §8.11.4.3's `/Order` is the document's and stands,
+/// and these three move under it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LayersAt {
+    /// Every group the list names, in its order, with the state it stands at.
+    pub(crate) states: Vec<(ObjectId, Option<bool>)>,
+    /// The pages on the screen, where Table 99's `/ListMode` is `VisiblePages`, and nothing under
+    /// `AllPages`, whose list is the same on every page.
+    pub(crate) pages: Vec<usize>,
+    /// Whether the reader's level has Table 99's `/Locked` stand, which is whether a locked
+    /// group's switch is offered.
+    pub(crate) locks_stand: bool,
+}
+
 /// One page of Table 29's arrangement, as far as it has got towards the screen.
 ///
 /// Everything that used to be four fields of [`Open`] describing *the* page — its object, its
@@ -888,9 +910,9 @@ impl Done {
 impl Done {
     /// Whether applying or unapplying this entry moves the list `Query::Attachments` answers.
     ///
-    /// What `Event::AttachmentsChanged` is sent for, and a file attached to a *page* counts:
-    /// the list does not show it, but the page does, and a host listing files beside a page it
-    /// draws is owed the same signal either way.
+    /// What `Event::AttachmentsChanged` is sent for, beside an annotation deleted that carries a
+    /// file, which only the document can say (`viewer::editing::moves_the_files`). A file attached
+    /// to a *page* counts, for the page's annotation carries it.
     pub(crate) fn moves_attachments(&self) -> bool {
         matches!(self, Self::Attach { .. } | Self::Detach { .. })
     }
@@ -1501,6 +1523,8 @@ impl Open {
             scroll: (0.0, 0.0),
             pointed: None,
             on_screen: Vec::new(),
+            files_of: None,
+            layers_at: None,
             shown_for: 0.0,
             node: None,
             node_shown_for: 0.0,
