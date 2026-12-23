@@ -310,6 +310,57 @@ fn an_archive_given_output_protection_is_refused_rather_than_written_plain() {
     assert!(out.exists(), "the unprotected archive is written");
 }
 
+/// RFC 0002 section 4.4: "output written" with warnings is 3, `--strict` makes it 2 and
+/// `--quiet-warnings` 0. A named loss the archive took is such a warning
+/// (`doc/questions/A2666`), and an archive that lost nothing is 0.
+#[test]
+fn an_archive_that_took_a_named_loss_exits_three() {
+    let scratch = ScratchDir::new("quorra-archive-loss-exits-three");
+    let grey = "[/CalGray << /WhitePoint [0.9505 1.0 1.089] >>]";
+    let smoothed = |on: bool| {
+        let image = format!(
+            "/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace {grey} \
+             /BitsPerComponent 8 /Interpolate {on} /Length 1"
+        );
+        Conforming {
+            objects: vec![String::from_utf8_lossy(&stream(&image, b"0")).into_owned()],
+            resources: "/XObject << /Im0 6 0 R >>".to_owned(),
+            contents: Some((String::new(), b"q 10 0 0 10 0 0 cm /Im0 Do Q".to_vec())),
+            ..Conforming::default()
+        }
+        .build()
+    };
+    std::fs::write(scratch.join("lossy.pdf"), smoothed(true)).expect("the source");
+    std::fs::write(scratch.join("whole.pdf"), smoothed(false)).expect("the source");
+    let run = |source: &str, more: &[&str]| {
+        let out = scratch.join("out.pdf");
+        let _absent = std::fs::remove_file(&out);
+        let ran = std::process::Command::new(env!("CARGO_BIN_EXE_quorra-transform"))
+            .current_dir(&*scratch)
+            .args(["archive", source, "--to", "4", "--profile", "as-shown"])
+            .args(more)
+            .args(["-o", "out.pdf"])
+            .output()
+            .expect("the program runs");
+        let said = String::from_utf8_lossy(&ran.stderr).into_owned();
+        assert!(out.exists(), "{source} {more:?} writes the archive: {said}");
+        (ran.status.code(), said)
+    };
+    let (status, said) = run("lossy.pdf", &[]);
+    assert_eq!(status, Some(3), "{said}");
+    assert!(
+        said.contains("warning: the archive took the loss image-smoothing: "),
+        "the loss is named on standard error: {said}"
+    );
+    let (status, said) = run("lossy.pdf", &["--quiet-warnings"]);
+    assert_eq!(status, Some(0), "{said}");
+    let (status, said) = run("lossy.pdf", &["--strict"]);
+    assert_eq!(status, Some(2), "{said}");
+    let (status, said) = run("whole.pdf", &[]);
+    assert_eq!(status, Some(0), "{said}");
+    assert!(!said.contains("took the loss"), "{said}");
+}
+
 #[path = "archive/configured_press.rs"]
 mod configured_press;
 

@@ -1,7 +1,7 @@
 # 1964 — A transfer function is a loss an operator authorises, and its statement is kept
 
 Session 1564, the archive slot of batch ninety, on `doc/todo/72` section 2 item 4.
-Status: **accepted** and **built** in `pdf-transform`. Context: ADRs 0816, 1210, 1942, 1952
+Status: **accepted** and **built** in `pdf-transform`; the entry's condition amended by ADR 9818. Context: ADRs 0816, 1210, 1942, 1952
 section 3; `doc/pdf-a-mitigations.md` section 4.3. **Reverses ADR 1952 section 3 (b)** by
 argument.
 

@@ -34,8 +34,9 @@
 //!
 //! **Diagnostics go to stderr, always.** stdout carries bytes (under `-o -`) or the report, never
 //! prose — the same discipline as `tools/pdf-retrieve`. The exit status is RFC 0002 section 4.4's:
-//! 0 clean, 2 the file defeated us, 3 written with warnings, 4 refused by name with nothing
-//! written, 5 refused in part with files written, 6 this program could not run, 1 a usage error.
+//! 0 clean, 2 the file defeated us, 3 written with warnings — a named loss an archive took is one
+//! (ADR 9813) — 4 refused by name with nothing written, 5 refused in part with files written, 6 this
+//! program could not run, 1 a usage error.
 //!
 //! **This program is the first consumer of `pdf_transform`'s seam and nothing more**: it turns
 //! argv into a [`pdf_transform::Plan`] or a [`pdf_archive_convert::ArchivePlan`], opens paths into [`pdf_transform::Source`]s and [`pdf_transform::Sinks`], and prints what
@@ -3470,9 +3471,10 @@ output names: %d ordinal (zero-padded to the count; %03d for a width), %p first 
   or title in a name has /, \\, control and bidi-control characters and <>:\"|?* replaced by
   _, and the report says so.
   A name a label or a title fills never replaces a file: one that is taken is refused by name.
-exit: 0 clean, 1 usage, 2 the file defeated this program, 3 written with warnings, 4 refused by
-  name with nothing written, 5 refused in part with files written, 6 this program could not run
-  (no confined worker, a broker that stopped, no thread): the installation, not the document
+exit: 0 clean, 1 usage, 2 the file defeated this program, 3 written with warnings (an archive
+  that took a named loss is one, each loss named on standard error), 4 refused by name with
+  nothing written, 5 refused in part with files written, 6 this program could not run (no
+  confined worker, a broker that stopped, no thread): the installation, not the document
 ";
 
 #[cfg(test)]

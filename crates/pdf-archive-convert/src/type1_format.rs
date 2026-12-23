@@ -70,6 +70,7 @@ use pdf_syntax::{Dictionary, Document, Name, Object, ObjectId, Stream};
 use super::decision::{Because, Cause};
 use super::font_files::Refiled;
 use super::fonts::{CmapRestated, Metrics, Substitutes};
+use super::unshown_programs::Unshown;
 
 /// The requirement this module answers, by the identifier the validator reports it under.
 pub(super) const ROW: &str = "fonts/type1-programs-follow-their-format";
@@ -113,6 +114,9 @@ pub(super) struct Followed {
     pub(super) counters_dropped: BTreeMap<ObjectId, usize>,
     /// The programs whose `BlueScale` was written within section 5.6's restriction (ADR 8805).
     pub(super) blue_scale_restated: BTreeSet<ObjectId>,
+    /// Whether a program the requirement failed at is a damaged one no page shows text with, which
+    /// is removed rather than restated: the loss `unshown-damaged-program` (ADR 9815).
+    pub(super) removes_an_unshown_program: bool,
 }
 
 impl Followed {
@@ -154,6 +158,7 @@ pub(super) fn followed(
     substitutes: Option<&Substitutes>,
     metrics: Option<&Metrics>,
     cmaps: Option<&CmapRestated>,
+    unshown: &Unshown,
 ) -> Result<Followed, Because> {
     let unread = Because::NotBuiltYet(NOT_READ);
     let (named, elsewhere) = super::sites::objects_named(input, &[ROW])?;
@@ -162,6 +167,12 @@ pub(super) fn followed(
     }
     let mut followed = Followed::default();
     for id in named {
+        // A damaged program no page shows text with leaves its descriptor, so the output has none
+        // of it to follow anything (`doc/questions/A2637`, ADR 9815).
+        if unshown.contains(id) {
+            followed.removes_an_unshown_program = true;
+            continue;
+        }
         if refiled.is_some_and(|refiled| filed_otherwise(refiled, id)) {
             continue;
         }

@@ -108,6 +108,10 @@ pub(super) struct Answered {
     /// whole-file rewrite writes into it as the font states them, which loses nothing
     /// ([`descriptor_extents`], ADR 6494).
     pub(super) descriptors: descriptor_extents::Restated,
+    /// Whether the log's damaged streams include a font program no page shows text with, which
+    /// leaves the output at the loss `unshown-damaged-program` (`super::unshown_programs`, ADR
+    /// 9815).
+    pub(super) unshown_program_removed: bool,
 }
 
 impl Answered {
@@ -117,13 +121,15 @@ impl Answered {
     }
 
     /// Whether the rewrites answer the row without the damaged-stream restatement's own decision:
-    /// nothing restated, or an operator written out (`doc/adr/3558`).
+    /// nothing restated, an operator written out (`doc/adr/3558`), or a font program removed (ADR
+    /// 9815), each of whose losses [`Self::losses`] names beside the restatement's.
     pub(super) fn answers_alone(&self) -> bool {
-        self.costs_nothing() || self.operators_written_out
+        self.costs_nothing() || self.operators_written_out || self.unshown_program_removed
     }
 
-    /// What the answer loses besides a photograph: the damaged streams restated, and the
-    /// operators written out where the page draws the same (`doc/adr/3558`).
+    /// What the answer loses besides a photograph: the damaged streams restated, the operators
+    /// written out where the page draws the same (`doc/adr/3558`), and the damaged font programs
+    /// no page shows text with (ADR 9815).
     pub(super) fn losses(&self) -> Losses {
         let mut losses = Losses::default();
         if !self.costs_nothing() {
@@ -131,6 +137,9 @@ impl Answered {
         }
         if self.operators_written_out {
             losses = losses.with(Loss::ContentAsDrawn);
+        }
+        if self.unshown_program_removed {
+            losses = losses.with(Loss::UnshownDamagedProgram);
         }
         losses
     }
@@ -392,7 +401,8 @@ fn restated(
         found_unpaired |= parameters_off;
         // A stream nothing reaches is not written, so there is nothing of it to restate; a font
         // program's cut is the font routes' to answer — written whole, dropped for the face the
-        // window drew, or substituted (ADR 3256) — and the output's own check holds them to it.
+        // window drew, substituted (ADR 3256), or removed where nothing shows it (ADR 9815) — and
+        // the output's own check holds them to it.
         if !carried || programs.contains(&id) || cut_ascii_data_alone(document, stream) {
             continue;
         }
@@ -671,6 +681,21 @@ fn first_damage(document: &Document, stream: &Stream, window: Option<Window>) ->
         });
     }
     first.map(|(stage, damage)| Found::Decoded(stage, damage))
+}
+
+/// The stage a damaged stream's decode stopped in, by the name the stream states it under, and what
+/// it reported in a few words. A decode refused from its first byte reported nothing before it
+/// refused, so it is named by the first stage.
+pub(super) fn stage_of_the_cut(document: &Document, stream: &Stream) -> (String, &'static str) {
+    if let Some(Found::Decoded(stage, damage)) = first_damage(document, stream, None) {
+        return (stage, described(damage));
+    }
+    let stage = super::rewrite::chain_of(document, &stream.dict)
+        .first()
+        .map_or_else(String::new, |name| {
+            String::from_utf8_lossy(name).into_owned()
+        });
+    (stage, "refusing its data")
 }
 
 /// What a stage's damage was, worded for the report's sentence.

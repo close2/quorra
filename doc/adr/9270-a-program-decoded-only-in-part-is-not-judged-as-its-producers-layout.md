@@ -40,6 +40,7 @@ holds the front of a program, not the program.
 
 What is not decided: whether a font a page selects and never shows may lose its damaged program, which would change
 no pixel and would remove the producer's bytes. That is a loss, and the owner's to grant; it is not asked here.
+The owner granted it since (`doc/questions/A2637`), and ADR 9815 builds it.
 
 ## Consequences
 

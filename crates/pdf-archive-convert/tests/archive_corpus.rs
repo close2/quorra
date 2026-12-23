@@ -1475,6 +1475,7 @@ fn preserve_sweep(root: &Path, part: &str, target: Target) -> Preserved {
                         discard_undeterminable: false,
                         no_page_carries: pdf_archive_convert::RemedyKind::Stop,
                         draws_documents: true,
+                        transfer_evidence: None,
                         keeps_media: false,
                         unmapped: pdf_archive_convert::Unmapped::Stop,
                         statement: None,

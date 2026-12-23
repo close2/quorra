@@ -886,6 +886,26 @@ impl Rewriter<'_> {
         true
     }
 
+    /// The entry naming a damaged program no page shows text with, removed from the descriptor that
+    /// holds it — an object of its own, or written directly inside its font (ADR 9815).
+    pub(super) fn remove_unshown_programs(
+        &self,
+        out: &mut Dictionary,
+        applied: &mut BTreeMap<Rewrite, usize>,
+    ) -> bool {
+        if self.unshown_programs.is_empty() || !self.wants(Rewrite::UnshownProgramRemoved) {
+            return false;
+        }
+        let Some((edited, removed)) = self.unshown_programs.taken_from(out) else {
+            return false;
+        };
+        *out = edited;
+        for _ in 0..removed {
+            count(applied, Rewrite::UnshownProgramRemoved);
+        }
+        true
+    }
+
     /// A font descriptor's incomplete `/CharSet` or `/CIDSet`, removed.
     pub(super) fn remove_descriptor_sets(
         &self,
@@ -1254,8 +1274,23 @@ impl Rewriter<'_> {
             .supplied_cmyk
             .filter(|_| self.wants(Rewrite::SuppliedDefaultCmyk))
             .map(|default| (Rewrite::SuppliedDefaultCmyk, "DefaultCMYK", default.space));
+        // The destination profile this reader drew through, moved here from the output intent: first,
+        // because a default already written is never written over, and this one is what drew the
+        // page (ADR 9816).
+        let moved = self
+            .replaced_destination
+            .filter(|_| self.wants(Rewrite::DestinationProfileReplaced))
+            .and_then(|replaced| replaced.rejected.as_ref())
+            .and_then(|rejected| rejected.moved.as_ref())
+            .map(|default| {
+                (
+                    Rewrite::DestinationProfileReplaced,
+                    default.key,
+                    default.space,
+                )
+            });
         let mut changed = false;
-        for (rewrite, key, space) in [cmyk, supplied, rgb, gray].into_iter().flatten() {
+        for (rewrite, key, space) in [moved, cmyk, supplied, rgb, gray].into_iter().flatten() {
             if self.write_default(id, out, key, space) {
                 count(applied, rewrite);
                 changed = true;
@@ -1264,7 +1299,9 @@ impl Rewriter<'_> {
         // A page given an inherited dictionary whose own `/ColorSpace` is another object has
         // still been changed: the entry itself goes into that object.
         changed
-            || (cmyk.is_some() || supplied.is_some() || rgb.is_some() || gray.is_some())
+            || [moved, cmyk, supplied, rgb, gray]
+                .iter()
+                .any(Option::is_some)
                 && self.sites.defaults.pages.contains_key(&id)
     }
 

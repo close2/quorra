@@ -126,6 +126,8 @@ pub(super) fn fold(conversion: &mut Conversion, second: Conversion) {
         signatures,
         recovered_structure,
         press_assumed,
+        rejected_destination,
+        absent_from_the_history,
         removed,
         restated_properties,
         replaced_packets,
@@ -152,7 +154,9 @@ pub(super) fn fold(conversion: &mut Conversion, second: Conversion) {
         undecodable_streams,
         ascii_data_restated,
         damaged_data_restated,
+        unshown_programs_removed,
         removed_transfer_functions,
+        pages_drawn_twice,
         restated_font_maps,
         shown_annotations,
         proxied_references,
@@ -178,7 +182,11 @@ pub(super) fn fold(conversion: &mut Conversion, second: Conversion) {
     or_the_second(&mut conversion.signatures, signatures);
     or_the_second(&mut conversion.recovered_structure, recovered_structure);
     or_the_second(&mut conversion.press_assumed, press_assumed);
+    or_the_second(&mut conversion.rejected_destination, rejected_destination);
 
+    conversion
+        .absent_from_the_history
+        .extend(absent_from_the_history);
     conversion.removed.extend(removed);
     conversion.restated_properties.extend(restated_properties);
     conversion.replaced_packets.extend(replaced_packets);
@@ -210,8 +218,12 @@ pub(super) fn fold(conversion: &mut Conversion, second: Conversion) {
         .damaged_data_restated
         .extend(damaged_data_restated);
     conversion
+        .unshown_programs_removed
+        .extend(unshown_programs_removed);
+    conversion
         .removed_transfer_functions
         .extend(removed_transfer_functions);
+    conversion.pages_drawn_twice.extend(pages_drawn_twice);
     conversion.restated_font_maps.extend(restated_font_maps);
     conversion.shown_annotations.extend(shown_annotations);
     conversion.proxied_references.extend(proxied_references);

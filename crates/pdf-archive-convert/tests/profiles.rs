@@ -142,16 +142,17 @@ fn keep_everything_offers_an_attachment_only_where_the_target_holds_one() {
             );
         }
     }
-    // At 4f the intent is still stated, whether or not its mechanism is built, so the row is
-    // not silently dropped where it can mean something.
+    // At 4f the row asks for the attachment and the comparison, and both are carried out.
     let four_f = Target::Four(Flavour::F);
     let config = Configuration::read(&text, four_f).expect("it loads");
-    let unbuilt = config.unbuilt(four_f);
+    let site = "graphics/no-transfer-function-in-a-graphics-state";
+    assert!(!config.unbuilt(four_f).iter().any(|row| row.site == site));
     assert!(
-        unbuilt
+        config
+            .preservations(four_f)
             .iter()
-            .any(|row| row.site == "graphics/no-transfer-function-in-a-graphics-state"),
-        "the 4f row still asks for the attachment"
+            .any(|row| row.site == site && row.transfer_evidence.is_some()),
+        "the 4f row still asks for the comparison"
     );
 }
 

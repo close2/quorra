@@ -477,7 +477,7 @@ pub(super) fn attach(
 /// rather than write a stream without it (`doc/adr/2820`). The dictionary's date is read as the
 /// text string §7.9.4 makes it, in whichever of §7.9.2.2's encodings it is written
 /// (`doc/adr/2358`).
-fn modification_date(document: &Document) -> Option<pdf_syntax::Date> {
+pub(super) fn modification_date(document: &Document) -> Option<pdf_syntax::Date> {
     let info = document.get_key(document.trailer(), "Info");
     if let Some(stated) = info.as_dict().and_then(|info| info.get("ModDate")) {
         let text = document.resolve(stated);

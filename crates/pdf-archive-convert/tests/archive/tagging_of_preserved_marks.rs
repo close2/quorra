@@ -326,7 +326,15 @@ fn a_drawn_pdfs_own_conversion_names_its_losses_in_the_outer_report_and_history(
             "{target:?}: the inner run's loss, carried out of it"
         );
         assert!(
-            !conversion.losses().contains(Loss::TaggingOfPreservedMarks),
+            conversion.losses().contains(Loss::TaggingOfPreservedMarks),
+            "{target:?}: the archive holds the pages, so what was lost of them is its loss"
+        );
+        assert!(
+            !conversion.decided.iter().any(|decided| matches!(
+                decided.decision,
+                Decision::Authorised { losses, .. }
+                    if losses.contains(Loss::TaggingOfPreservedMarks)
+            )),
             "{target:?}: the outer run took no such loss of its own"
         );
         let said = "this converter converted it first, losing tagging-of-preserved-marks";

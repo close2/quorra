@@ -1189,7 +1189,7 @@ pub enum Exit {
     Usage,
     /// The operation did not produce usable output; the message says why.
     Error,
-    /// Output written, recoverable malformations reported.
+    /// Output written, recoverable malformations or the losses the output embodies reported.
     Warnings,
     /// Refused by name, and nothing written.
     Refused,

@@ -23,6 +23,7 @@ cannot parse was drawn as though it stated no intent. Three answers follow, deci
   colour where this reader drew §10.4.2.5's conversion, and no grey profile is shipped.
 - **Drawn through** (an input-class RGB profile, or a class field of `xxxx`): refused. Any profile
   written over it moves the colours it drew, and restating its class is a claim about a device.
+  The owner answered since (`doc/questions/A2659`), and ADR 9816 retires this refusal.
 
 Entries naming two objects, a profile stated inline, or a page-level array are refused by name.
 Witnesses at 2b: Isartor `6-2-2-t02-fail-a`, veraPDF `6-2-2-t03-fail-b`, `6-2-3-t01-fail-b` and

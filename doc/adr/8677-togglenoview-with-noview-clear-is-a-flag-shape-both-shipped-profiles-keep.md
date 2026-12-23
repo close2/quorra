@@ -1,6 +1,6 @@
 # 8677 — ToggleNoView with NoView clear is a flag shape both shipped profiles keep
 
-Session 3060. Status: **accepted**. Row: `annotations/printable-and-visible` (ISO 19005-2 and
+Session 3060. Status: **accepted**; the entry's condition amended by ADR 9818. Row: `annotations/printable-and-visible` (ISO 19005-2 and
 ISO 19005-4 section 6.3.2). Context: ADRs 0177, 1234, 1285, 8605, 8621; `doc/questions/Q2551`,
 `doc/questions/A2551`.
 

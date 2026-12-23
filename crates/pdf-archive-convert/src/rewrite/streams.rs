@@ -42,8 +42,8 @@ impl Rewriter<'_> {
             count(applied, Rewrite::PostScriptXObject);
             return Rewritten::Changed(drawing_nothing());
         }
-        // The destination profile this reader could not draw through, written as the profile a
-        // file stating no intent is given, at the object every entry names (`doc/adr/2007`).
+        // The destination profile neither part admits, written as one they do at the object every
+        // entry names (`doc/adr/2007`, ADR 9816).
         if self.wants(Rewrite::DestinationProfileReplaced)
             && let Some(replaced) = self
                 .replaced_destination

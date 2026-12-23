@@ -7,6 +7,7 @@
 //! headings are `decision/colour_and_graphics`'s, section 4 of `doc/pdfa-blocking-issues.md`.
 
 use super::super::decision::{Because, Loss};
+use super::super::rejected_destination::{OF_ANOTHER_FAMILY, Rejected};
 use super::super::{ArchivePlan, COMPRESSION_LEVEL};
 use super::{NO_SPARE_OBJECT, Spare};
 use pdf_archive::survey::{DeviceFamily, Survey};
@@ -349,7 +350,7 @@ pub(super) fn prepare_intent(
     })
 }
 
-/// A destination profile this reader does not draw through, and the profile written in its place.
+/// A destination profile neither part admits, and the profile written in its place.
 ///
 /// ISO 19005-2 and ISO 19005-4 section 6.2.3 ask for an output or a monitor profile over grey,
 /// RGB or CMYK. §14.11.5 makes an output intent "for informational purposes only" and leaves a
@@ -358,20 +359,26 @@ pub(super) fn prepare_intent(
 /// file stated no intent. Writing the profile a file stating none would be given, at the object
 /// every entry names, therefore states the page as it was shown — the same statement the
 /// `OutputIntent` rewrite makes for a file with no array at all (`doc/adr/0948`, `doc/adr/2007`).
-///
-/// Only an RGB slot is answered. A `/N 4` profile replaced by a CMYK one would put every
+/// There only an RGB slot is answered: a `/N 4` profile replaced by a CMYK one would put every
 /// `DeviceCMYK` colour through that profile where this reader drew §10.4.2.5's conversion, and no
-/// grey profile is shipped; a profile this reader *does* draw through is refused, since any
-/// replacement moves the colours drawn through it and restating its class would be a claim about
-/// a device nobody made.
+/// grey profile is shipped.
+///
+/// A profile this reader *does* draw through is the one its colours are seen by, and
+/// [`Rejected`] says what becomes of it (ADR 9816).
 #[derive(Debug)]
 pub(crate) struct ReplacedDestination {
     /// The profile stream every entry of the catalog's array names, in the source's numbering.
     pub(crate) at: ObjectId,
     /// The stream written there.
     pub(crate) written: Object,
+    /// The family of the profile written.
+    family: DeviceFamily,
+    /// Whether the profile written is that of this renderer's own assumed inks.
+    assumed_inks: bool,
     /// What the report says about the profile written.
     reported: DestinationProfile,
+    /// The producer's profile, where this reader drew through it.
+    pub(crate) rejected: Option<Rejected>,
 }
 
 impl ReplacedDestination {
@@ -380,20 +387,12 @@ impl ReplacedDestination {
         Intent {
             destination: self.at,
             written: None,
-            family: DeviceFamily::Rgb,
+            family: self.family,
             reported: self.reported.clone(),
-            assumed_inks: false,
+            assumed_inks: self.assumed_inks,
         }
     }
 }
-
-/// Why a destination profile this reader draws through is not replaced.
-const DESTINATION_DRAWN_THROUGH: &str = "the destination profile this file's own output intent \
-     carries is not one ISO 19005 section 6.2.3 admits - an output or a monitor profile over \
-     grey, RGB or CMYK - and this reader draws the page's device colour through it all the same. \
-     Replacing it would move every colour drawn through it, and restating its class or colour \
-     space would be a claim about a device nobody made, so the requirement is refused \
-     (doc/adr/2007)";
 
 /// Why an unreadable destination profile outside an RGB slot is not replaced.
 const DESTINATION_NOT_RGB: &str = "the destination profile this file's own output intent carries \
@@ -462,35 +461,57 @@ pub(super) fn replaced_destination(
     plan: &ArchivePlan,
     document: &Document,
     catalog: &Dictionary,
+    spare: &mut Spare,
 ) -> Result<ReplacedDestination, Because> {
     let (at, stream) = the_destination_object(document, catalog)?;
     let drawn_through = document
         .decoded_stream_data(&stream)
-        .is_some_and(|data| pdf_model::icc::Profile::parse(&data).is_some());
-    if drawn_through {
-        return Err(Because::NotBuiltYet(DESTINATION_DRAWN_THROUGH));
-    }
-    if document.get_key(&stream.dict, "N").as_integer() != Some(3) {
-        return Err(Because::NotBuiltYet(DESTINATION_NOT_RGB));
-    }
-    let (source, bytes) = match &plan.profile {
-        Some(supplied) => (ProfileSource::Supplied, supplied.to_vec()),
-        None => (ProfileSource::Shipped, SRGB.to_vec()),
+        .and_then(|data| pdf_model::icc::Profile::parse(&data).map(|parsed| (data, parsed)));
+    let rejected = match drawn_through {
+        Some((data, parsed)) => {
+            let no_number = Because::NotBuiltYet(NO_SPARE_OBJECT);
+            let rejected = Rejected::of(document, at, data, &parsed, &no_number, spare)?;
+            Some(rejected)
+        }
+        None if document.get_key(&stream.dict, "N").as_integer() != Some(3) => {
+            return Err(Because::NotBuiltYet(DESTINATION_NOT_RGB));
+        }
+        None => None,
+    };
+    let slot = rejected
+        .as_ref()
+        .map_or(DeviceFamily::Rgb, |rejected| rejected.family);
+    let (source, bytes) = match (&plan.profile, slot) {
+        (Some(supplied), _) => (ProfileSource::Supplied, supplied.to_vec()),
+        // The inks this renderer draws an uncharacterised `DeviceCMYK` through (ADR 2701).
+        (None, DeviceFamily::Cmyk) => (ProfileSource::Shipped, ASSUMED_INKS.to_vec()),
+        // No grey profile is shipped, and each part licenses `DeviceGray` through an intent of
+        // any family.
+        (None, DeviceFamily::Rgb | DeviceFamily::Gray) => (ProfileSource::Shipped, SRGB.to_vec()),
     };
     let wrong = Because::NotBuiltYet(NO_USABLE_PROFILE);
-    let stated = Identification::read(&bytes).ok_or(wrong)?;
-    if family_of(&stated) != Some(DeviceFamily::Rgb) {
-        return Err(Because::NotBuiltYet(DESTINATION_NOT_RGB));
+    let stated = Identification::read(&bytes).ok_or(wrong.clone())?;
+    let family = family_of(&stated).ok_or(wrong)?;
+    let licensed = family == slot || (slot == DeviceFamily::Gray && family == DeviceFamily::Rgb);
+    if !licensed {
+        return Err(Because::NotBuiltYet(if rejected.is_some() {
+            OF_ANOTHER_FAMILY
+        } else {
+            DESTINATION_NOT_RGB
+        }));
     }
     Ok(ReplacedDestination {
         at,
-        written: profile_stream(&bytes, DeviceFamily::Rgb),
+        written: profile_stream(&bytes, family),
+        family,
+        assumed_inks: source == ProfileSource::Shipped && slot == DeviceFamily::Cmyk,
         reported: DestinationProfile {
             source,
             space: stated.space_name(),
             describes: stated.description,
             copyright: stated.copyright,
         },
+        rejected,
     })
 }
 

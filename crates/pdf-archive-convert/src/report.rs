@@ -1508,6 +1508,10 @@ pub struct Conversion {
     /// the damage, what it reported and its length. Empty for every conversion whose streams
     /// decoded whole (ADR 3522).
     pub damaged_data_restated: Vec<super::DamagedDataRestated>,
+    /// Every damaged font program removed because no page shows text with its font, the loss
+    /// `unshown-damaged-program`: each by its object, its fonts, the stage that reported the damage
+    /// and how many bytes it handed over. Empty for every conversion that removed none (ADR 9815).
+    pub unshown_programs_removed: Vec<super::UnshownProgramRemoved>,
     /// Every graphics state or halftone whose transfer function other than the identity this
     /// conversion removed, with what the function said (`doc/adr/1964`, `doc/adr/2007`).
     ///
@@ -1516,6 +1520,13 @@ pub struct Conversion {
     /// adjusted move, and each row's statement is the one the output's own `xmpMM:History` keeps.
     /// Empty for every conversion whose `/TR` entries were all `Identity` (`doc/adr/1964`).
     pub removed_transfer_functions: Vec<super::RemovedTransferFunction>,
+    /// The pages those functions reached, drawn with them and without them before they went, where
+    /// a configured row's `evidence` asks for it (`doc/adr/9817`).
+    ///
+    /// `when-it-changes` leaves out a page no pixel of which moved. A page that was not drawn both
+    /// ways is here with the reason under either word. Empty where no row asks and where no page
+    /// reaches one.
+    pub pages_drawn_twice: Vec<super::PageDrawnTwice>,
     /// Every font map this conversion restated as this reader read it, one line per entry: the
     /// font, the entry, and what was written or dropped there (`doc/adr/3570`, `doc/adr/3804`).
     ///
@@ -1641,6 +1652,14 @@ pub struct Conversion {
     /// `None` for every conversion that wrote no such default, which is nearly every conversion
     /// (`doc/adr/2518`).
     pub press_assumed: Option<DestinationProfile>,
+    /// The destination profile this reader drew through that the archive's output intent may not
+    /// name, and what became of it: the page's default colour space, or replaced at the loss
+    /// `destination-profile-replaced`. `None` for every conversion that rejected none (ADR 9816).
+    pub rejected_destination: Option<String>,
+    /// The rewrites the file's own `xmpMM:History` does not name because its XMP packet takes no
+    /// entry, each of which this report and the file's bytes alone state. Empty for every
+    /// conversion whose packet took its entries, which is nearly every conversion (ADR 9818).
+    pub absent_from_the_history: BTreeSet<super::Rewrite>,
     /// The requirements a second conversion over this one's own output answered.
     ///
     /// An appearance this conversion constructs is content no pass over the source saw, so the
@@ -1695,7 +1714,9 @@ impl Conversion {
             undecodable_streams: Vec::new(),
             ascii_data_restated: Vec::new(),
             damaged_data_restated: Vec::new(),
+            unshown_programs_removed: Vec::new(),
             removed_transfer_functions: Vec::new(),
+            pages_drawn_twice: Vec::new(),
             restated_font_maps: Vec::new(),
             shown_annotations: Vec::new(),
             proxied_references: Vec::new(),
@@ -1715,6 +1736,8 @@ impl Conversion {
             protection: None,
             recovered_structure: None,
             press_assumed: None,
+            rejected_destination: None,
+            absent_from_the_history: BTreeSet::new(),
             settled: Vec::new(),
         }
     }
@@ -1739,7 +1762,9 @@ impl Conversion {
     /// The set is the union of every authorised decision's losses and of the losses rows record
     /// beside their decision — a substituted face's, a photographed page's, marks standing outside
     /// the structure tree, a recovered structure and the pages it does not hold, and an assumed
-    /// press — so a loss named in either place is named here.
+    /// press — so a loss named in either place is named here. The signatures' decision is one of
+    /// them, since no row of a PDF/A-4 target asks its question, and so is every loss a
+    /// conversion inside this one took of a file whose pages or bytes this archive holds.
     #[must_use]
     pub fn losses(&self) -> crate::Losses {
         use crate::{Loss, Losses};
@@ -1774,7 +1799,25 @@ impl Conversion {
         if self.press_assumed.is_some() {
             losses = losses.with(Loss::PressAssumed);
         }
-        losses
+        if let Some(SignatureDecision {
+            decision: Decision::Authorised { losses: taken, .. },
+            ..
+        }) = &self.signatures
+        {
+            losses = taken.iter().fold(losses, Losses::with);
+        }
+        let inner = self
+            .attachments
+            .iter()
+            .map(|file| &file.lost)
+            .chain(
+                self.derived
+                    .iter()
+                    .filter_map(|made| made.converted.as_ref())
+                    .map(|converted| &converted.lost),
+            )
+            .flatten();
+        inner.copied().fold(losses, Losses::with)
     }
 
     /// The report as RFC 0002 section 4.5's JSON.
@@ -1961,11 +2004,29 @@ impl Conversion {
                 ),
             ),
             (
+                "unshown_programs_removed".to_owned(),
+                Value::Array(
+                    self.unshown_programs_removed
+                        .iter()
+                        .map(unshown_program_to_json)
+                        .collect(),
+                ),
+            ),
+            (
                 "removed_transfer_functions".to_owned(),
                 Value::Array(
                     self.removed_transfer_functions
                         .iter()
                         .map(transfer_to_json)
+                        .collect(),
+                ),
+            ),
+            (
+                "pages_drawn_twice".to_owned(),
+                Value::Array(
+                    self.pages_drawn_twice
+                        .iter()
+                        .map(drawn_twice_to_json)
                         .collect(),
                 ),
             ),
@@ -2190,6 +2251,21 @@ impl Conversion {
                     .map_or(Value::Null, DestinationProfile::to_json),
             ),
             (
+                "rejected_destination".to_owned(),
+                self.rejected_destination
+                    .as_ref()
+                    .map_or(Value::Null, |sentence| Value::text(sentence.clone())),
+            ),
+            (
+                "absent_from_the_history".to_owned(),
+                Value::Array(
+                    self.absent_from_the_history
+                        .iter()
+                        .map(|rewrite| Value::text(rewrite.word()))
+                        .collect(),
+                ),
+            ),
+            (
                 "settled".to_owned(),
                 Value::Array(self.settled.iter().map(|id| Value::text(*id)).collect()),
             ),
@@ -2288,6 +2364,20 @@ impl Conversion {
         }
         if let Some(recovered) = &self.recovered_structure {
             let _ = writeln!(out, "  {}", recovered.sentence());
+        }
+        if let Some(rejected) = &self.rejected_destination {
+            let _ = writeln!(out, "  {rejected}");
+        }
+        if !self.absent_from_the_history.is_empty() {
+            let _ = writeln!(
+                out,
+                "  this file's XMP packet takes no xmpMM:History entry, so its own history does not \
+                 name {} rewrite(s) made here:",
+                self.absent_from_the_history.len()
+            );
+            for rewrite in &self.absent_from_the_history {
+                let _ = writeln!(out, "      {}: {}", rewrite.word(), rewrite.describe());
+            }
         }
         if let Some(press) = &self.press_assumed {
             let _ = writeln!(
@@ -3010,6 +3100,17 @@ impl Conversion {
                 let _ = writeln!(out, "      {}", stream.sentence());
             }
         }
+        if !self.unshown_programs_removed.is_empty() {
+            let _ = writeln!(
+                out,
+                "  {} damaged font program(s) no page shows text with are removed, losing \
+                 unshown-damaged-program:",
+                self.unshown_programs_removed.len()
+            );
+            for program in &self.unshown_programs_removed {
+                let _ = writeln!(out, "      {}", program.sentence());
+            }
+        }
         if !self.photographed.is_empty() {
             // The clause about a font is said only where a page was photographed for one: a page
             // photographed for a fault of its content stream or its colour left nothing blank.
@@ -3472,6 +3573,32 @@ fn damaged_data_to_json(stream: &super::DamagedDataRestated) -> Value {
     ])
 }
 
+/// One damaged font program removed, for the JSON report (ADR 9815).
+fn unshown_program_to_json(program: &super::UnshownProgramRemoved) -> Value {
+    Value::Object(vec![
+        (
+            "object".to_owned(),
+            Value::text(format!("{} {}", program.object, program.generation)),
+        ),
+        (
+            "fonts".to_owned(),
+            Value::Array(
+                program
+                    .fonts
+                    .iter()
+                    .map(|(object, generation)| Value::text(format!("{object} {generation}")))
+                    .collect(),
+            ),
+        ),
+        ("stage".to_owned(), Value::text(program.stage.clone())),
+        ("damage".to_owned(), Value::text(program.damage.to_owned())),
+        (
+            "decoded".to_owned(),
+            Value::Integer(i64::try_from(program.decoded).unwrap_or(i64::MAX)),
+        ),
+    ])
+}
+
 /// One Type 3 width written, for the JSON report (`doc/adr/2907`).
 fn type3_width_to_json(written: &super::RestatedType3Width) -> Value {
     let object = |id: ObjectId| Value::text(format!("{} {}", id.number, id.generation));
@@ -3575,6 +3702,26 @@ fn boundary_to_json(removed: &super::RemovedBoundary) -> Value {
             Value::Bool(removed.costs_nothing()),
         ),
     ])
+}
+
+/// One page drawn with its transfer functions and without them: `outcome` is `unchanged`,
+/// `changed` with the two counts, or `not-drawn` with the reason.
+fn drawn_twice_to_json(page: &super::PageDrawnTwice) -> Value {
+    use super::WithoutTheFunction::{Changed, NotDrawn, Unchanged};
+    let mut out = vec![("page".to_owned(), Value::count(page.page))];
+    match page.found {
+        Unchanged => out.push(("outcome".to_owned(), Value::text("unchanged"))),
+        Changed { pixels, of } => {
+            out.push(("outcome".to_owned(), Value::text("changed")));
+            out.push(("pixels".to_owned(), Value::count(pixels)));
+            out.push(("of".to_owned(), Value::count(of)));
+        }
+        NotDrawn(why) => {
+            out.push(("outcome".to_owned(), Value::text("not-drawn")));
+            out.push(("why".to_owned(), Value::text(why)));
+        }
+    }
+    Value::Object(out)
 }
 
 /// One removed transfer function: the graphics state it went from and what it said.

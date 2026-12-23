@@ -741,11 +741,27 @@ pub enum Loss {
     /// glyphs the bytes never held; a program reader outside a PDF that consulted the subtable now
     /// finds no glyph for them.
     UnheldCmapEntries,
+    /// ISO 19005-2 sections 6.2.11.2 and 5.1, ISO 19005-4 sections 6.2.10.2 and 5.1: an embedded
+    /// font program whose stream's data decodes only in part, of a font no page shows text with, is
+    /// removed from its font descriptor (`doc/questions/A2637`, ADR 9815).
+    ///
+    /// The file holds the front of that program and not the program (ADR 2619), and the clause that
+    /// asks for embedding asks it of the fonts used for rendering, which this font is not. No page
+    /// draws otherwise; what is lost is the producer's bytes before the damage, and the glyphs a
+    /// reader that adds text in the font might have drawn from them.
+    UnshownDamagedProgram,
+    /// ISO 19005-2 and ISO 19005-4 section 6.2.3: a destination profile this reader draws the
+    /// page's device colour through, of a class or a colour space neither part admits, is replaced
+    /// where it cannot be the page's default colour space too (`doc/questions/A2659`, ADR 9816).
+    ///
+    /// What is lost is the colour: a device colour drawn through the producer's profile is drawn
+    /// through the one written in its place, and the page may look different by it.
+    DestinationProfileReplaced,
 }
 
 impl Loss {
     /// Every loss this converter knows how to ask about.
-    pub const ALL: [Self; 53] = [
+    pub const ALL: [Self; 55] = [
         Self::ImageSmoothing,
         Self::MetadataProperty,
         Self::MetadataPacket,
@@ -799,6 +815,8 @@ impl Loss {
         Self::RefusedMapAsDrawn,
         Self::CounterControlHint,
         Self::UnheldCmapEntries,
+        Self::UnshownDamagedProgram,
+        Self::DestinationProfileReplaced,
     ];
 
     /// The word a caller authorises it by.
@@ -858,6 +876,8 @@ impl Loss {
             Self::RefusedMapAsDrawn => "refused-map-as-drawn",
             Self::CounterControlHint => "counter-control-hint",
             Self::UnheldCmapEntries => "unheld-cmap-entries",
+            Self::UnshownDamagedProgram => "unshown-damaged-program",
+            Self::DestinationProfileReplaced => "destination-profile-replaced",
         }
     }
 
@@ -1267,6 +1287,22 @@ impl Loss {
                  statement that the codes past them have glyphs, which the bytes never held, is \
                  gone, and a reader of the program outside a PDF finds no glyph for those codes"
             }
+            Self::UnshownDamagedProgram => {
+                "an embedded font program whose data decodes only in part, of a font no page shows \
+                 text with, is removed from its font descriptor; the font dictionary, its widths and \
+                 every page stay as they are, so no page draws otherwise. The bytes of the program \
+                 before the damage are gone, and with them what a program that adds text in this font \
+                 could have drawn from them; the report and the file's history name each program, its \
+                 fonts and where its data stops"
+            }
+            Self::DestinationProfileReplaced => {
+                "the output intent's destination profile, which the archive may not name and which \
+                 cannot take the page's default colour space, is replaced by the profile named with \
+                 --output-intent-profile or by one this program ships, so the device colours drawn \
+                 through it are drawn through another profile and may look different; the report \
+                 and the file's history name the profile, and PDF/A-4f and PDF/A-4e keep it as a \
+                 file where the document states when it was last modified"
+            }
         }
     }
 
@@ -1478,6 +1514,10 @@ pub struct Authorisations {
     pub counter_control_hint: bool,
     /// Whether [`Loss::UnheldCmapEntries`] was authorised.
     pub unheld_cmap_entries: bool,
+    /// Whether [`Loss::UnshownDamagedProgram`] was authorised.
+    pub unshown_damaged_program: bool,
+    /// Whether [`Loss::DestinationProfileReplaced`] was authorised.
+    pub destination_profile_replaced: bool,
 }
 
 impl Authorisations {
@@ -1538,6 +1578,8 @@ impl Authorisations {
             Loss::RefusedMapAsDrawn => self.refused_map_as_drawn,
             Loss::CounterControlHint => self.counter_control_hint,
             Loss::UnheldCmapEntries => self.unheld_cmap_entries,
+            Loss::UnshownDamagedProgram => self.unshown_damaged_program,
+            Loss::DestinationProfileReplaced => self.destination_profile_replaced,
         }
     }
 
@@ -1611,6 +1653,8 @@ impl Authorisations {
             Loss::RefusedMapAsDrawn => self.refused_map_as_drawn = true,
             Loss::CounterControlHint => self.counter_control_hint = true,
             Loss::UnheldCmapEntries => self.unheld_cmap_entries = true,
+            Loss::UnshownDamagedProgram => self.unshown_damaged_program = true,
+            Loss::DestinationProfileReplaced => self.destination_profile_replaced = true,
         }
     }
 }
@@ -2669,9 +2713,9 @@ fn decide_by_the_table(
         // content they took; a damaged stream elsewhere is still restated at its own loss, or
         // refused by the sentence that says why it cannot be (`doc/adr/3557`).
         if judgement.id == pdf_archive::repairs::BASE_STANDARD {
-            match &prepared.base_standard {
-                Ok(answered) => losses = answered.losses().iter().fold(losses, Losses::with),
-                Err(because) => return Decision::Refused(because.clone()),
+            match base_standard_losses(prepared) {
+                Ok(taken) => losses = taken.iter().fold(losses, Losses::with),
+                Err(because) => return Decision::Refused(because),
             }
         }
         // Section 6.1.13's content-stream row is answered by the photographs only where they
@@ -3189,44 +3233,44 @@ fn answer_of(answer: Answer, authorised: Authorisations, prepared: &Prepared) ->
         // the loss `counter-control-hint` (ADR 7445); one whose `BlueScale` is past section 5.6's
         // restriction is written with one within it, which this reader draws as it drew, at the
         // loss `content-as-drawn` (ADR 8805); every other restatement loses nothing.
-        Answer::Mechanical(Rewrite::Type1FontFormatFollowed) => match (
-            prepared.obstacle(Rewrite::Type1FontFormatFollowed),
-            &prepared.owed.type1_format,
-        ) {
-            (Some(because), _) => Decision::Refused(because),
-            (None, Ok(followed)) => {
-                let counter = followed
-                    .drops_counter_control()
-                    .then_some(Losses::one(Loss::CounterControlHint));
-                let losses = if followed.restates_blue_scale() {
-                    Some(counter.map_or(Losses::one(Loss::ContentAsDrawn), |losses| {
-                        losses.with(Loss::ContentAsDrawn)
-                    }))
-                } else {
-                    counter
-                };
-                losses.map_or(
-                    Decision::Mechanical(Rewrite::Type1FontFormatFollowed),
-                    |losses| losing(losses, Rewrite::Type1FontFormatFollowed, authorised),
-                )
+        Answer::Mechanical(Rewrite::Type1FontFormatFollowed) => {
+            let (mut losses, mut removes) = (Losses::default(), false);
+            if let Ok(followed) = &prepared.owed.type1_format {
+                if followed.drops_counter_control() {
+                    losses = losses.with(Loss::CounterControlHint);
+                }
+                if followed.restates_blue_scale() {
+                    losses = losses.with(Loss::ContentAsDrawn);
+                }
+                removes = followed.removes_an_unshown_program;
             }
-            (None, Err(_)) => Decision::Mechanical(Rewrite::Type1FontFormatFollowed),
-        },
+            let rewrite = Rewrite::Type1FontFormatFollowed;
+            format_followed(rewrite, losses, removes, prepared, authorised)
+        }
         // An embedded TrueType program's format 6 subtable stating entries it does not hold is
         // written with the entries held where no reader consults it, at the loss
         // `unheld-cmap-entries` (ADR 8333); every other restatement loses nothing.
-        Answer::Mechanical(Rewrite::SfntFontFormatFollowed) => match (
-            prepared.obstacle(Rewrite::SfntFontFormatFollowed),
-            &prepared.owed.sfnt_format,
-        ) {
-            (Some(because), _) => Decision::Refused(because),
-            (None, Ok(followed)) if followed.leaves_cmap_entries_unheld() => losing(
-                Losses::one(Loss::UnheldCmapEntries),
-                Rewrite::SfntFontFormatFollowed,
-                authorised,
-            ),
-            (None, _) => Decision::Mechanical(Rewrite::SfntFontFormatFollowed),
-        },
+        Answer::Mechanical(Rewrite::SfntFontFormatFollowed) => {
+            let (mut losses, mut removes) = (Losses::default(), false);
+            if let Ok(followed) = &prepared.owed.sfnt_format {
+                if followed.leaves_cmap_entries_unheld() {
+                    losses = losses.with(Loss::UnheldCmapEntries);
+                }
+                removes = followed.removes_an_unshown_program;
+            }
+            let rewrite = Rewrite::SfntFontFormatFollowed;
+            format_followed(rewrite, losses, removes, prepared, authorised)
+        }
+        // An embedded CFF program restated in its format's layout loses nothing.
+        Answer::Mechanical(Rewrite::CompactFontLayoutFollowed) => {
+            let removes = prepared
+                .owed
+                .compact_layout
+                .as_ref()
+                .is_ok_and(|followed| followed.removes_an_unshown_program);
+            let rewrite = Rewrite::CompactFontLayoutFollowed;
+            format_followed(rewrite, Losses::default(), removes, prepared, authorised)
+        }
         Answer::Mechanical(rewrite) => prepared
             .obstacle(rewrite)
             .map_or(Decision::Mechanical(rewrite), Decision::Refused),
@@ -3347,6 +3391,16 @@ fn answer_of(answer: Answer, authorised: Authorisations, prepared: &Prepared) ->
         Answer::Stated(_, Rewrite::SubstituteFontProgram, reinterprets) => {
             embedded_faces(reinterprets, authorised, prepared)
         }
+        // A destination profile this reader draws through is moved to the default colour space, or
+        // replaced at a loss; a header row failed by the same profile is answered with it, since the
+        // profile leaves the intent (`doc/questions/A2659`, ADR 9816).
+        Answer::Stated(
+            _,
+            Rewrite::DestinationProfileReplaced | Rewrite::DestinationProfileRestated,
+            _,
+        ) if rejected_destination(prepared).is_some() => {
+            destination_drawn_through(prepared, authorised)
+        }
         // Every other `Stated` row is decided by the requirement and the standard, and then by
         // whether *this* document can take the rewrite — an appearance whose subtype clause
         // states no artwork is the standing case, and the reason is the preparation's own.
@@ -3402,17 +3456,114 @@ fn answer_of(answer: Answer, authorised: Authorisations, prepared: &Prepared) ->
     }
 }
 
+/// The producer's destination profile the archive's intent stops naming, where this reader drew
+/// through it.
+fn rejected_destination(prepared: &Prepared) -> Option<&super::rejected_destination::Rejected> {
+    prepared
+        .replaced_destination
+        .as_ref()
+        .ok()
+        .and_then(|replaced| replaced.rejected.as_ref())
+}
+
+/// The answer to a destination profile this reader draws through: its place taken by a profile the
+/// part admits, at no loss where every colour is still drawn as it was and at
+/// `destination-profile-replaced` where one is not. The profile is named in the file's history and
+/// filed where the target holds it (ADR 9816).
+fn destination_drawn_through(prepared: &Prepared, authorised: Authorisations) -> Decision {
+    let rewrite = Rewrite::DestinationProfileReplaced;
+    if let Some(because) = prepared.obstacle(rewrite) {
+        return Decision::Refused(because);
+    }
+    let Some(rejected) = rejected_destination(prepared) else {
+        return Decision::Refused(Because::NotBuiltYet(NOT_BUILT_YET));
+    };
+    if rejected.filed
+        && let Err(because) = &prepared.attached
+    {
+        return Decision::Refused(because.clone());
+    }
+    let losses = rejected.losses();
+    if !losses.is_empty() {
+        return losing(losses, rewrite, authorised);
+    }
+    Decision::Stated {
+        rewrite,
+        reinterprets: if rejected.moved.is_some() {
+            super::rejected_destination::MOVED
+        } else {
+            super::rejected_destination::NOTHING_THROUGH_IT
+        },
+    }
+}
+
+/// The answer to a requirement that holds an embedded program to its format: the programs restated
+/// at what the restatement `losses`, and, where the requirement `removes` a damaged program no page
+/// shows text with, at the loss `unshown-damaged-program` beside them (`doc/questions/A2637`, ADR
+/// 9815).
+fn format_followed(
+    rewrite: Rewrite,
+    losses: Losses,
+    removes: bool,
+    prepared: &Prepared,
+    authorised: Authorisations,
+) -> Decision {
+    if let Some(because) = prepared.obstacle(rewrite) {
+        return Decision::Refused(because);
+    }
+    if !removes {
+        return if losses.is_empty() {
+            Decision::Mechanical(rewrite)
+        } else {
+            losing(losses, rewrite, authorised)
+        };
+    }
+    prepared
+        .obstacle(Rewrite::UnshownProgramRemoved)
+        .map_or_else(
+            || {
+                losing(
+                    losses.with(Loss::UnshownDamagedProgram),
+                    rewrite,
+                    authorised,
+                )
+            },
+            Decision::Refused,
+        )
+}
+
 /// Section 5.1's answer where its rewrites alone answer it: nothing lost where every repair is one
 /// the whole-file rewrite leaves behind, and otherwise what the answer cost — `content-as-drawn`
 /// for an operator written out where the page draws the same (`doc/adr/3558`), beside
-/// `damaged-data-as-decoded` for a damaged stream restated.
+/// `damaged-data-as-decoded` for a damaged stream restated and `unshown-damaged-program` for a
+/// damaged font program no page shows text with (ADR 9815).
 fn base_standard_answered(prepared: &Prepared, authorised: Authorisations) -> Decision {
-    match &prepared.base_standard {
-        Ok(answered) if answered.losses().is_empty() => {
-            Decision::Mechanical(Rewrite::WholeFileRewritten)
+    let losses = match base_standard_losses(prepared) {
+        Ok(losses) if losses.is_empty() => {
+            return Decision::Mechanical(Rewrite::WholeFileRewritten);
         }
-        Ok(answered) => losing(answered.losses(), Rewrite::RunWrittenAsDrawn, authorised),
-        Err(because) => Decision::Refused(because.clone()),
+        Ok(losses) => losses,
+        Err(because) => return Decision::Refused(because),
+    };
+    // The rewrite the row is named by; each of the losses asks for its own beside it.
+    let rewrite = if losses.contains(Loss::ContentAsDrawn) {
+        Rewrite::RunWrittenAsDrawn
+    } else if losses.contains(Loss::DamagedDataAsDecoded) {
+        Rewrite::DamagedDataAsDecoded
+    } else {
+        Rewrite::UnshownProgramRemoved
+    };
+    losing(losses, rewrite, authorised)
+}
+
+/// What section 5.1's rewrites cost, or why they cannot answer it.
+fn base_standard_losses(prepared: &Prepared) -> Result<Losses, Because> {
+    match &prepared.base_standard {
+        Ok(answered) => prepared
+            .obstacle(Rewrite::UnshownProgramRemoved)
+            .filter(|_| answered.unshown_program_removed)
+            .map_or_else(|| Ok(answered.losses()), Err),
+        Err(because) => Err(because.clone()),
     }
 }
 

@@ -670,16 +670,7 @@ fn drawn_the_same(
     if pages.is_empty() || pages.len() > MOST_PAGES_PROVED {
         return None;
     }
-    // A file whose cross-reference table was rebuilt by scanning has no section an update could
-    // chain to, so the second file is written whole from the objects this reader read
-    // (`doc/adr/3662`).
-    let bytes = if document.was_recovered() {
-        whole_file(document, at)
-    } else {
-        pdf_syntax::write::incremental_update(document, at).ok()
-    };
-    let after =
-        bytes.and_then(|bytes| Document::open_with_limits(bytes, document.limits()).ok())?;
+    let after = second_file(document, at)?;
     let (before_pages, after_pages) = (Pages::new(document), Pages::new(&after));
     let same = pages.into_iter().all(|index| {
         let (Some(before), Some(written)) = (before_pages.get(index), after_pages.get(index))
@@ -691,6 +682,23 @@ fn drawn_the_same(
         was.display_list == is.display_list && was.text == is.text
     });
     if same { still_repaired(&after) } else { None }
+}
+
+/// `document` with each of `at` in its object's place, opened under the same limits, or `None`
+/// where no such file can be written. It is for drawing beside the source and never an output.
+///
+/// A file whose cross-reference table was rebuilt by scanning has no section an update could chain
+/// to, so the second file is written whole from the objects this reader read (`doc/adr/3662`).
+pub(super) fn second_file(
+    document: &Document,
+    at: &BTreeMap<ObjectId, Object>,
+) -> Option<Document> {
+    let bytes = if document.was_recovered() {
+        whole_file(document, at)
+    } else {
+        pdf_syntax::write::incremental_update(document, at).ok()
+    };
+    bytes.and_then(|bytes| Document::open_with_limits(bytes, document.limits()).ok())
 }
 
 /// Whether `drawn` wrote every hexadecimal string holding a byte this reader skipped inside a

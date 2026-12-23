@@ -480,14 +480,26 @@ pub(super) const CONDITIONAL: &[(&str, Conditional)] = &[
     // (ADR 8805).
     (
         super::super::type1_format::ROW,
-        Conditional::PerDocument(Losses::one(Loss::CounterControlHint).with(Loss::ContentAsDrawn)),
+        Conditional::PerDocument(
+            Losses::one(Loss::CounterControlHint)
+                .with(Loss::ContentAsDrawn)
+                .with(Loss::UnshownDamagedProgram),
+        ),
     ),
     // A TrueType program's format 6 `cmap` subtable stating entries it does not hold is written
     // with the entries held where only fonts mapping glyphs through a `/CIDToGIDMap` stream embed
     // it, which no longer states the codes past them (ADR 8333).
     (
         super::super::sfnt_format::ROW,
-        Conditional::PerDocument(Losses::one(Loss::UnheldCmapEntries)),
+        Conditional::PerDocument(
+            Losses::one(Loss::UnheldCmapEntries).with(Loss::UnshownDamagedProgram),
+        ),
+    ),
+    // A CFF program restated in its layout loses nothing; here and in the two rows above, a
+    // damaged program no page shows text with leaves its descriptor (ADR 9815).
+    (
+        super::super::compact_layout::ROW,
+        Conditional::PerDocument(Losses::one(Loss::UnshownDamagedProgram)),
     ),
     (
         "fonts/embedded-programs-define-every-glyph-shown",

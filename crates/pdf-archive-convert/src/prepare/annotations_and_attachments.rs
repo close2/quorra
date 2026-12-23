@@ -1266,6 +1266,7 @@ pub(super) fn appends_derived_pages(
     clippy::too_many_arguments,
     reason = "each is one source of what the tree holds — the packets, the XFA resource, the \
               files a removed annotation named, the signed source, the transfer functions removed, \
+              the destination profile replaced, \
               the report naming the halftones whose name goes — and the catalog and the spare \
               numbers they are filed with; a struct bundling them would be this function's \
               arguments renamed"
@@ -1281,6 +1282,7 @@ pub(super) fn the_attached_files(
     embedded: Option<&sites::EmbeddedFiles>,
     signed_source: Option<(&'static str, Result<&[u8], Because>)>,
     transfers: Result<&super::super::transfer::TransferFunctions, &Because>,
+    rejected: Option<&super::super::rejected_destination::Rejected>,
     input: &pdf_archive::Report,
     spare: &mut Spare,
 ) -> Result<super::super::attach::Attached, Because> {
@@ -1352,6 +1354,7 @@ pub(super) fn the_attached_files(
         && resource.is_none()
         && form_values.is_none()
         && functions.is_empty()
+        && rejected.is_none()
         && filings.is_empty()
         && signed_source.is_none()
     {
@@ -1394,7 +1397,25 @@ pub(super) fn the_attached_files(
     if let Some((site, bytes)) = signed_source {
         keeps.push(source_keeping(site, bytes));
     }
+    keeps.extend(rejected.map(profile_keeping));
     super::super::attach::attach(document, catalog, &keeps, &filings, spare)
+}
+
+/// The destination profile the archive's intent no longer names, whole, where its replacement was
+/// the answer and the target holds a file unchanged (ADR 9816).
+fn profile_keeping(
+    rejected: &super::super::rejected_destination::Rejected,
+) -> super::super::attach::Keeping<'_> {
+    super::super::attach::Keeping {
+        site: super::super::rejected_destination::SITE,
+        name: super::super::rejected_destination::FILE_NAME.to_owned(),
+        description: "the ICC profile the output intent named as its destination, as the producer \
+                      wrote it"
+            .to_owned(),
+        bytes: &rejected.profile,
+        media_type: super::super::attach::MEDIA_TYPE,
+        relationship: super::super::attach::RELATIONSHIP,
+    }
 }
 
 /// The file each asked transfer-function row keeps, by

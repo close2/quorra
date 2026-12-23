@@ -14,8 +14,8 @@ use pdf_syntax::object::ObjectId;
 use pdf_syntax::{Document, Limits, Object};
 
 use super::{
-    Authorisations, Conforming, Decision, Level, Rewrite, Target, Verdict, conversion, convert,
-    decision, holds, stream, the_face_losses_authorised,
+    Authorisations, Conforming, Decision, Level, Loss, Losses, Rewrite, Target, Verdict,
+    conversion, convert, decision, holds, stream, the_face_losses_authorised,
 };
 
 const ROW: &str = "fonts/compact-font-programs-follow-their-format";
@@ -269,21 +269,20 @@ fn a_program_a_face_replaces_is_not_judged_in_its_place() {
 }
 
 #[test]
-fn a_program_decoded_only_in_part_that_no_face_replaces_is_refused_as_that() {
+fn a_program_decoded_only_in_part_that_no_face_replaces_asks_to_be_removed() {
     // The same stream in a font the page selects and never shows: no face takes its place, and the
-    // departure the judge finds is in bytes the stream's own check value disowns, so the refusal
-    // names the damage rather than the byte as the producer's departure.
+    // departure the judge finds is in bytes the stream's own check value disowns, so what is asked
+    // for is the removal of the damaged program (ADR 9815), not a layout followed.
     let source = a_page_filing(&a_disowned_departing_program(), false);
     let (report, output) = convert(&source, Target::Two(Level::B), the_face_losses_authorised());
     assert!(output.is_none(), "refused");
-    let Decision::Refused(because) = decision(&report, ROW) else {
-        panic!("{:?}", decision(&report, ROW));
-    };
-    assert!(
-        because.sentence().contains("decodes only in part"),
-        "{because:?}"
+    assert_eq!(
+        decision(&report, ROW),
+        Decision::Unauthorised {
+            losses: Losses::one(Loss::UnshownDamagedProgram),
+            rewrite: Rewrite::CompactFontLayoutFollowed
+        }
     );
-    assert!(because.cause().is_none(), "{because:?}");
 }
 
 /// A name-keyed program in Technical Note #5176's layout whose glyphs are `glyphs`, under the

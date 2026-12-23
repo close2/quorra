@@ -2716,9 +2716,18 @@ pub(super) fn standard_truetype_encodings(
         let resolved = document.get(id);
         let dict =
             dictionary_of(&resolved).ok_or(Because::NotBuiltYet(TRUETYPE_ENCODING_NOT_PROVEN))?;
+        let (shown, complete) = shown_by(&shown_fonts, id);
+        // A font no operator shows a code in selects no glyph under any encoding, so either name
+        // is written with nothing to compare and no program to load: ADR 4854's reading of the
+        // symbolic font's row, which a font whose program is damaged and unshown needs here too
+        // (ADR 9815).
+        if shown.is_empty() && complete {
+            let value = standard_encoding_value(document, dict, STANDARD_TRUETYPE_ENCODINGS[0]);
+            found.at.insert(id, value);
+            continue;
+        }
         let before = loaded_as_stated(document, dict)
             .ok_or(Because::NotBuiltYet(TRUETYPE_ENCODING_NOT_PROVEN))?;
-        let (shown, complete) = shown_by(&shown_fonts, id);
         let written = STANDARD_TRUETYPE_ENCODINGS
             .into_iter()
             .find_map(|name| {

@@ -86,6 +86,7 @@ use pdf_transform::tool::{Bounds, PLACEHOLDERS, Tool};
 
 use super::base::{Inherited, ReadFrom};
 use super::decision::{self, Answer, Loss, Losses, REMEDIES};
+use super::drawn_twice::TransferEvidence;
 use super::toml::{self, Value};
 
 mod steps;
@@ -1036,6 +1037,10 @@ pub struct Preservation {
     /// without drawing it, which is what makes the drawing one level deep by the plan's shape
     /// rather than by a counter.
     pub draws_documents: bool,
+    /// `evidence` at a transfer-function row: whether the pages the removed functions reach are
+    /// drawn with them and without them, and which of those pages are named (`doc/adr/9817`).
+    /// `None` at every other row, and where the row does not ask.
+    pub transfer_evidence: Option<TransferEvidence>,
     /// Whether a Screen or Movie annotation this row's removal takes keeps its clip, filed in the
     /// `/EmbeddedFiles` tree (`keep-media = "attach"`, `MEDIA_SITES`).
     pub keeps_media: bool,
@@ -1186,7 +1191,12 @@ pub(super) const PRESERVABLE_AS_XFDF: &str = "forms/no-action-on-widget-or-field
 ///   states its own colour space keeps its samples in that space under `FlateDecode`, which no
 ///   sentence about JPEG 2000 data binds (`doc/adr/1400`) — and the same subclauses' channel
 ///   count, bit depth and `CIEJab` rows, whose subject is JPEG 2000 data too (`doc/adr/1412`).
-const PRESERVABLE_IN_PLACE: [&str; 7] = [
+/// - ISO 19005-2 and ISO 19005-4 section 6.2.3: a destination profile this reader draws through
+///   and the clause does not admit becomes the page's default colour space, so every colour is
+///   drawn through it still. It is what the conversion does wherever it can be done, whatever the
+///   row says; the word is the profile's choice of that and nothing past it (ADR 9816).
+const PRESERVABLE_IN_PLACE: [&str; 8] = [
+    super::rejected_destination::SITE,
     "annotations/flags-entry-present",
     "annotations/printable-and-visible",
     "graphics/no-reference-xobjects",
@@ -1223,6 +1233,12 @@ fn in_place_preservation(requirement: &str) -> Option<&'static str> {
             "preserve — an annotation stating no F entry stays on its page and is given one whose \
              only set bit is Print; nothing on the screen changes and one with an appearance now \
              prints (doc/adr/1942)",
+        ),
+        super::rejected_destination::SITE => Some(
+            "preserve — a destination profile this viewer draws the page through is written as the \
+             page's default colour space, so every colour is drawn as before, and the output intent \
+             names an admitted profile; a profile no ICCBased colour space may name keeps the \
+             refusal, which `discard` lifts at the loss destination-profile-replaced (ADR 9816)",
         ),
         "annotations/printable-and-visible" => Some(
             "preserve — the annotation stays on its page and its F entry is written with the Print \
@@ -1876,9 +1892,9 @@ struct Row {
     /// `keep = "attach"` at a transfer-function row — whether the functions its removal takes
     /// stay in the archive as a file ([`preserves_the_transfer_functions`]).
     keep_transfer: bool,
-    /// `evidence` at a transfer-function row — the limits document's section 4.8 comparison asked
-    /// for, which nothing draws yet ([`preserves_the_transfer_functions`]).
-    transfer_evidence: bool,
+    /// `evidence` at a transfer-function row — when the limits document's section 4.8 comparison
+    /// names a page ([`Preservation::transfer_evidence`]).
+    transfer_evidence: Option<TransferEvidence>,
     /// `keep = "attach"` at one of the three halftone rows — whether what its removal takes stays
     /// in the archive as a file ([`preserves_the_halftones`]).
     keep_halftones: bool,
@@ -2383,8 +2399,7 @@ impl Configuration {
                 }
                 // ISO 19005-4 section 6.4.1's XFDF route, which `as` names ([`PRESERVABLE_AS_XFDF`]).
                 Kind::Preserve if row.site == PRESERVABLE_AS_XFDF => row.as_xfdf,
-                // The functions kept as a file, where the row asks for no comparison nothing
-                // draws ([`preserves_the_transfer_functions`]).
+                // The functions kept as a file ([`preserves_the_transfer_functions`]).
                 Kind::Preserve if super::transfer::ROWS.contains(&row.site.as_str()) => {
                     preserves_the_transfer_functions(row)
                 }
@@ -2602,6 +2617,7 @@ impl Configuration {
                     Kind::Stop
                 },
                 draws_documents: true,
+                transfer_evidence: row.transfer_evidence,
                 keeps_media: row.keep_media == Some(Placement::Attach),
                 statement: steps::statement(row),
                 keeps_the_claim: keeps_the_claim(row) && row.claim_on_page,
@@ -2866,16 +2882,19 @@ pub(crate) fn stated_by_its_decision(site: &str) -> Option<Losses> {
 /// The row granting a loss that `site`'s decision takes and `site`'s own answer does not grant,
 /// with that loss.
 ///
-/// Two families do, and each is stated by the `append-statement` of the row that grants it, under
+/// Three families do, and each is stated by the `append-statement` of the row that grants it, under
 /// the row that took it (ADR 9849):
 ///
 /// - ISO 19005-2 and ISO 19005-4 section 6.2.4.3's `DeviceCMYK` rows, answered with a
 ///   `/DefaultCMYK`, make a mark `ICCBased`, and section 6.2.4.2 then holds only with the overprint
 ///   mode written 0 (`doc/adr/2749`).
+/// - Section 6.2.3's destination profile, where it becomes that `/DefaultCMYK`, takes the same loss
+///   (ADR 9816).
 /// - Section 6.3.3's appearance rows write a check box's states with no mark of the state, under the
 ///   loss section 6.4.1's `/NeedAppearances` row grants (`doc/adr/3340`).
 pub(crate) fn granted_elsewhere(site: &str) -> Option<(&'static str, Loss)> {
-    if super::prepare::DEVICE_CMYK_ROWS.contains(&site) {
+    if super::prepare::DEVICE_CMYK_ROWS.contains(&site) || site == super::rejected_destination::SITE
+    {
         Some((super::overprint::SITE, Loss::OverprintMode))
     } else if decision::APPEARANCE_ROWS.contains(&site) {
         Some((
@@ -3075,7 +3094,7 @@ fn row(tbl: &toml::Table, site: String, remedy: Kind) -> Result<Row, ConfigError
     let keep_xfa = keeps_the_xfa(tbl, &site)?;
     let keep_media = keeps_the_media(tbl, &site)?;
     let as_xfdf = as_xfdf_key(tbl, &site)?;
-    let (keep_transfer, transfer_evidence) = transfer_keys(tbl, &site)?;
+    let (keep_transfer, transfer_evidence) = transfer_keys(tbl, &site, remedy)?;
     let keep_halftones = halftone_keep(tbl, &site)?;
     let write_mode = write_mode_key(tbl, &site)?;
     let name_template = name_template_key(tbl, &site)?;
@@ -3527,15 +3546,26 @@ fn as_xfdf_key(tbl: &toml::Table, site: &str) -> Result<bool, ConfigError> {
     }
 }
 
-/// `keep` and `evidence` at the three transfer-function rows (`doc/adr/9431`).
+/// Why `evidence` is not carried out beside a remedy that keeps no function.
+const EVIDENCE_BESIDE_PRESERVE: &str = "the pages a transfer function reaches are drawn with it and \
+     without it where the row keeps the function, with `remedy = \"preserve\"` and `keep = \
+     \"attach\"`; beside any other remedy nothing is drawn, so the key would say a comparison was made \
+     that was not. Without the key the row does what its remedy says (ADR 9817)";
+
+/// `keep` and `evidence` at the three transfer-function rows (`doc/adr/9431`, `doc/adr/9817`).
 ///
 /// `doc/pdf-a-mitigations.md` section 4.3 gives the rows `keep = "history" | "attach"` and
-/// `evidence = "always" | "when-it-changes"`. `history` is what every removal of a function does
+/// `evidence = "always" | "when-it-changes"`, which is drawn beside a `preserve` alone and refused
+/// by name beside any other `remedy`. `history` is what every removal of a function does
 /// already (ADR 1964), so only `attach` asks for something more. Both keys are read at these rows
 /// alone: another row's `keep` is that row's own, which no version carries out yet.
-fn transfer_keys(tbl: &toml::Table, site: &str) -> Result<(bool, bool), ConfigError> {
+fn transfer_keys(
+    tbl: &toml::Table,
+    site: &str,
+    remedy: Kind,
+) -> Result<(bool, Option<TransferEvidence>), ConfigError> {
     if !super::transfer::ROWS.contains(&site) {
-        return Ok((false, false));
+        return Ok((false, None));
     }
     let keep = match tbl.get("keep").and_then(Value::as_text) {
         None | Some("history") => false,
@@ -3551,8 +3581,18 @@ fn transfer_keys(tbl: &toml::Table, site: &str) -> Result<(bool, bool), ConfigEr
         }
     };
     let evidence = match tbl.get("evidence").and_then(Value::as_text) {
-        None => false,
-        Some("always" | "when-it-changes") => true,
+        None => None,
+        // Drawn for the row that keeps the function, and never read in silence beside another.
+        Some(asked) if remedy != Kind::Preserve => {
+            return Err(ConfigError::NotBuiltThatWay {
+                line: tbl.line,
+                site: site.to_owned(),
+                asked: format!("evidence = {asked:?} beside remedy = \"{}\"", remedy.word()),
+                why: EVIDENCE_BESIDE_PRESERVE,
+            });
+        }
+        Some("always") => Some(TransferEvidence::Always),
+        Some("when-it-changes") => Some(TransferEvidence::WhenItChanges),
         Some(_) => {
             return Err(ConfigError::WrongValue {
                 line: tbl.line,
@@ -3612,17 +3652,15 @@ fn preserves_the_halftones(row: &Row) -> bool {
         && row.keep_halftones
 }
 
-/// Whether `row` answers a transfer-function row by keeping the functions as a file, and asks for
-/// nothing this version does not draw (`doc/adr/9431`).
+/// Whether `row` answers a transfer-function row by keeping the functions as a file
+/// (`doc/adr/9431`).
 ///
-/// `evidence` asks for the limits document's section 4.8 comparison, the page drawn with the
-/// function and without it, before the function goes. Nothing draws that comparison, so a row
-/// asking for it is not carried out, and the removal stays the loss the table names.
+/// `evidence` asks for more beside the file and withholds nothing: a page that could not be drawn
+/// both ways is named as that, and the file and the history keep the function all the same.
 fn preserves_the_transfer_functions(row: &Row) -> bool {
     row.remedy == Kind::Preserve
         && super::transfer::ROWS.contains(&row.site.as_str())
         && row.keep_transfer
-        && !row.transfer_evidence
 }
 
 /// `keep-media`, whose one word is `attach`.

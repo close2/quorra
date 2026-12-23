@@ -388,8 +388,9 @@ pub(super) const REMEDIES: &[Remedy] = &[
     // -----------------------------------------------------------------------------------------
 
     // ISO 19005-2 section 6.2.3, ISO 19005-4 section 6.2.3: a destination profile of a class or a
-    // colour space neither part admits, where this reader does not draw through it and the slot is
-    // RGB; `super::super::prepare::ReplacedDestination` names each other case's refusal (`doc/adr/2007`).
+    // colour space neither part admits. Where this reader does not draw through it and the slot is
+    // RGB the replacement states what it drew (`doc/adr/2007`); where it does, `answer_of` moves the
+    // profile to the default colour space or takes a loss, as `CONDITIONAL` says (ADR 9816).
     Remedy {
         requirement: "graphics/destination-profile-class-and-colour-space",
         answer: Answer::Stated(
@@ -618,6 +619,13 @@ pub(super) const REMEDIES: &[Remedy] = &[
 
 /// This family's rows of [`super::CONDITIONAL`].
 pub(super) const CONDITIONAL: &[(&str, Conditional)] = &[
+    // A destination profile this reader draws through is the page's default colour space where it
+    // can be one, and every colour is drawn as before; replaced where it cannot, or where it drew
+    // what no default reaches, the loss is `destination-profile-replaced` (ADR 9816).
+    (
+        super::super::rejected_destination::SITE,
+        Conditional::PerDocument(Losses::one(Loss::DestinationProfileReplaced)),
+    ),
     // A bare blend mode name the standard does not define is restated as the `Normal` this
     // reader draws it as, at the loss `content-as-drawn`; an array is the standard's own answer
     // and loses nothing (`doc/adr/3643`).

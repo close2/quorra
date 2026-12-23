@@ -1,6 +1,6 @@
 # 9278 — The losses and restatements a reader would see are named in the history by one rule
 
-Status: accepted. Session 3135. Answers review 2390's Q07. Extends ADR 2498 and `doc/adr/2693`
+Status: accepted; ADR 9818 lets five rewrites stand without their entry. Session 3135. Answers review 2390's Q07. Extends ADR 2498 and `doc/adr/2693`
 section 2 (a loss's removal is written into `xmpMM:History`, as a condition of the rewrite).
 Clauses: ISO 19005-2 section 6.6.6, ISO 19005-4 section 6.7.5.
 

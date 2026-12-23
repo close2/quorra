@@ -206,10 +206,10 @@ converter asks, so its answer can be written down in advance**, in a file. That 
    the file), the tools they declare, the `press` the profile names by path (which
    takes the loss `press-assumed` by being named, ADR 9846), and `unbuilt` — the
    sites the profile answers with a remedy this version does not carry out, which
-   the command line names on its error stream so an operator sees the intent was read. A row is
-   among them too where it asks for something its remedy does not do yet: a transfer-function
-   row's `preserve` keeps the function as a file, and its `evidence` key asks for a comparison
-   nothing draws (ADR 9431).
+   the command line names on its error stream so an operator sees the intent was read. A
+   transfer-function row's `preserve` keeps the function as a file (ADR 9431), and its `evidence`
+   key has `drawn_twice.rs` draw each page the function reached with it and without it first; beside
+   any other remedy the key is refused by name (ADR 9817).
    `crates/quorra-transform/src/bin/quorra-transform.rs::archive_plan` folds them, and each
    `--authorise` flag, into one `crates/pdf-archive-convert/src/lib.rs::ArchivePlan`. A loss a flag
    names is accepted at the stopped sites too, since the flag is a person speaking after the file.
@@ -260,7 +260,7 @@ flowchart TD
 `crates/pdf-archive-convert/src/config/steps.rs`, `crates/pdf-archive-convert/src/base.rs`,
 `crates/pdf-archive-convert/src/lib.rs`, `crates/pdf-archive-convert/src/decision/fonts.rs`,
 `doc/profiles/at-least-a-scan.toml`, `doc/profiles/`, ADR 1942, ADR 1954, ADR 9016, ADR 9062, ADR 9134, ADR 9166,
-ADR 9167, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9554, ADR 9845 and ADR 9846. Redraw it when a row carries out more than two steps per
+ADR 9167, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9554, ADR 9817, ADR 9845 and ADR 9846. Redraw it when a row carries out more than two steps per
 object, when a profile can state a `default` other than `stop`, when a remedy word joins `Kind`,
 when a base may name a base, or when the library starts reading the file itself.
 
@@ -319,7 +319,7 @@ rebuilt document to decide over (ADR 9135).
    repair kept from a stream an earlier one writes), `PacketEdits` (the XMP packet's editors), and
    `AnnotationReads` (the section 6.3 removals and what reads them, none taking an object number,
    so all prepared ahead of the additions that do, ADR 8847); and, where they always stood among the
-   additions, `NamedLosses` (the losses the packet's history names, each a condition of its rewrite)
+   additions, `NamedLosses` (the losses the packet's history names, each but ADR 9818's a condition of its rewrite)
    and `SettledRepairs` (the damaged data and the reals, settled once the photographs are known),
    both reading one `Reads` (ADR 8871); and four more reading the same `Reads`, none taking an
    object number either: `FormReads` (the form's `/NeedAppearances` and `/XFA`, and the reference
@@ -343,7 +343,9 @@ rebuilt document to decide over (ADR 9135).
    (`type1_format::Followed::restates_blue_scale`, ADR 8805); and so does an sfnt program's:
    where it wrote a Macintosh Roman format 6 `cmap` subtable with the entries its bytes hold, in a
    program only fonts reaching their glyphs through a `/CIDToGIDMap` stream embed, its row takes
-   `unheld-cmap-entries` (`sfnt_format::Followed::leaves_cmap_entries_unheld`, ADR 8333). So does
+   `unheld-cmap-entries` (`sfnt_format::Followed::leaves_cmap_entries_unheld`, ADR 8333). Where such a row failed at a
+   damaged program no page shows text with, the program leaves its descriptor and the row takes
+   `unshown-damaged-program` (`unshown_programs::found`, ADR 9815). So does
    the resources row's: where it defined a colour space, pattern or shading name nothing defines
    as what this reader drew for it (the `DeviceGray` it drew the colours in, a pattern whose cell
    marks nothing, a mesh of no triangles), its row, mechanical otherwise, takes `content-as-drawn`
@@ -392,7 +394,11 @@ rebuilt document to decide over (ADR 9135).
    answer names: a rewrite that `crates/pdf-archive-convert/src/prepare/named_rewrites.rs::NAMED_HERE` lists, and whose
    `xmpMM:History` entry this document's packet will not take, is `Refused` with that reason however
    the row reached it, because several rows route on a preparation of their own rather than through
-   `Prepared::obstacle` (ADR 9278). And where the profile answered the row's own site `stop`, a loss some other row
+   `Prepared::obstacle` (ADR 9278). Five rewrites stand without the entry, named in the report as
+   absent from it, because the refusal would cost the document's holder more than the entry does:
+   a language tag kept, a damaged program no page shows, a destination profile, a transfer function
+   kept as a file, and an annotation hidden only under the pointer (`Prepared::absent_from_the_history`,
+   ADR 9818). And where the profile answered the row's own site `stop`, a loss some other row
    authorised is unauthorised here (`as_the_site_was_answered`, ADR 9554). The three tables are per-family slices under `crates/pdf-archive-convert/src/decision/`;
    `REMEDIES` and `WRITER_EMITS` are concatenated into one array each, and the refused-by-name rows
    are read through the slices, because a `Because` can carry the error behind it and so is not
@@ -471,7 +477,7 @@ flowchart TD
     EACH["decide_every_failure: for each Failed or raised judgement, departures skipped"]
     FILE["decided_by_the_file, then appended_pages"]
     CONFIGURED["configured: the operator's answer"]
-    DECIDE["decision.rs::decide(input, judgement, authorised and configured, prepared)<br/>photograph and repair answers, WRITER_EMITS, REMEDIES (refused_by_name_rows on a miss), decide_as_underlying;<br/>then Prepared::unrecorded: a NAMED_HERE rewrite whose history entry has no place is Refused, ADR 9278"]
+    DECIDE["decision.rs::decide(input, judgement, authorised and configured, prepared)<br/>photograph and repair answers, WRITER_EMITS, REMEDIES (refused_by_name_rows on a miss), decide_as_underlying;<br/>then Prepared::unrecorded: a NAMED_HERE rewrite whose history entry has no place is Refused, ADR 9278, but for ADR 9818's"]
     MET["met_by_the_replacement, an_earlier_edit, restatement, retyping, normal_again; actions.rs removal, resetting_nothing, triggers;<br/>relocation; removing_nothing_shown, removing_nothing: rewrite rows another remedy meets, or the file at no cost"]
     DECISION["Decision: Mechanical, Stated, Authorised, Unauthorised, Configured, Refused(Because)"]
     REFUSED["report.refused, nothing written"]
@@ -512,7 +518,7 @@ flowchart TD
 2596, ADR 2670, ADR 5725, ADR 6269, ADR 6597, ADR 6629, ADR 6653, ADR 6686, ADR 6774, ADR 6798
 ADR 6973, ADR 7294, ADR 7382, ADR 7445, ADR 7509, ADR 7621, ADR 7725, ADR 7789, ADR 7853, ADR
 8333, ADR 8437, ADR 8453, ADR 8485, ADR 8621, ADR 8653, ADR 8733, ADR 8768, ADR 8773, ADR 8789, ADR
-8805, ADR 8847, ADR 8863, ADR 8871, ADR 8879, ADR 9134, ADR 9135, ADR 9166, ADR 9167, ADR 9278, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9553, ADR 9554 and ADR 9583.
+8805, ADR 8847, ADR 8863, ADR 8871, ADR 8879, ADR 9134, ADR 9135, ADR 9166, ADR 9167, ADR 9278, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9553, ADR 9554, ADR 9583, ADR 9815 and ADR 9818.
 Redraw it when a refusal joins or leaves the routes outside the decision list, when the
 decision table stops being one answer per requirement, when a sixth kind of *no* joins `Because`,
 when the configured answer stops coming before the table's, when a fifth place answers a
@@ -582,6 +588,12 @@ The remedies come in five shapes, and they differ by what happens to the documen
    clear NoView, is the flag shape `hidden-on-hover` both shipped profiles keep: the bit is cleared,
    and the hiding is the loss its `xmpMM:History` entry names (`in_place.rs::hidden_on_hover`,
    ADR 8677).
+   An embedded font program whose data stops part way leaves its descriptor where no page shows text
+   with the font and no field may be drawn in it, and the font dictionary stays as it is
+   (`crates/pdf-archive-convert/src/unshown_programs.rs`, ADR 9815). A destination profile ISO 19005
+   does not admit and this reader draws through leaves the output intent for the page's default
+   colour space, where no colour moves, and only a profile no such space may name is lost
+   (`crates/pdf-archive-convert/src/rejected_destination.rs`, ADR 9816).
    A widget's or a field's `/A` leaves by `actions.rs` too, and where a profile answers its row at
    PDF/A-4f with `as = "xfdf"` the form's field names and values go beside it into `form-data.xfdf`,
    filed by the attachment machinery with ISO 19005-4 section 6.4.1's relationship `FormData`. The
@@ -685,7 +697,8 @@ packet that says so is composed in stage 2: `Prepared::of` calls
 faces substituted, the images unsmoothed, the default colour spaces written, the pages preserved,
 the facts supplied — at the instant the plan's `Clock` gives (ADR 2306). Where the packet will not
 take the entry, `unless_recorded` turns the remedy back into a refusal: the permission and its
-condition are one thing. The font restatements are among them, prepared before the packet so
+condition are one thing. ADR 9818 excepts five rewrites, which are made and named in the report as
+absent from the history. The font restatements are among them, prepared before the packet so
 that their entries are in it: an absent `/CIDToGIDMap` written `Identity`, whose entry says whether
 the value is ISO 32000-1's default or this reader's reading of Table 115's silence (ADRs 2246, 7157
 and 7197) and names the value of each one stating a name the window refused (ADR 7382), and a font's maps written as this reader read them (ADRs 3570 and 7197). The rewrites that alter
@@ -750,10 +763,11 @@ flowchart TD
 `crates/pdf-model/src/appearance.rs`, `crates/pdf-archive-convert/src/inline_filters.rs`,
 `crates/pdf-archive-convert/src/prepare/history_entries.rs`, `crates/pdf-archive-convert/src/xfdf.rs`, ADR 0927, ADR 1014, ADR
 1123, ADR 1285, ADR 2130, ADR 2306, ADR 2394, ADR 2516, ADR 2518, ADR 2562, ADR 2600, ADR 2747, ADR 3358, ADR 4065, ADR 6629,
-ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197, ADR 7229, ADR 7382, ADR 8453, ADR 8501, ADR 8621, ADR 8677, ADR 8701, ADR 8733, ADR 8773, ADR 8878, ADR 9102, ADR 9134, ADR 9166, ADR 9167, ADR 9278, ADR 9407, ADR 9431, ADR 9447, ADR 9601, ADR 9471, ADR 2820, ADR 9487, ADR 9551, ADR 9552, ADR 9592, ADR 9593, ADR 9594, ADR 9597, ADR 9773, ADR 9775 and ADR 9777, `crates/pdf-archive-convert/src/attach.rs`,
-`crates/pdf-archive-convert/src/halftones.rs`, ADR 1270. Redraw it when a page stating a loss may carry text that
-is neither a fact computed from the file nor the fixed vocabulary, when a remedy is carried out
-without an `xmpMM:History` entry, or when `rewrite.rs` starts deciding.
+ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197, ADR 7229, ADR 7382, ADR 8453, ADR 8501, ADR 8621, ADR 8677, ADR 8701, ADR 8733, ADR 8773, ADR 8878, ADR 9102, ADR 9134, ADR 9166, ADR 9167, ADR 9278, ADR 9407, ADR 9431, ADR 9447, ADR 9601, ADR 9471, ADR 2820, ADR 9487, ADR 9551, ADR 9552, ADR 9592, ADR 9593, ADR 9594, ADR 9597, ADR 9773, ADR 9775, ADR 9777, ADR 9815, ADR 9816 and ADR 9818, `crates/pdf-archive-convert/src/attach.rs`,
+`crates/pdf-archive-convert/src/halftones.rs`, `crates/pdf-archive-convert/src/unshown_programs.rs`,
+`crates/pdf-archive-convert/src/rejected_destination.rs`, ADR 1270. Redraw it when a page stating a loss may carry text that
+is neither a fact computed from the file nor the fixed vocabulary, when a remedy other than
+ADR 9818's five is carried out without an `xmpMM:History` entry, or when `rewrite.rs` starts deciding.
 
 ## Stage 4 — the output held to the target, and settled (`pdf-archive-convert`, `pdf-archive`)
 
@@ -855,6 +869,9 @@ caller through `crates/pdf-archive-convert/src/lib.rs::Converted`'s `conversion`
   archive no longer points a press at (`PRESERVED_HALFTONE_NAME`, ADR 9447), and the threshold
   screens' and the origins' files beside the halftone a press no longer screens with and the origin
   it no longer places it at (`PRESERVED_THRESHOLD_SCREEN`, `PRESERVED_HALFTONE_ORIGIN`, ADR 9471).
+  Each named loss the archive took is also a warning on the same stream (`warn_of_the_losses_taken`,
+  ADR 9813), and a rewrite the packet would take no entry for is said to be absent from the file's
+  own history (ADR 9818).
 - **For a program**, `Conversion::to_json` under `--report=json`: the same report as RFC 0002
   section 4.5's JSON, one key per field — `decided` with each row's `decision` word and `rewrite`, the `objects` it was written in and, where the second pass decided the row too, its
   answer as `second_conversion` (ADRs 9594, 9595)
@@ -886,7 +903,8 @@ request still outstanding past it is `Failure::CouldNotRun`, exit status 6, beca
 configuration whose requests never settle is a defect here rather than the operator's mistake.
 The exit statuses are `crates/pdf-transform/src/lib.rs::Exit`'s: 0 written, 1 a usage error, 2 an
 error, 3 written with warnings, 4 refused with nothing written, 5 refused with some output written,
-6 could not run. So `convert` never starts a process, and a pass handed a full set of
+6 could not run. A named loss the archive took is such a warning, so the invoice ends at 3 for its
+`image-smoothing`, and `--quiet-warnings` makes that 0 (ADR 9813). So `convert` never starts a process, and a pass handed a full set of
 recorded results is a pure function of its inputs. `--or-else-to`, or a profile's `[profile]
 or-else-to` where the flag is absent (ADR 9016), is the same caller asking for a second target only
 where the first refused. The binary itself runs the program confined, in
@@ -924,7 +942,7 @@ flowchart TD
 `crates/pdf-model/src/xmp.rs`,
 `crates/quorra-transform/src/bin/quorra-transform.rs`, `crates/pdf-transform/src/executor.rs`,
 `crates/quorra-transform/src/bin/quorra-transform-worker.rs`, `crates/pdf-transform/src/lib.rs`
-(`Exit`, `Report::exit`, `Report::failure_to_json`, `Unopened`, `shortfall_json`), `crates/pdf-archive-convert/src/profiles.rs`, ADR 0927, ADR 2140, ADR 6269, ADR 6653, ADR 7789, ADR 7853, ADR 9134, ADR 9167, ADR 9367, ADR 9391, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9594, ADR 9595 and ADR 9776,
+(`Exit`, `Report::exit`, `Report::failure_to_json`, `Unopened`, `shortfall_json`), `crates/pdf-archive-convert/src/profiles.rs`, ADR 0927, ADR 2140, ADR 6269, ADR 6653, ADR 7789, ADR 7853, ADR 9134, ADR 9167, ADR 9367, ADR 9391, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9594, ADR 9595, ADR 9776, ADR 9813 and ADR 9818,
 `crates/pdf-archive-convert/src/report/records.rs`. Redraw it
 when an exit status joins or leaves, when a
 field joins the report without joining both its forms, when the statement page

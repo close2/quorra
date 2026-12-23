@@ -17,7 +17,9 @@
 //!   filter's end-of-data, or its check value disowns the bytes — and that no face replaces is
 //!   refused as that: the bytes judged are the front of a program, so the departure is where they
 //!   stop rather than a value its producer stated, and what the rest held no byte of the file
-//!   states (`pdf_archive::program_stream_stopping_short`).
+//!   states (`pdf_archive::program_stream_stopping_short`). Where no page shows text with the
+//!   font, the program leaves its descriptor instead, at the loss `unshown-damaged-program`
+//!   (`super::unshown_programs`, ADR 9815).
 //! - **A program the metrics route restates** (`Metrics::at`: its advances restated in the
 //!   bytes as read) is judged as that route writes it, and so is each copy it writes at a number
 //!   of its own (`Metrics::written`). Otherwise a program the embedding writes again
@@ -53,6 +55,7 @@ use pdf_syntax::{Document, Object, ObjectId, Stream};
 use super::decision::{Because, Cause};
 use super::font_files::Refiled;
 use super::fonts::{CmapRestated, Metrics, Substitutes};
+use super::unshown_programs::Unshown;
 
 /// The requirement this module answers, by the identifier the validator reports it under.
 pub(super) const ROW: &str = "fonts/compact-font-programs-follow-their-format";
@@ -93,6 +96,9 @@ const NOT_READ: &str = "an embedded CFF program departs from the layout Adobe Te
 pub(super) struct Followed {
     /// Each program stream, whole: new bytes, and the `/Filter` they are written under.
     pub(super) programs: BTreeMap<ObjectId, Object>,
+    /// Whether a program the requirement failed at is a damaged one no page shows text with, which
+    /// is removed rather than restated: the loss `unshown-damaged-program` (ADR 9815).
+    pub(super) removes_an_unshown_program: bool,
 }
 
 /// Every program [`ROW`] failed at, as the module comment answers it.
@@ -110,6 +116,7 @@ pub(super) fn followed(
     substitutes: Option<&Substitutes>,
     metrics: Option<&Metrics>,
     cmaps: Option<&CmapRestated>,
+    unshown: &Unshown,
 ) -> Result<Followed, Because> {
     let unread = Because::NotBuiltYet(NOT_READ);
     let (named, elsewhere) = super::sites::objects_named(input, &[ROW])?;
@@ -118,6 +125,12 @@ pub(super) fn followed(
     }
     let mut followed = Followed::default();
     for id in named {
+        // A damaged program no page shows text with leaves its descriptor, so the output has none
+        // of it to follow anything (`doc/questions/A2637`, ADR 9815).
+        if unshown.contains(id) {
+            followed.removes_an_unshown_program = true;
+            continue;
+        }
         if refiled.is_some_and(|refiled| filed_otherwise(refiled, id))
             || substitutes.is_some_and(|substitutes| substitutes.dropped.contains(&id))
         {

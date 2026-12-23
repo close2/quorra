@@ -52,21 +52,32 @@ pub(crate) const NAMED_HERE: [Rewrite; 15] = [
     Rewrite::SignatureValueRemoved,
 ];
 
+/// What a rewrite kept of what the producer stated at the places one requirement failed at, where
+/// the table's answer to it is a loss ([`super::super::languages::said_of`]).
+pub(crate) struct Kept {
+    /// Whether it was kept at every place, so that the loss is not taken and not named.
+    pub(crate) everywhere: bool,
+    /// What the entry says of it, after the objects.
+    pub(crate) said: String,
+}
+
 /// The entries: one per rewrite of [`NAMED_HERE`] that `taken` says this conversion takes, each
 /// naming every failed requirement the table answers with it.
 ///
 /// `taken` is the preparation's own answer to whether the rewrite is wanted, so an entry is
 /// written exactly where the rewrite is asked for, and [`super::Prepared::obstacle`] withdraws
-/// the rewrite where the packet will not take its entry.
+/// the rewrite where the packet will not take its entry. `kept` answers, for a requirement, what
+/// this document's rewrite kept of what the producer stated there, where it kept something.
 pub(super) fn entries(
     input: &pdf_archive::Report,
     failed: &BTreeSet<&'static str>,
     taken: impl Fn(Rewrite) -> bool,
+    kept: impl Fn(&str) -> Option<Kept>,
 ) -> Vec<(Rewrite, String)> {
     NAMED_HERE
         .into_iter()
         .filter(|&rewrite| taken(rewrite))
-        .filter_map(|rewrite| entry(input, failed, rewrite).map(|entry| (rewrite, entry)))
+        .filter_map(|rewrite| entry(input, failed, rewrite, &kept).map(|entry| (rewrite, entry)))
         .collect()
 }
 
@@ -76,6 +87,7 @@ fn entry(
     input: &pdf_archive::Report,
     failed: &BTreeSet<&'static str>,
     rewrite: Rewrite,
+    kept: &impl Fn(&str) -> Option<Kept>,
 ) -> Option<String> {
     let mut answered = BTreeSet::new();
     let mut parts = Vec::new();
@@ -94,8 +106,11 @@ fn entry(
         let Outcome::Failed { places, total } = &judgement.outcome else {
             continue;
         };
+        let kept = kept(remedy.requirement);
         let loss = match remedy.answer {
-            Answer::Loses(loss, _) => format!("; loss {}", loss.word()),
+            Answer::Loses(loss, _) if !kept.as_ref().is_some_and(|kept| kept.everywhere) => {
+                format!("; loss {}", loss.word())
+            }
             _ => String::new(),
         };
         let mut part = format!(
@@ -120,6 +135,9 @@ fn entry(
         let unnamed = total.saturating_sub(places.len());
         if named.len() > MOST_NAMED || unnamed > 0 {
             let _ = write!(part, ", and more");
+        }
+        if let Some(kept) = kept {
+            part.push_str(&kept.said);
         }
         parts.push(part);
     }

@@ -7,7 +7,8 @@ use super::*;
 mod shared;
 use shared::{INKS, SRGB, cmyk_without_an_intent, destination_profile};
 
-/// The command line, run in `at`, with what it printed on each stream.
+/// The command line, run in `at`: whether it wrote the archive, with or without a named loss
+/// (RFC 0002 section 4.4's 0 and 3), and what it printed on each stream.
 fn run_in(at: &std::path::Path, arguments: &[&str]) -> (bool, String, String) {
     let run = std::process::Command::new(env!("CARGO_BIN_EXE_quorra-transform"))
         .current_dir(at)
@@ -15,7 +16,7 @@ fn run_in(at: &std::path::Path, arguments: &[&str]) -> (bool, String, String) {
         .output()
         .expect("the program runs");
     (
-        run.status.success(),
+        matches!(run.status.code(), Some(0 | 3)),
         String::from_utf8_lossy(&run.stdout).into_owned(),
         String::from_utf8_lossy(&run.stderr).into_owned(),
     )

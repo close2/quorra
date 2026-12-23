@@ -137,8 +137,8 @@ of the 19 witnesses states it anywhere a converter could carry it from (ADR 8469
 
 **Over the veraPDF corpus** no pdf.js or `doc/corpora` document reaches a `not-built-yet` site
 at 2b, so that corpus ranks them: `graphics/destination-profile-class-and-colour-space` (9) —
-**built** where this reader does not draw through the profile and the slot is RGB (ADR 2007; four
-witnesses convert, two drawn-through ones stay refused) — and
+**built** where this reader does not draw through the profile and the slot is RGB (ADR 2007) and
+where it does (ADR 9816) — and
 `graphics/halftone-transfer-function-only-where-required` (3) — **built** as `/TR`'s third row
 (ADR 2007; its witnesses are PDF 2.0 files, refused at 2b by their header) — and
 `…-carries-the-tags-its-class-requires` with `…-states-a-correct-profile-id` (2 each, one witness
@@ -161,7 +161,8 @@ with its poster drawn where it was under `as-shown`. At 2a,
 `logical-structure/element-and-property-list-language-identifiers` (41 with the veraPDF corpus)
 and `…/catalog-language-identifier` (22) — **built** as ADR 2066's loss, the entry stating
 §14.9.2.2's unknown language, and its `supply` of the operator's tag, an inline property list
-respelled in its content stream (ADR 2067); 32 of the 63 witnesses convert, veraPDF-compliant, and
+respelled in its content stream (ADR 2067), and a tag beside bytes with no character written as
+that tag at no loss (ADR 9814); 32 of the 63 witnesses convert, veraPDF-compliant, and
 the rest stop elsewhere. `annotations/file-attachment-only-in-embedded-file-files` (16 at 4) —
 **built** as the subtype rows' removal with the file its `/FS` names filed in `/EmbeddedFiles`
 (ADR 2067 section 4); `6-3-1-t01-fail-f` converts to 4 and 4e, veraPDF-compliant, its icon kept

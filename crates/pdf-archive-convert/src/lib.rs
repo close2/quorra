@@ -159,6 +159,7 @@ mod default_rgb;
 mod derived;
 mod destination;
 mod drawn;
+mod drawn_twice;
 mod duplicate_profiles;
 mod encoding_cmaps;
 mod every_page;
@@ -193,6 +194,7 @@ pub mod profiles;
 mod protection;
 mod reader_resources;
 mod recovered;
+mod rejected_destination;
 mod relocated_by_default;
 mod remedies;
 mod removed_structure;
@@ -220,6 +222,7 @@ mod type3_widths;
 mod undecodable;
 mod unjudged;
 mod unreferenced;
+mod unshown_programs;
 mod xfdf;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -235,6 +238,7 @@ use pdf_transform::pattern::{Fill, Pattern};
 use pdf_transform::tool::ToolOutputs;
 use pdf_transform::{
     Budget, Declined, Opened, Operation, Origin, Output, Policy, Refusal, Report, Sinks, Source,
+    Warning,
 };
 
 pub use actions::RemovedAction;
@@ -256,6 +260,7 @@ pub use decision::{
     Authorisations, Because, Cause, Conditional, Decision, Loss, Losses, answered, conditional,
     refused_by_name,
 };
+pub use drawn_twice::{PageDrawnTwice, TransferEvidence, WithoutTheFunction};
 pub use fallback::Fallback;
 pub use fonts::{
     CjkPack, Collection, DOTS_PER_INCH, Described, FaceAuthority, Fitting, FixedGroup, FixedGroups,
@@ -288,6 +293,7 @@ pub use transcode::TranscodedImage;
 pub use transfer::{PRESERVED_TRANSFER_FUNCTION, RemovedTransferFunction};
 pub use type3_widths::RestatedType3Width;
 pub use undecodable::{Role as UndecodableRole, UndecodableStream};
+pub use unshown_programs::UnshownProgramRemoved;
 
 pub use external::{ExternalData, ExternalStream, external_stream_data};
 
@@ -620,7 +626,32 @@ pub fn convert(
         budget,
     )?;
     let conversion = run_pass(plan, 0, &documents, sinks, &mut report, true, budget)?;
+    warn_of_the_losses_taken(plan, &conversion, &mut report);
     Ok(Converted { report, conversion })
+}
+
+/// One warning per named loss a written archive took, so that its status is RFC 0002 section
+/// 4.4's 3 rather than 0 (`doc/adr/9813`, `doc/questions/A2666`).
+///
+/// A caller that reads only the status learns that the archive holds less than its source, as it
+/// learns it of a signature `split`, `merge`, `pages` or `optimize` removed (`doc/adr/3969`). A
+/// conversion that wrote no file took nothing, and its status is the refusal's. A conversion run
+/// inside this one is not warned about by itself: what it lost is in [`Conversion::losses`].
+fn warn_of_the_losses_taken(plan: &ArchivePlan, conversion: &Conversion, report: &mut Report) {
+    if report.outputs.is_empty() {
+        return;
+    }
+    report
+        .warnings
+        .extend(conversion.losses().iter().map(|loss| Warning {
+            source: plan.source,
+            page: None,
+            detail: format!(
+                "the archive took the loss {}: {}",
+                loss.word(),
+                loss.describe()
+            ),
+        }));
 }
 
 /// [`convert`]'s conversion of the opened `documents[at]`, with whether its output may be converted once more where it would otherwise be refused
@@ -2153,12 +2184,22 @@ const UNLISTED_STOPPED: Decision =
 /// ADR 6198), for the same reason. And ISO 19005-2 section 6.6.2.1 and ISO 19005-4 section
 /// 6.7.2.1's packet rows, where every packet they failed at is carried with its header's NUL
 /// `begin` value respelled (ADR 6429): a `preserve` would replace a packet the respelling keeps
-/// whole.
+/// whole. And ISO 19005-2 section 6.7.4's two rows, where every entry they failed at is the
+/// producer's own tag beside bytes ISO 32000-2 Table D.3 gives no character
+/// (`doc/questions/A2645`, ADR 9814): a `supply` would write the operator's tag over a language the
+/// file states, and a `discard` would call it unknown.
 fn decided_by_the_file(id: &str, prepared: &Prepared) -> Option<Decision> {
     if id == in_place::FLAGS_ENTRY_PRESENT
         && (decision::print_marks_nothing(prepared) || decision::print_ignored(prepared))
     {
         return Some(Decision::Mechanical(Rewrite::AnnotationFlags));
+    }
+    if let Some(rewrite) = prepared.producers_language(id) {
+        return Some(
+            prepared
+                .obstacle(rewrite)
+                .map_or(Decision::Mechanical(rewrite), Decision::Refused),
+        );
     }
     (prepare::PACKET_REQUIREMENTS.contains(&id) && prepared.begins_respelled()).then(|| {
         prepared
@@ -2417,6 +2458,12 @@ fn apply_the_decisions(
         // The removed signatures are named in the history where the profile's `record` asked
         // (ADR 9134).
         attachments_recorded
+            // The destination profile this reader drew through, which the history names with what
+            // became of it (ADR 9816).
+            || prepared
+                .replaced_destination
+                .as_ref()
+                .is_ok_and(|replaced| replaced.rejected.is_some())
             // Marks a removed annotation took with it, which the history names (ADR 9551).
             || prepared
                 .preserved
@@ -2769,6 +2816,26 @@ fn apply_the_decisions(
             .damaged_data_restated
             .clone_from(&answered.streams);
     }
+    // ADR 9818: a rewrite made though the packet took no entry for it is named as that.
+    conversion.absent_from_the_history = prepared
+        .absent_from_the_history
+        .intersection(&wanted)
+        .copied()
+        .collect();
+    // ADR 9816: a destination profile this reader drew through is named with what became of it.
+    if wanted.contains(&Rewrite::DestinationProfileReplaced)
+        && let Ok(replaced) = &prepared.replaced_destination
+    {
+        conversion.rejected_destination = replaced
+            .rejected
+            .as_ref()
+            .map(rejected_destination::Rejected::sentence);
+    }
+    // ADR 9815: a removed font program leaves a descriptor naming none, so each is named with its
+    // fonts and where its data stopped.
+    if wanted.contains(&Rewrite::UnshownProgramRemoved) {
+        conversion.unshown_programs_removed = prepared.owed.unshown_programs.removed();
+    }
     // `doc/adr/1964`: a removed transfer function leaves nothing on the page to notice, so each
     // graphics state it went from is named with what it said — the same statement the output's
     // own `xmpMM:History` keeps.
@@ -2776,6 +2843,10 @@ fn apply_the_decisions(
         && let Ok(functions) = &prepared.owed.transfers
     {
         conversion.removed_transfer_functions = functions.removed();
+        // `doc/adr/9817`: what each page showed with them and without them, where a row asked.
+        if let Some(compared) = &functions.compared {
+            conversion.pages_drawn_twice.clone_from(&compared.named);
+        }
     }
     // `doc/adr/3804`: a font map restated as read leaves no trace of the producer's words in the
     // output, so each font and entry is named with what was written or dropped there.
@@ -3048,6 +3119,14 @@ fn rewrites_wanted(
     }) {
         wanted.insert(Rewrite::DamagedDataAsDecoded);
     }
+    // A format requirement restates the programs it can and removes the damaged one no page shows
+    // text with, so the loss its decision carries asks for the removal beside it (ADR 9815).
+    if conversion.decided.iter().any(|decided| {
+        matches!(decided.decision, Decision::Authorised { losses, .. }
+            if losses.contains(Loss::UnshownDamagedProgram))
+    }) {
+        wanted.insert(Rewrite::UnshownProgramRemoved);
+    }
     // The `DeviceCMYK` row whose default is written beside photographs of the pages a mark is
     // blended in four components on carries the photographs' losses, and asks for them beside its
     // own rewrite (`doc/adr/3358`).
@@ -3121,6 +3200,7 @@ fn rewrites_wanted(
         || wanted.contains(&Rewrite::Type3WidthRestated)
         || wanted.contains(&Rewrite::AsciiDataAsDecoded)
         || wanted.contains(&Rewrite::DamagedDataAsDecoded)
+        || wanted.contains(&Rewrite::UnshownProgramRemoved)
         || wanted.contains(&Rewrite::RunWrittenAsDrawn)
         || prepare::NAMED_HERE
             .iter()

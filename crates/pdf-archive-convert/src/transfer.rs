@@ -44,6 +44,10 @@
 //! than a PDF composed around them (`doc/adr/9431`). The function still goes, and the decision's
 //! sentence says so ([`PRESERVED_TRANSFER_FUNCTION`]).
 //!
+//! A row that also names `evidence` has every page the functions reach drawn with them and without
+//! them before they go, and the entry and the report say what each page showed
+//! (`super::drawn_twice`, `doc/adr/9817`).
+//!
 //! # `/TR2`, which the same subclause admits only as `Default`
 //!
 //! §8.4.5's Table 57 makes `TR2` "\[s]ame as TR except that the value may also be the name
@@ -185,6 +189,9 @@ pub(super) struct TransferFunctions {
     pub(super) halftones: BTreeSet<ObjectId>,
     /// The ones whose `TransferFunction` is not the name `Identity`, each with its statement.
     pub(super) halftones_stated: Vec<RemovedTransferFunction>,
+    /// The pages the functions reach drawn with them and without them, where a row asks for it
+    /// (`super::drawn_twice`).
+    pub(super) compared: Option<super::drawn_twice::Comparison>,
 }
 
 impl TransferFunctions {
@@ -264,8 +271,47 @@ impl TransferFunctions {
                 removed.state.number, removed.state.generation, removed.statement
             );
         }
+        if let Some(compared) = &self.compared {
+            out.push_str(&compared.history());
+        }
         Some(out)
     }
+}
+
+impl TransferFunctions {
+    /// Whether the archive holds, as a file, every function whose removal the report names, so that
+    /// the history's entry is not the one trace of it.
+    pub(super) fn held_as_files(&self, attached: Option<&super::attach::Attached>) -> bool {
+        attached.is_some_and(|files| {
+            self.removed()
+                .iter()
+                .all(|gone| files.rows.iter().any(|row| row.site == gone.requirement))
+        })
+    }
+}
+
+/// [`removal`], with the pages the functions reach drawn with them and without them where one of
+/// `plan`'s rows asks for that (`doc/adr/9817`).
+///
+/// Drawn here, before the packet is written, because the `xmpMM:History` entry says what the pages
+/// showed.
+pub(super) fn removal_as_asked(
+    plan: &super::ArchivePlan,
+    document: &Document,
+    input: &pdf_archive::Report,
+) -> Result<TransferFunctions, Because> {
+    let mut functions = removal(document, input)?;
+    let asked = plan
+        .preservations
+        .iter()
+        .filter_map(|preservation| preservation.transfer_evidence)
+        .reduce(super::drawn_twice::TransferEvidence::and);
+    if let Some(evidence) = asked
+        && !functions.costs_nothing()
+    {
+        functions.compared = Some(super::drawn_twice::compared(document, &functions, evidence));
+    }
+    Ok(functions)
 }
 
 /// Every graphics state stating `/TR`, and the statement of each one that is not the identity.
@@ -275,10 +321,7 @@ impl TransferFunctions {
 /// for the part of it this can see; so does a finding naming an object that is not itself the
 /// graphics state, a dictionary written inside another object being one this rewrite does not
 /// reach (`doc/adr/1952`).
-pub(super) fn removal(
-    document: &Document,
-    input: &pdf_archive::Report,
-) -> Result<TransferFunctions, Because> {
+fn removal(document: &Document, input: &pdf_archive::Report) -> Result<TransferFunctions, Because> {
     let refused = Because::NotBuiltYet(STATE_NOT_REACHED);
     let mut out = TransferFunctions::default();
     let mut budget = Budget::default();
@@ -509,6 +552,7 @@ mod tests {
             second: BTreeSet::new(),
             halftones: BTreeSet::new(),
             halftones_stated: Vec::new(),
+            compared: None,
             stated: vec![RemovedTransferFunction {
                 requirement: SITE,
                 state: ObjectId::new(10, 0),
@@ -534,6 +578,7 @@ mod tests {
             stated: Vec::new(),
             halftones: BTreeSet::from([ObjectId::new(12, 0)]),
             halftones_stated: Vec::new(),
+            compared: None,
         };
         assert!(functions.costs_nothing());
         assert_eq!(functions.history(), None);

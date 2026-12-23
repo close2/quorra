@@ -847,7 +847,9 @@ impl Remedies {
     /// once and every entry at the site that is not an identifier states it instead. The places
     /// are the validator's own findings, so the report names each one the site failed at; what
     /// writes them is the same restatement the loss answer uses, with this tag as its value
-    /// (`doc/adr/2066`). A configuration's tag is held to BCP 47 when it is read.
+    /// (`doc/adr/2066`). A configuration's tag is held to BCP 47 when it is read. An entry that is
+    /// the producer's own tag beside bytes with no character keeps that tag, so the operator's is
+    /// not reported over it (`doc/adr/9814`).
     fn supply_language(&mut self, judgement: &pdf_archive::Judgement, tag: &str) {
         let site = judgement.id;
         let Some(rewrite) = super::decision::rewrite_for(site) else {
@@ -855,6 +857,14 @@ impl Remedies {
         };
         if let Outcome::Failed { places, total } = &judgement.outcome {
             for finding in places {
+                if finding
+                    .place
+                    .name
+                    .as_deref()
+                    .is_some_and(|text| super::languages::tag_beside_undefined(text).is_some())
+                {
+                    continue;
+                }
                 self.supplied_report.push(SuppliedFact {
                     site,
                     subject: format!(

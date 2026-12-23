@@ -1989,6 +1989,8 @@ fn image_interpolation_is_a_loss_and_needs_authorising() {
         refused_map_as_drawn: false,
         counter_control_hint: false,
         unheld_cmap_entries: false,
+        unshown_damaged_program: false,
+        destination_profile_replaced: false,
     };
     let (report, output) = convert(&source, Target::Four(Flavour::Plain), authorised);
     assert_eq!(
@@ -2183,6 +2185,8 @@ fn an_annotation_stating_no_flags_is_made_printable_only_with_authorisation() {
         refused_map_as_drawn: false,
         counter_control_hint: false,
         unheld_cmap_entries: false,
+        unshown_damaged_program: false,
+        destination_profile_replaced: false,
     };
     let (report, output) = convert(&source, target, authorised);
     assert_eq!(
@@ -2597,6 +2601,8 @@ fn a_property_its_own_schema_does_not_define_is_removed_only_with_authorisation(
         refused_map_as_drawn: false,
         counter_control_hint: false,
         unheld_cmap_entries: false,
+        unshown_damaged_program: false,
+        destination_profile_replaced: false,
     };
     let (report, output) = convert(&source, target, authorised);
     assert_eq!(
@@ -7701,6 +7707,8 @@ fn a_signature_widgets_missing_flags_are_answered_by_the_annotation_rule_that_st
         refused_map_as_drawn: false,
         counter_control_hint: false,
         unheld_cmap_entries: false,
+        unshown_damaged_program: false,
+        destination_profile_replaced: false,
     };
     let (report, output) = convert(&source, Target::Four(Flavour::Plain), authorised);
     assert_eq!(
@@ -9059,6 +9067,8 @@ fn a_colour_specification_the_part_ignores_is_removed_only_with_authorisation() 
         refused_map_as_drawn: false,
         counter_control_hint: false,
         unheld_cmap_entries: false,
+        unshown_damaged_program: false,
+        destination_profile_replaced: false,
     };
     let (report, output) = convert(&source, target, authorised);
     assert_eq!(
@@ -9147,6 +9157,8 @@ fn a_file_marking_no_specification_best_keeps_the_one_a_jp2_reader_uses() {
         refused_map_as_drawn: false,
         counter_control_hint: false,
         unheld_cmap_entries: false,
+        unshown_damaged_program: false,
+        destination_profile_replaced: false,
     };
     let (report, output) = convert(&source, target, authorised);
     assert_eq!(
@@ -9237,6 +9249,8 @@ fn two_specifications_marked_best_that_this_viewer_draws_neither_of_stay_refused
         refused_map_as_drawn: false,
         counter_control_hint: false,
         unheld_cmap_entries: false,
+        unshown_damaged_program: false,
+        destination_profile_replaced: false,
     };
     let (report, output) = convert(&source, Target::Four(Flavour::Plain), authorised);
     assert!(
@@ -9316,6 +9330,8 @@ fn one_specification_with_a_method_the_part_forbids_stays_refused() {
         refused_map_as_drawn: false,
         counter_control_hint: false,
         unheld_cmap_entries: false,
+        unshown_damaged_program: false,
+        destination_profile_replaced: false,
     };
     let (report, output) = convert(&source, Target::Four(Flavour::Plain), authorised);
     assert!(
@@ -13066,6 +13082,8 @@ fn an_annotation_of_a_forbidden_subtype_goes_only_with_authorisation() {
         refused_map_as_drawn: false,
         counter_control_hint: false,
         unheld_cmap_entries: false,
+        unshown_damaged_program: false,
+        destination_profile_replaced: false,
     };
     let (report, output) = convert(&source, target, authorised);
     assert_eq!(
@@ -13462,6 +13480,8 @@ fn an_annotation_that_drew_nothing_refuses_a_preserve_by_name() {
         refused_map_as_drawn: false,
         counter_control_hint: false,
         unheld_cmap_entries: false,
+        unshown_damaged_program: false,
+        destination_profile_replaced: false,
     };
     let (report, output) = convert(&source, target, authorised);
     let output = output.expect("the authorised loss converts");
@@ -13534,6 +13554,8 @@ fn every_loss() -> Authorisations {
         refused_map_as_drawn: false,
         counter_control_hint: false,
         unheld_cmap_entries: false,
+        unshown_damaged_program: false,
+        destination_profile_replaced: false,
     }
 }
 
@@ -16220,34 +16242,6 @@ fn a_transfer_function_is_kept_as_a_file_at(target: Target) {
 }
 
 #[test]
-fn a_transfer_function_kept_as_a_file_waits_on_the_evidence_a_row_asks_for() {
-    // `evidence` asks for the limits document's section 4.8 comparison, the page drawn with the
-    // function and without it, and nothing draws that comparison: the row is named unbuilt and the
-    // removal stays the loss nobody authorised (ADR 9431, Q2654).
-    let target = Target::Four(Flavour::F);
-    let text = the_transfer_function_kept_as_a_file("evidence = \"always\"\n");
-    let config = pdf_archive_convert::Configuration::read(&text, target).expect("it loads");
-    assert!(
-        config
-            .unbuilt(target)
-            .iter()
-            .any(|unbuilt| unbuilt.site == "graphics/no-transfer-function-in-a-graphics-state"),
-        "the comparison is not built: {:?}",
-        config.unbuilt(target)
-    );
-    let plan = plan_from(&text, target);
-    let (report, output) = convert_with_plan(&a_real_transfer_function_with_a_date(), &plan);
-    assert!(matches!(
-        decision(&report, "graphics/no-transfer-function-in-a-graphics-state"),
-        Decision::Unauthorised {
-            rewrite: Rewrite::TransferFunctionRemoved,
-            ..
-        }
-    ));
-    assert!(output.is_none());
-}
-
-#[test]
 fn an_identity_transfer_function_is_still_a_statement_where_the_function_would_be_kept() {
     // Nothing to keep: every `/TR` is the identity, so the removal is the table's statement
     // whatever the row asks of a function (ADR 1952 section 3, ADR 9431).
@@ -18474,28 +18468,6 @@ fn a_destination_profile_this_reader_cannot_draw_through_is_written_as_srgb() {
     // This reader drew the source as though no intent were stated, and draws the output through
     // the shipped sRGB profile: within a part of a 255th, the intent's own statement.
     assert_drawn_within(&drawn(&source), &drawn(&output), 1.0 / 255.0);
-}
-
-#[test]
-fn a_destination_profile_this_reader_draws_through_stays_refused() {
-    // An input-class profile is drawn through all the same, so replacing it would move the
-    // colours, and calling it a display profile would be a claim nobody made (`doc/adr/2007`).
-    let row = "graphics/destination-profile-class-and-colour-space";
-    let mut profile = std::fs::read(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../data/icc/sRGB2014.icc"
-    ))
-    .expect("the shipped profile is in the tree");
-    profile[12..16].copy_from_slice(b"scnr");
-    let (report, output) = to_part_two(&an_output_intent_over(&profile, 3));
-    let Decision::Refused(Because::NotBuiltYet(sentence)) = decision(&report, row) else {
-        panic!("refused: {:?}", decision(&report, row));
-    };
-    assert!(
-        sentence.contains("draws the page's device colour"),
-        "{sentence}"
-    );
-    assert!(output.is_none());
 }
 
 #[test]
@@ -21186,6 +21158,18 @@ fn composite_fonts_sharing_a_descriptor_refuse_incompatible_programs() {
     }
 }
 
+#[path = "archive/a_destination_profile_drawn_through.rs"]
+mod a_destination_profile_drawn_through;
+#[path = "archive/a_history_that_takes_no_entry.rs"]
+mod a_history_that_takes_no_entry;
+#[path = "archive/a_language_beside_undefined_bytes.rs"]
+mod a_language_beside_undefined_bytes;
+#[path = "archive/a_loss_is_a_warning.rs"]
+mod a_loss_is_a_warning;
+#[path = "archive/a_transfer_function_drawn_both_ways.rs"]
+mod a_transfer_function_drawn_both_ways;
+#[path = "archive/an_unshown_damaged_program.rs"]
+mod an_unshown_damaged_program;
 #[path = "archive/descriptor_sets_removed.rs"]
 mod descriptor_sets_removed;
 #[path = "archive/finer_remedies.rs"]

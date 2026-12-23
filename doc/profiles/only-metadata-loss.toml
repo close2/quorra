@@ -19,6 +19,11 @@ name = "only-metadata-loss"
 sentence = "Metadata may be lost. Nothing else may be."
 default = "stop"
 
+# A damaged font program of a font no page shows text with (the loss `unshown-damaged-program`) stops
+# here: its removal draws nothing otherwise and takes the producer's bytes, which this profile keeps
+# or refuses over. No row states it, because a `stop` at the three font-format sites would also stop
+# the restatements there that lose nothing (ADR 9815, doc/questions/A2637).
+
 # ---------------------------------------------------------------------------------------------
 # The XMP packet itself. `preserve` is chosen over `discard` wherever the catalogue found a way to
 # keep the producer's bytes: the original packet is kept as content, and a fresh conforming packet
@@ -82,7 +87,8 @@ remedy = "discard"         # the document's default language, dc:language's coun
 [site."logical-structure/element-and-property-list-language-identifiers"]
 remedy = "stop"
 # Deliberately `stop`. An element's or a span's Lang is a statement about one run of text rather
-# than about the document, so restating it is outside what this profile is named for.
+# than about the document, so restating it is outside what this profile is named for. A tag beside
+# bytes that stand for no character is written as that tag all the same, at no loss (ADR 9814).
 
 [site."metadata/provenance-recorded-action-fields-four"]
 remedy = "stop"

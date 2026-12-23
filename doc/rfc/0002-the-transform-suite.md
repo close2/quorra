@@ -199,7 +199,7 @@ own:
 |---|---|
 | 0 | success, no warnings |
 | 2 | error — the operation did not produce usable output; the message on stderr says why |
-| 3 | success with warnings — output written, recoverable malformations reported on stderr; `--strict` turns this into 2, `--quiet-warnings` into 0 (qpdf's `--warning-exit-0`) |
+| 3 | success with warnings — output written, recoverable malformations reported on stderr; `--strict` turns this into 2, `--quiet-warnings` into 0 (qpdf's `--warning-exit-0`). A loss the output embodies is such a warning: a signature a rewrite removes (ADR 3969), and every named loss a PDF/A conversion took, whether its profile granted it or a flag did (`doc/questions/A2666`, ADR 9813) |
 | 4 | **refused by name** — the operation is well-formed but this program declines it: a policy refusal (§8), or an unsupported construct hit on the path (trap 5: unsupported input stays loud; a transform that silently dropped what it could not carry would be the quiet-corruption failure mode). Nothing was written |
 | 5 | **refused in part** — as 4, and some outputs were written: a page over the pixel budget among pages drawn, an attachment whose name is taken among attachments saved, a redaction written under `--partial-output` |
 | 6 | **this program could not run** — the confined worker is missing or does not start, the broker stopped, no thread could be started, or the program panicked: the installation or the machine failed, not the document |

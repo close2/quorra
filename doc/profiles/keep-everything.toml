@@ -19,6 +19,11 @@ name = "keep-everything"
 sentence = "Keep it in place, else keep it somewhere, else derive it, else stop. Never discard."
 default = "stop"
 
+# A damaged font program of a font no page shows text with (the loss `unshown-damaged-program`) stops
+# here: its removal draws nothing otherwise and takes the producer's bytes, which this profile keeps
+# or refuses over. No row states it, because a `stop` at the three font-format sites would also stop
+# the restatements there that lose nothing (ADR 9815, doc/questions/A2637).
+
 # ---------------------------------------------------------------------------------------------
 # Attachments — the site the whole ordering was designed around.
 # ---------------------------------------------------------------------------------------------
@@ -166,6 +171,14 @@ record = ["report", "history", "page"]
 # and refused by name where it would, so there is nothing to choose (ADR 9850). Keeping the producer's
 # profile as an attached file beside its replacement is a mitigation nothing here builds.
 
+# An output intent's destination profile ISO 19005 section 6.2.3 does not admit, through which this
+# viewer draws the page's device colours: written as the page's default colour space, so no colour
+# moves, and the intent names an admitted profile. A profile no ICCBased colour space may name (a class
+# ICC.1 does not define) would have to be replaced and the colours moved, the loss
+# `destination-profile-replaced`, and stops here (ADR 9816, doc/questions/A2659).
+[site."graphics/destination-profile-class-and-colour-space"]
+remedy = "preserve"
+
 [site."graphics/icc-profiles-carry-the-tags-a-permitted-edition-requires"]
 remedy = "supply"          # a missing text tag is written in and nothing is lost (ADR 1990)
 description = "This profile stated no description; this text was supplied when it was archived."
@@ -179,9 +192,10 @@ copyright = "This profile stated no copyright information; this text was supplie
 # A transfer function decides what a screen shows (ISO 32000-2 10.5), so removing one can change the
 # page, and this profile never discards. The function itself is data that PDF/A-4f and PDF/A-4e can
 # hold as an attached file; ISO 19005-2 section 6.8 and ISO 19005-4 section 6.9 hold no such file,
-# so everywhere else the three transfer-function rows stop. The file is built (doc/adr/9431); the
-# evidence key asks for the page drawn with and without the function first, which nothing draws yet,
-# so these rows still refuse until doc/questions/Q2654 is answered.
+# so everywhere else the three transfer-function rows stop. Where it is held, the function goes and
+# is kept as a file (doc/adr/9431). The evidence key has each page the function reached drawn with it
+# and without it first, and the report and xmpMM:History say how many pixels changed, or why a page
+# was not drawn (doc/adr/9817, doc/questions/A2654).
 [site."graphics/no-transfer-function-in-a-graphics-state"]
 remedy = "stop"
 
@@ -395,7 +409,9 @@ unlisted = "stop"
 [site."logical-structure/catalog-language-identifier"]
 remedy = "supply"          # ADR 2066: a Lang that is not a language identifier states this tag
 language = ""              # e.g. "de-DE"; empty stops rather than guessing. Only a malformed
-                           # Lang is ever written: one the file states well is the requirement met
+                           # Lang is ever written: one the file states well is the requirement met,
+                           # and one that is a tag beside bytes with no character keeps its tag
+                           # (ADR 9814)
 
 [site."logical-structure/element-and-property-list-language-identifiers"]
 remedy = "supply"          # the same, at structure elements and marked-content property lists,

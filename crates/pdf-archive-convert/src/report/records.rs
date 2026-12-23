@@ -138,6 +138,7 @@ impl Conversion {
             restated_pages,
             removed_actual_texts,
             removed_transfer_functions,
+            pages_drawn_twice,
             restated_font_maps,
             resolved,
             // Printed by `render`.
@@ -155,6 +156,8 @@ impl Conversion {
             protection: _,
             recovered_structure: _,
             press_assumed: _,
+            rejected_destination: _,
+            absent_from_the_history: _,
             settled: _,
             // Printed by `render_what_was_written`.
             removed: _,
@@ -170,6 +173,7 @@ impl Conversion {
             undecodable_streams: _,
             ascii_data_restated: _,
             damaged_data_restated: _,
+            unshown_programs_removed: _,
             shown_annotations: _,
             proxied_references: _,
             transcoded_images: _,
@@ -261,6 +265,12 @@ impl Conversion {
         );
         list(
             out,
+            pages_drawn_twice,
+            "page(s) drawn with a removed transfer function and without it",
+            crate::PageDrawnTwice::sentence,
+        );
+        list(
+            out,
             restated_font_maps,
             "font map entries restated as this viewer read them",
             Clone::clone,
@@ -275,7 +285,16 @@ impl Conversion {
                 } else {
                     it.now.as_str()
                 };
-                format!("{}: {:?} is now {now}", it.place, it.stated)
+                let kept = if it.undefined_bytes > 0 {
+                    format!(
+                        ", the producer's own tag without {} byte(s) ISO 32000-2 Table D.3 leaves \
+                         undefined",
+                        it.undefined_bytes
+                    )
+                } else {
+                    String::new()
+                };
+                format!("{}: {:?} is now {now}{kept}", it.place, it.stated)
             },
         );
         list(
@@ -521,6 +540,19 @@ mod tests {
                 vec!["62 0", "/TR 8 0 R"],
             ),
             (
+                "pages_drawn_twice",
+                having(|it| {
+                    it.pages_drawn_twice.push(crate::PageDrawnTwice {
+                        page: 7,
+                        found: crate::WithoutTheFunction::Changed {
+                            pixels: 3600,
+                            of: 40_000,
+                        },
+                    });
+                }),
+                vec!["page 7 changes in 3600 of 40000 pixels"],
+            ),
+            (
                 "restated_languages",
                 having(|it| {
                     it.restated_languages
@@ -528,6 +560,7 @@ mod tests {
                             place: "the catalog".to_owned(),
                             stated: "x_y".to_owned(),
                             now: String::new(),
+                            undefined_bytes: 0,
                             class: crate::languages::Class::Catalog,
                             stream: None,
                         });

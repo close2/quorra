@@ -226,7 +226,8 @@ pub(super) fn bearing(rewrite: Rewrite, photographed: bool) -> Option<Unshown> {
         | Rewrite::FontWidthsStated
         | Rewrite::Type3WidthRestated
         | Rewrite::WriteModeAgreed
-        | Rewrite::DescriptorSetRemoved => None,
+        | Rewrite::DescriptorSetRemoved
+        | Rewrite::UnshownProgramRemoved => None,
         // A font's dictionary or program restated as what its bytes are, every code reaching the
         // glyph it reached and every name, map and encoding a reader derives text from kept.
         Rewrite::FontTypeStated

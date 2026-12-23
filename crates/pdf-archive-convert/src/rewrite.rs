@@ -107,6 +107,10 @@ pub enum Rewrite {
     /// construction for any stage's damage, answering ISO 19005 section 5.1 over the reader's log.
     /// It is the loss [`super::Loss::DamagedDataAsDecoded`] (ADR 3522).
     DamagedDataAsDecoded,
+    /// A font descriptor loses the entry naming an embedded program whose data decodes only in
+    /// part, where no page shows text with the font (ISO 32000-2 §9.8.1's Table 120 makes the
+    /// entry optional). It is the loss [`super::Loss::UnshownDamagedProgram`] (ADR 9815).
+    UnshownProgramRemoved,
     /// Every image `XObject` that states an `/Interpolate` other than false has it set false.
     InterpolationOff,
     /// Every inline image that states an `/I` other than false has it written false inside its
@@ -1581,10 +1585,12 @@ pub enum Rewrite {
     /// [`Self::DestinationProfileReferenceRemoved`] is where a row of ISO 19005 forbids it.
     ProfileReferenceBesideEmbeddedRemoved,
     /// The catalog's `/Lang`, where it is not a language identifier, states the empty identifier
-    /// for an unknown language, or the operator's tag.
+    /// for an unknown language, the operator's tag, or the producer's own tag without the bytes
+    /// Table D.3 gives no character.
     ///
-    /// ISO 19005-2 section 6.7.4; ISO 32000-2 §14.9.2.2 admits those two values. A loss where the
-    /// value is the empty one and a `supply` where it is the operator's (`doc/adr/2066`).
+    /// ISO 19005-2 section 6.7.4; ISO 32000-2 §14.9.2.2 admits a tag and the empty identifier. A
+    /// loss where the value is the empty one, a `supply` where it is the operator's
+    /// (`doc/adr/2066`), and neither where it is the producer's (`doc/adr/9814`).
     CatalogLanguageRestated,
     /// Every structure element's and marked-content property list's `/Lang` that is not a
     /// language identifier states the same, a property list written into a content stream
@@ -1620,6 +1626,10 @@ impl Rewrite {
                 "a stream whose data decodes only in part is written as the bytes this reader \
                  decoded, re-encoded as one FlateDecode"
             }
+            Self::UnshownProgramRemoved => {
+                "a font descriptor loses the entry naming an embedded program whose data decodes \
+                 only in part, where no page shows text with the font"
+            }
             Self::InterpolationOff => "an image's /Interpolate is set false",
             Self::InlineInterpolationOff => {
                 "an inline image's /I is set false inside its content stream, every other byte kept"
@@ -1645,8 +1655,9 @@ impl Rewrite {
             }
             Self::PresentationSteps => "a page's /PresSteps is removed",
             Self::DestinationProfileReplaced => {
-                "the destination profile every output intent names, which this reader could not \
-                 draw through, is written as the profile a file stating no intent is given"
+                "the destination profile every output intent names, which ISO 19005 does not admit, \
+                 is written as one it does, and where this reader drew through it the producer's is \
+                 the page's default colour space wherever it can be"
             }
             Self::DestinationProfileRestated => {
                 "the destination profile every output intent names has its header restated as \
@@ -2329,13 +2340,15 @@ impl Rewrite {
             }
             Self::CatalogLanguageRestated => {
                 "the catalog's Lang, which was not a language identifier, states the empty \
-                 identifier ISO 32000-2 \u{a7}14.9.2.2 gives an unknown language, or the tag the \
-                 operator supplied"
+                 identifier ISO 32000-2 \u{a7}14.9.2.2 gives an unknown language, the tag the \
+                 operator supplied, or the producer's own tag without the bytes Table D.3 gives \
+                 no character"
             }
             Self::MarkedLanguagesRestated => {
                 "a structure element's or a marked-content property list's Lang that was not a \
-                 language identifier states the empty identifier for an unknown language, or the \
-                 tag the operator supplied; a property list inside a content stream is respelled \
+                 language identifier states the empty identifier for an unknown language, the tag \
+                 the operator supplied, or the producer's own tag without the bytes ISO 32000-2 \
+                 Table D.3 gives no character; a property list inside a content stream is respelled \
                  in place and no other byte of the stream changes"
             }
             Self::ProfileAlternateWritten => {
@@ -2386,6 +2399,7 @@ impl Rewrite {
             Self::FlateInsteadOfLzw => "flate-instead-of-lzw",
             Self::AsciiDataAsDecoded => "ascii-data-as-decoded",
             Self::DamagedDataAsDecoded => "damaged-data-as-decoded",
+            Self::UnshownProgramRemoved => "unshown-program-removed",
             Self::InterpolationOff => "interpolation-off",
             Self::InlineInterpolationOff => "inline-interpolation-off",
             Self::InlineFlateInsteadOfLzw => "inline-flate-instead-of-lzw",
@@ -2907,6 +2921,7 @@ impl<'a> Rewriter<'a> {
             actual_texts: prepared.actual_texts.as_ref().ok(),
             ascii_data: prepared.ascii_data.as_ref().ok(),
             damaged_data: prepared.base_standard.as_ref().ok(),
+            unshown_programs: &prepared.owed.unshown_programs,
             unreferenced: prepared.unreferenced.as_ref(),
             type3_widths: prepared.type3_widths.as_ref().ok(),
             inline_smoothing: prepared.inline_smoothing.as_ref().ok(),
@@ -3376,6 +3391,7 @@ impl Sites {
             || wanted.contains(&Rewrite::DefaultRgb)
             || wanted.contains(&Rewrite::DefaultGray)
             || wanted.contains(&Rewrite::SuppliedDefaultCmyk)
+            || wanted.contains(&Rewrite::DestinationProfileReplaced)
         {
             DefaultSites::of(document, &tree)
         } else {
@@ -4069,6 +4085,9 @@ struct Rewriter<'a> {
     /// The streams written as the bytes this reader decoded from their damaged data
     /// (`super::base_standard`).
     damaged_data: Option<&'a super::base_standard::Answered>,
+    /// The damaged font programs no page shows text with, which leave their descriptors
+    /// (`super::unshown_programs`).
+    unshown_programs: &'a super::unshown_programs::Unshown,
     /// The named resource entries section 6.2.2's exemption withdrew findings at (ADR 3410).
     unreferenced: Option<&'a super::unreferenced::Removal>,
     /// The Type 3 glyph procedures written with their fonts' widths, and the fonts given a
@@ -4694,6 +4713,17 @@ impl Rewriter<'_> {
             count(applied, Rewrite::SuppliedDefaultCmyk);
             changed = true;
         }
+        // The same for a destination profile that becomes the `/DefaultCMYK` (ADR 9816).
+        if self.wants(Rewrite::DestinationProfileReplaced)
+            && self
+                .replaced_destination
+                .and_then(|replaced| replaced.rejected.as_ref())
+                .is_some_and(|rejected| rejected.modes.at.contains(&id))
+        {
+            out.insert(Name::new(&b"OPM"[..]), Object::Integer(0));
+            count(applied, Rewrite::DestinationProfileReplaced);
+            changed = true;
+        }
         changed
     }
 
@@ -4776,6 +4806,7 @@ impl Rewriter<'_> {
         changed |= self.state_page_type(id, out, applied);
         changed |= self.remove_descriptor_sets(id, out, applied);
         changed |= self.restate_descriptor_extent(id, out);
+        changed |= self.remove_unshown_programs(out, applied);
         changed |= self.remove_page_boundaries(id, out, applied);
         changed |= self.write_boxes_as_drawn(id, out, applied);
         changed |= self.remove_actual_text(id, out, applied);

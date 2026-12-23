@@ -51,6 +51,7 @@ document's section 4.8 meaning: draw the page with the function and without it, 
 changed, before the function goes. Nothing draws that comparison. A row naming `evidence` therefore stays among
 `Configuration::unbuilt`'s answers, and the removal stays the loss nobody authorised. Whether the shipped
 profiles should wait for the comparison or drop the key is the owner's: `doc/questions/Q2654`.
+The owner kept the key since (`doc/questions/A2654`), and ADR 9817 draws the comparison.
 
 ## Consequences
 

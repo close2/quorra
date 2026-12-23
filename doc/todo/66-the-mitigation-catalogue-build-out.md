@@ -48,13 +48,12 @@ PDF/A (ADR 1285). What it still answers there with a remedy this version does no
 each site the `--remedy-sites` notes above name. `annotations/appearance-dictionary-holds-only-normal` is no
 longer among them: by the owner's A2608 `keep-everything` answers it with `stop` at all six targets and nothing is
 built for an attachment. The widget-action row's 4f `preserve` is built as ISO 19005-4 section 6.4.1's XFDF file of
-the form's values (ADR 9407). The transfer-function rows' 4f and 4e `keep = "attach"` is built (ADR 9431), and the
-shipped profiles' rows stay unbuilt for their `evidence` key, the rendered comparison nothing draws, until the owner
-answers `doc/questions/Q2654`. The three halftone rows' 4f and 4e `keep = "attach"` is built (ADRs 9447, 9471).
-`graphics/destination-profile-class-and-colour-space`'s `preserve`, where this reader draws through the profile,
-waits on `doc/questions/Q2659`: the replacement moves a colour a reader sees on two of its three veraPDF witnesses.
-Past the answers waiting on an operator's own value (`supply` with an empty map or tag, ADR 9294's container fields)
-and on the owner (Q2637, Q2645, Q2654, Q2659), the next is whatever `--remedy-sites` and `--who` rank first.
+the form's values (ADR 9407). The transfer-function rows' 4f and 4e `keep = "attach"` is built (ADR 9431), and so
+is their `evidence` key, the page drawn with the function and without it (ADR 9817). The three halftone rows' 4f and 4e `keep = "attach"` is built (ADRs 9447, 9471).
+`graphics/destination-profile-class-and-colour-space` is answered where this reader draws through the profile too:
+moved to the page's default colour space, or replaced at a loss where it cannot be (ADR 9816).
+Past the answers waiting on an operator's own value (`supply` with an empty map or tag, ADR 9294's container fields),
+the next is whatever `--remedy-sites` and `--who` rank first.
 
 **The profile half needs no corpus, which is a property of the question rather than a shortcut.**
 The note comes from `Configuration::unbuilt`, which reads the answers a profile gives and asks which
@@ -156,9 +155,9 @@ Grouped by the code one build unlocks, not by clause; every site's own entry in
   2's `HTP` a statement (ADR 2035); the rendering intent rows are the catalogue's. Both lower-bound
   profiles answer `transfer-function` with `stop`, on the catalogue entry's argument. The `preserve`
   with `keep = "attach"` at 4f and 4e is **built** (ADR 9431): the function goes and its objects are
-  kept as a text file in clause 7's syntax, a format chosen because no held text defines one. What is
-  not built is the `evidence` key the three shipped profiles add, the limits document's section 4.8
-  comparison of the page drawn both ways; it waits on `doc/questions/Q2654`.
+  kept as a text file in clause 7's syntax, a format chosen because no held text defines one. The
+  `evidence` key the three shipped profiles add, the limits document's section 4.8 comparison of the
+  page drawn both ways, is **built** beside it (ADR 9817).
 - **Annotations** (`printable-and-visible`, `appearance-dictionary-holds-only-normal`): **built** as
   two authorised losses (ADR 1234). The `discard` at the flag site removes the annotation — §12.5.3's
   Table 167 offers no fallback and `doc/pdf-a-conversion-limits.md` section 3.7 makes removal the

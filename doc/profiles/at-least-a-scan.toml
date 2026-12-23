@@ -53,6 +53,19 @@ tagging-of-preserved-marks = "discard"
 # ADR 2747). The other mitigation states a real press, the loss `press-assumed`, for an archive kept
 # for print: `[profile] press = "<file.icc>"` in an operator's file names theirs and takes it (ADR 9846).
 
+# The loss `destination-profile-replaced`: the output intent's destination profile is of a device class
+# or a colour space ISO 19005 section 6.2.3 does not admit, and this viewer draws the page's device
+# colours through it. Where an ICCBased colour space may name the profile it becomes the page's
+# default colour space and no colour moves, whatever this row says; a DefaultCMYK takes the overprint
+# mode of the marks it reaches with it, the loss `overprint-mode`. Where none may (a class ICC.1 does
+# not define), the intent takes the profile named with --output-intent-profile or a shipped one, the
+# device colours are drawn through that and may look different, and the report and the file's history
+# name the profile; 4f and 4e keep it as a file. The other mitigations are `preserve`, which moves the
+# profile where that is possible and stops where it is not, and `stop` (ADR 9816,
+# doc/questions/A2659).
+[site."graphics/destination-profile-class-and-colour-space"]
+remedy = "discard"
+
 # A grey beside the CMYK intent this conversion adds, where it is composited in four components: no
 # DefaultGray is written there, so the intent alone answers the grey rows and the grey is drawn as
 # that profile's black ink, the loss `grey-as-the-press-black` (ADR 4146). It moves a colour the
@@ -317,7 +330,20 @@ remedy = "discard"
 # CIDToGIDMap stream embed, is written with the entries it holds. No reader of the PDF looks a glyph
 # up through it (ISO 32000-2 Table 115), so no page draws otherwise; what goes is the statement that
 # the codes past them have glyphs the bytes never held (ADR 8333, doc/questions/A2501).
+#
+# The loss `unshown-damaged-program`, here and at the CFF and Type 1 rows: an embedded font program
+# whose stream's data decodes only in part (ISO 32000-2 7.4), of a font no page shows text with.
+# What the file holds is the front of a program, which follows no format, and section 6.2.11.4.1 asks
+# for the programs of the fonts used for rendering, which this is not. The font descriptor loses the
+# entry naming the program; the font, its widths and every page stay, so no page draws otherwise.
+# The producer's bytes before the damage go, and the report and the file's history name the program,
+# its fonts and where its data stops (ADR 9815, doc/questions/A2637).
 [site."fonts/sfnt-programs-follow-their-format"]
+remedy = "discard"
+
+# A CFF program restated in its format's layout loses nothing; the loss here is
+# `unshown-damaged-program`, as the row above says it.
+[site."fonts/compact-font-programs-follow-their-format"]
 remedy = "discard"
 
 # Stream data a filter decodes only in part — it runs out before the filter's end-of-data, breaks
@@ -450,6 +476,9 @@ disagreeing = "discard"
 # Language. A Lang entry is read by a screen reader and an indexer, never drawn. One that is not a
 # language identifier is restated as ISO 32000-2 14.9.2.2's empty identifier, the language
 # unknown; the producer's malformed spelling is what goes, and the report names each (ADR 2066).
+# A tag beside bytes that stand for no character ("EN-GB" and a zero byte) keeps its language under
+# every profile, whatever is chosen here: that is a rewrite and no loss (ADR 9814). The other
+# mitigation here is `supply` with `language = "de-DE"`, the tag an operator knows.
 # Binds PDF/A-2a alone.
 # ---------------------------------------------------------------------------------------------
 

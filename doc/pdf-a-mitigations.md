@@ -379,7 +379,9 @@ per document
   the bytes this reader decoded through every stage in front of any image codec, re-encoded as one
   `FlateDecode` — the ASCII row's construction for any stage's damage — and the encoded bytes past
   the damage are the loss; the report and `xmpMM:History` name each stream, the stage and the
-  damage. A stream whose one fault is cut ASCII data is left to the row above. A repair inside a
+  damage. A stream whose one fault is cut ASCII data is left to the row above. A font program no page
+  shows text with is not restated: it leaves its font descriptor at `unshown-damaged-program`, here
+  and at the three rows that hold a program to its format (ADR 9815). A repair inside a
   content stream (`pdf_syntax::Site::Content`) is answered, in this order: an operator `pdf_model`
   repaired (short of operands, wrong operand type, `Q` with nothing saved, colour operands that do
   not fit, operands left over in front of its own, a wrong-typed `BDC` with its section, an `EMC`
@@ -860,12 +862,18 @@ other two **built** where the profile's header alone fails them (ADR 2021)
   names that one object and its stream states `/N 3`, the profile a file stating no intent is
   given (shipped sRGB, or `--output-intent-profile` where it is RGB) is written at that object; the
   entry's own identification is kept and the report names the profile. A profile this reader does
-  draw through, an `/N` other than 3, two objects, an inline profile and a page-level array are
+  draw through is the next bullet's; an unreadable profile's `/N` other than 3, two objects, an inline profile and a page-level array are
   each refused by name. Isartor `6-2-2-t02-fail-a` and veraPDF `6-2-2-t03-fail-b`,
   `6-2-3-t01-fail-b` and `6-2-3-t03-fail-b` convert to 2b, pages identical, veraPDF compliant.
-  Where this reader does draw through the profile, `preserve` waits on `doc/questions/Q2659`: on
-  `6-2-3-t03-fail-a`, whose Adobe RGB profile is of class `scnr`, the shipped sRGB in its place moves
-  the page's one colour 48 levels in red, and the same profile as the page's `DefaultRGB` moves nothing.
+- **What is built where this reader draws through the profile** (ADR 9816, `doc/questions/A2659`): the
+  profile becomes the page's `DefaultGray`, `DefaultRGB` or `DefaultCMYK` wherever an `ICCBased` space
+  may name it, the intent takes the supplied or shipped one, and no colour moves; `preserve` names that
+  choice, and every profile takes it. A profile no such space may name is replaced alone at the loss
+  `destination-profile-replaced` (`discard`, which `as-shown` and `at-least-a-scan` carry;
+  `state-every-loss` answers `try = ["append-statement", "discard"]`), and 4f and 4e file it where the
+  document states the date such a file needs. A `DefaultCMYK` takes overprint mode 1 with it at the loss
+  `overprint-mode`, as every other one does; where that loss is not granted the profile is replaced alone. On `6-2-3-t03-fail-a`, whose Adobe RGB profile is of class `scnr`, the shipped sRGB in its
+  place alone moves the page's one colour 48 levels in red, and the default colour space moves nothing.
 - **What is built for the other two** — a statement as well (ADR 2021). Where the header names
   ICC.2:2023 and every tag ICC.1:1998-09 defines carries the type that edition gives it, with
   the tags its class requires, the version is restated 2.2.0 and the reserved bytes 84 to 99
@@ -1231,8 +1239,9 @@ Under `at-least-a-scan`, a page reaching a `/TR`, a `/TR2` or a halftone's funct
 is photographed as this reader draws it with the function applied (ADRs 2889, 2893).
 At 4f and 4e, **`preserve` with `keep = "attach"` built** (ADR 9431): the function goes as the loss's rewrite
 does and each row's functions are kept as a text file of their objects in clause 7's syntax, a format chosen
-because no held text defines one; a row that also names `evidence` waits on the comparison nothing draws
-(`doc/questions/Q2654`). The halftone row binds no part 4 target:
+because no held text defines one. A row that also names `evidence` has each page the functions reach drawn with
+them and without them first, and the report and `xmpMM:History` say how many pixels changed or why a page was not
+drawn (ADR 9817). The halftone row binds no part 4 target:
 part 4 no longer states the rule (PDF Association issue #314)
 
 - **Mitigation** — `discard`, with the limits document's section 4.8 evidence attached: render the
@@ -1242,8 +1251,9 @@ part 4 no longer states the rule (PDF Association issue #314)
   attached as a file. A later reader can then reconstruct what the producer specified even though
   the archive no longer applies it.
 - **By target** — no difference in kind; the keeping-a-copy half is the 4f preserve again.
-- **From a configuration** — `remedy = "discard"`, `evidence = "always" | "when-it-changes"`, `keep
-  = "history" | "attach"`. The operator needs to know that this is the one entry in the halftone
+- **From a configuration** — `remedy = "preserve"`, `keep = "attach"`, `evidence = "always" |
+  "when-it-changes"`; or `remedy = "discard"`, which keeps the function in the history and draws no
+  comparison, so `evidence` beside it is refused by name (ADR 9817). The operator needs to know that this is the one entry in the halftone
   subclause that can change what a reader sees.
 - **Departure** — **B**, and narrowable in both of section 0.2's senses. Declaratively: *depart only
   for `/TR2` with a named function*. Computationally: *depart only where the function is the
@@ -3309,6 +3319,10 @@ ISO 19005-2 6.7.4 · PDF/A-2a · today **`discard` built, `supply` built** (ADRs
   the configuration is read. A property list inside a content stream is respelled in place, every
   other byte of the stream as it was (ADR 2067). Refused by name: a structure element written
   directly in its parent, a property list written directly in a resource dictionary.
+- **Built, before either and under every profile**: a value that fails only for bytes ISO 32000-2
+  Table D.3 gives no character, and is an RFC 3066 tag without them (`EN-GB` and a zero byte), is
+  written as that tag. Every character it keeps is the producer's, so no language is decided and no
+  loss is taken; the report and `xmpMM:History` name each (`doc/questions/A2645`, ADR 9814).
 - **Departure** — **B**. A malformed `/Lang` is ignorable by a reader; the document still renders
   and still archives. Narrowable declaratively by where the entry sits — depart for a structure
   element's `/Lang`, enforce the catalog's — which matches how much each one costs.

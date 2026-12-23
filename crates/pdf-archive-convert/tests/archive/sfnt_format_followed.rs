@@ -463,12 +463,12 @@ fn a_departure_inside_a_table_is_refused_by_its_page() {
 }
 
 #[test]
-fn a_program_decoded_only_in_part_that_no_face_replaces_is_refused_as_that() {
+fn a_program_decoded_only_in_part_that_no_page_shows_is_asked_about_as_that() {
     // ISO 32000-2 §9.9 embeds a program "as data contained in a PDF stream object", and a stream
     // cut inside a stored block hands over the front of one (ADR 2619). The page selects the font
     // and shows nothing in it, so no face is embedded in its place, and the directory the judge
-    // finds broken is where the bytes stop rather than one the producer wrote: the refusal says
-    // so, never naming the byte the data ran out at as the producer's departure.
+    // finds broken is where the bytes stop rather than one the producer wrote: the answer is the
+    // program's removal at its loss (ADR 9815), never a departure of the producer's.
     let whole = super::cut_program::zlib_stored(LIBERATION_SANS);
     let cut = whole.get(..4096).expect("the face is far longer");
     let source = Conforming {
@@ -503,15 +503,17 @@ fn a_program_decoded_only_in_part_that_no_face_replaces_is_refused_as_that() {
             .any(|judgement| judgement.id == ROW)
     );
     let (report, output) = convert(&source, target, Authorisations::default());
-    assert!(output.is_none(), "refused");
-    let Decision::Refused(because) = decision(&report, ROW) else {
-        panic!("{:?}", decision(&report, ROW));
-    };
     assert!(
-        because.sentence().contains("decodes only in part"),
-        "{because:?}"
+        output.is_none(),
+        "an unauthorised loss stops the conversion"
     );
-    assert!(because.cause().is_none(), "{because:?}");
+    assert_eq!(
+        decision(&report, ROW),
+        Decision::Unauthorised {
+            losses: Losses::one(Loss::UnshownDamagedProgram),
+            rewrite: Rewrite::SfntFontFormatFollowed
+        }
+    );
 }
 
 /// Where Liberation Sans's (1, 0) format 6 `cmap` subtable starts, and the `entryCount` it states.

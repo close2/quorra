@@ -95,7 +95,7 @@ use metadata::{
     prepare_properties, prepare_respellings, prepare_schema_descriptions, schema_packets,
     the_packet,
 };
-pub(super) use named_rewrites::NAMED_HERE;
+pub(super) use named_rewrites::{Kept, NAMED_HERE};
 
 /// The `parameters` field of that action.
 ///
@@ -163,13 +163,6 @@ const NO_PLACE_TO_RECORD_A_PRESS: &str = "taking a halftone's name, or an overpr
      DeviceCMYK mark was painted under, out of the file writes where each was stated into this \
      file's own xmpMM:History, and this document's XMP packet will not take that entry - so the \
      statement stays and no file is written (doc/adr/2693)";
-
-/// Why an annotation of the `hidden-on-hover` shape was not kept though a configuration answered
-/// the shape with `preserve` (ADR 8677).
-const NO_PLACE_TO_RECORD_HIDDEN_ON_HOVER: &str = "keeping an annotation whose ToggleNoView is \
-     set with NoView clear, and writing that bit clear, names it in this file's own \
-     xmpMM:History, and this document's XMP packet will not take that entry - so the annotation \
-     stays as it is and no file is written (doc/adr/8677)";
 
 /// Why an annotation of the `hidden-on-screen` shape was not kept though a configuration answered
 /// the shape with `preserve` (ADR 9848).
@@ -481,7 +474,8 @@ pub(super) struct Prepared {
     /// (`doc/adr/2693`).
     pub(super) halftone_names_recorded: Result<(), Because>,
     /// The rewrites of [`named_rewrites::NAMED_HERE`] whose entry the file's history names, and
-    /// whether it can (ADR 9278).
+    /// whether it can (ADR 9278). One that stands without its entry is in
+    /// [`Self::absent_from_the_history`] instead where the packet takes none.
     pub(super) named_rewrites: (BTreeSet<Rewrite>, Result<(), Because>),
     /// Whether the file's history can name each annotation whose appearance dictionary selected
     /// no stream and is written drawing nothing (ADR 7093).
@@ -655,6 +649,9 @@ pub(super) struct Prepared {
     /// get the remedy either, exactly as `doc/questions/A48`'s constructions do not. The permission
     /// and its condition are one thing.
     pub(super) recorded_provenance: bool,
+    /// The rewrites this conversion makes though the packet took no entry for them, each of which
+    /// the report names as absent from the file's own history (ADR 9818).
+    pub(super) absent_from_the_history: BTreeSet<Rewrite>,
     /// Whether pages appended from a derived file were licensed by that file's own output intent,
     /// which does not come across, so that the archive's intent licenses them (`doc/adr/2539`) —
     /// or a statement page lists pages not held, which no failed row's intent licenses
@@ -837,7 +834,7 @@ impl<'a> Destinations<'a> {
         failed: &BTreeSet<&'static str>,
         spare: &mut Spare,
     ) -> Self {
-        let replaced_destination = Self::replaced(plan, document, catalog, failed);
+        let replaced_destination = Self::replaced(plan, document, catalog, failed, spare);
         let restated_destination = Self::restated(document, catalog, failed);
         let intent = Self::intent(
             plan,
@@ -871,18 +868,19 @@ impl<'a> Destinations<'a> {
         }
     }
 
-    /// The destination profile written over one this reader does not draw through.
+    /// The destination profile written over one neither part admits.
     fn replaced(
         plan: &ArchivePlan,
         document: &Document,
         catalog: Option<&pdf_syntax::object::Dictionary>,
         failed: &BTreeSet<&'static str>,
+        spare: &mut Spare,
     ) -> Result<ReplacedDestination, Because> {
         match (
             wanted_by(failed, Rewrite::DestinationProfileReplaced),
             catalog,
         ) {
-            (true, Some(catalog)) => replaced_destination(plan, document, catalog),
+            (true, Some(catalog)) => replaced_destination(plan, document, catalog, spare),
             (true, None) => Err(Because::NotBuiltYet(NO_CATALOG)),
             (false, _) => Err(Because::NotBuiltYet(NOT_ASKED_FOR)),
         }
@@ -1787,7 +1785,7 @@ impl NamedLosses {
         // other than the identity is written into its `xmpMM:History` before it goes, and the
         // record is a condition of the removal (`doc/adr/1964`).
         let transfers = asked(wanted(Rewrite::IdentityTransferFunctionRemoved), || {
-            super::transfer::removal(document, input)
+            super::transfer::removal_as_asked(plan, document, input)
         });
         let transfer_history = transfers
             .as_ref()
@@ -2464,6 +2462,18 @@ impl Prepared {
             survey,
             ..
         } = surveyed;
+        // Whether a colour moves is what the pages drew, read once the survey is in hand.
+        let mut replaced_destination = replaced_destination;
+        if let Ok(replaced) = &mut replaced_destination
+            && let Some(rejected) = &mut replaced.rejected
+        {
+            rejected.settle(
+                document,
+                survey.as_ref(),
+                (plan.target, plan.authorised),
+                sites::inherited_copies_fit(document).is_ok(),
+            );
+        }
         let reads = Reads {
             plan,
             document,
@@ -2735,6 +2745,11 @@ impl Prepared {
             embedded_files.as_ref().ok(),
             signed_source,
             transfers.as_ref(),
+            replaced_destination
+                .as_ref()
+                .ok()
+                .and_then(|replaced| replaced.rejected.as_ref())
+                .filter(|rejected| rejected.filed),
             input,
             &mut spare,
         );
@@ -2804,9 +2819,33 @@ impl Prepared {
         // The rewrites named from the validator's own places, each a condition of its rewrite as
         // smoothing's entry is of its own; `/DefaultRGB` is taken only where it was built, so its
         // entry is asked of the construction rather than of the table alone (ADR 9278).
-        let named_rewrites = named_rewrites::entries(input, &failed, |rewrite| {
-            wanted(rewrite) && (rewrite != Rewrite::DefaultRgb || default_rgb.is_ok())
-        });
+        // A damaged font program no page shows text with leaves its descriptor, and the file's
+        // history names it as it names every loss (ADR 9278, ADR 9815).
+        let unshown_programs = super::unshown_programs::found(document, input, plan.target);
+        let mut named_rewrites = named_rewrites::entries(
+            input,
+            &failed,
+            |rewrite| wanted(rewrite) && (rewrite != Rewrite::DefaultRgb || default_rgb.is_ok()),
+            |id| super::languages::said_of(languages.as_ref().ok(), id),
+        );
+        // A destination profile this reader drew through is named before it leaves the intent (ADR
+        // 9816).
+        named_rewrites.extend(
+            replaced_destination
+                .as_ref()
+                .ok()
+                .and_then(|replaced| replaced.rejected.as_ref())
+                .map(|rejected| {
+                    (
+                        Rewrite::DestinationProfileReplaced,
+                        rejected.history(plan.target),
+                    )
+                }),
+        );
+        named_rewrites.extend(unshown_programs.history(plan.target).map(|entry| {
+            let removed = Rewrite::UnshownProgramRemoved;
+            (removed, format!("{}: {entry}", removed.describe()))
+        }));
         let named_rewrite_history: Vec<String> = named_rewrites
             .iter()
             .map(|(_, entry)| entry.clone())
@@ -2828,7 +2867,7 @@ impl Prepared {
         .collect();
         let SettledRepairs {
             integer_reals,
-            base_standard,
+            mut base_standard,
             damaged_data_history,
         } = SettledRepairs::of(
             &reads,
@@ -2839,6 +2878,10 @@ impl Prepared {
                 .as_ref()
                 .is_ok_and(|defined| !defined.at.is_empty()),
         );
+        // Section 5.1's log names the program's damage too, and its row costs the removal.
+        if let Ok(answered) = &mut base_standard {
+            answered.unshown_program_removed = !unshown_programs.is_empty();
+        }
         // The source's header, where it named no version ISO 32000-2 defines: the output's header
         // states the target's, and the record of what the producer wrote there is a condition of
         // writing it (`doc/adr/2558`, `doc/adr/2692`). Read off the source, not a structure this program rebuilt from it.
@@ -3034,10 +3077,35 @@ impl Prepared {
             .as_ref()
             .is_ok_and(|cleaned| cleaned.removed.is_empty());
         let default_cmyk = unless_recorded(default_cmyk, recorded_it, NO_PLACE_TO_RECORD);
-        let named_rewrites: BTreeSet<Rewrite> = named_rewrites
+        let mut named_rewrites: BTreeSet<Rewrite> = named_rewrites
             .into_iter()
             .map(|(rewrite, _)| rewrite)
             .collect();
+        // The rewrites that stand without their entry: refusing the document would cost its holder
+        // more than the entry does, and the report names each with the entry that is missing (ADR
+        // 9818).
+        let mut absent_from_the_history = BTreeSet::new();
+        if !recorded_it {
+            absent_from_the_history = named_rewrites
+                .extract_if(.., |rewrite| match rewrite {
+                    Rewrite::UnshownProgramRemoved | Rewrite::DestinationProfileReplaced => true,
+                    Rewrite::CatalogLanguageRestated | Rewrite::MarkedLanguagesRestated => {
+                        languages
+                            .as_ref()
+                            .is_ok_and(|restated| restated.keeps_every_tag(*rewrite))
+                    }
+                    _ => false,
+                })
+                .collect();
+            if hover_history.is_some() {
+                absent_from_the_history.insert(Rewrite::AnnotationFlagsByShape);
+            }
+            if transfers.as_ref().is_ok_and(|functions| {
+                !functions.costs_nothing() && functions.held_as_files(attached.as_ref().ok())
+            }) {
+                absent_from_the_history.insert(Rewrite::TransferFunctionRemoved);
+            }
+        }
         let named_rewrites_recorded = if named_rewrites.is_empty() || recorded_it {
             Ok(())
         } else {
@@ -3139,10 +3207,15 @@ impl Prepared {
             other => other,
         };
         // And for a transfer function: what it said is the one trace of it the archive keeps, so
-        // a packet that will not take the record withdraws the removal (`doc/adr/1964`). An
-        // identity-only removal records nothing and needs nothing taken.
+        // a packet that will not take the record withdraws the removal (`doc/adr/1964`), unless the
+        // archive holds each function as a file too. An identity-only removal records nothing and
+        // needs nothing taken.
         let transfers = match transfers {
-            Ok(functions) if !functions.costs_nothing() && !recorded_it => {
+            Ok(functions)
+                if !functions.costs_nothing()
+                    && !recorded_it
+                    && !functions.held_as_files(attached.as_ref().ok()) =>
+            {
                 Err(Because::NotBuiltYet(NO_PLACE_TO_RECORD_A_TRANSFER))
             }
             transfers => transfers,
@@ -3184,13 +3257,12 @@ impl Prepared {
             _ => Ok(()),
         };
         let overprint_modes_recorded = press_recorded(overprint_mode_history.as_ref());
-        // An annotation kept at the loss `hidden-on-hover` or `hidden-on-screen` is kept on the
-        // condition that the file's history names it, so a packet that will not take the entry
-        // refuses the flag rewrites (ADR 8677, ADR 9848).
+        // An annotation kept at the loss `hidden-on-screen` is shown on the condition that the
+        // file's history names it, so a packet that will not take the entry withdraws the flag
+        // rewrites, and the document is prepared again without the shape (ADR 9848). One kept at
+        // `hidden-on-hover` was drawn already and stays: the report says the history has no entry
+        // for it (ADR 9818).
         let hidden_annotations = match hidden_annotations {
-            Ok(_) if hover_history.is_some() && !recorded_it => {
-                Err(Because::NotBuiltYet(NO_PLACE_TO_RECORD_HIDDEN_ON_HOVER))
-            }
             Ok(_) if on_screen_history.is_some() && !recorded_it => {
                 Err(Because::NotBuiltYet(NO_PLACE_TO_RECORD_HIDDEN_ON_SCREEN))
             }
@@ -3287,6 +3359,7 @@ impl Prepared {
             cid_to_gid,
             font_maps,
             metrics: metrics.as_ref().ok(),
+            unshown_programs,
         };
         let owed = Owed::of(
             plan,
@@ -3369,6 +3442,7 @@ impl Prepared {
             decided_losses: provenance.decided.to_vec(),
             information,
             recorded_provenance,
+            absent_from_the_history,
             derived_pages_need_an_intent,
         }
     }
@@ -3379,6 +3453,17 @@ impl Prepared {
         self.fresh
             .as_ref()
             .is_ok_and(|fresh| fresh.packets.is_empty() && !fresh.respelled.is_empty())
+    }
+
+    /// The rewrite answering `id`, where it is one of ISO 19005-2 section 6.7.4's two rows and
+    /// every entry it failed at is the producer's own tag beside bytes Table D.3 leaves undefined,
+    /// so that the row loses nothing (ADR 9814).
+    pub(super) fn producers_language(&self, id: &str) -> Option<Rewrite> {
+        let (class, rewrite) = super::languages::answered(id)?;
+        self.languages
+            .as_ref()
+            .is_ok_and(|restated| restated.costs_nothing(class))
+            .then_some(rewrite)
     }
 
     /// Why `rewrite` is withdrawn for want of its `xmpMM:History` entry, where it is one of
@@ -3725,8 +3810,9 @@ impl Prepared {
                 .is_ok_and(|metrics| metrics.at.contains_key(&id))
     }
 
-    /// The four `/Default` constructions' objects, each a profile stream and an array naming it:
-    /// the `DeviceN` and the `ICCBased` `/DefaultCMYK`, the `/DefaultRGB` and the `/DefaultGray`.
+    /// The `/Default` constructions' objects, each a profile stream and an array naming it: the
+    /// `DeviceN` and the `ICCBased` `/DefaultCMYK`, the `/DefaultRGB`, the `/DefaultGray`, and the
+    /// one a rejected destination profile is moved to (ADR 9816).
     fn add_defaults(&self, out: &mut BTreeMap<ObjectId, Object>) {
         let defaults = [
             self.default_cmyk
@@ -3746,7 +3832,14 @@ impl Prepared {
                 .ok()
                 .map(|default| &default.written),
         ];
-        for (id, object) in defaults.into_iter().flatten().flatten() {
+        let moved = self
+            .replaced_destination
+            .as_ref()
+            .ok()
+            .and_then(|replaced| replaced.rejected.as_ref())
+            .and_then(|rejected| rejected.moved.as_ref())
+            .map(|moved| &moved.written);
+        for (id, object) in defaults.into_iter().chain([moved]).flatten().flatten() {
             out.insert(*id, object.clone());
         }
     }
@@ -3911,6 +4004,9 @@ pub(super) struct Owed {
     pub(super) compact_reals: Result<super::compact_reals::Restated, Because>,
     /// The CFF programs restated in Technical Note #5176's layout, or why one is not (ADR 7277).
     pub(super) compact_layout: Result<super::compact_layout::Followed, Because>,
+    /// The damaged font programs no page shows text with, which leave their descriptors (ADR
+    /// 9815); empty where there is none.
+    pub(super) unshown_programs: super::unshown_programs::Unshown,
     /// The Type 1 programs restated to follow Adobe Type 1 Font Format, or why one is not (ADR
     /// 7325).
     pub(super) type1_format: Result<super::type1_format::Followed, Because>,
@@ -4037,6 +4133,7 @@ impl Owed {
             cid_to_gid,
             font_maps,
             metrics,
+            unshown_programs,
         } = already;
         let TrueTypeRoutes {
             symbolic_encodings,
@@ -4096,6 +4193,7 @@ impl Owed {
             compact_reals: asked(wanted(Rewrite::CompactFontRealsRestated), || {
                 super::compact_reals::restated(document, input, metrics)
             }),
+            unshown_programs,
             // Prepared below, once the refiling it reads is.
             compact_layout: Err(Because::NotBuiltYet(NOT_ASKED_FOR)),
             type1_format: Err(Because::NotBuiltYet(NOT_ASKED_FOR)),
@@ -4191,6 +4289,7 @@ impl Owed {
                 substitutes,
                 metrics,
                 owed.cmap_restated.as_ref().ok(),
+                &owed.unshown_programs,
             )
         });
         owed.type1_format = asked(wanted(Rewrite::Type1FontFormatFollowed), || {
@@ -4201,6 +4300,7 @@ impl Owed {
                 substitutes,
                 metrics,
                 owed.cmap_restated.as_ref().ok(),
+                &owed.unshown_programs,
             )
         });
         owed.sfnt_format = asked(wanted(Rewrite::SfntFontFormatFollowed), || {
@@ -4211,6 +4311,7 @@ impl Owed {
                 substitutes,
                 metrics,
                 owed.cmap_restated.as_ref().ok(),
+                &owed.unshown_programs,
             )
         });
         owed.cid_keyed_programs = asked(wanted(Rewrite::CidKeyedProgramWritten), || {
@@ -4368,6 +4469,9 @@ pub(super) struct Already<'a> {
     /// What the metrics route writes, where it ran: a font program restated to follow its
     /// format's specification is made from it (ADRs 7277 and 7325).
     metrics: Option<&'a Metrics>,
+    /// The damaged font programs no page shows text with, found before the packet that records
+    /// them (ADR 9815).
+    unshown_programs: super::unshown_programs::Unshown,
 }
 
 /// The preparations that put a rendered TrueType font's codes on §9.6.5.4's route.
@@ -4390,7 +4494,8 @@ struct TrueTypeRoutes {
 ///
 /// Every one of them needs `pdf_archive::survey::Survey`, which walks each page's content
 /// streams — so the walk is made once where any of them is wanted and not at all where none is.
-const SURVEYED: [Rewrite; 17] = [
+const SURVEYED: [Rewrite; 18] = [
+    Rewrite::DestinationProfileReplaced,
     Rewrite::IntegerWrittenAsReal,
     Rewrite::InlineInterpolationOff,
     Rewrite::InlineFlateInsteadOfLzw,

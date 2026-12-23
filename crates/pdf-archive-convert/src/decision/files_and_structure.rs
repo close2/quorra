@@ -277,11 +277,25 @@ pub(super) const CONDITIONAL: &[(&str, Conditional)] = &[
     // A file whose every repair the whole-file rewrite leaves behind loses nothing; a damaged
     // stream restated is the loss `damaged-data-as-decoded` (ADR 3522), and an operator this
     // reader repaired, written out where the page draws the same, `content-as-drawn` (ADR 3558).
+    // A damaged font program no page shows text with is removed, `unshown-damaged-program` (ADR
+    // 9815).
     (
         "conformance/adheres-to-the-base-standard",
         Conditional::PerDocument(
-            Losses::one(Loss::DamagedDataAsDecoded).with(Loss::ContentAsDrawn),
+            Losses::one(Loss::DamagedDataAsDecoded)
+                .with(Loss::ContentAsDrawn)
+                .with(Loss::UnshownDamagedProgram),
         ),
+    ),
+    // A tag beside bytes Table D.3 gives no character is written as that tag and loses nothing;
+    // any other malformed entry states that the language is unknown (ADR 9814).
+    (
+        super::super::languages::CATALOG_SITE,
+        Conditional::PerDocument(Losses::one(Loss::LanguageIdentifier)),
+    ),
+    (
+        super::super::languages::MARKED_SITE,
+        Conditional::PerDocument(Losses::one(Loss::LanguageIdentifier)),
     ),
 ];
 

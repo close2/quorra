@@ -11,11 +11,18 @@
 //! (`pdf_model::structure::rfc_3066_language_tag`, the reading `pdf_archive`'s rows take; ADR 5709
 //! reads a part 2 row in the edition part 2 names).
 //!
-//! **What is written in its place is one of the two values that sentence admits.** Correcting a
-//! malformed tag — `en_US` to `en-US`, `EN-GB` with a stray byte after it to `EN-GB` — is this
-//! converter deciding what the producer meant, which `doc/questions/A48` forbids. So the loss
-//! answer writes the empty text string, §14.9.2.2's own statement that the language is unknown,
-//! and the `supply` answer writes the operator's tag. Neither *removes* the entry, and §14.9.2.3 is
+//! **A tag beside bytes that stand for no character is written as that tag** (`doc/adr/9814`,
+//! `doc/questions/A2645`). ISO 32000-2 §7.9.2.2 reads a text string without a Unicode prefix
+//! through `PDFDocEncoding`, and Annex D's Table D.3 gives some bytes no character: `EN-GB` with a
+//! byte 0 after it is the producer's `EN-GB` and a byte nobody can read. Every character the value
+//! keeps is the producer's, in the order written, so no language is decided here and no loss is
+//! taken. It is answered before a profile's `discard` or `supply`, which answer what is left.
+//!
+//! **What is written in any other's place is one of the two values that sentence admits.**
+//! Correcting a malformed tag — `en_US` to `en-US` — is this converter deciding what the producer
+//! meant, which `doc/questions/A48` forbids. So the loss answer writes the empty text string,
+//! §14.9.2.2's own statement that the language is unknown, and the `supply` answer writes the
+//! operator's tag. Neither *removes* the entry, and §14.9.2.3 is
 //! the reason: "If a structure element does not have a Lang entry, the element shall inherit its
 //! language from any parent element that has one", so a removal would assert the parent's
 //! language over text whose producer said something else. `doc/adr/2066` is the argument.
@@ -39,6 +46,8 @@ use pdf_syntax::{Document, Lexer, Token};
 
 use super::decision::Because;
 use super::hexadecimal::{self, Completed};
+use super::prepare::Kept;
+use super::rewrite::Rewrite;
 
 /// The catalog's half of section 6.7.4.
 pub(super) const CATALOG_SITE: &str = "logical-structure/catalog-language-identifier";
@@ -60,6 +69,9 @@ const MAX_OPERANDS: usize = 1 << 16;
 
 /// How many characters of a producer's value the report prints before cutting it.
 const STATED_SHOWN: usize = 64;
+
+/// How many different tags one `xmpMM:History` entry names before it says there are more.
+const MOST_TAGS: usize = 20;
 
 /// Why a site that failed has nothing this walk can restate.
 const NOTHING_TO_RESTATE: &str = "this document states a Lang entry that is not a language \
@@ -116,6 +128,9 @@ pub struct RestatedLanguage {
     pub stated: String,
     /// What the output states instead; empty is §14.9.2.2's *the language is unknown*.
     pub now: String,
+    /// How many bytes Table D.3 gives no character were left out, where [`Self::now`] is the
+    /// producer's own tag without them; 0 where it is the empty identifier or the operator's tag.
+    pub undefined_bytes: usize,
     /// Which site it answered.
     pub(super) class: Class,
     /// The content stream it stood in, where it stood in one.
@@ -130,6 +145,10 @@ impl RestatedLanguage {
             ("place".to_owned(), Value::text(self.place.clone())),
             ("stated".to_owned(), Value::text(self.stated.clone())),
             ("now".to_owned(), Value::text(self.now.clone())),
+            (
+                "undefined_bytes".to_owned(),
+                Value::count(self.undefined_bytes),
+            ),
         ])
     }
 }
@@ -139,17 +158,15 @@ impl RestatedLanguage {
 pub(super) struct Restated {
     /// The catalog, where its `/Lang` is restated.
     pub(super) catalog: Option<ObjectId>,
-    /// Per dictionary object, the entries whose `/Lang` is restated: `None` for the object's own,
-    /// `Some(name)` for the direct property list it files under that name.
-    pub(super) dictionaries: BTreeMap<ObjectId, BTreeSet<Option<Name>>>,
+    /// Per dictionary object, the entries whose `/Lang` is restated and what each becomes: `None`
+    /// for the object's own, `Some(name)` for the direct property list it files under that name.
+    pub(super) dictionaries: BTreeMap<ObjectId, BTreeMap<Option<Name>, Object>>,
     /// The content streams whose inline property lists are respelled, whole.
     pub(super) streams: BTreeMap<ObjectId, Object>,
     /// The content streams [`hexadecimal`] had already repaired, whose repair these carry too.
     pub(super) carries_hexadecimal: BTreeSet<ObjectId>,
     /// What the catalog's `/Lang` becomes.
     pub(super) catalog_value: Object,
-    /// What every other restated `/Lang` becomes.
-    pub(super) marked_value: Object,
     /// Each restated entry, for the report.
     pub(super) rows: Vec<RestatedLanguage>,
     /// Why the catalog's half cannot be carried out, where it cannot.
@@ -178,10 +195,77 @@ impl Restated {
         self
     }
 
+    /// Whether every restated entry of one class is the producer's own tag, so that the rewrite
+    /// loses nothing: a class with no entry answers `false`, because it has no answer at all.
+    pub(super) fn costs_nothing(&self, class: Class) -> bool {
+        let mut rows = self.rows.iter().filter(|row| row.class == class).peekable();
+        rows.peek().is_some() && rows.all(|row| row.undefined_bytes > 0)
+    }
+
+    /// [`Self::costs_nothing`] of the class one of the two language rewrites answers.
+    pub(super) fn keeps_every_tag(&self, rewrite: Rewrite) -> bool {
+        [CATALOG_SITE, MARKED_SITE]
+            .into_iter()
+            .filter_map(answered)
+            .any(|(class, answers)| answers == rewrite && self.costs_nothing(class))
+    }
+
+    /// What `xmpMM:History` adds to a class's entry about the values that stayed the producer's:
+    /// each tag written once, with how many entries state it (`doc/questions/A2645`).
+    ///
+    /// Bounded by the grammar rather than by a count: past [`MOST_TAGS`] different tags the rest
+    /// are counted.
+    fn producers_tags(&self, class: Class) -> Option<String> {
+        let mut tags: BTreeMap<&str, usize> = BTreeMap::new();
+        for row in self
+            .rows
+            .iter()
+            .filter(|row| row.class == class && row.undefined_bytes > 0)
+        {
+            let count = tags.entry(row.now.as_str()).or_default();
+            *count = count.saturating_add(1);
+        }
+        if tags.is_empty() {
+            return None;
+        }
+        let mut said = "; written as the producer's own tag without the bytes ISO 32000-2 Table \
+                        D.3 leaves undefined: "
+            .to_owned();
+        let named: Vec<String> = tags
+            .iter()
+            .take(MOST_TAGS)
+            .map(|(tag, count)| format!("{tag} at {count} entr(ies)"))
+            .collect();
+        said.push_str(&named.join(", "));
+        if tags.len() > MOST_TAGS {
+            said.push_str(", and more");
+        }
+        Some(said)
+    }
+
     /// How many entries of one class were restated.
     pub(super) fn places(&self, class: Class) -> usize {
         self.rows.iter().filter(|row| row.class == class).count()
     }
+}
+
+/// The class and the rewrite of one of section 6.7.4's two rows.
+pub(super) fn answered(id: &str) -> Option<(Class, Rewrite)> {
+    match id {
+        CATALOG_SITE => Some((Class::Catalog, Rewrite::CatalogLanguageRestated)),
+        MARKED_SITE => Some((Class::Marked, Rewrite::MarkedLanguagesRestated)),
+        _ => None,
+    }
+}
+
+/// What `xmpMM:History` says of the entries at `id` that stay the producer's own tag.
+pub(super) fn said_of(restated: Option<&Restated>, id: &str) -> Option<Kept> {
+    let (class, _) = answered(id)?;
+    let restated = restated?;
+    restated.producers_tags(class).map(|said| Kept {
+        everywhere: restated.costs_nothing(class),
+        said,
+    })
 }
 
 /// Whether a stated `/Lang` is a language identifier ISO 32000-1:2008, 14.9.2.2 defines.
@@ -196,6 +280,48 @@ fn is_identifier(stated: &Object) -> bool {
         }
         _ => false,
     }
+}
+
+/// The prefixes ISO 32000-2 §7.9.2.2 gives a UTF-16BE and a UTF-8 text string: one that opens with
+/// neither is read through `PDFDocEncoding`.
+const UNICODE_PREFIXES: [&[u8]; 2] = [b"\xFE\xFF", b"\xEF\xBB\xBF"];
+
+/// The producer's own language tag in a text string that is not an identifier only for bytes
+/// Table D.3 gives no character, and how many such bytes there are.
+///
+/// `None` for a value with any other fault. U+FFFD stands for each such byte in
+/// [`pdf_syntax::pdf_doc_encoded_string`]'s answer, and no byte the table defines reads as it.
+fn producers_tag(bytes: &[u8]) -> Option<(String, usize)> {
+    if UNICODE_PREFIXES
+        .iter()
+        .any(|prefix| bytes.starts_with(prefix))
+    {
+        return None;
+    }
+    tag_beside_undefined(&pdf_syntax::pdf_doc_encoded_string(bytes))
+}
+
+/// [`producers_tag`] over the text such a string reads as, which is what a finding names it by.
+pub(super) fn tag_beside_undefined(text: &str) -> Option<(String, usize)> {
+    let undefined = text
+        .chars()
+        .filter(|character| *character == char::REPLACEMENT_CHARACTER)
+        .count();
+    let tag: String = text
+        .chars()
+        .filter(|character| *character != char::REPLACEMENT_CHARACTER)
+        .collect();
+    (undefined > 0 && pdf_model::structure::rfc_3066_language_tag(&tag)).then_some((tag, undefined))
+}
+
+/// What one malformed entry becomes: the producer's own tag where [`producers_tag`] finds one, and
+/// `given` — the operator's tag or the empty identifier — otherwise, with the bytes left out.
+fn restated_as(stated: &Object, given: &str) -> (String, usize) {
+    match stated {
+        Object::String(bytes) => producers_tag(bytes),
+        _ => None,
+    }
+    .unwrap_or_else(|| (given.to_owned(), 0))
 }
 
 /// What the report prints of a stated value.
@@ -220,7 +346,6 @@ pub(super) fn restate(
 ) -> Restated {
     let mut out = Restated {
         catalog_value: Object::String(Arc::from(values.catalog.as_bytes())),
-        marked_value: Object::String(Arc::from(values.marked.as_bytes())),
         catalog: None,
         dictionaries: BTreeMap::new(),
         streams: BTreeMap::new(),
@@ -262,11 +387,14 @@ fn restate_the_catalog(document: &Document, values: Values<'_>, out: &mut Restat
     if stated.is_null() || is_identifier(&stated) {
         return;
     }
+    let (now, undefined_bytes) = restated_as(&stated, values.catalog);
     out.catalog = Some(at);
+    out.catalog_value = Object::String(Arc::from(now.as_bytes()));
     out.rows.push(RestatedLanguage {
         place: "the document catalog".to_owned(),
         stated: shown(&stated),
-        now: values.catalog.to_owned(),
+        now,
+        undefined_bytes,
         class: Class::Catalog,
         stream: None,
     });
@@ -333,14 +461,19 @@ fn restate_the_elements(
         if !stated.is_null() && !is_identifier(&stated) {
             match at {
                 Some(id) => {
-                    out.dictionaries.entry(id).or_default().insert(None);
+                    let (now, undefined_bytes) = restated_as(&stated, values.marked);
+                    out.dictionaries
+                        .entry(id)
+                        .or_default()
+                        .insert(None, Object::String(Arc::from(now.as_bytes())));
                     out.rows.push(RestatedLanguage {
                         place: format!(
                             "the structure element in object {} {}",
                             id.number, id.generation
                         ),
                         stated: shown(&stated),
-                        now: values.marked.to_owned(),
+                        now,
+                        undefined_bytes,
                         class: Class::Marked,
                         stream: None,
                     });
@@ -383,12 +516,12 @@ fn restate_the_property_lists(
         if spans.is_empty() {
             continue;
         }
-        let replacement = literal(values.marked.as_bytes());
         let mut written = Vec::with_capacity(data.len());
         let mut from = 0;
         for span in &spans {
             written.extend_from_slice(data.get(from..span.start).unwrap_or_default());
-            written.extend_from_slice(&replacement);
+            let (now, _) = span.becomes(values.marked);
+            written.extend_from_slice(&literal(now.as_bytes()));
             from = span.end;
         }
         written.extend_from_slice(data.get(from..).unwrap_or_default());
@@ -397,13 +530,15 @@ fn restate_the_property_lists(
             continue;
         };
         for span in spans {
+            let (now, undefined_bytes) = span.becomes(values.marked);
             out.rows.push(RestatedLanguage {
                 place: format!(
                     "a marked-content property list in the content stream in object {} {}",
                     id.number, id.generation
                 ),
+                now: now.to_owned(),
+                undefined_bytes,
                 stated: span.stated,
-                now: values.marked.to_owned(),
                 class: Class::Marked,
                 stream: Some(id),
             });
@@ -467,9 +602,12 @@ fn restate_named(
         if key.is_some_and(|id| !seen.lists.insert(id)) {
             continue;
         }
-        if !out.dictionaries.entry(id).or_default().insert(edit) {
+        let edits = out.dictionaries.entry(id).or_default();
+        if edits.contains_key(&edit) {
             continue;
         }
+        let (now, undefined_bytes) = restated_as(&stated, values.marked);
+        edits.insert(edit, Object::String(Arc::from(now.as_bytes())));
         out.rows.push(RestatedLanguage {
             place: format!(
                 "the property list {} named through /Properties, in object {} {}",
@@ -478,7 +616,8 @@ fn restate_named(
                 id.generation
             ),
             stated: shown(&stated),
-            now: values.marked.to_owned(),
+            now,
+            undefined_bytes,
             class: Class::Marked,
             stream: None,
         });
@@ -494,6 +633,17 @@ struct Span {
     end: usize,
     /// What the producer wrote, for the report.
     stated: String,
+    /// The producer's own tag in it, where [`producers_tag`] finds one.
+    own: Option<(String, usize)>,
+}
+
+impl Span {
+    /// What the value becomes, as [`restated_as`] says it, borrowed from the span or from `given`.
+    fn becomes<'a>(&'a self, given: &'a str) -> (&'a str, usize) {
+        self.own
+            .as_ref()
+            .map_or((given, 0), |(tag, undefined)| (tag.as_str(), *undefined))
+    }
 }
 
 /// One operand token, with its span, as much of it as [`malformed_inline`] needs.
@@ -592,6 +742,10 @@ fn lang_of_property_list(operands: &[(Operand, usize, usize)]) -> Option<Span> {
         };
         let (_, _, end) = operands.get(last)?;
         if key == b"Lang" {
+            let own = match value {
+                Operand::String(bytes) => producers_tag(bytes),
+                _ => None,
+            };
             let stated = match value {
                 Operand::String(bytes) => {
                     let text = pdf_syntax::text_string(bytes);
@@ -607,6 +761,7 @@ fn lang_of_property_list(operands: &[(Operand, usize, usize)]) -> Option<Span> {
                 start: *start,
                 end: *end,
                 stated,
+                own,
             });
         }
         index = last.saturating_add(1);
@@ -652,16 +807,16 @@ pub(super) fn apply(restated: &Restated, id: ObjectId, out: &mut Dictionary) -> 
     };
     let lang = || Name::new(&b"Lang"[..]);
     let mut changed = false;
-    for edit in edits {
+    for (edit, value) in edits {
         match edit {
             None => {
-                out.insert(lang(), restated.marked_value.clone());
+                out.insert(lang(), value.clone());
                 changed = true;
             }
             Some(name) => {
                 if let Some(Object::Dictionary(list)) = out.get_by_name(name) {
                     let mut list = list.clone();
-                    list.insert(lang(), restated.marked_value.clone());
+                    list.insert(lang(), value.clone());
                     out.insert(name.clone(), Object::Dictionary(list));
                     changed = true;
                 }

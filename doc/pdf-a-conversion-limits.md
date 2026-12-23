@@ -932,7 +932,7 @@ this file records the reading rather than assuming it.
   photographic negative).
 - **Default: report the transfer function's effect** — the converter can render the page both ways
   and say whether anything changed — and remove it only with that shown. Where it is the identity,
-  removal is silent and safe.
+  removal is silent and safe. A profile's `evidence` key asks for that drawing (ADR 9817).
 
 ### 4.9 Fonts that were never embedded — substitute, and say so
 

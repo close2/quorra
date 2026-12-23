@@ -23,6 +23,12 @@
 name = "no-data-loss"
 sentence = "No information is lost: it is kept, moved or written out on an appended page; a presentation loss is discarded and stated."
 default = "stop"
+
+# A damaged font program of a font no page shows text with (the loss `unshown-damaged-program`) stops
+# here: its removal draws nothing otherwise and takes the producer's bytes, which this profile keeps
+# or refuses over. No row states it, because a `stop` at the three font-format sites would also stop
+# the restatements there that lose nothing (ADR 9815, doc/questions/A2637).
+
 # A document whose trailer, catalog or page tree node states no page tree is written out as the
 # structure this viewer recovered, the loss `recovered-structure`: a catalog and one page tree node
 # listing the pages it found, each page the producer's (ADR 2502). The structure is how a reader
@@ -129,6 +135,14 @@ record = ["report", "history", "page"]
 # and refused by name where it would, so there is nothing to choose (ADR 9850). Keeping the producer's
 # profile as an attached file beside its replacement is a mitigation nothing here builds.
 
+# An output intent's destination profile ISO 19005 section 6.2.3 does not admit, through which this
+# viewer draws the page's device colours: written as the page's default colour space, so no colour
+# moves, and the intent names an admitted profile. A profile no ICCBased colour space may name (a class
+# ICC.1 does not define) would have to be replaced and the colours moved, the loss
+# `destination-profile-replaced`, and stops here (ADR 9816, doc/questions/A2659).
+[site."graphics/destination-profile-class-and-colour-space"]
+remedy = "preserve"
+
 [site."graphics/icc-profiles-carry-the-tags-a-permitted-edition-requires"]
 remedy = "supply"
 description = "This profile stated no description; this text was supplied when it was archived."
@@ -139,6 +153,8 @@ remedy = "supply"
 description = "This profile stated no description; this text was supplied when it was archived."
 copyright = "This profile stated no copyright information; this text was supplied when it was archived."
 
+# At 4f and 4e the function is kept as a file (doc/adr/9431), and each page it reached is drawn with it
+# and without it first; the report and xmpMM:History say what changed (doc/adr/9817).
 [site."graphics/no-transfer-function-in-a-graphics-state"]
 remedy = "stop"
 
@@ -332,6 +348,8 @@ remedy = "supply"
 role-map = { }
 unlisted = "stop"
 
+# A Lang that is a tag beside bytes that stand for no character is written as that tag, at no loss
+# (ADR 9814); any other malformed one stops until the operator states the language.
 [site."logical-structure/catalog-language-identifier"]
 remedy = "supply"
 language = ""
