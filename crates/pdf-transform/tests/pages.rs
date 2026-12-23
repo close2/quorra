@@ -676,3 +676,39 @@ fn a_carried_page_states_the_key_of_its_own_entry_in_the_output_s_parent_tree() 
         "{next} is not greater than the key {key} in use"
     );
 }
+
+/// ISO 32000-2 §7.7.3.4 gives a page the value "from an ancestor node in the page tree" where its
+/// own is absent, and an entry naming an undefined object is absent (§7.3.7). Both pages are
+/// turned by 270 degrees and cropped by their node; the written file has another node, and the
+/// pages stay so. A relative rotation starts from that 270.
+#[test]
+fn a_moved_page_keeps_what_its_ancestor_answered_for() {
+    let bytes = support::turned_by_an_ancestor();
+    let (_, moved) = edit(
+        &bytes,
+        vec![Edit::Move {
+            pages: range("2"),
+            to: 1,
+        }],
+    )
+    .expect("the move applies");
+    let moved = Document::open(moved).expect("it opens");
+    let pages = Pages::new(&moved);
+    for index in 0..2 {
+        let page = pages.get(index).expect("a page");
+        assert_eq!(page.rotate, 270, "page {index}");
+        assert_eq!(page.crop_box, [10.0, 10.0, 90.0, 90.0], "page {index}");
+    }
+
+    let (_, turned) = edit(
+        &bytes,
+        vec![Edit::Rotate {
+            angle: Angle::Relative(90),
+            pages: range("1"),
+        }],
+    )
+    .expect("the rotation applies");
+    let turned = Document::open(turned).expect("it opens");
+    let page = Pages::new(&turned).get(0).expect("a page");
+    assert_eq!(page.rotate, 0, "270 and a quarter turn more");
+}

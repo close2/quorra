@@ -17756,13 +17756,18 @@ fn decode_in_this_process() {
 /// A part 2 page drawing [`a_grey_jpx_with_opacity_off_the_baseline`] under `/DeviceGray` with
 /// the `/SMaskInData` code given.
 fn a_page_with_a_jpx_image_carrying_opacity(code: i64) -> Vec<u8> {
+    a_page_with_a_jpx_image_carrying_opacity_and(code, "")
+}
+
+/// [`a_page_with_a_jpx_image_carrying_opacity`], its image dictionary also holding `entries`.
+fn a_page_with_a_jpx_image_carrying_opacity_and(code: i64, entries: &str) -> Vec<u8> {
     let data = a_grey_jpx_with_opacity_off_the_baseline();
     Conforming {
         resources: "/XObject << /Im 6 0 R >>".to_owned(),
         binary_objects: vec![stream(
             &format!(
                 "/Type /XObject /Subtype /Image /Width 8 /Height 8 /ColorSpace /DeviceGray \
-                 /SMaskInData {code} /Filter /JPXDecode /Length {}",
+                 /SMaskInData {code} {entries} /Filter /JPXDecode /Length {}",
                 data.len()
             ),
             &data,
@@ -17898,11 +17903,19 @@ fn a_jpx_image_whose_data_carries_opacity_is_transcoded_with_a_soft_mask_image()
 }
 
 #[test]
-fn a_premultiplied_jpx_image_is_transcoded_with_a_matte_of_zero() {
-    // Table 87's SMaskInData 2 multiplied the colour by the opacity, which §11.6.5.2's
-    // pre-blending "c' = m + alpha x (c - m)" states with every component of the matte zero.
+fn a_premultiplied_jpx_image_is_transcoded_with_a_matte_of_its_zero_sample() {
+    // Table 87's SMaskInData 2 multiplied the samples by the opacity, which §11.6.5.2's
+    // pre-blending "c' = m + alpha x (c - m)" states with the matte the value a zero sample has:
+    // zero under DeviceGray's default /Decode, and one under [1 0].
+    for (entries, zero_sample) in [("", 0.0), ("/Decode [1 0]", 1.0)] {
+        premultiplied_matte_is(entries, zero_sample);
+    }
+}
+
+/// Transcodes the premultiplied fixture with `entries` in its dictionary and checks its matte.
+fn premultiplied_matte_is(entries: &str, zero_sample: f64) {
     decode_in_this_process();
-    let source = a_page_with_a_jpx_image_carrying_opacity(2);
+    let source = a_page_with_a_jpx_image_carrying_opacity_and(2, entries);
     let target = Target::Two(Level::B);
     let plan = plan_from(&keep_everything(), target);
     let (report, output) = convert_with_plan(&source, &plan);
@@ -17921,7 +17934,11 @@ fn a_premultiplied_jpx_image_is_transcoded_with_a_matte_of_zero() {
         .iter()
         .filter_map(pdf_syntax::Object::as_number)
         .collect();
-    assert_eq!(values, vec![0.0], "one DeviceGray component, zero");
+    assert_eq!(
+        values,
+        vec![zero_sample],
+        "one DeviceGray component, under {entries:?}"
+    );
 }
 
 #[test]

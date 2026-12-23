@@ -410,8 +410,14 @@ pub(crate) fn encode_query(query: &Query) -> Vec<u8> {
                 .bytes(json)
                 .optional(language.as_deref());
         }
-        Query::Consult { operation } => {
-            writer.u8(k::CONSULT).u8(operation_code(*operation));
+        Query::Consult {
+            operation,
+            in_place,
+        } => {
+            writer
+                .u8(k::CONSULT)
+                .u8(operation_code(*operation))
+                .u8(u8::from(*in_place));
         }
         // The inner question, whole, behind one byte. **A `Consented` inside a `Consented` is
         // not a shape the broker builds**, and the decoder refuses one rather than recursing —
@@ -494,6 +500,16 @@ pub(crate) fn decode_query(bytes: &[u8]) -> Result<Query, WireError> {
         },
         k::CONSULT => Query::Consult {
             operation: operation_of(reader.u8("an operation")?)?,
+            in_place: match reader.u8("whether it changes the document")? {
+                0 => false,
+                1 => true,
+                value => {
+                    return Err(WireError::Unrecognised {
+                        what: "whether it changes the document",
+                        value,
+                    });
+                }
+            },
         },
         k::CONSENTED => {
             let inner = decode_query(reader.bytes("the question consented to")?)?;
@@ -1058,8 +1074,8 @@ mod tests {
     use pdf_transform::attachments::AttachmentEntry;
 
     use super::{
-        Answer, Held, Query, WorkerError, decode_answer, decode_open, decode_query, decode_refusal,
-        encode_answer, encode_open, encode_query, encode_refusal,
+        Answer, Held, Operation, Query, WorkerError, decode_answer, decode_open, decode_query,
+        decode_refusal, encode_answer, encode_open, encode_query, encode_refusal,
     };
 
     /// Every question this build defines, out and back.
@@ -1078,6 +1094,14 @@ mod tests {
             Query::AttachmentInventory,
             Query::ExtractAttachment { ordinal: 2 },
             Query::Detach { ordinal: 3 },
+            Query::Consult {
+                operation: Operation::Assemble,
+                in_place: false,
+            },
+            Query::Consult {
+                operation: Operation::Assemble,
+                in_place: true,
+            },
             Query::Information,
             Query::MetadataStream,
             Query::Outline,

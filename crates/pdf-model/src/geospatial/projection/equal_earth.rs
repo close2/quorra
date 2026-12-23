@@ -6,9 +6,9 @@
 //! inverts that polynomial by the section's Newton iteration and returns from `β` by the series
 //! section 3.6.2 also prints, which needs no iteration.
 
-use std::f64::consts::FRAC_PI_2;
+use std::f64::consts::{FRAC_PI_2, PI};
 
-use super::{CONVERGED, LatLon, MAX_ITERATIONS, Projection};
+use super::{CONVERGED, LatLon, MAX_ITERATIONS, Projection, ROUNDING};
 use crate::geospatial::Refusal;
 
 /// The northing's polynomial in `θ`, `θ [1.340264 − 0.081106 θ² + θ⁶ (0.000893 + 0.003796 θ²)]`.
@@ -55,7 +55,9 @@ impl Projection {
     /// Section 3.7.4's reverse formulas, from the easting and northing less the false ones.
     ///
     /// A northing past the pole's has no `θ` whose `asin{2 sin(θ) / √3}` is a latitude; the
-    /// non-finite answer is refused by the caller.
+    /// non-finite answer is refused by the caller. An easting past the map's edge at its northing
+    /// gives a longitude more than half a turn from the central meridian, which no point of the
+    /// map has, and is refused here.
     pub(super) fn equal_earth(&self, x: f64, y: f64) -> Result<LatLon, Refusal> {
         let (r_q, _) = self.equal_earth_sphere();
         let target = y / r_q;
@@ -65,10 +67,13 @@ impl Projection {
             theta -= step;
             if step.abs() < CONVERGED {
                 let beta = (2.0 * theta.sin() / 3f64.sqrt()).asin();
+                let delta = 3f64.sqrt() * x * derivative(theta) / (2.0 * r_q * theta.cos());
+                if delta.abs() > PI + ROUNDING {
+                    return Err(self.outside());
+                }
                 return Ok(LatLon {
                     latitude: self.geodetic_of_authalic(beta),
-                    longitude: Self::get(self.parameters.origin_longitude)
-                        + 3f64.sqrt() * x * derivative(theta) / (2.0 * r_q * theta.cos()),
+                    longitude: Self::get(self.parameters.origin_longitude) + delta,
                 });
             }
         }

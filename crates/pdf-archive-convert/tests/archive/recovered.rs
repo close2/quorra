@@ -1906,3 +1906,69 @@ fn a_page_inherits_from_the_node_that_holds_it_whatever_its_parent_entry_names()
         }
     }
 }
+
+/// Page one of `source`, rebuilt for each target: its box, its rotation, and whether its
+/// resources hold the entry the first node hands down.
+fn page_one_of(source: &[u8]) -> Vec<([f32; 4], i32, bool)> {
+    TARGETS
+        .into_iter()
+        .map(|target| {
+            let (report, document, _) = recovered(source, target);
+            assert!(
+                conversion(&report).recovered_structure.is_some(),
+                "{target}"
+            );
+            let page = pdf_model::Pages::new(&document).get(0).expect("the page");
+            let held = page.resources.get("Properties").is_some();
+            (page.media_box, i32::from(page.rotate), held)
+        })
+        .collect()
+}
+
+#[test]
+fn a_page_two_nodes_hold_inherits_from_the_one_it_is_reached_through_first() {
+    // §7.7.3.4 gives a page the entries of "an ancestor node in the page tree". The root lists the
+    // page after the node that lists it too, so the reader comes to it below that node first, and
+    // draws it with that node's box, rotation and resources.
+    let source = file(
+        &[
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 1 /MediaBox [0 0 50 50] >>",
+            "<< /Type /Pages /Parent 2 0 R /Kids [4 0 R] /Count 1 /MediaBox [0 0 123 456] \
+             /Rotate 90 /Resources << /Properties << /Held 7 0 R >> >> >>",
+            "<< /Type /Page /Parent 3 0 R /Contents 6 0 R >>",
+            "<< /Type /Pages /Parent 2 0 R /Count 0 >>",
+            "<< /Length 0 >>\nstream\n\nendstream",
+            "<< /Kept true >>",
+        ],
+        "/Root 1 0 R",
+    );
+    for page in page_one_of(&source) {
+        assert_eq!(page, ([0.0, 0.0, 123.0, 456.0], 90, true));
+    }
+}
+
+#[test]
+fn a_direct_page_inherits_from_the_node_it_is_written_in_and_not_another_that_holds_one() {
+    // The first page is written in object 3's `/Kids` and names object 5, which holds a direct
+    // page of its own. The reader came down through object 3, so its entries are the page's. The
+    // node with no `/Kids` is what has the source rebuilt.
+    let source = file(
+        &[
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R 5 0 R 4 0 R] /Count 2 >>",
+            "<< /Type /Pages /Parent 2 0 R /Kids [<< /Type /Page /Parent 5 0 R \
+             /Contents 6 0 R >>] /Count 1 /MediaBox [0 0 123 456] /Rotate 90 \
+             /Resources << /Properties << /Held 7 0 R >> >> >>",
+            "<< /Type /Pages /Parent 2 0 R /Count 0 >>",
+            "<< /Type /Pages /Parent 2 0 R /Kids [<< /Type /Page /Parent 5 0 R \
+             /Contents 6 0 R >>] /Count 1 /MediaBox [0 0 9 9] /Resources << >> >>",
+            "<< /Length 0 >>\nstream\n\nendstream",
+            "<< /Kept true >>",
+        ],
+        "/Root 1 0 R",
+    );
+    for page in page_one_of(&source) {
+        assert_eq!(page, ([0.0, 0.0, 123.0, 456.0], 90, true));
+    }
+}

@@ -704,6 +704,24 @@ fn atanh(x: f64) -> f64 {
     0.5 * ((1.0 + x) / (1.0 - x)).ln()
 }
 
+/// How far past its bound a ratio or an angle may be by `f64`'s rounding alone, a point on the
+/// map's own edge being a point of the map.
+const ROUNDING: f64 = 1e-12;
+
+/// A reverse formula's sine or cosine, which is within ±1 where the grid point is on the disc an
+/// equal-area azimuthal carries the whole earth to, and is not a number where the point is off it:
+/// [`Projection::inverse`] refuses the answer that follows, where a clamp would give every such
+/// point the origin's antipode.
+fn on_disc(ratio: f64) -> f64 {
+    if ratio.abs() > 1.0 + ROUNDING {
+        f64::NAN
+    } else {
+        // not a repair: a rounding guard on a ratio already checked to be within ±1, not a file
+        // value.
+        ratio.clamp(-1.0, 1.0)
+    }
+}
+
 /// Guidance Note 7-2 section 1.2's wrap of a longitude into −π..π.
 ///
 /// The section states it for a longitude's difference from the origin's (λ − λO), which is what
@@ -2060,6 +2078,52 @@ mod tests {
                 projection.method.name()
             );
         }
+    }
+
+    /// The whole earth is a disc of radius `2 Rq` on the Lambert Azimuthal Equal Area and lies
+    /// within half a turn of the central meridian on Equal Earth. A grid point past either edge is
+    /// no point of the earth, and is refused; the edge itself is answered.
+    #[test]
+    fn a_grid_point_off_an_equal_area_map_is_refused() {
+        let wgs84 = Ellipsoid::new(6_378_137.0, 298.257_223_563).expect("WGS 84's");
+        let from = |latitude: f64| Parameters {
+            origin_latitude: Some(latitude.to_radians()),
+            origin_longitude: Some(0.0),
+            false_easting: Some(0.0),
+            false_northing: Some(0.0),
+            ..Parameters::default()
+        };
+        for (method, latitude) in [
+            (Method::LambertAzimuthalEqualArea, 90.0),
+            (Method::LambertAzimuthalEqualArea, 45.0),
+            (Method::LambertAzimuthalEqualAreaSpherical, 45.0),
+        ] {
+            let map = projection(method, wgs84, from(latitude));
+            assert_eq!(
+                map.inverse(0.0, 2.0e7),
+                Err(Refusal::OutsideDomain {
+                    method: method.name()
+                }),
+                "{} from {latitude}",
+                method.name()
+            );
+            assert!(map.inverse(0.0, 1.2e7).is_ok(), "{}", method.name());
+        }
+        let equal_earth = projection(Method::EqualEarth, wgs84, from(0.0));
+        assert_eq!(
+            equal_earth.inverse(1.5e7, 7.5e6),
+            Err(Refusal::OutsideDomain {
+                method: Method::EqualEarth.name()
+            })
+        );
+        let edge = equal_earth
+            .forward(at(67f64.to_radians(), std::f64::consts::PI))
+            .expect("the map's edge");
+        assert!(
+            equal_earth
+                .inverse(edge.easting, edge.northing)
+                .is_ok_and(|answer| (answer.longitude.abs() - std::f64::consts::PI).abs() < 1e-9)
+        );
     }
 
     #[test]

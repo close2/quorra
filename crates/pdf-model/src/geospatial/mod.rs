@@ -504,8 +504,17 @@ impl Geospatial {
             return Ok(Displayed::Geographic(position));
         };
         let system = self.coordinate_system.as_ref().ok_or(Refusal::NotStated)?;
-        if display.wkt.is_none() && display.epsg.is_some() && display.epsg == system.epsg {
-            // The same code names the same system; nothing needs reading to know that.
+        let by_code = |system: &CoordinateSystem| {
+            system
+                .epsg
+                .filter(|_| system.wkt.is_none() && !system.projected)
+        };
+        if let Some(code) = by_code(display)
+            && by_code(system) == Some(code)
+        {
+            // The same code names the same system; nothing needs reading to know that. Of a
+            // projected one it still has to be read, to give the position as its easting and
+            // northing, and a `/WKT` beside a code is what is read of the two.
             return Ok(Displayed::Geographic(position));
         }
         let (to, projected) = match display.reference_system()? {
@@ -1104,6 +1113,66 @@ mod tests {
                 "{file}: {back:?}"
             );
         }
+    }
+
+    /// Table 269's `/DCS` is "[a] projected or geographic coordinate system that shall be used for
+    /// the display of position values", so a projected one shows an easting and a northing whether
+    /// or not its code is the `/GCS`'s own. EPSG 25832's origin is 500 000 m east on the equator at
+    /// 9° E.
+    #[test]
+    fn a_projected_display_system_of_the_same_code_shows_its_grid() {
+        let by_code = CoordinateSystem {
+            wkt: None,
+            ..utm_32n()
+        };
+        let geospatial = Geospatial {
+            coordinate_system: Some(by_code.clone()),
+            display_system: Some(by_code),
+            ..Geospatial::default()
+        };
+        let shown = geospatial
+            .display(GeographicPosition {
+                latitude: 0.0,
+                longitude: 9.0,
+            })
+            .expect("one system");
+        assert!(
+            matches!(
+                shown,
+                Displayed::Projected { easting, northing, .. }
+                    if (easting - 500_000.0).abs() < 1e-6 && northing.abs() < 1e-6
+            ),
+            "{shown:?}"
+        );
+    }
+
+    /// One datum known by its name is one datum however far a producer wrote its inverse
+    /// flattening out: WGS 84's to ten decimals beside `/EPSG 4326`'s nine.
+    #[test]
+    fn a_known_datum_s_figure_rounded_differently_is_the_same_datum() {
+        let position = GeographicPosition {
+            latitude: 48.2,
+            longitude: 16.37,
+        };
+        let geospatial = Geospatial {
+            coordinate_system: Some(CoordinateSystem {
+                projected: false,
+                epsg: None,
+                wkt: Some(
+                    r#"GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["WGS_1984",6378137,298.2572235630016]],PRIMEM["Greenwich",0],UNIT["Degree",0.017453292519943295]]"#
+                        .to_owned(),
+                ),
+            }),
+            display_system: Some(CoordinateSystem {
+                projected: false,
+                epsg: Some(4326),
+                wkt: None,
+            }),
+            ..Geospatial::default()
+        };
+        let shown = geospatial.display_position(position).expect("one datum");
+        assert!((shown.latitude - position.latitude).abs() < 1e-12);
+        assert!((shown.longitude - position.longitude).abs() < 1e-12);
     }
 
     #[test]

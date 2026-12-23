@@ -32,8 +32,8 @@
 //! information"; a Flate copy has no channel for it, so the transcode creates that image as an
 //! object of its own — `DeviceGray` as Table 143 requires, at the opacity channel's own depth — and
 //! names it in `/SMask`. Code 2's colour was multiplied by the opacity, which §11.6.5.2's
-//! pre-blending states as a `/Matte` of the space's zero, the redaction writer's construction
-//! (ADR 1277, ADR 1412).
+//! pre-blending states as a `/Matte` of the colour a zero sample has, the redaction writer's
+//! construction (ADR 1277, ADR 1412).
 //!
 //! The depth is the codestream's: where every component has one depth that Table 87 can state,
 //! the samples are written at it and the dictionary's `/Decode` is carried as it stood; otherwise
@@ -144,7 +144,8 @@ const TWO_SOFT_MASKS: &str = "a JPEG 2000 image outside the JPX baseline states 
 
 /// Why a premultiplied image in an `Indexed` space is not transcoded.
 const PREMULTIPLIED_INDICES: &str = "a JPEG 2000 image outside the JPX baseline states \
-     SMaskInData 2 over an Indexed space or one whose components do not reach zero, so \
+     SMaskInData 2 over an Indexed space or one whose components do not reach the value a zero \
+     sample has, so \
      \u{a7}11.6.5.2's Matte, which states the pre-blending in the parent's own components, has no \
      value that says what the multiplication did";
 
@@ -778,7 +779,7 @@ fn soft_mask_for(
     Ok(match samples.opacity.as_deref() {
         Some(opacity) => {
             let matte = if samples.premultiplied {
-                Some(zero_matte(document, dict, samples.components)?)
+                Some(zero_sample_matte(document, dict, samples)?)
             } else {
                 None
             };
@@ -791,18 +792,20 @@ fn soft_mask_for(
     })
 }
 
-/// §11.6.5.2's `/Matte` for Table 87's code 2: the parent space's zero in every component.
+/// §11.6.5.2's `/Matte` for Table 87's code 2: the value a zero sample has in each component.
 ///
 /// The pre-blending formula is `c′ = m + α × (c − m)`, computed "using actual colour component
-/// values, with the effects of the Filter and Decode transformations already performed", so a
-/// multiplication by the opacity alone is the matte whose every component is zero — which this
-/// tree's own reading of code 2 undoes in those same values. Table 144 requires the matte's numbers
-/// to be "valid colour components in that colour space", so a space one of whose components does
-/// not reach zero, and an `Indexed` space whose indices no opacity can have multiplied, are refused.
-fn zero_matte(
+/// values, with the effects of the Filter and Decode transformations already performed". Code 2
+/// multiplied the *samples* (§7.4.9), and §8.9.5.2's map takes a sample `s` to
+/// `Dmin + s × (Dmax − Dmin)`, so the multiplied sample's value is `Dmin + α × (c − Dmin)`: the
+/// matte is each component's `Dmin`, which is zero under every device space's default `/Decode`.
+/// Table 144 requires the matte's numbers to be "valid colour components in that colour space", so
+/// a `/Decode` starting outside the space's range, and an `Indexed` space whose indices no opacity
+/// can have multiplied, are refused.
+fn zero_sample_matte(
     document: &Document,
     dict: &Dictionary,
-    components: usize,
+    samples: &JpxSamples,
 ) -> Result<Vec<f32>, Because> {
     let space = pdf_model::colour::ColourSpace::parse(
         document,
@@ -810,14 +813,18 @@ fn zero_matte(
         &Dictionary::new(),
     )
     .ok_or(Because::NotBuiltYet(PREMULTIPLIED_INDICES))?;
-    let reaches_zero = (0..components).all(|component| {
+    let matte: Vec<f32> = samples.decode.iter().map(|(least, _)| *least).collect();
+    let valid = matte.iter().enumerate().all(|(component, value)| {
         let (low, high) = space.component_range(component);
-        low <= 0.0 && high >= 0.0
+        (low..=high).contains(value)
     });
-    if matches!(space, pdf_model::colour::ColourSpace::Indexed { .. }) || !reaches_zero {
+    if matches!(space, pdf_model::colour::ColourSpace::Indexed { .. })
+        || matte.len() != samples.components
+        || !valid
+    {
         return Err(Because::NotBuiltYet(PREMULTIPLIED_INDICES));
     }
-    Ok(vec![0.0; components])
+    Ok(matte)
 }
 
 /// The soft-mask image Table 87 has a processor create from the codestream's opacity channel,

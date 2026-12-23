@@ -23,6 +23,11 @@
 //! a page with no tagged content, as the last child of the structure tree root's only element,
 //! or of the root where it has several.
 //!
+//! **The namespace the element is in** is one of §14.8.6.1's two, because Table 368's types are
+//! defined there and nowhere else: the parent's where the parent states one of the two or none,
+//! and the PDF 2.0 one otherwise, since a producer's own namespace need not map `Annot` to
+//! anything (ADR 9696).
+//!
 //! **The language of what a person typed** — the annotation's `/Contents` — is stated on the new
 //! element as `/Lang` where the writer was told it, and where what the element would otherwise
 //! inherit says something else: ISO 32000-2 §14.9.2.2 makes an element's `/Lang` "the natural
@@ -142,13 +147,12 @@ pub fn file_annotation(
     // Every read is done: from here on the filing cannot fail.
     let element_id = take(next);
     let leaf_id = parent_tree.get("Kids").map(|_| take(next));
-    let mut element = new_element(
-        &annot,
-        (parent_id != root_id).then_some(&parent),
-        parent_id,
-        page,
-        annotation,
-    );
+    let namespace = if parent_id == root_id {
+        Namespacing::default()
+    } else {
+        namespace_beside(&parent, &root, &resolve, next)
+    };
+    let mut element = new_element(&annot, namespace.stated, parent_id, page, annotation);
     if let Some(language) = language {
         element.insert(
             name("Lang"),
@@ -165,6 +169,10 @@ pub fn file_annotation(
         root = parent;
     } else {
         replacements.insert(parent_id, Object::Dictionary(parent));
+    }
+    if let Some((id, dictionary, namespaces)) = namespace.added {
+        replacements.insert(id, Object::Dictionary(dictionary));
+        root.insert(name("Namespaces"), Object::Array(namespaces.into()));
     }
     if let Some(id) = parent_tree_id {
         replacements.insert(id, Object::Dictionary(parent_tree));
@@ -240,8 +248,10 @@ const MAX_CLIMB: usize = 64;
 /// The anchor and its parent, climbed out of the groupings whose children Annex L's Table L.2
 /// names one by one — a table and its rows and sections, a list and its items, a table of
 /// contents and its items, ruby and warichu — none of which lists `Annot`, `Link` or `Form` among
-/// a row's or an item's children. The element then becomes the next sibling of the whole
-/// grouping, the closest place to the content that the annex admits.
+/// a row's or an item's children, and out of `MathML`, whose own schema (§14.8.6.3) says what an
+/// element of it holds and names none of the three. The element then becomes the next sibling of
+/// the whole grouping, the closest place to the content that the annex admits; for a formula that
+/// is a child of the `Formula` element around the `math`.
 fn out_of_fixed_groupings(
     document: &Document,
     dict_of: &dyn Fn(ObjectId) -> Option<Dictionary>,
@@ -249,7 +259,7 @@ fn out_of_fixed_groupings(
     mut element: ObjectId,
     mut parent: ObjectId,
 ) -> (ObjectId, ObjectId) {
-    use crate::structure::StandardType as T;
+    use crate::structure::{Nonstandard, StandardType as T};
     let Some(tree) = crate::structure::Tree::of(document) else {
         return (element, parent);
     };
@@ -259,20 +269,19 @@ fn out_of_fixed_groupings(
         }
         let Some(dict) = dict_of(parent) else { break };
         let fixed = matches!(
-            tree.standard_role(document, &dict),
-            Some(
-                T::Table
-                    | T::TableRow
-                    | T::TableHead
-                    | T::TableBody
-                    | T::TableFoot
-                    | T::List
-                    | T::ListItem
-                    | T::TableOfContents
-                    | T::TableOfContentsItem
-                    | T::Ruby
-                    | T::Warichu
-            )
+            tree.mapped_role(document, &dict).standard,
+            Ok(T::Table
+                | T::TableRow
+                | T::TableHead
+                | T::TableBody
+                | T::TableFoot
+                | T::List
+                | T::ListItem
+                | T::TableOfContents
+                | T::TableOfContentsItem
+                | T::Ruby
+                | T::Warichu)
+                | Err(Nonstandard::MathMl)
         );
         let Some(grand) = dict
             .get("P")
@@ -336,12 +345,86 @@ fn next_key(
     }
 }
 
-/// The new element: Table 368's type, Table 358's object reference as its `/K`, and the parent's
-/// namespace where the parent is an element that states one — Table 368's three types are in
-/// both standard namespaces, and a child in its parent's namespace is what Annex L reads.
+/// What the new element says of its namespace, and what the structure tree root gains for it.
+#[derive(Default)]
+struct Namespacing {
+    /// The element's `/NS`; with none, it is in the default standard structure namespace.
+    stated: Option<Object>,
+    /// The namespace dictionary to write where the document has none for PDF 2.0, and the root's
+    /// `/Namespaces` with it added.
+    added: Option<(ObjectId, Dictionary, Vec<Object>)>,
+}
+
+/// The namespace a child of `parent` states so that Table 368's type is a standard one there.
+///
+/// ISO 32000-2 §14.8.6.2:
+///
+/// > In a tagged PDF, all structure elements shall be in at least one of the standard structure
+/// > namespaces or in a namespace identified in 14.8.6.3
+///
+/// `Annot`, `Link` and `Form` are in both standard namespaces, so a parent in either — by its
+/// `/NS`, or by stating none — is followed. A parent in any other namespace is not: its
+/// `/RoleMapNS` maps the names its producer used, and `MathML` defines none of the three. The
+/// element is then in PDF 2.0's, through the dictionary the root's `/Namespaces` already lists or
+/// a new one added to that array, which Table 354 makes required once an element names one.
+fn namespace_beside(
+    parent: &Dictionary,
+    root: &Dictionary,
+    resolve: &dyn Fn(&Object) -> Object,
+    next: &mut u32,
+) -> Namespacing {
+    use crate::structure::{DEFAULT_STANDARD_NAMESPACE, STANDARD_NAMESPACE_2_0};
+    let named = |space: &Object| {
+        resolve(space)
+            .as_dict()
+            .and_then(|space| space.get("NS"))
+            .map(resolve)
+            .and_then(|uri| uri.as_string().map(pdf_syntax::text_string))
+    };
+    let following = |space: &Object| Namespacing {
+        stated: Some(space.clone()),
+        added: None,
+    };
+    let Some(own) = parent
+        .get("NS")
+        .filter(|own| !matches!(resolve(own), Object::Null))
+    else {
+        return Namespacing::default();
+    };
+    if named(own)
+        .is_some_and(|uri| uri == DEFAULT_STANDARD_NAMESPACE || uri == STANDARD_NAMESPACE_2_0)
+    {
+        return following(own);
+    }
+    let mut namespaces = match root.get("Namespaces").map(resolve) {
+        Some(Object::Array(items)) => items.to_vec(),
+        _ => Vec::new(),
+    };
+    // Table 355 makes `/NS` an indirect reference, so an entry written directly cannot be named.
+    if let Some(listed) = namespaces.iter().find(|space| {
+        space.as_reference().is_some() && named(space).as_deref() == Some(STANDARD_NAMESPACE_2_0)
+    }) {
+        return following(listed);
+    }
+    let id = take(next);
+    let mut dictionary = Dictionary::new();
+    dictionary.insert(name("Type"), Object::Name(name("Namespace")));
+    dictionary.insert(
+        name("NS"),
+        Object::String(STANDARD_NAMESPACE_2_0.as_bytes().to_vec().into()),
+    );
+    namespaces.push(Object::Reference(id));
+    Namespacing {
+        stated: Some(Object::Reference(id)),
+        added: Some((id, dictionary, namespaces)),
+    }
+}
+
+/// The new element: Table 368's type, Table 358's object reference as its `/K`, and the namespace
+/// [`namespace_beside`] answered.
 fn new_element(
     annot: &Dictionary,
-    parent: Option<&Dictionary>,
+    namespace: Option<Object>,
     parent_id: ObjectId,
     page: ObjectId,
     annotation: ObjectId,
@@ -353,8 +436,8 @@ fn new_element(
     let mut element = Dictionary::new();
     element.insert(name("Type"), Object::Name(name("StructElem")));
     element.insert(name("S"), Object::Name(name(structure_type(annot))));
-    if let Some(namespace) = parent.and_then(|parent| parent.get("NS")) {
-        element.insert(name("NS"), namespace.clone());
+    if let Some(namespace) = namespace {
+        element.insert(name("NS"), namespace);
     }
     element.insert(name("P"), Object::Reference(parent_id));
     element.insert(name("Pg"), Object::Reference(page));

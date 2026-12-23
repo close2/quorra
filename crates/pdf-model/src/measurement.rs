@@ -1637,6 +1637,27 @@ fn geospatial(document: &Document, dict: &Dictionary) -> Geospatial {
         })
     };
     let bounds = pairs(document, dict, "Bounds");
+    let mut geographic = pairs(document, dict, "GPTS");
+    let mut local = pairs(document, dict, "LPTS");
+    // The two arrays are paired by position, so an index either states unreadably goes from both:
+    // dropped from one alone, every later point would be matched with its neighbour's.
+    for (here, there) in geographic.iter_mut().zip(&mut local) {
+        if here.is_none() || there.is_none() {
+            (*here, *there) = (None, None);
+        }
+    }
+    if [&bounds, &geographic, &local]
+        .into_iter()
+        .any(|points| points.iter().any(Option::is_none))
+    {
+        // The site is the whole file: a measure dictionary is read without its object.
+        document.record_repair(
+            &crate::repair::MEASUREMENT_ENTRY_UNUSABLE,
+            pdf_syntax::Site::WholeFile,
+        );
+    }
+    let read = |points: Vec<Option<[f64; 2]>>| points.into_iter().flatten().collect::<Vec<_>>();
+    let bounds = read(bounds);
     Geospatial {
         bounds: if bounds.is_empty() {
             // Table 269's stated default: "a rectangle describing the full unit square".
@@ -1647,8 +1668,8 @@ fn geospatial(document: &Document, dict: &Dictionary) -> Geospatial {
         coordinate_system: system("GCS"),
         display_system: system("DCS"),
         display_units: display_units(document, dict),
-        geographic_points: pairs(document, dict, "GPTS"),
-        local_points: pairs(document, dict, "LPTS"),
+        geographic_points: read(geographic),
+        local_points: read(local),
         projected_matrix: matrix(document, dict),
     }
 }
@@ -1674,7 +1695,10 @@ fn display_units(document: &Document, dict: &Dictionary) -> Option<[String; 3]> 
 /// Pairwise unconditionally, because the one condition under which two of them are triples is a
 /// 3D or `RichMedia` annotation's `/GEO`, which this module never reads — see
 /// [`Geospatial::geographic_points`].
-fn pairs(document: &Document, dict: &Dictionary, key: &str) -> Vec<[f64; 2]> {
+///
+/// A pair holding something that is no number keeps its place as `None`, because Table 269 pairs
+/// `/LPTS` with `/GPTS` by position.
+fn pairs(document: &Document, dict: &Dictionary, key: &str) -> Vec<Option<[f64; 2]>> {
     let value = document.get_key(dict, key);
     let Some(array) = value.as_array() else {
         return Vec::new();
@@ -1684,7 +1708,7 @@ fn pairs(document: &Document, dict: &Dictionary, key: &str) -> Vec<[f64; 2]> {
         .0
         .iter()
         .take(MAX_POINTS)
-        .filter_map(|pair| {
+        .map(|pair| {
             Some([
                 document.resolve(pair.first()?).as_number()?,
                 document.resolve(pair.get(1)?).as_number()?,
@@ -2629,6 +2653,48 @@ mod tests {
         let page = crate::Pages::new(&doc).get(0).expect("a page");
         let viewports = Viewports::read(&doc, &page.dict);
         assert_eq!(viewports.distance((10.0, 10.0), (20.0, 20.0)), None);
+    }
+
+    /// Table 269's `/LPTS`: "each number pair is the unit square object position corresponding to
+    /// the geospatial position in the GPTS array". A pair that is no pair of numbers leaves the
+    /// others where they are, each against its own, and is recorded.
+    #[test]
+    fn an_unreadable_registration_point_goes_with_the_point_it_is_paired_with() {
+        for (geographic, local) in [
+            ("51 0 null null 52 1 52 0", "0 0 0 1 1 1 1 0"),
+            ("51 0 51 1 52 1 52 0", "0 0 (a) 1 1 1 1 0"),
+        ] {
+            let measure = format!(
+                "<< /Type /Measure /Subtype /GEO /GCS << /Type /GEOGCS /EPSG 4326 >> \
+                 /GPTS [{geographic}] /LPTS [{local}] >>"
+            );
+            let doc = document(&[
+                "<< /Type /Catalog /Pages 2 0 R >>",
+                "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792] >>",
+                "<< /Type /Page /Parent 2 0 R /VP [4 0 R] >>",
+                "<< /Type /Viewport /BBox [0 0 10 10] /Measure 5 0 R >>",
+                &measure,
+            ]);
+            let page = crate::Pages::new(&doc).get(0).expect("a page");
+            let viewports = Viewports::read(&doc, &page.dict);
+            let Some(Measure::Geospatial(geospatial)) = &viewports.viewports[0].measure else {
+                panic!("a geospatial measure");
+            };
+            assert_eq!(
+                geospatial.registration(),
+                [
+                    ([51.0, 0.0], [0.0, 0.0]),
+                    ([52.0, 1.0], [1.0, 1.0]),
+                    ([52.0, 0.0], [1.0, 0.0]),
+                ],
+                "{geographic} beside {local}"
+            );
+            assert!(
+                doc.repair_classes()
+                    .iter()
+                    .any(|class| class.name == "model/measurement-entry-unusable")
+            );
+        }
     }
 
     /// A `GEO` subtype is recorded as itself rather than read as a rectilinear system.

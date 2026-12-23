@@ -335,3 +335,44 @@ fn five_channels_under_a_declared_device_n_space_are_all_colour() {
         );
     }
 }
+
+/// Table 87's `/SMaskInData` 2 says the samples were multiplied by the opacity, so they are what is
+/// divided by it, before §8.9.5.2's `/Decode` map.
+///
+/// One grey sample of 64 under an opacity of 128 was 127.5 of 255 before the multiplication, and
+/// under `/Decode [1 0]` that is a grey of one half, whose opacity the raster carries beside it.
+/// Dividing the mapped value instead gives (1 − 64 / 255) / 0.502, which is past white.
+#[test]
+fn a_premultiplied_sample_is_divided_before_the_decode_map() {
+    if let Err(error) = pdf_sandbox::Sandbox::shared().confinement() {
+        panic!("the sandboxed image decoder is not available: {error}");
+    }
+    let (grey, opacity) = (vec![64u64; 64], vec![128u64; 64]);
+    let file = pdf_jpx_write::jp2(
+        (8, 8),
+        pdf_jpx_write::Colour::Greyscale,
+        &[pdf_jpx_write::Plane {
+            depth: 8,
+            samples: &grey,
+        }],
+        Some((
+            pdf_jpx_write::Plane {
+                depth: 8,
+                samples: &opacity,
+            },
+            pdf_jpx_write::Opacity::Premultiplied,
+        )),
+    )
+    .expect("one grey plane and its opacity fit");
+    let (raster, unsupported) = render(image_fixture_of(
+        &file,
+        "/ColorSpace /DeviceGray /Decode [1 0] /SMaskInData 2",
+        &[],
+    ));
+    assert!(unsupported.is_empty(), "{unsupported:?}");
+    let drawn = centre(&raster);
+    assert!(
+        drawn.iter().all(|value| value.abs_diff(127) <= 1),
+        "{drawn:?}"
+    );
+}

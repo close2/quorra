@@ -35,7 +35,7 @@ use crate::repair;
 /// `a_thousand_level_tree_keeps_its_order` test walks one at that depth) and far past any tree a
 /// producer writes on purpose. A tree deeper than this is not read as though it had fewer pages:
 /// the lookups fall back to the declarations' scan, and [`Pages::found_by_scanning`] says so.
-const MAX_TREE_DEPTH: usize = 1024;
+pub(crate) const MAX_TREE_DEPTH: usize = 1024;
 
 /// Most nodes visited while looking for one page.
 ///
@@ -436,6 +436,21 @@ pub enum MediaBoxSubstitution {
     /// enum's own vocabulary said the only two ways to fail were absence and malformation, and
     /// the case §7.9.5's NOTE describes went through both tests and out the other side. ADR 0410.
     Empty,
+}
+
+/// Whether `value`, resolved, is one this reader takes for the inheritable entry `key` of Table 31,
+/// rather than reading on to an ancestor's.
+///
+/// The predicate [`Inherited::overlay`] applies through its four readings, without their log: a
+/// writer that moves a page asks it (`crate::page_tree_edit::inheritance`), and what a writer asks
+/// is not a repair of the page.
+pub(crate) fn supplies_attribute(document: &Document, key: &str, value: &Object) -> bool {
+    match key {
+        "Resources" => value.as_dict().is_some(),
+        "MediaBox" | "CropBox" => rectangle(document, value).is_some_and(has_area),
+        "Rotate" => value.as_integer().is_some(),
+        _ => false,
+    }
 }
 
 /// Reads a four-number rectangle, normalising the corner order.

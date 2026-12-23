@@ -155,6 +155,42 @@ fn a_fresh_copy_of_a_signed_document_states_no_signature() {
     assert!(!copy.unsigning.leaves_signatures());
 }
 
+/// ISO 32000-2 §7.3.10: "[a]ny object in a PDF file may be labelled as an indirect object", and
+/// Table 226 asks a direct `/T` or `/FT` of nobody. A signed field whose name or type is one is
+/// the same field, so its signature is found and removed as any other's.
+#[test]
+fn a_signed_field_whose_name_or_type_is_indirect_is_unsigned() {
+    for (field, indirect) in [
+        (&b"<< /FT /Sig /T 6 0 R /V 5 0 R >>"[..], &b"(Sig1)"[..]),
+        (b"<< /FT 6 0 R /T (Sig1) /V 5 0 R >>", b"/Sig"),
+    ] {
+        let bytes = assemble(
+            &[
+                b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] /SigFlags 3 >> >>",
+                b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>",
+                field,
+                b"<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached \
+                  /ByteRange [0 10 20 30] /Contents <00000000> >>",
+                indirect,
+            ],
+            "/Root 1 0 R",
+        );
+        let document = Document::open(bytes).expect("the signed document opens");
+        let unsigning = Unsigning::of(&document);
+        assert_eq!(
+            unsigning.signed(),
+            [SignedField {
+                name: "Sig1".to_owned(),
+                removed: true,
+            }],
+            "{}",
+            String::from_utf8_lossy(field)
+        );
+        assert!(unsigning.fields().contains(&id(4)));
+    }
+}
+
 /// An unsigned document's copy says it removed nothing.
 #[test]
 fn a_fresh_copy_of_an_unsigned_document_removes_nothing() {

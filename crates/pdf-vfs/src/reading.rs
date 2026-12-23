@@ -6,6 +6,7 @@
 
 use pdf_transform::Consulted;
 
+use crate::consent::Subject;
 use crate::error::VfsError;
 use crate::inventory::{attachments, extract_images, locate_in, metadata_stream, width};
 use crate::layout::{Generator, Kind, Route};
@@ -71,12 +72,20 @@ impl Vfs {
             // refusal such a path earns is the layout's own and is unrelated to policy.
             return Ok(Consulted::Proceed);
         };
-        let consulted = match current.ask(&Query::Consult { operation })? {
+        // A write and a deletion are done to the mounted document; a read makes another file.
+        let in_place = verb != Verb::Read;
+        let consulted = match current.ask(&Query::Consult {
+            operation,
+            in_place,
+        })? {
             Answer::Consulted(consulted) => consulted,
             other => return Err(VfsError::Worker(mismatch(&other, "a consultation"))),
         };
         if matches!(consulted, Consulted::Ask { .. }) {
-            current.worker.putting(operation);
+            current.worker.putting(Subject {
+                operation,
+                in_place,
+            });
         } else {
             current.worker.nothing_outstanding();
         }

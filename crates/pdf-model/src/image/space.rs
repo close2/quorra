@@ -245,6 +245,34 @@ impl Decode {
             .unwrap_or(0.0)
     }
 
+    /// What a sample that fell between two whole ones means: §8.9.5.2's map is linear, so the value
+    /// stands as far between theirs as the sample does.
+    ///
+    /// Only division makes such a sample: a colour multiplied by an opacity and undone here
+    /// (§7.4.9) was whole before the producer rounded it, and rounding it again would move the
+    /// colour by up to half a level.
+    pub(super) fn value_between(&self, component: usize, sample: f64) -> f32 {
+        let below = sample.floor();
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a quotient of two samples, held to the raster's highest one"
+        )]
+        let at = below as usize;
+        let low = f64::from(self.value(component, at));
+        let share = sample - below;
+        if share <= 0.0 {
+            return self.value(component, at);
+        }
+        let high = f64::from(self.value(component, at.saturating_add(1)));
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "it lies between two `f32` values of the table"
+        )]
+        let value = (high - low).mul_add(share, low) as f32;
+        value
+    }
+
     /// The same, quantised to an eight-bit channel.
     pub(super) fn channel(&self, component: usize, raw: usize) -> u8 {
         self.channels

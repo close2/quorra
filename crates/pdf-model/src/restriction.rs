@@ -847,6 +847,54 @@ pub fn asserted(
     )
 }
 
+/// [`asserted`] of an operation whose result is this document, updated, rather than another file
+/// written beside it.
+///
+/// **The one operation the two differ on is [`Operation::Assemble`]**, because it is the one that
+/// is performed both ways. A split leaves the signed bytes where they were, and no level of
+/// §12.8.2.2's Table 257 speaks to it. A page taken out of the document, put into it or replaced
+/// in it by §7.5.6's incremental update is a change to the document, and neither form filling, a
+/// page template, signing nor an annotation — so all three levels withhold it, exactly as they
+/// withhold [`Operation::Modify`], and it is asked of them as that. §12.8.2.2's first level:
+///
+/// > No changes to the document shall be permitted; any change to the document shall invalidate
+/// > the signature.
+///
+/// §7.6.4.2's Table 22 is asked as [`asserted`] asks it, of bit 11, which names inserting and
+/// deleting pages and grants them "even if bit 4 is clear" (ADR 9695).
+#[must_use]
+pub fn asserted_in_place(document: &Document, operation: Operation) -> Vec<Restriction> {
+    let mut out = if operation == Operation::Assemble {
+        certified(document, Operation::Modify)
+    } else {
+        Vec::new()
+    };
+    out.extend(asserted_of(document, operation, None, None));
+    out
+}
+
+/// What the two certification sources assert against `operation`.
+fn certified(document: &Document, operation: Operation) -> Vec<Restriction> {
+    let mut out = Vec::new();
+    if let Some(level) = pdf_signature::signature::permissions(document).doc_mdp
+        && !certification_permits(level, operation)
+    {
+        out.push(Restriction::Certified { level });
+    }
+    // §12.7.5.5's Table 236 `/P` next, and beside the entry above rather than beside the field
+    // lock it shares a dictionary with: both state a permission over the whole document in the
+    // same three levels, and the `/P`'s own words put them in one regime — "[i]f MDP permission
+    // is already in effect … the number shall specify permissions less than or equal to the
+    // permissions already in effect". Each refuses on its own, which is §12.8.6's composition
+    // rule: a permission needs every handler that speaks to it (ADR 1156).
+    if let Some(level) = pdf_signature::signature::field_lock_permissions(document)
+        && !certification_permits(level, operation)
+    {
+        out.push(Restriction::LockPermission { level });
+    }
+    out
+}
+
 /// [`asserted`] of a field named as a field tree holds its name, which a host hands back from an
 /// answer: the name's text is made only where a signature's lock lists fields to compare it with
 /// (ADR 4933).
@@ -863,22 +911,7 @@ fn asserted_of(
     // could not change the answer would be on the launch path. [`certification_binds`] is the
     // operation half of [`certification_permits`]'s first arm, and a test holds the two together.
     if certification_binds(operation) {
-        if let Some(level) = pdf_signature::signature::permissions(document).doc_mdp
-            && !certification_permits(level, operation)
-        {
-            out.push(Restriction::Certified { level });
-        }
-        // §12.7.5.5's Table 236 `/P` next, and beside the entry above rather than beside the field
-        // lock it shares a dictionary with: both state a permission over the whole document in the
-        // same three levels, and the `/P`'s own words put them in one regime — "[i]f MDP permission
-        // is already in effect … the number shall specify permissions less than or equal to the
-        // permissions already in effect". Each refuses on its own, which is §12.8.6's composition
-        // rule: a permission needs every handler that speaks to it (ADR 1156).
-        if let Some(level) = pdf_signature::signature::field_lock_permissions(document)
-            && !certification_permits(level, operation)
-        {
-            out.push(Restriction::LockPermission { level });
-        }
+        out.extend(certified(document, operation));
     }
     if let Some(permissions) = document.permissions()
         && let Some(restriction) = withheld(permissions, operation)
@@ -1018,7 +1051,8 @@ const fn certification_binds(operation: Operation) -> bool {
 /// document* — and a split leaves the signed bytes exactly where they were and writes a
 /// different file beside them. What the new file does or does not carry of the certification is
 /// its own question and not this one; Table 22's bit 11 is where a document says it does not
-/// want its pages taken apart, and that bit is read.
+/// want its pages taken apart, and that bit is read. Pages assembled *into this document* are the
+/// other reading, and [`asserted_in_place`] asks it.
 fn certification_permits(level: Modification, operation: Operation) -> bool {
     match operation {
         // And neither is *processing* one: §12.11.6 decides whether the document is opened at
@@ -1257,6 +1291,13 @@ pub fn decide(
     annotation: Option<pdf_syntax::ObjectId>,
 ) -> Verdict {
     level.verdict(asserted_of(document, operation, field, annotation))
+}
+
+/// [`decide`] for an operation whose result is this document, updated: [`asserted_in_place`] and
+/// then [`Level::verdict`], at the same level the host set for the operation.
+#[must_use]
+pub fn decide_in_place(level: Level, document: &Document, operation: Operation) -> Verdict {
+    level.verdict(asserted_in_place(document, operation))
 }
 
 #[cfg(test)]

@@ -1109,6 +1109,155 @@ fn names_anything(value: &pdf_syntax::Object) -> bool {
     }
 }
 
+/// The one page an import added, as the window draws it and as the saved file holds it.
+///
+/// The two are one page, and Table 31's geometry is part of what was shown.
+fn drawn_and_saved(document: &Document, view: &ViewState) -> [pdf_model::page::Page; 2] {
+    let drawn = view
+        .appended_page(document, &pdf_model::Pages::new(document), 0)
+        .expect("the page is drawn");
+    let written = view.save(document).expect("the fixture can take an update");
+    assert_eq!(written.unwritten_pages, 0);
+    let reread = Document::open(written.bytes).expect("the written file opens");
+    let pages = pdf_model::Pages::new(&reread);
+    let saved = pages
+        .get(pages.len().saturating_sub(1))
+        .expect("the last page");
+    [drawn, saved]
+}
+
+/// The form with a template, its root node stating a rotation and a crop its own page sets aside.
+fn form_under_a_turned_root() -> String {
+    String::from_utf8(form_with_a_template())
+        .expect("the fixture is ASCII")
+        .replace(
+            "/Kids [3 0 R] /Count 1",
+            "/Kids [3 0 R] /Count 1 /Rotate 90 /CropBox [0 0 50 50]",
+        )
+        .replace(
+            "/MediaBox [0 0 200 100]",
+            "/MediaBox [0 0 200 100] /CropBox [0 0 200 100] /Rotate 0",
+        )
+}
+
+/// ISO 32000-2 §7.7.3.4: "If the attribute is optional and no inherited value is specified, the
+/// default value shall be used." A §12.7.7 template has no `/Parent`, so one stating no `/Rotate`
+/// and no `/CropBox` is upright on its whole medium, on screen and in the file, whatever the node
+/// it is written under states.
+#[test]
+fn a_saved_template_page_is_not_turned_or_cropped_by_the_tree_it_joins() {
+    let document = Document::open(rebuild(&form_under_a_turned_root(), ""))
+        .expect("the fixture is a valid PDF");
+    let mut view = ViewState::of(&document);
+    let data = FormsData::read(&fdf(
+        "<< /Pages [ << /Templates [ << /TRef << /Name (blank) >> >> ] >> ] >>",
+    ))
+    .expect("an FDF catalog");
+    assert_eq!(view.import(&document, &data).pages, 1);
+    for page in drawn_and_saved(&document, &view) {
+        assert_eq!(page.rotate, 0);
+        assert_eq!(page.crop_box, [0.0, 0.0, 300.0, 150.0]);
+    }
+}
+
+/// The same for a template of a second file, whose tree is not this one either.
+#[test]
+fn a_saved_page_of_another_file_is_not_turned_by_the_tree_it_joins() {
+    let document = Document::open(rebuild(&form_under_a_turned_root(), ""))
+        .expect("the fixture is a valid PDF");
+    let library = Document::open(library("elsewhere")).expect("the second file is a valid PDF");
+    let view = supplied(&document, &library);
+    for page in drawn_and_saved(&document, &view) {
+        assert_eq!(page.rotate, 0);
+        assert_eq!(page.crop_box, [0.0, 0.0, 160.0, 30.0]);
+    }
+}
+
+/// §7.7.3.4's inheritance runs up `/Parent`, and a page §12.7.7's `/Pages` tree names has one: it
+/// is shown added as it is shown where it stands, turned and measured by its node.
+#[test]
+fn an_added_page_of_the_tree_keeps_what_it_inherits() {
+    let form = String::from_utf8(form_with_a_template())
+        .expect("the fixture is ASCII")
+        .replace("<< /Templates <<", "<< /Pages <<")
+        .replace(
+            "/Kids [3 0 R] /Count 1",
+            "/Kids [3 0 R 8 0 R] /Count 2 /Rotate 90 /MediaBox [0 0 300 150]",
+        )
+        .replace(
+            "/Type /Template /MediaBox [0 0 300 150]",
+            "/Type /Page /Parent 2 0 R",
+        );
+    assert!(form.contains("<< /Pages <<") && form.contains("/Type /Page /Parent 2 0 R /R"));
+    let document = Document::open(rebuild(&form, "")).expect("the fixture is a valid PDF");
+    let mut view = ViewState::of(&document);
+    let data = FormsData::read(&fdf(
+        "<< /Pages [ << /Templates [ << /TRef << /Name (blank) >> >> ] >> ] >>",
+    ))
+    .expect("an FDF catalog");
+    assert_eq!(view.import(&document, &data).pages, 1);
+    for page in drawn_and_saved(&document, &view) {
+        assert_eq!(page.rotate, 90);
+        assert_eq!(page.media_box, [0.0, 0.0, 300.0, 150.0]);
+    }
+}
+
+/// ISO 32000-2 §7.7.3.3's Table 31 makes `/UserUnit` "the size of default user space units", so a
+/// page of unit 2 carried without it is half as wide; and `/TrimBox` is "the intended dimensions
+/// of the finished page after trimming", which the page alone states.
+#[test]
+fn a_page_of_another_file_keeps_its_unit_and_its_boundaries() {
+    let document = Document::open(form_with_a_template()).expect("the fixture is a valid PDF");
+    let sized = String::from_utf8(library("elsewhere"))
+        .expect("the fixture is ASCII")
+        .replace(
+            "/MediaBox [0 0 160 30]",
+            "/MediaBox [0 0 160 30] /UserUnit 2 /TrimBox [5 5 155 25]",
+        );
+    let library = Document::open(rebuild(&sized, "")).expect("the second file is a valid PDF");
+    let view = supplied(&document, &library);
+    for page in drawn_and_saved(&document, &view) {
+        assert_eq!(page.user_unit.to_bits(), 2.0_f32.to_bits());
+        assert_eq!(page.trim_box, [5.0, 5.0, 155.0, 25.0]);
+    }
+}
+
+/// Two templates on one page make the first one's page, so its unit is the page's.
+#[test]
+fn a_page_two_templates_serve_keeps_the_first_one_s_unit() {
+    let form = String::from_utf8(form_with_a_template())
+        .expect("the fixture is ASCII")
+        .replace(
+            "/Type /Template /MediaBox [0 0 300 150]",
+            "/Type /Template /UserUnit 2 /MediaBox [0 0 300 150]",
+        );
+    let document = Document::open(rebuild(&form, "")).expect("the fixture is a valid PDF");
+    let mut view = ViewState::of(&document);
+    let data = FormsData::read(&fdf(
+        "<< /Pages [ << /Templates [ << /TRef << /Name (blank) >> >> \
+         << /TRef << /Name (blank) >> >> ] >> ] >>",
+    ))
+    .expect("an FDF catalog");
+    assert_eq!(view.import(&document, &data).pages, 1);
+    for page in drawn_and_saved(&document, &view) {
+        assert_eq!(page.user_unit.to_bits(), 2.0_f32.to_bits());
+    }
+}
+
+/// `document`'s view after an import whose one template is in a second file, and that file handed
+/// over.
+fn supplied(document: &Document, library: &Document) -> ViewState {
+    let mut view = ViewState::of(document);
+    let data = FormsData::read(&fdf(
+        "<< /Pages [ << /Templates [ << /TRef << /Name (stamp) /F (library.pdf) >> >> ] >> ] >>",
+    ))
+    .expect("an FDF catalog");
+    view.import(document, &data);
+    let outcome = view.supply_named_pages(document, "library.pdf", library);
+    assert_eq!(outcome.pages, 1, "{:?}", outcome.refused);
+    view
+}
+
 /// A second PDF whose §12.7.7 `/Templates` tree names one page, for Table 253's `/F` to point at.
 ///
 /// Its template's `/Resources` name the font by **reference**, which is the entry that makes the

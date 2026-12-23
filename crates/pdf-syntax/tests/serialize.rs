@@ -24,12 +24,14 @@
 
 use std::fmt::Write as _;
 
-use pdf_syntax::linearize::{LinearizeError, Plan, serialize_linearized};
+use pdf_syntax::linearize::{
+    LinearizeError, Plan, serialize_linearized, serialize_linearized_encrypted,
+};
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
 use pdf_syntax::serialize::{
     Assembly, AssemblyError, Form, ObjectStreams, Options, SerializeError, Streams, serialize,
 };
-use pdf_syntax::{Document, Limits, Version};
+use pdf_syntax::{Document, Limits, Protection, SystemEntropy, Version};
 
 /// Assembles a file out of object bodies, with a §7.5.4 classic cross-reference table.
 ///
@@ -1003,5 +1005,75 @@ fn a_linearised_assembly_holding_a_real_section_7_3_3_cannot_spell_is_refused() 
                 "{value} {form:?}: {refused:?}"
             );
         }
+    }
+}
+
+/// Table 21's `/EncryptMetadata` "[i]ndicates whether the document-level metadata stream (see
+/// 14.3.2, "Metadata streams") shall be encrypted", and a file stating `false` is read so. A
+/// linearised file renumbers its objects (§F.3), and the stream left in the clear is still the one
+/// its catalog names: a page's own metadata stream is encrypted, and both read back.
+#[test]
+fn a_linearised_file_leaves_the_document_s_own_metadata_in_the_clear() {
+    const DOCUMENT_S: &str = "<x:xmpmeta>the document</x:xmpmeta>";
+    const PAGE_S: &str = "<x:xmpmeta>page two</x:xmpmeta>";
+    let metadata = |packet: &str| {
+        format!(
+            "<< /Type /Metadata /Subtype /XML /Length {} >>\nstream\n{packet}\nendstream",
+            packet.len()
+        )
+    };
+    let source = open(file_of(
+        &[
+            "<< /Type /Catalog /Pages 2 0 R /Metadata 5 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << >> >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << >> \
+             /Metadata 6 0 R >>",
+            &metadata(DOCUMENT_S),
+            &metadata(PAGE_S),
+        ],
+        "/ID [<0102> <0304>]",
+    ));
+    for form in [Form::Table, Form::Stream] {
+        let mut assembly = Assembly::new(vec![&source]);
+        copy_whole(&mut assembly, &source, 6);
+        let page = |number| {
+            assembly
+                .copied(0, ObjectId::new(number, 0))
+                .expect("the page was copied")
+        };
+        let plan = Plan {
+            pages: vec![page(3), page(4)],
+            first_page: 0,
+        };
+        let mut bytes = Vec::new();
+        serialize_linearized_encrypted(
+            &assembly,
+            Version { major: 2, minor: 0 },
+            Options::new(form),
+            &plan,
+            &Protection {
+                encrypt_metadata: false,
+                ..Protection::owner_only("owner")
+            },
+            &mut SystemEntropy,
+            &mut bytes,
+        )
+        .expect("the assembly writes");
+        let states = |packet: &str| {
+            bytes
+                .windows(packet.len())
+                .any(|window| window == packet.as_bytes())
+        };
+        assert!(states(DOCUMENT_S), "{form:?}: the document's is readable");
+        assert!(!states(PAGE_S), "{form:?}: the page's is encrypted");
+
+        let read = open(bytes.clone());
+        let catalog = read.catalog().expect("a catalog");
+        let stream = read.get_key(&catalog, "Metadata");
+        let packet = read
+            .decoded_stream_data(stream.as_stream().expect("a metadata stream"))
+            .expect("it decodes");
+        assert_eq!(&packet[..], DOCUMENT_S.as_bytes(), "{form:?}");
     }
 }

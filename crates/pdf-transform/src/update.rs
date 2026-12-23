@@ -78,7 +78,9 @@
 //!
 //! The ancestors it would inherit from are the *incoming* document's and are not coming with it,
 //! so the value is written onto the page — the same flattening `merge::build_page` does, for the
-//! same clause.
+//! same clause. The ancestors it *gains* are this document's, so where the incoming tree stated
+//! nothing and this one states a value, the default the page had is written too
+//! ([`pdf_model::page_tree_edit::state_defaults`], ADR 9693).
 //!
 //! **What an in-place insertion cannot carry, it refuses or names.** A rewrite reconciles the
 //! document-level constructs because it is building a catalog; an update is not, so:
@@ -143,14 +145,14 @@ use std::collections::BTreeMap;
 use pdf_model::Pages;
 use pdf_model::page_label::PageLabels;
 use pdf_model::page_tree_edit::{
-    Splice, SpliceError, ancestry, count_of, kids_of, node_with, splice_into_tree,
+    Splice, SpliceError, ancestry, count_of, inheritance, kids_of, node_with, splice_into_tree,
+    state_defaults,
 };
 use pdf_model::pdfua::{self, Unshown};
 use pdf_model::xmp;
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId, Stream};
 use pdf_syntax::{Document, Version, text_string};
 
-use crate::merge::inherited;
 use crate::pattern::{Fill, Pattern};
 use crate::{Origin, Output, Refusal, Report, Sinks, Warning};
 
@@ -253,9 +255,6 @@ const TRAPPED: [&str; 3] = ["True", "False", "Unknown"];
 /// (article beads by `/N`, replies by `/IRT`, actions by `/Next`) is carried whole however long
 /// it is, and the map of carried objects is what ends a cycle (review 2500's W13, ADR 8831).
 const MAX_NESTING: usize = 257;
-
-/// The four entries Table 31 marks inheritable, which §7.7.3.3 makes a closed list.
-const INHERITABLE: [&str; 4] = ["Resources", "MediaBox", "CropBox", "Rotate"];
 
 /// Runs the verb.
 ///
@@ -975,7 +974,7 @@ fn carry_pages(
     let mut replacements: BTreeMap<ObjectId, Object> = BTreeMap::new();
     let mut stripped = Vec::new();
     for (index, (source, target)) in ids.iter().zip(&placed).enumerate() {
-        let (built, unstructured) = build_page(incoming, &mut carry, *source, parent)?;
+        let (built, unstructured) = build_page(document, incoming, &mut carry, *source, parent)?;
         if unstructured {
             stripped.push(index.saturating_add(1));
         }
@@ -1274,11 +1273,13 @@ fn refuse_widget(document: &Document, at: usize, page: usize, id: ObjectId) -> R
 }
 
 /// One carried page: the source's dictionary, `/Parent` renamed, §7.7.3.4's inheritance
-/// flattened onto it, §14.7.5.4's key stripped, and every reference in it carried.
+/// flattened onto it and kept from being answered by `document`'s own tree, §14.7.5.4's key
+/// stripped, and every reference in it carried.
 ///
 /// The second half of the answer says whether a `/StructParents` was stripped, so that the loss
 /// is counted rather than assumed.
 fn build_page(
+    document: &Document,
     incoming: &Document,
     carry: &mut Carry<'_>,
     source: ObjectId,
@@ -1315,14 +1316,11 @@ fn build_page(
     }
     // §7.7.3.4's inheritance, flattened: the ancestors these would be inherited from are the
     // incoming document's page tree, which is not coming with the page.
-    for key in INHERITABLE {
-        if out.get(key).is_some() {
-            continue;
-        }
-        if let Some(value) = inherited(incoming, source, key) {
-            out.insert(Name::new(key.as_bytes()), carry.value(&value)?);
-        }
+    let inherits = inheritance(incoming, dict);
+    for (key, value) in &inherits.taken {
+        out.insert(Name::new(key.as_bytes()), carry.value(value)?);
     }
+    state_defaults(document, parent, &inherits.unstated, &mut out);
     out.insert(Name::new(&b"Parent"[..]), Object::Reference(parent));
     Ok((Object::Dictionary(out), stripped))
 }

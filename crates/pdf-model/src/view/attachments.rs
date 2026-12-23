@@ -157,7 +157,7 @@ impl ViewState {
                 // nor §7.11.4.2's `/RF`: a file a person attached is one file.
                 thumbnail: None,
                 payload: None,
-                related: Vec::new(),
+                related: None,
                 stream,
             });
         }

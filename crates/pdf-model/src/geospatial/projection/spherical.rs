@@ -14,7 +14,7 @@
 //! oblique aspect's at φ1 = ±90°, the paper's `2R sin(π/4 − φ/2)` being `R k′ cos φ` there, so the
 //! one evaluation serves every aspect.
 
-use super::{LatLon, Projection};
+use super::{LatLon, Projection, on_disc};
 
 impl Projection {
     /// `R`: the sphere's radius, or the authalic sphere's of an ellipsoid (Guidance Note 7-2's
@@ -60,10 +60,8 @@ impl Projection {
                 longitude: origin_longitude,
             };
         }
-        // not a repair: an arithmetic guard on a ratio within ±1 inside the projection's disc,
-        // not a file value.
-        let c = 2.0 * (rho / (2.0 * r)).clamp(-1.0, 1.0).asin();
-        // not a repair: as above.
+        let c = 2.0 * on_disc(rho / (2.0 * r)).asin();
+        // not a repair: an arithmetic guard on a sine within ±1 for every `c`, not a file value.
         let latitude = (c.cos() * origin.sin() + y * c.sin() * origin.cos() / rho)
             .clamp(-1.0, 1.0)
             .asin();

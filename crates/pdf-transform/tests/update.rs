@@ -21,10 +21,20 @@ use pdf_model::page_label::PageLabels;
 use pdf_model::xmp;
 use pdf_syntax::Document;
 use pdf_transform::update::{Edit, InfoEntry, UpdatePlan};
-use pdf_transform::{Budget, MemorySinks, Plan, Policy, Refusal, Source, apply};
+use pdf_transform::{Budget, Level, MemorySinks, Plan, Policy, Refusal, Source, apply};
 
 /// Runs one in-place edit and hands back the whole updated file.
 fn amend(bytes: &[u8], edit: Edit, also: Option<&[u8]>) -> Result<(Vec<u8>, Vec<String>), Refusal> {
+    amend_at(Level::Off, bytes, edit, also)
+}
+
+/// [`amend`] with the documents' restrictions held to `level`.
+fn amend_at(
+    level: Level,
+    bytes: &[u8],
+    edit: Edit,
+    also: Option<&[u8]>,
+) -> Result<(Vec<u8>, Vec<String>), Refusal> {
     let sinks = MemorySinks::new();
     let mut sources = vec![Source::new(bytes.to_vec())];
     if let Some(other) = also {
@@ -38,7 +48,7 @@ fn amend(bytes: &[u8], edit: Edit, also: Option<&[u8]>) -> Result<(Vec<u8>, Vec<
         }),
         &sources,
         &sinks,
-        &Policy::default(),
+        &Policy::uniform(level),
         &Budget::default(),
     )?;
     let out = sinks
@@ -1258,4 +1268,190 @@ fn a_carried_link_s_name_is_said_to_resolve_among_this_document_s_names() {
         line.contains("§12.3.2.4") && line.contains("resolved among this document's names"),
         "{line}"
     );
+}
+
+/// A page that states only `medium` and `entries`, under a tree node that states nothing more.
+fn one_page_stating(medium: &str, entries: &str) -> Vec<u8> {
+    file_of(&[
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        &format!("<< /Type /Page /Parent 2 0 R {medium} {entries} >>"),
+    ])
+}
+
+/// One page stating a medium of its own, under a root node that states every one of §7.7.3.4's
+/// four entries for the pages below it.
+fn under_a_node_stating_everything() -> Vec<u8> {
+    file_of(&[
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 /Rotate 90 /CropBox [0 0 100 100] \
+         /MediaBox [0 0 300 300] /Resources << /Font << /F1 4 0 R >> >> >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ])
+}
+
+/// The edits that put the pages of a second document into the first one's tree, at page 1.
+fn carrying() -> [Edit; 2] {
+    [
+        Edit::InsertPages { from: 1, at: 1 },
+        Edit::ReplacePage { from: 1, page: 1 },
+    ]
+}
+
+/// ISO 32000-2 §7.7.3.4: "If the attribute is optional and no inherited value is specified, the
+/// default value shall be used." The incoming tree states no `/Rotate` and no `/CropBox`, so the
+/// page is upright and cropped to its medium by Table 31's two defaults, and it is the same page in
+/// a tree whose root states both.
+#[test]
+fn a_carried_page_keeps_the_defaults_its_own_tree_left_it() {
+    let holder = under_a_node_stating_everything();
+    let incoming = one_page_stating("/MediaBox [0 0 200 200]", "/Resources << >>");
+    for edit in carrying() {
+        let (updated, _) = amend(&holder, edit.clone(), Some(&incoming)).expect("carried");
+        appended(&holder, &updated);
+        let after = read(&updated);
+        let page = Pages::new(&after).get(0).expect("the carried page");
+        assert_eq!(page.rotate, 0, "{edit:?}");
+        assert_eq!(page.crop_box, [0.0, 0.0, 200.0, 200.0], "{edit:?}");
+    }
+}
+
+/// The two required entries in the same place. Table 31: "If the page requires no resources, the
+/// value of this entry shall be an empty dictionary." A page read with none in its own document
+/// has none in another, rather than names that find the other document's fonts; and a page whose
+/// tree states no medium stays on the sheet this reader shows such a page on.
+#[test]
+fn a_carried_page_takes_no_medium_and_no_resources_from_the_tree_it_joins() {
+    let holder = under_a_node_stating_everything();
+    let incoming = one_page_stating("", "");
+    for edit in carrying() {
+        let (updated, _) = amend(&holder, edit.clone(), Some(&incoming)).expect("carried");
+        let after = read(&updated);
+        let page = Pages::new(&after).get(0).expect("the carried page");
+        assert!(page.resources.is_empty(), "{edit:?}: {:?}", page.resources);
+        assert_eq!(
+            page.media_box,
+            pdf_model::page::Page::DEFAULT_MEDIA_BOX,
+            "{edit:?}"
+        );
+        assert_eq!(page.crop_box, page.media_box, "{edit:?}");
+    }
+}
+
+/// A tree that states none of the four, or states the default itself, contradicts nothing: the
+/// carried page is written as its producer stated it.
+#[test]
+fn a_default_nothing_contradicts_is_left_unstated() {
+    let incoming = one_page_stating("/MediaBox [0 0 200 200]", "/Resources << >>");
+    for node in ["", "/Rotate 0"] {
+        let holder = file_of(&[
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            &format!("<< /Type /Pages /Kids [3 0 R] /Count 1 {node} >>"),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << >> >>",
+        ]);
+        for edit in carrying() {
+            let (updated, _) = amend(&holder, edit.clone(), Some(&incoming)).expect("carried");
+            let after = read(&updated);
+            let page = Pages::new(&after).get(0).expect("the carried page");
+            assert!(page.dict.get("Rotate").is_none(), "{node} {edit:?}");
+            assert!(page.dict.get("CropBox").is_none(), "{node} {edit:?}");
+        }
+    }
+}
+
+/// §7.3.7 reads an entry whose value is null as absent, so a page naming an object nobody defined
+/// for its `/Rotate` is turned by its ancestor's, and stays turned when it is carried.
+#[test]
+fn a_null_entry_on_a_carried_page_is_answered_by_its_own_ancestor() {
+    let holder = one_page_stating("/MediaBox [0 0 300 300]", "/Resources << >>");
+    let incoming = file_of(&[
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 /Rotate 270 /CropBox [10 10 90 90] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << >> /Rotate 9 0 R \
+         /CropBox [0 0 0 0] >>",
+    ]);
+    let before = read(&incoming);
+    let shown = Pages::new(&before).get(0).expect("a page");
+    assert_eq!(
+        (shown.rotate, shown.crop_box),
+        (270, [10.0, 10.0, 90.0, 90.0])
+    );
+    for edit in carrying() {
+        let (updated, _) = amend(&holder, edit.clone(), Some(&incoming)).expect("carried");
+        let after = read(&updated);
+        let page = Pages::new(&after).get(0).expect("the carried page");
+        assert_eq!(page.rotate, shown.rotate, "{edit:?}");
+        assert_eq!(page.crop_box, shown.crop_box, "{edit:?}");
+    }
+}
+
+/// Two pages under a §12.8.2.2 certification whose Table 257 `/P` is `level`.
+fn certified(level: u8) -> Vec<u8> {
+    file_of(&[
+        "<< /Type /Catalog /Pages 2 0 R /Perms << /DocMDP 5 0 R >> >>",
+        "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << >> >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << >> >>",
+        &format!(
+            "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached \
+             /ByteRange [0 10 20 10] /Contents <00112233> \
+             /Reference [<< /Type /SigRef /TransformMethod /DocMDP \
+             /TransformParams << /Type /TransformParams /P {level} /V /1.2 >> >>] >>"
+        ),
+    ])
+}
+
+/// The three edits that change which pages a document has.
+fn page_edits() -> [Edit; 3] {
+    [
+        Edit::DeletePage { page: 2 },
+        Edit::InsertPages { from: 1, at: 1 },
+        Edit::ReplacePage { from: 1, page: 1 },
+    ]
+}
+
+/// ISO 32000-2 §12.8.2.2's Table 257: at level 1 "[n]o changes to the document shall be
+/// permitted", and levels 2 and 3 list form filling, page templates, signing and annotations,
+/// "other changes shall invalidate the signature". Pages taken out of the certified document and
+/// put into it are such changes at every level, as an entry of its information dictionary is.
+#[test]
+fn a_certified_document_s_pages_are_asked_about_before_they_change() {
+    let incoming = one_page_stating("/MediaBox [0 0 200 200]", "/Resources << >>");
+    for level in 1..=3 {
+        let source = certified(level);
+        for edit in page_edits() {
+            let refused = amend_at(Level::On, &source, edit.clone(), Some(&incoming))
+                .expect_err("the document's word stands");
+            assert!(
+                matches!(&refused, Refusal::Restricted { reasons, .. }
+                    if reasons.contains("§12.8.2.2")),
+                "/P {level}, {edit:?}: {refused:?}"
+            );
+            let unanswered = amend_at(Level::Ask, &source, edit.clone(), Some(&incoming))
+                .expect_err("nobody is there to ask");
+            assert!(
+                matches!(unanswered, Refusal::Unanswered { .. }),
+                "/P {level}, {edit:?}: {unanswered:?}"
+            );
+            let (_, warnings) = amend_at(Level::Warn, &source, edit.clone(), Some(&incoming))
+                .expect("a warning lets it through");
+            assert!(
+                warnings.iter().any(|said| said.contains("§12.8.2.2")),
+                "/P {level}, {edit:?}: {warnings:?}"
+            );
+            amend_at(Level::Off, &source, edit, Some(&incoming)).expect("the reader's own");
+        }
+    }
+}
+
+/// The certification is about changes to the document that carries it. A page taken *out of* a
+/// certified document into another leaves the signed bytes where they were, so nothing is asked.
+#[test]
+fn a_certified_document_s_pages_may_be_put_into_another() {
+    let holder = one_page_stating("/MediaBox [0 0 200 200]", "/Resources << >>");
+    for edit in carrying() {
+        let carried = amend_at(Level::On, &holder, edit.clone(), Some(&certified(1)));
+        assert!(carried.is_ok(), "{edit:?}: {:?}", carried.err());
+    }
 }

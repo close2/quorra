@@ -725,6 +725,27 @@ impl Plan {
             }),
         }
     }
+
+    /// Which source the plan puts pages into, or takes them out of, as an update of that document
+    /// itself (§7.5.6) rather than as another file written beside it.
+    ///
+    /// [`Self::operation`] answers *what* is done, and that is one operation for a split and for a
+    /// page deleted in place, because Table 22 has one bit for both. A certification does not:
+    /// Table 257 is about changes to the document that carries it, so the policy is asked about
+    /// this source with [`consult_in_place`] and about every other with [`consult`] (ADR 9695).
+    #[must_use]
+    pub fn pages_edited_in(&self) -> Option<usize> {
+        match self {
+            Self::Update(plan) => match plan.edit {
+                update::Edit::InsertPages { .. }
+                | update::Edit::DeletePage { .. }
+                | update::Edit::ReplacePage { .. } => Some(plan.source),
+                // Asked of `Operation::Modify`, which is a change to the document already.
+                update::Edit::SetInformation { .. } | update::Edit::SetInformationIn { .. } => None,
+            },
+            _ => None,
+        }
+    }
 }
 
 /// Why the whole operation produced nothing usable.
@@ -1996,7 +2017,13 @@ fn run_plan(
     let Opened {
         documents: opened,
         mut report,
-    } = open_and_consult(&wanted, plan.operation(), sources, policy, budget)?;
+    } = open_and_ask(
+        &wanted,
+        (plan.operation(), plan.pages_edited_in()),
+        sources,
+        policy,
+        budget,
+    )?;
 
     // Every verb but `merge` reads one document, and `Plan::sources` gave it first.
     let first = opened.first().ok_or(Refusal::NoSuchSource {
@@ -2054,6 +2081,18 @@ pub fn open_and_consult(
     policy: Policy,
     budget: &Budget,
 ) -> Result<Opened, Refusal> {
+    open_and_ask(wanted, (operation, None), sources, policy, budget)
+}
+
+/// [`open_and_consult`], with the source `edited` whose own pages the operation changes in place,
+/// where there is one ([`Plan::pages_edited_in`]).
+fn open_and_ask(
+    wanted: &[usize],
+    (operation, edited): (Option<Operation>, Option<usize>),
+    sources: &[&Source],
+    policy: Policy,
+    budget: &Budget,
+) -> Result<Opened, Refusal> {
     let mut opened = Vec::with_capacity(wanted.len());
     for at in wanted {
         let source = sources.get(*at).ok_or(Refusal::NoSuchSource {
@@ -2068,7 +2107,13 @@ pub fn open_and_consult(
             let Some(document) = opened.get(position) else {
                 continue;
             };
-            match consult(policy.level(operation), document, operation) {
+            let level = policy.level(operation);
+            let consulted = if edited == Some(*at) {
+                consult_in_place(level, document, operation)
+            } else {
+                consult(level, document, operation)
+            };
+            match consulted {
                 Consulted::Proceed => {}
                 Consulted::Refuse { operation, reasons } => {
                     return Err(Refusal::Restricted { operation, reasons });
@@ -2180,12 +2225,31 @@ impl Consulted {
 /// What [`apply`] would decide about `operation` on this document, without doing it.
 ///
 /// **The one place this crate asks the policy**, and [`apply_borrowed`] is its other caller:
-/// `pdf_model::restriction::decide` is called here and nowhere else in this crate, so a host that
-/// asks first and then acts gets the same answer twice rather than two readings that could
-/// disagree. `CLAUDE.md` principle 3: "the *policy* is asked, once, in a place a host can
+/// `pdf_model::restriction::decide` is called here and nowhere else in this crate (and
+/// `decide_in_place` in [`consult_in_place`]), so a host that asks first and then acts gets the
+/// same answer twice rather than two readings that could disagree. `CLAUDE.md` principle 3: "the *policy* is asked, once, in a place a host can
 /// supply".
 #[must_use]
 pub fn consult(level: Level, document: &Document, operation: Operation) -> Consulted {
+    worded(
+        operation,
+        pdf_model::restriction::decide(level, document, operation, None, None),
+    )
+}
+
+/// [`consult`] about an operation whose result is this document, updated, rather than another file
+/// ([`Plan::pages_edited_in`]): §12.8.2.2's certification is asked about the change as well as
+/// Table 22 about the operation (ADR 9695).
+#[must_use]
+pub fn consult_in_place(level: Level, document: &Document, operation: Operation) -> Consulted {
+    worded(
+        operation,
+        pdf_model::restriction::decide_in_place(level, document, operation),
+    )
+}
+
+/// A verdict about `operation`, with each of its reasons worded.
+fn worded(operation: Operation, verdict: Verdict) -> Consulted {
     let reasons = |restrictions: &[Restriction]| {
         restrictions
             .iter()
@@ -2194,7 +2258,7 @@ pub fn consult(level: Level, document: &Document, operation: Operation) -> Consu
             .join("; ")
     };
     let operation_word = operation.as_str();
-    match pdf_model::restriction::decide(level, document, operation, None, None) {
+    match verdict {
         Verdict::Proceed => Consulted::Proceed,
         Verdict::Warn(restrictions) => Consulted::Warn {
             operation: operation_word,

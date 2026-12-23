@@ -53,8 +53,10 @@
 //! richer [`Value`] because the two readings have different callers — nothing that draws a page
 //! wants the larger one, and the packet is untrusted bytes whose parsed size this module bounds.
 //!
-//! Qualifiers other than `xml:lang` (ISO 16684-1 section 7.7) are dropped, which is the same
-//! statement: the property keeps its value and loses an annotation on it.
+//! Qualifiers other than `xml:lang` are dropped, which is the same statement: ISO 16684-1 section
+//! 7.8 writes a value that has them as a description whose `rdf:value` is the value and whose other
+//! fields are the qualifiers, so [`Value`] is what `rdf:value` states and loses the annotation on
+//! it. [`Detail`] keeps the description as it is written.
 
 use pdf_syntax::{Dictionary, Document};
 
@@ -3547,7 +3549,11 @@ struct Frame {
     text: String,
     /// A property's value, where a child element has already decided it.
     value: Option<Value>,
-    /// The same, in the shape [`Detail`] keeps. `None` throughout unless detail is wanted.
+    /// What an `rdf:value` inside this element states, which is the element's value whatever
+    /// stands beside it: its siblings are qualifiers (ISO 16684-1 section 7.8).
+    qualified: Option<Value>,
+    /// The same as `value`, in the shape [`Detail`] keeps. `None` throughout unless detail is
+    /// wanted.
     detail: Option<Detail>,
     /// A container's items so far.
     items: Vec<(Option<String>, String)>,
@@ -3792,6 +3798,7 @@ impl Reader {
         // The same attributes on a property, a field or an item are the fields of the structure
         // that element's value is, which `Reader::attribute_form` argues.
         let mut fields = Vec::new();
+        let mut qualified = None;
         if matches!(
             kind,
             Kind::Description
@@ -3814,6 +3821,10 @@ impl Reader {
                     continue;
                 }
                 let namespace = self.namespace(prefix);
+                if namespace == RDF && local == "value" && kind != Kind::Description {
+                    qualified = Some(Value::Text(self.unescaped(value)));
+                    continue;
+                }
                 if namespace == RDF || namespace == XML || prefix.is_empty() {
                     continue;
                 }
@@ -3848,6 +3859,7 @@ impl Reader {
             bindings,
             text: String::new(),
             value: None,
+            qualified,
             detail: None,
             items: Vec::new(),
             item_details: Vec::new(),
@@ -4001,6 +4013,7 @@ impl Reader {
 
         let detailed = self.detailed;
         let text = trimmed(&frame.text);
+        let decided = frame.qualified.or(frame.value);
         match frame.kind {
             Kind::Item {
                 language,
@@ -4008,18 +4021,16 @@ impl Reader {
             } => {
                 let detail = detailed
                     .then(|| settle(frame.detail, frame.fields, frame.opaque, structured, &text));
+                // An array's items are strings here, so an item that is a structure or an array
+                // is its own character content, which is none.
+                let text = match decided {
+                    Some(Value::Text(stated)) => stated,
+                    _ => text,
+                };
                 self.push_item(language, text, detail)?;
             }
             Kind::Container { ordered } => {
-                let value = match ordered {
-                    Container::Alt => Value::Alt(frame.items),
-                    Container::Seq => {
-                        Value::Seq(frame.items.into_iter().map(|(_, text)| text).collect())
-                    }
-                    Container::Bag => {
-                        Value::Bag(frame.items.into_iter().map(|(_, text)| text).collect())
-                    }
-                };
+                let value = array_of(ordered, frame.items);
                 let items = frame.item_details;
                 let detail = detailed.then(|| match ordered {
                     Container::Alt => Detail::Alt(items),
@@ -4032,22 +4043,20 @@ impl Reader {
                 });
                 self.decide(value, detail);
             }
-            // not a repair: the packet's own markup read as a structure or as text when nothing
-            // nested settled it, which is the parse and no default.
             Kind::Property { name, structured } => {
-                let value = frame.value.unwrap_or_else(|| {
-                    if structured {
-                        Value::Structure
-                    } else {
-                        Value::Text(text.clone())
-                    }
-                });
+                let value = settled(decided, structured, &text);
                 let prefix = frame.tag.0;
                 let detail = detailed
                     .then(|| settle(frame.detail, frame.fields, frame.opaque, structured, &text));
                 self.record(name, prefix, value, detail)?;
             }
             Kind::Field { name, structured } => {
+                if name.namespace == RDF
+                    && name.local == "value"
+                    && let Some(qualifies) = self.stack.last_mut()
+                {
+                    qualifies.qualified = Some(settled(decided, structured, &text));
+                }
                 if detailed {
                     if self.fields >= MAX_PROPERTIES {
                         return Err(XmpError::TooMuch { what: "properties" });
@@ -4063,12 +4072,14 @@ impl Reader {
                     }
                 }
             }
-            // A nested description is the other spelling of a structured value; an uninterpreted
-            // element under a value-holder is one this reader does not read into. Both make the
-            // value a structure, which is the difference between a gap and a silence.
+            // A nested description is the other spelling of a structured value, or of a qualified
+            // one where it holds an `rdf:value`; an uninterpreted element under a value-holder is
+            // one this reader does not read into. Without an `rdf:value` both make the value a
+            // structure, which is the difference between a gap and a silence.
             Kind::Nested => {
                 let detail = detailed.then_some(Detail::Structure(frame.fields));
-                self.decide(Value::Structure, detail);
+                // not a repair: a description with no `rdf:value` is a structure.
+                self.decide(decided.unwrap_or(Value::Structure), detail);
             }
             Kind::Uninterpreted => {
                 if let Some(property) = self.stack.last_mut()
@@ -4147,6 +4158,33 @@ impl Reader {
         fields.push(field);
         Ok(())
     }
+}
+
+/// A container's [`Value`]: its items in the order they closed, with their languages where the
+/// container is one of alternatives.
+fn array_of(ordered: Container, items: Vec<(Option<String>, String)>) -> Value {
+    let texts = |items: Vec<(Option<String>, String)>| {
+        items.into_iter().map(|(_, text)| text).collect::<Vec<_>>()
+    };
+    match ordered {
+        Container::Alt => Value::Alt(items),
+        Container::Seq => Value::Seq(texts(items)),
+        Container::Bag => Value::Bag(texts(items)),
+    }
+}
+
+/// What a property's or a field's [`Value`] is once its element has closed: what a child decided,
+/// or a structure where the element said so, or its character content.
+fn settled(decided: Option<Value>, structured: bool, text: &str) -> Value {
+    // not a repair: the packet's own markup read as a structure or as text when nothing nested
+    // settled it, which is the parse and no default.
+    decided.unwrap_or_else(|| {
+        if structured {
+            Value::Structure
+        } else {
+            Value::Text(text.to_owned())
+        }
+    })
 }
 
 /// What a property, a field or an item's value is once its element has closed.
@@ -5280,6 +5318,48 @@ mod tests {
                 .expect("well-formed")
                 .is_empty()
         );
+    }
+
+    /// ISO 16684-1 section 7.8 writes a value with a qualifier other than `xml:lang` as a
+    /// description whose `rdf:value` is the value, in each of the three spellings a structure has,
+    /// so the value read is that one. A description without one stays a structure.
+    #[test]
+    fn a_qualified_value_is_the_value_its_rdf_value_states() {
+        let packet = r#"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+          <rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/"
+              xmlns:q="urn:q">
+            <dc:creator>
+              <rdf:Seq>
+                <rdf:li rdf:parseType="Resource">
+                  <rdf:value>Ada</rdf:value>
+                  <q:role>editor</q:role>
+                </rdf:li>
+                <rdf:li>
+                  <rdf:Description>
+                    <q:role>author</q:role>
+                    <rdf:value>Grace</rdf:value>
+                  </rdf:Description>
+                </rdf:li>
+                <rdf:li q:role="author" rdf:value="Edsger"/>
+                <rdf:li>Barbara</rdf:li>
+              </rdf:Seq>
+            </dc:creator>
+            <dc:source rdf:parseType="Resource">
+              <rdf:value>a book</rdf:value>
+              <q:edition>2</q:edition>
+            </dc:source>
+            <dc:relation rdf:parseType="Resource">
+              <q:edition>2</q:edition>
+            </dc:relation>
+          </rdf:Description>
+        </rdf:RDF>"#;
+        let read = Xmp::parse(packet.as_bytes()).expect("well-formed");
+        assert_eq!(
+            read.authors(),
+            Some(&["Ada", "Grace", "Edsger", "Barbara"].map(str::to_owned)[..])
+        );
+        assert_eq!(read.text(DC, "source"), Some("a book"));
+        assert_eq!(read.value(DC, "relation"), Some(&Value::Structure));
     }
 
     /// The nested reading keeps what the flat one drops, and the flat one is unchanged by it.

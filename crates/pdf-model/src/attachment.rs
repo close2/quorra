@@ -172,18 +172,30 @@ pub struct Attachment {
     pub payload: Option<crate::file_spec::EncryptedPayload>,
     /// The stream the bytes are in, for a caller that has decided to extract them.
     pub stream: Arc<Stream>,
-    /// §7.11.4.2's related files array, read by [`related`]: the files of a set this file is one
-    /// of, each named and with its own embedded file stream. Empty where `/RF` states none.
+    /// Table 43's `/RF` as the specification states it, unread; [`Self::related_files`] reads it.
     ///
-    /// Carried here because the clause makes them one file with this one — a DCS 1.0 image is
-    /// "the set of five files" — so a caller that extracts this file extracts them beside it.
-    /// The array may be the whole set: the clause's EXAMPLE lists the file the specification
-    /// itself names as its first pair, so a caller passes over the pair under this file's name.
-    /// Many pairs may name one stream, so a caller that decodes them bounds their total.
-    pub related: Vec<(String, Arc<Stream>)>,
+    /// Unread because a listing is made while a document opens and shows none of it, and nothing
+    /// bounds how many specifications share one array: read here, a small file's listing would
+    /// hold the product of the two counts (ADR 9697).
+    pub related: Option<Object>,
 }
 
 impl Attachment {
+    /// §7.11.4.2's related files array: the files of a set this file is one of, each named and
+    /// with its own embedded file stream. Empty where `/RF` states none.
+    ///
+    /// The clause makes them one file with this one — a DCS 1.0 image is "the set of five files"
+    /// — so a caller that extracts this file extracts them beside it. The array may be the whole
+    /// set: the clause's EXAMPLE lists the file the specification itself names as its first pair,
+    /// so a caller passes over the pair under this file's name. Many pairs may name one stream, so
+    /// a caller that decodes them bounds their total.
+    #[must_use]
+    pub fn related_files(&self, document: &Document) -> Vec<(String, Arc<Stream>)> {
+        self.related
+            .as_ref()
+            .map_or_else(Vec::new, |stated| related_in(document, stated))
+    }
+
     /// Whether the decoded bytes are the ones Table 45's `/CheckSum` describes.
     ///
     /// ISO 32000-2 §7.11.4.1, Table 45:
@@ -693,7 +705,14 @@ pub fn of_annotation(document: &Document, annotation: &Dictionary) -> Option<Att
 /// is why this is written from §7.11.4.2's own EXAMPLE.
 #[must_use]
 pub fn related(document: &Document, specification: &Dictionary) -> Vec<(String, Arc<Stream>)> {
-    let related = document.get_key(specification, "RF");
+    specification
+        .get("RF")
+        .map_or_else(Vec::new, |stated| related_in(document, stated))
+}
+
+/// [`related`], from the specification's `/RF` as it states it.
+fn related_in(document: &Document, stated: &Object) -> Vec<(String, Arc<Stream>)> {
+    let related = document.resolve(stated);
     let Some(related) = related.as_dict() else {
         return Vec::new();
     };
@@ -806,7 +825,7 @@ pub fn read(document: &Document, specification: &Dictionary, name: String) -> Op
             Object::String(bytes) => Some(bytes.to_vec()),
             _ => None,
         },
-        related: related(document, specification),
+        related: specification.get("RF").cloned(),
         stream,
     })
 }
@@ -1336,6 +1355,49 @@ mod tests {
             "the whole DCS set, in the order the array pairs them"
         );
         assert_eq!(set.len(), 5);
+        assert_eq!(
+            file.related_files(&doc),
+            set,
+            "the listed file reads the same set"
+        );
+    }
+
+    /// ADR 9697: listing reads no related file, and taking one out reads its set. Two
+    /// specifications share one array whose second stream states no usable `/Length`, which the
+    /// reader records when it reads that object and at no other time.
+    #[test]
+    fn a_listing_leaves_related_files_unread() {
+        let specification = "<< /Type /Filespec /F (a) /EF << /F 5 0 R >> /RF << /F 6 0 R >> >>";
+        let doc = document(&[
+            "<< /Type /Catalog /Names << /EmbeddedFiles << /Names [(a) 3 0 R (b) 4 0 R] >> >> >>",
+            "<< /Type /Pages /Kids [] /Count 0 >>",
+            specification,
+            specification,
+            "<< /Type /EmbeddedFile /Length 1 >>\nstream\na\nendstream",
+            "[(a) 5 0 R (a.K) 7 0 R]",
+            "<< /Type /EmbeddedFile /Length 400 >>\nstream\nblack\nendstream",
+        ]);
+        let before = doc.repairs().len();
+        let files = attachments(&doc);
+        assert_eq!(files.len(), 2);
+        assert_eq!(
+            doc.repairs().len(),
+            before,
+            "the related stream is not read"
+        );
+        for file in &files {
+            let set = file.related_files(&doc);
+            assert_eq!(
+                set.iter()
+                    .map(|(name, _)| name.as_str())
+                    .collect::<Vec<_>>(),
+                ["a", "a.K"]
+            );
+        }
+        assert!(
+            doc.repairs().len() > before,
+            "reading the related stream is what records its /Length"
+        );
     }
 
     /// One page carrying one file attachment annotation, and nothing in the name dictionary.

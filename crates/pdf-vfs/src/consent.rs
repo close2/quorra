@@ -162,17 +162,29 @@ pub struct Questions {
     pub reasked_after_a_refusal: u64,
 }
 
+/// What a person is asked about: an operation, and whether the mounted document is what it changes.
+///
+/// Both, because one operation is two acts here. Table 22's bit 11 names a page read out of the
+/// mount and a page deleted from it alike, and §12.8.2.2's certification withholds the second only
+/// — so a yes to reading a page is not a yes to deleting one (ADR 9695).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Subject {
+    /// The operation.
+    pub(crate) operation: Operation,
+    /// Whether it is done to the mounted document itself.
+    pub(crate) in_place: bool,
+}
+
 /// One question put to a person, and one answer held until it is spent.
 ///
 /// One question outstanding at a time and a second replaces it — `viewer_core`'s own rule for
 /// `Event::Asking`, so that the two boundaries in this tree behave the same way.
 #[derive(Debug, Default)]
 struct Asked {
-    /// The operation [`crate::Vfs::consult`] last answered `Consulted::Ask` about, until it is
-    /// answered.
-    outstanding: Option<Operation>,
-    /// The operation a person said yes to, until the query that performs it is asked.
-    consented: Option<Operation>,
+    /// What [`crate::Vfs::consult`] last answered `Consulted::Ask` about, until it is answered.
+    outstanding: Option<Subject>,
+    /// What a person said yes to, until the query that performs it is asked.
+    consented: Option<Subject>,
 }
 
 impl Consenting {
@@ -242,10 +254,10 @@ impl Consenting {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// Records that a person is being asked about `operation`.
-    pub(crate) fn putting(&self, operation: Operation) {
+    /// Records that a person is being asked about `subject`.
+    pub(crate) fn putting(&self, subject: Subject) {
         let mut held = self.held();
-        held.outstanding = Some(operation);
+        held.outstanding = Some(subject);
     }
 
     /// Records that nothing is outstanding — a consultation that came back anything but *ask*.
@@ -260,10 +272,10 @@ impl Consenting {
     /// means everywhere else in this tree: the operation is simply not done.
     pub(crate) fn answered(&self, proceed: bool) -> bool {
         let mut held = self.held();
-        let Some(operation) = held.outstanding.take() else {
+        let Some(subject) = held.outstanding.take() else {
             return false;
         };
-        held.consented = proceed.then_some(operation);
+        held.consented = proceed.then_some(subject);
         true
     }
 }
@@ -275,7 +287,11 @@ impl Worker for Consenting {
         // page is not a yes to deleting every page after it.
         let spend = {
             let mut held = self.held();
-            match (held.consented, query.operation()) {
+            let wanted = query.operation().map(|operation| Subject {
+                operation,
+                in_place: query.changes_the_document(),
+            });
+            match (held.consented, wanted) {
                 (Some(given), Some(wanted)) if given == wanted => {
                     held.consented = None;
                     true

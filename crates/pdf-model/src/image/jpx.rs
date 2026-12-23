@@ -783,11 +783,16 @@ fn jpx_samples_to_rgba(
         }) {
             continue;
         }
-        let alpha = if use_opacity {
-            sample(components).map_or(255, |raw| scaled_to_byte(raw, highest))
-        } else {
-            255
-        };
+        let opacity = use_opacity.then(|| sample(components)).flatten();
+        let alpha = opacity.map_or(255, |raw| scaled_to_byte(raw, highest));
+        // Straight alpha is what `Image` documents and what both backends expect, so the
+        // multiplication the producer did is undone here, on the samples it was done to and
+        // before either map below turns one into a value: a map whose range does not start at
+        // zero carries a multiplied sample to no multiple of its value.
+        let multiplier = opacity.filter(|opacity| premultiplied && *opacity != 0);
+        // not a repair: a sample index into a raster this reader decoded, not a value the file
+        // states.
+        let raw = |component: usize| sample(component).unwrap_or(0);
         match reading {
             // The map carries the space's own units with it, which is what the flat division by
             // 255 this replaced could not: Table 88 gives an `Indexed` space `[0 2^n − 1]`, so an
@@ -795,33 +800,36 @@ fn jpx_samples_to_rgba(
             // lightness runs to 100.
             JpxReading::Mapped(decode) => {
                 for (component, slot) in values.iter_mut().enumerate() {
-                    // not a repair: a sample index into a raster this reader decoded, not a value
-                    // the file states; past `usize` it saturates rather than wrapping, which no
-                    // 38-bit sample reaches on a 64-bit `usize`.
-                    let raw = usize::try_from(sample(component).unwrap_or(0)).unwrap_or(usize::MAX);
-                    *slot = decode.value(component, raw);
+                    let raw = raw(component);
+                    *slot = match multiplier {
+                        Some(opacity) => {
+                            decode.value_between(component, unmultiplied(raw, opacity, highest))
+                        }
+                        // not a repair: past `usize` a sample saturates rather than wrapping,
+                        // which no 38-bit one reaches on a 64-bit `usize`.
+                        None => decode.value(component, usize::try_from(raw).unwrap_or(usize::MAX)),
+                    };
                 }
             }
             // PIMA 7667's own equations take the integers to the encoding's components; §7.4.9
             // ignores `/Decode` where the dictionary states no `/ColorSpace`, so no map stands
             // between them.
             JpxReading::Extended(extended) => {
-                // not a repair: a sample index into a raster this reader decoded, not a value the
-                // file states.
-                let codes = [0, 1, 2].map(|component| pima_code(sample(component).unwrap_or(0)));
+                let codes = [0, 1, 2].map(|component| {
+                    let raw = raw(component);
+                    pima_code(multiplier.map_or(raw, |opacity| {
+                        #[expect(
+                            clippy::cast_possible_truncation,
+                            clippy::cast_sign_loss,
+                            reason = "held to the raster's highest sample, which is a `u64`"
+                        )]
+                        let nearest = unmultiplied(raw, opacity, highest).round() as u64;
+                        nearest
+                    }))
+                });
                 for (slot, component) in values.iter_mut().zip(extended.components(codes)) {
                     *slot = component;
                 }
-            }
-        }
-        if premultiplied && alpha != 0 {
-            // Straight alpha is what `Image` documents and what both backends expect, so the
-            // multiplication the producer did has to be undone here rather than compensated
-            // for later. A zero alpha leaves the components alone: the colour under a fully
-            // transparent pixel is not recoverable and not visible.
-            let opacity = f32::from(alpha) / 255.0;
-            for slot in &mut values {
-                *slot /= opacity;
             }
         }
         // §11.6.5.2's inversion, before the space is consulted and after §8.9.5.2's map, which
@@ -863,6 +871,25 @@ enum JpxReading {
     /// take the integers to its components, and [`ExtendedSrgb::lab_d50`] takes those to the
     /// connection space's L\*a\*b\*, which [`ExtendedSrgb::connection_space`] paints (ADR 2292).
     Extended(ExtendedSrgb),
+}
+
+/// A colour sample as it was before Table 87's code 2 multiplied it by `opacity`, all three of one
+/// `highest`-bounded domain.
+///
+/// ISO 32000-2 §7.4.9:
+///
+/// > A premultiplied opacity channel shall provide samples that have been multiplied into the
+/// > colour samples of those channels with which it is associated.
+///
+/// Not rounded, and held to the domain, which a producer's own rounding can carry the quotient
+/// past. `opacity` is not zero: the colour under a fully transparent pixel is not recoverable and
+/// not visible, so a caller leaves its sample alone.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "a sample is at most 38 bits, which every f64 represents exactly"
+)]
+fn unmultiplied(raw: u64, opacity: u64, highest: u64) -> f64 {
+    (raw as f64 * highest as f64 / opacity as f64).min(highest as f64)
 }
 
 /// A sample of `highest`-bounded domain as the byte an RGBA8 alpha channel takes.

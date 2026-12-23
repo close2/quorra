@@ -633,7 +633,8 @@ fn hand_over_related(
     events: &mut Vec<Event>,
 ) {
     let mut kept = KeptBack::default();
-    for (related, stream) in file.related.iter().filter(|(related, _)| related != name) {
+    let set = file.related_files(document);
+    for (related, stream) in set.iter().filter(|(related, _)| related != name) {
         let taken = allowance.take(document, stream);
         kept.count(matches!(taken, Err(Untaken::Past)), || related.clone());
         let (note, bytes) = match taken {

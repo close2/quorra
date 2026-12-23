@@ -1384,6 +1384,26 @@ pub(crate) fn labelled_pages(pages: usize, range: &str) -> Vec<u8> {
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] /Resources << >> >>".to_owned(),
         );
     }
+    file_of(&objects)
+}
+
+/// Two pages under a node stating `/Rotate 270` and a `/CropBox`: page 1 states an undefined
+/// object for the one and a box enclosing no area for the other, and page 2 states neither, so
+/// §7.7.3.4 gives both pages the node's two values.
+pub(crate) fn turned_by_an_ancestor() -> Vec<u8> {
+    file_of(&[
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /Rotate 270 /CropBox [10 10 90 90] >>"
+            .to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << >> /Rotate 9 0 R \
+         /CropBox [0 0 0 0] >>"
+            .to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << >> >>".to_owned(),
+    ])
+}
+
+/// A file of `objects`, numbered from 1, with object 1 as its catalog.
+pub(crate) fn file_of(objects: &[String]) -> Vec<u8> {
     let mut bytes = b"%PDF-1.7\n".to_vec();
     let mut offsets = Vec::new();
     for (index, object) in objects.iter().enumerate() {

@@ -97,6 +97,7 @@ use pdf_model::attachment::filing;
 use pdf_model::destination::Destination;
 use pdf_model::outline::{Item, Outline};
 use pdf_model::page_label::PageLabels;
+use pdf_model::page_tree_edit::inheritance;
 use pdf_model::pdfua::{self, Claim, Unshown};
 use pdf_model::retrieval::sections;
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId, Stream};
@@ -156,21 +157,6 @@ struct Cut {
 /// The parser's own `max_depth` is 256, so nothing it admitted is deeper; a page dictionary
 /// deeper than this could only come from a synthesised object, and there are none here.
 const MAX_DEPTH: usize = 257;
-
-/// How far up §7.7.3.4's `/Parent` chain an inheritable attribute is looked for.
-///
-/// The clause makes the chain a tree's height, and a tree over a million pages is twenty levels
-/// at any sane branching factor. The bound exists because `/Parent` is a reference a file states
-/// and a hostile file can state a cycle; `Document::get` already answers null to one, but a walk
-/// that trusted the chain to end would still not terminate on a long enough one.
-const MAX_ANCESTORS: usize = 64;
-
-/// The four entries Table 31 marks "( Required; inheritable )" or "( Optional; inheritable )".
-///
-/// Written out rather than derived, because the table is the only place the standard says which
-/// entries are inheritable and §7.7.3.3 makes that list closed: "\[a]ttributes that are not
-/// explicitly identified in the table as inheritable shall not be inherited."
-pub const INHERITABLE: [&str; 4] = ["Resources", "MediaBox", "CropBox", "Rotate"];
 
 /// The catalog entries a piece carries, because a page drawn without them draws differently.
 ///
@@ -556,43 +542,6 @@ impl Host for Piece<'_> {
     fn block_object(&mut self, _at: usize, id: ObjectId) {
         self.blocked.insert(id);
     }
-}
-
-/// §7.7.3.4's value for one inheritable attribute, taken unresolved from the nearest ancestor.
-///
-/// > If such an attribute is omitted from a page object, its value shall be inherited from an
-/// > ancestor node in the page tree.
-///
-/// Unresolved because sharing is worth keeping: a hundred pages under one `/Pages` node with one
-/// indirect `/Resources` become a hundred pages naming one object, not a hundred copies.
-pub fn inherited(document: &Document, page: ObjectId, key: &str) -> Option<Object> {
-    // The reference itself, not what it resolves to: `Document::get_key_of` resolves, and an
-    // ancestor is reached by walking references rather than by holding one node at a time.
-    let parent = document
-        .get(page)
-        .as_dict()
-        .and_then(|dict| dict.get("Parent"))
-        .and_then(Object::as_reference)?;
-    inherited_from(document, parent, key)
-}
-
-/// [`inherited`] for a page that is not an object of its own, starting at the node its `/Parent`
-/// names.
-pub fn inherited_from(document: &Document, parent: ObjectId, key: &str) -> Option<Object> {
-    let mut at = parent;
-    let mut seen = BTreeSet::new();
-    for _ in 0..MAX_ANCESTORS {
-        if !seen.insert(at) {
-            return None;
-        }
-        let node = document.get(at);
-        let node = node.as_dict()?;
-        if let Some(value) = node.get(key) {
-            return Some(value.clone());
-        }
-        at = node.get("Parent").and_then(Object::as_reference)?;
-    }
-    None
 }
 
 /// What one piece produced, or why it did not.
@@ -1214,13 +1163,11 @@ fn build_page(piece: &mut Piece<'_>, source: ObjectId, tree: ObjectId) -> Object
         let carried = piece.carry(value, 0);
         out.insert(key.clone(), carried);
     }
-    for key in INHERITABLE {
-        if out.get(key).is_none()
-            && let Some(value) = inherited(piece.document, source, key)
-        {
-            let carried = piece.carry(&value, 0);
-            out.insert(Name::new(key.as_bytes()), carried);
-        }
+    // The piece's one tree node states none of the four, so an entry the source's tree left at its
+    // default needs nothing written to stay there.
+    for (key, value) in inheritance(piece.document, &dict).taken {
+        let carried = piece.carry(&value, 0);
+        out.insert(Name::new(key.as_bytes()), carried);
     }
     // Table 359's `/StructParents` is "[t]he integer key of this object's entry in the
     // structural parent tree" — the piece's tree, so the carry states it, and a page whose

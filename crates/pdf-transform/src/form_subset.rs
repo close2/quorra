@@ -196,7 +196,8 @@ impl Walk<'_> {
         let Some(dict) = object.as_dict() else {
             return true;
         };
-        let Some(partial) = dict.get("T").and_then(Object::as_string) else {
+        let stated_name = self.document.get_key(dict, "T");
+        let Some(partial) = stated_name.as_string() else {
             // §12.7.4.2: "[a] field dictionary that does not have a partial field name ( T
             // entry) of its own shall not be considered a field but simply a Widget annotation."
             let shown = self.shown.contains(&id);

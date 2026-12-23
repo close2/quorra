@@ -1106,3 +1106,69 @@ fn a_mount_is_given_the_documents_password_and_keeps_it_across_a_generation() {
         "the same document, a second worker, and the password did not have to be typed again"
     );
 }
+
+/// Two pages under a §12.8.2.2 certification at Table 257's level 1, unencrypted.
+fn certified_as_final() -> Vec<u8> {
+    let body = "1 0 obj\n<< /Type /Catalog /Pages 2 0 R /Perms << /DocMDP 5 0 R >> >>\nendobj\n\
+         2 0 obj\n<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>\nendobj\n\
+         3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << >> >>\nendobj\n\
+         4 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << >> >>\nendobj\n\
+         5 0 obj\n<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached \
+         /ByteRange [0 10 20 10] /Contents <00112233> /Reference [<< /Type /SigRef \
+         /TransformMethod /DocMDP /TransformParams << /Type /TransformParams /P 1 /V /1.2 >> \
+         >>] >>\nendobj\n";
+    let mut out = String::from("%PDF-1.7\n");
+    let mut offsets = Vec::new();
+    for object in body.split_inclusive("endobj\n") {
+        offsets.push(out.len());
+        out.push_str(object);
+    }
+    let xref_at = out.len();
+    let size = offsets.len().saturating_add(1);
+    let _ = write!(out, "xref\n0 {size}\n0000000000 65535 f \n");
+    for offset in &offsets {
+        let _ = writeln!(out, "{offset:010} 00000 n ");
+    }
+    let _ = write!(
+        out,
+        "trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref_at}\n%%EOF\n"
+    );
+    out.into_bytes()
+}
+
+/// ISO 32000-2 §12.8.2.2's level 1 permits "[n]o changes to the document": a page read out of the
+/// mount changes nothing and is not asked about, a page deleted in it is, before it happens, and
+/// the yes to that question is what lets it through.
+#[test]
+fn a_certified_document_s_page_is_read_freely_and_deleted_after_a_question() {
+    use pdf_model::restriction::Level;
+    use pdf_vfs::{Consulted, Verb};
+
+    let vfs = Vfs::new(
+        Box::new(SharedBacking(Arc::new(MemoryBacking::new(
+            "certified",
+            certified_as_final(),
+        )))),
+        Box::new(InProcessWorkers),
+        Config {
+            policy: pdf_transform::Policy::uniform(Level::Ask),
+            ..Config::default()
+        },
+    );
+    assert_eq!(
+        vfs.consult("/pages/0002.pdf", Verb::Read).expect("asked"),
+        Consulted::Proceed
+    );
+    let consulted = vfs.consult("/pages/0002.pdf", Verb::Delete).expect("asked");
+    assert!(
+        matches!(&consulted, Consulted::Ask { reasons, .. } if reasons.contains("§12.8.2.2")),
+        "{consulted:?}"
+    );
+    assert!(
+        vfs.remove("/pages/0002.pdf").is_err(),
+        "nobody has answered"
+    );
+    vfs.consult("/pages/0002.pdf", Verb::Delete).expect("asked");
+    assert!(vfs.answer(true).expect("outstanding"));
+    vfs.remove("/pages/0002.pdf").expect("the person said yes");
+}

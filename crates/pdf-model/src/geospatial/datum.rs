@@ -177,7 +177,8 @@ impl DatumShift {
     }
 }
 
-/// A datum as it is compared: its name, [`reduced`], and its ellipsoid.
+/// A datum as it is compared: its name, [`reduced`], and its ellipsoid where the name does not
+/// already say which that is.
 ///
 /// **A name the EPSG Dataset knows is the Dataset's datum**, by its code: the name of one carried
 /// datum or one of its aliases, the Dataset's own or Esri's, on that datum's ellipsoid
@@ -196,8 +197,10 @@ impl DatumShift {
 struct Datum {
     /// The reduced name.
     name: String,
-    /// The ellipsoid.
-    ellipsoid: Ellipsoid,
+    /// The ellipsoid the string states, or `None` for a datum known by its name on its own
+    /// figure: two strings may round that figure's inverse flattening differently, and they name
+    /// one datum.
+    ellipsoid: Option<Ellipsoid>,
 }
 
 /// A datum's name as it is compared: letters and digits only, lower-cased, with ESRI's `D_` prefix
@@ -231,15 +234,21 @@ impl Datum {
                 plain.as_str(),
                 "wgs1984" | "wgs84" | "worldgeodeticsystem1984" | "worldgeodeticsystem1984ensemble"
             );
-        let name = if wgs84 {
-            "wgs84".to_owned()
+        let known = |name: String| Self {
+            name,
+            ellipsoid: None,
+        };
+        if wgs84 {
+            known("wgs84".to_owned())
         } else if let Some(code) = super::epsg::datum_named(&plain, ellipsoid) {
             // `:` is no letter or digit, so no reduced name can be this one.
-            format!("epsg:{code}")
+            known(format!("epsg:{code}"))
         } else {
-            plain
-        };
-        Self { name, ellipsoid }
+            Self {
+                name: plain,
+                ellipsoid: Some(ellipsoid),
+            }
+        }
     }
 
     /// A system's own datum.
@@ -249,7 +258,7 @@ impl Datum {
 }
 
 /// Whether two geographic systems are on one datum, so that a latitude on one is the same latitude
-/// on the other: the same datum by name and the same ellipsoid.
+/// on the other: the same datum known by name, or the same unknown name on the same ellipsoid.
 pub(crate) fn same_datum(from: &GeographicSystem, to: &GeographicSystem) -> bool {
     Datum::of_system(from) == Datum::of_system(to)
 }

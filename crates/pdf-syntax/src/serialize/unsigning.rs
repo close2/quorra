@@ -200,7 +200,10 @@ fn walk_field(
     let Some(dict) = resolved.as_dict() else {
         return;
     };
-    let Some(partial) = dict.get("T").and_then(Object::as_string) else {
+    // §7.3.10 lets any object be an indirect one, and Table 226 asks a direct `/T` or `/FT` of
+    // nobody, so both are resolved as `/V` and `/Kids` are.
+    let stated_name = edited.get_key(dict, "T");
+    let Some(partial) = stated_name.as_string() else {
         // A widget annotation, not a field: it contributes no name and no children of its own.
         return;
     };
@@ -225,9 +228,9 @@ fn walk_field(
     );
 
     let mine = Inherited {
-        kind: dict
-            .get("FT")
-            .and_then(Object::as_name)
+        kind: edited
+            .get_key(dict, "FT")
+            .as_name()
             .map(|name| name.as_bytes().to_vec())
             .or_else(|| inherited.kind.clone()),
         value: match dict.get("V") {

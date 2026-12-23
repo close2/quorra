@@ -943,3 +943,17 @@ fn an_element_written_inside_its_parent_is_reported_for_what_it_is() {
         "and it is not counted as reaching no page: {said:?}"
     );
 }
+
+/// ISO 32000-2 §7.7.3.4's inheritance crosses into each piece for an entry the page states as
+/// nothing — an undefined object, which is a null and so absent (§7.3.7) — as it does for one the
+/// page does not state: each piece's page is turned and cropped as it was shown.
+#[test]
+fn a_piece_keeps_what_the_page_s_ancestor_answered_for() {
+    let (_, outputs) = split(&support::turned_by_an_ancestor(), "1-end", Pieces::EachPage);
+    for name in ["piece-1.pdf", "piece-2.pdf"] {
+        let document = Document::open(piece(&outputs, name)).expect("it opens");
+        let page = Pages::new(&document).get(0).expect("a page");
+        assert_eq!(page.rotate, 270, "{name}");
+        assert_eq!(page.crop_box, [10.0, 10.0, 90.0, 90.0], "{name}");
+    }
+}

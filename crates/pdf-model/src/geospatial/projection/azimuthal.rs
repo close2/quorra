@@ -8,7 +8,7 @@
 
 use std::f64::consts::FRAC_PI_2;
 
-use super::{LatLon, Projection};
+use super::{LatLon, Projection, on_disc};
 
 /// Section 3.6.2's constants at the origin: `qP`, `Rq`, `βO` and `D`.
 struct Authalic {
@@ -110,9 +110,7 @@ impl Projection {
         } = self.authalic();
         let (beta, longitude) = if let Some(north) = self.azimuthal_pole() {
             let rho = x.hypot(y);
-            // not a repair: an arithmetic guard on a ratio the formulas keep within ±1 inside
-            // the projection's disc, not a file value.
-            let beta = (1.0 - rho * rho / (a * a * q_pole)).clamp(-1.0, 1.0).asin();
+            let beta = on_disc(1.0 - rho * rho / (a * a * q_pole)).asin();
             if north {
                 (beta, x.atan2(-y))
             } else {
@@ -127,9 +125,9 @@ impl Projection {
                     longitude: origin_longitude,
                 };
             }
-            // not a repair: arithmetic guards on ratios within ±1 inside the projection's
-            // disc, not file values.
-            let c = 2.0 * (rho / (2.0 * radius)).clamp(-1.0, 1.0).asin();
+            let c = 2.0 * on_disc(rho / (2.0 * radius)).asin();
+            // not a repair: an arithmetic guard on a sine within ±1 for every `c`, not a file
+            // value.
             let beta = (c.cos() * beta_0.sin() + d * y * c.sin() * beta_0.cos() / rho)
                 .clamp(-1.0, 1.0)
                 .asin();

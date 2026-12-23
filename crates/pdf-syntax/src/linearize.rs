@@ -121,8 +121,9 @@ use std::sync::Arc;
 use crate::Document;
 use crate::object::{Dictionary, Name, Object, ObjectId, Stream};
 use crate::serialize::{
-    Assembly, Entropy, FREE_FOREVER, Form, MAX_TABLE_OFFSET, Options, Protected, Protection,
-    SerializeError, Written, carrier_level, catalog_of, deflate, header, header_version, row,
+    Assembly, Entropy, FREE_FOREVER, Form, MAX_TABLE_OFFSET, Numbered, Options, Protected,
+    Protection, SerializeError, Written, carrier_level, catalog_of, deflate, header,
+    header_version, row,
 };
 use crate::version::Version;
 use crate::write;
@@ -169,6 +170,10 @@ const PAGE_WALK_REENTRIES: u64 = 1 << 22;
 /// §F.3.3: "The linearization parameter dictionary shall be entirely contained within the first
 /// 1024 bytes of the PDF file."
 const PARAMETERS_WITHIN: u64 = 1024;
+
+/// How many references in a row [`reached`] follows to one value: the document reader's own bound,
+/// so a chain it reads as null is null here.
+const MAX_REFERENCES: usize = crate::document::MAX_REFERENCE_DEPTH;
 
 /// §7.7.3.4's inheritable page attributes, which §F.3.10 requires "pushed down and replicated in
 /// each of the leaf page objects".
@@ -1036,7 +1041,9 @@ fn pages_of(plan: &Plan, objects: &[Object]) -> Result<Vec<usize>, LinearizeErro
 /// Each of the four is copied from the nearest ancestor that states it, which is §7.7.3.4's own
 /// rule for what the page already meant; the value is copied as the ancestor states it, so a
 /// reference stays a reference to the same object. A page whose chain states one of them nowhere
-/// is left without it rather than given a value the producer never wrote.
+/// is left without it rather than given a value the producer never wrote. What counts as stated is
+/// [`supplies_attribute`]'s answer, on the page and on each ancestor: a page's null `/Rotate`
+/// would otherwise keep the ancestor's off the page and then lose it from the ancestor.
 ///
 /// **Then every ancestor loses the four**, which is the reading of "pushed down" rather than
 /// "copied down": §F.3.10 says the attributes "shall be pushed down and replicated in each of the
@@ -1079,7 +1086,7 @@ fn push_down(objects: &mut [Object], pages: &[usize]) {
         let mut dict = dict.clone();
         let mut changed = false;
         for key in INHERITABLE {
-            if dict.get(key).is_some() {
+            if supplies_attribute(objects, &dict, key) {
                 continue;
             }
             let mut parent = dict.get("Parent").and_then(Object::as_reference);
@@ -1092,7 +1099,9 @@ fn push_down(objects: &mut [Object], pages: &[usize]) {
                 else {
                     break;
                 };
-                if let Some(value) = node.get(key) {
+                if supplies_attribute(objects, node, key)
+                    && let Some(value) = node.get(key)
+                {
                     dict.insert(Name::new(key.as_bytes()), value.clone());
                     changed = true;
                     break;
@@ -1111,6 +1120,55 @@ fn push_down(objects: &mut [Object], pages: &[usize]) {
             }
         }
     }
+}
+
+/// Whether `node` states a value a reader takes for the inheritable entry `key`, rather than
+/// reading on to an ancestor's: a dictionary for `/Resources`, an integer for `/Rotate`, and for
+/// the two boxes four finite numbers enclosing an area.
+///
+/// `pdf_model`'s page reader makes the same test, and an entry that fails it there is read as
+/// absent (ADRs 7861 and 9693); the push-down has to agree with the reader or it moves the page.
+fn supplies_attribute(objects: &[Object], node: &Dictionary, key: &str) -> bool {
+    let Some(value) = node.get(key).and_then(|value| reached(objects, value)) else {
+        return false;
+    };
+    match key {
+        "Resources" => value.as_dict().is_some(),
+        "Rotate" => value.as_integer().is_some(),
+        _ => {
+            let edge = |at: usize| {
+                value
+                    .as_array()
+                    .and_then(|items| items.get(at))
+                    .and_then(|item| reached(objects, item))
+                    .and_then(Object::as_number)
+                    .filter(|edge| edge.is_finite())
+            };
+            let (Some(left), Some(bottom), Some(right), Some(top)) =
+                (edge(0), edge(1), edge(2), edge(3))
+            else {
+                return false;
+            };
+            // §7.9.5: a rectangle's two corners come in either order.
+            (right - left).abs() > 0.0 && (top - bottom).abs() > 0.0
+        }
+    }
+}
+
+/// What `value` is once its references are followed through the slots, or `None` where one names
+/// no slot.
+fn reached<'a>(objects: &'a [Object], value: &'a Object) -> Option<&'a Object> {
+    let mut at = value;
+    for _ in 0..MAX_REFERENCES {
+        let Object::Reference(id) = at else {
+            return Some(at);
+        };
+        at = usize::try_from(id.number)
+            .ok()
+            .and_then(|number| number.checked_sub(1))
+            .and_then(|index| objects.get(index))?;
+    }
+    None
 }
 
 /// §F.3.7 (b)'s two statements about beads, made true of the file where the producer left them
@@ -3091,9 +3149,21 @@ fn render(
                 let object = graph.objects.get(*index).cloned().unwrap_or(Object::Null);
                 // §7.6.2 over the object's own strings and streams, under its final number, and
                 // before the references are renumbered: the handler reads a stream's `/Type` and
-                // `/Filter` through the assembly, whose numbering the object still states.
+                // `/Filter`, and which stream is the document's metadata, through the assembly,
+                // whose numbering the object still states and whose object `i + 1` is the graph's
+                // `i`.
                 let object = match protected.as_deref_mut() {
-                    Some(handler) => handler.value(assembly, id, &object, 0, tally)?,
+                    Some(handler) => {
+                        let id = Numbered {
+                            // not a repair: past `u32` the assembly refused the object.
+                            held: ObjectId::new(
+                                u32::try_from(index.saturating_add(1)).unwrap_or(u32::MAX),
+                                0,
+                            ),
+                            written: id,
+                        };
+                        handler.value(assembly, id, &object, 0, tally)?
+                    }
                     None => object,
                 };
                 remap(&object, &numbering.number_of, 0, tally)
@@ -4158,7 +4228,7 @@ impl std::fmt::Write for Text<'_> {
 mod tests {
     use std::sync::Arc;
 
-    use super::{BitWriter, LinearizeError, bits, graph_of, place};
+    use super::{BitWriter, LinearizeError, bits, graph_of, place, push_down};
     use crate::object::{Dictionary, Name, Object, ObjectId, Stream};
 
     /// A dictionary of `entries`.
@@ -4182,6 +4252,49 @@ mod tests {
             data: b"bytes".into(),
             decryption_failed: false,
         }))
+    }
+
+    /// §7.7.3.4 gives a page its ancestor's value where its own is absent, and §7.3.7 makes a null
+    /// absent: the page keeps the 270 degrees and the crop it was shown with once the node has
+    /// lost them, whether it stated an undefined object or a box enclosing no area.
+    #[test]
+    fn a_page_s_null_attribute_takes_the_ancestor_s_before_the_ancestor_loses_it() {
+        let boxed = |edges: [i64; 4]| {
+            Object::Array(
+                edges
+                    .into_iter()
+                    .map(Object::Integer)
+                    .collect::<Vec<_>>()
+                    .into(),
+            )
+        };
+        let mut objects = vec![
+            // 1: the node.
+            Object::Dictionary(dict(vec![
+                ("Kids", Object::Array(vec![to(2)].into())),
+                ("Rotate", Object::Integer(270)),
+                ("CropBox", boxed([10, 10, 90, 90])),
+            ])),
+            // 2: its page; 3 is a null and 4 is no object.
+            Object::Dictionary(dict(vec![
+                ("Parent", to(1)),
+                ("Rotate", to(3)),
+                ("CropBox", boxed([0, 0, 0, 0])),
+                ("MediaBox", to(4)),
+            ])),
+            Object::Null,
+        ];
+        push_down(&mut objects, &[1]);
+        let stated = |at: usize, key: &str| {
+            objects
+                .get(at)
+                .and_then(Object::as_dict)
+                .and_then(|dict| dict.get(key).cloned())
+        };
+        assert_eq!(stated(1, "Rotate"), Some(Object::Integer(270)));
+        assert_eq!(stated(1, "CropBox"), Some(boxed([10, 10, 90, 90])));
+        assert_eq!(stated(0, "Rotate"), None);
+        assert_eq!(stated(0, "CropBox"), None);
     }
 
     /// §F.3.10's embedded file streams are the streams a file specification's `/EF` or `/RF`

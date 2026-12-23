@@ -78,26 +78,48 @@ pub(super) fn optional_content(
 }
 
 /// Section 8.8's first sentence, each kind of destination once.
+///
+/// Any number of links and items may name one action, whose `/Next` may name itself, so the
+/// actions found to go to no page are kept for the whole of this walk and each is read once, and a
+/// place already breached is not asked again.
 pub(super) fn destinations(document: &Document, catalog: &Dictionary, unmet: &mut Vec<Unmet>) {
-    let mut found: BTreeSet<&'static str> = BTreeSet::new();
-    let mut breach = |breached: bool, place: &'static str| {
-        if breached && found.insert(place) {
-            unmet.push(Unmet::Destination { place });
-        }
-    };
+    let mut plain: BTreeSet<ObjectId> = BTreeSet::new();
     let opening = document.get_key(catalog, "OpenAction");
-    match &opening {
-        Object::Dictionary(action) => breach(goes_to_a_page(document, action), "the open action"),
-        Object::Array(_) => breach(
-            !structure_destination(document, &opening),
-            "the open action",
-        ),
-        _ => {}
+    let opened = match &opening {
+        Object::Dictionary(_) => catalog
+            .get("OpenAction")
+            .is_some_and(|action| goes_to_a_page(document, action, &mut plain)),
+        Object::Array(_) => !structure_destination(document, &opening),
+        _ => false,
+    };
+    if opened {
+        unmet.push(Unmet::Destination {
+            place: "the open action",
+        });
     }
+    if links(document, &mut plain) {
+        unmet.push(Unmet::Destination {
+            place: "a link annotation",
+        });
+    }
+    if outline_items(document, catalog, &mut plain) {
+        unmet.push(Unmet::Destination {
+            place: "an outline item",
+        });
+    }
+}
+
+/// Whether a link annotation of some page goes to a destination that is not a structure
+/// destination. One annotation several pages list is read once.
+fn links(document: &Document, plain: &mut BTreeSet<ObjectId>) -> bool {
+    let mut read: BTreeSet<ObjectId> = BTreeSet::new();
     for page in crate::Pages::new(document).every().into_iter().flatten() {
         let annots = document.get_key(&page.dict, "Annots");
-        for entry in annots.as_array().map_or_default(<[Object]>::to_vec) {
-            let annot = document.resolve(&entry);
+        for entry in annots.as_array().into_iter().flatten() {
+            if entry.as_reference().is_some_and(|id| !read.insert(id)) {
+                continue;
+            }
+            let annot = document.resolve(entry);
             let Some(annot) = annot.as_dict() else {
                 continue;
             };
@@ -105,11 +127,21 @@ pub(super) fn destinations(document: &Document, catalog: &Dictionary, unmet: &mu
                 .get_key(annot, "Subtype")
                 .as_name()
                 .is_some_and(|subtype| subtype.as_bytes() == b"Link");
-            if link {
-                breach(page_destination(document, annot), "a link annotation");
+            if link && page_destination(document, annot, plain) {
+                return true;
             }
         }
     }
+    false
+}
+
+/// Whether an item of the document's outline goes to a destination that is not a structure
+/// destination.
+fn outline_items(
+    document: &Document,
+    catalog: &Dictionary,
+    plain: &mut BTreeSet<ObjectId>,
+) -> bool {
     let outlines = document.get_key(catalog, "Outlines");
     if let Some(outlines) = outlines.as_dict() {
         let mut seen: BTreeSet<ObjectId> = BTreeSet::new();
@@ -124,37 +156,52 @@ pub(super) fn destinations(document: &Document, catalog: &Dictionary, unmet: &mu
             let Some(item) = item.as_dict() else {
                 continue;
             };
-            breach(page_destination(document, item), "an outline item");
+            if page_destination(document, item, plain) {
+                return true;
+            }
             if let Some(sibling) = item.get("Next").and_then(Object::as_reference) {
                 stack.push(sibling);
             }
             next = item.get("First").and_then(Object::as_reference);
         }
     }
+    false
 }
 
 /// Whether a link annotation or outline item goes to a destination of this document that is not a
 /// structure destination: its `/Dest`, or a go-to action of its `/A`.
-fn page_destination(document: &Document, item: &Dictionary) -> bool {
+fn page_destination(
+    document: &Document,
+    item: &Dictionary,
+    plain: &mut BTreeSet<ObjectId>,
+) -> bool {
     if item.get("Dest").is_some() {
         return !structure_destination(document, &document.get_key(item, "Dest"));
     }
-    document
-        .get_key(item, "A")
-        .as_dict()
-        .is_some_and(|action| goes_to_a_page(document, action))
+    item.get("A")
+        .is_some_and(|action| goes_to_a_page(document, action, plain))
 }
 
 /// Whether `action`, or an action its `/Next` chain runs (§12.6.2), is a go-to action (Table 202)
 /// whose destination is not a structure destination.
-fn goes_to_a_page(document: &Document, action: &Dictionary) -> bool {
-    let mut pending: Vec<Object> = vec![Object::Dictionary(action.clone())];
+///
+/// `plain` holds the action objects an earlier walk read to the end of and found no such action
+/// from; they are not read again, and this walk's are added where it finds none either.
+fn goes_to_a_page(document: &Document, action: &Object, plain: &mut BTreeSet<ObjectId>) -> bool {
+    let mut pending: Vec<Object> = vec![action.clone()];
+    let mut read: BTreeSet<ObjectId> = BTreeSet::new();
     let mut visited = 0_usize;
     while let Some(object) = pending.pop() {
-        visited = visited.saturating_add(1);
-        if visited > MAX_VISITED {
+        // Before the object is marked read, so that a walk cut here marks none it did not read.
+        if visited >= MAX_VISITED {
             break;
         }
+        if let Object::Reference(id) = object
+            && (plain.contains(&id) || !read.insert(id))
+        {
+            continue;
+        }
+        visited = visited.saturating_add(1);
         let object = document.resolve(&object);
         let Some(action) = object.as_dict() else {
             continue;
@@ -174,10 +221,12 @@ fn goes_to_a_page(document: &Document, action: &Dictionary) -> bool {
         }
         match document.get_key(action, "Next") {
             Object::Array(next) => pending.extend(next.iter().cloned()),
-            next @ Object::Dictionary(_) => pending.push(next),
+            // Kept as stated: the reference is what says the action was read already.
+            Object::Dictionary(_) => pending.extend(action.get("Next").cloned()),
             _ => {}
         }
     }
+    plain.append(&mut read);
     false
 }
 
@@ -230,4 +279,60 @@ fn named(document: &Document, name: &[u8], string: bool) -> Option<Object> {
     tree::lookup(root.as_dict()?, &TreeKey::Name(name), &|object| {
         document.resolve(object)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+    use std::fmt::Write as _;
+
+    use pdf_syntax::{Document, Object, ObjectId};
+
+    use super::goes_to_a_page;
+
+    /// `objects` numbered from 1, the first of them the catalog.
+    fn document(objects: &[&str]) -> Document {
+        let mut out = String::from("%PDF-2.0\n");
+        let mut offsets = Vec::new();
+        for (index, body) in objects.iter().enumerate() {
+            offsets.push(out.len());
+            let _ = write!(out, "{} 0 obj\n{body}\nendobj\n", index.saturating_add(1));
+        }
+        let table_at = out.len();
+        let size = objects.len().saturating_add(1);
+        let _ = write!(out, "xref\n0 {size}\n0000000000 65535 f \n");
+        for offset in &offsets {
+            let _ = writeln!(out, "{offset:010} 00000 n ");
+        }
+        let _ = write!(
+            out,
+            "trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{table_at}\n%%EOF\n"
+        );
+        Document::open(out.into_bytes()).expect("the fixture opens")
+    }
+
+    /// An action whose `/Next` is itself is read once, and is known to the next link that names
+    /// it; an action already known is not read, whatever it says; and a walk that finds a page
+    /// marks nothing it passed as going to none.
+    #[test]
+    fn an_action_many_links_share_is_read_once() {
+        let doc = document(&[
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [] /Count 0 >>",
+            "<< /S /Named /N /NextPage /Next 3 0 R >>",
+            "<< /S /GoTo /D [2 0 R /Fit] >>",
+            "<< /S /Named /N /NextPage /Next 4 0 R >>",
+        ]);
+        let id = |number| ObjectId {
+            number,
+            generation: 0,
+        };
+        let mut plain = BTreeSet::new();
+        assert!(!goes_to_a_page(&doc, &Object::Reference(id(3)), &mut plain));
+        assert_eq!(plain, BTreeSet::from([id(3)]));
+        assert!(goes_to_a_page(&doc, &Object::Reference(id(5)), &mut plain));
+        assert_eq!(plain, BTreeSet::from([id(3)]));
+        plain.insert(id(4));
+        assert!(!goes_to_a_page(&doc, &Object::Reference(id(5)), &mut plain));
+    }
 }

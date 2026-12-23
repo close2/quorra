@@ -1113,6 +1113,29 @@ pub struct Written {
     pub cleartext: u64,
 }
 
+/// One object's two numbers, for the handler that encrypts it.
+///
+/// They are one number except in a linearised file, which renumbers every object (§F.3) after the
+/// assembly is built.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Numbered {
+    /// The number the assembly holds it under, which is the one the assembly's references name:
+    /// what the catalog's `/Metadata` is compared with.
+    pub(crate) held: ObjectId,
+    /// The number the file states it under, which a reader derives §7.6.3's per-object key from.
+    pub(crate) written: ObjectId,
+}
+
+impl Numbered {
+    /// An object the file states under the number the assembly holds it under.
+    fn unmoved(id: ObjectId) -> Self {
+        Self {
+            held: id,
+            written: id,
+        }
+    }
+}
+
 /// The output's own security handler, while the file is being written.
 ///
 /// It holds three things and they are three different kinds of thing: the handler that turns
@@ -1263,7 +1286,7 @@ impl<'e> Protected<'e> {
     pub(crate) fn value(
         &mut self,
         assembly: &Assembly<'_>,
-        id: ObjectId,
+        id: Numbered,
         value: &Object,
         depth: usize,
         tally: &mut Written,
@@ -1276,7 +1299,7 @@ impl<'e> Protected<'e> {
                 let iv = self.vector()?;
                 Ok(Object::String(
                     self.encryption
-                        .encrypt_string_with_iv(id, iv, bytes)
+                        .encrypt_string_with_iv(id.written, iv, bytes)
                         .ok_or(SerializeError::Cipher)?
                         .into(),
                 ))
@@ -1293,7 +1316,7 @@ impl<'e> Protected<'e> {
             )),
             Object::Stream(stream) => {
                 let mut dict = self.dictionary_of(assembly, id, &stream.dict, depth, tally)?;
-                let method = self.method(assembly, id, &stream.dict)?;
+                let method = self.method(assembly, id.held, &stream.dict)?;
                 // A stream the output's crypt filters leave alone consumes no initialisation
                 // vector, because §7.6.3.3 asks for one per *encrypted* string and stream.
                 let data = if method == crypt::Method::Identity {
@@ -1302,7 +1325,7 @@ impl<'e> Protected<'e> {
                 } else {
                     let iv = self.vector()?;
                     self.encryption
-                        .encrypt_with_iv(method, id, iv, &stream.data)
+                        .encrypt_with_iv(method, id.written, iv, &stream.data)
                         .ok_or(SerializeError::Cipher)?
                 };
                 // §7.3.8.2's `/Length` is "[t]he number of bytes from the beginning of the line
@@ -1336,7 +1359,7 @@ impl<'e> Protected<'e> {
     fn dictionary_of(
         &mut self,
         assembly: &Assembly<'_>,
-        id: ObjectId,
+        id: Numbered,
         dict: &Dictionary,
         depth: usize,
         tally: &mut Written,
@@ -1420,8 +1443,8 @@ impl<'e> Protected<'e> {
     ///
     /// — and Table 21's `/EncryptMetadata` the third, which is about the document-level
     /// metadata stream alone (Algorithm 2's NOTE 1: "This provision pertains only to
-    /// document-level XMP metadata"), so it is asked whether `id` is the one the output's
-    /// catalog names. A cross-reference stream never reaches this function:
+    /// document-level XMP metadata"), so it is asked whether `held`, the assembly's own number, is
+    /// the one the assembly's catalog names. A cross-reference stream never reaches this function:
     /// [`cross_reference_stream`] writes its own, after every object. An embedded file stream
     /// needs no question of its own, because this file's `/EFF` names the filter `/StmF` does.
     ///
@@ -1436,7 +1459,7 @@ impl<'e> Protected<'e> {
     fn method(
         &self,
         assembly: &Assembly<'_>,
-        id: ObjectId,
+        held: ObjectId,
         dict: &Dictionary,
     ) -> Result<crypt::Method, SerializeError> {
         let kind = assembly
@@ -1445,7 +1468,7 @@ impl<'e> Protected<'e> {
             .map(|name| name.as_bytes().to_vec());
         if kind.as_deref() == Some(b"Metadata")
             && !self.encryption.encrypt_metadata()
-            && Self::is_document_metadata(assembly, id)
+            && Self::is_document_metadata(assembly, held)
         {
             return Ok(crypt::Method::Identity);
         }
@@ -1474,9 +1497,9 @@ impl<'e> Protected<'e> {
         Ok(self.encryption.stream_method())
     }
 
-    /// Whether the output's object `id` is the stream the output's catalog names as its
+    /// Whether the assembly's object `held` is the stream the assembly's catalog names as its
     /// `/Metadata` (§14.3.2, Table 29).
-    fn is_document_metadata(assembly: &Assembly<'_>, id: ObjectId) -> bool {
+    fn is_document_metadata(assembly: &Assembly<'_>, held: ObjectId) -> bool {
         let Some(root) = assembly.root else {
             return false;
         };
@@ -1485,7 +1508,7 @@ impl<'e> Protected<'e> {
             .as_dict()
             .and_then(|catalog| catalog.get("Metadata"))
             .and_then(Object::as_reference)
-            .is_some_and(|metadata| metadata.number == id.number)
+            .is_some_and(|metadata| metadata.number == held.number)
     }
 }
 
@@ -1687,7 +1710,9 @@ pub(crate) fn write_file<W: Write>(
         }
 
         let value = match protected.as_deref_mut() {
-            Some(handler) => handler.value(assembly, id, &value, 0, &mut tally)?,
+            Some(handler) => {
+                handler.value(assembly, Numbered::unmoved(id), &value, 0, &mut tally)?
+            }
             None => value,
         };
         if let Some(entry) = entries.get_mut(index) {

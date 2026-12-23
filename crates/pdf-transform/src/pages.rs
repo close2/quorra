@@ -155,10 +155,11 @@
 
 use pdf_model::Pages;
 use pdf_model::page_label::PageLabels;
+use pdf_model::page_tree_edit::inherited_from;
 use pdf_syntax::Document;
 use pdf_syntax::object::Object;
 
-use crate::merge::{Duplicates, Placement, inherited};
+use crate::merge::{Duplicates, Placement};
 use crate::pattern::Pattern;
 use crate::range::Selection;
 use crate::{Origin, Output, Protect, Refusal, Report, Sinks, Warning, merge};
@@ -464,14 +465,18 @@ fn marked(positions: &[usize], len: usize) -> Vec<bool> {
     flags
 }
 
-/// §7.7.3.4's effective `/Rotate` for one page: its own, else its nearest ancestor's, else 0.
+/// §7.7.3.4's effective `/Rotate` for one page: its own, else its nearest ancestor's, else `None`,
+/// each read as the page reader reads it — a value that is no integer is passed over.
 fn effective_rotation(document: &Document, pages: &Pages<'_>, index: usize) -> Option<i64> {
     let id = pages.get(index).and_then(|page| page.id)?;
-    let stated = document
-        .get_key_of(id, "Rotate")
-        .map(|value| document.resolve(&value))
-        .or_else(|| inherited(document, id, "Rotate").map(|value| document.resolve(&value)))?;
-    stated.as_integer()
+    let object = document.get(id);
+    let dict = object.as_dict()?;
+    if let Some(own) = document.get_key(dict, "Rotate").as_integer() {
+        return Some(own);
+    }
+    let parent = dict.get("Parent").and_then(Object::as_reference)?;
+    let inherited = inherited_from(document, parent, "Rotate")?;
+    document.resolve(&inherited).as_integer()
 }
 
 /// [`Refusal::DuplicateWidget`] where an edit would put a §12.7 widget on two pages.

@@ -1399,7 +1399,7 @@ pub(crate) fn repairs(
     // from Table 170's state subdictionary is a button's (§12.7.5.2.3, §12.7.5.2.4) and is never
     // asked; where a producer gave a text field states anyway, ADR 4340's first check still names
     // a printed field without its value.
-    if let Some(kind) = annotation.get("FT").and_then(Object::as_name)
+    if let Some(kind) = document.get_key(annotation, "FT").as_name()
         && !matches!(kind.as_bytes(), b"Tx" | b"Ch")
     {
         return false;

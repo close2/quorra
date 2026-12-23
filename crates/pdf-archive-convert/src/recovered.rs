@@ -62,6 +62,7 @@ use std::fmt::Write as _;
 
 use pdf_archive::Target;
 use pdf_model::Pages;
+use pdf_model::page_tree_edit::{INHERITABLE, supplies};
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
 use pdf_syntax::serialize::{
     Assembly, Form, ObjectStreams, Options, SerializeError, Streams, serialize,
@@ -69,7 +70,6 @@ use pdf_syntax::serialize::{
 use pdf_syntax::{Document, Limits};
 
 use pdf_transform::Refusal;
-use pdf_transform::split::INHERITABLE;
 
 /// How a recovered catalog was written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -331,7 +331,7 @@ fn build(
     let tree = Pages::new(document);
     let scanned = tree.found_by_scanning();
     let descent = Descent::of(document, &tree);
-    let (pages, read_in_part) = pages_to_carry(&tree, &descent)?;
+    let (pages, read_in_part) = pages_to_carry(&tree)?;
     let children = pdf_transform::page_tree::children_not_held(document);
     let (not_held, stated) = refuse_a_count_the_reader_fell_short_of(
         document,
@@ -353,12 +353,12 @@ fn build(
     for page in pages {
         let slot = match &page {
             Carried::Object(id) => assembly.replace(0, *id),
-            Carried::Direct(_) => assembly.reserve(),
+            Carried::Direct { .. } => assembly.reserve(),
         }
         .map_err(assembly_error)?;
         placed.push((page, slot));
     }
-    let mut handed = Handed::new();
+    let mut handed = Handed::default();
     for (source, slot) in &placed {
         let from = (source, &descent);
         let page = build_page(&mut assembly, document, from, root_at, &mut handed)?;
@@ -457,9 +457,17 @@ fn written(
 enum Carried {
     /// An object of the source.
     Object(ObjectId),
-    /// A dictionary written directly in its parent's `/Kids`: it names its parent, or states the
-    /// entries the reader resolved for it.
-    Direct(Dictionary),
+    /// A page that is no object the rebuild can carry — written directly in its parent's `/Kids`,
+    /// or readable only in part — with the entries the reader resolved for it.
+    Direct {
+        /// The page, with the boxes and the rotation the reader resolved for it.
+        dict: Dictionary,
+        /// The `/Resources` the reader resolved for a page that states none, where it holds any.
+        ///
+        /// Shared rather than stated on the page, because every page under one node resolves to
+        /// one dictionary, and [`Handed`] writes that once however many pages it serves.
+        resources: Option<std::sync::Arc<Dictionary>>,
+    },
 }
 
 /// The page objects the new root lists, in the order this reader draws them.
@@ -476,10 +484,7 @@ enum Carried {
 /// index with no page at all; either is the reader's reach past what the file holds and no page of
 /// the producer's, so it is not carried, and the stated count is then answered by
 /// [`refuse_a_count_the_reader_fell_short_of`] against the pages carried.
-fn pages_to_carry(
-    tree: &Pages<'_>,
-    descent: &Descent,
-) -> Result<(Vec<Carried>, Vec<PartlyRead>), Refusal> {
+fn pages_to_carry(tree: &Pages<'_>) -> Result<(Vec<Carried>, Vec<PartlyRead>), Refusal> {
     let mut pages = Vec::new();
     let mut carried_objects = BTreeSet::new();
     let mut read_in_part = Vec::new();
@@ -497,21 +502,16 @@ fn pages_to_carry(
                 entries: damage.entries,
                 stopped_at: damage.stopped_at,
             });
-            pages.push(Carried::Direct(with_resolved_entries(page)));
+            pages.push(with_resolved_entries(page));
             continue;
         }
         // A page written directly in its parent's /Kids is given an object of its own, as Table 30
-        // asks of every child. One that names the node holding it has its inheritable entries read
-        // from there; one that names none, or another node, has the values the reader's descent
-        // resolved for it stated on the page itself (§7.7.3.4), since the reader reaches it
-        // through the `/Kids` that holds it whatever it names.
-        let names_parent = page.dict.get("Parent").and_then(Object::as_reference);
+        // asks of every child, with the values the reader's descent resolved for it (§7.7.3.4):
+        // the reader reaches it through the `/Kids` that holds it, and its `/Parent`, which may
+        // name another node that holds a direct page too, does not say which that was.
         pages.push(match page.id {
             Some(id) => Carried::Object(id),
-            None if names_parent.is_some_and(|node| descent.holds_a_direct_page(node)) => {
-                Carried::Direct(page.dict)
-            }
-            None => Carried::Direct(with_resolved_entries(page)),
+            None => with_resolved_entries(page),
         });
     }
     if pages.is_empty() {
@@ -528,7 +528,7 @@ fn pages_to_carry(
 /// [`pdf_model::Page`] carries the values in effect; an entry the file states nowhere is not
 /// invented (a media box the reader guessed, a crop box it defaulted, a rotation of 0), except
 /// `/Resources`, whose empty dictionary Table 31 itself names for a page needing none.
-fn with_resolved_entries(page: pdf_model::Page) -> Dictionary {
+fn with_resolved_entries(page: pdf_model::Page) -> Carried {
     let mut dict = page.dict;
     let rectangle = |sides: [f32; 4]| {
         Object::Array(
@@ -538,15 +538,8 @@ fn with_resolved_entries(page: pdf_model::Page) -> Dictionary {
                 .collect(),
         )
     };
-    // Table 31 makes `/Resources` required, and an empty dictionary is what it asks of a page
-    // that needs none, so a page the reader resolved none for is given that rather than nothing
-    // (ADR 3543).
-    if dict.get("Resources").is_none() {
-        dict.insert(
-            Name::new(&b"Resources"[..]),
-            Object::Dictionary(std::sync::Arc::unwrap_or_clone(page.resources)),
-        );
-    }
+    let resources =
+        (dict.get("Resources").is_none() && !page.resources.is_empty()).then_some(page.resources);
     if dict.get("MediaBox").is_none() && page.substituted_media_box.is_none() {
         dict.insert(Name::new(&b"MediaBox"[..]), rectangle(page.media_box));
     }
@@ -559,7 +552,7 @@ fn with_resolved_entries(page: pdf_model::Page) -> Dictionary {
             Object::Integer(i64::from(page.rotate)),
         );
     }
-    dict
+    Carried::Direct { dict, resources }
 }
 
 /// Answers a source that states more pages than this reader reached: refused by name, or, where
@@ -668,8 +661,6 @@ fn check_what_declined_the_source(rebuilt: &Document, pages: usize) -> Result<()
 struct Descent {
     /// Each child object's node, the first the reader comes down through where two hold it.
     held_by: BTreeMap<ObjectId, ObjectId>,
-    /// The nodes with a child written directly in their `/Kids`.
-    holding_direct: BTreeSet<ObjectId>,
 }
 
 /// How many nodes above a page are asked for an entry it inherits, as `pdf_transform::split` asks.
@@ -688,16 +679,23 @@ impl Descent {
             return out;
         }
         let catalog = document.catalog().unwrap_or_default();
-        let mut pending: Vec<ObjectId> = catalog
+        // Each object with the node it is reached from. It is recorded when it is taken off the
+        // stack and not when it is put there: a node's children are put there together, and one
+        // of them may be reached first below another.
+        let mut pending: Vec<(ObjectId, Option<ObjectId>)> = catalog
             .get("Pages")
             .and_then(Object::as_reference)
+            .map(|root| (root, None))
             .into_iter()
             .collect();
         let mut entered = BTreeSet::new();
         let mut read = 0_usize;
-        while let Some(node) = pending.pop() {
+        while let Some((node, holder)) = pending.pop() {
             if !entered.insert(node) {
                 continue;
+            }
+            if let Some(holder) = holder {
+                out.held_by.insert(node, holder);
             }
             let Object::Dictionary(dict) = document.get(node) else {
                 continue;
@@ -711,26 +709,10 @@ impl Descent {
                 break;
             }
             // Last first, so that the first child's subtree is the next one entered.
-            for kid in kids.iter().rev() {
-                match kid.as_reference() {
-                    Some(id) => pending.push(id),
-                    None => {
-                        out.holding_direct.insert(node);
-                    }
-                }
-            }
-            for id in kids.iter().filter_map(Object::as_reference) {
-                if !entered.contains(&id) {
-                    out.held_by.entry(id).or_insert(node);
-                }
-            }
+            let children = kids.iter().rev().filter_map(Object::as_reference);
+            pending.extend(children.map(|child| (child, Some(node))));
         }
         out
-    }
-
-    /// Whether a child is written directly in `node`'s `/Kids`.
-    fn holds_a_direct_page(&self, node: ObjectId) -> bool {
-        self.holding_direct.contains(&node)
     }
 
     /// The node `id` is held by, where a `/Kids` holds it.
@@ -738,15 +720,15 @@ impl Descent {
         self.held_by.get(&id).copied()
     }
 
-    /// What `node` hands down for `key`: its own value, or the nearest above it that states one,
-    /// as it is written there.
+    /// What `node` hands down for `key`: its own value, or the nearest above it that states one
+    /// the reader takes ([`supplies`]), as it is written there.
     fn inherited(&self, document: &Document, node: ObjectId, key: &str) -> Option<Object> {
         let mut at = node;
         for _ in 0..MAX_ANCESTORS {
             let object = document.get(at);
             let dict = object.as_dict()?;
-            if let Some(value) = dict.get(key) {
-                return Some(value.clone());
+            if supplies(document, dict, key) {
+                return dict.get(key).cloned();
             }
             at = self
                 .above(at)
@@ -757,7 +739,7 @@ impl Descent {
 }
 
 /// What an old parent node hands down, by the node a page names and the entry: the value as the
-/// rebuild states it, which is always a reference (or `None` where no ancestor states the entry).
+/// rebuild states it, which is a reference.
 ///
 /// A value an ancestor states directly is placed once as an object of its own and every page that
 /// inherits it names that object. §7.7.3.4 says "All values shall be inherited as-is, without
@@ -765,7 +747,34 @@ impl Descent {
 /// per page would make the output as large as the page count times the value (a bound: a few
 /// hundred pages under one node with a large direct `/Resources` are a few hundred times that
 /// dictionary).
-type Handed<'a> = BTreeMap<(ObjectId, &'a str), Option<Object>>;
+#[derive(Default)]
+struct Handed {
+    /// By the node a page is held by and the entry.
+    by_node: BTreeMap<(ObjectId, &'static str), Object>,
+    /// By the address of the `/Resources` the reader resolved for a [`Carried::Direct`] page,
+    /// which the page keeps alive for as long as the rebuild lasts.
+    resolved: BTreeMap<usize, Object>,
+}
+
+/// `value` of the source as an object of the rebuild every page can name: the object it already
+/// is, or one placed for it.
+fn placed(
+    assembly: &mut Assembly<'_>,
+    document: &Document,
+    value: &Object,
+) -> Result<Object, Refusal> {
+    let carried = carry(assembly, document, value, 0)?;
+    if matches!(value, Object::Reference(_)) {
+        return Ok(carried);
+    }
+    let at = assembly
+        .reserve()
+        .map_err(|error| Refusal::Assembly(error.to_string()))?;
+    assembly
+        .place(at, carried)
+        .map_err(|error| Refusal::Assembly(error.to_string()))?;
+    Ok(Object::Reference(at))
+}
 
 /// The rebuild's one page tree node: ISO 32000-2 §7.7.3.2 Table 30's three required entries, its
 /// `/Count` the kids it lists, each a page.
@@ -790,7 +799,7 @@ fn build_page(
     document: &Document,
     (source, descent): (&Carried, &Descent),
     root: ObjectId,
-    handed: &mut Handed<'static>,
+    handed: &mut Handed,
 ) -> Result<Object, Refusal> {
     let dict = match source {
         Carried::Object(id) => match document.get(*id) {
@@ -802,7 +811,7 @@ fn build_page(
                 )));
             }
         },
-        Carried::Direct(dict) => dict.clone(),
+        Carried::Direct { dict, .. } => dict.clone(),
     };
     let mut out = Dictionary::new();
     for (key, value) in dict.iter() {
@@ -814,42 +823,50 @@ fn build_page(
             out.insert(key.clone(), carried);
         }
     }
-    let named = dict.get("Parent").and_then(Object::as_reference);
     let old_parent = match source {
-        Carried::Object(id) => descent.above(*id).or(named),
-        Carried::Direct(_) => named,
+        Carried::Object(id) => descent
+            .above(*id)
+            .or_else(|| dict.get("Parent").and_then(Object::as_reference)),
+        // What the reader resolved for it is stated on it already, or is `resolved`.
+        Carried::Direct { .. } => None,
     };
+    if let Carried::Direct {
+        resources: Some(resolved),
+        ..
+    } = source
+    {
+        let at = std::sync::Arc::as_ptr(resolved).addr();
+        let stated = if let Some(done) = handed.resolved.get(&at) {
+            done.clone()
+        } else {
+            let stated = placed(
+                assembly,
+                document,
+                &Object::Dictionary((**resolved).clone()),
+            )?;
+            handed.resolved.insert(at, stated.clone());
+            stated
+        };
+        out.insert(Name::new(&b"Resources"[..]), stated);
+    }
     for key in INHERITABLE {
-        if out.get(key).is_some() {
+        if supplies(document, &dict, key) {
             continue;
         }
         let Some(parent) = old_parent else { continue };
         let slot = (parent, key);
-        let stated = if let Some(done) = handed.get(&slot) {
+        let stated = if let Some(done) = handed.by_node.get(&slot) {
             done.clone()
         } else {
-            let stated = match descent.inherited(document, parent, key) {
-                Some(Object::Reference(id)) => {
-                    Some(carry(assembly, document, &Object::Reference(id), 0)?)
-                }
-                Some(value) => {
-                    let carried = carry(assembly, document, &value, 0)?;
-                    let at = assembly
-                        .reserve()
-                        .map_err(|error| Refusal::Assembly(error.to_string()))?;
-                    assembly
-                        .place(at, carried)
-                        .map_err(|error| Refusal::Assembly(error.to_string()))?;
-                    Some(Object::Reference(at))
-                }
-                None => None,
-            }
-            .filter(|value| !matches!(value, Object::Null));
-            handed.insert(slot, stated.clone());
+            let Some(value) = descent.inherited(document, parent, key) else {
+                continue;
+            };
+            let stated = placed(assembly, document, &value)?;
+            handed.by_node.insert(slot, stated.clone());
             stated
         };
-        if let Some(value) = stated {
-            out.insert(Name::new(key.as_bytes()), value);
+        if !matches!(stated, Object::Null) {
+            out.insert(Name::new(key.as_bytes()), stated);
         }
     }
     out.insert(Name::new(&b"Parent"[..]), Object::Reference(root));

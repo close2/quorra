@@ -1092,7 +1092,7 @@ impl ViewState {
                     let Some(dict) = document.get(*id).as_dict().cloned() else {
                         continue;
                     };
-                    named_page_written(document, *id, dict, number, &mut left_out)
+                    named_page_written(dict, number, &mut left_out)
                 }
                 super::AppendedPage::Carried(dict) => {
                     // §9.9.2 reaches the producer's subsets once they are in this file (ADR 2862).
@@ -1106,6 +1106,14 @@ impl ViewState {
                     }
                 }
             };
+            // §7.7.3.4's four, as the window showed them ([`ViewState::appended_page`]): what the
+            // page takes from the node it stood under, and the defaults it was left with where the
+            // node it joins states something else.
+            let inherits = crate::page_tree_edit::inheritance(document, &dict);
+            for (key, value) in inherits.taken {
+                dict.insert(Name::new(key.as_bytes()), value);
+            }
+            crate::page_tree_edit::state_defaults(document, parent, &inherits.unstated, &mut dict);
             dict.insert(Name::new(&b"Parent"[..]), Object::Reference(parent));
             let id = update.allocate();
             placed.push(id);
@@ -2507,34 +2515,14 @@ fn promote_resource_streams(update: &mut Update, resources: Dictionary) -> Dicti
 }
 
 /// A page of this document as [`ViewState::write_appended_pages`] writes it again: its own
-/// dictionary with `/Type` `Page` — a `/Templates` page states `Template` (§12.7.7) — and the four
-/// entries §7.7.3.4 lets it inherit, `/Resources`, `/MediaBox`, `/CropBox` and `/Rotate`, taken from
-/// its old ancestors where it states none, because its new `/Parent` is another node. Its
+/// dictionary with `/Type` `Page` — a `/Templates` page states `Template` (§12.7.7). Its
 /// `/Annots` stay for `template_widgets` to copy. What it is written without is said in
 /// `left_out`, under the page `number` it becomes.
 fn named_page_written(
-    document: &Document,
-    id: ObjectId,
     mut dict: Dictionary,
     number: usize,
     left_out: &mut Vec<String>,
 ) -> Dictionary {
-    const INHERITABLE: [&str; 4] = ["Resources", "MediaBox", "CropBox", "Rotate"];
-    let ancestors = crate::page_tree_edit::ancestry(document, id);
-    for key in INHERITABLE {
-        if dict.get(key).is_some() {
-            continue;
-        }
-        let inherited = ancestors.iter().find_map(|node| {
-            document
-                .get(*node)
-                .as_dict()
-                .and_then(|node| node.get(key).cloned())
-        });
-        if let Some(value) = inherited {
-            dict.insert(Name::new(key.as_bytes()), value);
-        }
-    }
     dict.insert(
         Name::new(&b"Type"[..]),
         Object::Name(Name::new(&b"Page"[..])),

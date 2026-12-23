@@ -237,6 +237,7 @@ use pdf_model::Pages;
 use pdf_model::attachment::filing;
 use pdf_model::destination::Destination;
 use pdf_model::page_label::PageLabels;
+use pdf_model::page_tree_edit::inheritance;
 use pdf_model::pdfua::{self, Claim, Settlement, Unshown};
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId, Stream};
 use pdf_syntax::serialize::{
@@ -320,15 +321,6 @@ pub(crate) enum Duplicates {
 ///
 /// The parser's own `max_depth` is 256, so nothing it admitted is deeper.
 const MAX_DEPTH: usize = 257;
-
-/// How far up §7.7.3.4's `/Parent` chain an inheritable attribute is looked for.
-///
-/// `split.rs`'s bound and its reasoning: a tree's height is small, and the bound exists because
-/// `/Parent` is a reference a hostile file can make into a cycle.
-const MAX_ANCESTORS: usize = 64;
-
-/// The four entries Table 31 marks inheritable, which §7.7.3.3 makes a closed list.
-const INHERITABLE: [&str; 4] = ["Resources", "MediaBox", "CropBox", "Rotate"];
 
 /// The catalog entries carried straight from the first source that states one.
 ///
@@ -1077,31 +1069,6 @@ fn rename_destinations(
     let mut out = dict.clone();
     out.insert(Name::new(entry.as_bytes().to_vec()), replacement);
     out
-}
-
-/// §7.7.3.4's value for one inheritable attribute, taken unresolved from the nearest ancestor.
-///
-/// > If such an attribute is omitted from a page object, its value shall be inherited from an
-/// > ancestor node in the page tree.
-pub(crate) fn inherited(document: &Document, page: ObjectId, key: &str) -> Option<Object> {
-    let mut at = document
-        .get(page)
-        .as_dict()
-        .and_then(|dict| dict.get("Parent"))
-        .and_then(Object::as_reference)?;
-    let mut seen = BTreeSet::new();
-    for _ in 0..MAX_ANCESTORS {
-        if !seen.insert(at) {
-            return None;
-        }
-        let node = document.get(at);
-        let node = node.as_dict()?;
-        if let Some(value) = node.get(key) {
-            return Some(value.clone());
-        }
-        at = node.get("Parent").and_then(Object::as_reference)?;
-    }
-    None
 }
 
 /// What the document-level reconciliations are computed over.
@@ -2041,14 +2008,16 @@ fn build_page(
         let carried = merge.carry(from, value, 0);
         out.insert(key.clone(), carried);
     }
-    for key in INHERITABLE {
-        if out.get(key).is_none()
-            && let Some(document) = merge.documents.get(from)
-            && let Some(value) = inherited(document, source, key)
-        {
-            let carried = merge.carry(from, &value, 0);
-            out.insert(Name::new(key.as_bytes()), carried);
-        }
+    // The output's one tree node states none of the four (`page_tree`), so an entry the source's
+    // tree left at its default needs nothing written to stay there.
+    // not a repair: a page whose document is not among the opened ones is built empty above.
+    let inherits = merge
+        .documents
+        .get(from)
+        .map_or_default(|document| inheritance(document, &dict));
+    for (key, value) in &inherits.taken {
+        let carried = merge.carry(from, value, 0);
+        out.insert(Name::new(key.as_bytes()), carried);
     }
     // §7.7.3.3: "The number of degrees by which the page shall be rotated clockwise when
     // displayed or printed. The value shall be a multiple of 90. Default value: 0." So a

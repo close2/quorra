@@ -410,11 +410,13 @@ classes! {
 
     // ---- measurement, §12.9 and §12.10.5 -------------------------------------------------------
 
-    /// A number format's or a point data dictionary's entry of a type or value its table does not
-    /// give it.
+    /// A number format's, a point data dictionary's or a geospatial measure dictionary's entry of a
+    /// type or value its table does not give it.
     MEASUREMENT_ENTRY_UNUSABLE = "model/measurement-entry-unusable", "ISO 32000-2 §12.9",
-        "a number format's /D that is no positive integer was read at its default, and a point \
-         data dictionary's required /Names or /XPTS that is no array was read as an empty one";
+        "a number format's /D that is no positive integer was read at its default, a point data \
+         dictionary's required /Names or /XPTS that is no array was read as an empty one, and a \
+         geospatial measure's point that is no pair of numbers was left out, a registration point \
+         with the point it is paired with";
 
     // ---- a coordinate system's Well Known Text, §12.10.3 and ISO 19162 ------------------------
 

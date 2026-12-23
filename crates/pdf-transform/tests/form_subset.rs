@@ -248,7 +248,8 @@ fn fields(document: &Document) -> Vec<Field> {
     fn walk(document: &Document, entry: &Object, prefix: &str, out: &mut Vec<Field>) {
         let dict = document.resolve(entry);
         let dict = dict.as_dict().expect("a field is a dictionary");
-        let partial = dict.get("T").and_then(Object::as_string).expect("a /T");
+        let partial = document.get_key(dict, "T");
+        let partial = partial.as_string().expect("a /T");
         let name = if prefix.is_empty() {
             String::from_utf8_lossy(partial).into_owned()
         } else {
@@ -422,6 +423,22 @@ fn a_field_spanning_two_pages_crosses_with_the_widget_on_the_carried_one() {
         .expect("group.a crosses");
     assert_eq!(spanning.widgets.len(), 1);
     assert!(annotations(&piece, 0).contains(&spanning.widgets[0]));
+}
+
+/// ISO 32000-2 §7.3.10: "[a]ny object in a PDF file may be labelled as an indirect object", and
+/// Table 226 asks a direct `/T` of nobody, so a non-terminal field whose name is one crosses with
+/// the kids the page shows rather than being taken for a widget no page lists.
+#[test]
+fn a_field_whose_name_is_an_indirect_object_crosses_with_its_kids() {
+    let form = String::from_utf8(ten_page_form()).expect("the fixture is ASCII");
+    let body = form
+        .strip_prefix("%PDF-1.7\n")
+        .and_then(|rest| rest.split_once("xref\n"))
+        .map(|(body, _)| body.replace("/T (group)", "/T 29 0 R"))
+        .expect("the fixture's own header and table");
+    let bytes = with_cross_reference(&format!("{body}29 0 obj\n(group)\nendobj\n"));
+    let (_, bytes) = split(&bytes, "7");
+    assert_eq!(names(&open(bytes)), ["f7", "group", "group.b"]);
 }
 
 /// Table 224's `/CO` names only fields that crossed.

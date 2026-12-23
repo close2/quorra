@@ -4538,3 +4538,152 @@ fn a_charset_naming_a_glyph_the_program_lacks_is_unmet() {
     );
     assert_eq!(charset_rules("/a"), vec![FontRule::CharSet("b".to_owned())]);
 }
+
+/// A one-page document whose tree is `elements` from object 9 on, whose page content belongs to
+/// object 9 and whose root lists `namespaces`; object 8 is a note not yet filed.
+fn a_note_beside(namespaces: &str, elements: &[&str]) -> Document {
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 5 0 R /MarkInfo << /Marked true >> >>"
+            .to_owned(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /StructParents 0 /Annots [8 0 R] >>"
+            .to_owned(),
+        "<< /Type /Namespace /NS (http://example.com/ns) /RoleMapNS << /para [/P 7 0 R] /block \
+         [/Div 7 0 R] >> >>"
+            .to_owned(),
+        format!(
+            "<< /Type /StructTreeRoot /K [10 0 R] /ParentTree 6 0 R /ParentTreeNextKey 1 \
+             {namespaces} >>"
+        ),
+        "<< /Nums [0 [9 0 R]] >>".to_owned(),
+        "<< /Type /Namespace /NS (http://iso.org/pdf2/ssn) >>".to_owned(),
+        "<< /Type /Annot /Subtype /Text /Rect [0 0 10 10] /Contents (note) >>".to_owned(),
+    ];
+    objects.extend(elements.iter().map(|element| (*element).to_owned()));
+    file_of(&objects)
+}
+
+/// `document` with object 8 filed, written as an update and read again.
+fn with_the_note_filed(document: &Document) -> Document {
+    let id = |number| ObjectId {
+        number,
+        generation: 0,
+    };
+    let mut replacements = BTreeMap::new();
+    let mut next = 40;
+    super::filing::file_annotation(document, &mut replacements, &mut next, id(3), id(8), None)
+        .expect("it files");
+    let bytes = pdf_syntax::write::incremental_update(document, &replacements)
+        .expect("the update is written");
+    Document::open(bytes).expect("what was written opens")
+}
+
+/// The new element's parent, its standard type and the root's count of `/Namespaces`: the filing
+/// gives the element object 40.
+fn the_filed_element(
+    saved: &Document,
+) -> (
+    Option<ObjectId>,
+    Option<crate::structure::StandardType>,
+    usize,
+) {
+    let element = saved.get(ObjectId {
+        number: 40,
+        generation: 0,
+    });
+    let element = element.as_dict().expect("the element is written");
+    let tree = crate::structure::Tree::of(saved).expect("a tree");
+    let root = saved.get(ObjectId {
+        number: 5,
+        generation: 0,
+    });
+    let namespaces = saved
+        .get_key(root.as_dict().expect("the root"), "Namespaces")
+        .as_array()
+        .map_or(0, <[Object]>::len);
+    (
+        element.get("P").and_then(Object::as_reference),
+        tree.standard_role(saved, element),
+        namespaces,
+    )
+}
+
+/// ADR 9696, ISO 32000-2 §14.8.6.2: "all structure elements shall be in at least one of the
+/// standard structure namespaces or in a namespace identified in 14.8.6.3". The page's content is
+/// tagged in the producer's own namespace, whose role map says nothing of `Annot`, so the note's
+/// element is in PDF 2.0's — through the dictionary the root lists, or one the update adds.
+#[test]
+fn a_note_in_a_producer_s_own_tag_set_is_a_standard_annotation() {
+    let elements = [
+        "<< /Type /StructElem /S /para /NS 4 0 R /P 11 0 R /Pg 3 0 R /K 0 >>",
+        "<< /Type /StructElem /S /Document /NS 7 0 R /P 5 0 R /K [11 0 R] >>",
+        "<< /Type /StructElem /S /block /NS 4 0 R /P 10 0 R /K [9 0 R] >>",
+    ];
+    for (listed, count) in [
+        ("/Namespaces [4 0 R 7 0 R]", 2),
+        ("/Namespaces [4 0 R]", 2),
+        ("", 1),
+    ] {
+        let saved = with_the_note_filed(&a_note_beside(listed, &elements));
+        assert_eq!(
+            the_filed_element(&saved),
+            (
+                Some(ObjectId {
+                    number: 11,
+                    generation: 0
+                }),
+                Some(crate::structure::StandardType::Annotation),
+                count
+            ),
+            "{listed}"
+        );
+        assert!(
+            !check(&saved, &part_2())
+                .iter()
+                .any(|unmet| matches!(unmet, Unmet::StructureType { .. })),
+            "{listed}"
+        );
+    }
+}
+
+/// ADR 9696: a parent in a standard namespace is followed as it is, and nothing is added to the
+/// root: one stating PDF 2.0's by its own dictionary, and one stating none.
+#[test]
+fn a_note_beside_a_standard_element_takes_its_namespace() {
+    for namespace in ["/NS 7 0 R", ""] {
+        let elements = [
+            format!("<< /Type /StructElem /S /P {namespace} /P 10 0 R /Pg 3 0 R /K 0 >>"),
+            format!("<< /Type /StructElem /S /Document {namespace} /P 5 0 R /K [9 0 R] >>"),
+        ];
+        let elements: Vec<&str> = elements.iter().map(String::as_str).collect();
+        let saved = with_the_note_filed(&a_note_beside("/Namespaces [7 0 R]", &elements));
+        let (parent, kind, count) = the_filed_element(&saved);
+        assert_eq!(parent.map(|parent| parent.number), Some(10));
+        assert_eq!(
+            (kind, count),
+            (Some(crate::structure::StandardType::Annotation), 1)
+        );
+    }
+}
+
+/// ADR 9696: §14.8.6.3's `MathML` names no `Annot`, so a note on a formula is filed in the
+/// `Formula` around the `math`, beside the `math` rather than in one of its rows.
+#[test]
+fn a_note_on_a_formula_is_filed_outside_its_mathml() {
+    let saved = with_the_note_filed(&a_note_beside(
+        "/Namespaces [7 0 R 13 0 R]",
+        &[
+            "<< /Type /StructElem /S /mi /NS 13 0 R /P 11 0 R /Pg 3 0 R /K 0 >>",
+            "<< /Type /StructElem /S /Document /NS 7 0 R /P 5 0 R /K [12 0 R] >>",
+            "<< /Type /StructElem /S /math /NS 13 0 R /P 12 0 R /K [9 0 R] >>",
+            "<< /Type /StructElem /S /Formula /NS 7 0 R /P 10 0 R /K [11 0 R] >>",
+            "<< /Type /Namespace /NS (http://www.w3.org/1998/Math/MathML) >>",
+        ],
+    ));
+    let (parent, kind, count) = the_filed_element(&saved);
+    assert_eq!(parent.map(|parent| parent.number), Some(12));
+    assert_eq!(
+        (kind, count),
+        (Some(crate::structure::StandardType::Annotation), 2)
+    );
+}

@@ -46,7 +46,7 @@ use pdf_transform::split::{Pieces, SplitPlan};
 use pdf_transform::update::{self, UpdatePlan};
 use pdf_transform::{
     Budget, Consulted, Level, MemorySinks, Operation, Plan, Policy, Refusal, Report, Secret,
-    Source, apply_borrowed, consult, pattern,
+    Source, apply_borrowed, consult, consult_in_place, pattern,
 };
 
 /// One question about the document, as data.
@@ -155,6 +155,10 @@ pub enum Query {
     Consult {
         /// What the caller is about to do.
         operation: Operation,
+        /// Whether it is done to the mounted document itself — a file written or deleted in the
+        /// mount — rather than read out of it as another file, which is what §12.8.2.2's
+        /// certification turns on for a page (`pdf_transform::consult_in_place`, ADR 9695).
+        in_place: bool,
     },
     /// The second round trip: this query, with a person's *yes* behind it.
     ///
@@ -209,6 +213,32 @@ impl Query {
             }
             // The operation is the inner query's; the wrapper is an answer about it.
             Self::Consented(inner) => inner.operation(),
+        }
+    }
+
+    /// Whether the question's answer is the mounted document changed, rather than something read
+    /// out of it: the half of a consent [`Self::operation`] does not say (ADR 9695).
+    #[must_use]
+    pub fn changes_the_document(&self) -> bool {
+        match self {
+            Self::InsertPages { .. }
+            | Self::DeletePage { .. }
+            | Self::ReplacePage { .. }
+            | Self::Attach { .. }
+            | Self::Detach { .. }
+            | Self::SetInformation { .. } => true,
+            Self::PageCount
+            | Self::ExtractPage { .. }
+            | Self::RenderPage { .. }
+            | Self::ExtractImages { .. }
+            | Self::PageText { .. }
+            | Self::AttachmentInventory
+            | Self::ExtractAttachment { .. }
+            | Self::Information
+            | Self::MetadataStream
+            | Self::Outline
+            | Self::Consult { .. } => false,
+            Self::Consented(inner) => inner.changes_the_document(),
         }
     }
 }
@@ -812,11 +842,17 @@ impl InProcess {
     /// acts is answered by one reading rather than by two that could disagree (ADR 0874).
     fn policy_answer(&self, query: &Query, policy: Policy) -> Result<Answer, WorkerError> {
         match query {
-            Query::Consult { operation } => Ok(Answer::Consulted(consult(
-                policy.level(*operation),
-                &self.document()?,
-                *operation,
-            ))),
+            Query::Consult {
+                operation,
+                in_place,
+            } => {
+                let asked = if *in_place { consult_in_place } else { consult };
+                Ok(Answer::Consulted(asked(
+                    policy.level(*operation),
+                    &self.document()?,
+                    *operation,
+                )))
+            }
             // Unreachable through `Worker::ask`, which strips the wrapper before this is called;
             // named rather than caught so that the wire cannot smuggle one past.
             Query::Consented(inner) => self.answer(inner, Policy::uniform(Level::Off)),

@@ -174,7 +174,9 @@ impl ViewState {
     ///
     /// A template page of this document is an object of it and one of a second file crossed as
     /// a copy that names nothing of that file, so both are read as a detached page and neither
-    /// needs a `/Parent` (ADR 1239).
+    /// needs a `/Parent` (ADR 1239). A page §12.7.7's `/Pages` tree names does have one, and takes
+    /// §7.7.3.4's four entries from it here as it does where it stands and where the save writes
+    /// it (ADR 9694).
     #[must_use]
     pub fn appended_page(
         &self,
@@ -182,15 +184,16 @@ impl ViewState {
         pages: &crate::page::Pages<'_>,
         offset: usize,
     ) -> Option<crate::page::Page> {
-        let held;
-        let dict = match self.appended.get(offset)? {
+        let mut page = match self.appended.get(offset)? {
             AppendedPage::Named(id) => {
-                held = document.get(*id);
-                held.as_dict()?
+                let mut dict = document.get(*id).as_dict()?.clone();
+                for (key, value) in crate::page_tree_edit::inheritance(document, &dict).taken {
+                    dict.insert(Name::new(key.as_bytes()), value);
+                }
+                pages.detached(&dict)
             }
-            AppendedPage::Carried(page) => page,
+            AppendedPage::Carried(dict) => pages.detached(dict),
         };
-        let mut page = pages.detached(dict);
         page.appended = Some(offset);
         Some(page)
     }
@@ -671,8 +674,8 @@ impl<'a> NamedPageAppearances<'a> {
 ///
 /// The clause makes them one page and states no arrangement, so this one is a documented choice
 /// that adds no geometry of its own (ADR 2816): the page is the first template's — its boxes, its
-/// `/Rotate`, its group — and every template, the first included, is drawn on it in the array's
-/// order as a form of its own content and resources in its own default user space, unmoved and
+/// `/Rotate`, its `/UserUnit`, its group — and every template, the first included, is drawn on it
+/// in the array's order as a form of its own content and resources in its own default user space, unmoved and
 /// unscaled, so that a later template's marks lie over an earlier one's. Each form is the
 /// template's own content stream, as [`carried_page`] carries one; the page's own content does
 /// nothing but paint the forms, and its `/Annots` are the templates' own, which are objects of
@@ -738,10 +741,12 @@ fn layered_page(
             annotations.extend(listed.iter().cloned());
         }
         if first.is_none() {
-            first = Some((page, dict.get("Group").cloned()));
+            let mut own = Dictionary::new();
+            carry_own_geometry(document, dict, &mut own)?;
+            first = Some((page, dict.get("Group").cloned(), own));
         }
     }
-    let (page, group) = first?;
+    let (page, group, mut out) = first?;
     let mut resources = Dictionary::new();
     resources.insert(name(b"XObject"), Object::Dictionary(forms));
     let mut contents = Dictionary::new();
@@ -750,7 +755,6 @@ fn layered_page(
         // not a repair: the length of content this program holds, not a value the file states.
         Object::Integer(i64::try_from(painting.len()).ok()?),
     );
-    let mut out = Dictionary::new();
     out.insert(name(b"Type"), Object::Name(name(b"Page")));
     out.insert(name(b"MediaBox"), rectangle(page.media_box));
     out.insert(name(b"CropBox"), rectangle(page.crop_box));
@@ -775,8 +779,8 @@ fn layered_page(
 /// subclause over (ADR 1235). The stream is §7.8.2's concatenation of that page's `/Contents` —
 /// the bytes the interpreter would have read there, unchanged; the `/Resources` are the ones
 /// §7.7.3.4's inheritance puts in effect, copied so that they name nothing of the other file; the
-/// boxes and Table 31's `/Rotate` are what that page states. What is **not** carried is
-/// `/Parent`: §7.7.3.4's inheritance runs up a tree that is in the other file, and it has already
+/// boxes and Table 31's `/Rotate` and `/UserUnit` are what that page states. What is **not**
+/// carried is `/Parent`: §7.7.3.4's inheritance runs up a tree that is in the other file, and it has already
 /// been applied here.
 ///
 /// `None` where a part of the page's `/Contents` did not decode — a page short of its marks is
@@ -824,6 +828,7 @@ fn carried_page(
     if page.rotate != 0 {
         out.insert(name(b"Rotate"), Object::Integer(i64::from(page.rotate)));
     }
+    carry_own_geometry(source, dict, &mut out)?;
     out.insert(
         name(b"Resources"),
         crate::forms_data::carried(source, &Object::Dictionary((*page.resources).clone()))?,
@@ -844,6 +849,29 @@ fn carried_page(
         })),
     );
     Some(out)
+}
+
+/// Copies into `out` the entries of ISO 32000-2 §7.7.3.3's Table 31 that size a page and that no
+/// page inherits, from the page that states them; `None` where a copy passes the allowance
+/// `crate::forms_data`'s copy holds one crossing entry to.
+///
+/// > ( Optional; PDF 1.6 ) A positive number that shall give the size of default user space units,
+/// > in multiples of 1 ⁄ 72 inch.
+///
+/// Every length on the page is in that unit, so a page carried without its `/UserUnit` is another
+/// size (ADR 9694).
+fn carry_own_geometry(source: &Document, page: &Dictionary, out: &mut Dictionary) -> Option<()> {
+    for key in ["UserUnit", "BleedBox", "TrimBox", "ArtBox"] {
+        let value = source.get_key(page, key);
+        if value.is_null() {
+            continue;
+        }
+        out.insert(
+            Name::new(key.as_bytes()),
+            crate::forms_data::carried(source, &value)?,
+        );
+    }
+    Some(())
 }
 
 /// How many annotations a page's `/Annots` holds, or `None` where it holds none.

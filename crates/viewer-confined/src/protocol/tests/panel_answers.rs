@@ -314,7 +314,7 @@ fn every_panel_answer_round_trips() {
         }),
         thumbnail: None,
         payload: None,
-        related: Vec::new(),
+        related: None,
     }];
     let Reply::Attachments(read) = round_trip(&Answer::Attachments(attachments)) else {
         panic!("an attachment list comes back as one");

@@ -10,11 +10,143 @@
 //! What is read here is read as [`crate::page::Pages`] reads it: a node's `/Count` where it states
 //! one, and its leaves counted by the reader's own walk where it does not, so the number written is
 //! the number a reader that disbelieves it would count.
+//!
+//! A page that moves also leaves one line of ancestors for another, and §7.7.3.4 has it take from
+//! an ancestor whatever it states nothing about. [`inheritance`] says what it took where it stood
+//! and [`state_defaults`] keeps the tree it joins from answering for the rest; every writer that
+//! puts a page under a new `/Parent` asks the first, and one that joins an existing tree the
+//! second (ADR 9693).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use pdf_syntax::Document;
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
+
+/// The four entries Table 31 marks "( Required; inheritable )" or "( Optional; inheritable )".
+///
+/// Written out rather than derived, because the table is the only place the standard says which
+/// entries are inheritable and §7.7.3.3 makes that list closed: "\[a]ttributes that are not
+/// explicitly identified in the table as inheritable shall not be inherited."
+pub const INHERITABLE: [&str; 4] = ["Resources", "MediaBox", "CropBox", "Rotate"];
+
+/// What §7.7.3.4 gives a page where it stands, for a writer about to put it under another node.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Inheritance {
+    /// The entries the page takes from an ancestor, in [`INHERITABLE`]'s order, each as the
+    /// ancestor states it.
+    ///
+    /// Unresolved because sharing is worth keeping: a hundred pages under one `/Pages` node with
+    /// one indirect `/Resources` become a hundred pages naming one object, not a hundred copies.
+    pub taken: Vec<(&'static str, Object)>,
+    /// The entries neither the page nor an ancestor states, so that Table 31's default is their
+    /// value — for as long as no node above the page states one.
+    pub unstated: Vec<&'static str>,
+}
+
+/// §7.7.3.4's inheritance of one page, read where the page stands.
+///
+/// > If such an attribute is omitted from a page object, its value shall be inherited from an
+/// > ancestor node in the page tree.
+///
+/// A value the page reader passes over — a null, a `/CropBox` enclosing no area, a `/Rotate` that
+/// is no integer — is passed over here too, on the page and on each ancestor, so that a page is
+/// written with the geometry it was shown with ([`crate::page::Pages::get`]). A writer inserts
+/// what is taken over whatever the page states under that key.
+#[must_use]
+pub fn inheritance(document: &Document, page: &Dictionary) -> Inheritance {
+    let mut out = Inheritance::default();
+    let parent = page.get("Parent").and_then(Object::as_reference);
+    for key in INHERITABLE {
+        if supplies(document, page, key) {
+            continue;
+        }
+        match parent.and_then(|parent| inherited_from(document, parent, key)) {
+            Some(value) => out.taken.push((key, value)),
+            None => out.unstated.push(key),
+        }
+    }
+    out
+}
+
+/// The value a page under `parent` that states no `key` of its own inherits, as the nearest
+/// ancestor with a usable one states it.
+#[must_use]
+pub fn inherited_from(document: &Document, parent: ObjectId, key: &str) -> Option<Object> {
+    let mut at = parent;
+    let mut seen = BTreeSet::new();
+    for _ in 0..crate::page::MAX_TREE_DEPTH {
+        if !seen.insert(at) {
+            return None;
+        }
+        let node = document.get(at);
+        let node = node.as_dict()?;
+        if supplies(document, node, key) {
+            return node.get(key).cloned();
+        }
+        at = node.get("Parent").and_then(Object::as_reference)?;
+    }
+    None
+}
+
+/// Whether `node`, a page or a node above it, states a value for `key` that the page reader takes
+/// rather than reading on to the next ancestor's.
+#[must_use]
+pub fn supplies(document: &Document, node: &Dictionary, key: &str) -> bool {
+    node.get(key).is_some_and(|value| {
+        crate::page::supplies_attribute(document, key, &document.resolve(value))
+    })
+}
+
+/// Writes onto `page`, about to join `document`'s tree under `parent`, the value each entry in
+/// `unstated` had where the page came from, wherever the new ancestors would answer instead.
+///
+/// §7.7.3.4 ranks an ancestor above the default, "\[i]f the attribute is optional and no
+/// inherited value is specified, the default value shall be used", so a page that was upright
+/// because nothing stated a `/Rotate` turns when it joins a tree that states one. The values are
+/// Table 31's: `/Rotate` 0, `/CropBox` the page's own media box, and `/Resources` the empty
+/// dictionary of a page that has none. A `/MediaBox` is required and has no default, so one
+/// missing everywhere is written as the sheet this reader showed the page on
+/// ([`crate::page::Page::DEFAULT_MEDIA_BOX`]).
+///
+/// `page` is in `document`'s numbering and holds what [`inheritance`] took. An entry no new
+/// ancestor states, or states as the default itself (a root's `/Rotate 0`), is left unstated, which
+/// is what it was.
+pub fn state_defaults(
+    document: &Document,
+    parent: ObjectId,
+    unstated: &[&'static str],
+    page: &mut Dictionary,
+) {
+    for key in unstated {
+        let Some(inherited) = inherited_from(document, parent, key) else {
+            continue;
+        };
+        let value = match *key {
+            "Rotate" => Object::Integer(0),
+            "CropBox" => page
+                .get("MediaBox")
+                .filter(|_| !unstated.contains(&"MediaBox"))
+                .cloned()
+                // not a repair: the sheet the page was shown on, which stated no medium at all.
+                .unwrap_or_else(shown_sheet),
+            "MediaBox" => shown_sheet(),
+            _ => Object::Dictionary(Dictionary::new()),
+        };
+        if document.resolve(&inherited) != value {
+            page.insert(Name::new(key.as_bytes()), value);
+        }
+    }
+}
+
+/// The rectangle a page stating no usable `/MediaBox` is shown on.
+fn shown_sheet() -> Object {
+    Object::Array(
+        crate::page::Page::DEFAULT_MEDIA_BOX
+            .iter()
+            .map(|edge| Object::Real(f64::from(*edge)))
+            .collect(),
+    )
+}
 
 /// How far up §7.7.3.4's `/Parent` chain [`ancestry`] walks.
 ///
