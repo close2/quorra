@@ -149,12 +149,15 @@ pub struct Thread {
 /// A document's articles, read once.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Articles {
-    /// The threads, in the order the catalog's `/Threads` array holds them.
+    /// The threads, in the order the catalog's `/Threads` array holds them, each once.
     ///
-    /// The order is load-bearing: §12.6.4.7 lets a thread action name "\[t]he index of the
-    /// thread within the Threads array", and resolves a duplicated title by taking "the one
-    /// appearing first in the document catalog's Threads array".
+    /// The order is load-bearing: §12.6.4.7 resolves a duplicated title by taking "the one
+    /// appearing first in the document catalog's Threads array". A thread's number is not its
+    /// place here, which counts nothing the array holds that is no thread: [`Self::at`].
     pub threads: Vec<Thread>,
+    /// What each element of `/Threads` names, by its place in the array; `None` for one that is
+    /// no reference.
+    listed: Vec<Option<ObjectId>>,
 }
 
 impl Articles {
@@ -179,6 +182,11 @@ impl Articles {
         let mut read = BTreeSet::new();
         let mut text = DisplayedText::new();
         let mut out = Vec::new();
+        let listed = threads
+            .iter()
+            .take(MAX_THREADS)
+            .map(Object::as_reference)
+            .collect();
         for entry in threads.iter().take(MAX_THREADS) {
             let Some(id) = entry.as_reference() else {
                 continue;
@@ -194,7 +202,20 @@ impl Articles {
             }
         }
         let _ = text.end(document);
-        Self { threads: out }
+        Self {
+            threads: out,
+            listed,
+        }
+    }
+
+    /// The thread §12.6.4.7's Table 209 names by number: "\[t]he index of the thread within the
+    /// Threads array of its document's catalog dictionary", the first having index 0.
+    ///
+    /// `None` where the array has no such element or the element is no thread.
+    #[must_use]
+    pub fn at(&self, index: usize) -> Option<&Thread> {
+        let id = (*self.listed.get(index)?)?;
+        self.threads.iter().find(|thread| thread.id == id)
     }
 
     /// Whether the document states any article at all.
@@ -224,11 +245,12 @@ impl Articles {
         beads.get(following)
     }
 
-    /// Where a bead sits: its thread's index in `/Threads`, and its own index in that thread.
+    /// Where a bead sits: its thread's place in [`Self::threads`], and its own index in that
+    /// thread.
     ///
     /// §12.6.4.7's `/B` names a bead by exactly this second number — "\[t]he index of the bead
-    /// within its thread. The first bead in a thread has index 0" — so the pair is the
-    /// coordinate this family is addressed by.
+    /// within its thread. The first bead in a thread has index 0". The first is not Table 209's
+    /// `/D`, which [`Self::at`] reads.
     #[must_use]
     pub fn locate(&self, bead: ObjectId) -> Option<(usize, usize)> {
         self.threads.iter().enumerate().find_map(|(t, thread)| {

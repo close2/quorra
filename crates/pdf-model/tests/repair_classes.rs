@@ -99,6 +99,32 @@ fn a_well_formed_page_logs_nothing() {
     assert_eq!(logged(&page("0 0 m 1 1 l S", "")), []);
 }
 
+/// Table 86: what `Do` finds "shall be a stream whose Type entry, if present, is `XObject`", and the
+/// effect of the operator depends on the `/Subtype`, so the form is drawn and the entry is said.
+#[test]
+fn an_external_object_of_another_type_is_drawn_and_said() {
+    let form = |stated: &str| {
+        let content = "0 0 5 5 re f";
+        file(&[
+            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Contents 4 0 R \
+             /Resources << /XObject << /X 5 0 R >> >> >>"
+                .to_owned(),
+            "<< /Length 5 >>\nstream\n/X Do\nendstream".to_owned(),
+            format!(
+                "<< {stated} /Subtype /Form /BBox [0 0 10 10] /Length {} >>\nstream\n{content}\n\
+                 endstream",
+                content.len()
+            ),
+        ])
+    };
+    said(&form("/Type /Font"), &repair::XOBJECT_TYPE_WRONG);
+    for stated in ["/Type /XObject", ""] {
+        assert_eq!(logged(&form(stated)), [], "{stated:?}");
+    }
+}
+
 /// Table 31: `/Rotate` "shall be a multiple of 90".
 #[test]
 fn a_rotation_of_forty_five_is_logged_at_the_page() {

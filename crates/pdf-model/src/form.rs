@@ -607,11 +607,12 @@ pub(crate) fn on_state(document: &Document, annotation: &Dictionary) -> Option<S
         .map(|name| String::from_utf8_lossy(name).into_owned())
 }
 
-/// The value a toggling widget gives its field's `/V` when it is the widget turned on: Table 230's
-/// `/Opt` entry at the widget's place among `widgets`, the field's widgets in `/Kids` order, where
-/// the field states one, and otherwise the name of the widget's on appearance state (§12.7.5.2.3,
-/// §12.7.5.2.4) — what [`crate::view::ViewState::save`] writes as the field's value, and so, for a
-/// hybrid form, the on value of the XFA exclusion group's field the widget stands for (ADR 2698).
+/// The value a toggling widget stands for when it is the widget turned on: Table 230's `/Opt` entry
+/// at the widget's place among `widgets`, the field's widgets in `/Kids` order, where the field
+/// states one, and otherwise the name of the widget's on appearance state (§12.7.5.2.3,
+/// §12.7.5.2.4). For a hybrid form it is the on value of the XFA exclusion group's field the widget
+/// stands for (ADR 2698). It is not the field's `/V`, which names an appearance state whatever
+/// `/Opt` says and is written so by [`crate::view::ViewState::save`].
 /// `None` for a widget not among `widgets`, or one that states no on state.
 #[must_use]
 pub fn button_on_value(

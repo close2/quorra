@@ -85,11 +85,13 @@ impl ViewState {
         let crate::forms_data::Matched {
             pairs: matched,
             unmatched,
+            refused,
             cut,
-        } = crate::forms_data::match_to_document(data, &table);
+        } = crate::forms_data::match_to_document(document, data, &table);
         let mut outcome = Imported {
-            widgets: matched.len(),
+            widgets: distinct(&matched),
             unmatched,
+            refused,
             ..Imported::default()
         };
         if let Some(cut) = cut {
@@ -220,15 +222,7 @@ impl ViewState {
         earlier: Option<&crate::forms_data::Import>,
     ) -> crate::forms_data::Import {
         if let Some(earlier) = earlier {
-            import.field_flags = earlier.field_flags.then(import.field_flags);
-            import.annotation_flags = earlier.annotation_flags.then(import.annotation_flags);
-            import.icon_fit = import.icon_fit.or_else(|| earlier.icon_fit.clone());
-            import.appearance = import.appearance.or_else(|| earlier.appearance.clone());
-            import.actions = import.actions.or_else(|| earlier.actions.clone());
-            if import.value.is_none() {
-                import.value.clone_from(&earlier.value);
-                import.rich_value = import.rich_value.or_else(|| earlier.rich_value.clone());
-            }
+            import = import.over(earlier);
         } else if import.value.is_none() && self.reset.remove(&widget) {
             let object = document.get(widget);
             import.value = Some(object.as_dict().map_or(Object::Null, |dict| {
@@ -940,6 +934,16 @@ pub(super) fn named_field(document: &Document, widget: ObjectId) -> ObjectId {
         }
     }
     widget
+}
+
+/// How many widgets `matched` states something about: a widget may take an entry from its own
+/// field and another from the field above it (ADR 9799).
+pub(super) fn distinct(matched: &[(ObjectId, crate::forms_data::Import)]) -> usize {
+    matched
+        .iter()
+        .map(|(widget, _)| *widget)
+        .collect::<BTreeSet<_>>()
+        .len()
 }
 
 /// Whether a field of `widget`'s type can take `value` from a person at all.

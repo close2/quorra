@@ -1535,6 +1535,22 @@ fn a_contextual_type_takes_its_category_from_its_parent() {
     );
 }
 
+/// Tables 366 and 372 make `Title` and `Caption` "Grouping or Block", so §14.8.4.1's rule for a
+/// type that may be inline is not about them and neither is inline inside a block.
+#[test]
+fn a_title_and_a_caption_are_inline_nowhere() {
+    for name in ["Title", "Caption"] {
+        let kind = StandardType::read(name).unwrap_or_else(|| panic!("{name} is standard"));
+        for parent in [Category::Block, Category::Grouping, Category::Document] {
+            assert_eq!(
+                Boundary::ending(Some(&kind), Some(parent)),
+                (Boundary::Block, Some(Category::Block)),
+                "{name} in {parent:?}"
+            );
+        }
+    }
+}
+
 /// The role map's answer is read as the standard type it names.
 ///
 /// The point of the pair: a document's own `/Chapter` is not a standard type, and after

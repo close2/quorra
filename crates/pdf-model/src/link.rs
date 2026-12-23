@@ -183,11 +183,13 @@ fn region(document: &Document, annotation: &Dictionary, rect: [f32; 4]) -> Vec<[
     let Some(items) = quads.as_array() else {
         return vec![corners(rect)];
     };
-    let numbers: Vec<f32> = items
-        .iter()
-        .filter_map(|item| document.resolve(item).as_number().map(narrow))
-        .filter(|value| value.is_finite())
-        .collect();
+    // Table 176: "If this entry is not present, or the PDF processor does not recognise it" the
+    // region is `/Rect`. An element that is no number makes it such an entry: read without that
+    // element, the numbers after it would each stand one place early and enclose a region the file
+    // never stated (ADR 3416).
+    let Some(numbers) = crate::appearance::numbers(document, items) else {
+        return vec![corners(rect)];
+    };
     // "8×n numbers": a partial quadrilateral is not one, and a file short of eight has stated
     // no region at all.
     if numbers.is_empty() || !numbers.len().is_multiple_of(8) {
@@ -255,16 +257,6 @@ fn inside(quad: &[f32; 8], x: f32, y: f32) -> bool {
 /// Reads `/Rect` as every annotation's is read: §7.9.5's four numbers, normalised.
 fn rectangle(document: &Document, annotation: &Dictionary) -> Option<[f32; 4]> {
     crate::annotation::rectangle(document, annotation, "Rect")
-}
-
-/// Narrows a coordinate to the precision the rest of this crate works in.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "annotation coordinates are default user space, bounded by the format at 14 400 \
-              units, far inside f32's exact integer range"
-)]
-fn narrow(value: f64) -> f32 {
-    value as f32
 }
 
 #[cfg(test)]
@@ -366,6 +358,21 @@ mod tests {
             at(&found, 150.0, 20.0).is_none(),
             "and not to the stray one"
         );
+    }
+
+    /// An element that is no number is an entry not recognised, and its neighbours are not moved up
+    /// into its place: nine elements of which eight are numbers are not a quadrilateral.
+    #[test]
+    fn quad_points_holding_what_is_no_number_leave_the_region_to_the_rectangle() {
+        let shifted = linked(
+            "[<< /Type /Annot /Subtype /Link /Rect [0 0 100 100] \
+             /QuadPoints [10 10 (x) 30 10 30 30 10 30] /Dest [4 0 R /Fit] >>]",
+        );
+        let pages = crate::page::Pages::new(&shifted);
+        let page = pages.get(0).expect("page one");
+        let found = links(&shifted, &page);
+        assert!(at(&found, 80.0, 80.0).is_some(), "the region is /Rect");
+        assert!(at(&found, 20.0, 20.0).is_some());
     }
 
     /// A link with no go-to has no destination, and is still a link.

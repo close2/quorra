@@ -659,22 +659,42 @@ fn hex(text: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
-/// Text with the characters XML 1.0 section 2.4 makes markup replaced by its predefined entities.
+/// Text as XML 1.0 carries it, and the first character of it that XML cannot carry, which is left
+/// out with every other such one.
 ///
-/// Both of the places XFDF puts text need this and they need different sets of it — an attribute
-/// value must not carry the delimiter it is quoted with — so `quotes` says which is being written.
-/// The apostrophe is left alone: attribute values here are written with QUOTATION MARK, and a
-/// character that is not markup in the context it appears in is not escaped in it.
-pub(crate) fn escape(text: &str, quotes: bool, out: &mut String) {
+/// Section 2.4's markup characters become its predefined entities. The two places XFDF puts text
+/// need different sets of them — an attribute value must not carry the delimiter it is quoted with
+/// — so `quotes` says which is being written. The apostrophe is left alone: attribute values here
+/// are written with QUOTATION MARK, and a character that is not markup in the context it appears
+/// in is not escaped in it.
+///
+/// A white space character a reader would change is written as a character reference, which no
+/// reader changes: the CARRIAGE RETURN, which section 2.11 has every reader give back as a LINE
+/// FEED, and in an attribute the tab and the LINE FEED too, which section 3.3.3 has it give back
+/// as a SPACE.
+///
+/// Section 2.2's `Char` admits no other control character below SPACE and neither U+FFFE nor
+/// U+FFFF, as itself or by reference, so a file holding one is not XML and nothing in it is read.
+/// XFDF 3.0's octal escape is for strings whose encoding is unknown, which a name and a value are
+/// not, and its reader would give back the four characters of the escape (ADR 9799).
+pub(crate) fn escape(text: &str, quotes: bool, out: &mut String) -> Option<char> {
+    let mut left_out = None;
     for character in text.chars() {
         match character {
             '&' => out.push_str("&amp;"),
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
             '"' if quotes => out.push_str("&quot;"),
+            '\r' => out.push_str("&#xD;"),
+            '\n' if quotes => out.push_str("&#xA;"),
+            '\t' if quotes => out.push_str("&#x9;"),
+            '\0'..='\u{8}' | '\u{B}' | '\u{C}' | '\u{E}'..='\u{1F}' | '\u{FFFE}' | '\u{FFFF}' => {
+                left_out = left_out.or(Some(character));
+            }
             other => out.push(other),
         }
     }
+    left_out
 }
 
 #[cfg(test)]
@@ -924,10 +944,28 @@ mod tests {
     #[test]
     fn markup_characters_survive_being_written_and_read_again() {
         let mut written = String::new();
-        escape("a < b & c > d \"q\"", false, &mut written);
+        assert_eq!(escape("a < b & c > d \"q\"", false, &mut written), None);
         assert_eq!(written, "a &lt; b &amp; c &gt; d \"q\"");
         let mut attribute = String::new();
-        escape("a \"b\"", true, &mut attribute);
+        assert_eq!(escape("a \"b\"", true, &mut attribute), None);
         assert_eq!(attribute, "a &quot;b&quot;");
+    }
+
+    /// XML 1.0 sections 2.11 and 3.3.3 change white space a file writes bare, and section 2.2
+    /// admits no other control character at all.
+    #[test]
+    fn white_space_a_reader_would_change_is_written_by_reference() {
+        let mut written = String::new();
+        assert_eq!(escape("a\rb\nc\td", false, &mut written), None);
+        assert_eq!(written, "a&#xD;b\nc\td");
+        let mut attribute = String::new();
+        assert_eq!(escape("a\rb\nc\td", true, &mut attribute), None);
+        assert_eq!(attribute, "a&#xD;b&#xA;c&#x9;d");
+        let mut without = String::new();
+        assert_eq!(
+            escape("a\u{1}b\u{FFFF}c", false, &mut without),
+            Some('\u{1}')
+        );
+        assert_eq!(without, "abc");
     }
 }

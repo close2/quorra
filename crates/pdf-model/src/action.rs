@@ -1475,7 +1475,7 @@ impl ThreadJump {
     pub fn bead_in<'a>(&self, articles: &'a crate::article::Articles) -> Option<&'a Bead> {
         let thread = match &self.thread {
             ThreadTarget::Object(id) => articles.threads.iter().find(|thread| thread.id == *id)?,
-            ThreadTarget::Index(index) => articles.threads.get(*index)?,
+            ThreadTarget::Index(index) => articles.at(*index)?,
             // "[T]he one appearing first" is `find`'s own answer, since `threads` is in the
             // `/Threads` array's order.
             ThreadTarget::Title(title) => articles
@@ -2046,7 +2046,13 @@ fn field_targets(document: &Document, dict: &Dictionary) -> Option<Vec<ResetTarg
                     // `/T` names an *annotation*, so there the identity in the file is the thing to
                     // act on, while Table 241 names a *field*, which §12.7.4.1 merges with a widget
                     // only when it has exactly one.
-                    Object::Reference(id) => Some(ResetTarget::Field(*id)),
+                    //
+                    // The one thing it is asked is whether it is a string: §7.3.10 lets either
+                    // table's name be an indirect object too, and a string is no field.
+                    Object::Reference(id) => Some(match document.get(*id) {
+                        Object::String(bytes) => ResetTarget::Name(pdf_syntax::text_string(&bytes)),
+                        _ => ResetTarget::Field(*id),
+                    }),
                     other => match document.resolve(other) {
                         Object::String(bytes) => {
                             Some(ResetTarget::Name(pdf_syntax::text_string(&bytes)))
@@ -2789,7 +2795,8 @@ mod tests {
             "<< /S /ResetForm >>",
             "<< /S /ImportData /F (data.fdf) >>",
             "<< /S /SubmitForm /F << /FS /URL /F (https://example.invalid/) >> \
-             /Fields [(name) 2 0 R] /Flags 5 /CharSet (utf-8) >>",
+             /Fields [(name) 2 0 R 5 0 R] /Flags 5 /CharSet (utf-8) >>",
+            "(keep)",
         ]);
 
         assert!(
@@ -2815,9 +2822,11 @@ mod tests {
             submit.fields,
             Some(vec![
                 ResetTarget::Name("name".to_owned()),
-                ResetTarget::Field(id(2))
+                ResetTarget::Field(id(2)),
+                ResetTarget::Name("keep".to_owned())
             ]),
-            "Table 239's two spellings, mixed in one array"
+            "Table 239's two spellings, mixed in one array, the name written both ways §7.3.10 \
+             allows"
         );
         // 5 is bits 1 and 3: Include/Exclude and ExportFormat, numbered "starting with 1
         // (low-order)".
@@ -2911,6 +2920,36 @@ mod tests {
                 .bead_in(&articles),
             None,
             "a thread index the document does not have names no bead"
+        );
+    }
+
+    /// Table 209's index is "[t]he index of the thread within the Threads array", so an element
+    /// that is no thread, and one that repeats a thread, each keep their number.
+    #[test]
+    fn a_threads_number_is_its_place_in_the_array_as_written() {
+        let doc = document(&[
+            "<< /Type /Catalog /Pages 5 0 R /Threads [20 0 R 2 0 R 2 0 R 3 0 R] >>",
+            "<< /F 7 0 R >>",
+            "<< /F 8 0 R >>",
+            "null",
+            "<< /Type /Pages /Kids [6 0 R] /Count 1 /MediaBox [0 0 612 792] >>",
+            "<< /Type /Page /Parent 5 0 R >>",
+            "<< /N 7 0 R /P 6 0 R /R [0 0 10 10] >>",
+            "<< /N 8 0 R /P 6 0 R /R [0 0 10 10] >>",
+        ]);
+        let articles = crate::article::Articles::read(&doc);
+        let bead = |index: usize| {
+            super::ThreadJump {
+                file: None,
+                thread: ThreadTarget::Index(index),
+                bead: None,
+            }
+            .bead_in(&articles)
+            .map(|bead| bead.id)
+        };
+        assert_eq!(
+            [bead(0), bead(1), bead(2), bead(3), bead(4)],
+            [None, Some(id(7)), Some(id(7)), Some(id(8)), None]
         );
     }
 

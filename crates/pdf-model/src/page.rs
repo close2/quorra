@@ -83,6 +83,9 @@ struct Walk {
     /// than one per page. It holds at most one entry per node visited, so `MAX_NODES_VISITED`
     /// bounds it with the walk.
     resources: BTreeMap<ObjectId, Option<Arc<Dictionary>>>,
+    /// Whether a node this walk entered states fewer pages than it has `/Kids`
+    /// ([`states_too_few`]), which [`reaches_a_page`] looks for on its way.
+    understated: bool,
 }
 
 impl Walk {
@@ -92,6 +95,7 @@ impl Walk {
             visited: 0,
             path: root.into_iter().collect(),
             resources: BTreeMap::new(),
+            understated: false,
         }
     }
 
@@ -994,7 +998,7 @@ impl Read {
         if root_has_kids && declared.is_none_or(|count| count == 0) {
             document.record_repair(&repair::PAGE_COUNT_UNUSABLE, site_of(root_id));
         }
-        let count = match believed {
+        let mut count = match believed {
             Some(count) => count,
             None => root.as_ref().map_or(0, |node| {
                 count_leaves(document, Node::Direct(node, root_id))
@@ -1062,16 +1066,27 @@ impl Read {
         // walking. So a well-formed document pays one leftmost-spine descent — the descent
         // `get(0)` is about to perform anyway — and `CLAUDE.md`'s "a 500-page document must
         // reach its first page no slower than a 5-page one" is what fixes the order.
+        let mut probe = Walk::default();
         let recovering = count == 0
             || (believed.is_some()
                 && !root.as_ref().is_some_and(|node| {
-                    reaches_a_page(
-                        document,
-                        Node::Direct(node, root_id),
-                        &mut Walk::default(),
-                        0,
-                    )
+                    reaches_a_page(document, Node::Direct(node, root_id), &mut probe, 0)
                 }));
+        // A `/Count` below the number of the node's own `/Kids` contradicts the array it stands
+        // beside, and the descent above has read both of every node it passed. Then the tree is
+        // counted, which is what Table 30 says determines the number. The larger of the two
+        // stands: a child this reader could not read is not known to hold no page (ADR 0782), so
+        // a walk that found fewer has not refuted the entry. ADR 9801.
+        if probe.understated
+            && !recovering
+            && let Some(node) = root.as_ref()
+        {
+            let counted = count_leaves(document, Node::Direct(node, root_id));
+            if counted > count {
+                document.record_repair(&repair::PAGE_COUNT_UNUSABLE, site_of(root_id));
+                count = counted;
+            }
+        }
         let scanned = if recovering {
             scan_for_pages(document, &tree_named(document, root.as_ref(), root_id))
         } else {
@@ -1815,7 +1830,29 @@ fn count_leaves(document: &Document, node: Node<'_>) -> usize {
     leaves(document, node, 0, &mut Walk::default())
 }
 
+/// Whether a node stating `/Count` `stated` over `kids` children has contradicted itself.
+///
+/// Every child of a node is a page or a node of at least one page, since Table 30 gives `/Kids` a
+/// length of at least one, so the number of pages below a node is never less than that of its
+/// children. It is a suspicion rather than a finding: a child may name no object, and then holds
+/// no page.
+fn states_too_few(stated: usize, kids: &[Object]) -> bool {
+    stated < kids.len()
+}
+
+/// The `/Count` `node` states, where it is one a page tree node can have.
+fn stated_count(document: &Document, node: Node<'_>) -> Option<usize> {
+    node.key(document, "Count")
+        .as_ref()
+        .and_then(Object::as_integer)
+        // not a repair: a negative count is none a node can have; the caller then walks the node.
+        .and_then(|value| usize::try_from(value).ok())
+        .filter(|&count| count > 0)
+}
+
 /// Whether the tree beneath `node` reaches a page object at all.
+///
+/// On the way it marks the walk where a node it enters states too few pages for its children.
 ///
 /// [`count_leaves`]'s walk stopped at the first leaf it arrives at, and it exists because
 /// [`Pages::new`] needs the *question* that walk answers without the walk's price: `any` short
@@ -1842,6 +1879,8 @@ fn reaches_a_page(document: &Document, node: Node<'_>, walk: &mut Walk, depth: u
     let Some(kids) = kids.as_array() else {
         return !declares_a_node(document, node);
     };
+    walk.understated |=
+        stated_count(document, node).is_some_and(|stated| states_too_few(stated, kids));
 
     for entry in kids {
         let Some(kid) = Node::kid(document, node, entry) else {
@@ -1933,24 +1972,23 @@ fn find_leaf(
         // children — Issue #271 again, and here the cost of reading it as children was a page
         // *index* rather than a page count: the skip consumed as many of `remaining` as the
         // childless node claimed, so every page after it answered to an earlier page's number.
-        let subtree = kid
-            .key(document, "Count")
-            .as_ref()
-            .and_then(Object::as_integer);
-        let has_kids = kid
-            .key(document, "Kids")
-            .as_ref()
-            .and_then(Object::as_array)
-            .is_some_and(|kids| !kids.is_empty());
-        // not a repair: a `/Count` only lets the walk skip a subtree; one that is no positive
-        // integer is not trusted, and the subtree is walked, which finds the same pages.
-        if has_kids
-            && let Some(count) = subtree.and_then(|value| usize::try_from(value).ok())
-            && count > 0
-            && count <= *remaining
+        //
+        // Nor is a count below the number of the node's own children: that subtree is walked, and
+        // where it holds the pages its children promise the entry is recorded as wrong. ADR 9801.
+        let before = *remaining;
+        let passed = stated_count(document, kid).filter(|&count| count <= before);
+        let mut understated = None;
+        if let Some(count) = passed
+            && let Some(kids) = kid.key(document, "Kids")
+            && let Some(kids) = kids.as_array()
+            && !kids.is_empty()
         {
-            *remaining = remaining.saturating_sub(count);
-            continue;
+            if states_too_few(count, kids) {
+                understated = Some(count);
+            } else {
+                *remaining = before.saturating_sub(count);
+                continue;
+            }
         }
 
         walk.enter(node);
@@ -1964,6 +2002,13 @@ fn find_leaf(
             boundaries,
         );
         walk.leave(node);
+        // A page found here stands at or past the count, which was no more than `before`; and a
+        // subtree walked to its end has as many as it took off the countdown.
+        if understated
+            .is_some_and(|count| page.is_some() || before.saturating_sub(*remaining) > count)
+        {
+            document.record_repair(&repair::PAGE_COUNT_UNUSABLE, site_of(kid.id()));
+        }
         if page.is_some() {
             return page;
         }

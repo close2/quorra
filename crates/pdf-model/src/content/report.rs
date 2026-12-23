@@ -132,10 +132,11 @@ pub enum Unsupported {
         detail: String,
     },
     /// A widget's stored appearance showed none of its field's `/V`, and was constructed from
-    /// `/V` as Table 224's `NeedAppearances` would have had it (`crate::appearance::repairs`).
+    /// `/V` as Table 224's `NeedAppearances` would have had it (`crate::appearance::repairs`); or a
+    /// button states no `/AS`, and the field's `/V` selected its appearance (ADR 9798).
     ///
-    /// The page is drawn with the value; this says that what drew it is not the stream the file
-    /// stores, because a repair of a malformed file is never silent (ADR 4338 point 3).
+    /// The page is drawn with the value; this says that what drew it is not what the widget's own
+    /// entries select, because a repair of a malformed file is never silent (ADR 4338 point 3).
     AppearanceRepaired {
         /// The widget annotation's object, or `None` for a direct dictionary.
         object: Option<ObjectId>,

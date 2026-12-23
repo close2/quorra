@@ -658,7 +658,7 @@ fn fields_of_one_name_matched_to_many_widgets_are_priced_before_they_are_copied(
         )]
         .into_iter()
         .collect();
-        let matched = pdf_model::forms_data::match_to_document(&data, &widgets);
+        let matched = pdf_model::forms_data::match_to_document(&document, &data, &widgets);
         assert!(matched.pairs.is_empty(), "no value is imported in part");
         assert_eq!(
             matched.cut.map(|cut| cut.bound.name),
@@ -683,7 +683,7 @@ fn a_field_matched_to_each_of_its_widgets_is_imported() {
     )]
     .into_iter()
     .collect();
-    let matched = pdf_model::forms_data::match_to_document(&data, &widgets);
+    let matched = pdf_model::forms_data::match_to_document(&document, &data, &widgets);
     assert_eq!(matched.pairs.len(), 64);
     assert!(matched.cut.is_none());
 }

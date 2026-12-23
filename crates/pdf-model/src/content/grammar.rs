@@ -658,6 +658,11 @@ const A_FORM_DICTIONARY: &str = "an entry of the form XObject a Do names (Table 
      the interpreter invokes it: its Matrix, BBox and Resources are facts about that object, which \
      no token states";
 
+/// Why the class of an external object's `/Type` is the interpreter's.
+const AN_EXTERNAL_OBJECT_DICTIONARY: &str = "an entry of the external object a Do names (Table \
+     86), read where the interpreter draws it: its Type is a fact about that object, which no token \
+     states";
+
 /// Why the class of a group attributes dictionary is the interpreter's.
 const A_GROUP_ATTRIBUTES_DICTIONARY: &str = "the group attributes dictionary of the form XObject a \
      Do names, of an annotation's appearance, or of the page (Table 94), read where the \
@@ -738,6 +743,10 @@ pub static COVERAGE: &[(&RepairClass, Reading)] = &[
     (
         &repair::BLEND_MODE_UNKNOWN,
         Reading::Interpreter(A_GRAPHICS_STATE_DICTIONARY),
+    ),
+    (
+        &repair::XOBJECT_TYPE_WRONG,
+        Reading::Interpreter(AN_EXTERNAL_OBJECT_DICTIONARY),
     ),
     (
         &repair::FORM_MATRIX_MALFORMED,

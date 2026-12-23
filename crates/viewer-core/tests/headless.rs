@@ -8354,17 +8354,24 @@ fn a_host_may_open_a_popup_without_a_pointer() {
 
 /// A 300×300 page carrying one `Text` annotation that states no `/Popup`, its icon at `left`.
 fn with_a_note_alone(open: bool, left: f32) -> Vec<u8> {
+    with_a_markup_alone(&format!(
+        "/Subtype /Text /Rect [{left} 260 {} 280] /T (the author) \
+         /Contents (a note of its own) /Open {open}",
+        left + 20.0
+    ))
+}
+
+/// A 300×300 page carrying one annotation of these entries, object 5.
+fn with_a_markup_alone(entries: &str) -> Vec<u8> {
     use std::fmt::Write as _;
 
-    let right = left + 20.0;
     let body = format!(
         "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
          2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
          3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] \
          /Resources << >> /Contents 4 0 R /Annots [5 0 R] >>\nendobj\n\
          4 0 obj\n<< /Length 0 >>\nstream\n\nendstream\nendobj\n\
-         5 0 obj\n<< /Type /Annot /Subtype /Text /Rect [{left} 260 {right} 280] \
-         /T (the author) /Contents (a note of its own) /Open {open} >>\nendobj\n"
+         5 0 obj\n<< /Type /Annot {entries} >>\nendobj\n"
     );
 
     let mut out = String::from("%PDF-1.7\n");
@@ -8389,11 +8396,16 @@ fn with_a_note_alone(open: bool, left: f32) -> Vec<u8> {
 
 /// Opens `with_a_note_alone` into a 400×400 viewport and settles the first frame.
 fn note_alone_viewer(open: bool, left: f32) -> Viewer {
+    markup_alone_viewer(with_a_note_alone(open, left))
+}
+
+/// Opens one of these files as [`note_alone_viewer`] does.
+fn markup_alone_viewer(bytes: Vec<u8>) -> Viewer {
     let mut viewer = Viewer::new(400, 400, 1.0);
     viewer
         .handle(Command::Open {
             id: DOCUMENT,
-            bytes: with_a_note_alone(open, left).into(),
+            bytes: bytes.into(),
             password: None,
             fragment: None,
         })
@@ -8440,6 +8452,52 @@ fn a_text_note_with_no_popup_opens_a_window_of_its_own() {
         right.is_some_and(|right| (right - (icon_x - 10.0 * geometry.scale)).abs() < 0.01),
         "{right:?} against the icon at {icon_x}"
     );
+}
+
+/// Every subtype §12.5.6.2 lists has the window: "The annotation's Contents entry specifies the
+/// text that shall be displayed when the popup window is opened."
+#[test]
+fn a_press_on_each_listed_markup_with_no_popup_opens_its_window() {
+    let pressed = |entries: &str| {
+        let mut viewer = markup_alone_viewer(with_a_markup_alone(&format!(
+            "{entries} /Rect [100 100 200 200] /C [1 0 0]"
+        )));
+        let at = device_point(&viewer, [100.0, 100.0, 200.0, 200.0], 300.0);
+        for action in [PointerAction::Pressed, PointerAction::Released] {
+            viewer
+                .handle(Command::Pointer { at, action })
+                .for_each(drop);
+        }
+        let Answer::Popups(windows) = viewer.query(Query::Popups) else {
+            panic!("a popup query answers with popups");
+        };
+        windows
+            .iter()
+            .map(|window| window.text.clone())
+            .collect::<Vec<Option<String>>>()
+    };
+    let file = "/FS << /Type /Filespec /F (a.txt) >>";
+    for entries in [
+        "/Subtype /Polygon /Vertices [100 100 200 100 200 200 100 200]",
+        "/Subtype /PolyLine /Vertices [100 100 200 100 200 200 100 200]",
+        "/Subtype /Caret",
+        &format!("/Subtype /FileAttachment {file}"),
+        "/Subtype /Square",
+    ] {
+        assert_eq!(
+            pressed(&format!("{entries} /Contents (read me)")),
+            [Some("read me".to_owned())],
+            "{entries}"
+        );
+    }
+    // A free text annotation shows its text on the page and is not in the list, and a file with
+    // nothing written of it opens no empty window.
+    for entries in [
+        "/Subtype /FreeText /DA (/Helv 12 Tf 0 g) /Contents (read me)".to_owned(),
+        format!("/Subtype /FileAttachment {file}"),
+    ] {
+        assert_eq!(pressed(&entries), [] as [Option<String>; 0], "{entries}");
+    }
 }
 
 #[test]

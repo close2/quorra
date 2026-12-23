@@ -835,3 +835,112 @@ fn a_page_with_what_its_template_lacks_is_not_that_template() {
         Modification::FormFilling,
     );
 }
+
+/// A certified file after one update adding a store, `store` being the update's objects past the
+/// catalog that names object 6 as its `/DSS`.
+fn with_a_store(store: &[(u32, &str)]) -> Comparison {
+    let catalog = CATALOG.replace("/AcroForm", "/DSS 6 0 R /AcroForm");
+    let mut objects = vec![(1, catalog.as_str())];
+    objects.extend_from_slice(store);
+    after(signed_file(&[]), &objects)
+}
+
+/// **A store is the same store however its values are written.** ISO 32000-2 §7.3.10: "Any object
+/// in a PDF file may be labelled as an indirect object", and §12.8.4.3's own example writes the
+/// store's `/VRI` as one. So the dictionary of signatures, an array and a time-stamp token are
+/// data the store is made of, as the streams are, and so is a stream's length.
+#[test]
+fn a_store_whose_values_are_objects_of_their_own_is_not_a_change_to_the_document() {
+    const STREAM: &str = "<< /Length 0 >>\nstream\n\nendstream";
+    let comparison = with_a_store(&[
+        (6, "<< /Certs 7 0 R /CRLs [12 0 R] /VRI 8 0 R >>"),
+        (7, "[9 0 R]"),
+        (
+            8,
+            "<< /4B783B9A6D0D69E4E881BFDF080835E896735416 10 0 R \
+             /123456789ABCDEF987654321FEDCBA1234567890 << /TU 14 0 R >> >>",
+        ),
+        (9, STREAM),
+        (10, "<< /Cert 7 0 R /CRL 11 0 R /TS 13 0 R >>"),
+        (11, "[12 0 R]"),
+        (12, "<< /Length 15 0 R >>\nstream\n\nendstream"),
+        (13, STREAM),
+        (14, "(D:20260101000000Z)"),
+        (15, "0"),
+    ]);
+    let expected: Vec<String> = std::iter::once(1)
+        .chain(6..=15)
+        .map(|number| format!("{number} ValidationMaterial Disregarded"))
+        .collect();
+    assert_eq!(detail(&comparison, Modification::None), expected);
+    for level in LEVELS {
+        permitted(&comparison, level);
+    }
+}
+
+/// The carve-out is Table 257's "only the data necessary": an object the store does not name, an
+/// object it names that is not there, an array the signed page draws and an entry of the catalog
+/// other than `/DSS` stay what they are.
+#[test]
+fn what_the_store_does_not_hold_is_not_carved_out_with_it() {
+    let beside = with_a_store(&[(6, "<< /Certs 7 0 R >>"), (7, "[]"), (8, "[1 2]")]);
+    let nothing = with_a_store(&[(6, "<< /Certs 7 0 R >>"), (7, "null")]);
+    let catalog = CATALOG.replace("/AcroForm", "/DSS 7 0 R /AcroForm");
+    let drawn = after(
+        signed_with_page(
+            CATALOG,
+            "<< /Type /Page /Parent 2 0 R /MediaBox 6 0 R >>",
+            &["[0 0 10 10]"],
+        ),
+        &[(1, &catalog), (6, "[0 0 90 90]"), (7, "<< /Certs 6 0 R >>")],
+    );
+    // ISO 32000-2 §7.12.1 calls the developer extensions a catalog declares "optional", so naming
+    // one is not data the store needs (ADR 9797).
+    let declared = catalog.replace(
+        "/DSS 7 0 R",
+        "/DSS 7 0 R /Extensions << /ESIC << /BaseVersion /1.7 /ExtensionLevel 5 >> >>",
+    );
+    let declaring = after(signed_file(&[]), &[(1, &declared), (7, "<< /Certs [] >>")]);
+    for comparison in [beside, nothing, drawn, declaring] {
+        for level in LEVELS {
+            assert!(
+                matches!(comparison.against(level), Judgement::NotClassified { .. }),
+                "{level:?}: {:?}",
+                detail(&comparison, level)
+            );
+        }
+    }
+}
+
+/// A `/FieldMDP` names a field by the name its `/T` holds, and that string may be an object of
+/// its own (§7.3.10, §12.7.4.2).
+#[test]
+fn a_field_named_by_an_indirect_string_is_the_field_a_lock_names() {
+    let field = EMPTY_FIELD.replace("(Name)", "7 0 R");
+    let filled = field.replace("/P 3 0 R", "/P 3 0 R /V (Ada)");
+    let comparison = after(
+        signed_file_under(CATALOG_WITH_A_FIELD, &[&field, "(Name)"]),
+        &[(6, &filled)],
+    );
+    for (names, covers) in [("Name", "Covered"), ("Other", "Outside")] {
+        let named = transform(FieldSelection::Include(vec![names.to_owned()]));
+        assert_eq!(scoped(&comparison, &named), [format!("6 Name {covers}")]);
+    }
+}
+
+/// Filling in a check box writes the state it is now in, and Table 166's `/N` may be the states'
+/// dictionary as an object of its own (§12.5.5).
+#[test]
+fn a_check_box_filled_in_through_an_indirect_dictionary_of_states_is_a_filled_field() {
+    let field = "<< /FT /Btn /T (Name) /Subtype /Widget /Type /Annot /Rect [0 0 9 9] /P 3 0 R \
+                 /V /Off /AS /Off /AP << /N 7 0 R >> >>";
+    let filled = field.replace(
+        "/V /Off /AS /Off /AP << /N 7 0 R >>",
+        "/V /On /AS /On /AP << /N 8 0 R >>",
+    );
+    let comparison = after(
+        signed_file_under(CATALOG_WITH_A_FIELD, &[field, "<< /Off null >>"]),
+        &[(6, &filled), (8, "<< /On 9 0 R >>"), (9, APPEARANCE)],
+    );
+    permitted(&comparison, Modification::FormFilling);
+}

@@ -8,6 +8,7 @@ use pdf_syntax::{Dictionary, Document, Name, Object, ObjectId};
 use crate::forms_data::Import;
 
 use super::field_tree::widgets_by_field_name;
+use super::fields::distinct;
 use super::{AppendedPage, AwaitedPage, Imported, ServedTemplate, ViewState, WantedPage};
 
 impl ViewState {
@@ -116,8 +117,12 @@ impl ViewState {
                 if template.fields.is_empty() || template.rename {
                     continue;
                 }
-                let (matched, unmatched) =
-                    crate::forms_data::match_fields(&template.fields, widgets);
+                let crate::forms_data::Matched {
+                    pairs: matched,
+                    unmatched,
+                    refused,
+                    ..
+                } = crate::forms_data::match_fields(document, &template.fields, widgets);
                 let mut awaiting = Vec::new();
                 self.import_matched(
                     document,
@@ -128,8 +133,9 @@ impl ViewState {
                     &mut awaiting,
                 );
                 self.awaiting.append(&mut awaiting);
-                outcome.widgets = outcome.widgets.saturating_add(matched.len());
+                outcome.widgets = outcome.widgets.saturating_add(distinct(&matched));
                 outcome.unmatched.extend(unmatched);
+                outcome.refused.extend(refused);
             }
             let added = match serving.as_slice() {
                 [] => None,
@@ -362,7 +368,7 @@ impl ViewState {
         appearances: &mut NamedPageAppearances<'a>,
         outcome: &mut Imported,
     ) -> BTreeMap<ObjectId, Import> {
-        let mut values = BTreeMap::new();
+        let mut values: BTreeMap<ObjectId, Import> = BTreeMap::new();
         if fields.is_empty() {
             return values;
         }
@@ -388,7 +394,13 @@ impl ViewState {
             })
             .collect();
         let table = crate::view::FieldTable::from_leaves(leaves);
-        let (matched, unmatched) = crate::forms_data::match_fields(fields, &table);
+        let crate::forms_data::Matched {
+            pairs: matched,
+            unmatched,
+            refused,
+            ..
+        } = crate::forms_data::match_fields(document, fields, &table);
+        outcome.refused.extend(refused);
         for field in unmatched {
             outcome.refused.push(format!(
                 "the template {name}'s Table 252 /Rename is true, so its /Fields describe the \
@@ -424,6 +436,11 @@ impl ViewState {
                     widget.number
                 ));
             }
+            // A copy may take an entry from its own field and another from the field above it.
+            let import = match values.get(&widget) {
+                Some(earlier) => import.over(earlier),
+                None => import,
+            };
             values.insert(widget, import);
         }
         values
@@ -457,7 +474,12 @@ impl ViewState {
             ));
             return;
         }
-        let (matched, unmatched) = crate::forms_data::match_fields(fields, widgets);
+        let crate::forms_data::Matched {
+            pairs: matched,
+            unmatched,
+            refused,
+            ..
+        } = crate::forms_data::match_fields(document, fields, widgets);
         let mut awaiting = Vec::new();
         self.import_matched(
             document,
@@ -468,8 +490,9 @@ impl ViewState {
             &mut awaiting,
         );
         self.awaiting.append(&mut awaiting);
-        outcome.widgets = outcome.widgets.saturating_add(matched.len());
+        outcome.widgets = outcome.widgets.saturating_add(distinct(&matched));
         outcome.unmatched.extend(unmatched);
+        outcome.refused.extend(refused);
     }
 
     /// [`MAX_NAMED_PAGE_FILES`] enforced, which is this program's budget and not the standard's.

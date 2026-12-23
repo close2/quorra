@@ -250,6 +250,10 @@ pub fn popups(document: &Document, page: &Page, view: &crate::view::ViewState) -
     let mut read_windows: Vec<(Popup, Option<ObjectId>, usize)> = Vec::new();
     // Replies that state no window of their own, which are shown in their thread's or nowhere.
     let mut folded_only: Vec<(Popup, Option<ObjectId>, usize)> = Vec::new();
+    // The windows this program places for annotations that state none, and the windows the file
+    // states on a group's subordinate, each with that group's primary.
+    let mut own: BTreeSet<ObjectId> = BTreeSet::new();
+    let mut of_a_group: BTreeMap<ObjectId, ObjectId> = BTreeMap::new();
     for (id, dict) in &annotations {
         let (id, dict) = (*id, dict);
         let subtype = document.get_key(dict, "Subtype");
@@ -259,7 +263,10 @@ pub fn popups(document: &Document, page: &Page, view: &crate::view::ViewState) -
             continue;
         }
         if subtype.is_some_and(opens_a_window) {
-            read_windows.extend(own_window(seen, page, view, id, dict).map(|own| (own, None, 0)));
+            if let Some(window) = own_window(seen, page, view, id, dict) {
+                own.insert(id);
+                read_windows.push((window, None, 0));
+            }
             continue;
         }
         if subtype != Some(b"Popup") {
@@ -276,22 +283,24 @@ pub fn popups(document: &Document, page: &Page, view: &crate::view::ViewState) -
         if let Some(open) = view.popup_opened(id) {
             popup.open = open;
         }
-        // A retyping of the note stands where its `/Contents` stood, and its `/RC` only where the
-        // characters still agree (ADR 1721).
-        if let Some((note, text)) = retyped_note(seen, dict, view) {
-            popup.rich = seen
-                .get(note)
-                .as_dict()
-                .and_then(|source| rich::note(document, source, Some(text)));
-            popup.text = Some(text.to_owned());
-        }
+        show_what_was_retyped(&mut popup, seen, dict, view);
         // The annotation whose text the window shows — Table 186's `/Parent`, or the window
         // itself for the parentless case this clause's NOTE 3 describes.
         let owner = seen.linked(dict, "Parent");
         let owner = parent_or_self(document, &owner, dict);
+        let primary = primary_with_its_own_window(seen, owner);
+        of_a_group.extend(primary.map(|primary| (id, primary)));
         let (host, depth) = thread_window(seen, owner);
         read_windows.push((popup, host, depth));
     }
+    // `/Popup` is one of §12.5.6.2's group attributes, whose entries in a subordinate "shall be
+    // ignored", so a group whose primary has a window of its own is shown in that one and not in a
+    // second holding the same words (ADR 9804).
+    read_windows.retain(|(popup, _, _)| {
+        of_a_group
+            .get(&popup.annotation)
+            .is_none_or(|primary| !own.contains(primary))
+    });
 
     let candidates: Vec<(Popup, Option<ObjectId>, usize, bool)> = read_windows
         .into_iter()
@@ -472,13 +481,21 @@ fn popupless_reply(
 /// Whether an annotation of this subtype displays a popup window when it is opened, by its own
 /// clause rather than by a `/Popup` it states.
 ///
-/// §12.5.6.4's text annotation, and every subtype whose clause says, in the words of §12.5.6.12's
-/// rubber stamp, "When opened, it shall display a popup window containing the text of the
-/// associated note": §12.5.6.7's line, §12.5.6.8's square and circle, §12.5.6.10's four text
-/// markup subtypes, §12.5.6.12's stamp and §12.5.6.13's ink. Table 172 makes `/Popup` optional,
-/// so a file that omits it has not withdrawn the window the clause requires; an annotation that
-/// states one is shown in that one, and the window placed for one stating none is declined for it
-/// (ADRs 1723 and 2814).
+/// The fourteen subtypes §12.5.6.2 names:
+///
+/// > Most other markup annotations have an associated popup window that may contain text. The
+/// > annotation's Contents entry specifies the text that shall be displayed when the popup window
+/// > is opened.
+///
+/// "These include text, line, square, circle, polygon, polyline, highlight, underline,
+/// squigglyunderline, strikeout, rubber stamp, caret, ink, and file attachment annotations."
+/// Table 172 makes `/Popup` optional, so a file that omits it has not withdrawn the window; an
+/// annotation that states one is shown in that one, and the window placed for one stating none is
+/// declined for it (ADRs 1723, 2814 and 9804).
+///
+/// One click on a file attachment opens its window and offers its file, as it does where the
+/// annotation states a `/Popup`: §12.5.6.15's activation is about the file and takes nothing from
+/// the window.
 #[must_use]
 pub fn opens_a_window(subtype: &[u8]) -> bool {
     matches!(
@@ -487,12 +504,16 @@ pub fn opens_a_window(subtype: &[u8]) -> bool {
             | b"Line"
             | b"Square"
             | b"Circle"
+            | b"Polygon"
+            | b"PolyLine"
             | b"Highlight"
             | b"Underline"
             | b"Squiggly"
             | b"StrikeOut"
             | b"Stamp"
+            | b"Caret"
             | b"Ink"
+            | b"FileAttachment"
     )
 }
 
@@ -503,6 +524,9 @@ pub fn opens_a_window(subtype: &[u8]) -> bool {
 /// > When closed, the annotation shall appear as an icon; when open, it shall display a popup
 /// > window containing the text of the note in a font and size chosen by the interactive PDF
 /// > processor.
+///
+/// **A file attachment that states no text has none**, which is a choice: a click on it is for the
+/// file, and an empty window over the page would answer it with nothing to read (ADR 9804).
 ///
 /// Table 175's `/Open` opens it with the page, and a person's click or a script's `popupOpen`
 /// since, which the view state keys by the note itself because a click on the note names it. Its
@@ -537,6 +561,14 @@ fn own_window(
     if let Some(text) = view.note_text(id) {
         window.rich = rich::note(document, note, Some(text));
         window.text = Some(text.to_owned());
+    }
+    if window.text.is_none()
+        && document
+            .get_key(note, "Subtype")
+            .as_name()
+            .is_some_and(|subtype| subtype.as_bytes() == b"FileAttachment")
+    {
+        return None;
     }
     window.rect = window_beside(window.rect, page.crop_box);
     Some(window)
@@ -592,13 +624,15 @@ const MAX_THREAD: usize = 64;
 ///
 /// `/Popup` is one of the clause's group attributes, so each step reads it through
 /// [`crate::markup::group_source`]: a `/RT /Group` subordinate's window is the primary's, and the
-/// climb stops there because a group member is not a reply.
+/// climb stops there because a group member is not a reply. Where the primary states no `/Popup`
+/// and is given a window of its own, that is the subordinate's window too.
 fn thread_window(seen: Seen<'_>, annotation: &Dictionary) -> (Option<ObjectId>, usize) {
     let document = seen.document;
     let window_of = |dict: &Dictionary| {
         seen.group_source(dict)
             .get("Popup")
             .and_then(pdf_syntax::Object::as_reference)
+            .or_else(|| primary_with_its_own_window(seen, dict))
     };
     let mut node = annotation.clone();
     let mut window = window_of(&node);
@@ -621,6 +655,21 @@ fn thread_window(seen: Seen<'_>, annotation: &Dictionary) -> (Option<ObjectId>, 
         }
     }
     (window, found_at)
+}
+
+/// The primary of the group `annotation` is a subordinate of, where [`own_window`] gives that
+/// primary a window; `None` for an annotation that is no subordinate.
+fn primary_with_its_own_window(seen: Seen<'_>, annotation: &Dictionary) -> Option<ObjectId> {
+    let primary = annotation
+        .get("IRT")
+        .and_then(pdf_syntax::Object::as_reference)?;
+    if is_reply(seen.document, annotation) {
+        return None;
+    }
+    seen.get(primary)
+        .as_dict()
+        .is_some_and(|primary| states_its_own_window(seen.document, primary))
+        .then_some(primary)
 }
 
 /// Whether this annotation is one [`own_window`] gives a window of its own: a subtype
@@ -762,6 +811,23 @@ fn read(seen: Seen<'_>, id: ObjectId, dict: &Dictionary) -> Option<Popup> {
         created: text(document, &source, "CreationDate"),
         replies: Vec::new(),
     })
+}
+
+/// A retyping of the note stands where its `/Contents` stood, and its `/RC` only where the
+/// characters still agree (ADR 1721).
+fn show_what_was_retyped(
+    popup: &mut Popup,
+    seen: Seen<'_>,
+    dict: &Dictionary,
+    view: &crate::view::ViewState,
+) {
+    if let Some((note, text)) = retyped_note(seen, dict, view) {
+        popup.rich = seen
+            .get(note)
+            .as_dict()
+            .and_then(|source| rich::note(seen.document, source, Some(text)));
+        popup.text = Some(text.to_owned());
+    }
 }
 
 /// The text note whose `/Contents` this window shows and what a person or a script retyped it to,
@@ -1464,7 +1530,7 @@ mod tests {
 
     /// §12.5.6.2's group attributes reach through Table 186's override.
     ///
-    /// A **pair** differing only in `/RT`, because the corpus cannot rank this one:
+    /// A **pair** differing in `/RT`, and for it in what is replied to, because the corpus cannot rank this one:
     /// `examples/annotation_group_census` finds a single `/IRT` in the 964 openable documents and
     /// no popup on it (trap 8). The witness is ISO 32000-2's own PDF, where 213 windows hang off a
     /// subordinate and the erratum's words are in the primary — a caret carrying the replacement
@@ -1484,9 +1550,11 @@ mod tests {
                        6 0 obj << /Type /Annot /Subtype /Popup /Rect [40 40 200 140] \
                        /Parent 5 0 R /Open true >> endobj\n";
         // The reply half of the same entry pair: `/RT /R` is not a group, so nothing is shared and
-        // the window is the empty one the file describes.
-        let reply = grouped.replace("/RT /Group ", "/RT /R ");
-        assert_ne!(grouped, reply, "the pair must differ in the rule alone");
+        // the window is the empty one the file describes. What it replies to is of a subtype with no
+        // window of its own, which would otherwise hold the reply.
+        let reply = grouped
+            .replace("/RT /Group ", "/RT /R ")
+            .replace("/Caret", "/FreeText");
 
         for (objects, text, title, colour) in [
             (
@@ -1509,6 +1577,20 @@ mod tests {
                 "{objects}"
             );
         }
+
+        // The group's one window is the primary's own, whichever member is activated.
+        let document = document("4 0 R 5 0 R 6 0 R", grouped);
+        let view = crate::view::ViewState::of(&document);
+        let primary = pdf_syntax::ObjectId::new(4, 0);
+        assert_eq!(
+            popups(&document, &page(&document), &view)[0].annotation,
+            primary
+        );
+        let subordinate = document.get(pdf_syntax::ObjectId::new(5, 0));
+        assert_eq!(
+            popup_of(&document, subordinate.as_dict().expect("a dictionary")),
+            Some(primary)
+        );
     }
 
     /// And Table 172's `/Popup` is itself a group attribute, so a click exhibits one window.
@@ -1955,14 +2037,14 @@ mod tests {
     /// no window has nothing to be shown *together with*, and it keeps its own rather than being
     /// dropped. Obeying the sentence by losing the text is trap 5's failure.
     ///
-    /// Each head is a caret annotation because §12.5.6.11 gives a caret no window of its own; a
-    /// square, a line or a stamp head would display one when opened (ADR 2814), and its replies
-    /// would hang on it.
+    /// Each head is a free text annotation because §12.5.6.6 has it show its text on the page and
+    /// §12.5.6.2's list leaves it out; a head of any subtype on that list would have a window of its
+    /// own, and its replies would hang on it (ADRs 2814, 9804).
     #[test]
     fn a_thread_hangs_on_the_highest_window_its_chain_states() {
         let deep = document(
             "4 0 R 6 0 R 7 0 R 8 0 R 9 0 R",
-            "4 0 obj << /Type /Annot /Subtype /Caret /Rect [10 10 90 90] \
+            "4 0 obj << /Type /Annot /Subtype /FreeText /Rect [10 10 90 90] \
              /Contents (the head, with no window) >> endobj\n\
              6 0 obj << /Type /Annot /Subtype /Square /Rect [10 10 90 90] /IRT 4 0 R /RT /R \
              /Popup 7 0 R /Contents (the reply) >> endobj\n\
@@ -1986,7 +2068,7 @@ mod tests {
 
         let alone = document(
             "4 0 R 6 0 R 7 0 R",
-            "4 0 obj << /Type /Annot /Subtype /Caret /Rect [10 10 90 90] \
+            "4 0 obj << /Type /Annot /Subtype /FreeText /Rect [10 10 90 90] \
              /Contents (no window) >> endobj\n\
              6 0 obj << /Type /Annot /Subtype /Square /Rect [10 10 90 90] /IRT 4 0 R /RT /R \
              /Popup 7 0 R /Contents (the reply) >> endobj\n\

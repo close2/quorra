@@ -240,6 +240,9 @@ struct Entry {
     /// Table 228's `/RV`, the rich text string of `value`, where the field states one that
     /// [`stated_rich`] lets travel beside it.
     rich: Option<String>,
+    /// Whether the field is a multi-line text field, Table 231 bit 13, whose line ends XFDF
+    /// writes in a way of its own.
+    multiline: bool,
 }
 
 /// §12.7.5.3's file-select control, with the file the field's value names.
@@ -959,6 +962,7 @@ fn chosen(
                     value: None,
                     file: None,
                     rich: None,
+                    multiline: false,
                 });
             }
             continue;
@@ -975,6 +979,7 @@ fn chosen(
             value: Some(exported(document, view, widgets, &field, value)),
             file: None,
             rich,
+            multiline: matches!(field.kind, Some(FieldKind::Text)) && field.is_multiline(),
         });
     }
 
@@ -1217,6 +1222,7 @@ fn file_entry(
                 value: None,
                 file: Some(file),
                 rich: None,
+                multiline: false,
             }),
             // §7.11.1's string form, "just the name of the target file in a standard
             // format". The pathname a person typed is written as typed: §7.11.2's
@@ -1227,6 +1233,7 @@ fn file_entry(
                 value: Some(Object::String(pathname.into())),
                 file: None,
                 rich: None,
+                multiline: false,
             }),
             Selected::Nothing => {}
         },
@@ -1239,6 +1246,7 @@ fn file_entry(
                 value: None,
                 file: Some(file),
                 rich: None,
+                multiline: false,
             }),
             // A pathname and no file. Submitting the pathname as the value would be the
             // wrong value under the right name — the clause asks for the contents — so
@@ -1262,6 +1270,7 @@ fn file_entry(
                 value: None,
                 file: Some(file),
                 rich: None,
+                multiline: false,
             }),
             Selected::Elsewhere(pathname) => owed.push(format!(
                 "field {shown}: a file-select control naming {}, a file outside this \
@@ -1888,6 +1897,8 @@ struct Node {
     file: Option<SelectedFile>,
     /// Table 249's `/RV`, beside `value`, where [`stated_rich`] let it travel.
     rich: Option<String>,
+    /// [`Entry::multiline`].
+    multiline: bool,
     /// Whether this node is a field the submission names, as against an ancestor it passes
     /// through on the way to one.
     named: bool,
@@ -2119,6 +2130,7 @@ fn tree(entries: &[Entry], owed: &mut Vec<String>) -> Node {
         node.named = true;
         node.value.clone_from(&entry.value);
         node.rich.clone_from(&entry.rich);
+        node.multiline = entry.multiline;
         node.file = entry.file.as_ref().map(|file| SelectedFile {
             name: file.name.clone(),
             media_type: file.media_type.clone(),
@@ -2183,11 +2195,17 @@ fn xfdf(document: &Document, entries: &[Entry], owed: &mut Vec<String>) -> Vec<u
 /// The `<value>` is written on one line with nothing added inside it, which
 /// `xml:space="preserve"` makes load-bearing: whitespace this writer laid out for a reader's eye
 /// would be part of the value.
+///
+/// XFDF 3.0's *value* element has each line end of a multi-line text field written as one LINE
+/// FEED. Any other text crosses as it is held, a CARRIAGE RETURN as a character reference
+/// ([`crate::xfdf::escape`]), and what no XML file can carry is said (ADR 9799).
 fn element(partial: &str, node: Node, depth: usize, owed: &mut Vec<String>, out: &mut String) {
     let pad = "  ".repeat(depth);
     out.push_str(&pad);
     out.push_str("<field name=\"");
-    crate::xfdf::escape(partial, true, out);
+    if let Some(left_out) = crate::xfdf::escape(partial, true, out) {
+        owed.push(uncarried(partial, "name", left_out));
+    }
     out.push_str("\">\n");
     if node.file.is_some() {
         owed.push(format!(
@@ -2201,7 +2219,14 @@ fn element(partial: &str, node: Node, depth: usize, owed: &mut Vec<String>, out:
                 for text in texts {
                     out.push_str(&pad);
                     out.push_str("  <value>");
-                    crate::xfdf::escape(&text, false, out);
+                    let text = if node.multiline {
+                        text.replace("\r\n", "\n").replace('\r', "\n")
+                    } else {
+                        text
+                    };
+                    if let Some(left_out) = crate::xfdf::escape(&text, false, out) {
+                        owed.push(uncarried(partial, "value", left_out));
+                    }
                     out.push_str("</value>\n");
                 }
                 // The content model's `(value? & value-richtext?)`: one value, and its rich text
@@ -2227,6 +2252,16 @@ fn element(partial: &str, node: Node, depth: usize, owed: &mut Vec<String>, out:
     }
     out.push_str(&pad);
     out.push_str("</field>\n");
+}
+
+/// What is owed for a field whose `part` holds a character XML 1.0 has no spelling for.
+fn uncarried(partial: &str, part: &str, left_out: char) -> String {
+    format!(
+        "field {}: its {part} holds U+{:04X}, a character XML 1.0 section 2.2 lets no file carry, \
+         and is written without it",
+        partial.escape_debug(),
+        u32::from(left_out)
+    )
 }
 
 /// A rich text string without the XML declaration it may open with.

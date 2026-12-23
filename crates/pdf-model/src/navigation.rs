@@ -58,6 +58,8 @@
 //! presentation mode and restore it when presentation mode ends." A `ViewState` is `Clone`, and
 //! that is the whole of what saving and restoring it takes.
 
+use std::collections::{BTreeMap, VecDeque};
+
 use pdf_syntax::{Dictionary, Document, Name, Object, ObjectId};
 
 use crate::action::Action;
@@ -287,12 +289,12 @@ fn narrow(value: f64) -> f32 {
     value as f32
 }
 
-/// Longest chain of `/Next` links followed.
+/// Most navigation nodes read of one page.
 ///
 /// The nodes "form a doubly linked list by means of their Next and Prev entries", and both are
-/// references a document controls, so the list may be a ring. Each node is visited once, which
-/// is what makes the walk terminate; this bounds the *length* as well, because a file may state
-/// a very long list as cheaply as a short one.
+/// references a document controls, so the list may be a ring. Each node is read once, which is
+/// what makes the walk terminate; this bounds the *length* as well, because a file may state a
+/// very long list as cheaply as a short one.
 const MAX_NODES: usize = 4096;
 
 /// One of §12.4.4.2's navigation nodes. Table 165.
@@ -317,9 +319,13 @@ pub struct Node {
     /// distinction [`display_duration`] draws one clause up, and the same relationship between
     /// the two: this one advances a *node* and that one advances the page.
     pub duration: Option<f32>,
+    /// The place in [`steps`]' list of the node Table 165's `/Next` specifies, where it does.
+    pub next: Option<usize>,
+    /// The place in [`steps`]' list of the node Table 165's `/Prev` specifies, where it does.
+    pub previous: Option<usize>,
 }
 
-/// A page's navigation nodes, from its `/PresSteps`, in `/Next` order.
+/// A page's navigation nodes: the primary node first, and every node its links lead to.
 ///
 /// §12.4.4.2:
 ///
@@ -330,43 +336,105 @@ pub struct Node {
 /// `PresSteps` nor `NavNode` occurs in the raw bytes of any of the 974, which is a lower bound
 /// and enough — this is the specification track rather than the demand one, and says so.
 ///
-/// Only `/Next` is walked. `/Prev` is the same list read the other way, and Table 165 makes the
-/// two a doubly linked list rather than two lists: reading both would either produce the same
-/// nodes twice or disagree, and a file whose `/Prev` chain is not the reverse of its `/Next`
-/// chain has stated two orders with no rule to choose between them.
+/// **Each node keeps the two links it states**, because the clause moves by them: a request forward
+/// goes to "\[t]he node specified by Next (if present)" and one backward to "\[t]he node specified
+/// by Prev (if present)". Nothing makes the primary node the head of the list, so what is before
+/// it is reached by its `/Prev` alone, and a node that states no `/Prev` has nothing before it,
+/// whichever node's `/Next` led to it (ADR 9800).
+///
+/// A link that closes a ring is read as absent, which is a choice: Table 165 describes a list, and
+/// a list has two ends. Following it would leave a reader no request that turns the page.
 #[must_use]
 pub fn steps(document: &Document, page: &Dictionary) -> Vec<Node> {
-    let mut out = Vec::new();
-    let mut seen: Vec<ObjectId> = Vec::new();
+    let mut found = Found::default();
     // not a repair: an absent key is looked up as null, which the readers below take as absent, not
     // a value the file states.
-    let mut entry = page.get("PresSteps").cloned().unwrap_or(Object::Null);
-    while out.len() < MAX_NODES {
-        if let Object::Reference(id) = entry {
-            if seen.contains(&id) {
+    let primary = page.get("PresSteps").cloned().unwrap_or(Object::Null);
+    found.place(document, &primary);
+    while let Some((at, next, previous)) = found.links.pop_front() {
+        let next = found.place(document, &next);
+        let previous = found.place(document, &previous);
+        if let Some(node) = found.nodes.get_mut(at) {
+            node.next = next;
+            node.previous = previous;
+        }
+    }
+    let mut nodes = found.nodes;
+    let mut forward: Vec<Option<usize>> = nodes.iter().map(|node| node.next).collect();
+    let mut backward: Vec<Option<usize>> = nodes.iter().map(|node| node.previous).collect();
+    open_rings(&mut forward);
+    open_rings(&mut backward);
+    for ((node, next), previous) in nodes.iter_mut().zip(forward).zip(backward) {
+        node.next = next;
+        node.previous = previous;
+    }
+    nodes
+}
+
+/// The navigation nodes [`steps`] has reached, and the links of theirs it has not followed.
+#[derive(Default)]
+struct Found {
+    /// The nodes, the primary first.
+    nodes: Vec<Node>,
+    /// Where each node named by reference stands in `nodes`.
+    places: BTreeMap<ObjectId, usize>,
+    /// A node's place, its `/Next` and its `/Prev`, for each whose links are still to follow.
+    links: VecDeque<(usize, Object, Object)>,
+}
+
+impl Found {
+    /// Where the node `entry` names stands, read the first time it is named; `None` where it names
+    /// none, or [`MAX_NODES`] have been read.
+    fn place(&mut self, document: &Document, entry: &Object) -> Option<usize> {
+        if let Some(at) = entry.as_reference().and_then(|id| self.places.get(&id)) {
+            return Some(*at);
+        }
+        if self.nodes.len() >= MAX_NODES {
+            return None;
+        }
+        let resolved = document.resolve(entry);
+        let node = resolved.as_dict()?;
+        // not a repair: an absent key is looked up as null, which the readers of it take as absent,
+        // not a value the file states.
+        let entry_of = |key: &str| node.get(key).cloned().unwrap_or(Object::Null);
+        let at = self.nodes.len();
+        self.nodes.push(Node {
+            forward: crate::action::read(document, &entry_of("NA")),
+            backward: crate::action::read(document, &entry_of("PA")),
+            duration: document.resolve(&entry_of("Dur")).as_number().map(narrow),
+            next: None,
+            previous: None,
+        });
+        if let Some(id) = entry.as_reference() {
+            self.places.insert(id, at);
+        }
+        self.links
+            .push_back((at, entry_of("Next"), entry_of("Prev")));
+        Some(at)
+    }
+}
+
+/// Takes out of `links`, each the place of the node the one at that place leads to, every link
+/// that leads back to a node already passed on the way to it: from the primary node first, then
+/// from each node no earlier way passed.
+fn open_rings(links: &mut [Option<usize>]) {
+    // Which way passed each node, the ways numbered from 1.
+    let mut passed = vec![0_usize; links.len()];
+    for start in 0..links.len() {
+        let way = start.saturating_add(1);
+        let mut at = start;
+        while passed[at] == 0 {
+            passed[at] = way;
+            let Some(next) = links[at] else {
+                break;
+            };
+            if passed[next] == way {
+                links[at] = None;
                 break;
             }
-            seen.push(id);
+            at = next;
         }
-        let resolved = document.resolve(&entry);
-        let Some(node) = resolved.as_dict() else {
-            break;
-        };
-        out.push(Node {
-            // not a repair: an absent key is looked up as null, which the readers below take as
-            // absent, not a value the file states.
-            forward: crate::action::read(document, node.get("NA").unwrap_or(&Object::Null)),
-            backward: crate::action::read(document, node.get("PA").unwrap_or(&Object::Null)),
-            duration: node
-                .get("Dur")
-                .map(|entry| document.resolve(entry))
-                .and_then(|entry| entry.as_number())
-                .map(narrow),
-        });
-        // not a repair: Table 165's `/Next` is optional, and an absent one ends the steps.
-        entry = node.get("Next").cloned().unwrap_or(Object::Null);
     }
-    out
 }
 
 #[cfg(test)]
@@ -465,7 +533,41 @@ mod tests {
         ]);
         let pages = crate::page::Pages::new(&doc);
         let page = pages.get(0).expect("one page");
-        assert_eq!(steps(&doc, &page.dict).len(), 2);
+        let nodes = steps(&doc, &page.dict);
+        let links: Vec<_> = nodes
+            .iter()
+            .map(|node| (node.next, node.previous))
+            .collect();
+        assert_eq!(links, [(Some(1), None), (None, None)]);
+    }
+
+    /// §12.4.4.2 names the primary node by `/PresSteps` and does not make it the list's first, so
+    /// the nodes before it are its `/Prev`'s; and a node that states no `/Prev` has none before it.
+    #[test]
+    fn a_node_leads_where_its_own_two_links_say() {
+        let doc = document(&[
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /PresSteps 5 0 R >>",
+            "<< /Type /NavNode /Next 5 0 R /Dur 4 >>",
+            "<< /Type /NavNode /Next 6 0 R /Prev 4 0 R /Dur 5 >>",
+            "<< /Type /NavNode /Dur 6 >>",
+        ]);
+        let pages = crate::page::Pages::new(&doc);
+        let page = pages.get(0).expect("one page");
+        let nodes = steps(&doc, &page.dict);
+        let read: Vec<_> = nodes
+            .iter()
+            .map(|node| (node.duration, node.next, node.previous))
+            .collect();
+        assert_eq!(
+            read,
+            [
+                (Some(5.0), Some(1), Some(2)),
+                (Some(6.0), None, None),
+                (Some(4.0), Some(0), None),
+            ]
+        );
     }
 
     /// §12.4.4.1's own EXAMPLE, byte for byte, and every value it states read back.

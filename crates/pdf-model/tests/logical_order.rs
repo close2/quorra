@@ -19,7 +19,7 @@
 
 use std::path::{Path, PathBuf};
 
-use pdf_model::structure::{ContentSpans, Tree};
+use pdf_model::structure::{Boundary, ContentSpans, Tree};
 use pdf_syntax::{Document, Object, ObjectId};
 
 /// The pdf.js corpus, or `None` when the submodule is not checked out.
@@ -308,10 +308,25 @@ fn the_two_orders_of_a_tagged_page_mostly_coincide() {
 /// content order". A fixture is the only way to check the reordering itself — five corpus pages
 /// disagree about order and none of them is a case anyone wrote on purpose.
 fn reversed_fixture() -> (Document, pdf_model::Interpretation, Tree, ObjectId) {
-    use std::fmt::Write as _;
-
     let content = "BT /F1 12 Tf 10 50 Td /P << /MCID 0 >> BDC (second) Tj EMC \
                    /P << /MCID 1 >> BDC (first) Tj EMC ET";
+    structured(
+        content,
+        "6 0 obj\n<< /Type /StructTreeRoot /K [7 0 R 8 0 R] /ParentTree 9 0 R >>\nendobj\n\
+         7 0 obj\n<< /Type /StructElem /S /P /Pg 3 0 R /K 1 >>\nendobj\n\
+         8 0 obj\n<< /Type /StructElem /S /P /Pg 3 0 R /K 0 >>\nendobj\n\
+         9 0 obj\n<< /Nums [0 [8 0 R 7 0 R]] >>\nendobj\n",
+    )
+}
+
+/// A one-page document of `content`, with a structure tree whose root is object 6 of `structure`,
+/// the objects from 6 on.
+fn structured(
+    content: &str,
+    structure: &str,
+) -> (Document, pdf_model::Interpretation, Tree, ObjectId) {
+    use std::fmt::Write as _;
+
     let body = format!(
         "1 0 obj\n<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 6 0 R >>\nendobj\n\
          2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
@@ -319,10 +334,7 @@ fn reversed_fixture() -> (Document, pdf_model::Interpretation, Tree, ObjectId) {
          /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R /StructParents 0 >>\nendobj\n\
          4 0 obj\n<< /Length {} >>\nstream\n{content}\nendstream\nendobj\n\
          5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n\
-         6 0 obj\n<< /Type /StructTreeRoot /K [7 0 R 8 0 R] /ParentTree 9 0 R >>\nendobj\n\
-         7 0 obj\n<< /Type /StructElem /S /P /Pg 3 0 R /K 1 >>\nendobj\n\
-         8 0 obj\n<< /Type /StructElem /S /P /Pg 3 0 R /K 0 >>\nendobj\n\
-         9 0 obj\n<< /Nums [0 [8 0 R 7 0 R]] >>\nendobj\n",
+         {structure}",
         content.len() + 1,
     );
     let mut out = String::from("%PDF-1.7\n");
@@ -404,6 +416,39 @@ fn the_logical_order_reorders_what_the_stream_showed() {
         tree.logical_order(&document, id).items.len(),
         2,
         "two content items, no elements"
+    );
+}
+
+/// **A table's caption does not run into its first cell.** Table 372 makes `Caption` "Grouping or
+/// Block", so it ends a block inside a table as it does anywhere else.
+#[test]
+fn a_tables_caption_ends_before_its_first_row() {
+    let (document, interpretation, tree, id) = structured(
+        "BT /F1 12 Tf 10 50 Td /Caption << /MCID 0 >> BDC (Prices) Tj EMC \
+         /TD << /MCID 1 >> BDC (Apples) Tj EMC ET",
+        "6 0 obj\n<< /Type /StructTreeRoot /K 7 0 R /ParentTree 11 0 R >>\nendobj\n\
+         7 0 obj\n<< /Type /StructElem /S /Table /P 6 0 R /K [8 0 R 9 0 R] >>\nendobj\n\
+         8 0 obj\n<< /Type /StructElem /S /Caption /P 7 0 R /Pg 3 0 R /K 0 >>\nendobj\n\
+         9 0 obj\n<< /Type /StructElem /S /TR /P 7 0 R /K 10 0 R >>\nendobj\n\
+         10 0 obj\n<< /Type /StructElem /S /TD /P 9 0 R /Pg 3 0 R /K 1 >>\nendobj\n\
+         11 0 obj\n<< /Nums [0 [8 0 R 10 0 R]] >>\nendobj\n",
+    );
+    let pieces = tree
+        .logical_range(
+            &document,
+            id,
+            ContentSpans::of(&interpretation),
+            0..interpretation.text.len(),
+        )
+        .expect("the tree names both runs");
+    let read: Vec<(&str, Boundary)> = pieces
+        .iter()
+        .map(|piece| (interpretation.text[piece.range.clone()].trim(), piece.after))
+        .filter(|(text, _)| !text.is_empty())
+        .collect();
+    assert_eq!(
+        read,
+        [("Prices", Boundary::Flow), ("Apples", Boundary::Block)]
     );
 }
 

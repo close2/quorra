@@ -6440,44 +6440,42 @@ impl Field {
         Shape::SingleLine
     }
 
-    /// Whether a check box or radio button is in its on state.
-    ///
-    /// §12.7.5.2.3 settles which entry decides, and it is not the value:
-    ///
-    /// > The value of the V key shall also be the value of the AS key. If they are not equal,
-    /// > then the value of the AS key shall be used instead of the V key to determine which
-    /// > appearance to use.
-    ///
-    /// So `/AS` wins wherever it is stated, and `/V` answers only for a widget that has none —
-    /// which is a widget with no appearance dictionary, since Table 166 requires `/AS` whenever
-    /// there is one. Either way `Off` is the off state, which §12.7.5.2.3 names and
-    /// §12.7.5.2.4 gives as the default.
+    /// Whether a check box or radio button is in its on state: whether
+    /// [`Field::shown_state`] is any state but `Off`, which §12.7.5.2.3 names and §12.7.5.2.4
+    /// gives as the default.
     pub(crate) fn is_on(&self, document: &Document, annotation: &Dictionary) -> bool {
-        // §12.7.6.3 and §12.7.8 again: once the value has been replaced, the file's `/AS`
-        // describes the state the widget was *saved* in, which is exactly what was replaced. So
-        // such a widget answers from its new value alone, and a check box whose replacement is
-        // unstated is off — which §12.7.5.2.4 gives as the default anyway.
-        if self.overridden {
-            return self.replacement_state(document, annotation) != OFF;
-        }
-        let state = document.get_key(annotation, "AS");
-        let name = state
-            .as_name()
-            .map(|name| name.as_bytes().to_vec())
-            .or_else(|| {
-                self.value
-                    .as_ref()
-                    .and_then(Object::as_name)
-                    .map(|name| name.as_bytes().to_vec())
-            });
-        name.is_some_and(|name| name != OFF)
+        self.shown_state(document, annotation) != OFF
     }
 
-    /// Which of Table 170's appearance states a value **this reader replaced** puts this widget
-    /// in.
+    /// The appearance state a check box or radio button shows. The page's drawing, the form's
+    /// description and a submission all ask it here, so none can name another button than the
+    /// rest.
     ///
-    /// The other half of [`Field::is_on`]'s first branch, and the same clause read forwards
-    /// instead of backwards. §12.7.5.2.3 states the invariant:
+    /// ISO 32000-2 §12.7.5.2.3 has `/V` state it and `/AS` decide where the two differ:
+    ///
+    /// > The V entry in the field dictionary (see "Table 226 -Entries common to all field
+    /// > dictionaries") holds a name object representing the check box's appearance state, which
+    /// > shall be used to select the appropriate appearance from the appearance dictionary. The
+    /// > value of the V key shall also be the value of the AS key. If they are not equal, then the
+    /// > value of the AS key shall be used instead of the V key to determine which appearance to
+    /// > use.
+    ///
+    /// So `/AS` answers wherever the file states it, and the value where it does not
+    /// (ADR 9798). A value this reader replaced (§12.7.6.3, §12.7.8) answers alone, because the
+    /// file's `/AS` describes the state the widget was *saved* in.
+    fn shown_state(&self, document: &Document, annotation: &Dictionary) -> Vec<u8> {
+        if !self.overridden
+            && let Some(stated) = stated_state(document, annotation)
+        {
+            return stated;
+        }
+        self.state_of_the_value(document, annotation)
+    }
+
+    /// Which of Table 170's appearance states the field's value puts this widget in.
+    ///
+    /// §12.7.5.2.3's rule read forwards instead of backwards, for a widget whose `/AS` does not
+    /// answer ([`Field::shown_state`]). The clause states the invariant:
     ///
     /// > The value of the V key shall also be the value of the AS key.
     ///
@@ -6495,8 +6493,9 @@ impl Field {
     ///   §12.7.5.2.4 set — "\[t]he parent field's V entry holds a name object corresponding to the
     ///   appearance state of whichever child field is currently in the on state" — so it is off.
     ///   Applied only where the file states a state subdictionary to check against, because a
-    ///   widget with no `/AP` at all has no states for the value to miss.
-    fn replacement_state(&self, document: &Document, annotation: &Dictionary) -> Vec<u8> {
+    ///   widget with no `/AP` at all, or whose `/N` is one stream, has no states for the value to
+    ///   miss.
+    fn state_of_the_value(&self, document: &Document, annotation: &Dictionary) -> Vec<u8> {
         let named = match self.value.as_ref() {
             Some(Object::Name(name)) => name.as_bytes().to_vec(),
             Some(Object::String(bytes)) => pdf_syntax::text_string(bytes).into_bytes(),
@@ -6508,8 +6507,12 @@ impl Field {
         let states = appearances
             .as_dict()
             .map(|appearances| document.get_key(appearances, "N"));
-        match states.as_ref().and_then(Object::as_dict) {
-            Some(states) if states.get_by_name(&Name::new(named.clone())).is_none() => OFF.to_vec(),
+        match states.as_ref() {
+            Some(Object::Dictionary(states))
+                if states.get_by_name(&Name::new(named.clone())).is_none() =>
+            {
+                OFF.to_vec()
+            }
             // A selection that named a widget has said which button is on (ADR 3311); the
             // first-kid rule below is for a value that names none.
             _ if self.selected == Some(false) => OFF.to_vec(),
@@ -6553,11 +6556,11 @@ impl Field {
     /// the Opt array". So the choice is the **first** kid that answers to the name, which is the
     /// field's own order and the order Table 230's `/Opt` is indexed by.
     ///
-    /// **It binds a value this reader replaced and not the file's own `/AS`.** The rule is about
+    /// **It binds a state read from the value and not the file's own `/AS`.** The rule is about
     /// what happens when a button is turned *on*, and the caller that turns one on is this program;
     /// a file that states `/AS` on two widgets has said which of its own buttons are on, and
     /// §12.7.5.2.3 gives that entry precedence — overriding it would be inventing a correction to a
-    /// document rather than obeying a clause about a reader. [`Field::is_on`]'s first branch is the
+    /// document rather than obeying a clause about a reader. [`Field::shown_state`]'s first branch is the
     /// only caller, and `crate::appearance::appearance_state` reaches the drawing path through the
     /// same function, so the description a host reads and the picture the page draws cannot
     /// disagree about which button went on.
@@ -6716,7 +6719,7 @@ impl Field {
     /// corresponding to the appearance state of whichever child field is currently in the on
     /// state", so the field is on when any of its buttons is and only the widget's own states say
     /// which. A value a host sent arrives as §7.9.2.2's text string rather than as a name, which
-    /// is why both spellings are read — see [`Field::replacement_state`].
+    /// is why both spellings are read — see [`Field::state_of_the_value`].
     pub(crate) fn value_is_on(&self) -> bool {
         match self.value.as_ref() {
             Some(Object::Name(name)) => name.as_bytes() != OFF,
@@ -6766,28 +6769,35 @@ impl Field {
 /// > appearance dictionary under the name Off .
 pub(crate) const OFF: &[u8] = b"Off";
 
-/// Which of Table 170's states an annotation shows, where **this reader** replaced its value.
+/// Table 166's `/AS`, where the annotation states it as the name the table makes it.
+fn stated_state(document: &Document, annotation: &Dictionary) -> Option<Vec<u8>> {
+    document
+        .get_key(annotation, "AS")
+        .as_name()
+        .map(|name| name.as_bytes().to_vec())
+}
+
+/// Which of Table 170's states an annotation shows, or `None` where nothing names one.
 ///
-/// `None` means the file's `/AS` decides, which is every annotation in a document nothing has been
-/// done to and every widget that is not one of §12.7.5.2's two toggling kinds — a text field's
-/// value is laid out rather than selected among, and a push-button holds no value at all
-/// (§12.7.5.2.2). `Some(name)` is the state §12.7.5.2.3 says the new value selects.
-///
-/// Narrow on purpose: this is the one place a *viewer's* state is allowed to displace an entry the
-/// file wrote, so it applies to the one field type whose appearance the value chooses.
+/// Table 166's `/AS` names it, except for §12.7.5.2's two toggling kinds of field, whose value
+/// does where this reader replaced it or the file states no `/AS` ([`Field::shown_state`]). No
+/// other annotation has a value that selects: a text field's is laid out, and a push-button holds
+/// none (§12.7.5.2.2).
 pub(crate) fn appearance_state(
     document: &Document,
     annotation: &Dictionary,
     value: FieldValue<'_>,
 ) -> Option<Vec<u8>> {
-    if matches!(value, FieldValue::Stored) {
-        return None;
+    let stated = stated_state(document, annotation);
+    // Every annotation of a file nothing was done to, answered without reading a field.
+    if matches!(value, FieldValue::Stored) && stated.is_some() {
+        return stated;
     }
     let field = Field::read(document, annotation, value);
     if !matches!(field.kind, Some(FieldKind::Button { toggling: true })) {
-        return None;
+        return stated;
     }
-    Some(field.replacement_state(document, annotation))
+    Some(field.shown_state(document, annotation))
 }
 
 impl FieldKind {
@@ -7835,7 +7845,7 @@ fn colour(document: &Document, dict: &Dictionary, key: &'static str) -> Result<C
 }
 
 /// Reads an array of numbers, refusing the whole array if any entry is not a finite number.
-fn numbers(document: &Document, values: &[Object]) -> Option<Vec<f32>> {
+pub(crate) fn numbers(document: &Document, values: &[Object]) -> Option<Vec<f32>> {
     values
         .iter()
         .map(|value| number(document, Some(value)))

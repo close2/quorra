@@ -2822,3 +2822,221 @@ fn a_template_fields_kids_are_copied_whether_direct_or_a_reference() {
         );
     }
 }
+
+/// [`form`] with its text field below the fields `parents` states, `top` being the object number
+/// of the one the form lists and `above` that of the text field's own parent.
+fn nested_form(top: u32, above: u32, parents: &str) -> Document {
+    let form = String::from_utf8(form()).expect("the fixture is ASCII");
+    let nested = form
+        .replace(
+            "/Fields [5 0 R 6 0 R]",
+            &format!("/Fields [{top} 0 R 6 0 R]"),
+        )
+        .replace(
+            "/T (name) /V (stored)",
+            &format!("/Parent {above} 0 R /T (name)"),
+        )
+        .replace("xref\n0", &format!("{parents}xref\n0"));
+    Document::open(rebuilt(&nested)).expect("the fixture is a valid PDF")
+}
+
+/// Object `number` of `document` as the view's save writes it.
+fn saved_object(document: &Document, view: &ViewState, number: u32) -> pdf_syntax::Object {
+    let written = view.save(document).expect("the view saves");
+    let saved = Document::open(written.bytes).expect("the saved file opens");
+    saved.get(pdf_syntax::ObjectId::new(number, 0))
+}
+
+/// **A field above others is a field of the document.** ISO 32000-2 §12.7.4.2 gives it a fully
+/// qualified name of its own, and an FDF writes it as Table 249's node holding the `/Kids`; so a
+/// file naming it names nothing the document lacks, and stating nothing of it asks for nothing.
+#[test]
+fn a_field_above_others_is_not_reported_as_missing() {
+    let document = nested_form(8, 8, "8 0 obj\n<< /T (address) /Kids [5 0 R] >>\nendobj\n");
+    let mut view = ViewState::of(&document);
+    let data = FormsData::read(&fdf(
+        "<< /Fields [ << /T (address) /Kids [ << /T (name) /V (Lovelace) >> ] >> ] >>",
+    ))
+    .expect("an FDF catalog");
+    let outcome = view.import(&document, &data);
+    assert_eq!(outcome.unmatched, [] as [String; 0]);
+    assert_eq!(outcome.refused, [] as [String; 0]);
+    assert_eq!(outcome.widgets, 1);
+    assert!(drawn(&document, &view).0.contains("Lovelace"));
+
+    let elsewhere = FormsData::read(&fdf(
+        "<< /Fields [ << /T (addres) /Kids [ << /T (name) /V (Byron) >> ] >> ] >>",
+    ))
+    .expect("an FDF catalog");
+    assert_eq!(
+        view.import(&document, &elsewhere).unmatched,
+        ["addres", "addres.name"],
+        "a name that is no field's is still one"
+    );
+}
+
+/// **What an FDF states of a field above others, the fields below it inherit** (§12.7.4.1), each
+/// unless something between states its own: Table 226's `/V` and `/Ff`. An entry of a widget has
+/// no widget there to go to, and is said.
+#[test]
+fn what_is_stated_of_a_field_above_others_is_what_those_below_inherit() {
+    let read_only = |view: &ViewState, document: &Document| {
+        let page = pdf_model::Pages::new(document).get(0).expect("page one");
+        pdf_model::form::fields(document, &page, view)
+            .iter()
+            .map(|field| (field.name.qualified.to_string(), field.read_only))
+            .collect::<Vec<_>>()
+    };
+    let import = |document: &Document, entries: &str| {
+        let mut view = ViewState::of(document);
+        let data = FormsData::read(&fdf(&format!(
+            "<< /Fields [ << /T (address) {entries} >> ] >>"
+        )))
+        .expect("an FDF catalog");
+        let outcome = view.import(document, &data);
+        assert_eq!(outcome.unmatched, [] as [String; 0]);
+        (view, outcome)
+    };
+    let inheriting = nested_form(8, 8, "8 0 obj\n<< /T (address) /Kids [5 0 R] >>\nendobj\n");
+
+    let (view, outcome) = import(&inheriting, "/SetFf 1 /V (Lovelace)");
+    assert!(drawn(&inheriting, &view).0.contains("Lovelace"));
+    assert!(
+        read_only(&view, &inheriting).contains(&("address.name".to_owned(), true)),
+        "{:?}",
+        read_only(&view, &inheriting)
+    );
+    assert_eq!(outcome.widgets, 1);
+    assert_eq!(outcome.refused, [] as [String; 0]);
+
+    // The child's own dictionary comes after its parent's and replaces what it states alone.
+    let (view, outcome) = import(
+        &inheriting,
+        "/SetFf 1 /V (Lovelace) /Kids [ << /T (name) /V (Byron) >> ]",
+    );
+    let (text, _) = drawn(&inheriting, &view);
+    assert!(
+        text.contains("Byron") && !text.contains("Lovelace"),
+        "{text:?}"
+    );
+    assert!(read_only(&view, &inheriting).contains(&("address.name".to_owned(), true)));
+    assert_eq!(outcome.widgets, 1, "one widget, however many dictionaries");
+
+    // A nameless node between the two states a value and flags of its own.
+    let shadowed = nested_form(
+        8,
+        9,
+        "8 0 obj\n<< /T (address) /Kids [9 0 R] >>\nendobj\n\
+         9 0 obj\n<< /Parent 8 0 R /V (between) /Ff 0 /Kids [5 0 R] >>\nendobj\n",
+    );
+    let (view, _) = import(&shadowed, "/SetFf 1 /V (Lovelace)");
+    assert!(drawn(&shadowed, &view).0.contains("between"));
+    assert!(read_only(&view, &shadowed).contains(&("address.name".to_owned(), false)));
+
+    let (_, outcome) = import(&inheriting, "/F 2");
+    assert_eq!(outcome.widgets, 0);
+    assert!(
+        matches!(outcome.refused.as_slice(), [said] if said.starts_with("/F of the field address")),
+        "{:?}",
+        outcome.refused
+    );
+}
+
+/// **A field named by the empty string is a level of the name on both sides.** §12.7.4.2: "the
+/// fully qualified name shall be formed by appending the child field's partial name to the
+/// parent's fully qualified name, separated by a PERIOD". An FDF stating the document's own three
+/// names is about the document's own field.
+#[test]
+fn an_empty_partial_name_is_a_level_in_an_fdf_as_in_the_document() {
+    let document = nested_form(
+        8,
+        9,
+        "8 0 obj\n<< /T (p) /Kids [9 0 R] >>\nendobj\n\
+         9 0 obj\n<< /Parent 8 0 R /T () /Kids [5 0 R] >>\nendobj\n",
+    );
+    let mut view = ViewState::of(&document);
+    let data = FormsData::read(&fdf(
+        "<< /Fields [ << /T (p) /Kids [ << /T () /Kids [ << /T (name) /V (Lovelace) >> ] >> ] >> ] >>",
+    ))
+    .expect("an FDF catalog");
+    let names: Vec<&str> = data
+        .fields
+        .iter()
+        .map(|field| field.name.as_str())
+        .collect();
+    assert_eq!(names, ["p", "p.", "p..name"]);
+    assert_eq!(view.import(&document, &data).unmatched, [] as [String; 0]);
+    assert!(drawn(&document, &view).0.contains("Lovelace"));
+}
+
+/// **What an import puts in the document is a value and no reference into the other file.**
+/// §12.7.8.3.2 replaces "the values of the entries", and §7.3.10 makes a reference mean an object
+/// of the file it stands in: object 5 of the FDF is a string, and object 5 here is the field.
+#[test]
+fn an_imported_array_holds_values_and_not_the_other_files_references() {
+    let list = String::from_utf8(form())
+        .expect("the fixture is ASCII")
+        .replace(
+            "/FT /Tx /T (name) /V (stored) /DV (factory)",
+            "/FT /Ch /Ff 2097152 /T (name) /Opt [(red) (green)] /V (green)",
+        );
+    let document = Document::open(rebuilt(&list)).expect("the fixture is a valid PDF");
+    let import = |entries: &str, objects: &str| {
+        let bytes = format!(
+            "%FDF-1.2\n1 0 obj\n<< /FDF << /Fields [ << /T (name) {entries} >> ] >> >>\nendobj\n\
+             {objects}trailer\n<< /Root 1 0 R >>\n%%EOF\n"
+        );
+        let file = Document::open(bytes.into_bytes()).expect("an FDF file opens");
+        let data = FormsData::read(&file).expect("an FDF catalog");
+        assert_eq!(data.fields[0].owed, [] as [&str; 0]);
+        let mut view = ViewState::of(&document);
+        view.import(&document, &data);
+        saved_object(&document, &view, 5)
+    };
+    let strings = |field: &pdf_syntax::Object, key: &str| -> Vec<Option<String>> {
+        let stated = field
+            .as_dict()
+            .and_then(|field| field.get(key))
+            .cloned()
+            .expect("the entry is written");
+        let one = [stated.clone()];
+        stated
+            .as_array()
+            .unwrap_or(&one)
+            .iter()
+            .map(|item| item.as_string().map(pdf_syntax::text_string))
+            .collect()
+    };
+    let field = import("/V [5 0 R]", "5 0 obj\n(red)\nendobj\n");
+    assert_eq!(strings(&field, "V"), [Some("red".to_owned())]);
+
+    let field = import(
+        "/Opt [[8 0 R (/Helv 0 Tf)] (Blue)] /V (Blue)",
+        "8 0 obj\n(Red)\nendobj\n",
+    );
+    assert_eq!(
+        strings(&field, "Opt"),
+        [Some("Red".to_owned()), Some("Blue".to_owned())]
+    );
+}
+
+/// Table 250's `/A` in an imported `/IF` crosses as its two numbers.
+#[test]
+fn an_imported_icon_fit_holds_no_reference_of_the_other_file() {
+    let file = Document::open(
+        b"%FDF-1.2\n1 0 obj\n<< /FDF << /Fields [ << /T (name) /IF << /S /P /A [6 0 R 0.25] >> >> ] >> >>\n\
+          endobj\n6 0 obj\n0.75\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n"
+            .to_vec(),
+    )
+    .expect("an FDF file opens");
+    let data = FormsData::read(&file).expect("an FDF catalog");
+    let fit = data.fields[0].icon_fit.as_ref().expect("Table 249's /IF");
+    let place: Vec<Option<f64>> = fit
+        .get("A")
+        .and_then(pdf_syntax::Object::as_array)
+        .expect("Table 250's /A")
+        .iter()
+        .map(pdf_syntax::Object::as_number)
+        .collect();
+    assert_eq!(place, [Some(0.75), Some(0.25)]);
+}

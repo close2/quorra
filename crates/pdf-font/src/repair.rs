@@ -183,10 +183,12 @@ classes! {
         "a /DW2 that is not an array of two numbers was read as its first two elements where both \
          are numbers, and otherwise as Table 115's default [880 -1000]";
     /// An embedded `CMap`'s `/WMode` of another type, or neither 0 nor 1: the stream
-    /// dictionary's entry, or the `/WMode` the `CMap` file itself defines.
+    /// dictionary's entry, or the `/WMode` the `CMap` file itself defines. And the dictionary's
+    /// entry left out where the file defines 1 (ADR 9802).
     WMODE_UNUSABLE = "font/wmode-unusable", "ISO 32000-2 §9.7.5.3",
         "a CMap stream's /WMode, or the one its file defines, that is not the integer 0 or 1 was \
-         read as the nearer of the two, or as 0";
+         read as the nearer of the two, or as 0, or the entry left out of the dictionary was read \
+         from the file that defines 1";
 
     // ---- what a /ToUnicode builds on -----------------------------------------------------------
 

@@ -197,6 +197,7 @@ pub static MAPPING: &[Mapped] = &[
     base("model/marked-content-unbalanced"),
     base("model/property-list-unresolved"),
     base("model/graphics-state-entry-of-the-wrong-type"),
+    base("model/xobject-type-wrong"),
     base("model/transfer-function-unreadable"),
     base("model/form-matrix-malformed"),
     base("model/form-bbox-unusable"),

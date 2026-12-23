@@ -44,10 +44,11 @@ classes! {
     /// A document catalog that could not be read, so no page tree was reached through it.
     CATALOG_UNREADABLE = "model/catalog-unreadable", "ISO 32000-2 §7.7.2",
         "a document catalog that could not be read was read as one naming no page tree";
-    /// A root `/Count` that is absent, no integer, or no positive count of leaves.
+    /// A root `/Count` that is absent, no integer, or no positive count of leaves; and any node's
+    /// that is below the number of its own `/Kids` and of the pages they lead to (ADR 9801).
     PAGE_COUNT_UNUSABLE = "model/page-count-unusable", "ISO 32000-2 §7.7.3.2",
-        "a page tree root whose /Count is absent or not a positive integer was counted by \
-         walking its leaves";
+        "a page tree node whose /Count is absent, not a positive integer or below the pages its \
+         Kids lead to was counted by walking its leaves";
     /// A page tree that reaches no page, replaced by the page objects a scan of the file finds.
     PAGE_TREE_FOUND_BY_SCANNING = "model/page-tree-found-by-scanning", "ISO 32000-2 §7.7.3.2",
         "a page tree that reaches no page was replaced by the page objects a scan of the file \
@@ -186,6 +187,9 @@ classes! {
         "ISO 32000-2 §8.4.5",
         "a graphics state parameter dictionary entry of a type Table 57 does not give it was \
          ignored, and the parameter left as it was";
+    /// An external object's `/Type` that is not `XObject`.
+    XOBJECT_TYPE_WRONG = "model/xobject-type-wrong", "ISO 32000-2 §8.8.1",
+        "an external object whose Type is present and is not XObject was drawn by its Subtype";
     /// A `/TR` or `/TR2` that is no function, array of four functions or name Table 57 gives.
     TRANSFER_FUNCTION_UNREADABLE = "model/transfer-function-unreadable", "ISO 32000-2 §10.5",
         "a transfer function that could not be read was ignored, and the transfer in force left \

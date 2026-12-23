@@ -518,43 +518,12 @@ impl ToUnicode {
                 }
                 // `<lo> <hi> [<d0> <d1> ...]`: one destination per code.
                 Some(Token::ArrayOpen) => {
-                    let mut at = index.saturating_add(3);
-                    let mut code = low;
-                    while let Some(token) = operands.get(at) {
-                        match token {
-                            Token::String(target) => {
-                                // An array longer than the span it belongs to has said nothing
-                                // about the codes past `high`, so stopping there discards
-                                // nothing of the producer's; the bound below does.
-                                if code > high {
-                                    break;
-                                }
-                                if target.len() > MAX_DESTINATION_BYTES {
-                                    self.read_past(|| {
-                                        format!(
-                                            "{} [at {code:X}]{}",
-                                            source(),
-                                            refused("", &[], target)
-                                        )
-                                    });
-                                } else if let Some(text) = text_of(target) {
-                                    self.insert_single((code, length), text);
-                                } else {
-                                    self.read_past(|| {
-                                        format!("{} [{} at {code:X}]", source(), hex(target))
-                                    });
-                                }
-                                code = code.saturating_add(1);
-                                at = at.saturating_add(1);
-                            }
-                            Token::ArrayClose => {
-                                at = at.saturating_add(1);
-                                break;
-                            }
-                            _ => break,
-                        }
-                    }
-                    index = at;
+                    index = self.take_array_range(
+                        (low, high, length),
+                        source,
+                        operands,
+                        index.saturating_add(3),
+                    );
                 }
                 _ => {
                     self.read_past(|| format!("{}: no destination", source()));
@@ -562,6 +531,66 @@ impl ToUnicode {
                 }
             }
         }
+    }
+
+    /// The array of a `<lo> <hi> [<d0> <d1> ...]` entry, one destination per code, from the operand
+    /// `at` after its opening bracket; answers where the operands after it begin.
+    ///
+    /// Read to the bracket that closes it whatever it holds: what is left of an array is not the
+    /// next range's codes (ADR 9802). `source` writes the entry's source codes, for
+    /// [`Self::read_past`].
+    fn take_array_range(
+        &mut self,
+        (low, high, length): (u32, u32, u8),
+        source: impl Fn() -> String,
+        operands: &[Token<'_>],
+        mut at: usize,
+    ) -> usize {
+        let mut code = low;
+        let mut depth = 1_usize;
+        while let Some(token) = operands.get(at) {
+            at = at.saturating_add(1);
+            match token {
+                // An array within the array is one element, and no string.
+                Token::ArrayOpen => {
+                    if depth == 1 && code <= high {
+                        self.read_past(|| format!("{} [at {code:X}]: not a string", source()));
+                        code = code.saturating_add(1);
+                    }
+                    depth = depth.saturating_add(1);
+                }
+                Token::ArrayClose => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                // An array longer than the span it belongs to has said nothing about
+                // the codes past `high`, so passing over them discards nothing of the
+                // producer's; the bound below does.
+                _ if depth > 1 || code > high => {}
+                Token::String(target) => {
+                    if target.len() > MAX_DESTINATION_BYTES {
+                        self.read_past(|| {
+                            format!("{} [at {code:X}]{}", source(), refused("", &[], target))
+                        });
+                    } else if let Some(text) = text_of(target) {
+                        self.insert_single((code, length), text);
+                    } else {
+                        self.read_past(|| format!("{} [{} at {code:X}]", source(), hex(target)));
+                    }
+                    code = code.saturating_add(1);
+                }
+                _ => {
+                    self.read_past(|| format!("{} [at {code:X}]: not a string", source()));
+                    code = code.saturating_add(1);
+                }
+            }
+        }
+        if depth > 0 {
+            self.read_past(|| format!("{}: an array never closed", source()));
+        }
+        at
     }
 
     /// One `<lo> <hi> <dst>` entry whose destination is a sequence rather than one scalar value.
@@ -972,6 +1001,47 @@ mod tests {
         assert_eq!(map.char_for(0x20), Some('X'));
         assert_eq!(map.char_for(0x21), Some('Y'));
         assert_eq!(map.char_for(0x22), Some('Z'));
+    }
+
+    /// **What an array holds past its range is not the next range.** §9.10.3 maps "\[c]onsecutive
+    /// codes starting with srcCode1 and ending with srcCode2" to the array's strings, so a
+    /// string past the last code maps nothing, and neither does one after an element that is no
+    /// string: each element stands for one code.
+    #[test]
+    fn an_array_is_read_to_its_closing_bracket_whatever_it_holds() {
+        let map = ToUnicode::parse(
+            b"2 beginbfrange\n<0000> <0001> [<0041> <0042> <0043> <0044> <0045>]\n\
+              <0050> <0051> <0061>\nendbfrange\n",
+        );
+        assert_eq!(map.char_for(0x00), Some('A'));
+        assert_eq!(map.char_for(0x01), Some('B'));
+        assert_eq!(map.char_for(0x43), None);
+        assert_eq!(map.char_for(0x44), None);
+        assert_eq!(map.char_for(0x50), Some('a'));
+        assert_eq!(map.char_for(0x51), Some('b'));
+        assert!(
+            !map.damaged(),
+            "a longer array takes nothing from the range"
+        );
+
+        let map = ToUnicode::parse(
+            b"2 beginbfrange\n<0000> <0003> [<0041> 7 <0043> <0044>]\n\
+              <0050> <0051> <0061>\nendbfrange\n",
+        );
+        assert_eq!(map.char_for(0x00), Some('A'));
+        assert_eq!(map.char_for(0x01), None);
+        assert_eq!(map.char_for(0x02), Some('C'));
+        assert_eq!(map.char_for(0x03), Some('D'));
+        assert_eq!(map.char_for(0x43), None);
+        assert_eq!(map.char_for(0x51), Some('b'));
+        assert!(map.damaged());
+
+        let map = ToUnicode::parse(
+            b"1 beginbfrange\n<0000> <0002> [<0041> [<0058>] <0043>]\nendbfrange\n",
+        );
+        assert_eq!(map.char_for(0x01), None);
+        assert_eq!(map.char_for(0x02), Some('C'));
+        assert!(map.damaged());
     }
 
     /// A destination outside the basic plane arrives as a surrogate pair.

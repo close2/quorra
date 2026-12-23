@@ -97,7 +97,7 @@ pub(crate) struct Outcome {
 
 /// Whether this dictionary is one of §12.5.6.14's popup annotations, or one whose clause has it
 /// display a window of its own when opened where it states no popup — §12.5.6.4's text note,
-/// §12.5.6.12's stamp and the rest `pdf_model::popup::opens_a_window` names (ADRs 1723, 2814).
+/// §12.5.6.12's stamp and the rest `pdf_model::popup::opens_a_window` names (ADRs 1723, 2814, 9804).
 fn has_a_window(document: &Document, dict: &Dictionary) -> bool {
     document
         .get_key(dict, "Subtype")

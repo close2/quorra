@@ -189,27 +189,18 @@ pub fn spans_under(
     page: &Page,
     interpretation: &crate::Interpretation,
 ) -> Vec<std::ops::Range<usize>> {
-    let quads = document.get_key(annotation, "QuadPoints");
-    let Some(array) = quads.as_array() else {
+    // The quadrilaterals the markup is drawn over, by the same reader: every whole one before the
+    // first element that is no number.
+    let Some(points) = crate::appearance::points(document, annotation, "QuadPoints") else {
         return Vec::new();
     };
-    let numbers: Vec<f32> = array
+    let quads: Vec<[f32; 8]> = points
+        .as_chunks::<4>()
+        .0
         .iter()
-        .filter_map(|item| document.resolve(item).as_number())
-        .map(|value| {
-            // `as_number` answers an `f64` and the geometry is `f32`; a coordinate outside
-            // `f32`'s range is not a page coordinate, and `as` saturates rather than wrapping.
-            #[expect(
-                clippy::cast_possible_truncation,
-                reason = "the display list's own precision, and a page coordinate fits it"
-            )]
-            let narrowed = value as f32;
-            narrowed
-        })
-        .filter(|value| value.is_finite())
+        .map(|[a, b, c, d]| [a[0], a[1], b[0], b[1], c[0], c[1], d[0], d[1]])
         .collect();
-    // "8 × n numbers": anything else has stated no quadrilateral.
-    if numbers.is_empty() || !numbers.len().is_multiple_of(8) {
+    if quads.is_empty() {
         return Vec::new();
     }
     let transform = crate::content::page_transform(page);
@@ -221,12 +212,7 @@ pub fn spans_under(
         let Some(centre) = centre(&placed.quad) else {
             continue;
         };
-        if numbers
-            .as_chunks::<8>()
-            .0
-            .iter()
-            .any(|quad| contains(quad, transform, centre))
-        {
+        if quads.iter().any(|quad| contains(quad, transform, centre)) {
             spans.push(placed.span.clone());
         }
     }

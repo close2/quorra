@@ -15,15 +15,14 @@ use crate::narrowing::{finite, saturated};
 impl Interpreter<'_> {
     /// Draws an `XObject`: a form is interpreted inline, an image is reported.
     ///
-    /// §8.8.1's Table 86 states two requirements on what `Do`'s operand finds, and a file that
-    /// breaks either draws nothing where the producer asked for a mark:
+    /// §8.8.1's Table 86 states what `Do`'s operand finds:
     ///
     /// > Paint the specified XObject . The operand name shall appear as a key in the XObject
     /// > subdictionary of the current resource dictionary (see 7.8.3, "Resource
     /// > dictionaries"). The associated value shall be a stream whose Type entry, if present,
     /// > is XObject .
     ///
-    /// **Both are reported**, against trap 5's shape: a missing *font* says "no /Font resource
+    /// **A name that finds no stream is reported**, against trap 5's shape: a missing *font* says "no /Font resource
     /// named /F1" and `sh` says "/Sh0 is not in /Shading", and a silent undefined `XObject` would
     /// be the one resource category out of the three whose absence looks exactly like a page the
     /// producer meant to leave sparse (ADR 0255). §7.8.3 makes the file
@@ -31,6 +30,10 @@ impl Interpreter<'_> {
     /// by a resource dictionary, which shall enumerate the named resources needed by the
     /// operators in the content stream" — and this tree's rule for a malformed file is to draw
     /// what can be drawn and say what could not.
+    ///
+    /// A stream whose `/Type` is present and is not `XObject` is drawn all the same, by its
+    /// `/Subtype`, which is what Table 86 has the operator depend on; and the entry is logged and
+    /// said as `XOBJECT_TYPE_WRONG`.
     pub(super) fn draw_xobject(
         &mut self,
         operands: &[Object],
@@ -110,6 +113,14 @@ impl Interpreter<'_> {
         // would call its text an artifact by absence. Hidden content is not recorded: it was
         // returned from above.
         self.note_met_object(named, Presence::Shown);
+        let stated = self.document.get_key(&stream.dict, "Type");
+        if !stated.is_null()
+            && stated
+                .as_name()
+                .is_none_or(|name| name.as_bytes() != b"XObject")
+        {
+            self.say_repair(&crate::repair::XOBJECT_TYPE_WRONG);
+        }
         let claimed = self
             .tagged
             .as_ref()

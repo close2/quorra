@@ -94,17 +94,29 @@ pub fn node_with(document: &Document, node: ObjectId, kids: Vec<Object>, count: 
 /// two-page document reading as one page (trap 28). The count is [`crate::page`]'s own walk, its
 /// bounds included, so the number written is the number the reader on the other side of the file
 /// counts if it disbelieves the entry (ADR 6110).
+///
+/// The reader disbelieves one other: a `/Count` below the number of the node's own `/Kids`. It is
+/// asked for the larger of the entry and the walk, so what is written is what was read (ADR 9801).
 #[must_use]
 pub fn count_of(document: &Document, node: ObjectId) -> i64 {
-    if let Some(stated) = document
+    let stated = document
         .get_key_of(node, "Count")
         .map(|count| document.resolve(&count))
-        .and_then(|count| count.as_integer())
+        .and_then(|count| count.as_integer());
+    let children = document
+        .get_key_of(node, "Kids")
+        .map(|kids| document.resolve(&kids))
+        .and_then(|kids| kids.as_array().map(<[Object]>::len))
+        // not a repair: no array has more elements than an `i64` counts.
+        .and_then(|children| i64::try_from(children).ok());
+    if let Some(stated) = stated
+        && children.is_none_or(|children| stated >= children)
     {
         return stated;
     }
     // not a repair: no tree inside the walk's bounds counts past `i64`.
-    i64::try_from(crate::page::leaves_under(document, node)).unwrap_or(i64::MAX)
+    let counted = i64::try_from(crate::page::leaves_under(document, node)).unwrap_or(i64::MAX);
+    stated.map_or(counted, |stated| stated.max(counted))
 }
 
 /// Where a run of new pages joins §7.7.3.2's tree.

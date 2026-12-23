@@ -780,6 +780,64 @@ fn an_xfdf_submission_is_read_back_by_the_importer_that_reads_one() {
     );
 }
 
+/// What a value and a name hold is what the importer reads back, line ends included, and one
+/// character XML has no spelling for does not cost the rest of the form.
+///
+/// XML 1.0 section 2.11 gives a bare CARRIAGE RETURN back as a LINE FEED and section 2.2 admits no
+/// U+0001. XFDF 3.0's *value* element states the one line end that does change: each of a
+/// multi-line text field's is written as one LINE FEED.
+#[test]
+fn an_xfdf_value_is_the_text_the_field_holds() {
+    let sent = |value: &str, flags: &str| {
+        let bytes = String::from_utf8(form())
+            .expect("the fixture is ASCII")
+            .replace(
+                "/T (name) /V (a value)",
+                &format!("/T (na\\011me) {flags} /V ({value})"),
+            );
+        let objects = bytes
+            .split_once("1 0 obj")
+            .and_then(|(_, rest)| rest.split_once("xref\n"))
+            .map(|(kept, _)| format!("1 0 obj{kept}"))
+            .expect("the fixture's objects");
+        let document = Document::open(pdf_syntax::FileBytes::from(assembled(&objects)))
+            .expect("the fixture parses");
+        let submission = compose(&document, &ViewState::of(&document), &action(32, ""), None)
+            .expect("the composition succeeds");
+        let read =
+            pdf_model::xfdf::read(&submission.body).expect("what this program wrote is XFDF");
+        let value = read
+            .fields
+            .iter()
+            .find(|field| field.name == "na\tme")
+            .and_then(|field| field.value.as_ref())
+            .and_then(Object::as_string)
+            .map(pdf_syntax::text_string);
+        let said: Vec<String> = submission
+            .owed
+            .iter()
+            .filter(|owed| owed.contains("XML 1.0"))
+            .cloned()
+            .collect();
+        (value, said, body(&submission))
+    };
+    let (value, said, written) = sent("one\\rtwo", "");
+    assert!(written.contains("<value>one&#xD;two</value>"), "{written}");
+    assert_eq!(value.as_deref(), Some("one\rtwo"));
+    assert_eq!(said, [] as [String; 0]);
+
+    let (value, said, _) = sent("one\\rtwo\\r\\nthree", "/Ff 4096");
+    assert_eq!(value.as_deref(), Some("one\ntwo\nthree"));
+    assert_eq!(said, [] as [String; 0]);
+
+    let (value, said, _) = sent("\\376\\377\\000a\\000\\001\\000b", "");
+    assert_eq!(value.as_deref(), Some("ab"));
+    assert!(
+        matches!(said.as_slice(), [said] if said.contains("U+0001")),
+        "{said:?}"
+    );
+}
+
 /// The eight bits Table 240 puts aside when bit 6 is set, each named rather than dropped.
 ///
 /// Five of them say it in the same words — each "shall be used only when the form is being

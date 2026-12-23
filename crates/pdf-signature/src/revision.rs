@@ -1918,23 +1918,23 @@ impl Evidence<'_> {
         } else {
             self.after(number)
         };
-        let Some(dict) = dictionary_of(&object) else {
-            if bucket == Bucket::Redefined && restated(&self.before(number), &object) {
-                return (Kind::RestatedUnchanged, Exercise::Nothing);
-            }
-            return REFUSED;
-        };
+        let dict = dictionary_of(&object);
         let ways = self.ways(number);
         let is_a_stream = matches!(object, Object::Stream(_));
         if is_a_stream
             && ways.is_none()
-            && name(&dict, "Type").as_deref() == Some("XRef")
+            && dict
+                .as_ref()
+                .is_some_and(|dict| name(dict, "Type").as_deref() == Some("XRef"))
             && placement(self.current.xref(), number)
                 .is_some_and(|(offset, _)| self.tables.contains(&offset))
         {
             return (Kind::CrossReferenceStream, Exercise::Nothing);
         }
+        // Asked before the object is asked to be a dictionary: an array of the store may be an
+        // object of its own. One that reads as null is not data the store holds.
         if bucket != Bucket::Removed
+            && !matches!(object, Object::Null)
             && (self.timestamps.contains(&number)
                 || (self.material.contains(&number) && ways.is_none_or(Ways::only_the_store)))
         {
@@ -1943,6 +1943,12 @@ impl Evidence<'_> {
             // no right that covers one, so the same object is disregarded there and refused here.
             return (Kind::ValidationMaterial, Exercise::Unrecognised);
         }
+        let Some(dict) = dict else {
+            if bucket == Bucket::Redefined && restated(&self.before(number), &object) {
+                return (Kind::RestatedUnchanged, Exercise::Nothing);
+            }
+            return REFUSED;
+        };
         // Neither a field, nor an annotation, nor a signature: §12.7.4.1, Table 166 and Table 255
         // each make those a dictionary and not a stream, and a page or what it draws with is one
         // whatever its entries say.
@@ -2261,45 +2267,71 @@ fn registers_material(
 
 /// Every object number the current catalog's `/DSS` reaches, and the store itself.
 ///
-/// Each of Table 261's three arrays is "An array of indirect reference to streams", and a VRI
-/// dictionary holds the same shape per signature (§12.8.4.4), so one level of reference from
-/// each is the whole reach. Nothing here reads a certificate: what the object *is* decides the
-/// ranking, and reading it would be §12.8.1's third question.
+/// Table 261 gives the store three arrays of streams and a dictionary of Table 262's, each of
+/// which holds the same shape for one signature (§12.8.4.4). ISO 32000-2 §7.3.10: "Any object in
+/// a PDF file may be labelled as an indirect object" — and the standard's own example of a store
+/// writes `/VRI 102 0 R` — so what each value *names* is taken on the way down as well as what it
+/// holds. Nothing here reads a certificate: what the object *is* decides the ranking, and
+/// reading it would be §12.8.1's third question.
 fn validation_material(current: &Document) -> BTreeSet<u32> {
     let mut found = BTreeSet::new();
     let Ok(catalog) = current.catalog() else {
         return found;
     };
-    if let Some(Object::Reference(id)) = catalog.get("DSS") {
-        found.insert(id.number);
-    }
-    let store = current.get_key(&catalog, "DSS");
+    let store = held(current, catalog.get("DSS"), &mut found);
     let Some(store) = store.as_dict() else {
         return found;
     };
     for key in ["Certs", "CRLs", "OCSPs"] {
-        referenced(&current.get_key(store, key), &mut found);
+        streams_of(current, store.get(key), &mut found);
     }
-    let vri = current.get_key(store, "VRI");
-    if let Some(vri) = vri.as_dict() {
-        for (key, entry) in vri.iter() {
-            if let Object::Reference(id) = entry {
-                found.insert(id.number);
-            }
-            let entry = current.get_key_by_name(vri, key);
-            if let Some(entry) = entry.as_dict() {
-                for (_, value) in entry.iter() {
-                    referenced(&current.resolve(value), &mut found);
-                }
-            }
+    let signatures = held(current, store.get("VRI"), &mut found);
+    for (_, entry) in signatures.as_dict().into_iter().flat_map(Dictionary::iter) {
+        let entry = held(current, Some(entry), &mut found);
+        // An array of streams, or the time-stamp token's own stream, or a date.
+        for (_, value) in entry.as_dict().into_iter().flat_map(Dictionary::iter) {
+            streams_of(current, Some(value), &mut found);
         }
     }
     found
 }
 
-/// The object numbers an array's elements name, for [`validation_material`]'s one level of reach.
-fn referenced(object: &Object, into: &mut BTreeSet<u32>) {
-    into.extend(references(object));
+/// Adds to `into` the objects of one entry of the store: an array's own object and the streams it
+/// names, or the one stream it is, each with the objects its extent and its filters are written in
+/// (§7.3.8.2, Table 5), which a producer writing a stream before it knows its length makes
+/// objects of their own.
+fn streams_of(document: &Document, entry: Option<&Object>, into: &mut BTreeSet<u32>) {
+    let value = held(document, entry, into);
+    let mut streams = vec![value.clone()];
+    streams.extend(
+        value
+            .as_array()
+            .unwrap_or_default()
+            .iter()
+            .map(|member| held(document, Some(member), into)),
+    );
+    for stream in &streams {
+        if let Object::Stream(stream) = stream {
+            for key in ["Length", "Filter", "DecodeParms"] {
+                into.extend(
+                    stream
+                        .dict
+                        .get(key)
+                        .and_then(Object::as_reference)
+                        .map(|id| id.number),
+                );
+            }
+        }
+    }
+}
+
+/// What `entry` holds, its object's number added to `into` where it is a reference.
+fn held(document: &Document, entry: Option<&Object>, into: &mut BTreeSet<u32>) -> Object {
+    let Some(entry) = entry else {
+        return Object::Null;
+    };
+    into.extend(entry.as_reference().map(|id| id.number));
+    document.resolve(entry)
 }
 
 /// The object numbers an array's elements name, in its order.

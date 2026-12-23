@@ -168,16 +168,31 @@ pub fn composite_cmap(
     };
 
     // Table 118's `/WMode` and the file's own must agree — "The value of this entry shall be
-    // the same as the value of WMode in the CMap file" — so a font is refused if *either*
-    // asks for vertical writing rather than only the one a reader happens to consult.
+    // the same as the value of WMode in the CMap file" — so where the file states two, a font is
+    // refused rather than drawn along the one a reader happens to consult: no third statement
+    // says which it means, and the two put its text across the page or down it (ADR 8487).
     //
-    // Table 118 defaults an absent `/WMode` to 0; one of another type, or neither 0 nor 1, is
-    // read as the nearer mode and logged as `WMODE_UNUSABLE`.
+    // An absent entry is not a second statement. Table 118's default for it is 0, which where the
+    // CMap file states 1 is not the "same" value the next sentence requires, and §9.7.5.1 has the
+    // CMap itself specify the writing mode; so the file's own is read and the omission logged, as
+    // `read_cmap` reads the file's `usecmap` where `/UseCMap` is silent (ADR 9802). An entry of
+    // another type, or neither 0 nor 1, is read as the nearer mode. Both are `WMODE_UNUSABLE`.
     let stated = encoding.as_stream().map_or(Object::Null, |stream| {
         document.get_key(&stream.dict, "WMode")
     });
     let dictionary_wmode = match stated {
-        Object::Null => 0,
+        Object::Null => {
+            if let Some(stream) = encoding.as_stream()
+                && cmap.wmode() != 0
+            {
+                crate::repair::noted(
+                    document,
+                    &crate::repair::WMODE_UNUSABLE,
+                    crate::repair::site(&stream.dict, "WMode"),
+                );
+            }
+            i64::from(cmap.wmode())
+        }
         Object::Integer(mode @ 0..=1) => mode,
         other => {
             if let Some(stream) = encoding.as_stream() {
@@ -690,6 +705,49 @@ mod tests {
                 "{spelling} names the identity CMap whose writing mode is {expected_wmode}"
             );
         }
+    }
+
+    /// **A vertical `CMap` whose stream dictionary leaves `/WMode` out is vertical.**
+    ///
+    /// §9.7.5.1 has the `CMap` specify the writing mode, and Table 118's entry repeats it: "The
+    /// value of this entry shall be the same as the value of `WMode` in the `CMap` file." A file
+    /// that omits the repetition has stated the mode once; one that states it twice and
+    /// differently has not said which it means, and is refused.
+    #[test]
+    fn a_cmap_that_states_its_mode_once_is_read_in_that_mode() {
+        let read = |entry: &str, mode: u8| {
+            let program = format!(
+                "/WMode {mode} def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n\
+                 1 begincidrange\n<0000> <00FF> 0\nendcidrange\n"
+            );
+            let bytes = format!(
+                "%PDF-1.7\n1 0 obj\n<< /Type /Font /Subtype /Type0 /Encoding 2 0 R >>\nendobj\n\
+                 2 0 obj\n<< /Type /CMap /CMapName /Own {entry} /Length {} >>\nstream\n\
+                 {program}\nendstream\nendobj\n\
+                 trailer\n<< /Root 1 0 R /Size 3 >>\n%%EOF\n",
+                program.len()
+            );
+            let document =
+                pdf_syntax::Document::open(bytes.into_bytes()).expect("the fixture opens");
+            let font = document
+                .get(pdf_syntax::ObjectId::new(1, 0))
+                .as_dict()
+                .expect("object 1 is the font dictionary")
+                .clone();
+            let mode = composite_cmap(&document, &font, "Own")
+                .ok()
+                .map(|cmap| cmap.wmode());
+            let said = document
+                .repairs()
+                .iter()
+                .any(|repair| repair.class.name == "font/wmode-unusable");
+            (mode, said)
+        };
+        assert_eq!(read("", 1), (Some(1), true), "stated once");
+        assert_eq!(read("", 0), (Some(0), false), "the default, and the same");
+        assert_eq!(read("/WMode 1", 1), (Some(1), false), "stated twice");
+        assert_eq!(read("/WMode 0", 1).0, None, "two statements that differ");
+        assert_eq!(read("/WMode 1", 0).0, None, "two statements that differ");
     }
 
     /// [`collection_gap`]'s four facts are four sentences, not one.

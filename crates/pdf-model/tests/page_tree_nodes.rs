@@ -702,3 +702,78 @@ fn the_walk_steps_over_what_the_lookups_step_over() {
         .to_vec();
     assert_eq!(both_ways(cycle).len(), 3);
 }
+
+/// A tree of pages told apart by their widths, `nodes` being its page tree nodes.
+///
+/// Pages 11 to 13 are 100, 200 and 300 wide.
+fn widths_of(nodes: &str) -> (Document, Vec<Option<f32>>) {
+    let bytes = format!(
+        "%PDF-1.7\n{nodes}\
+         11 0 obj\n<< /Type /Page /MediaBox [0 0 100 50] >>\nendobj\n\
+         12 0 obj\n<< /Type /Page /MediaBox [0 0 200 50] >>\nendobj\n\
+         13 0 obj\n<< /Type /Page /MediaBox [0 0 300 50] >>\nendobj\n\
+         4 0 obj\n<< /Type /Catalog /Pages 1 0 R >>\nendobj\n\
+         trailer\n<< /Root 4 0 R /Size 14 >>\n%%EOF\n"
+    );
+    let document = Document::open(bytes.into_bytes()).expect("the fixture opens");
+    let widths = {
+        let pages = pdf_model::Pages::new(&document);
+        (0..pages.len())
+            .map(|index| pages.get(index).map(|page| page.media_box[2]))
+            .collect()
+    };
+    (document, widths)
+}
+
+/// Whether the document says a `/Count` of its tree was not used.
+fn says_the_count_is_unusable(document: &Document) -> bool {
+    document
+        .repairs()
+        .iter()
+        .any(|repair| repair.class.name == "model/page-count-unusable")
+}
+
+/// **A `/Count` below the number of the node's own children is not the document's length.**
+///
+/// ISO 32000-2 Table 30: the `Kids` array and its descendants are what "definitively determines
+/// the number of descendant pages", and three children cannot have two pages among them. The entry
+/// is believed without a walk wherever nothing beside it says otherwise.
+#[test]
+fn a_count_below_the_number_of_children_does_not_hide_the_last_page() {
+    let (document, widths) =
+        widths_of("1 0 obj\n<< /Type /Pages /Count 2 /Kids [11 0 R 12 0 R 13 0 R] >>\nendobj\n");
+    assert_eq!(widths, [Some(100.0), Some(200.0), Some(300.0)]);
+    assert!(says_the_count_is_unusable(&document));
+
+    let (document, widths) =
+        widths_of("1 0 obj\n<< /Type /Pages /Count 3 /Kids [11 0 R 12 0 R 13 0 R] >>\nendobj\n");
+    assert_eq!(widths, [Some(100.0), Some(200.0), Some(300.0)]);
+    assert!(!says_the_count_is_unusable(&document), "the control");
+
+    // Two pages and a name of nothing: the entry is right and the array is what is damaged.
+    let (document, widths) =
+        widths_of("1 0 obj\n<< /Type /Pages /Count 2 /Kids [11 0 R 9 0 R 13 0 R] >>\nendobj\n");
+    assert_eq!(widths, [Some(100.0), Some(300.0)]);
+    assert!(!says_the_count_is_unusable(&document));
+}
+
+/// The same one level down, where the price is the second page and every later page's number.
+#[test]
+fn a_subtree_that_states_too_few_pages_is_not_stepped_over_by_its_count() {
+    let under = |root: &str| {
+        widths_of(&format!(
+            "1 0 obj\n<< /Type /Pages /Count {root} /Kids [2 0 R 13 0 R] >>\nendobj\n\
+             2 0 obj\n<< /Type /Pages /Parent 1 0 R /Count 1 /Kids [11 0 R 12 0 R] >>\nendobj\n"
+        ))
+    };
+    // The root right, and the root made of the same wrong number.
+    for root in ["3", "2"] {
+        let (document, widths) = under(root);
+        assert_eq!(
+            widths,
+            [Some(100.0), Some(200.0), Some(300.0)],
+            "/Count {root}"
+        );
+        assert!(says_the_count_is_unusable(&document), "/Count {root}");
+    }
+}

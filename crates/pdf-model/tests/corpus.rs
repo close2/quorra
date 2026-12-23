@@ -467,7 +467,8 @@ const INCOMPLETE: [&str; 71] = [
     "checkbox-bad-appearance.pdf",
     "checkbox_no_appearance.pdf",
     // A widget whose `/AP /N` holds appearance states and which states no `/AS`, which Table 166
-    // requires there, so no state is selected and nothing is drawn (ADR 3416).
+    // requires there; the states are null and the field has no value, so nothing is drawn
+    // (ADR 9798).
     "issue15557.pdf",
     // A `/DA` naming a font in a form with no `/DR` (§12.7.4.3), and a `/Contents` whose flate
     // data will not inflate.
@@ -730,6 +731,11 @@ fn whose_defect(report: &Unsupported) -> Option<(Whose, &'static str)> {
         Unsupported::Font { detail } => return a_font_refusal(detail),
         Unsupported::Image { name } => return an_image_refusal(name),
         Unsupported::Annotation { detail, .. } => return an_annotation_refusal(detail),
+        // Table 166 requires `/AS` where `/AP` keys by state; §12.7.5.2.3's `/V` chose (ADR 9798).
+        Unsupported::AppearanceRepaired { detail, .. } if detail.contains("no /AS names one") => (
+            Whose::TheFile,
+            "a button's /AP of appearance states with no /AS, its state taken from /V (Table 166)",
+        ),
         // ADR 4338 point 3: the writer owed Table 224's flag and did not set it.
         Unsupported::AppearanceRepaired { .. } => (
             Whose::TheFile,

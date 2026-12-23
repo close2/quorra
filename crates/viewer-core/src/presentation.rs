@@ -25,13 +25,11 @@
 //! here is reached only under [`crate::PresentationMode::On`], which a host states and this crate
 //! cannot deduce.
 //!
-//! # A position in the `/Next` chain, rather than an object
+//! # A position in the page's nodes, rather than an object
 //!
-//! [`pdf_model::navigation::steps`] flattens the chain into a list, on the clause's own ground:
-//! the nodes "form a doubly linked list by means of their Next and Prev entries", so `/Prev` is
-//! that list read backwards and a file whose two chains disagree has stated two orders with no
-//! rule to choose between them. The current node is therefore a position in that list, and moving
-//! to `/Next` is moving one along.
+//! [`pdf_model::navigation::steps`] reads the nodes the primary one's links lead to into a list
+//! with the primary first, and each keeps where its own `/Next` and `/Prev` stand in it. The
+//! current node is a position in that list, and moving is taking one of the two links (ADR 9800).
 
 #![expect(
     clippy::doc_markdown,
@@ -44,7 +42,7 @@ use pdf_model::navigation::Node;
 
 use crate::open::Open;
 
-/// The navigation nodes of the page being shown, in `/Next` order.
+/// The navigation nodes of the page being shown, the primary node first.
 ///
 /// Empty for a page stating no `/PresSteps`, which is every page of every corpus document.
 ///
@@ -151,11 +149,7 @@ pub(crate) fn step(open: &mut Open, forward: bool) -> Option<Step> {
         node.backward.clone()
     };
     open.node_shown_for = 0.0;
-    let next = if forward {
-        index.checked_add(1).filter(|next| *next < nodes.len())
-    } else {
-        index.checked_sub(1)
-    };
+    let next = if forward { node.next } else { node.previous };
     if let Some(next) = next {
         open.node = Some(next);
         return Some(Step {
@@ -196,10 +190,10 @@ fn index_of_a_further_page(open: &Open) -> bool {
 /// own words.
 ///
 /// Backward is worth naming for what it does: (a) still makes the *primary* node current, so the
-/// `/PA` executed is the first node's and its `/Prev` — which the list has none of — leaves that
-/// same node current. That is the clause read literally, and it is not this program choosing to
-/// skip a page's states: paging backwards into a page lands on the state its own producer put
-/// first.
+/// `/PA` executed is the primary node's and the node its `/Prev` specifies becomes current, or
+/// where it states none that same node stays. That is the clause read literally, and it is not this
+/// program choosing to skip a page's states: a producer who wants paging backwards to land on a
+/// page's last state names the node for it.
 ///
 /// **[`Step::onward`] is dropped here, deliberately.** Errata issue #304 makes a request with no
 /// node in that direction navigate to the next or previous page, and an arrival performs one

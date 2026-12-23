@@ -93,11 +93,16 @@ fn slides(steps: bool) -> Vec<u8> {
 
 /// A viewer with that document open at page one, presenting or not.
 fn opened(steps: bool, presenting: PresentationMode) -> Viewer {
+    opened_as(slides(steps), presenting)
+}
+
+/// A viewer with these bytes open at page one, presenting or not.
+fn opened_as(bytes: Vec<u8>, presenting: PresentationMode) -> Viewer {
     let mut viewer = Viewer::new(400, 400, 1.0);
     let opened = viewer
         .handle(Command::Open {
             id: DocumentId(1),
-            bytes: slides(steps).into(),
+            bytes: bytes.into(),
             password: None,
             fragment: None,
         })
@@ -203,6 +208,40 @@ fn the_same_page_without_pres_steps_turns_at_the_first_request() {
     let _ = viewer.handle(Command::GoTo(PageTarget::Next)).count();
     assert_eq!(page(&viewer), 1);
     assert_eq!(bullet(&viewer, 10), Some(false), "nothing performed a step");
+}
+
+/// §12.4.4.2: a request backward goes to the node the current one's own `/Prev` specifies: the one before a
+/// primary node that is not the list's first, and none where the entry is absent.
+///
+/// > d) The node specified by Prev (if present) shall become the new current navigation node.
+#[test]
+fn a_request_backward_follows_the_nodes_own_prev() {
+    // The same length each time, so that every offset the fixture states still holds.
+    let with = |from: &str, to: &str| {
+        let bytes = String::from_utf8(slides(true)).unwrap_or_else(|_| panic!("ASCII"));
+        assert!(bytes.contains(from) && from.len() == to.len());
+        opened_as(bytes.replace(from, to).into_bytes(), PresentationMode::On)
+    };
+
+    let mut viewer = with("/PresSteps 6 0 R", "/PresSteps 7 0 R");
+    let _ = viewer.handle(Command::GoTo(PageTarget::Previous)).count();
+    let _ = viewer.handle(Command::GoTo(PageTarget::Next)).count();
+    assert_eq!(page(&viewer), 0);
+    assert_eq!(
+        (bullet(&viewer, 10), bullet(&viewer, 11)),
+        (Some(true), Some(false)),
+        "the node before the primary one was current, so its /NA is what ran"
+    );
+
+    let mut viewer = with("/Prev 6 0 R", "           ");
+    let _ = viewer.handle(Command::GoTo(PageTarget::Next)).count();
+    let _ = viewer.handle(Command::GoTo(PageTarget::Previous)).count();
+    let _ = viewer.handle(Command::GoTo(PageTarget::Next)).count();
+    assert_eq!(
+        bullet(&viewer, 11),
+        Some(true),
+        "the second node stayed current, page one having no page before it"
+    );
 }
 
 /// §12.4.4.2's NOTE 3, a permission this program takes: no presentation, no navigation nodes.

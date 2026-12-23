@@ -130,7 +130,8 @@ pub(crate) enum Decision {
         appearance: Box<Appearance>,
         owed: Option<String>,
         /// A stored appearance set aside under [`crate::appearance::repairs`] and constructed
-        /// from `/V`, said as a repair rather than as a shortfall (ADR 4338 point 3).
+        /// from `/V`, or a state `/V` chose where the file states no `/AS` (ADR 9798): said as a
+        /// repair rather than as a shortfall (ADR 4338 point 3).
         repaired: Option<String>,
         /// §12.5.6.19's `/H`, where a press asks for a mark over the appearance.
         highlight: Option<Mark>,
@@ -1454,7 +1455,8 @@ fn decided(
     let (content, regenerated_owed, repaired) =
         stored_or_constructed(document, annotation, splice, &stored, bbox, view, fonts);
     owed = owed.or_else(|| regenerated_owed.map(|detail| format!("{name}: {detail}")));
-    let repaired = repaired.map(|detail| format!("{name}: {detail}"));
+    let by_value = state_from_the_value(document, annotation, view, &name, state.as_deref());
+    let repaired = joined([by_value, repaired.map(|detail| format!("{name}: {detail}"))]);
 
     // Asked once the fate of the stored bytes is known, because the two fates price the
     // question differently — see [`appearance_damage`].
@@ -1535,6 +1537,37 @@ fn stored_or_constructed(
         return (content, regenerated.report, repaired);
     }
     (Content::Stored(Arc::clone(stored)), None, None)
+}
+
+/// Whether the file states the annotation's value and no `/AS`, so that no entry of its own names
+/// the appearance state it shows.
+fn names_no_state(
+    document: &Document,
+    annotation: &Dictionary,
+    view: crate::view::AnnotationView<'_>,
+) -> bool {
+    matches!(view.value, crate::view::FieldValue::Stored)
+        && document.get_key(annotation, "AS").as_name().is_none()
+}
+
+/// What is said of a button whose field's value chose its appearance because no `/AS` did
+/// (ADR 9798). The page shows the button the file means; the entry Table 166 requires is still
+/// missing, and a reader that asks for it draws nothing.
+///
+/// `state` is the name the stream was chosen by, which only a state dictionary has: chosen where
+/// the file states no `/AS`, it was chosen by a value.
+fn state_from_the_value(
+    document: &Document,
+    annotation: &Dictionary,
+    view: crate::view::AnnotationView<'_>,
+    name: &str,
+    state: Option<&str>,
+) -> Option<String> {
+    let state = state.filter(|_| names_no_state(document, annotation, view))?;
+    Some(format!(
+        "{name}: /AP states appearances by state and no /AS names one, which Table 166 requires \
+         there, so the field's value selects {state} (§12.7.5.2.3)"
+    ))
 }
 
 /// The report for [`Normal::NoState`]: Table 166's `/AS` absent where `/AP` keys by state.
@@ -1858,10 +1891,10 @@ enum Normal {
     Stream(Option<ObjectId>, Arc<Stream>, Option<String>),
     /// No `/AP`, no `/N`, or a `/N` that is neither a stream nor a state dictionary.
     Absent,
-    /// `/N` is a state dictionary and `/AS` selected nothing from it.
+    /// `/N` is a state dictionary, and the state the annotation shows is none it holds.
     StateNotDefined,
-    /// `/N` is a state dictionary and no state is named at all: no `/AS`, or one that is not a
-    /// name, where Table 166 makes the entry "\[r]equired if the appearance dictionary AP
+    /// `/N` is a state dictionary, nothing is chosen from it, and the file states no `/AS`, or one
+    /// that is not a name, where Table 166 makes the entry "\[r]equired if the appearance dictionary AP
     /// contains one or more subdictionaries". §12.5.5's "reasonable behaviour (such as displaying
     /// nothing)" is for a state "for which no appearance is defined", so this third case draws
     /// the same nothing and is said, being a file that broke a requirement (ADR 3416).
@@ -1886,8 +1919,8 @@ enum Normal {
 ///
 /// **`view.value` is the second half of the choice** (ADR 0235). §12.7.5.2.3 requires `/V` and
 /// `/AS` to agree, and a viewer that changes the first is what has to carry the second: see
-/// `crate::appearance::appearance_state`, which answers `None` for everything but a check box or
-/// radio button whose value this reader replaced.
+/// `crate::appearance::appearance_state`, which is also where a button's stored value answers for
+/// an `/AS` the file leaves out (ADR 9798).
 fn stored_appearance(
     document: &Document,
     annotation: &Dictionary,
@@ -1939,13 +1972,7 @@ fn stored_appearance(
         return Normal::Absent;
     };
 
-    let selected =
-        crate::appearance::appearance_state(document, annotation, view.value).or_else(|| {
-            document
-                .get_key(annotation, "AS")
-                .as_name()
-                .map(|name| name.as_bytes().to_vec())
-        });
+    let selected = crate::appearance::appearance_state(document, annotation, view.value);
     // §12.5.5 keys `/AP`'s subdictionary by the appearance states the *file* names, so the
     // probe is §7.3.5's exact binary match on the bytes `/AS` states (ADR 0439).
     let Some(selected) = selected else {
@@ -1962,6 +1989,7 @@ fn stored_appearance(
             Arc::clone(stream),
             Some(state_name),
         ),
+        None if names_no_state(document, annotation, view) => Normal::NoState,
         None => Normal::StateNotDefined,
     }
 }
@@ -2361,20 +2389,19 @@ pub(crate) fn malformed<const N: usize>(
         && exactly::<N>(document, dict, key).is_none()
 }
 
-/// Reads an array of numbers, resolving each entry.
+/// Reads an array of numbers, resolving each entry; `None` where one of them is no number, since
+/// each of the others means what it does by its place.
 pub(crate) fn numbers(
     document: &Document,
     dict: &Dictionary,
     key: &'static str,
 ) -> Option<Vec<f32>> {
-    Some(
-        document
-            .get_key(dict, key)
-            .as_array()?
-            .iter()
-            .filter_map(|item| document.resolve(item).as_number().map(narrow))
-            .collect(),
-    )
+    document
+        .get_key(dict, key)
+        .as_array()?
+        .iter()
+        .map(|item| document.resolve(item).as_number().map(narrow))
+        .collect()
 }
 
 fn narrow(value: f64) -> f32 {

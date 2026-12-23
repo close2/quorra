@@ -2286,9 +2286,15 @@ impl StandardType {
 
     /// The category §14.8.4 puts this type in.
     ///
-    /// [`Category::Contextual`] where the clause gives two or three — `Figure`, `Formula`,
-    /// `Link`, `Annot`, `Form`, `Title`, `FENote`, `Caption`, `L` and `Artifact` — and
-    /// [`Category::of`] is the rule that settles it.
+    /// [`Category::Contextual`] where the clause gives a type that may be inline as well — `Figure`,
+    /// `Formula`, `Link`, `Annot`, `Form`, `FENote`, `L` and `Artifact` — and [`Category::of`] is
+    /// the rule that settles it.
+    ///
+    /// `Title` and `Caption` are "Grouping or Block" (Tables 366 and 372), which that rule is not
+    /// about: it is for an element that "may either be a block level structure element or an inline
+    /// level structure element". The standard states no rule for which of the two one is; both end
+    /// what they enclose, and `Block` is the choice here, the level that encloses content (ADR
+    /// 9803).
     ///
     /// The eleven types of the PDF 1.7 namespace alone take the category ISO 32000-1's clause
     /// 14.8.4 gives them, which is that namespace's schema: grouping for the six of its Table 333
@@ -2309,9 +2315,12 @@ impl StandardType {
             Self::Quote | Self::Note | Self::Reference | Self::BibliographyEntry | Self::Code => {
                 Category::Inline
             }
-            Self::Paragraph | Self::Heading(_) | Self::UnnumberedHeading | Self::Table => {
-                Category::Block
-            }
+            Self::Paragraph
+            | Self::Heading(_)
+            | Self::UnnumberedHeading
+            | Self::Title
+            | Self::Table
+            | Self::Caption => Category::Block,
             Self::SubBlock
             | Self::Label
             | Self::Span
@@ -2332,13 +2341,11 @@ impl StandardType {
             | Self::TableHead
             | Self::TableBody
             | Self::TableFoot => Category::Internal,
-            Self::Title
-            | Self::FootnoteOrEndnote
+            Self::FootnoteOrEndnote
             | Self::Link
             | Self::Annotation
             | Self::Form
             | Self::List
-            | Self::Caption
             | Self::Figure
             | Self::Formula
             | Self::Artifact => Category::Contextual,
