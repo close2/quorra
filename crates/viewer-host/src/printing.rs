@@ -412,66 +412,233 @@ impl Defaults {
 /// one thing (ADR 2919).
 pub const TRAY_BY_PAGE_SIZE: &str = "Choose the paper source by each page's size";
 
-/// Where one page of a job goes: which page, and which cell of its sheet.
+/// Which of the pages chosen a job prints, by the number each has in the document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PageSet {
+    /// Every page chosen.
+    #[default]
+    All,
+    /// Those with an odd number, the document's first page being number 1.
+    Odd,
+    /// Those with an even number.
+    Even,
+}
+
+impl PageSet {
+    /// Whether the page `index`, zero-based, is one of these.
+    #[must_use]
+    pub fn holds(self, index: usize) -> bool {
+        match self {
+            Self::All => true,
+            // The document's first page is number 1 and index 0.
+            Self::Odd => index.is_multiple_of(2),
+            Self::Even => !index.is_multiple_of(2),
+        }
+    }
+}
+
+/// How a job's pages are laid out: what a print dialogue settles beside the pages themselves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Arrangement {
+    /// Which of the pages chosen print.
+    pub set: PageSet,
+    /// How many pages this program draws on one page of the spool.
+    pub per_sheet: PagesPerSheet,
+    /// How many of the spool's pages the print system puts on one side of the paper, one after
+    /// another. Zero is one.
+    pub on_a_side: usize,
+    /// Whether the paper is printed on both sides.
+    pub two_sided: bool,
+    /// Whether the last sheet prints first.
+    pub last_first: bool,
+}
+
+impl Default for Arrangement {
+    /// Every page, one to a side, on one side, from the first.
+    fn default() -> Self {
+        Self {
+            set: PageSet::All,
+            per_sheet: PagesPerSheet::One,
+            on_a_side: 1,
+            two_sided: false,
+            last_first: false,
+        }
+    }
+}
+
+/// Where one page of a job goes: which page, and which cell of the spool's page it is drawn in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Place {
-    /// The page, zero-based.
-    pub page: usize,
-    /// The cell, zero-based, as [`cell`] counts them: the first starts a new sheet.
+    /// The page, zero-based, or nothing for a page of the spool that is left blank.
+    pub page: Option<usize>,
+    /// The cell, zero-based, as [`cell`] counts them: the first starts a new page of the spool.
     pub index: usize,
 }
 
-/// `pages`, in the document's order, as a job prints them: `per_sheet` to a sheet, the last sheet
-/// first where the dialogue's order is reversed (ADR 9683).
+/// `pages`, zero-based and in the document's order, as the spool of a job laid out by
+/// `arrangement` holds them, from its first page to its last (ADR 9864).
 ///
 /// **The sheets turn, not the pages on them.** A reversed job is one for a printer that stacks its
-/// sheets face up, and what it promises is a stack that reads forwards; two pages side by side
-/// read left to right in either.
+/// sheets face up, and what it promises is a stack that reads forwards. A sheet is what
+/// `two_sided` and `on_a_side` make it, so a reversed two-sided job of four pages is 3, 4, 1, 2;
+/// two pages side by side read left to right in either order.
+///
+/// A sheet the document's end leaves short is filled with blank pages where another follows it,
+/// which only a reversed job's does: without them the next sheet's first page would print on this
+/// one's back.
 #[must_use]
-pub fn in_printing_order(
-    pages: &[usize],
-    per_sheet: PagesPerSheet,
-    last_first: bool,
-) -> Vec<Place> {
-    let sheet = |pages: &[usize]| {
-        pages
-            .iter()
-            .enumerate()
-            .map(|(index, &page)| Place { page, index })
-            .collect::<Vec<_>>()
-    };
-    let sheets = pages.chunks(per_sheet.count());
-    if last_first {
-        sheets.rev().flat_map(sheet).collect()
-    } else {
-        sheets.flat_map(sheet).collect()
+pub fn spooled(pages: &[usize], arrangement: Arrangement) -> Vec<Place> {
+    let printed: Vec<usize> = pages
+        .iter()
+        .copied()
+        .filter(|&page| arrangement.set.holds(page))
+        .collect();
+    let drawn: Vec<&[usize]> = printed.chunks(arrangement.per_sheet.count()).collect();
+    let sides = if arrangement.two_sided { 2 } else { 1 };
+    let a_sheet = arrangement.on_a_side.max(1).saturating_mul(sides);
+    let mut sheets: Vec<&[&[usize]]> = drawn.chunks(a_sheet).collect();
+    if arrangement.last_first {
+        sheets.reverse();
     }
+    let last = sheets.len().saturating_sub(1);
+    let mut places = Vec::new();
+    for (at, sheet) in sheets.into_iter().enumerate() {
+        for cells in sheet {
+            places.extend(cells.iter().enumerate().map(|(index, &page)| Place {
+                page: Some(page),
+                index,
+            }));
+        }
+        if at < last {
+            let blank = Place {
+                page: None,
+                index: 0,
+            };
+            places.extend(std::iter::repeat_n(
+                blank,
+                a_sheet.saturating_sub(sheet.len()),
+            ));
+        }
+    }
+    places
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        DEFAULT_DPI, Defaults, MAX_DPI, MIN_DPI, POINTS_PER_INCH, PagesPerSheet, Scaling,
-        TRAY_BY_PAGE_SIZE, cell, destination_refused, in_printing_order, paper_for_page, placed,
-        scale, scale_at, sheet, unknown_sheet,
+        Arrangement, DEFAULT_DPI, Defaults, MAX_DPI, MIN_DPI, POINTS_PER_INCH, PageSet,
+        PagesPerSheet, Scaling, TRAY_BY_PAGE_SIZE, cell, destination_refused, paper_for_page,
+        placed, scale, scale_at, sheet, spooled, unknown_sheet,
     };
     use pdf_model::viewer_preferences::{Duplex, PrintScaling, ViewerPreferences};
     use viewer_core::Fidelity;
+
+    /// The spool as a table reads it: each page's number, 0 for a blank one, with its cell.
+    fn table(pages: &[usize], arrangement: Arrangement) -> Vec<(usize, usize)> {
+        spooled(pages, arrangement)
+            .into_iter()
+            .map(|place| {
+                (
+                    place.page.map_or(0, |page| page.saturating_add(1)),
+                    place.index,
+                )
+            })
+            .collect()
+    }
+
+    /// The page numbers alone, for a job this program draws one page to a sheet of.
+    fn numbers(pages: &[usize], arrangement: Arrangement) -> Vec<usize> {
+        table(pages, arrangement)
+            .into_iter()
+            .map(|(number, _)| number)
+            .collect()
+    }
 
     /// A reversed job prints its last sheet first, and a sheet of two pages still reads left to
     /// right; the odd page out is alone on the document's last sheet, which is the first printed.
     #[test]
     fn a_reversed_job_turns_its_sheets_and_not_the_pages_on_them() {
         let order = |per_sheet, last_first| {
-            in_printing_order(&[0, 1, 4], per_sheet, last_first)
-                .into_iter()
-                .map(|place| (place.page, place.index))
-                .collect::<Vec<_>>()
+            table(
+                &[0, 1, 4],
+                Arrangement {
+                    per_sheet,
+                    last_first,
+                    ..Arrangement::default()
+                },
+            )
         };
-        assert_eq!(order(PagesPerSheet::One, false), [(0, 0), (1, 0), (4, 0)]);
-        assert_eq!(order(PagesPerSheet::One, true), [(4, 0), (1, 0), (0, 0)]);
-        assert_eq!(order(PagesPerSheet::Two, false), [(0, 0), (1, 1), (4, 0)]);
-        assert_eq!(order(PagesPerSheet::Two, true), [(4, 0), (0, 0), (1, 1)]);
+        assert_eq!(order(PagesPerSheet::One, false), [(1, 0), (2, 0), (5, 0)]);
+        assert_eq!(order(PagesPerSheet::One, true), [(5, 0), (2, 0), (1, 0)]);
+        assert_eq!(order(PagesPerSheet::Two, false), [(1, 0), (2, 1), (5, 0)]);
+        assert_eq!(order(PagesPerSheet::Two, true), [(5, 0), (1, 0), (2, 1)]);
+    }
+
+    /// On both sides of the paper the leaf is what turns, its front before its back; a last leaf
+    /// with one page has a blank back, or page 1 would print there. Forwards nothing follows that
+    /// leaf, so nothing is added.
+    #[test]
+    fn a_reversed_job_on_both_sides_turns_its_leaves() {
+        let both = |last_first| Arrangement {
+            two_sided: true,
+            last_first,
+            ..Arrangement::default()
+        };
+        assert_eq!(numbers(&[0, 1, 2, 3], both(true)), [3, 4, 1, 2]);
+        assert_eq!(numbers(&[0, 1, 2], both(true)), [3, 0, 1, 2]);
+        assert_eq!(numbers(&[0, 1, 2], both(false)), [1, 2, 3]);
+        // One leaf, whichever end it is counted from.
+        assert_eq!(numbers(&[0], both(true)), [1]);
+        // Five pages, two drawn to a side: the leaf of page 5 alone, then that of 1 to 4.
+        let two_up = Arrangement {
+            per_sheet: PagesPerSheet::Two,
+            ..both(true)
+        };
+        assert_eq!(
+            table(&[0, 1, 2, 3, 4], two_up),
+            [(5, 0), (0, 0), (1, 0), (2, 1), (3, 0), (4, 1)]
+        );
+    }
+
+    /// Odd and even are the page's number in the document, whatever was chosen and in whichever
+    /// order the job prints; counted by the place in a reversed spool they would change over.
+    #[test]
+    fn odd_and_even_are_the_document_s_numbers_in_either_order() {
+        let set = |set, last_first| Arrangement {
+            set,
+            last_first,
+            ..Arrangement::default()
+        };
+        let four = [0, 1, 2, 3];
+        assert_eq!(numbers(&four, set(PageSet::Odd, false)), [1, 3]);
+        assert_eq!(numbers(&four, set(PageSet::Odd, true)), [3, 1]);
+        assert_eq!(numbers(&four, set(PageSet::Even, true)), [4, 2]);
+        // Pages 2 to 5, whose first place holds an even page.
+        assert_eq!(numbers(&[1, 2, 3, 4], set(PageSet::Odd, false)), [3, 5]);
+        // The odd pages of seven on both sides, last leaf first: 5 and 7, then 1 and 3.
+        let leaves = Arrangement {
+            two_sided: true,
+            ..set(PageSet::Odd, true)
+        };
+        assert_eq!(numbers(&[0, 1, 2, 3, 4, 5, 6], leaves), [5, 7, 1, 3]);
+        // Page 2 alone has no odd page in it.
+        assert_eq!(numbers(&[1], set(PageSet::Odd, true)), [] as [usize; 0]);
+    }
+
+    /// Where the print system puts several of the spool's pages on a side, what turns is all the
+    /// pages it will put on one sheet, and the short one keeps its empty cells.
+    #[test]
+    fn a_reversed_job_keeps_together_what_the_print_system_puts_on_a_side() {
+        let four_up = |two_sided| Arrangement {
+            on_a_side: 4,
+            two_sided,
+            last_first: true,
+            ..Arrangement::default()
+        };
+        let six = [0, 1, 2, 3, 4, 5];
+        assert_eq!(numbers(&six, four_up(false)), [5, 6, 0, 0, 1, 2, 3, 4]);
+        // On both sides the six pages are one sheet, which nothing follows.
+        assert_eq!(numbers(&six, four_up(true)), [1, 2, 3, 4, 5, 6]);
     }
 
     /// The clamp is RFC 0004 §3's budget, and both ends of it hold.

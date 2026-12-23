@@ -291,6 +291,41 @@ fn a_page_across_its_paper_is_turned_onto_it() {
     }
 }
 
+/// The back of a leaf with one page is a page of the front's size and turn, with no contents and an
+/// empty resource dictionary, which is Table 31's empty page; before the first page there is no
+/// front, and nothing is added.
+#[test]
+fn a_blank_page_is_the_size_of_the_page_before_it_and_holds_nothing() {
+    let mut spool = Spool::new();
+    spool.add_blank_page();
+    assert_eq!(spool.page_count(), 0);
+    spool
+        .add_page(&raster(), 792.0, 612.0, None)
+        .expect("a page of a stated size");
+    spool.add_blank_page();
+    spool.lie_on(PaperLies::Upright);
+    let document = Document::open(spool.finish()).expect("the spool is a PDF");
+    assert!(
+        document.repairs().is_empty(),
+        "the spool needed repair: {:?}",
+        document.repairs()
+    );
+    let pages = pdf_model::page::Pages::new(&document);
+    assert_eq!(pages.len(), 2);
+    let front = pages.get(0).expect("the front").dict;
+    let back = pages.get(1).expect("the back").dict;
+    assert!(front.get("Contents").is_some());
+    assert!(back.get("Contents").is_none());
+    assert_eq!(back.get("MediaBox"), front.get("MediaBox"));
+    assert_eq!(back.get("Rotate"), front.get("Rotate"));
+    let resources = document.get_key(&back, "Resources");
+    assert!(
+        resources
+            .as_dict()
+            .is_some_and(pdf_syntax::Dictionary::is_empty)
+    );
+}
+
 /// A spool holds no more than its budget: the page that would take it past is refused by the
 /// figure, the pages before it are still a file, and nothing of the refused page is counted. The
 /// budget here is one small page's worth, so that the test holds nothing itself (ADR 9678).

@@ -239,6 +239,8 @@ impl Host {
         // The job spools in the press's colourants, so the worker draws its pages for that press
         // (§11.4.7's output device, ADR 9174).
         self.dispatch(Command::Print(Printing::OntoPress));
+        // The panel has no reversed order, so no side of its job is left blank.
+        let pages = pages.into_iter().map(Some).collect();
         self.print.job = Some(Box::new(PressPrint::start_job(
             route, grant, None, pages, title, template,
         )));

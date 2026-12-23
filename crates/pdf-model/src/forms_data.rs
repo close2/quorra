@@ -182,6 +182,15 @@ const MAX_TEXT_BYTES: u64 = 16 * 1024 * 1024;
 /// this program's, not a figure the standard states.
 pub const MAX_MATCHED_BYTES: u64 = 4 * MAX_TEXT_BYTES;
 
+/// Most bytes held by the values copied out of one FDF file (ADR 9862).
+///
+/// What crosses is copied ([`carry`]), and any number of fields may name one object by reference,
+/// each with a copy of its own; so the file's length bounds nothing here and each element of a
+/// copy is charged before it is made. [`MAX_MATCHED_BYTES`]'s figure, for the same kind of
+/// product: past two and a half million elements, where an artwork's resources or an ink stroke
+/// states thousands. A choice of this program's, not a figure the standard states.
+const MAX_COPIED_BYTES: u64 = MAX_MATCHED_BYTES;
+
 /// Most FDF files read out of Table 246's `/EmbeddedFDFs`, counted over the whole nesting.
 ///
 /// The standard states no number here and nothing it requires a reader to carry states one
@@ -507,16 +516,19 @@ impl Encoding {
         matches!(self, Self::Utf8 | Self::Utf16)
     }
 
-    /// One of this file's strings as a §7.9.2.2 text string — the bytes themselves where the
+    /// One of this file's strings as a §7.9.2.2 text string — the string itself, shared, where the
     /// encoding is that rule already.
-    fn as_text_string(&self, bytes: &[u8]) -> Result<Object, Refusal> {
-        let text = self.decode(bytes)?;
+    fn as_text_string(&self, stated: &std::sync::Arc<[u8]>) -> Result<Object, Refusal> {
+        if matches!(self, Self::PdfDocEncoding | Self::TextStrings) {
+            return Ok(Object::String(stated.clone()));
+        }
+        let text = self.decode(stated)?;
         if self.transcodes() {
             Ok(Object::String(
                 pdf_syntax::text_string::encode_text_string(&text).into(),
             ))
         } else {
-            Ok(Object::String(bytes.to_vec().into()))
+            Ok(Object::String(stated.clone()))
         }
     }
 }
@@ -528,6 +540,9 @@ enum Refusal {
     NoTable,
     /// Bytes that are not the `utf_8` or `utf_16` form the file says they are.
     Malformed,
+    /// A copy past what one FDF file's values may hold ([`MAX_COPIED_BYTES`]) or one entry may
+    /// carry ([`Carried`]).
+    PastTheCopies,
 }
 
 /// The entries of Table 249 a [`Refusal`] is named on: the two Table 246's `/Encoding` governs.
@@ -547,27 +562,47 @@ impl Refusal {
             (Self::NoTable, Entry::Value) => "/V in a character set this program has no table for",
             (Self::Malformed, Entry::Name) => "/T: bytes that are not the file's /Encoding",
             (Self::Malformed, Entry::Value) => "/V: bytes that are not the file's /Encoding",
+            (Self::PastTheCopies, Entry::Name) => {
+                "/T: a name larger than this reader copies out of an FDF file"
+            }
+            (Self::PastTheCopies, Entry::Value) => {
+                "/V: a value larger than this reader copies out of an FDF file"
+            }
         }
     }
 }
 
-/// Table 249's `/V` as the field's value, its strings read under the file's `/Encoding`.
+/// Table 249's `/V` as the field's value: copied so that it names nothing of the FDF file, its
+/// strings read under the file's `/Encoding`.
 ///
 /// A multiple-selection choice's value is an array of its options' strings, and each is one "FDF
-/// field value" the entry governs.
-fn field_value(stated: &Object, encoding: &Encoding) -> Result<Option<Object>, Refusal> {
-    match stated {
-        Object::String(bytes) => encoding.as_text_string(bytes).map(Some),
+/// field value" the entry governs. A string the encoding rewrites is a new one in every field that
+/// names it, so its rewriting is charged as a copy, before it is made.
+fn field_value(
+    reading: &mut Reading<'_>,
+    stated: &Object,
+    at: Site,
+) -> Result<Option<Object>, Refusal> {
+    let own = own_value(reading, stated, at).ok_or(Refusal::PastTheCopies)?;
+    let encoding = reading.encoding;
+    let mut in_text_strings = |item: &Object| match item {
+        Object::String(bytes) => {
+            // UTF-16 takes at most two bytes for one of UTF-8.
+            if encoding.transcodes() && !charge_copy(reading, bytes.len().saturating_mul(2), at) {
+                return Err(Refusal::PastTheCopies);
+            }
+            encoding.as_text_string(bytes)
+        }
+        other => Ok(other.clone()),
+    };
+    match &own {
+        Object::Null => Ok(None),
         Object::Array(items) if encoding.transcodes() => items
             .iter()
-            .map(|item| match item {
-                Object::String(bytes) => encoding.as_text_string(bytes),
-                other => Ok(other.clone()),
-            })
+            .map(in_text_strings)
             .collect::<Result<Vec<Object>, Refusal>>()
             .map(|items| Some(Object::Array(items.into()))),
-        Object::Null => Ok(None),
-        other => Ok(Some(other.clone())),
+        other => in_text_strings(other).map(Some),
     }
 }
 
@@ -948,7 +983,12 @@ impl FormsData {
         // that saw only the string form would read that file as naming no source at all.
         let source = crate::file_spec::FileSpec::parse(document, &document.get_key(&fdf, "F"));
 
-        let annotations = read_annotations(document, &document.get_key(&fdf, "Annots"), &mut owed);
+        let annotations = read_annotations(
+            document,
+            &document.get_key(&fdf, "Annots"),
+            &mut budget.copies,
+            &mut owed,
+        );
         let embedded = read_embedded(document, &fdf, budget, depth, &mut owed);
         let scripts = read_scripts(document, &document.get_key(&fdf, "JavaScript"), &mut owed);
         if !document.get_key(&fdf, "Differences").is_null() {
@@ -1083,6 +1123,8 @@ struct Budget {
     entries: Counted,
     /// Bytes of names and options decoded.
     text: Counted,
+    /// Bytes held by the values copied out of the files.
+    copies: Counted,
     /// Table 251 pages read.
     pages: Counted,
     /// Table 252 templates read.
@@ -1100,6 +1142,7 @@ impl Budget {
             fields: Counted::new(&repair::FDF_FIELDS, MAX_FIELDS as u64),
             entries: Counted::new(&repair::FDF_FIELD_TREE_ENTRIES, MAX_FIELD_TREE_ENTRIES),
             text: Counted::new(&repair::FDF_TEXT_BYTES, MAX_TEXT_BYTES),
+            copies: Counted::new(&repair::FDF_COPIED_BYTES, MAX_COPIED_BYTES),
             pages: Counted::new(&repair::FDF_PAGES, MAX_PAGES),
             templates: Counted::new(&repair::FDF_TEMPLATES, MAX_TEMPLATES),
         }
@@ -1310,20 +1353,71 @@ fn identifier(document: &Document, fdf: &Dictionary) -> Option<[Vec<u8>; 2]> {
 /// pays [`MAX_CARRIED_REFERENCES`] for each rather than a hundredth of it — the unit is what a
 /// reader would have to refuse, and refusing one button's artwork while drawing the next is the
 /// honest answer. See [`carry`].
-struct Carried {
+struct Carried<'a> {
     /// How many more indirect references may be followed.
     references: usize,
     /// How many more bytes of stream data may be brought across.
     bytes: usize,
+    /// What the copies of the whole file may hold, which every element of this one is charged to.
+    held: &'a mut Counted,
+    /// Where a cut of that allowance is named.
+    owed: &'a mut Vec<&'static str>,
+    /// What states the entry.
+    at: Site,
 }
 
-impl Carried {
-    /// One entry's allowance, as [`MAX_CARRIED_REFERENCES`] and [`MAX_CARRIED_BYTES`] state it.
-    const fn new() -> Self {
+impl<'a> Carried<'a> {
+    /// One entry's allowance, as [`MAX_CARRIED_REFERENCES`] and [`MAX_CARRIED_BYTES`] state it,
+    /// over what is left of `held`.
+    const fn new(held: &'a mut Counted, owed: &'a mut Vec<&'static str>, at: Site) -> Self {
         Self {
             references: MAX_CARRIED_REFERENCES,
             bytes: MAX_CARRIED_BYTES,
+            held,
+            owed,
+            at,
         }
+    }
+
+    /// One entry of the FDF file being read.
+    fn of(reading: &'a mut Reading<'_>, at: Site) -> Self {
+        Self::new(&mut reading.budget.copies, reading.owed, at)
+    }
+
+    /// Charges `count` elements of `each` bytes about to be copied; `None` where the file's
+    /// copies may not hold them.
+    fn hold(&mut self, document: &Document, count: usize, each: usize) -> Option<()> {
+        // not a repair: a size past u64 is priced at the most a price can be, which the allowance
+        // refuses; no value of the file is substituted.
+        let bytes = u64::try_from(count.saturating_mul(each)).unwrap_or(u64::MAX);
+        self.held
+            .charge(bytes, self.at, document, self.owed)
+            .then_some(())
+    }
+}
+
+/// What the pages of one supplied file (Table 253's `/F`) may hold once copied: the allowance
+/// [`carried`] charges, over every page one supply brings across (ADR 9862).
+pub(crate) struct Copies {
+    /// What is left of it.
+    held: Counted,
+    /// The cut's own sentence, once. Each refused page is named by the caller, which knows it.
+    owed: Vec<&'static str>,
+}
+
+impl Copies {
+    /// A whole supply's allowance.
+    pub(crate) const fn new() -> Self {
+        Self {
+            held: Counted::new(&repair::FDF_COPIED_BYTES, MAX_COPIED_BYTES),
+            owed: Vec::new(),
+        }
+    }
+
+    /// Charges `bytes` a caller holds beside its copies, decoded page content; `None` where they
+    /// are past the allowance.
+    pub(crate) fn hold(&mut self, document: &Document, bytes: usize) -> Option<()> {
+        Carried::new(&mut self.held, &mut self.owed, Site::WholeFile).hold(document, bytes, 1)
     }
 }
 
@@ -1343,6 +1437,11 @@ impl Carried {
 /// file ever existed. That is the whole of the design — `pdf_syntax::Document` stays immutable
 /// and singular, and the copy lives in the log beside it (`crate::view::ViewState`). ADR 1223.
 ///
+/// **Every element is charged before it is copied**, to one allowance of the whole file: an object
+/// two fields name is copied twice, so what a file may ask for is a product of its fields and its
+/// values, and no bound on one entry bounds it (ADR 9862). What is shared is not charged: a
+/// string's, a name's and a stream's own bytes.
+///
 /// `None` where the copy would exceed [`Carried::new`]'s allowance or [`MAX_CARRY_DEPTH`], which
 /// is a refusal of the **whole** entry rather than half of it: half an appearance is a button
 /// drawn wrong, and a caller that gets `None` names the entry on `owed` instead (trap 5). A
@@ -1355,7 +1454,7 @@ impl Carried {
 fn carry(
     document: &Document,
     value: &Object,
-    budget: &mut Carried,
+    budget: &mut Carried<'_>,
     depth: usize,
 ) -> Option<Object> {
     if depth >= MAX_CARRY_DEPTH {
@@ -1370,20 +1469,23 @@ fn carry(
             let resolved = document.resolve(value);
             carry(document, &resolved, budget, depth.saturating_add(1))
         }
-        Object::Array(items) => items
-            .iter()
-            .map(|item| carry(document, item, budget, depth.saturating_add(1)))
-            .collect::<Option<std::sync::Arc<[Object]>>>()
-            .map(Object::Array),
+        Object::Array(items) => {
+            budget.hold(document, items.len(), size_of::<Object>())?;
+            items
+                .iter()
+                .map(|item| carry(document, item, budget, depth.saturating_add(1)))
+                .collect::<Option<std::sync::Arc<[Object]>>>()
+                .map(Object::Array)
+        }
         Object::Dictionary(dict) => {
-            carry_dictionary(document, dict, budget, depth).map(Object::Dictionary)
+            carry_dictionary(document, dict, &[], budget, depth).map(Object::Dictionary)
         }
         Object::Stream(stream) => {
             if stream.decryption_failed {
                 return None;
             }
             budget.bytes = budget.bytes.checked_sub(stream.data.len())?;
-            let dict = carry_dictionary(document, &stream.dict, budget, depth)?;
+            let dict = carry_dictionary(document, &stream.dict, &[], budget, depth)?;
             Some(Object::Stream(std::sync::Arc::new(pdf_syntax::Stream {
                 dict,
                 data: stream.data.clone(),
@@ -1398,14 +1500,16 @@ fn carry(
 ///
 /// The seam [`crate::view::ViewState::supply_named_pages`] crosses at: §12.7.8's Table 253 `/F`
 /// puts a named page in another PDF, a host supplies that file's bytes, and what comes back over
-/// this function names nothing of it. The allowance is [`Carried::new`]'s whole one, because the
-/// unit that doc comment names is *one entry that crosses* — one push-button's artwork, or one
-/// template page — and refusing one while carrying the next is the honest answer. ADR 1239.
-pub(crate) fn carried(document: &Document, value: &Object) -> Option<Object> {
-    carry(document, value, &mut Carried::new(), 0)
+/// this function names nothing of it. The references and stream bytes are [`Carried::new`]'s whole
+/// allowance, because the unit that doc comment names is *one entry that crosses* — one
+/// push-button's artwork, or one template page — and refusing one while carrying the next is the
+/// honest answer (ADR 1239). What the copies hold is the supply's, `copies`.
+pub(crate) fn carried(document: &Document, value: &Object, copies: &mut Copies) -> Option<Object> {
+    let mut budget = Carried::new(&mut copies.held, &mut copies.owed, Site::WholeFile);
+    carry(document, value, &mut budget, 0)
 }
 
-/// [`carry`] over a dictionary's values, keys unchanged.
+/// [`carry`] over a dictionary's values, keys unchanged, without the entries `left_out` names.
 ///
 /// A stream's `/Length` is the entry this matters most for: §7.3.8.2 lets a writer state it as an
 /// indirect reference, and a carried stream whose length still named an object of the FDF file
@@ -1413,11 +1517,20 @@ pub(crate) fn carried(document: &Document, value: &Object) -> Option<Object> {
 fn carry_dictionary(
     document: &Document,
     dict: &Dictionary,
-    budget: &mut Carried,
+    left_out: &[&str],
+    budget: &mut Carried<'_>,
     depth: usize,
 ) -> Option<Dictionary> {
+    let entry = size_of::<pdf_syntax::Name>().saturating_add(size_of::<Object>());
+    budget.hold(document, dict.len(), entry)?;
     let mut out = Dictionary::new();
     for (key, value) in dict.iter() {
+        if left_out
+            .iter()
+            .any(|name| name.as_bytes() == key.as_bytes())
+        {
+            continue;
+        }
         out.insert(
             key.clone(),
             carry(document, value, budget, depth.saturating_add(1))?,
@@ -1539,6 +1652,13 @@ fn charge_text(reading: &mut Reading<'_>, bytes: usize, at: Site) -> bool {
         .charge(units, at, reading.document, reading.owed)
 }
 
+/// Charges `bytes` one field is about to hold beside what the FDF file does: a string rewritten or
+/// decoded out of an object any number of fields may name.
+fn charge_copy(reading: &mut Reading<'_>, bytes: usize, at: Site) -> bool {
+    let document = reading.document;
+    Carried::of(reading, at).hold(document, bytes, 1).is_some()
+}
+
 /// Every field of one `/Fields` tree, flattened, under one walk handed the file's entry
 /// allowance: its cut, where it ran out, is recorded on the document and named on `owed`.
 fn read_field_tree(reading: &mut Reading<'_>, entry: &Object) -> Vec<FdfField> {
@@ -1575,7 +1695,6 @@ fn read_field(
     at: Site,
 ) -> FdfField {
     let document = reading.document;
-    let encoding = reading.encoding;
     let mut owed = Vec::new();
     if let Some(refusal) = name_owed {
         owed.push(refusal.sentence(Entry::Name));
@@ -1588,15 +1707,10 @@ fn read_field(
     // the value rather than at the file, because an FDF file may name `Shift_JIS` and carry a
     // check box whose value is a *name*, which no character set reaches.
     // not a repair: a value refused is said in `owed` here and the field keeps its own.
-    let value = if let Some(own) = own_value(reading, &stated, at) {
-        field_value(&own, encoding).unwrap_or_else(|refusal| {
-            owed.push(refusal.sentence(Entry::Value));
-            None
-        })
-    } else {
-        owed.push("/V: a value larger than this reader copies out of an FDF file");
+    let value = field_value(reading, &stated, at).unwrap_or_else(|refusal| {
+        owed.push(refusal.sentence(Entry::Value));
         None
-    };
+    });
     // Table 249's `/AP`: "[a]n appearance dictionary specifying the appearance of a push-button
     // field", whose `/N`, `/R` and `/D` "shall all be streams" — streams that are objects of the
     // FDF file. [`carry`] is how they cross, so the entry is applied rather than named; what is
@@ -1604,7 +1718,7 @@ fn read_field(
     let stated_appearance = document.get_key(field, "AP");
     let mut appearance = None;
     if !stated_appearance.is_null() {
-        appearance = carry(document, &stated_appearance, &mut Carried::new(), 0)
+        appearance = own_value(reading, &stated_appearance, at)
             .and_then(|carried| carried.as_dict().cloned());
         if appearance.is_none() {
             owed.push("/AP: an appearance larger than this reader copies out of an FDF file");
@@ -1618,7 +1732,7 @@ fn read_field(
         if stated.is_null() {
             continue;
         }
-        match carry(document, &stated, &mut Carried::new(), 0) {
+        match own_value(reading, &stated, at) {
             Some(carried) => {
                 actions.insert(pdf_syntax::Name::new(key.as_bytes()), carried);
             }
@@ -1643,12 +1757,17 @@ fn read_field(
                 let Some(state) = state.as_dict() else {
                     continue;
                 };
-                if let Some(reference) = crate::named_page::Reference::read(document, state) {
+                if let Some(reference) = page_reference(reading, state, at) {
                     appearance_reference.push((key, reference));
                 }
             }
         }
-        if !references.is_null() && appearance_reference.is_empty() {
+        if !references.is_null() && reading.budget.copies.cut {
+            push_once(
+                &mut owed,
+                "/APRef: a page's name past what this reader copies out of an FDF file",
+            );
+        } else if !references.is_null() && appearance_reference.is_empty() {
             owed.push(
                 "/APRef: no /N, /R or /D holding a Table 253 named page reference with a /Name",
             );
@@ -1659,18 +1778,7 @@ fn read_field(
     // Table 246's `/Encoding` does not reach it: that entry governs "any FDF field value or
     // option", which it glosses as `/V` or `/Opt`, and the field's name, and `/RV` is none of
     // the three (ADR 7695).
-    let stated_rich = document.get_key(field, "RV");
-    let rich_value = match &stated_rich {
-        Object::Null => None,
-        Object::String(bytes) => Some(pdf_syntax::text_string(bytes)),
-        other => {
-            let text = crate::variable_text::value_text(document, other);
-            if text.is_none() {
-                owed.push("/RV: neither the text string nor the text stream Table 249 requires");
-            }
-            text
-        }
-    };
+    let rich_value = rich_value(reading, field, at, &mut owed);
     FdfField {
         name,
         value,
@@ -1686,34 +1794,66 @@ fn read_field(
     }
 }
 
+/// Table 249's `/RV` as text. The text is decoded for each field that names it, so it is charged as
+/// a copy; once the file's copies are cut, no further one is decoded.
+fn rich_value(
+    reading: &mut Reading<'_>,
+    field: &Dictionary,
+    at: Site,
+    owed: &mut Vec<&'static str>,
+) -> Option<String> {
+    const PAST: &str = "/RV: a text larger than this reader copies out of an FDF file";
+    let document = reading.document;
+    let stated = document.get_key(field, "RV");
+    if stated.is_null() {
+        return None;
+    }
+    if reading.budget.copies.cut {
+        owed.push(PAST);
+        return None;
+    }
+    let text = match &stated {
+        Object::String(bytes) => Some(pdf_syntax::text_string(bytes)),
+        other => crate::variable_text::value_text(document, other),
+    };
+    let Some(text) = text else {
+        owed.push("/RV: neither the text string nor the text stream Table 249 requires");
+        return None;
+    };
+    if !charge_copy(reading, text.len(), at) {
+        owed.push(PAST);
+        return None;
+    }
+    Some(text)
+}
+
+/// One Table 253 named page reference of an `/APRef`, whose names are decoded for each field that
+/// names it and charged as [`rich_value`]'s text is. `None` where it names no page, or is past the
+/// file's copies.
+fn page_reference(
+    reading: &mut Reading<'_>,
+    state: &Dictionary,
+    at: Site,
+) -> Option<crate::named_page::Reference> {
+    if reading.budget.copies.cut {
+        return None;
+    }
+    let reference = crate::named_page::Reference::read(reading.document, state)?;
+    let held = reference
+        .name
+        .len()
+        .saturating_add(reference.file.as_ref().map_or(0, String::len));
+    charge_copy(reading, held, at).then_some(reference)
+}
+
 /// A value of the FDF file as one that names no object of it, which is what §12.7.8.3.2 replaces
 /// an entry of the target document with. A reference left in an array would name whatever object
 /// has that number there.
 ///
-/// `None` where the copy is past what [`carry`] or the file's text allowance admits. An array is
-/// charged to that allowance before it is copied, because every field of the file may name one
-/// array by reference and each would hold a copy of its own.
+/// `None` where the copy is past what [`carry`] admits.
 fn own_value(reading: &mut Reading<'_>, stated: &Object, at: Site) -> Option<Object> {
-    match stated {
-        Object::Array(items) if items.iter().any(may_name_an_object) => {
-            if !charge_text(reading, items.len().saturating_mul(size_of::<Object>()), at) {
-                return None;
-            }
-            carry(reading.document, stated, &mut Carried::new(), 0)
-        }
-        Object::Reference(_) | Object::Dictionary(_) | Object::Stream(_) => {
-            carry(reading.document, stated, &mut Carried::new(), 0)
-        }
-        other => Some(other.clone()),
-    }
-}
-
-/// Whether an object is a reference or may hold one.
-const fn may_name_an_object(object: &Object) -> bool {
-    matches!(
-        object,
-        Object::Reference(_) | Object::Array(_) | Object::Dictionary(_) | Object::Stream(_)
-    )
+    let document = reading.document;
+    carry(document, stated, &mut Carried::of(reading, at), 0)
 }
 
 /// Table 249's `/IF`, holding Table 250's four entries as values of their own ([`own_value`]).
@@ -1898,6 +2038,7 @@ fn read_template(reading: &mut Reading<'_>, item: &Object) -> Option<FdfTemplate
 fn read_annotations(
     document: &Document,
     entry: &Object,
+    copies: &mut Counted,
     owed: &mut Vec<&'static str>,
 ) -> Vec<FdfAnnotation> {
     let resolved = document.resolve(entry);
@@ -1910,19 +2051,20 @@ fn read_annotations(
     // Where each array element landed in `out`, which differs once an element is not a dictionary.
     let mut slot: Vec<Option<usize>> = vec![None; items.len()];
     let mut links: Vec<(Object, Object)> = Vec::new();
-    for (at, item) in items.iter().enumerate() {
+    for (index, item) in items.iter().enumerate() {
         let resolved = document.resolve(item);
         let Some(stated) = resolved.as_dict() else {
             continue;
         };
-        slot[at] = Some(out.len());
+        slot[index] = Some(out.len());
         links.push((
             // not a repair: an absent /Popup or /Parent is carried as null, no value is
             //   substituted.
             stated.get("Popup").cloned().unwrap_or(Object::Null),
             stated.get("Parent").cloned().unwrap_or(Object::Null),
         ));
-        out.push(read_annotation(document, stated, owed));
+        let at = item.as_reference().map_or(Site::WholeFile, Site::Object);
+        out.push(read_annotation(document, stated, at, copies, owed));
     }
     let listed = |value: &Object| {
         value
@@ -1942,7 +2084,8 @@ fn read_annotations(
         if let Some(stated) = resolved.as_dict()
             && out.len() < MAX_ANNOTATIONS
         {
-            let mut beside = read_annotation(document, stated, owed);
+            let at = popup.as_reference().map_or(Site::WholeFile, Site::Object);
+            let mut beside = read_annotation(document, stated, at, copies, owed);
             beside.page = beside.page.or(out[index].page);
             beside.parent = Some(index);
             out[index].popup = Some(out.len());
@@ -1971,16 +2114,16 @@ fn read_annotations(
 fn read_annotation(
     document: &Document,
     stated: &Dictionary,
+    at: Site,
+    copies: &mut Counted,
     owed: &mut Vec<&'static str>,
 ) -> FdfAnnotation {
-    let mut copy = stated.clone();
-    copy.remove("Popup");
-    copy.remove("Parent");
-    if copy
+    let mut left_out = vec!["Popup", "Parent"];
+    if stated
         .get("IRT")
         .is_some_and(|reply| !matches!(document.resolve(reply), Object::String(_)))
     {
-        copy.remove("IRT");
+        left_out.push("IRT");
         let why = "/Annots: an /IRT that is not the text string Table 172 requires in an FDF file";
         if !owed.contains(&why) {
             owed.push(why);
@@ -1997,7 +2140,13 @@ fn read_annotation(
             .get_key(stated, "Subtype")
             .as_name()
             .map(|name| String::from_utf8_lossy(name.as_bytes()).into_owned()),
-        dictionary: carry_dictionary(document, &copy, &mut Carried::new(), 0),
+        dictionary: carry_dictionary(
+            document,
+            stated,
+            &left_out,
+            &mut Carried::new(copies, owed, at),
+            0,
+        ),
         popup: None,
         parent: None,
     }
@@ -2065,6 +2214,22 @@ pub struct Import {
     /// script's `setItems` makes, so the host's control lists it, the appearance draws it and a
     /// save writes it by one route (ADR 2816). `None` leaves the target's own options standing.
     pub options: Option<Vec<String>>,
+    /// How far above the widget's own field `/V` and `/Ff` were stated.
+    pub(crate) above: Above,
+}
+
+/// How many partial names above a widget's own field the two entries Table 226 lets a field
+/// inherit were stated for it: 0 where they are the field's own (ADR 9861).
+///
+/// Kept with the import because the next one is judged by it. A field takes an entry from its
+/// parent only while it states none of its own (§12.7.4.1), and what an import said of the field
+/// itself, or of one between, is such a statement as much as the document's dictionary is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Above {
+    /// Of `/V`.
+    pub(crate) value: usize,
+    /// Of `/Ff`.
+    pub(crate) flags: usize,
 }
 
 impl Import {
@@ -2080,6 +2245,7 @@ impl Import {
             actions: field.actions.clone(),
             rich_value: field.rich_value.clone(),
             options: field.options.clone(),
+            above: Above::default(),
         }
     }
 
@@ -2087,6 +2253,9 @@ impl Import {
     /// FDF field states, so every entry this one does not state is the earlier one's (ADR 3965).
     /// An `/RV` describes the value it was stated with and does not outlive it.
     pub(crate) fn over(mut self, earlier: &Self) -> Self {
+        if self.field_flags.is_unchanged() {
+            self.above.flags = earlier.above.flags;
+        }
         self.field_flags = earlier.field_flags.then(self.field_flags);
         self.annotation_flags = earlier.annotation_flags.then(self.annotation_flags);
         self.icon_fit = self.icon_fit.or_else(|| earlier.icon_fit.clone());
@@ -2094,46 +2263,142 @@ impl Import {
         self.actions = self.actions.or_else(|| earlier.actions.clone());
         if self.value.is_none() {
             self.value.clone_from(&earlier.value);
+            self.above.value = earlier.above.value;
             self.rich_value = self.rich_value.or_else(|| earlier.rich_value.clone());
         }
         self
     }
 
-    /// What `widget` inherits of what `field`, the field `levels` partial names above it, states:
-    /// Table 226's `/V` and `/Ff`, each only where neither the widget nor a field between the two
-    /// states its own. `None` where it takes neither.
-    ///
-    /// §12.7.8.3.2 replaces the entries "in the field with the same fully qualified name", which
-    /// is the one above, and a field below reads that entry through §12.7.4.1: "if they are not
-    /// explicitly specified for a given field, their values are taken from those of its parent in
-    /// the field hierarchy."
-    fn inherited(
-        document: &Document,
-        widget: ObjectId,
-        field: &FdfField,
-        levels: usize,
-    ) -> Option<Self> {
-        let value = field
-            .value
-            .clone()
-            .filter(|_| inherits(document, widget, "V", levels));
-        let field_flags =
-            if field.flags != FlagChange::Unchanged && inherits(document, widget, "Ff", levels) {
-                field.flags
-            } else {
-                FlagChange::Unchanged
-            };
-        (value.is_some() || field_flags != FlagChange::Unchanged).then_some(Self {
-            value,
+    /// Whether a save writes the same of two states of one widget's imports, `None` being no
+    /// import: every entry but where the value was stated, which no file says, and the value
+    /// itself where one is `written_over` it (ADR 9861).
+    pub(crate) fn written_alike(
+        one: Option<&Self>,
+        other: Option<&Self>,
+        written_over: bool,
+    ) -> bool {
+        static NOTHING: Import = Import {
+            value: None,
             annotation_flags: FlagChange::Unchanged,
-            field_flags,
+            field_flags: FlagChange::Unchanged,
             icon_fit: None,
             appearance: None,
             appearance_reference: Vec::new(),
             actions: None,
             rich_value: None,
             options: None,
-        })
+            above: Above { value: 0, flags: 0 },
+        };
+        // not a repair: a widget with no import is written nothing by one, and no value of a file
+        //   is read here.
+        let (one, other) = (one.unwrap_or(&NOTHING), other.unwrap_or(&NOTHING));
+        let Self {
+            value,
+            annotation_flags,
+            field_flags,
+            icon_fit,
+            appearance,
+            appearance_reference,
+            actions,
+            rich_value,
+            options,
+            above: _,
+        } = one;
+        (written_over || (*value == other.value && *rich_value == other.rich_value))
+            && *annotation_flags == other.annotation_flags
+            && *field_flags == other.field_flags
+            && *icon_fit == other.icon_fit
+            && *appearance == other.appearance
+            && *appearance_reference == other.appearance_reference
+            && *actions == other.actions
+            && *options == other.options
+    }
+
+    /// What `field`, `levels` partial names above a widget's own field, offers that widget: Table
+    /// 226's `/V` and `/Ff`, the two entries a field below it may inherit.
+    ///
+    /// Offered and not imported: whether the widget takes either is asked where the import is
+    /// applied, of the document and of what the view already holds for the widget
+    /// (`crate::view::ViewState::import`, ADR 9861).
+    fn offered(field: &FdfField, levels: usize) -> Self {
+        Self {
+            value: field.value.clone(),
+            annotation_flags: FlagChange::Unchanged,
+            field_flags: field.flags,
+            icon_fit: None,
+            appearance: None,
+            appearance_reference: Vec::new(),
+            actions: None,
+            rich_value: None,
+            options: None,
+            above: Above {
+                value: levels,
+                flags: levels,
+            },
+        }
+    }
+}
+
+/// What the field values of one import may hold once matched to a document's widgets: one
+/// [`MAX_MATCHED_BYTES`] for the catalog's `/Fields` and every template's together, charged where
+/// the pairs are built (ADR 9863).
+#[derive(Debug)]
+pub struct Matching {
+    /// What is left.
+    held: Allowance,
+    /// Whether a list has been refused. No list after it is matched: pricing one costs a step for
+    /// each widget it reaches, and an import that lost some of its fields has said so.
+    cut: bool,
+}
+
+impl Default for Matching {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Matching {
+    /// A whole import's allowance.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            held: Allowance::new(&repair::FDF_MATCHED_BYTES, MAX_MATCHED_BYTES),
+            cut: false,
+        }
+    }
+
+    /// Whether a list of fields has been refused, so that none after it is matched.
+    #[must_use]
+    pub const fn is_cut(&self) -> bool {
+        self.cut
+    }
+
+    /// Charges what the imports of `fields` would hold: the widgets each is matched to times what
+    /// its import holds, summed without building one pair.
+    fn charge<'f>(
+        &mut self,
+        fields: impl Iterator<Item = &'f FdfField>,
+        widgets: &crate::view::FieldTable,
+    ) -> Result<(), pdf_syntax::Cut> {
+        let left = self.held.remaining();
+        let mut price = 0_u64;
+        'priced: for field in fields {
+            let own = widgets.get(&field.name).map_or(0, Vec::len);
+            price = price.saturating_add(priced(own, held_bytes(field)));
+            if field.states_what_children_inherit() {
+                // Stopped at the bound rather than summed to the end: a file states as many fields
+                // above others as it likes, and each has the whole form below it to count.
+                for (_, below) in widgets.below(&field.name) {
+                    price = price.saturating_add(priced(below.len(), INHERITED_BYTES));
+                    if price > left {
+                        break 'priced;
+                    }
+                }
+            }
+        }
+        let charged = self.held.charge(price, Site::WholeFile);
+        self.cut |= charged.is_err();
+        charged
     }
 }
 
@@ -2155,30 +2420,15 @@ impl Import {
 /// statement the file made (ADR 6119).
 #[must_use]
 pub fn match_to_document(
-    document: &Document,
     data: &FormsData,
     widgets: &crate::view::FieldTable,
+    held: &mut Matching,
 ) -> Matched {
     let files = data.files();
-    // The bound is asked before anything is copied: the price is the widgets each field is
-    // matched to times what its import holds, summed without building one pair.
-    let mut price = 0_u64;
-    'priced: for field in files.iter().flat_map(|file| &file.fields) {
-        let own = widgets.get(&field.name).map_or(0, Vec::len);
-        price = price.saturating_add(priced(own, held_bytes(field)));
-        if field.states_what_children_inherit() {
-            // Stopped at the bound rather than summed to the end: a file states as many fields
-            // above others as it likes, and each has the whole form below it to count.
-            for (_, below) in widgets.below(&field.name) {
-                price = price.saturating_add(priced(below.len(), INHERITED_BYTES));
-                if price > MAX_MATCHED_BYTES {
-                    break 'priced;
-                }
-            }
-        }
+    if held.is_cut() {
+        return Matched::default();
     }
-    let mut held = Allowance::new(&repair::FDF_MATCHED_BYTES, MAX_MATCHED_BYTES);
-    if let Err(cut) = held.charge(price, Site::WholeFile) {
+    if let Err(cut) = held.charge(files.iter().flat_map(|file| &file.fields), widgets) {
         return Matched {
             cut: Some(cut),
             ..Matched::default()
@@ -2186,7 +2436,7 @@ pub fn match_to_document(
     }
     let mut matched = Matched::default();
     for file in files {
-        let found = match_fields(document, &file.fields, widgets);
+        let found = pairs(&file.fields, widgets);
         matched.pairs.extend(found.pairs);
         matched.unmatched.extend(found.unmatched);
         matched.refused.extend(found.refused);
@@ -2226,7 +2476,8 @@ fn held_bytes(field: &FdfField) -> u64 {
 /// than [`MAX_MATCHED_BYTES`], neither, and the cut that says so (ADR 6119).
 #[derive(Debug, Default)]
 pub struct Matched {
-    /// Each widget and what it imports, in order.
+    /// Each widget and what it imports, in order; for one below a field the file states a `/V` or
+    /// `/Ff` of, what it would inherit if it states none of its own.
     pub pairs: Vec<(ObjectId, Import)>,
     /// Fully qualified names the file states that the document has no field for.
     pub unmatched: Vec<String>,
@@ -2241,18 +2492,34 @@ pub struct Matched {
 ///
 /// Table 246's `/Fields` is a file's; Table 252's is a template's, "the root fields that shall be
 /// imported". Both are Table 249's dictionaries matched by §12.7.4.2's name, so both go through
-/// this rather than through two readings that could disagree.
+/// this rather than through two readings that could disagree. Each list is priced against what is
+/// left of `held`, the import's one allowance, before a pair of it is built; a list past it is
+/// refused whole with [`Matched::cut`], and a list after a refused one is not matched and says
+/// nothing, because that sentence speaks for it.
 ///
 /// **A name may be a field's above others**, which has no widget of its own. The document has
 /// that field, so the name is not an unmatched one, and what it states of the two entries Table
-/// 226 makes inheritable is what the fields below it now inherit (`Import::inherited`,
-/// ADR 9799).
+/// 226 makes inheritable is offered to the fields below it (`Import::offered`, ADR 9799).
 #[must_use]
 pub fn match_fields(
-    document: &Document,
     fields: &[FdfField],
     widgets: &crate::view::FieldTable,
+    held: &mut Matching,
 ) -> Matched {
+    if held.is_cut() {
+        return Matched::default();
+    }
+    if let Err(cut) = held.charge(fields.iter(), widgets) {
+        return Matched {
+            cut: Some(cut),
+            ..Matched::default()
+        };
+    }
+    pairs(fields, widgets)
+}
+
+/// [`match_fields`]'s pairs, for fields already charged.
+fn pairs(fields: &[FdfField], widgets: &crate::view::FieldTable) -> Matched {
     let mut matched = Matched::default();
     for field in fields {
         let own = widgets.get(&field.name);
@@ -2271,9 +2538,7 @@ pub fn match_fields(
                     continue;
                 };
                 for id in below {
-                    if let Some(import) = Import::inherited(document, *id, field, levels) {
-                        matched.pairs.push((*id, import));
-                    }
+                    matched.pairs.push((*id, Import::offered(field, levels)));
                 }
             }
         }
@@ -2311,7 +2576,7 @@ fn levels_below(name: &crate::view::QualifiedName, above: &str) -> Option<usize>
 
 /// Whether the widget `widget` takes the inheritable entry `key` from the field `levels` partial
 /// names above it: whether neither it nor anything between them states one (§12.7.4.1).
-fn inherits(document: &Document, widget: ObjectId, key: &str, levels: usize) -> bool {
+pub(crate) fn inherits(document: &Document, widget: ObjectId, key: &str, levels: usize) -> bool {
     let mut left = levels;
     let mut entered = std::collections::BTreeSet::new();
     let mut at = Object::Reference(widget);
@@ -2886,7 +3151,7 @@ mod tests {
             unmatched,
             refused,
             cut,
-        } = match_to_document(&document, &data, &widgets);
+        } = match_to_document(&data, &widgets, &mut Matching::new());
         assert!(unmatched.is_empty(), "{unmatched:?}");
         assert!(refused.is_empty(), "{refused:?}");
         assert!(cut.is_none(), "{cut:?}");
@@ -3006,7 +3271,7 @@ mod tests {
         let widgets: crate::view::FieldTable = [("logo".to_owned(), vec![ObjectId::new(7, 0)])]
             .into_iter()
             .collect();
-        let matched = match_to_document(&document, &data, &widgets).pairs;
+        let matched = match_to_document(&data, &widgets, &mut Matching::new()).pairs;
         assert_eq!(
             matched[0]
                 .1

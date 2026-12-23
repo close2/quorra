@@ -242,20 +242,24 @@ fn the_press_s_route_carries_ranges_order_copies_and_sides_and_refuses_the_rest(
     let settings = gtk4::PrintSettings::new();
     settings.set("cups-InputSlot", Some("Tray2"));
     settings.set_print_pages(gtk4::PrintPages::Ranges);
-    settings.set_page_ranges(&[gtk4::PageRange::new(1, 2)]);
+    settings.set_page_ranges(&[gtk4::PageRange::new(1, 3)]);
     settings.set_reverse(true);
     settings.set_n_copies(2);
     settings.set_collate(true);
     settings.set_duplex(gtk4::PrintDuplex::Horizontal);
     settings.set_resolution(600);
     let chosen = press_job_of(route.clone(), &settings, 4, on_a4, &a4).expect("carried");
-    assert_eq!(chosen.pages, vec![2, 1]);
+    // Pages 2 to 4 on both sides, last leaf first: page 4 with a blank back, then 2 and 3.
+    assert_eq!(chosen.pages, vec![Some(3), None, Some(1), Some(2)]);
     assert_eq!(chosen.dpi, Some(600.0));
     assert_eq!(
         chosen.template.copies.map(std::num::NonZeroU16::get),
         Some(2)
     );
     assert_eq!(chosen.template.sides, Some(Sides::TwoSidedLongEdge));
+    settings.set_duplex(gtk4::PrintDuplex::Simplex);
+    let on_one_side = press_job_of(route.clone(), &settings, 4, on_a4, &a4).expect("carried");
+    assert_eq!(on_one_side.pages, vec![Some(3), Some(2), Some(1)]);
     let refused = |change: &dyn Fn(&gtk4::PrintSettings)| {
         let settings = gtk4::PrintSettings::new();
         change(&settings);

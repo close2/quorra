@@ -658,7 +658,11 @@ fn fields_of_one_name_matched_to_many_widgets_are_priced_before_they_are_copied(
         )]
         .into_iter()
         .collect();
-        let matched = pdf_model::forms_data::match_to_document(&document, &data, &widgets);
+        let matched = pdf_model::forms_data::match_to_document(
+            &data,
+            &widgets,
+            &mut pdf_model::forms_data::Matching::new(),
+        );
         assert!(matched.pairs.is_empty(), "no value is imported in part");
         assert_eq!(
             matched.cut.map(|cut| cut.bound.name),
@@ -683,7 +687,259 @@ fn a_field_matched_to_each_of_its_widgets_is_imported() {
     )]
     .into_iter()
     .collect();
-    let matched = pdf_model::forms_data::match_to_document(&document, &data, &widgets);
+    let matched = pdf_model::forms_data::match_to_document(
+        &data,
+        &widgets,
+        &mut pdf_model::forms_data::Matching::new(),
+    );
     assert_eq!(matched.pairs.len(), 64);
     assert!(matched.cut.is_none());
+}
+
+/// The same product through a template: 2048 dictionaries of Table 252's `/Fields` stating a value
+/// of a field `a` with 512 fields below it, each of which would inherit it. The list is priced as
+/// the file's own is, whether `/Rename` leaves the values to the document's fields or gives them to
+/// the template's copies, and the template named a second time says nothing twice.
+#[test]
+fn a_templates_fields_are_priced_before_they_are_matched() {
+    const FIELDS: usize = 2048;
+    const WIDGETS: u32 = 512;
+    let outcome = hostile_shapes::in_a_child(counted(), || {
+        let mut kids = String::new();
+        for index in 0..WIDGETS {
+            let _ = write!(kids, "{} 0 R ", 6 + index);
+        }
+        let mut objects = vec![
+            b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] >> \
+              /Names << /Templates << /Names [(t) 4 0 R] >> >> >>"
+                .to_vec(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>".to_vec(),
+            format!("<< /Type /Template /MediaBox [0 0 100 100] /Annots [{kids}] >>").into_bytes(),
+            format!("<< /FT /Tx /T (a) /Kids [{kids}] >>").into_bytes(),
+        ];
+        for index in 0..WIDGETS {
+            objects.push(
+                format!(
+                    "<< /Type /Annot /Subtype /Widget /Rect [0 0 9 9] /Parent 5 0 R /T (k{index}) >>"
+                )
+                .into_bytes(),
+            );
+        }
+        let document = pdf_syntax::Document::open(hostile_shapes::file(&objects, 1, ""))
+            .expect("the document opens");
+        for rename in [false, true] {
+            let objects = vec![
+                b"<< /FDF << /Pages [<< /Templates [2 0 R 2 0 R] >>] >> >>".to_vec(),
+                format!("<< /TRef << /Name (t) >> /Rename {rename} /Fields 3 0 R >>").into_bytes(),
+                format!("[{}]", "<< /T (a) /V (x) >> ".repeat(FIELDS)).into_bytes(),
+            ];
+            let file = pdf_syntax::Document::open(hostile_shapes::file(&objects, 1, ""))
+                .expect("the file opens");
+            let data = pdf_model::forms_data::FormsData::read(&file).expect("an FDF file");
+            let mut view = pdf_model::view::ViewState::of(&document);
+            let imported = view.import(&document, &data);
+            assert_eq!(imported.widgets, 0, "/Rename {rename}");
+            let named = imported
+                .refused
+                .iter()
+                .filter(|line| line.contains("model/fdf-matched-bytes"))
+                .count();
+            assert_eq!(named, 1, "/Rename {rename}: {:?}", imported.refused);
+        }
+    });
+    outcome.assert_within_bounds();
+}
+
+/// One allowance for the whole import: a list of three fifths of it is matched, a second of the
+/// same size is refused with the cut, and a third, however small, is not matched and says nothing.
+#[test]
+fn the_lists_of_one_import_share_one_allowance() {
+    use pdf_model::forms_data::{FormsData, Import, MAX_MATCHED_BYTES, Matching, match_fields};
+    const WIDGETS: usize = 256;
+    let share = usize::try_from(MAX_MATCHED_BYTES).expect("64 MiB") / 5 * 3;
+    let count = share / (WIDGETS * size_of::<Import>());
+    let objects = vec![
+        format!(
+            "<< /FDF << /Fields [{}] >> >>",
+            "<< /T (x) /V (v) >> ".repeat(count)
+        )
+        .into_bytes(),
+    ];
+    let document =
+        pdf_syntax::Document::open(hostile_shapes::file(&objects, 1, "")).expect("the file opens");
+    let data = FormsData::read(&document).expect("an FDF file");
+    let widgets: pdf_model::view::FieldTable = [(
+        "x".to_owned(),
+        (10..)
+            .take(WIDGETS)
+            .map(|number| pdf_syntax::ObjectId::new(number, 0))
+            .collect(),
+    )]
+    .into_iter()
+    .collect();
+    let mut held = Matching::new();
+    let first = match_fields(&data.fields, &widgets, &mut held);
+    assert_eq!(first.pairs.len(), count * WIDGETS);
+    assert!(first.cut.is_none() && !held.is_cut());
+    let second = match_fields(&data.fields, &widgets, &mut held);
+    assert!(second.pairs.is_empty() && held.is_cut());
+    assert_eq!(
+        second.cut.map(|cut| cut.bound.name),
+        Some("model/fdf-matched-bytes")
+    );
+    let third = match_fields(&data.fields[..1], &widgets, &mut held);
+    assert!(third.pairs.is_empty() && third.cut.is_none());
+}
+
+/// Integers in the array the tests below name from many places: 200 kB of file, and 2.4 MB a copy.
+const SHARED_INTEGERS: usize = 100_000;
+
+/// **Every element of a copy is charged, however deep it lies.** A thousand fields each naming one
+/// object: a value holding a long array inside another, the same under a key of an action and of an
+/// appearance, a megabyte of rich text, and a megabyte the file's `/Encoding` has rewritten. Each
+/// field's is a copy of its own, a gigabyte or more in all from a file of a few hundred kilobytes.
+/// The copies stop at the file's allowance, the cut is named once, the field past it says what it
+/// lost, and every field is still listed.
+#[test]
+fn copies_of_one_object_are_charged_element_by_element() {
+    const FIELDS: usize = 1000;
+    let outcome = hostile_shapes::in_a_child(counted(), || {
+        let numbers = "0 ".repeat(SHARED_INTEGERS);
+        let text = format!("({})", "a".repeat(1 << 20));
+        for (key, shared, encoding) in [
+            ("/V", format!("[[{numbers}]]"), ""),
+            ("/A", format!("<< /S /GoTo /D [[{numbers}]] >>"), ""),
+            ("/AP", format!("<< /N << /X [{numbers}] >> >>"), ""),
+            ("/RV", text.clone(), ""),
+            ("/V", text, "/Encoding /utf_8"),
+        ] {
+            let objects = vec![
+                format!("<< /FDF << {encoding} /Fields 2 0 R >> >>").into_bytes(),
+                format!("[{}]", format!("<< /T (x) {key} 3 0 R >> ").repeat(FIELDS)).into_bytes(),
+                shared.into_bytes(),
+            ];
+            let document = pdf_syntax::Document::open(hostile_shapes::file(&objects, 1, ""))
+                .expect("the file opens");
+            let data = pdf_model::forms_data::FormsData::read(&document).expect("an FDF file");
+            assert_eq!(data.fields.len(), FIELDS, "{key}: every field is listed");
+            let holds = |field: &pdf_model::forms_data::FdfField| {
+                field.value.is_some()
+                    || field.actions.is_some()
+                    || field.appearance.is_some()
+                    || field.rich_value.is_some()
+            };
+            let (first, last) = (&data.fields[0], &data.fields[FIELDS - 1]);
+            assert!(holds(first), "{key}: {:?}", first.owed);
+            assert!(!holds(last), "{key}: the last field holds no copy");
+            assert!(
+                last.owed.iter().any(|line| line.starts_with(key)),
+                "{key}: {:?}",
+                last.owed
+            );
+            let cuts: Vec<_> = document.cuts().iter().map(|cut| cut.bound.name).collect();
+            assert_eq!(cuts, ["model/fdf-copied-bytes"], "{key}");
+            assert!(
+                data.owed.iter().any(|line| line.contains("not copied")),
+                "{key}: {:?}",
+                data.owed
+            );
+        }
+    });
+    outcome.assert_within_bounds();
+}
+
+/// The same for the annotations of §12.7.8.3.4, which are copied whole: one dictionary listed a
+/// thousand times. Those past the allowance keep their page and state no dictionary.
+#[test]
+fn annotations_naming_one_object_share_the_files_copies() {
+    const ANNOTATIONS: usize = 1000;
+    let outcome = hostile_shapes::in_a_child(counted(), || {
+        let numbers = "0 ".repeat(SHARED_INTEGERS);
+        let objects = vec![
+            format!(
+                "<< /FDF << /Annots [{}] >> >>",
+                hostile_shapes::references(2, ANNOTATIONS)
+            )
+            .into_bytes(),
+            format!("<< /Subtype /Ink /Page 0 /Rect [0 0 9 9] /InkList [[{numbers}]] >>")
+                .into_bytes(),
+        ];
+        let document = pdf_syntax::Document::open(hostile_shapes::file(&objects, 1, ""))
+            .expect("the file opens");
+        let data = pdf_model::forms_data::FormsData::read(&document).expect("an FDF file");
+        assert_eq!(data.annotations.len(), ANNOTATIONS);
+        assert!(data.annotations[0].dictionary.is_some());
+        let last = &data.annotations[ANNOTATIONS - 1];
+        assert!(last.dictionary.is_none() && last.page == Some(0));
+        let cuts: Vec<_> = document.cuts().iter().map(|cut| cut.bound.name).collect();
+        assert_eq!(cuts, ["model/fdf-copied-bytes"]);
+    });
+    outcome.assert_within_bounds();
+}
+
+/// And for the pages of a second file (Table 253's `/F`): two hundred template pages whose
+/// resources name one long array. The pages that fit are added and each of the others is named.
+#[test]
+fn pages_of_a_supplied_file_share_its_copies() {
+    const PAGES: usize = 200;
+    let outcome = hostile_shapes::in_a_child(counted(), || {
+        let document = pdf_syntax::Document::open(hostile_shapes::file(
+            &[
+                b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+                b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>".to_vec(),
+            ],
+            1,
+            "",
+        ))
+        .expect("the document opens");
+
+        let mut names = String::new();
+        let mut templates = String::new();
+        for index in 0..PAGES {
+            let _ = write!(names, "(p{index:03}) {} 0 R ", 5 + index);
+            let _ = write!(
+                templates,
+                "<< /Templates [<< /TRef << /F (lib.pdf) /Name (p{index:03}) >> >>] >> "
+            );
+        }
+        let mut objects = vec![
+            format!(
+                "<< /Type /Catalog /Pages 2 0 R /Names << /Templates << /Names [{names}] >> >> >>"
+            )
+            .into_bytes(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>".to_vec(),
+            format!("[{}]", "0 ".repeat(SHARED_INTEGERS)).into_bytes(),
+        ];
+        for _ in 0..PAGES {
+            objects.push(
+                b"<< /Type /Template /MediaBox [0 0 100 100] \
+                  /Resources << /Properties << /P << /X 4 0 R >> >> >> >>"
+                    .to_vec(),
+            );
+        }
+        let library = pdf_syntax::Document::open(hostile_shapes::file(&objects, 1, ""))
+            .expect("the library opens");
+        let file = pdf_syntax::Document::open(hostile_shapes::file(
+            &[format!("<< /FDF << /Pages [{templates}] >> >>").into_bytes()],
+            1,
+            "",
+        ))
+        .expect("the file opens");
+        let data = pdf_model::forms_data::FormsData::read(&file).expect("an FDF file");
+        let mut view = pdf_model::view::ViewState::of(&document);
+        view.import(&document, &data);
+        let supplied = view.supply_named_pages(&document, "lib.pdf", &library);
+        assert!(
+            supplied.pages > 0 && supplied.pages < PAGES,
+            "{} pages",
+            supplied.pages
+        );
+        assert_eq!(supplied.refused.len(), PAGES - supplied.pages);
+        let cuts: Vec<_> = library.cuts().iter().map(|cut| cut.bound.name).collect();
+        assert_eq!(cuts, ["model/fdf-copied-bytes"]);
+    });
+    outcome.assert_within_bounds();
 }

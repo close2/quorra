@@ -35,6 +35,7 @@ mod comments;
 mod field_name;
 mod field_tree;
 mod fields;
+mod form_import;
 mod markup;
 mod optional_content;
 mod pages;

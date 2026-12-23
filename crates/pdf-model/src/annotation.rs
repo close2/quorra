@@ -1994,6 +1994,24 @@ fn stored_appearance(
     }
 }
 
+/// The normal appearance stream `annotation` shows on its page as `document` states it, and the
+/// object that stream is where the file gives it one.
+///
+/// The one answer for a caller that writes what a page shows: a button with no `/AS` shows the
+/// state its field's value names (ISO 32000-2 §12.7.5.2.3, ADR 9798), which a reader of `/AS`
+/// alone takes for nothing. `None` where the file states no stream for what the annotation shows.
+/// Whether it is on the page at all, §12.5.3's flags and §8.11's optional content, is not asked.
+#[must_use]
+pub fn shown_appearance(
+    document: &Document,
+    annotation: &Dictionary,
+) -> Option<(Option<ObjectId>, Arc<Stream>)> {
+    match stored_appearance(document, annotation, crate::view::AnnotationView::default()) {
+        Normal::Stream(at, stream, _) => Some((at, stream)),
+        Normal::Absent | Normal::StateNotDefined | Normal::NoState => None,
+    }
+}
+
 /// The box a *stored* appearance's marks are written in, and §12.5.5's map from it to the page.
 ///
 /// `None` where the file states no stream for the state the annotation is showing, which is the

@@ -452,6 +452,7 @@ pub static CUTS: &[&str] = &[
     "model/content-stream-bytes",
     "model/content-token-bytes",
     "model/displayed-text-bytes",
+    "model/fdf-copied-bytes",
     "model/fdf-embedded-bytes",
     "model/fdf-embedded-files",
     "model/fdf-field-tree-depth",

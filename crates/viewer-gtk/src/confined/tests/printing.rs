@@ -171,7 +171,7 @@ fn chosen_for_nowhere() -> crate::host::printing::PressChosen {
     let route = viewer_host::print_route::Route::of("nowhere", printer, Ok(accepts));
     crate::host::printing::PressChosen {
         route: route.press().expect("a queue taking PDF in colour").clone(),
-        pages: vec![0, 1],
+        pages: vec![Some(0), Some(1)],
         dpi: Some(72.0),
         template: viewer_host::print_submission::JobTemplate::default(),
     }

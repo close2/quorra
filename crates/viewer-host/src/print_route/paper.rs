@@ -5,7 +5,7 @@
 //! [`PressRoute::paper`] before the job begins, and where the printer or the pages cannot be
 //! served that way the job goes through the dialogue, as every other choice this route cannot
 //! carry sends it there (ADR 8958). A window with no other way to print lets the job ask for its
-//! pages' own paper once they are all in ([`of_the_pages`]).
+//! pages' own paper once they are all in ([`PressRoute::pages_paper`]).
 
 use pdf_render::Size;
 
@@ -101,45 +101,76 @@ impl PressRoute {
     }
 }
 
+/// The paper of a job whose window settled none.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PagesPaper {
+    /// The pages' own, where the printer can be asked for it.
+    pub paper: Option<JobPaper>,
+    /// The sentence a person is owed before such a job is sent, where a page may be cut or may not
+    /// print at its own size: this window has nowhere else to send it (ADR 9680).
+    pub owed: Option<String>,
+}
+
 impl PressRoute {
     /// The paper a job of pages of these `sizes` asks of this printer in a window with no
     /// dialogue: the pages' own.
-    ///
-    /// # Errors
-    ///
-    /// The sentence a person is owed before such a job is sent, where no paper can be asked for: a
-    /// page may then be cut, and this window has nowhere else to send it (ADR 9680).
-    pub fn pages_paper(&self, sizes: impl IntoIterator<Item = Size>) -> Result<JobPaper, String> {
-        self.paper(Paper::PageSize, None, sizes)
-            .map_err(|why| not_asked(&self.queue, why))
+    #[must_use]
+    pub fn pages_paper(&self, sizes: impl IntoIterator<Item = Size>) -> PagesPaper {
+        let sizes = sizes.into_iter().map(|size| (size.width, size.height));
+        self.paper_of(sizes)
     }
-}
 
-/// What a job on `queue` that asks for no paper, for the reason `why`, comes out as.
-pub(super) fn not_asked(queue: &str, why: Unpapered) -> String {
-    format!(
-        "no paper is asked of {queue}: {why}; each page prints at its own size on the paper the \
-         printer is set to, and what does not fit it is cut"
-    )
-}
+    /// [`Self::pages_paper`], from the pages' extents `sizes` in points. The question put before
+    /// the job and the job itself both ask here, so what a person said yes to is what is sent.
+    ///
+    /// **A printer that always scales is asked for the pages' own paper like any other.** Scaled to
+    /// that, a page keeps its size but for the margins the printer leaves; scaled to whatever
+    /// paper the printer is set to, it is as much too large or too small as the two differ
+    /// (ADR 9865).
+    pub(super) fn paper_of(&self, sizes: impl IntoIterator<Item = (f32, f32)>) -> PagesPaper {
+        let pages = sizes
+            .into_iter()
+            .filter_map(|(width, height)| MediaSize::of_points(width, height));
+        let own = one_size(pages).and_then(|size| {
+            size.map(|size| listed(&self.accepts, size))
+                .transpose()
+                .map(|size| JobPaper { size, source: None })
+        });
+        match own {
+            Ok(paper) => PagesPaper {
+                paper: Some(paper),
+                owed: self.scales_the_pages(),
+            },
+            Err(why) => PagesPaper {
+                paper: None,
+                owed: Some(self.not_asked(why)),
+            },
+        }
+    }
 
-/// The paper of a job whose window settled none: its pages' own, from the extents `sizes` they
-/// were spooled at, in points.
-///
-/// # Errors
-///
-/// [`Unpapered::SeveralSizes`] and [`Unpapered::Unlisted`], where the job goes without asking for
-/// paper and says so.
-pub(super) fn of_the_pages(accepts: &Accepts, sizes: &[(f32, f32)]) -> Result<JobPaper, Unpapered> {
-    let pages = sizes
-        .iter()
-        .filter_map(|&(width, height)| MediaSize::of_points(width, height));
-    Ok(JobPaper {
-        size: one_size(pages)?
-            .map(|size| listed(accepts, size))
-            .transpose()?,
-        source: None,
-    })
+    /// What a job on the pages' own paper comes out as, where the printer scales every page.
+    pub(super) fn scales_the_pages(&self) -> Option<String> {
+        (!self.accepts.paper.keeps_the_size()).then(|| {
+            format!(
+                "{} scales every page to its paper: it is asked for paper of the pages' own size, \
+                 on which a page may still print a little smaller than it is",
+                self.queue
+            )
+        })
+    }
+
+    /// What a job that asks for no paper, for the reason `why`, comes out as.
+    fn not_asked(&self, why: Unpapered) -> String {
+        let queue = &self.queue;
+        let then = if self.accepts.paper.keeps_the_size() {
+            "each page prints at its own size on the paper the printer is set to, and what does \
+             not fit it is cut"
+        } else {
+            "this printer scales every page to the paper it is set to, so a page may print larger \
+             or smaller than it is"
+        };
+        format!("no paper is asked of {queue}: {why}; {then}")
+    }
 }
 
 /// The one size `pages` have between them, or none where there is no page.

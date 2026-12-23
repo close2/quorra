@@ -29,6 +29,8 @@
 //! TLS a submit-form action speaks — one stack, configured in one place. The address is still the
 //! host's and never a document's. ADR 9143.
 
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use std::io::Read as _;
@@ -38,15 +40,60 @@ use ipp::request::IppRequestResponse;
 use ipp::value::{IPP_NAME_LENGTH, IPP_STRING_MAX_LENGTH, IppKeywordLiteral, IppNameLiteral};
 
 mod media;
+mod wire;
 
 pub use media::{JobPaper, ListedSize, MediaSize, PaperSupport};
 
-/// How long one IPP exchange may take before the job is said to have failed.
+/// How long a printer is waited for before the job is said to have failed.
 ///
-/// A print system on this machine answers in milliseconds; a network printer waking from sleep
-/// takes seconds. A minute is long enough for the second and short enough that a printer which
-/// never answers is reported rather than waited for.
-const EXCHANGE: Duration = Duration::from_secs(60);
+/// The upload has a limit of its own, by its size, because how long it takes is the spool's and
+/// the printer's doing: a printer with a small memory takes a long job no faster than it prints it.
+/// One limit over the whole exchange would cut that job in the middle of a page (ADR 9868).
+#[derive(Debug, Clone, Copy)]
+struct Patience {
+    /// The most any other step may take: finding the printer, connecting, sending the request's
+    /// head, and each half of its answer.
+    step: Duration,
+    /// How long the upload may stand still.
+    stall: Duration,
+    /// The slowest upload that is still waited for, in bytes a second, beside one such standstill.
+    slowest: std::num::NonZeroU64,
+}
+
+impl Patience {
+    /// A print system on this machine answers in milliseconds; a network printer waking from sleep
+    /// takes seconds. A minute is long enough for the second and short enough that a printer which
+    /// never answers is reported rather than waited for.
+    ///
+    /// Five minutes without a byte taken is time for a person to fill a tray or clear a jam, and
+    /// thirty-two kibibytes a second is a page of two megabytes a minute, slower than a printer
+    /// prints. All three are choices.
+    const USUAL: Self = Self {
+        step: Duration::from_secs(60),
+        stall: Duration::from_mins(5),
+        // A constant that is not zero, so this is decided when the program is compiled.
+        slowest: std::num::NonZeroU64::new(32 * 1024).unwrap(),
+    };
+
+    /// The most the upload of `bytes` may take.
+    fn upload(self, bytes: u64) -> Duration {
+        self.stall
+            .saturating_add(Duration::from_secs(bytes.div_ceil(self.slowest.get())))
+    }
+
+    /// The limits of an exchange whose request may take `within` to send. There is none on the
+    /// whole: it would run during the upload too, whatever the upload's own is.
+    fn limits(self, within: Duration) -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope> {
+        let step = Some(self.step);
+        ureq::Agent::config_builder()
+            .timeout_resolve(step)
+            .timeout_connect(step)
+            .timeout_send_request(step)
+            .timeout_send_body(Some(within))
+            .timeout_recv_response(step)
+            .timeout_recv_body(step)
+    }
+}
 
 /// The most of a printer's answer that is read: one mebibyte, a choice (ADR 6277).
 ///
@@ -370,6 +417,8 @@ pub struct Printer {
     uri: Uri,
     /// Whose certificates an `ipps` printer is checked against.
     trust: Trust,
+    /// How long it is waited for.
+    patience: &'static Patience,
 }
 
 /// The roots an `ipps` printer's certificate must chain to.
@@ -425,6 +474,7 @@ impl Printer {
         Ok(Self {
             uri,
             trust: Trust::Machine,
+            patience: &Patience::USUAL,
         })
     }
 
@@ -568,15 +618,37 @@ impl Printer {
     /// holds, before anything is sent.
     pub fn submit_with(
         &self,
-        _grant: PrintGrant,
+        grant: PrintGrant,
         accepts: &Accepts,
         spool: Vec<u8>,
         title: &str,
         template: &JobTemplate,
     ) -> Result<Taken, SubmissionError> {
+        self.submit_unless(grant, accepts, spool, title, template, &Arc::default())
+    }
+
+    /// [`Self::submit_with`], given up where `recalled` is raised before the printer has the whole
+    /// job: it is then left with an incomplete request, which it prints nothing of.
+    ///
+    /// # Errors
+    ///
+    /// [`Self::submit_with`]'s, and [`SubmissionError::Exchange`] for a job given up.
+    pub fn submit_unless(
+        &self,
+        _grant: PrintGrant,
+        accepts: &Accepts,
+        spool: Vec<u8>,
+        title: &str,
+        template: &JobTemplate,
+        recalled: &Arc<AtomicBool>,
+    ) -> Result<Taken, SubmissionError> {
         if !accepts.pdf() {
             return Err(SubmissionError::NoPdf(accepts.formats.clone()));
         }
+        let within = self
+            .patience
+            // Not exact where `usize` is wider than 64 bits, which no spool's budget reaches.
+            .upload(u64::try_from(spool.len()).unwrap_or(u64::MAX));
         let payload = IppPayload::new(std::io::Cursor::new(spool));
         let operation = IppOperationBuilder::print_job(self.uri.clone(), payload)
             .job_title(job_name(title))
@@ -584,7 +656,8 @@ impl Printer {
             .attributes(template.attributes()?)
             .build()
             .map_err(|error| SubmissionError::Exchange(error.to_string()))?;
-        let response = self.send(operation).map_err(|broken| match broken {
+        let sent = self.send_within(operation, within, recalled);
+        let response = sent.map_err(|broken| match broken {
             Broken::Unsent(why) => SubmissionError::Exchange(why),
             Broken::Unanswered(why) => SubmissionError::Unanswered(why),
         })?;
@@ -620,6 +693,12 @@ impl Printer {
         }
     }
 
+    /// Sends one operation that carries no document, and reads the printer's answer
+    /// ([`Self::send_within`]).
+    fn send(&self, operation: impl Into<IppRequestResponse>) -> Result<IppRequestResponse, Broken> {
+        self.send_within(operation, self.patience.step, &Arc::default())
+    }
+
     /// Sends one operation over HTTP (RFC 8010 section 4), or over HTTPS for an `ipps` printer
     /// (RFC 7472 section 4), and reads the printer's answer.
     ///
@@ -628,13 +707,21 @@ impl Printer {
     /// person did not choose, so it is refused, which is the rule for every transmission this host
     /// makes (ADR 6277, review 2307 finding S07). Refusing it also keeps an `https` hop out of a
     /// TLS stack this module never configured. The answer is read to at most [`ANSWER_LIMIT`]
-    /// bytes, and the whole exchange takes at most [`EXCHANGE`].
+    /// bytes. The upload takes at most `within`, and is given up once `recalled` is raised or the
+    /// printer has taken nothing for [`Patience::stall`]; every other step takes at most
+    /// [`Patience::step`].
     ///
     /// Built per exchange: a print is an operation after open, so nothing of HTTP or IPP is
     /// constructed until the first job asks (RFC 0009 section 2.11).
-    fn send(&self, operation: impl Into<IppRequestResponse>) -> Result<IppRequestResponse, Broken> {
-        let mut config = ureq::Agent::config_builder()
-            .timeout_global(Some(EXCHANGE))
+    fn send_within(
+        &self,
+        operation: impl Into<IppRequestResponse>,
+        within: Duration,
+        recalled: &Arc<AtomicBool>,
+    ) -> Result<IppRequestResponse, Broken> {
+        let mut config = self
+            .patience
+            .limits(within)
             .max_redirects(0)
             .http_status_as_error(false);
         if self.uri.scheme_str() == Some("ipps") {
@@ -646,17 +733,22 @@ impl Printer {
             };
             config = config.tls_config(crate::submit::tls_config(roots));
         }
-        let agent: ureq::Agent = config.build().into();
+        let watch = Arc::new(wire::Watch::new(Arc::clone(recalled), self.patience.stall));
+        let agent = ureq::Agent::with_parts(
+            config.build(),
+            wire::connector(Arc::clone(&watch)),
+            ureq::unversioned::resolver::DefaultResolver::default(),
+        );
         let mut request = Outgoing {
             body: operation.into().into_read(),
-            whole: false,
+            watch: &watch,
         };
         let sent = agent
             .post(&http_address(&self.uri))
             .header("Content-Type", "application/ipp")
             .send(ureq::SendBody::from_reader(&mut request));
         let mut answer = sent.map_err(|error| {
-            if request.whole {
+            if watch.may_be_whole() {
                 Broken::Unanswered(error.to_string())
             } else {
                 Broken::Unsent(error.to_string())
@@ -703,17 +795,19 @@ impl Printer {
 /// A printer acts on a request it has whole (RFC 9112 section 8 makes one cut short an incomplete
 /// message), so a connection lost before that left nothing behind, and one lost after it may have
 /// left a job (ADR 9681).
-struct Outgoing<R> {
+struct Outgoing<'a, R> {
     /// The bytes.
     body: R,
-    /// Whether the end of them has been read.
-    whole: bool,
+    /// Told when the end of them has been read.
+    watch: &'a wire::Watch,
 }
 
-impl<R: std::io::Read> std::io::Read for Outgoing<R> {
+impl<R: std::io::Read> std::io::Read for Outgoing<'_, R> {
     fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
         let read = self.body.read(into)?;
-        self.whole |= read == 0 && !into.is_empty();
+        if read == 0 && !into.is_empty() {
+            self.watch.read_out();
+        }
         Ok(read)
     }
 }

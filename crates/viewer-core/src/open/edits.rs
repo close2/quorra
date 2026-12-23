@@ -448,14 +448,22 @@ impl Open {
         // (ADR 7990).
         let popup = pdf_model::popup::popup_in_view(&self.document, &self.view, annotation)
             .unwrap_or(annotation);
-        let Some(state) = pdf_model::popup::popups(&self.document, page, &self.view)
+        // A thread's window may itself be hidden, by its own `/F` or a hide action; the annotation's
+        // own then stands alone on the page, and is the one there is to open.
+        let windows = pdf_model::popup::popups(&self.document, page, &self.view);
+        let Some((window, state)) = windows
             .iter()
             .find(|window| window.annotation == popup)
-            .map(|window| window.open)
+            .or_else(|| {
+                windows
+                    .iter()
+                    .find(|window| window.parent == Some(annotation))
+            })
+            .map(|window| (window.annotation, window.open))
         else {
             return false;
         };
-        self.view.set_popup_open(popup, !state);
+        self.view.set_popup_open(window, !state);
         true
     }
 }

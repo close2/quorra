@@ -3,9 +3,10 @@
 
 use viewer_core::{Answer, Command, Printing, Query};
 use viewer_host::native_window::NativeWindow;
+use viewer_host::printing::PageSet;
 
 use crate::bridge::ffi::{
-    QtPagePaper, QtPressJob, QtPrintCell, QtPrintHold, QtPrintJob, QtPrintPlace,
+    QtPagePaper, QtPressJob, QtPrintArrangement, QtPrintCell, QtPrintHold, QtPrintJob, QtPrintPlace,
 };
 
 use super::Host;
@@ -45,6 +46,8 @@ pub(super) struct PrintJob {
     kept: usize,
     /// The file the job is written to, where it is not sent to a printer.
     file: Option<String>,
+    /// Which pages alone that file has, where the dialogue still showed such a choice.
+    only: Option<&'static str>,
     /// What the job says where its losses are not printed: the sentence a declined question
     /// would end it on, until it is answered, and then the job's last word where it was declined
     /// or refused (ADR 4797).
@@ -183,6 +186,7 @@ impl Host {
             cut_short: None,
             kept: 0,
             file: None,
+            only: None,
             held_back: None,
             refused: false,
         });
@@ -407,7 +411,9 @@ impl Host {
     /// A warning is said here; a refusal is the job's last word, said by [`Self::print_finish`]
     /// once the C++ side ends the job; a question is handed to the C++ side, whose answer comes
     /// back as [`Self::print_answered`].
-    pub(crate) fn print_hold(&mut self, pages: Vec<usize>) -> QtPrintHold {
+    pub(crate) fn print_hold(&mut self, mut pages: Vec<usize>) -> QtPrintHold {
+        // The marks are named in the document's order, whichever end the job starts from.
+        pages.sort_unstable();
         let decision = viewer_host::printing::hold(
             &self.state.viewer,
             pages,
@@ -529,8 +535,20 @@ impl Host {
     }
 
     /// The job is written to `file`, which its last word then speaks of rather than of a printer.
-    pub(crate) fn print_to_file(&mut self, file: &str) {
+    ///
+    /// Where the dialogue's odd, even or `listed` pages were chosen the file has those alone, and
+    /// the word says so: Qt's dialogue shows these choices out of reach for a file, so a person may
+    /// not expect one made before the file was chosen to hold (ADR 9864).
+    pub(crate) fn print_to_file(&mut self, file: &str, set: u8, listed: bool) {
         if let Some(job) = self.print.as_mut() {
+            job.only = match (page_set(set), listed) {
+                (PageSet::All, false) => None,
+                (PageSet::All, true) => Some("the listed pages"),
+                (PageSet::Odd, false) => Some("the odd pages"),
+                (PageSet::Odd, true) => Some("the odd ones of the listed pages"),
+                (PageSet::Even, false) => Some("the even pages"),
+                (PageSet::Even, true) => Some("the even ones of the listed pages"),
+            };
             job.file = Some(if file.is_empty() {
                 "the file".to_owned()
             } else {
@@ -547,8 +565,8 @@ impl Host {
         }
     }
 
-    /// The `pages` the dialogue chose, zero-based and in the document's order, as the job prints
-    /// them ([`viewer_host::printing::in_printing_order`]): each route's one order (ADR 9683).
+    /// The `pages` the dialogue chose, zero-based and in the document's order, as the spool of a
+    /// job laid out by `arrangement` holds them ([`viewer_host::printing::spooled`], ADR 9864).
     #[expect(
         clippy::unused_self,
         reason = "the C++ side calls the bridge's functions on the host it holds"
@@ -556,14 +574,21 @@ impl Host {
     pub(crate) fn print_order(
         &self,
         pages: &[usize],
-        per_sheet: u8,
-        last_first: bool,
+        arrangement: QtPrintArrangement,
     ) -> Vec<QtPrintPlace> {
-        viewer_host::printing::in_printing_order(pages, pages_per_sheet(per_sheet), last_first)
+        let arrangement = viewer_host::printing::Arrangement {
+            set: page_set(arrangement.set),
+            per_sheet: pages_per_sheet(arrangement.per_sheet),
+            on_a_side: arrangement.on_a_side,
+            two_sided: arrangement.two_sided,
+            last_first: arrangement.last_first,
+        };
+        viewer_host::printing::spooled(pages, arrangement)
             .into_iter()
             .map(|place| QtPrintPlace {
-                page: place.page,
+                page: place.page.unwrap_or_default(),
                 index: place.index,
+                blank: place.page.is_none(),
             })
             .collect()
     }
@@ -627,7 +652,12 @@ impl Host {
                 return Some(cut_short.last_word(job.kept, job.file.as_deref()));
             }
             job.drawn_any.then(|| match &job.file {
-                Some(file) => format!("the print job was written to {file}"),
+                Some(file) => match job.only {
+                    Some(only) => format!(
+                        "the print job was written to {file}: {only} alone, as the dialogue showed"
+                    ),
+                    None => format!("the print job was written to {file}"),
+                },
                 None => "the print job was sent".to_owned(),
             })
         });
@@ -641,13 +671,22 @@ impl Host {
     }
 }
 
+/// The choice [`QtPrintArrangement`]'s `set` numbers.
+const fn page_set(set: u8) -> PageSet {
+    match set {
+        1 => PageSet::Odd,
+        2 => PageSet::Even,
+        _ => PageSet::All,
+    }
+}
+
 impl Host {
     /// The press's route for the job the dialogue settled on, where the person left its box
     /// checked (ADR 8958): `queue` is asked what it takes, and where it takes PDF in colour the job
-    /// goes that way — `job`'s pages, zero-based and in the order they print, each at its own size,
+    /// goes that way — `job`'s pages in the order they print, each at its own size,
     /// with the dialogue's copies and sides, and on its paper from its tray (ADR 9680). What the
-    /// route does not send, uncollated copies, even or odd pages alone, several pages a sheet and a
-    /// paper or tray the printer does not list, takes the job through the `QPrinter`. Answers
+    /// route does not send, uncollated copies, several pages a sheet and a paper or tray the printer
+    /// does not list, takes the job through the `QPrinter`. Answers
     /// whether it went; where it did not, the window has said why.
     ///
     /// Asked here, on the window's thread, once the dialogue has closed: Qt's dialogue says
@@ -677,7 +716,12 @@ impl Host {
             }
         };
         let tray = option(job, "InputSlot").or_else(|| option(job, "media-source"));
-        let extents = job.pages.iter().filter_map(|&page| {
+        let spool: Vec<Option<usize>> = job
+            .pages
+            .iter()
+            .map(|place| (!place.blank).then_some(place.page))
+            .collect();
+        let extents = spool.iter().flatten().filter_map(|&page| {
             match self.state.viewer.query(Query::PrintSize(page)) {
                 Answer::PrintSize(size) => Some(size),
                 _ => None,
@@ -717,7 +761,7 @@ impl Host {
             route,
             grant,
             (job.dpi > 0.0).then_some(job.dpi),
-            job.pages.clone(),
+            spool,
             title,
             template,
         ));
@@ -788,7 +832,8 @@ fn option<'job>(job: &'job QtPressJob, name: &str) -> Option<&'job str> {
 /// it states (ADR 8958).
 ///
 /// `page-set` and `number-up` are CUPS's names for the even or odd pages alone and for the pages
-/// a sheet, which are what Qt's dialogue sets from its own tabs.
+/// a sheet, which are what Qt's dialogue sets from its own tabs. The window chooses the even or odd
+/// pages itself and takes the first from the options (ADR 9864), so one still here was not taken.
 fn not_the_press_s(job: &QtPressJob) -> Option<&'static str> {
     if job.copies > 1 && !job.collate {
         Some(viewer_host::print_route::NOT_UNCOLLATED)

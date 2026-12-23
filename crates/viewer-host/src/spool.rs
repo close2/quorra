@@ -93,10 +93,8 @@ pub enum PaperLies {
 struct Placed {
     /// The page object's number, held until the paper it goes on is known.
     number: usize,
-    /// Its image.
-    image: usize,
-    /// Its content stream.
-    content: usize,
+    /// Its image and its content stream, or nothing for a blank page.
+    drawn: Option<(usize, usize)>,
 }
 
 /// A spool being written: the file's objects, page by page.
@@ -297,11 +295,27 @@ impl Spool {
         let number = self.begin();
         self.pages.push(Placed {
             number,
-            image,
-            content,
+            drawn: Some((image, content)),
         });
         self.sizes.push(sheet);
         Ok(())
+    }
+
+    /// Adds a page with no marks on it, the size of the page before it: the back of a leaf, which
+    /// shares its paper with the front. Before the first page there is none to share with, and
+    /// nothing is added.
+    ///
+    /// ISO 32000-2 Table 31 gives a page without marks its form, a page object with no
+    /// `/Contents`: "\[i\]f this entry is absent, the page shall be empty".
+    pub fn add_blank_page(&mut self) {
+        if let Some(&sheet) = self.sizes.last() {
+            let number = self.begin();
+            self.pages.push(Placed {
+                number,
+                drawn: None,
+            });
+            self.sizes.push(sheet);
+        }
     }
 
     /// The finished file: the page tree, the catalog, the cross-reference table and trailer.
@@ -312,18 +326,24 @@ impl Spool {
             .into_iter()
             .zip(self.sizes.clone())
         {
-            let Placed {
-                number: at,
-                image,
-                content,
-            } = page;
+            let Placed { number: at, drawn } = page;
+            // Table 31 requires `/Resources`, and says of a page with none that "the value of this
+            // entry shall be an empty dictionary".
+            let marks = drawn.map_or_else(
+                || "/Resources << >>".to_owned(),
+                |(image, content)| {
+                    format!(
+                        "/Resources << /XObject << /P {image} 0 R >> >> /Contents {content} 0 R"
+                    )
+                },
+            );
             let turned = self.turned(sheet);
             let (width, height) = (number(sheet.0), number(sheet.1));
             self.object_at(
                 at,
                 &format!(
                     "<< /Type /Page /Parent {PAGES} 0 R /MediaBox [0 0 {width} {height}]{turned} \
-                     /Resources << /XObject << /P {image} 0 R >> >> /Contents {content} 0 R >>"
+                     {marks} >>"
                 ),
             );
             kids.push(format!("{at} 0 R"));
@@ -466,6 +486,11 @@ impl SpoolingJob {
             rendering,
             left_out: None,
         }
+    }
+
+    /// A side of the paper left blank after the page before it ([`Spool::add_blank_page`]).
+    pub fn add_blank(&mut self) {
+        self.spool.add_blank_page();
     }
 
     /// Why the first page the container lacks is not in it, or `None` while it holds every page

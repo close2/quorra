@@ -496,7 +496,9 @@ impl ConfinedWindow {
         let Some(job) = self.print.as_mut() else {
             return;
         };
-        job.asking = Some(PrintAsk::Count(chosen.pages.clone()));
+        job.asking = Some(PrintAsk::Count(
+            chosen.pages.iter().flatten().copied().collect(),
+        ));
         job.pressing = Some(Pressing::Held(Box::new(chosen)));
         self.reask = true;
         self.send_held();

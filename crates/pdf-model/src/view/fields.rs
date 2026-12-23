@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use pdf_syntax::{Dictionary, Document, Name, Object, ObjectId};
 
 use super::field_tree::{Omitted, field_table, widgets_by_field_name};
+use super::form_import::{FormImport, Standing, Stated, Taken};
 use super::pages::NamedPageAppearances;
 use super::{
     ChosenFile, Entered, Entry, FieldAddress, FieldGlyph, FieldName, FieldValue, Imported,
@@ -82,37 +83,23 @@ impl ViewState {
         data: &crate::forms_data::FormsData,
     ) -> Imported {
         let table = widgets_by_field_name(document);
-        let crate::forms_data::Matched {
-            pairs: matched,
-            unmatched,
-            refused,
-            cut,
-        } = crate::forms_data::match_to_document(document, data, &table);
-        let mut outcome = Imported {
-            widgets: distinct(&matched),
-            unmatched,
-            refused,
-            ..Imported::default()
-        };
-        if let Some(cut) = cut {
-            outcome.refused.push(format!(
-                "the field values were not imported: matched to this document's widgets they \
-                 would hold {} bytes, past the {} an import may ({})",
-                cut.spent, cut.limit, cut.bound.name
-            ));
-        }
+        let mut held = crate::forms_data::Matching::new();
+        let mut form = FormImport::new(&table, &mut held);
+        let mut outcome = Imported::default();
+        let matched = form.match_file(data, &mut outcome);
         let mut named = NamedPageAppearances::default();
         let mut awaiting = Vec::new();
         self.import_matched(
             document,
-            &table,
-            &matched,
+            &mut form,
+            matched,
             &mut named,
             &mut outcome,
             &mut awaiting,
         );
         self.awaiting.append(&mut awaiting);
-        self.append_templates(document, data, &table, &mut outcome);
+        self.append_templates(document, data, &mut form, &mut outcome);
+        form.say_what_stands(document, &mut outcome);
         self.place_annotations(document, data, &mut outcome);
         // An import changes values, and Table 224's `/CO` recalculates on any change.
         self.recalculate_scripts(document, &widgets_by_field_name(document), "");
@@ -126,17 +113,32 @@ impl ViewState {
     /// same replacement: what it states and nothing else, in the field's own terms (ADRs 3965,
     /// 3968, 4115).
     ///
-    /// `table` is the document's §12.7.4.2 name table `matched` was matched against; `appearances`
-    /// resolves an `/APRef`, and `outcome` and `awaiting` take what it could not resolve.
+    /// `form` is what this import does to the document's form, whose name table `matched` was
+    /// matched against; `appearances` resolves an `/APRef`, and `outcome` and `awaiting` take what
+    /// it could not resolve. `outcome` counts the widgets that took something.
+    ///
+    /// What the file states of a field above a widget's own reaches the widget only where
+    /// [`Self::standing`] and the document leave the entry to inheritance (ADR 9861).
     pub(super) fn import_matched<'a>(
         &mut self,
         document: &'a Document,
-        table: &crate::view::FieldTable,
-        matched: &[(ObjectId, crate::forms_data::Import)],
+        form: &mut FormImport<'_>,
+        matched: Vec<(ObjectId, crate::forms_data::Import)>,
         appearances: &mut NamedPageAppearances<'a>,
         outcome: &mut Imported,
         awaiting: &mut Vec<super::AwaitedPage>,
     ) {
+        let matched = form.taken(document, matched, |widget| self.standing(document, widget));
+        if matched.is_empty() {
+            return;
+        }
+        let changed: BTreeSet<ObjectId> = matched
+            .iter()
+            // A widget may take an entry from its own field and another from the field above it.
+            .filter(|taken| !taken.under || !taken.import.field_flags.is_unchanged())
+            .map(|taken| taken.widget)
+            .collect();
+        outcome.widgets = outcome.widgets.saturating_add(changed.len());
         // §12.7.8.3.2 replaces "the values of the entries in the FDF field dictionary", so an
         // import replaces what it states and nothing else (ADR 3965). Each earlier import's
         // entries are kept to be stood under the new one's, and so is each earlier dictionary's
@@ -144,38 +146,30 @@ impl ViewState {
         // second replacement over the first (ADR 6176).
         let mut earlier: BTreeMap<ObjectId, crate::forms_data::Import> = matched
             .iter()
-            .filter_map(|(widget, _)| Some((*widget, self.imported.get(widget)?.clone())))
+            .filter_map(|taken| Some((taken.widget, self.imported.get(&taken.widget)?.clone())))
             .collect();
         // An import that states a value is the later statement about that value, after a reset
-        // and after what a person typed alike (ADR 1796). One that states none replaces neither.
+        // and after what a person typed alike (ADR 1796). One that states none replaces neither,
+        // and one of a field above is kept under what was typed: an undo of the typing leaves
+        // the field inheriting it (ADR 9861).
         let replaced: BTreeSet<ObjectId> = matched
             .iter()
-            .filter(|(_, import)| import.value.is_some())
-            .map(|(widget, _)| *widget)
+            .filter(|taken| taken.import.value.is_some() && !taken.under)
+            .map(|taken| taken.widget)
             .collect();
-        self.forget_statements(table, &replaced);
-        let siblings: BTreeMap<ObjectId, &[ObjectId]> = table
-            .values()
-            .flat_map(|widgets| {
-                widgets
-                    .iter()
-                    .map(move |widget| (*widget, widgets.as_slice()))
-            })
-            .collect();
-        for (widget, import) in matched {
+        self.forget_statements(form.table(), &replaced);
+        for Taken { widget, import, .. } in matched {
             let import = self.in_the_widgets_terms(
                 document,
-                *widget,
-                // not a repair: every matched widget is in the table it was matched from, and
-                // none names no siblings to map an `/Opt` position onto.
-                siblings.get(widget).copied().unwrap_or_default(),
-                import.clone(),
+                widget,
+                form.siblings(widget),
+                import,
                 (appearances, outcome, awaiting),
             );
-            self.import_options(document, *widget, import.options.as_deref());
-            let import = self.under_the_import(document, *widget, import, earlier.get(widget));
-            earlier.insert(*widget, import.clone());
-            self.imported.insert(*widget, import);
+            self.import_options(document, widget, import.options.as_deref());
+            let import = self.under_the_import(document, widget, import, earlier.get(&widget));
+            earlier.insert(widget, import.clone());
+            self.imported.insert(widget, import);
         }
     }
 
@@ -228,8 +222,52 @@ impl ViewState {
             import.value = Some(object.as_dict().map_or(Object::Null, |dict| {
                 Inherited::of(document, dict).get(document, "DV")
             }));
+            // The reset set the field's own `/V`.
+            import.above.value = 0;
         }
         import
+    }
+
+    /// Where the `/V` and the `/Ff` this widget shows were stated, as the view stands: what an
+    /// import of a field above the widget's own is judged by (ADR 9861).
+    ///
+    /// A person's entry and a script's are statements of the field's own value. An earlier
+    /// import's stands as near the widget as the field it was stated of. A reset sets `/V` to
+    /// `/DV` where the field has one, which is a value of its own, and removes it where it has none
+    /// (§12.7.6.3), which leaves the field to inherit; so does a clear. A reset that changed
+    /// nothing states nothing. Each answer is what the document [`Self::save`] writes would give.
+    fn standing(&self, document: &Document, widget: ObjectId) -> Standing {
+        let import = self.imported.get(&widget);
+        let written = self.edited.get(&widget).map(|entry| entry.value.is_some());
+        let value = if written == Some(false) {
+            // A clear removes the field's `/V`, as a reset without a `/DV` does.
+            Stated::Nowhere
+        } else if let Some(value) = import.and_then(|import| import.value.as_ref()) {
+            // A `null` is what a reset without a `/DV` left under a later import.
+            if value.is_null() {
+                Stated::Nowhere
+            } else {
+                Stated::Before(import.map_or(0, |import| import.above.value))
+            }
+        } else if self.reset.contains(&widget) {
+            match reset_value(document, widget) {
+                Reset::Unchanged => Stated::InTheDocument,
+                Reset::Removed => Stated::Nowhere,
+                Reset::Default => Stated::Before(0),
+            }
+        } else {
+            Stated::InTheDocument
+        };
+        let flags = import
+            .filter(|import| !import.field_flags.is_unchanged())
+            .map_or(Stated::InTheDocument, |import| {
+                Stated::Before(import.above.flags)
+            });
+        Standing {
+            value,
+            written_over: written == Some(true),
+            flags,
+        }
     }
 
     /// States Table 249's `/Opt` for one widget of a choice field: ISO 32000-2 §12.7.8.3.2's
@@ -936,14 +974,31 @@ pub(super) fn named_field(document: &Document, widget: ObjectId) -> ObjectId {
     widget
 }
 
-/// How many widgets `matched` states something about: a widget may take an entry from its own
-/// field and another from the field above it (ADR 9799).
-pub(super) fn distinct(matched: &[(ObjectId, crate::forms_data::Import)]) -> usize {
-    matched
-        .iter()
-        .map(|(widget, _)| *widget)
-        .collect::<BTreeSet<_>>()
-        .len()
+/// What §12.7.6.3's reset did to a field's `/V`.
+enum Reset {
+    /// Nothing: the document's value is the default already.
+    Unchanged,
+    /// Set it to the field's `/DV`.
+    Default,
+    /// Removed it: "\[i]f no default value is defined for a field, its V entry shall be removed".
+    Removed,
+}
+
+/// What a reset did to the `/V` of `widget`'s field, asked of the document's two values as
+/// [`ViewState::save`] asks it.
+fn reset_value(document: &Document, widget: ObjectId) -> Reset {
+    let Some(dict) = document.get(widget).as_dict().cloned() else {
+        return Reset::Unchanged;
+    };
+    let read = |value| crate::appearance::Field::read(document, &dict, value).value;
+    let default = read(FieldValue::Default);
+    if read(FieldValue::Stored) == default {
+        Reset::Unchanged
+    } else if default.is_some() {
+        Reset::Default
+    } else {
+        Reset::Removed
+    }
 }
 
 /// Whether a field of `widget`'s type can take `value` from a person at all.

@@ -109,7 +109,9 @@ impl App {
         let Some(panel) = self.print_panel.as_ref() else {
             return;
         };
-        let (grant, pages, template) = (panel.grant(), panel.pages().to_vec(), panel.template());
+        // The panel has no reversed order, so no side of its job is left blank.
+        let pages = panel.pages().iter().copied().map(Some).collect();
+        let (grant, template) = (panel.grant(), panel.template());
         let title = panel.title().to_owned();
         let queue = route.queue().to_owned();
         println!("note: printing to {queue} in the press's colourants, over IPP");

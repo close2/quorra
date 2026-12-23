@@ -529,7 +529,13 @@ pdf_syntax::bound_classes! {
     /// once per widget of its name (review 2496, B13; ADR 6119).
     FDF_MATCHED_BYTES = "model/fdf-matched-bytes",
         "bytes held by the matched field values, per outermost FDF file",
-        "no field value of the file is imported";
+        "the list of fields that would pass the allowance is not imported, and none after it: the \
+         file's own list, or a template's";
+    /// Bytes held by the values copied out of an FDF file, or out of a file of named pages an import
+    /// asked for (ADR 9862).
+    FDF_COPIED_BYTES = "model/fdf-copied-bytes",
+        "bytes held by the values copied out of it, per outermost FDF file and per supplied file",
+        "the values past the allowance are not copied, and what states them is not imported";
     /// Fields an FDF file yields, over its `/Fields`, its templates' and its embedded files'
     /// (review 2496, B03).
     FDF_FIELDS = "model/fdf-fields",

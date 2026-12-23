@@ -239,7 +239,7 @@ fn a_window_s_press_print_stops_on_a_page_not_given_and_sends_when_all_drew() {
         press,
         grant(),
         Some(72.0),
-        vec![0, 1],
+        vec![Some(0), Some(1)],
         "refused".to_owned(),
         JobTemplate::default(),
     );
@@ -285,7 +285,7 @@ fn a_page_converted_on_its_own_thread_is_a_page_that_drew() {
         route.press().expect("the press's route").clone(),
         grant(),
         Some(72.0),
-        vec![0, 1],
+        vec![Some(0), Some(1)],
         "converted".to_owned(),
         JobTemplate::default(),
     );
@@ -302,6 +302,58 @@ fn a_page_converted_on_its_own_thread_is_a_page_that_drew() {
         "sent to test over IPP as job 9: 2 pages in the press's colourants"
     );
     assert_eq!(served.join().expect("the endpoint")[0].operation, PRINT_JOB);
+}
+
+/// A job of three pages on both sides, last leaf first, reaches the printer as page 3, its blank
+/// back, page 1 and page 2: the blank side is a page of the spool, no page the window is asked to
+/// draw, and none of those the job counts (ADR 9864).
+#[test]
+fn a_side_left_blank_is_in_the_spool_and_is_not_drawn() {
+    let (address, served) = endpoint(1, |request| {
+        let mut job = vec![0x02];
+        attribute(&mut job, 0x21, "job-id", &9_i32.to_be_bytes());
+        response(request, 0x0000, &job)
+    });
+    let printer = Printer::at(&address).expect("an ipp address");
+    let route = Route::of("test", printer, Ok(pdf_in_colour()));
+    let mut print = super::PressPrint::start_job(
+        route.press().expect("the press's route").clone(),
+        grant(),
+        Some(72.0),
+        vec![Some(2), None, Some(0), Some(1)],
+        "three pages".to_owned(),
+        JobTemplate::default(),
+    );
+    assert_eq!(print.of(), 3);
+    let mut asked = Vec::new();
+    let until = Instant::now()
+        .checked_add(Duration::from_secs(10))
+        .expect("ten seconds from now");
+    let ending = loop {
+        match print.wait(Duration::from_millis(50)) {
+            super::Progress::Next(index) => {
+                asked.push(index);
+                print.drawn(drawn(index, "drawn"), None);
+            }
+            super::Progress::Waiting => assert!(Instant::now() < until, "the job ended"),
+            super::Progress::Over { ending, .. } => break ending,
+        }
+    };
+    assert_eq!(asked, [2, 0, 1]);
+    assert_eq!(
+        ending,
+        "sent to test over IPP as job 9: 3 pages as the screen shows them"
+    );
+    let received = served.join().expect("the endpoint");
+    let document = pdf_syntax::Document::open(received[0].document.clone()).expect("a PDF");
+    let pages = pdf_model::page::Pages::new(&document);
+    let marked: Vec<bool> = (0..pages.len())
+        .map(|index| {
+            let page = pages.get(index).expect("a page").dict;
+            page.get("Contents").is_some()
+        })
+        .collect();
+    assert_eq!(marked, [true, false, true, true]);
 }
 
 /// A page is drawn only while the spool is close behind (ADR 9678): with the job's thread held at
@@ -321,7 +373,7 @@ fn a_page_is_drawn_only_while_the_spool_is_close_behind() {
         press,
         grant(),
         Some(72.0),
-        (0..PAGES).collect(),
+        (0..PAGES).map(Some).collect(),
         "ten pages".to_owned(),
         JobTemplate::default(),
     );
@@ -374,7 +426,7 @@ fn a_page_the_spool_cannot_take_ends_the_job_with_nothing_sent() {
         route.press().expect("the press's route").clone(),
         grant(),
         Some(72.0),
-        vec![0, 1, 2],
+        vec![Some(0), Some(1), Some(2)],
         "short".to_owned(),
         JobTemplate::default(),
     );
@@ -410,7 +462,7 @@ fn one_page_to(address: &str, template: JobTemplate) -> super::PressPrint {
         route.press().expect("the press's route").clone(),
         grant(),
         Some(72.0),
-        vec![0],
+        vec![Some(0)],
         "one page".to_owned(),
         template,
     );
@@ -505,6 +557,56 @@ fn a_job_let_go_of_during_its_submission_is_left_to_print() {
     served.join().expect("the endpoint");
 }
 
+/// A stop ends an upload the printer has stopped taking: the printer is left with a request that has
+/// no end, which RFC 9112 section 8 makes an incomplete one, and nothing was sent (ADR 9868).
+///
+/// The printer reads the start of the request and no more until the job has ended, and the job is
+/// longer than what the connection holds, so nothing but the stop can end it within the minutes the
+/// upload is waited for.
+#[test]
+fn a_stop_ends_an_upload_that_stands_still() {
+    use std::io::Read as _;
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+    let port = listener.local_addr().expect("bound").port();
+    let (arrived, arriving) = mpsc::channel();
+    let (ended, over) = mpsc::channel::<()>();
+    let served = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("a connection");
+        let mut request = vec![0; 1024];
+        stream.read_exact(&mut request).expect("the request begins");
+        arrived.send(()).expect("the test is waiting");
+        over.recv().expect("the job ended");
+        // The client went away in the middle, which may reach this end as an error.
+        let _ = stream.read_to_end(&mut request);
+        request
+    });
+    let route = Route::of(
+        "test",
+        Printer::at(&format!("ipp://127.0.0.1:{port}/printers/test")).expect("an ipp address"),
+        Ok(pdf_in_colour()),
+    );
+    let recall = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let sending = super::Sending {
+        route: route.press().expect("the press's route").clone(),
+        grant: grant(),
+        title: "long".to_owned(),
+        template: JobTemplate::default(),
+        stop: Arc::default(),
+        recall: Arc::clone(&recall),
+    };
+    let sent = std::thread::spawn(move || {
+        sending.submitted(crate::print_submission::tests::past_the_buffers(), None)
+    });
+    arriving.recv().expect("the upload reached the printer");
+    recall.store(true, std::sync::atomic::Ordering::Relaxed);
+    let sent = sent.join().expect("the job's thread");
+    assert!(matches!(sent, Sent::Stopped), "{sent:?}");
+    ended.send(()).expect("the printer is waiting");
+    let request = served.join().expect("the endpoint");
+    assert!(!request.ends_with(b"0\r\n\r\n"), "the request was finished");
+}
+
 /// A stop pressed once the queue has answered, and before the window has read that answer, is too
 /// late to stop anything, and the last word says so by the job's number.
 #[test]
@@ -595,7 +697,7 @@ fn a_press_print_of_crossed_pages_spools_them_in_the_press_s_colourants_and_send
         route.press().expect("the press's route").clone(),
         grant(),
         Some(72.0),
-        vec![0],
+        vec![Some(0)],
         "crossed".to_owned(),
         JobTemplate::default(),
     );
@@ -652,7 +754,7 @@ fn a_press_print_whose_crossed_page_is_missing_or_whose_worker_is_gone_sends_not
             press.clone(),
             grant(),
             Some(72.0),
-            vec![0, 1],
+            vec![Some(0), Some(1)],
             "nothing".to_owned(),
             JobTemplate::default(),
         )
@@ -739,6 +841,108 @@ fn a_job_with_no_dialogue_asks_for_its_pages_own_paper() {
             None => assert_eq!(said, None),
         }
     }
+}
+
+/// The question put before a job and the job itself decide its paper by one function, so the
+/// sentence a person said yes to is the one the job ends with. A printer that always scales is said
+/// to scale, is asked for the pages' own paper, on which a page keeps its size best, and is not told
+/// to leave a page's size alone, which it said it cannot do (ADR 9865).
+#[test]
+fn the_question_before_a_job_names_what_the_job_then_asks() {
+    const SCALES: &str = "test scales every page to its paper: it is asked for paper of the pages' \
+                          own size, on which a page may still print a little smaller than it is";
+    let a4 = (595.28_f32, 841.89_f32);
+    let a3 = (841.89_f32, 1190.55_f32);
+    let mut lists_a4 = pdf_in_colour();
+    lists_a4.paper.sizes = vec![paper_named(21_000, 29_700)];
+    let mut scales = pdf_in_colour();
+    scales.paper.scalings = vec!["auto".to_owned(), "fit".to_owned()];
+    let cut = "each page prints at its own size on the paper the printer is set to, and what does \
+               not fit it is cut";
+    let resized = "this printer scales every page to the paper it is set to, so a page may print \
+                  larger or smaller than it is";
+    let several = "no paper is asked of test: its pages are of several sizes, and the press's route \
+                   asks for one paper a job";
+    let unlisted = "no paper is asked of test: this printer does not list paper of the size the job \
+                    needs";
+    for (accepts, sizes, paper, says) in [
+        (pdf_in_colour(), vec![a4, a4], true, ""),
+        (
+            pdf_in_colour(),
+            vec![a4, a3],
+            false,
+            format!("{several}; {cut}").as_str(),
+        ),
+        (
+            lists_a4,
+            vec![a3],
+            false,
+            format!("{unlisted}; {cut}").as_str(),
+        ),
+        (scales.clone(), vec![a4], true, SCALES),
+        (
+            scales.clone(),
+            vec![a4, a3],
+            false,
+            format!("{several}; {resized}").as_str(),
+        ),
+    ] {
+        let route = Route::of("test", somewhere(), Ok(accepts));
+        let press = route.press().expect("the press's route").clone();
+        let asked = press.pages_paper(
+            sizes
+                .iter()
+                .map(|&(width, height)| pdf_render::Size::new(width, height)),
+        );
+        let sending = |paper| super::Sending {
+            route: press.clone(),
+            grant: grant(),
+            title: "paper".to_owned(),
+            template: JobTemplate {
+                paper,
+                ..JobTemplate::default()
+            },
+            stop: Arc::default(),
+            recall: Arc::default(),
+        };
+        // Of a window that did not ask before the job, and of one that did.
+        for sending in [sending(None), sending(asked.paper.clone())] {
+            assert_eq!(
+                sending.paper(&sizes),
+                (asked.paper.clone(), asked.owed.clone())
+            );
+        }
+        let owed = asked.owed.as_deref().unwrap_or_default();
+        assert_eq!((asked.paper.is_some(), owed), (paper, says));
+    }
+
+    let (sender, received) = mpsc::channel();
+    let (address, served) = endpoint(1, move |request| {
+        sender.send(request.to_vec()).expect("the test is waiting");
+        response(request, 0x0000, &[])
+    });
+    let printer = Printer::at(&address).expect("an ipp address");
+    let route = Route::of("test", printer, Ok(scales));
+    let mut print = super::PressPrint::start_job(
+        route.press().expect("the press's route").clone(),
+        grant(),
+        Some(72.0),
+        vec![Some(0)],
+        "scaled".to_owned(),
+        JobTemplate::default(),
+    );
+    assert!(matches!(
+        print.wait(Duration::ZERO),
+        super::Progress::Next(0)
+    ));
+    print.drawn(drawn(0, "drawn"), None);
+    let (notes, _) = ended(&mut print);
+    served.join().expect("the endpoint");
+    assert!(notes.contains(&SCALES.to_owned()), "{notes:?}");
+    let request = received.recv().expect("the submission");
+    let holds = |part: &[u8]| request.windows(part.len()).any(|window| window == part);
+    assert!(holds(b"media-col"), "the pages' own paper is asked for");
+    assert!(!holds(b"print-scaling"), "nothing it said it cannot do");
 }
 
 /// A page on its side is turned upright in the spool the printer is sent, whose paper is asked for

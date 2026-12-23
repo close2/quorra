@@ -199,7 +199,7 @@ impl ViewState {
             popups_opened,
         } = in_file;
         *edited != self.edited
-            || *imported != self.imported
+            || !self.imports_are_written_as(imported)
             || *reset != self.reset
             || *appended != self.appended
             || *served != self.served
@@ -213,5 +213,19 @@ impl ViewState {
             || *one_widget != self.scripting.one_widget
             || *annotations_hidden != self.scripting.annotations.hidden
             || *popups_opened != self.written_windows()
+    }
+
+    /// Whether a save would write of the imports what it wrote of `in_file`, the values entered
+    /// being the same: the value of a field somebody entered one into is written by that entry and
+    /// not by the import kept under it (ADR 9861).
+    fn imports_are_written_as(&self, in_file: &BTreeMap<ObjectId, Import>) -> bool {
+        let in_both = self.imported.keys().chain(in_file.keys());
+        in_both.into_iter().all(|widget| {
+            Import::written_alike(
+                self.imported.get(widget),
+                in_file.get(widget),
+                self.edited.contains_key(widget),
+            )
+        })
     }
 }

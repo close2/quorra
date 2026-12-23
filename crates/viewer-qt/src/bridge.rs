@@ -718,20 +718,38 @@ pub mod ffi {
         landscape: bool,
     }
 
-    /// Where one page of a job goes (`viewer_host::printing::Place`, ADR 9683).
+    /// How a job's pages are laid out (`viewer_host::printing::Arrangement`, ADR 9864).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    struct QtPrintArrangement {
+        /// Which of the pages chosen print, by their numbers in the document: 0 all, 1 the odd
+        /// ones, 2 the even ones.
+        set: u8,
+        /// How many pages this program draws on one page of the spool: 1, 2 or 4.
+        per_sheet: u8,
+        /// How many of the spool's pages the print system puts on one side of the paper.
+        on_a_side: usize,
+        /// Whether the paper is printed on both sides.
+        two_sided: bool,
+        /// Whether the last sheet prints first.
+        last_first: bool,
+    }
+
+    /// Where one page of a job goes (`viewer_host::printing::Place`, ADR 9864).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     struct QtPrintPlace {
-        /// The page, zero-based.
+        /// The page, zero-based; 0 where the place is blank.
         page: usize,
-        /// Its cell on the sheet, zero-based; the first starts a new sheet.
+        /// Its cell, zero-based; the first starts a new page of the spool.
         index: usize,
+        /// Whether this is a page of the spool with nothing on it.
+        blank: bool,
     }
 
     /// What the dialogue settled on, for a job on the press's route (ADR 8958).
     #[derive(Debug, Clone)]
     struct QtPressJob {
-        /// The pages, zero-based, in the order they print.
-        pages: Vec<usize>,
+        /// The pages in the order they print, one to a page of the spool.
+        pages: Vec<QtPrintPlace>,
         /// The printer's resolution, in dots per inch.
         dpi: f32,
         /// How many copies.
@@ -1066,7 +1084,7 @@ pub mod ffi {
             scaling: u8,
             per_sheet: u8,
         ) -> Vec<QtPrintCell>;
-        /// ADR 4337 point 5 over the chosen `pages` (zero-based): the losses counted and the
+        /// ADR 4337 point 5 over the `pages` the job prints (zero-based, in any order): the losses counted and the
         /// reader's `--print-losses=` applied, before a page is drawn (ADR 4797).
         fn print_hold(self: &mut Host, pages: Vec<usize>) -> QtPrintHold;
         /// The person's answer to [`QtPrintHold`]'s question: `false` makes the job's last word
@@ -1086,17 +1104,18 @@ pub mod ffi {
         fn print_stop(self: &mut Host);
         /// The print system did not take page `page`, zero-based: the job ends there (ADR 9684).
         fn print_not_taken(self: &mut Host, page: usize);
-        /// The job is written to `file` rather than sent to a printer, which its last word says.
-        fn print_to_file(self: &mut Host, file: &str);
+        /// The job is written to `file` rather than sent to a printer, which its last word says, and
+        /// says of the pages that are not in it: `set` as [`QtPrintArrangement`]'s, and whether the
+        /// dialogue's "Pages" field `listed` some (ADR 9864).
+        fn print_to_file(self: &mut Host, file: &str, set: u8, listed: bool);
         /// How many pages of a job cut short the print system keeps, because it took no job back.
         fn print_kept(self: &mut Host, pages: usize);
-        /// The chosen `pages`, zero-based and in the document's order, as the job prints them:
-        /// `per_sheet` to a sheet, the last sheet first where `last_first` (ADR 9683).
+        /// The chosen `pages`, zero-based and in the document's order, as the spool of a job laid
+        /// out by `arrangement` holds them (ADR 9864).
         fn print_order(
             self: &Host,
             pages: &[usize],
-            per_sheet: u8,
-            last_first: bool,
+            arrangement: QtPrintArrangement,
         ) -> Vec<QtPrintPlace>;
         /// That page's pixels, row-major RGBA8 with no padding, as `QtFrame`'s are.
         fn print_page_pixels(self: &Host) -> &[u8];

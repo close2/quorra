@@ -306,9 +306,13 @@ impl Drop for Held {
     }
 }
 
-/// One message from the window to the job's thread: a page whose draw is over, with the press it
-/// names and its place in the backlog.
-struct Page(Box<PrintedSheet>, Option<PrintPress>, Held);
+/// One message from the window to the job's thread.
+enum Page {
+    /// A page whose draw is over, with the press it names and its place in the backlog.
+    Drawn(Box<PrintedSheet>, Option<PrintPress>, Held),
+    /// A side of the paper with nothing on it, which holds no pixels and so no place.
+    Blank,
+}
 
 /// What became of the job at the printer.
 #[derive(Debug)]
@@ -514,7 +518,12 @@ impl PressJob {
 
     /// A page whose draw is over, and the press its `Query::PrintPage` answer named.
     pub fn add(&self, sheet: PrintedSheet, press: Option<PrintPress>) {
-        self.hand(Page(Box::new(sheet), press, self.backlog.hold()));
+        self.hand(Page::Drawn(Box::new(sheet), press, self.backlog.hold()));
+    }
+
+    /// A side left blank after the pages added so far ([`crate::spool::Spool::add_blank_page`]).
+    pub fn add_blank(&self) {
+        self.hand(Page::Blank);
     }
 
     /// How many drawn pages the job holds: handed over and not yet spooled.
@@ -607,7 +616,10 @@ impl Sending {
             if self.stopped() {
                 break;
             }
-            let Page(sheet, press, held) = page;
+            let Page::Drawn(sheet, press, held) = page else {
+                job.add_blank();
+                continue;
+            };
             #[cfg(test)]
             let _open = self
                 .route
@@ -648,33 +660,32 @@ impl Sending {
     }
 
     /// The paper the job asks for: what its window settled, or its pages' own, from the extents
-    /// `sizes` they were spooled at. With none to ask for, the sentence that says so.
+    /// `sizes` they were spooled at; and what is to be said of how the pages then print.
     fn paper(&self, sizes: &[(f32, f32)]) -> (Option<JobPaper>, Option<String>) {
         if self.template.paper.is_some() {
-            return (self.template.paper.clone(), None);
+            return (self.template.paper.clone(), self.route.scales_the_pages());
         }
-        match paper::of_the_pages(&self.route.accepts, sizes) {
-            Ok(paper) => (Some(paper), None),
-            Err(why) => (None, Some(paper::not_asked(&self.route.queue, why))),
-        }
+        let own = self.route.paper_of(sizes.iter().copied());
+        (own.paper, own.owed)
     }
 
     /// The finished `spool`, handed to the printer on `paper`, and what it answered.
     ///
     /// Every page is placed at its own size, whoever started the job, so the printer is told not
-    /// to scale one.
+    /// to scale one, unless it said that it cannot be told (ADR 9865).
     fn submitted(&self, spool: Vec<u8>, paper: Option<JobPaper>) -> Sent {
         let template = JobTemplate {
             paper,
-            own_size: true,
+            own_size: self.route.accepts.paper.keeps_the_size(),
             ..self.template
         };
-        match self.route.printer.submit_with(
+        match self.route.printer.submit_unless(
             self.grant,
             &self.route.accepts,
             spool,
             &self.title,
             &template,
+            &self.recall,
         ) {
             // Asked again now that the printer has it: the submission of a long job takes long
             // enough to be stopped in.
@@ -687,6 +698,10 @@ impl Sending {
                 },
             },
             Ok(taken) => Sent::Job(taken),
+            // The printer did not get the job whole, and the reader no longer wants it.
+            Err(SubmissionError::Exchange(_)) if self.recall.load(Ordering::Relaxed) => {
+                Sent::Stopped
+            }
             Err(error) => Sent::Failed(error),
         }
     }
@@ -735,8 +750,8 @@ pub struct PressPrint {
     scale: f32,
     /// The transform and compensation every page is converted into its press under.
     rendering: Rendering,
-    /// The pages still to draw, zero-based, in order.
-    pages: std::collections::VecDeque<usize>,
+    /// What is still to go into the spool, in order: a page to draw, zero-based, or a blank one.
+    pages: std::collections::VecDeque<Option<usize>>,
     /// How many pages the job prints.
     of: usize,
     /// The page drawing, and the press its answer named.
@@ -754,20 +769,23 @@ pub struct PressPrint {
 }
 
 impl PressPrint {
-    /// A print of `pages`, zero-based, on `route`, under `grant`, at the printer's `dpi` where it
-    /// stated one: its pages drawn at [`PrintGrant::scale`] and sent as `title` with `template`.
+    /// A print of `pages` on `route`, under `grant`, at the printer's `dpi` where it stated one:
+    /// its pages drawn at [`PrintGrant::scale`] and sent as `title` with `template`.
+    ///
+    /// `pages` is the spool from its first page to its last, each a page of the document,
+    /// zero-based, or nothing for a side left blank ([`crate::printing::spooled`]).
     #[must_use]
     pub fn start_job(
         route: PressRoute,
         grant: PrintGrant,
         dpi: Option<f32>,
-        pages: Vec<usize>,
+        pages: Vec<Option<usize>>,
         title: String,
         template: JobTemplate,
     ) -> Self {
         let scale = grant.scale(dpi);
         let queue = route.queue.clone();
-        let of = pages.len();
+        let of = pages.iter().flatten().count();
         let rendering = Rendering::default();
         Self {
             queue,
@@ -797,7 +815,7 @@ impl PressPrint {
         self.rendering
     }
 
-    /// How many pages the job prints.
+    /// How many pages the job draws; a side left blank is none.
     #[must_use]
     pub fn of(&self) -> usize {
         self.of
@@ -863,12 +881,16 @@ impl PressPrint {
             }
         }
         if !self.closed {
+            while self.pages.front() == Some(&None) {
+                self.pages.pop_front();
+                self.job.add_blank();
+            }
             if self.pages.is_empty() {
                 self.closed = true;
                 self.job.send_off();
             } else if !self.job.room_within(within) {
                 return Progress::Waiting;
-            } else if let Some(index) = self.pages.pop_front() {
+            } else if let Some(index) = self.pages.pop_front().flatten() {
                 self.asked = Some(index);
                 return Progress::Next(index);
             }

@@ -645,8 +645,8 @@ fn form_dictionary(media_box: [f32; 4]) -> Dictionary {
 ///
 /// `None` for an annotation §12.5.3's `Hidden` or `NoView` keeps off the screen, for a `Popup`,
 /// whose display is its parent's open state rather than the page's (§12.5.6.14), and for one with
-/// no normal appearance stream: Table 170's `/N`, and where it is a dictionary of states, the one
-/// `/AS` names.
+/// no normal appearance stream. Which stream it is, `pdf_model::shown_appearance` answers, as it
+/// answers the page: a check box on by its value alone is on in the archive too.
 fn shown_appearance(document: &Document, annotation: &Dictionary) -> Option<(ObjectId, [f32; 6])> {
     let flags = document.get_key(annotation, "F").as_integer().unwrap_or(0);
     if flags & (HIDDEN | NO_VIEW) != 0 {
@@ -659,19 +659,9 @@ fn shown_appearance(document: &Document, annotation: &Dictionary) -> Option<(Obj
     {
         return None;
     }
-    let appearances = document.get_key(annotation, "AP");
-    let normal = appearances.as_dict()?.get("N")?;
-    let at = match normal.as_reference() {
-        Some(at) if document.get(at).as_stream().is_some() => at,
-        _ => {
-            let states = document.resolve(normal);
-            let state = document.get_key(annotation, "AS");
-            let state = state.as_name()?;
-            states.as_dict()?.get(state.as_str()?)?.as_reference()?
-        }
-    };
-    let stream = document.get(at);
-    let stream = stream.as_stream()?;
+    let (at, stream) = pdf_model::shown_appearance(document, annotation)?;
+    // §7.3.8 makes every stream an indirect object, so one with no number is none to name.
+    let at = at?;
     let matrix = pdf_model::appearance::placement(document, annotation, &stream.dict)?;
     Some((
         at,
@@ -701,6 +691,82 @@ mod tests {
             target_for(Target::Two(Level::A), Placement::Append),
             Target::Two(Level::A)
         );
+    }
+
+    /// ISO 32000-2 §12.7.5.2.3: a check box's `/V` "shall be used to select the appropriate
+    /// appearance from the appearance dictionary", and its `/AS` decides where the two differ. So a
+    /// box with no `/AS` comes across in the state its value names, its own or its field's, and in
+    /// the off state where the value names none it has.
+    #[test]
+    fn a_button_comes_across_in_the_state_its_page_shows() {
+        const STATES: &str = "/AP << /N << /On 7 0 R /Off 8 0 R >> >>";
+        let invoked = |field: &str, widget: &str| {
+            let form = |marks: &str| {
+                format!(
+                    "<< /Type /XObject /Subtype /Form /BBox [0 0 4 4] /Length {} >>\nstream\n\
+                     {marks}\nendstream",
+                    marks.len()
+                )
+            };
+            let derived = [
+                "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] >> >>".to_owned(),
+                "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] /Contents 4 0 R /Resources << \
+                 >> /Annots [6 0 R] >>"
+                    .to_owned(),
+                "<< /Length 0 >>\nstream\n\nendstream".to_owned(),
+                format!("<< /FT /Btn /T (box) /Kids [6 0 R] {field} >>"),
+                format!(
+                    "<< /Type /Annot /Subtype /Widget /Parent 5 0 R /Rect [1 1 5 5] {STATES} \
+                     {widget} >>"
+                ),
+                form("on"),
+                form("off"),
+            ];
+            let mut bytes = b"%PDF-1.7\n".to_vec();
+            for (number, object) in (1_u32..).zip(&derived) {
+                bytes.extend_from_slice(format!("{number} 0 obj\n{object}\nendobj\n").as_bytes());
+            }
+            bytes.extend_from_slice(b"trailer\n<< /Root 1 0 R >>\n%%EOF\n");
+            let source = crate::counted::file_of(&[
+                b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+                b"<< /Type /Pages /Kids [] /Count 0 >>".to_vec(),
+            ]);
+            let mut spare = Spare { next: 100 };
+            let imported = import_pages(&source, &bytes, Limits::DEFAULT, 4, &mut spare)
+                .expect("one page comes across");
+            let written = |at: ObjectId| {
+                imported
+                    .written
+                    .iter()
+                    .find(|(id, _)| *id == at)
+                    .and_then(|(_, object)| object.as_stream().cloned())
+            };
+            let wrapper = written(imported.pages[0].appearance).expect("the page's form");
+            let resources = wrapper.dict.get("Resources").and_then(Object::as_dict);
+            let xobjects = resources
+                .and_then(|resources| resources.get("XObject"))
+                .and_then(Object::as_dict)
+                .expect("the forms it invokes");
+            xobjects
+                .get("DerivedAnnotation0")
+                .and_then(Object::as_reference)
+                .and_then(written)
+                .map(|form| String::from_utf8_lossy(&form.data).trim().to_owned())
+        };
+        for (field, widget, shown) in [
+            ("/V /On", "", "on"),
+            ("/V /On", "/AS /Off", "off"),
+            ("/V /Off", "/AS /On", "on"),
+            ("/V /Other", "", "off"),
+            ("", "", "off"),
+        ] {
+            assert_eq!(
+                invoked(field, widget).as_deref(),
+                Some(shown),
+                "{field} {widget}"
+            );
+        }
     }
 
     /// ISO 32000-2 §8.11.2.2 lets a membership dictionary stand wherever optional content is

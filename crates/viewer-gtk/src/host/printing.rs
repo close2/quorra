@@ -54,8 +54,9 @@ pub(crate) trait PrintingWindow {
 pub(crate) struct PressChosen {
     /// The queue, and what it said it takes.
     pub(crate) route: viewer_host::print_route::PressRoute,
-    /// The pages, zero-based, in the order they print.
-    pub(crate) pages: Vec<usize>,
+    /// The spool from its first page to its last: the document's pages, zero-based, and nothing for
+    /// a side left blank (`viewer_host::printing::spooled`).
+    pub(crate) pages: Vec<Option<usize>>,
     /// The printer's resolution, where the settings state one.
     pub(crate) dpi: Option<f32>,
     /// The copies and sides the dialogue chose.
@@ -1425,10 +1426,17 @@ pub(crate) fn press_job_of(
     if copies > 1 && !settings.is_collate() {
         return Err(viewer_host::print_route::NOT_UNCOLLATED.to_owned());
     }
-    let mut pages = pages_in_settings(settings, page_count);
-    if settings.is_reverse() {
-        pages.reverse();
-    }
+    let pages: Vec<Option<usize>> = viewer_host::printing::spooled(
+        &pages_in_settings(settings, page_count),
+        viewer_host::printing::Arrangement {
+            two_sided: settings.duplex() != gtk4::PrintDuplex::Simplex,
+            last_first: settings.is_reverse(),
+            ..viewer_host::printing::Arrangement::default()
+        },
+    )
+    .into_iter()
+    .map(|place| place.page)
+    .collect();
     // GTK's CUPS backend keeps the tray's option under the queue's own name for it, and under
     // `default-source` for every backend.
     let tray = ["cups-InputSlot", "cups-media-source", "default-source"]
@@ -1438,7 +1446,7 @@ pub(crate) fn press_job_of(
         .paper(
             paper,
             tray.as_deref(),
-            pages.iter().filter_map(|&page| size_of(page)),
+            pages.iter().flatten().filter_map(|&page| size_of(page)),
         )
         .map_err(viewer_host::print_route::not_on_that_paper)?;
     let sides = match settings.duplex() {

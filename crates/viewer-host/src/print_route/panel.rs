@@ -469,9 +469,9 @@ impl Panel {
     /// said and the list back. `sizes` are the print extents of the job's pages, which settle the
     /// paper it asks for.
     ///
-    /// **A job that asks for no paper is a question whatever the level**, because what it may
-    /// cost, a page cut at the printer's edge, is known here and seen only on the paper: the
-    /// person decides before anything is sent (ADR 9680).
+    /// **A job whose pages may be cut or scaled is a question whatever the level**, because that is
+    /// known here and seen only on the paper: the person decides before anything is sent
+    /// (ADRs 9680, 9865).
     pub fn held(
         &mut self,
         route: PressRoute,
@@ -479,10 +479,10 @@ impl Panel {
         sizes: impl IntoIterator<Item = pdf_render::Size>,
     ) -> Option<PressRoute> {
         let paper = route.pages_paper(sizes);
-        self.job.template.paper = paper.as_ref().ok().cloned();
-        let held = match paper {
-            Ok(_) => held,
-            Err(why) => asked_of_the_paper(held, &why, route.queue()),
+        self.job.template.paper = paper.paper;
+        let held = match paper.owed {
+            None => held,
+            Some(why) => asked_of_the_paper(held, &why, route.queue()),
         };
         match held {
             Held::Print { said } => {

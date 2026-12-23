@@ -2708,32 +2708,61 @@ void MainWindow::runThePrintDialogue()
         return;
     }
 
+    // Which pages print is chosen here and by nobody after: a page set or a range left to the print
+    // system is counted over the spool, whose order is this job's own (ADR 9864).
+    const bool toAFile =
+        printer.outputFormat() == QPrinter::PdfFormat || !printer.outputFileName().isEmpty();
+    const PagesLeftToThePrintSystem left =
+        toAFile ? pagesTheDialogueShows(dialog) : takePagesFromPrintSystem(printer);
+    if (!left.taken || !left.legible) {
+        host_->print_finish();
+        say(left.taken
+                ? QStringLiteral("nothing was printed: the dialogue's list of pages names none")
+                : QStringLiteral("nothing was printed: this Qt keeps the choice of odd, even or "
+                                 "listed pages for the print system, which counts them in the "
+                                 "order they print"));
+        applyUpdates();
+        return;
+    }
     // The ranges the dialogue settled on, several where the document or the person named
     // several; none means the whole document.
-    const QPageRanges chosen = printer.pageRanges();
+    const QPageRanges chosen = left.ranges.isEmpty() ? printer.pageRanges() : left.ranges;
     rust::Vec<std::size_t> chosenPages;
     for (int page = 1; page <= pages; ++page) {
         if (chosen.isEmpty() || chosen.contains(page)) {
             chosenPages.push_back(static_cast<std::size_t>(page - 1));
         }
     }
-    if (chosenPages.empty()) {
+    // The one spool of this job, whichever route takes it, and each page's cell on its page of the
+    // spool, which starts at every cell numbered zero (ADR 9864).
+    QtPrintArrangement arrangement;
+    arrangement.set = left.set;
+    arrangement.per_sheet = upCount;
+    arrangement.on_a_side = pagesTheSystemPutsOnASide(printer);
+    arrangement.two_sided = printer.duplex() == QPrinter::DuplexLongSide ||
+        printer.duplex() == QPrinter::DuplexShortSide;
+    arrangement.last_first = printer.pageOrder() == QPrinter::LastPageFirst;
+    const rust::Slice<const std::size_t> chosenSlice(chosenPages.data(), chosenPages.size());
+    const rust::Vec<QtPrintPlace> places = host_->print_order(chosenSlice, arrangement);
+    if (places.empty()) {
         host_->print_finish();
-        say(QStringLiteral("nothing was printed: the document has no page in the range chosen"));
+        say(QStringLiteral("nothing was printed: the document has none of the pages chosen"));
         applyUpdates();
         return;
     }
-    // The one order this job's pages print in, whichever route takes them, and each page's cell on
-    // its sheet: a sheet starts at every cell numbered zero (ADR 9683).
-    const rust::Vec<QtPrintPlace> places = host_->print_order(
-        rust::Slice<const std::size_t>(chosenPages.data(), chosenPages.size()), upCount,
-        printer.pageOrder() == QPrinter::LastPageFirst);
+    rust::Vec<std::size_t> printed;
+    for (const QtPrintPlace& place : places) {
+        if (!place.blank) {
+            printed.push_back(place.page);
+        }
+    }
+    const std::size_t toDraw = printed.size();
 
     // ADR 4337 point 5, once the pages are known and before the first is drawn: the marks the job
     // would leave out are counted and the reader's level applied on the Rust side, by the one
     // decision every print route asks (viewer_host::printing::hold, ADR 4797). A question is put
     // here; a job declined or refused spools nothing, and print_finish's last word names its marks.
-    const QtPrintHold hold = host_->print_hold(chosenPages);
+    const QtPrintHold hold = host_->print_hold(printed);
     if (hold.verdict == 1) {
         QDialog question(this);
         question.setWindowTitle(text(hold.title));
@@ -2774,12 +2803,10 @@ void MainWindow::runThePrintDialogue()
     if (press->isChecked() && printer.outputFormat() == QPrinter::NativeFormat &&
         printer.outputFileName().isEmpty()) {
         QtPressJob pressed;
-        // One page a sheet on this route, whatever the arrangement above was.
-        for (const QtPrintPlace& place :
-             host_->print_order(rust::Slice<const std::size_t>(chosenPages.data(), chosenPages.size()), 1,
-                                printer.pageOrder() == QPrinter::LastPageFirst)) {
-            pressed.pages.push_back(place.page);
-        }
+        // One page a side on this route, whatever the arrangement above was.
+        QtPrintArrangement single = arrangement;
+        single.per_sheet = 1;
+        pressed.pages = host_->print_order(chosenSlice, single);
         pressed.dpi = resolution;
         pressed.copies = printer.copyCount();
         pressed.duplex = -1;
@@ -2800,7 +2827,7 @@ void MainWindow::runThePrintDialogue()
         pressed.by_page_size = byPageSize;
         pressed.paper_width = paperWidth;
         pressed.paper_height = paperHeight;
-        // Even or odd pages, several pages a sheet and the tray are choices Qt's dialogue makes on
+        // Several pages a sheet and the tray are choices Qt's dialogue makes on
         // its own tabs and keeps as options for the print system, names and values in turn. No
         // public accessor answers them (ADR 9680).
         for (const QString& word : chosenPrintSystemOptions(printer)) {
@@ -2860,15 +2887,16 @@ void MainWindow::runThePrintDialogue()
 
     // A job written to a file is spoken of as a file: no printer has it, and there is no queue to
     // cancel it in.
-    if (printer.outputFormat() == QPrinter::PdfFormat || !printer.outputFileName().isEmpty()) {
+    if (toAFile) {
         const QByteArray file = printer.outputFileName().toUtf8();
-        host_->print_to_file(rust::Str(file.constData(), static_cast<std::size_t>(file.size())));
+        host_->print_to_file(rust::Str(file.constData(), static_cast<std::size_t>(file.size())),
+                             left.set, !left.ranges.isEmpty());
     }
     // Points to the printer's own dots, which is the only unit conversion in this function:
     // `setFullPage` put the painter's origin at the paper's top-left corner, and a cell's origin
     // is its *lower*-left one because that is where ISO 32000-2 §8.3.2.3 puts an origin.
     const qreal perPoint = static_cast<qreal>(printer.resolution()) / 72.0;
-    const int toPrint = static_cast<int>(places.size());
+    const int toPrint = static_cast<int>(toDraw);
     // Each page is drawn on a thread of its own and this loop turns while it draws, so the window
     // repaints and the reader has a cancel: a page at a printer's resolution can draw for seconds,
     // and on this thread it would take the window with it (ADR 0668's argument; review 2392-Q04,
@@ -2887,7 +2915,20 @@ void MainWindow::runThePrintDialogue()
     QPainter painter;
     bool whole = true;
     int painted = 0;
+    // The last page drawn, zero-based, which is the one a side left blank stands behind.
+    std::size_t before = places[0].page;
     for (const QtPrintPlace& place : places) {
+        // The blank back of a leaf: a sheet asked for and nothing painted on it. It never comes
+        // first, so the painter is active and the layout is its front's.
+        if (place.blank) {
+            if (!leaveASideBlank(printer)) {
+                host_->print_not_taken(before);
+                whole = false;
+                break;
+            }
+            continue;
+        }
+        before = place.page;
         const QRectF ownPaper = byPageSize ? paperFor(place.page) : QRectF();
         progress.setLabelText(QStringLiteral("Drawing page %1 (%2 of %3) to print")
                                   .arg(place.page + 1).arg(painted + 1).arg(toPrint));

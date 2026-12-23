@@ -731,6 +731,104 @@ fn a_printer_that_lists_no_paper_is_asked_for_the_pages() {
     assert_eq!(trays_only.size(a3), None);
 }
 
+/// A spool longer than a loopback connection of this machine can hold between its two ends, so that
+/// a printer that does not read stops the upload whatever the machine is set to: the most each end
+/// may buffer, as Linux states it, and a mebibyte more.
+pub(crate) fn past_the_buffers() -> Vec<u8> {
+    let most = |name: &str| {
+        std::fs::read_to_string(format!("/proc/sys/net/ipv4/{name}"))
+            .ok()
+            .and_then(|three| three.split_whitespace().last()?.parse::<usize>().ok())
+            // Another system does not state it here; its own limits are a few mebibytes.
+            .unwrap_or(16 << 20)
+    };
+    vec![b' '; most("tcp_rmem") + most("tcp_wmem") + (1 << 20)]
+}
+
+/// The upload is waited for by its size, and no limit of the whole exchange stands beside its own:
+/// one would cut a job a printer takes no faster than it prints it, a minute in (ADR 9868).
+#[test]
+fn an_upload_is_waited_for_by_its_size() {
+    use std::time::Duration;
+    let usual = super::Patience::USUAL;
+    let minutes = |minutes: u64| Duration::from_secs(minutes * 60);
+    assert_eq!(usual.upload(0), minutes(5));
+    assert_eq!(usual.upload(32 * 1024), Duration::from_secs(301));
+    // A hundred mebibytes at 32 KiB a second are 3200 seconds.
+    assert_eq!(usual.upload(100 << 20), Duration::from_secs(3500));
+
+    let limits = usual.limits(minutes(58)).build().timeouts();
+    assert_eq!(limits.send_body, Some(minutes(58)));
+    assert_eq!((limits.global, limits.per_call), (None, None));
+    for step in [
+        limits.resolve,
+        limits.connect,
+        limits.send_request,
+        limits.recv_response,
+        limits.recv_body,
+    ] {
+        assert_eq!(step, Some(minutes(1)));
+    }
+}
+
+/// A printer that has stopped reading is not waited for as long as the job's size would allow, and
+/// what it has is no job. Nothing here is timed: the upload cannot end but by the limit.
+#[test]
+fn an_upload_a_printer_stops_reading_ends() {
+    static SHORT: super::Patience = super::Patience {
+        stall: std::time::Duration::from_millis(100),
+        // A rate that would have the upload waited for for days.
+        slowest: std::num::NonZeroU64::MIN,
+        ..super::Patience::USUAL
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+    let port = listener.local_addr().expect("bound").port();
+    let printer = Printer {
+        patience: &SHORT,
+        ..Printer::at(&format!("ipp://127.0.0.1:{port}/printers/test")).expect("an ipp address")
+    };
+    // The system takes the connection up on the listener's behalf, and nobody reads from it.
+    let refused = printer.submit(grant(), &pdf_in_colour(), past_the_buffers(), "stalled");
+    drop(listener);
+    let Err(SubmissionError::Exchange(why)) = refused else {
+        panic!("{refused:?}");
+    };
+    assert!(why.contains("has taken nothing for"), "{why}");
+}
+
+/// A recall ends an upload the printer has stopped taking, and it is the recall that ends it: the
+/// answer says so, where the limit it would else run into says that the printer took nothing.
+#[test]
+fn a_recall_ends_an_upload_that_stands_still() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+    let port = listener.local_addr().expect("bound").port();
+    let recalled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let recall = std::sync::Arc::clone(&recalled);
+    let served = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("a connection");
+        let mut start = [0; 1024];
+        std::io::Read::read_exact(&mut stream, &mut start).expect("the request begins");
+        recall.store(true, std::sync::atomic::Ordering::Relaxed);
+        // Held open and not read.
+        stream
+    });
+    let refused = Printer::at(&format!("ipp://127.0.0.1:{port}/printers/test"))
+        .expect("an ipp address")
+        .submit_unless(
+            grant(),
+            &pdf_in_colour(),
+            past_the_buffers(),
+            "recalled",
+            &super::JobTemplate::default(),
+            &recalled,
+        );
+    drop(served.join().expect("the endpoint"));
+    let Err(SubmissionError::Exchange(why)) = refused else {
+        panic!("{refused:?}");
+    };
+    assert!(why.contains("the job was stopped as it was sent"), "{why}");
+}
+
 /// The paper and the tray go as the members of one `media-col`, and a page's own size as
 /// `print-scaling` `none`, in the encoding RFC 8010 section 3.1.6 gives a collection.
 #[test]

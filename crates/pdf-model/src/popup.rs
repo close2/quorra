@@ -547,13 +547,10 @@ fn own_window(
     id: ObjectId,
     note: &Dictionary,
 ) -> Option<Popup> {
-    let document = seen.document;
-    if note.get("IRT").is_some()
-        || popup_through(seen, note).is_some()
-        || !crate::annotation::displayed(document, note, view.annotation(id))
-    {
+    if !has_its_own_window(seen, id, note) {
         return None;
     }
+    let document = seen.document;
     let mut window = read(seen, id, note)?;
     if let Some(open) = view.popup_opened(id) {
         window.open = open;
@@ -561,14 +558,6 @@ fn own_window(
     if let Some(text) = view.note_text(id) {
         window.rich = rich::note(document, note, Some(text));
         window.text = Some(text.to_owned());
-    }
-    if window.text.is_none()
-        && document
-            .get_key(note, "Subtype")
-            .as_name()
-            .is_some_and(|subtype| subtype.as_bytes() == b"FileAttachment")
-    {
-        return None;
     }
     window.rect = window_beside(window.rect, page.crop_box);
     Some(window)
@@ -649,7 +638,7 @@ fn thread_window(seen: Seen<'_>, annotation: &Dictionary) -> (Option<ObjectId>, 
         if let Some(above) = window_of(&node) {
             window = Some(above);
             found_at = hop;
-        } else if let Some(above) = above_id.filter(|_| states_its_own_window(document, &node)) {
+        } else if let Some(above) = above_id.filter(|&id| has_its_own_window(seen, id, &node)) {
             window = Some(above);
             found_at = hop;
         }
@@ -668,20 +657,39 @@ fn primary_with_its_own_window(seen: Seen<'_>, annotation: &Dictionary) -> Optio
     }
     seen.get(primary)
         .as_dict()
-        .is_some_and(|primary| states_its_own_window(seen.document, primary))
+        .is_some_and(|dict| has_its_own_window(seen, primary, dict))
         .then_some(primary)
 }
 
-/// Whether this annotation is one [`own_window`] gives a window of its own: a subtype
-/// [`opens_a_window`] names that states no `/IRT` and no `/Popup` (ADRs 1723, 2814), which a reply
-/// to it is threaded into (ADR 1727).
-fn states_its_own_window(document: &Document, annotation: &Dictionary) -> bool {
-    annotation.get("IRT").is_none()
-        && annotation.get("Popup").is_none()
-        && document
-            .get_key(annotation, "Subtype")
-            .as_name()
-            .is_some_and(|subtype| opens_a_window(subtype.as_bytes()))
+/// Whether the annotation `id`, whose dictionary is `annotation`, has the window [`own_window`]
+/// reads: a subtype [`opens_a_window`] names, stating no `/IRT` and no `/Popup` (ADRs 1723, 2814),
+/// shown on the page, with a rectangle to stand beside and, for a file attachment, words to show.
+///
+/// **The one answer for the window and for the replies threaded into it** (ADR 1727): a thread hung
+/// on a window the page does not have is one no click opens (ADR 9866).
+fn has_its_own_window(seen: Seen<'_>, id: ObjectId, annotation: &Dictionary) -> bool {
+    let document = seen.document;
+    let subtype = document.get_key(annotation, "Subtype");
+    let Some(subtype) = subtype.as_name().map(pdf_syntax::Name::as_bytes) else {
+        return false;
+    };
+    let states_a_popup = annotation
+        .get("Popup")
+        .and_then(pdf_syntax::Object::as_reference)
+        .is_some();
+    let has_words = || {
+        seen.view.and_then(|view| view.note_text(id)).is_some()
+            || text(document, annotation, "Contents").is_some()
+            || rich_text(document, annotation).is_some()
+    };
+    opens_a_window(subtype)
+        && annotation.get("IRT").is_none()
+        && !states_a_popup
+        && seen.view.is_none_or(|view| {
+            crate::annotation::displayed(document, annotation, view.annotation(id))
+        })
+        && rectangle(document, annotation).is_some()
+        && (subtype != b"FileAttachment" || has_words())
 }
 
 /// Whether this annotation is Table 172's *reply* rather than a group's subordinate.
@@ -960,6 +968,9 @@ pub fn retypable(document: &Document, view: &crate::view::ViewState, annotation:
 #[derive(Clone, Copy)]
 struct Seen<'a> {
     document: &'a Document,
+    /// What a person sees of it, where the caller holds a view; without one every annotation is
+    /// taken as shown, with the text the file states.
+    view: Option<&'a crate::view::ViewState>,
     added: &'a [crate::view::Added],
 }
 
@@ -968,6 +979,7 @@ impl<'a> Seen<'a> {
     fn file(document: &'a Document) -> Self {
         Self {
             document,
+            view: None,
             added: &[],
         }
     }
@@ -976,6 +988,7 @@ impl<'a> Seen<'a> {
     fn of(document: &'a Document, view: &'a crate::view::ViewState) -> Self {
         Self {
             document,
+            view: Some(view),
             added: view.additions(),
         }
     }

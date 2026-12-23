@@ -421,8 +421,8 @@ fn lay_out_stored_values(
 /// `/AP` stating that one stream; `None` for an annotation that is no visible widget, or that
 /// draws no stored stream.
 ///
-/// §12.5.5's Table 170 lets `/N` be a subdictionary of states, of which Table 166's `/AS` selects
-/// one by its name's bytes (§7.3.5), and the window lays a value out in the stream so selected.
+/// §12.5.5's Table 170 lets `/N` be a subdictionary of states, and the window lays a value out in
+/// the stream of the one it shows, which `pdf_model::shown_appearance` answers.
 /// A `/Rect` of no extent shows nothing whatever the stream draws (§12.5.5's scale onto it), so a
 /// widget stating one has nothing to be laid out.
 fn stored_as_drawn(document: &Document, dict: &Dictionary) -> Option<(Dictionary, Object)> {
@@ -444,16 +444,8 @@ fn stored_as_drawn(document: &Document, dict: &Dictionary) -> Option<(Dictionary
             return None;
         }
     }
-    let stated = document
-        .get_key(dict, "AP")
-        .as_dict()
-        .and_then(|appearance| appearance.get("N").cloned())?;
-    let mut stored = document.resolve(&stated);
-    if let Object::Dictionary(states) = &stored {
-        let state = document.get_key(dict, "AS").as_name().cloned()?;
-        stored = document.resolve(states.get_by_name(&state)?);
-    }
-    stored.as_stream()?;
+    let (_, stream) = pdf_model::shown_appearance(document, dict)?;
+    let stored = Object::Stream(stream);
     let mut appearance = Dictionary::new();
     appearance.insert(Name::new(&b"N"[..]), stored.clone());
     let mut widget = dict.clone();

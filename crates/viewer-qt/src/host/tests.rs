@@ -1221,7 +1221,7 @@ fn a_job_written_to_a_file_is_spoken_of_as_a_file() {
         host.key(0x50, true, false);
         assert!(host.take_update().print_dialogue, "the grant asks for one");
         host.print_paper(595.0, 842.0, 72.0, 1, 1);
-        host.print_to_file("/tmp/a.pdf");
+        host.print_to_file("/tmp/a.pdf", 0, false);
         assert_ne!(printed_page(&mut host, 0), vec![0, 0], "the page drew");
         if let Some(kept) = kept {
             host.print_not_taken(0);
@@ -1229,6 +1229,31 @@ fn a_job_written_to_a_file_is_spoken_of_as_a_file() {
         }
         host.print_finish();
         assert_eq!(host.status(), says);
+    }
+}
+
+/// A file that has only the odd, even or listed pages is said to have them alone (ADR 9864).
+#[test]
+fn a_file_with_some_of_the_pages_is_said_to_have_those_alone() {
+    for (set, listed, only) in [
+        (1, false, "the odd pages"),
+        (2, false, "the even pages"),
+        (0, true, "the listed pages"),
+        (2, true, "the even ones of the listed pages"),
+    ] {
+        let mut host = opened_under(&committed(), viewer_core::RestrictionLevel::Off);
+        host.key(0x50, true, false);
+        assert!(host.take_update().print_dialogue, "the grant asks for one");
+        host.print_paper(595.0, 842.0, 72.0, 1, 1);
+        host.print_to_file("/tmp/a.pdf", set, listed);
+        assert_ne!(printed_page(&mut host, 0), vec![0, 0], "the page drew");
+        host.print_finish();
+        assert_eq!(
+            host.status(),
+            format!(
+                "the print job was written to /tmp/a.pdf: {only} alone, as the dialogue showed"
+            )
+        );
     }
 }
 
@@ -1249,6 +1274,36 @@ fn a_stop_after_a_page_was_drawn_is_not_a_job_that_was_sent() {
     );
 }
 
+/// Four pages, the last first and only the odd ones, are pages 3 and 1: the set names the document's
+/// numbers and not the places of a reversed spool, whose odd ones are pages 4 and 2. On both sides
+/// of the paper three pages are page 3 with a blank back, then 1 and 2 (ADR 9864).
+#[test]
+fn the_window_s_spool_is_the_one_order_of_the_pages_chosen() {
+    let host = opened_under(&committed(), viewer_core::RestrictionLevel::Off);
+    let spool = |pages: &[usize], set: u8, two_sided: bool| {
+        host.print_order(
+            pages,
+            crate::bridge::ffi::QtPrintArrangement {
+                set,
+                per_sheet: 1,
+                on_a_side: 1,
+                two_sided,
+                last_first: true,
+            },
+        )
+        .into_iter()
+        .map(|place| (place.page, place.blank))
+        .collect::<Vec<_>>()
+    };
+    let four = [0, 1, 2, 3];
+    assert_eq!(spool(&four, 1, false), [(2, false), (0, false)]);
+    assert_eq!(spool(&four, 2, false), [(3, false), (1, false)]);
+    assert_eq!(
+        spool(&[0, 1, 2], 0, true),
+        [(2, false), (0, true), (0, false), (1, false)]
+    );
+}
+
 /// What Qt's own tabs chose and the press's route does not carry sends the job through the
 /// `QPrinter`, with the sentence the GTK window says for the same choice, before the queue is
 /// asked anything (ADR 8958). No printer is reached: the last case, which the route would carry,
@@ -1261,7 +1316,11 @@ fn the_press_s_route_refuses_the_choices_qt_s_own_tabs_make() {
     assert!(host.take_update().print_dialogue, "the grant asks for one");
     let mut said = |options: &[&str], copies: i32| {
         let job = crate::bridge::ffi::QtPressJob {
-            pages: vec![0],
+            pages: vec![crate::bridge::ffi::QtPrintPlace {
+                page: 0,
+                index: 0,
+                blank: false,
+            }],
             dpi: 300.0,
             copies,
             duplex: 0,

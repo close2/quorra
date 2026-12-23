@@ -4,8 +4,12 @@
 //! headers, so nothing but the installed Qt can say that it is still the right one: were it to
 //! change, a job of the odd pages alone would print every page on the press's route with no word
 //! said. A small program built against that Qt chooses the odd pages through the function Qt's own
-//! dialogue calls, and reads them back through the header the window reads them with. No dialogue,
-//! no display and no printer: Qt's `offscreen` platform, and a loopback endpoint standing in for
+//! dialogue calls, and reads them back through the header the window reads them with. It then takes
+//! the choice of pages out of those options as the window does, which holds only where the engine
+//! keeps the list it is given back (ADR 9864). It chooses pages on Qt's own dialogue and then a file
+//! in the queue's place, which leaves the choice on the dialogue alone; and it prints a side with
+//! nothing on it, which has to be a page of what is printed. No
+//! display and no printer: Qt's `offscreen` platform, and a loopback endpoint standing in for
 //! CUPS with one queue, which is sent no job.
 #![cfg(all(unix, qt_print_support))]
 #![expect(
@@ -127,6 +131,17 @@ fn installed(what: &str) -> PathBuf {
     PathBuf::from(String::from_utf8_lossy(&answer.stdout).trim())
 }
 
+/// Whether page `index` has a mark on it, as this program draws it.
+fn marks(
+    document: &pdf_syntax::Document,
+    pages: &pdf_model::page::Pages<'_>,
+    index: usize,
+) -> bool {
+    let page = pages.get(index).expect("a page of the document");
+    let drawn = pdf_model::interpret(document, &page);
+    !drawn.display_list.commands().is_empty()
+}
+
 #[test]
 fn the_page_set_qt_s_dialogue_chooses_is_the_one_this_host_reads() {
     let plugins = installed("QT_INSTALL_PLUGINS").join("printsupport");
@@ -177,7 +192,15 @@ fn the_page_set_qt_s_dialogue_chooses_is_the_one_this_host_reads() {
             std::thread::spawn(move || drop(serve(stream, port)));
         }
     });
+    let blank = scratch.join("blank-side.pdf");
+    let chosen = scratch.join("chosen.pdf");
+    // Qt's dialogue asks before it writes over a file, and nobody is there to answer.
+    if chosen.exists() {
+        std::fs::remove_file(&chosen).expect("the file of an earlier run");
+    }
     let ran = Command::new(&program)
+        .arg(&chosen)
+        .arg(&blank)
         .env("QT_QPA_PLATFORM", "offscreen")
         .env("CUPS_SERVER", format!("127.0.0.1:{port}"))
         // No lpoptions, and so no queue, of the person running the test.
@@ -197,4 +220,29 @@ fn the_page_set_qt_s_dialogue_chooses_is_the_one_this_host_reads() {
         words.chunks(2).any(|pair| pair == ["page-set", "odd"]),
         "the key the window reads answers {words:?}"
     );
+    let took: Vec<&str> = words
+        .iter()
+        .copied()
+        .filter(|line| line.contains(": "))
+        .collect();
+    assert_eq!(
+        took,
+        [
+            "odd of every page: set 1, pages , taken, keeps ",
+            "nothing chosen: set 0, pages , taken, keeps ",
+            "odd of pages 2 to 5: set 1, pages , taken, keeps ",
+            "listed pages: set 0, pages 1,3-4, taken, keeps number-up 4",
+            "on a side: 4",
+            // Qt's engine for a file has no options, and its dialogue still shows the choice.
+            "a file: set 1, pages 2,4-7, options ",
+            "a list that names none: not read",
+        ]
+    );
+    let printed = std::fs::read(&blank).expect("the file with a blank side");
+    let document = pdf_syntax::Document::open(printed).expect("Qt wrote a PDF");
+    let pages = pdf_model::page::Pages::new(&document);
+    let marked: Vec<bool> = (0..pages.len())
+        .map(|index| marks(&document, &pages, index))
+        .collect();
+    assert_eq!(marked, [true, false, true], "a sheet's back is left blank");
 }

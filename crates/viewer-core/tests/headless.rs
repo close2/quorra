@@ -8663,6 +8663,100 @@ fn a_note_is_retyped_through_its_window_and_saved_as_its_contents() {
     );
 }
 
+/// A 300×300 page carrying `head` as object 5, a text note replying to it as object 6 with a popup
+/// of its own, 7, and a popup of `head`'s as object 8 whose `/F` hides it.
+fn with_a_reply_to(head: &str) -> Vec<u8> {
+    use std::fmt::Write as _;
+
+    let body = format!(
+        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
+         2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
+         3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] \
+         /Resources << >> /Contents 4 0 R /Annots [5 0 R 6 0 R 7 0 R 8 0 R] >>\nendobj\n\
+         4 0 obj\n<< /Length 0 >>\nstream\n\nendstream\nendobj\n\
+         5 0 obj\n<< /Type /Annot /Rect [10 10 60 60] {head} >>\nendobj\n\
+         6 0 obj\n<< /Type /Annot /Subtype /Text /Rect [40 260 60 280] \
+         /Contents (a reply) /IRT 5 0 R /RT /R /Popup 7 0 R >>\nendobj\n\
+         7 0 obj\n<< /Type /Annot /Subtype /Popup /Rect [70 160 200 250] /Parent 6 0 R >>\nendobj\n\
+         8 0 obj\n<< /Type /Annot /Subtype /Popup /Rect [70 10 200 90] /Parent 5 0 R /F 2 \
+         >>\nendobj\n"
+    );
+    let mut out = String::from("%PDF-1.7\n");
+    let mut offsets = Vec::new();
+    for object in body.split_inclusive("endobj\n") {
+        offsets.push(out.len());
+        out.push_str(object);
+    }
+    let xref_at = out.len();
+    let size = offsets.len().saturating_add(1);
+    let _ = writeln!(out, "xref\n0 {size}");
+    out.push_str("0000000000 65535 f \n");
+    for offset in &offsets {
+        let _ = writeln!(out, "{offset:010} 00000 n ");
+    }
+    let _ = write!(
+        out,
+        "trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref_at}\n%%EOF\n"
+    );
+    out.into_bytes()
+}
+
+/// §12.5.1: "When the user activates the annotation by clicking it, it exhibits its associated
+/// object, such as by opening a popup window displaying a text note". A reply's words are in its
+/// thread's window where the page shows one, and otherwise in the popup the reply states: a click
+/// opens whichever it is, and a second puts it away. What it answers has no window to share where
+/// it is a file with nothing written of it, an annotation that is hidden, or one whose own popup
+/// is (ADR 9866).
+#[test]
+fn a_click_on_a_reply_opens_the_window_its_words_are_in() {
+    let file = "/FS << /Type /Filespec /F (a.txt) >>";
+    for (head, window, text) in [
+        (format!("/Subtype /FileAttachment {file}"), 7, "a reply"),
+        (
+            "/Subtype /FreeText /DA (/Helv 12 Tf 0 g) /Contents (words)".to_owned(),
+            7,
+            "a reply",
+        ),
+        (
+            "/Subtype /Square /F 2 /Contents (words)".to_owned(),
+            7,
+            "a reply",
+        ),
+        (
+            "/Subtype /Square /Contents (words) /Popup 8 0 R".to_owned(),
+            7,
+            "a reply",
+        ),
+        (
+            format!("/Subtype /FileAttachment {file} /Contents (words)"),
+            5,
+            "words",
+        ),
+        ("/Subtype /Square /Contents (words)".to_owned(), 5, "words"),
+    ] {
+        let mut viewer = viewer_of(with_a_reply_to(&head));
+        assert_eq!(popup_windows(&viewer).len(), 0, "{head}");
+        let at = device_point(&viewer, [40.0, 260.0, 60.0, 280.0], 300.0);
+        let mut click = || {
+            for action in [PointerAction::Pressed, PointerAction::Released] {
+                viewer
+                    .handle(Command::Pointer { at, action })
+                    .for_each(drop);
+            }
+            popup_windows(&viewer)
+                .iter()
+                .map(|shown| (shown.annotation, shown.text.clone()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            click(),
+            [(pdf_syntax::ObjectId::new(window, 0), Some(text.to_owned()))],
+            "{head}"
+        );
+        assert!(click().is_empty(), "{head}");
+    }
+}
+
 /// §12.5.6.2 as Issue #90 corrects it, *When providing the Contents key, if separating text into
 /// paragraphs, a CARRIAGE RETURN (0Dh) shall be used and not, for example, a LINE FEED character
 /// (0Ah).* Whatever a window's editor hands back — a line feed, or a carriage return and line feed — the

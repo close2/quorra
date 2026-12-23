@@ -3091,6 +3091,281 @@ fn what_is_stated_of_a_field_above_others_is_what_those_below_inherit() {
     );
 }
 
+/// What happens to the text field `address.name` of a [`field_below_address`] document.
+#[derive(Debug, Clone, Copy)]
+enum Happens {
+    /// A person types a value.
+    Typed(&'static str),
+    /// A person clears the field.
+    Cleared,
+    /// A reset-form action resets every field (§12.7.6.3).
+    Reset,
+    /// An FDF of these `/Fields` is imported.
+    Imported(&'static str),
+}
+
+/// [`form`] with its text field a kid of a field `address` that states nothing, and `own` its own
+/// value entries.
+fn field_below_address(own: &str) -> Document {
+    let form = String::from_utf8(form()).expect("the fixture is ASCII");
+    let nested = form
+        .replace("/Fields [5 0 R 6 0 R]", "/Fields [8 0 R 6 0 R]")
+        .replace(
+            "/T (name) /V (stored) /DV (factory)",
+            &format!("/Parent 8 0 R /T (name) {own}"),
+        )
+        .replace(
+            "xref\n0",
+            "8 0 obj\n<< /T (address) /Kids [5 0 R] >>\nendobj\nxref\n0",
+        );
+    Document::open(rebuilt(&nested)).expect("the fixture is a valid PDF")
+}
+
+/// `step` done to `view`, and what an import said it did not do.
+fn happen(view: &mut ViewState, document: &Document, step: Happens) -> Vec<String> {
+    match step {
+        Happens::Typed(text) => {
+            let typed = Entered::Text(text.to_owned());
+            assert_eq!(view.set_field(document, "address.name", &typed), 1);
+        }
+        Happens::Cleared => {
+            let taken = view.set_field(document, "address.name", &Entered::Cleared);
+            assert_eq!(taken, 1);
+        }
+        Happens::Reset => {
+            view.perform(
+                document,
+                &pdf_model::action::Action::ResetForm(pdf_model::action::ResetForm {
+                    fields: None,
+                    exclude: false,
+                }),
+            );
+        }
+        Happens::Imported(fields) => {
+            let data = FormsData::read(&fdf(&format!("<< /Fields [ {fields} ] >>")))
+                .expect("an FDF catalog");
+            return view.import(document, &data).refused;
+        }
+    }
+    Vec::new()
+}
+
+/// **A value stated of a field above reaches a field below only while that field states none**, and
+/// what a person typed, a reset set or an earlier import gave is a value it states. §12.7.4.1: "if
+/// they are not explicitly specified for a given field, their values are taken from those of its
+/// parent in the field hierarchy". Each sequence is worked by hand from that sentence, §12.7.6.3's
+/// "it shall set the value of the V entry in the field dictionary to that of the DV entry" and "If
+/// no default value is defined for a field, its V entry shall be removed", and §12.7.8.3.2's
+/// replacement.
+///
+/// Every sequence is walked twice: in one view, and with the document saved and opened again after
+/// each step, which has to come to the same value because a save writes what the view shows.
+#[test]
+fn a_value_of_a_field_above_leaves_what_the_field_was_given() {
+    use Happens::{Cleared, Imported, Reset, Typed};
+    const ABOVE: Happens = Imported("<< /T (address) /V (above) >>");
+    const OWN: Happens = Imported("<< /T (address) /Kids [ << /T (name) /V (first) >> ] >>");
+    // The field's own entries, what happens, the value it then holds, and whether the last import
+    // had to say that a value given here stands.
+    let sequences: [(&str, &[Happens], &str, bool); 14] = [
+        ("/DV (factory)", &[ABOVE], "above", false),
+        ("/DV (factory)", &[Typed("typed"), ABOVE], "typed", true),
+        ("/DV (factory)", &[OWN, ABOVE], "first", true),
+        (
+            "/DV (factory)",
+            &[ABOVE, Typed("typed"), ABOVE],
+            "typed",
+            true,
+        ),
+        ("/DV (factory)", &[Typed("typed"), OWN], "first", false),
+        // A clear removes the field's /V, and the field inherits again.
+        (
+            "/DV (factory)",
+            &[Typed("typed"), Cleared, ABOVE],
+            "above",
+            false,
+        ),
+        // A reset sets /V to the /DV, which is then the field's own.
+        ("/DV (factory)", &[Reset, ABOVE], "factory", true),
+        (
+            "/DV (factory)",
+            &[Typed("typed"), Reset, ABOVE],
+            "factory",
+            true,
+        ),
+        // With no /DV it removes the /V, and the field inherits.
+        ("/V (stored)", &[Reset, ABOVE], "above", false),
+        (
+            "/V (stored)",
+            &[Reset, Typed("typed"), ABOVE],
+            "typed",
+            true,
+        ),
+        // One that finds the /DV there already changes nothing: the document states the value.
+        ("/V (kept) /DV (kept)", &[Reset, ABOVE], "kept", false),
+        ("/V (stored)", &[ABOVE], "stored", false),
+        // One file, the field's dictionary before the one above it: two statements of one file
+        // about two fields, and nothing given here to speak of.
+        (
+            "/DV (factory)",
+            &[Imported(
+                "<< /T (address) /Kids [ << /T (name) /V (first) >> ] >> \
+                 << /T (address) /V (above) >>",
+            )],
+            "first",
+            false,
+        ),
+        // The later dictionary is the field's own, so nothing is kept back from it.
+        (
+            "/DV (factory)",
+            &[
+                Typed("typed"),
+                Imported("<< /T (address) /V (above) /Kids [ << /T (name) /V (first) >> ] >>"),
+            ],
+            "first",
+            false,
+        ),
+    ];
+    let shows = |document: &Document, view: &ViewState, value: &str| {
+        let (text, _) = drawn(document, view);
+        let every = ["above", "typed", "first", "factory", "stored", "kept"];
+        let shown: Vec<_> = every.into_iter().filter(|one| text.contains(one)).collect();
+        assert_eq!(shown, [value], "{text:?}");
+    };
+    for (own, steps, value, keeps) in sequences {
+        println!("{own}: {steps:?}");
+        let document = field_below_address(own);
+        let mut view = ViewState::of(&document);
+        let mut said = Vec::new();
+        for step in steps {
+            said = happen(&mut view, &document, *step);
+        }
+        shows(&document, &view, value);
+        assert_eq!(said.len(), usize::from(keeps), "{said:?}");
+        assert!(
+            said.iter().all(|line| line.contains("address.name")),
+            "the field that kept its value is named: {said:?}"
+        );
+
+        let mut document = field_below_address(own);
+        for step in steps {
+            let mut view = ViewState::of(&document);
+            let _ = happen(&mut view, &document, *step);
+            let written = view.save(&document).expect("the view saves");
+            document = Document::open(written.bytes).expect("the saved file opens");
+        }
+        shows(&document, &ViewState::of(&document), value);
+    }
+}
+
+/// **The value of a field above is under what was typed, not lost to it.** An undo replays the edits
+/// over a view that forgot them all (`ViewState::clear_all_fields`), and a field nobody typed into
+/// inherits what the import stated of its parent. Each later import of the parent replaces the one
+/// under the typing, and the typing goes on standing.
+#[test]
+fn undoing_what_was_typed_leaves_the_field_inheriting_the_import() {
+    let document = field_below_address("");
+    let mut view = ViewState::of(&document);
+    let shows = |view: &ViewState, value: &str| {
+        let (text, _) = drawn(&document, view);
+        assert!(text.contains(value), "{value}: {text:?}");
+    };
+    happen(&mut view, &document, Happens::Typed("typed"));
+    for above in ["one", "two"] {
+        let data = FormsData::read(&fdf(&format!(
+            "<< /Fields [ << /T (address) /V ({above}) >> ] >>"
+        )))
+        .expect("an FDF catalog");
+        let outcome = view.import(&document, &data);
+        assert_eq!(outcome.widgets, 0, "no widget shows a new value");
+        assert_eq!(outcome.refused.len(), 1, "{:?}", outcome.refused);
+        shows(&view, "typed");
+    }
+    view.clear_all_fields();
+    shows(&view, "two");
+    // The same after a save: what is written is the typed value alone.
+    happen(&mut view, &document, Happens::Typed("again"));
+    let written = view.save(&document).expect("the view saves");
+    let saved = Document::open(written.bytes).expect("the saved file opens");
+    let (text, _) = drawn(&saved, &ViewState::of(&saved));
+    assert!(text.contains("again") && !text.contains("two"), "{text:?}");
+}
+
+/// **An import kept under what was typed is no unsaved work**: a save writes the typed value and
+/// nothing of it, so the file that has the one has all there is. Its flags are written, and so is
+/// the value once the typing is undone.
+#[test]
+fn an_import_under_what_was_typed_leaves_a_saved_document_saved() {
+    let document = field_below_address("");
+    let mut view = ViewState::of(&document);
+    happen(&mut view, &document, Happens::Typed("typed"));
+    view.mark_saved();
+    let written = view.save(&document).expect("the view saves").bytes;
+    let above = |entries: &str| format!("<< /Fields [ << /T (address) {entries} >> ] >>");
+    let import = |view: &mut ViewState, entries: &str| {
+        let data = FormsData::read(&fdf(&above(entries))).expect("an FDF catalog");
+        let _ = view.import(&document, &data);
+    };
+    import(&mut view, "/V (above)");
+    assert!(!view.unsaved(), "a save would change nothing");
+    assert_eq!(view.save(&document).expect("the view saves").bytes, written);
+
+    let mut undone = view.clone();
+    undone.clear_all_fields();
+    assert!(undone.unsaved(), "the file has the typed value");
+    undone.mark_saved();
+    import(&mut undone, "/V (other)");
+    assert!(undone.unsaved(), "the file has the first import's value");
+
+    import(&mut view, "/Ff 1");
+    assert!(view.unsaved(), "a save would write the flags");
+}
+
+/// **How near the widget a value was stated is remembered**: the field `address.home.name` takes
+/// what is stated of `address`, then what is stated of `address.home`, which is nearer; a later
+/// value of `address` does not reach past that one, and a later value of `address.home` replaces
+/// it. Table 226's `/Ff` is inherited by the same sentence and goes the same way.
+#[test]
+fn a_later_import_replaces_what_was_stated_as_near_the_field_and_not_nearer() {
+    let document = nested_form(
+        8,
+        9,
+        "8 0 obj\n<< /T (address) /Kids [9 0 R] >>\nendobj\n\
+         9 0 obj\n<< /Parent 8 0 R /T (home) /Kids [5 0 R] >>\nendobj\n",
+    );
+    let mut view = ViewState::of(&document);
+    let address = |entries: &str| format!("<< /T (address) {entries} >>");
+    let home = |entries: &str| address(&format!("/Kids [ << /T (home) {entries} >> ]"));
+    for (fields, value) in [
+        (address("/V (one)"), "one"),
+        (address("/V (two)"), "two"),
+        (home("/V (three)"), "three"),
+        (address("/V (four)"), "three"),
+        (home("/V (five)"), "five"),
+    ] {
+        let data =
+            FormsData::read(&fdf(&format!("<< /Fields [ {fields} ] >>"))).expect("an FDF catalog");
+        view.import(&document, &data);
+        let (text, _) = drawn(&document, &view);
+        assert!(text.contains(value), "{fields}: {text:?}");
+    }
+
+    let read_only = |view: &ViewState| view.field_read_only(&document, "address.home.name");
+    let mut view = ViewState::of(&document);
+    for (fields, locked) in [
+        (address("/SetFf 1"), true),
+        (address("/Ff 0"), false),
+        (home("/SetFf 1"), true),
+        (address("/Ff 0"), true),
+        (home("/Ff 0"), false),
+    ] {
+        let data =
+            FormsData::read(&fdf(&format!("<< /Fields [ {fields} ] >>"))).expect("an FDF catalog");
+        view.import(&document, &data);
+        assert_eq!(read_only(&view), locked, "{fields}");
+    }
+}
+
 /// **A field named by the empty string is a level of the name on both sides.** §12.7.4.2: "the
 /// fully qualified name shall be formed by appending the child field's partial name to the
 /// parent's fully qualified name, separated by a PERIOD". An FDF stating the document's own three
