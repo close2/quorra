@@ -513,14 +513,17 @@ impl Interpreter<'_> {
     /// covers the replacement, rather than whatever bytes of it its own readback once occupied —
     /// which would make what a selection or a caret finds there depend on how many spaces the cut
     /// text happened to hold (ADR 1515).
-    pub(in crate::content) fn push_replacement(&mut self, replacement: &str) {
+    ///
+    /// Those codes are the text layer's from `placed_from` on, which is how many it held when the
+    /// sequence opened: a code shown before it may stand at the same byte, where the sequence that
+    /// held it was replaced by nothing, and is no part of this one (ADR 9841).
+    pub(in crate::content) fn push_replacement(&mut self, replacement: &str, placed_from: usize) {
         let from = self.text.len();
         self.text.push_str(replacement);
         let to = self.text.len();
-        for placed in self.text_layer.iter_mut().rev() {
-            if placed.span.start < from {
-                break;
-            }
+        for placed in self.text_layer.iter_mut().skip(placed_from) {
+            #[cfg(test)]
+            super::super::marked::tests::look_at(1);
             placed.span = from..to;
         }
     }

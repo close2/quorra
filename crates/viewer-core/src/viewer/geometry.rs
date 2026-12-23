@@ -608,6 +608,18 @@ impl Viewer {
                         text.push_str(&between);
                         previous.bytes = previous.bytes.saturating_add(between.len());
                     }
+                    // An item the element's `/K` names later and the page drew earlier has no
+                    // readback before it that stands between the two here, so one space does where
+                    // neither brings whitespace, as in the element's name (`spoken`, ADR 9764):
+                    // the two are one text, and a caret walks what the name says.
+                    if span.start < written
+                        && !text.ends_with(char::is_whitespace)
+                        && !slice.starts_with(char::is_whitespace)
+                        && let Some(previous) = characters.last_mut()
+                    {
+                        text.push(' ');
+                        previous.bytes = previous.bytes.saturating_add(1);
+                    }
                     starts.push((text.len(), readback.languages.at(span.start, own)));
                     text.push_str(slice);
                     characters.push(crate::accessibility::Character {

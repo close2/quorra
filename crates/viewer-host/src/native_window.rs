@@ -665,6 +665,12 @@ impl WindowState {
         Self { refused, ..self }
     }
 
+    /// The file in `document`'s tab now, as the one that asks (ADR 9837).
+    #[must_use]
+    pub fn asker(&self, document: DocumentId) -> crate::asker::Asker {
+        self.pump.files().asker(document)
+    }
+
     /// Whether anything this window runs on a thread of its own is still out, so that the
     /// timer looking for it keeps running: a server's answer, a conversion, the trusted lists'
     /// refresh, a call to the desktop portal, or a sound being decoded or sounding.
@@ -834,8 +840,8 @@ pub trait NativeWindow {
     /// partial, then opened, declined or put to the person by the one policy three windows share
     /// — `CLAUDE.md`'s four levels over the act of starting another program on a string the
     /// *document* chose (ADRs 1079, 1155). What the toolkit owns is the dialogue.
-    fn follow_the_link(&mut self, uri: &str) {
-        requests::link(self, uri);
+    fn follow_the_link(&mut self, document: DocumentId, uri: &str) {
+        requests::link(self, document, uri);
     }
 
     /// §12.7.6.2's submission, composed by `viewer-core`; whether this machine transmits it is
@@ -855,13 +861,12 @@ pub trait NativeWindow {
     /// rather than read, under the level a submission is sent at (ADR 1527).
     fn needs_file(
         &mut self,
-        document: DocumentId,
-        purpose: Purpose,
+        wanted: viewer_core::Wanted,
         name: String,
         beside: bool,
         queue: &mut VecDeque<Command>,
     ) {
-        requests::needs_file(self, document, purpose, &name, beside, queue);
+        requests::needs_file(self, wanted, &name, beside, queue);
     }
 
     /// A signature policy's published copy, under the level the menu holds — the one answer
@@ -967,11 +972,14 @@ pub trait NativeWindow {
         document: DocumentId,
         operation: pdf_model::restriction::Operation,
         notes: &[String],
+        number: viewer_core::QuestionNumber,
     ) {
+        let asker = self.state().asker(document);
         self.ask(
             Asked::Restricted {
-                document,
+                asker,
                 operation,
+                number,
             },
             &crate::asked(operation, notes),
         );
@@ -979,9 +987,16 @@ pub trait NativeWindow {
 
     /// RFC 0008 section 6.3's one question per document before its scripts run, held as
     /// [`Asked::Scripts`] (ADR 1616).
-    fn ask_whether_to_run_scripts(&mut self, document: DocumentId, script: &str, first_line: &str) {
+    fn ask_whether_to_run_scripts(
+        &mut self,
+        document: DocumentId,
+        script: &str,
+        first_line: &str,
+        number: viewer_core::QuestionNumber,
+    ) {
+        let asker = self.state().asker(document);
         self.ask(
-            Asked::Scripts { document },
+            Asked::Scripts { asker, number },
             &crate::asked_to_run_scripts(script, first_line),
         );
     }
@@ -1031,7 +1046,10 @@ pub trait NativeWindow {
     /// [`Self::ask_for_a_script`] put, sent to the script; another document's script's question,
     /// which waited for the one dialogue, goes up next (ADR 9741).
     fn answer_the_script(&mut self, document: DocumentId, answer: viewer_core::ScriptAnswer) {
-        self.dispatch(Command::AnswerScript { document, answer });
+        // None where the question was withdrawn while its dialogue still stood: nothing waits.
+        if let Some(number) = self.state_mut().pump.take_script_up(document) {
+            self.dispatch(Command::AnswerScript { document, answer }.in_answer_to(number));
+        }
         crate::PresentationPump::put_up_what_was_held(self);
     }
 
@@ -1112,6 +1130,7 @@ pub trait NativeWindow {
                   Splitting it would lose the exhaustive match this method exists for"
     )]
     fn react(&mut self, event: Event, queue: &mut VecDeque<Command>) {
+        crate::presentation_pump::follow_the_files(self, &event);
         match event {
             Event::Opened { document, pages } => self.opened(document, pages, queue),
             Event::OpenFailed { document, reason } => self.open_failed(document, &reason),
@@ -1143,7 +1162,7 @@ pub trait NativeWindow {
                 ..
             } => self.turned(index, label.as_deref(), of, section.as_deref()),
             Event::NeedsRender(request) => self.needs_render(request),
-            Event::OpenUri { uri, .. } => self.follow_the_link(&uri),
+            Event::OpenUri { document, uri } => self.follow_the_link(document, &uri),
             Event::Submit {
                 document,
                 submission,
@@ -1153,7 +1172,15 @@ pub trait NativeWindow {
                 purpose,
                 name,
                 beside,
-            } => self.needs_file(document, purpose, name, beside, queue),
+                number,
+            } => {
+                let wanted = viewer_core::Wanted {
+                    document,
+                    purpose,
+                    number,
+                };
+                self.needs_file(wanted, name, beside, queue);
+            }
             Event::SignaturePoliciesPublished { document, policies } => {
                 self.fetch_policies(document, policies);
             }
@@ -1210,15 +1237,25 @@ pub trait NativeWindow {
                 document,
                 operation,
                 notes,
-            } => self.ask_whether_to_proceed(document, operation, &notes),
+                number,
+            } => self.ask_whether_to_proceed(document, operation, &notes, number),
             Event::AskingToRunScripts {
                 document,
                 script,
                 first_line,
-            } => self.ask_whether_to_run_scripts(document, &script, &first_line),
-            Event::ScriptAsking { document, question } => crate::PresentationPump::put_up(
+                number,
+            } => self.ask_whether_to_run_scripts(document, &script, &first_line, number),
+            Event::ScriptAsking {
+                document,
+                question,
+                number,
+            } => crate::PresentationPump::put_up(
                 self,
-                crate::question_queue::Held::Script { document, question },
+                crate::question_queue::Held::Script {
+                    document,
+                    question,
+                    number,
+                },
             ),
             // Withdrawn before anybody saw it, it leaves the hold and is said withdrawn as one on
             // the screen would be.
@@ -1229,6 +1266,7 @@ pub trait NativeWindow {
                 self.say(&crate::script_asks::withdrawn(&name));
             }
             Event::ScriptQuestionWithdrawn { document } => {
+                let _ = self.state_mut().pump.take_script_up(document);
                 self.withdraw_script_question(document);
                 crate::PresentationPump::put_up_what_was_held(self);
             }
@@ -1515,13 +1553,10 @@ pub trait NativeWindow {
             crate::Handing::Hand { handed, note } => {
                 self.hand_media_over(&label, &handed, note.as_ref());
             }
-            crate::Handing::Ask { handed, question } => self.ask(
-                Asked::Media {
-                    id: document,
-                    handed,
-                },
-                &question,
-            ),
+            crate::Handing::Ask { handed, question } => {
+                let asker = self.state().asker(document);
+                self.ask(Asked::Media { asker, handed }, &question);
+            }
             crate::Handing::Refuse(said) => self.tell(&said),
         }
     }
@@ -2030,8 +2065,8 @@ pub trait NativeWindow {
                     | crate::policy::Entering::Stay(said),
                 ) => self.tell(&said),
                 Some(crate::policy::Entering::Ask(question)) => {
-                    let document = self.state().documents.focused();
-                    self.ask(Asked::FullScreen { document }, &question);
+                    let asker = self.state().asker(self.state().documents.focused());
+                    self.ask(Asked::FullScreen { asker }, &question);
                 }
             }
         }
@@ -2868,13 +2903,7 @@ pub trait NativeWindow {
                     note,
                 } => {
                     self.speak(&note);
-                    self.dispatch(Command::Respond {
-                        document,
-                        answers,
-                        source: url,
-                        format,
-                        bytes,
-                    });
+                    self.dispatch(answers.respond(document, url, format, bytes));
                 }
                 crate::submit::Reply::Document { bytes, mut note } => {
                     match crate::submit::keep_answer(&bytes) {
@@ -2895,7 +2924,8 @@ pub trait NativeWindow {
                 crate::submit::Reply::Say(note) => self.speak(&note),
                 crate::submit::Reply::Ask(unreached) => {
                     let words = unreached.question();
-                    self.ask(Asked::Reach { unreached }, &words);
+                    let asker = self.state().asker(document);
+                    self.ask(Asked::Reach { asker, unreached }, &words);
                 }
             }
             if let Some(command) = follow_up {

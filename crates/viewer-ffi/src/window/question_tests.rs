@@ -164,6 +164,7 @@ fn a_no_to_the_link_leaves_the_submission_to_be_asked() {
 fn alert(document: u64, message: &str) -> viewer_host::question_queue::Held {
     viewer_host::question_queue::Held::Script {
         document: DocumentId(document),
+        number: viewer_core::QuestionNumber::new(document),
         question: viewer_core::ScriptQuestion::Alert {
             message: message.to_owned(),
             icon: viewer_core::AlertIcon::default(),
@@ -203,5 +204,53 @@ fn a_second_documents_script_asks_once_the_firsts_is_answered_or_withdrawn() {
         &mut VecDeque::new(),
     );
     assert_eq!(scripts_owed(&mut window), [8]);
+    std::fs::remove_file(&path).expect("the fixture is removed");
+}
+
+/// A question is about the file that raised it: once another stands in its tab — §12.6.4.3's jump
+/// in place — the one waiting is withdrawn, and a yes to the one on the screen reaches nobody, both
+/// said (ADR 9837).
+#[test]
+fn a_yes_about_a_file_that_was_replaced_opens_nothing() {
+    let (mut window, path) = pressed("replaced");
+    let (asked, _) = owed(&mut window);
+    assert_eq!(asked.len(), 1, "the form's question waits: {asked:?}");
+    let link = asked[0].0;
+    let document = window.state.documents.focused();
+    window.react(Event::Opened { document, pages: 1 }, &mut VecDeque::new());
+    let (asked, _, said) = everything_owed(&mut window);
+    assert!(asked.is_empty(), "{asked:?}");
+    assert!(
+        said.contains(&viewer_host::asker::withdrawn(1)),
+        "the form's question is withdrawn out loud: {said:?}"
+    );
+    window
+        .answer_question(link, true)
+        .expect("the link's question is up");
+    let (asked, opened, said) = everything_owed(&mut window);
+    assert!(opened.is_empty(), "{opened:?}");
+    assert!(asked.is_empty(), "{asked:?}");
+    assert!(
+        said.contains(&viewer_host::asker::ASKER_GONE.to_owned()),
+        "{said:?}"
+    );
+    std::fs::remove_file(&path).expect("the fixture is removed");
+}
+
+/// What a closing document asks outlives its tab: a link needs no open document, and Table 200's
+/// `/WC` script asks for one as it goes (ADRs 7253, 9837).
+#[test]
+fn a_link_a_closed_document_asked_about_is_still_followed() {
+    let (mut window, path) = pressed("closed");
+    let (asked, _) = owed(&mut window);
+    assert_eq!(asked.len(), 1, "the form's question waits: {asked:?}");
+    let link = asked[0].0;
+    let document = window.state.documents.focused();
+    window.react(Event::Closed(document), &mut VecDeque::new());
+    window
+        .answer_question(link, true)
+        .expect("the link's question is up");
+    let (_, opened, _) = everything_owed(&mut window);
+    assert_eq!(opened, ["https://example.org/read"]);
     std::fs::remove_file(&path).expect("the fixture is removed");
 }

@@ -37,7 +37,7 @@ fn the_submission_is_asked_about_once_the_link_is_answered() {
     host.pointer(400.0, 400.0, 3);
     assert!(host.take_update().question, "the dialogue is asked for");
     assert!(
-        matches!(&host.question, Some((Asked::Link { uri }, _)) if uri == "https://example.org/read"),
+        matches!(&host.question, Some((Asked::Link { uri, .. }, _)) if uri == "https://example.org/read"),
         "the first question raised is the one up: {:?}",
         host.question
     );
@@ -80,6 +80,7 @@ fn a_scripts_question_waits_until_the_dialogue_of_one_withdrawn_has_closed() {
             &mut host,
             Held::Script {
                 document,
+                number: viewer_core::QuestionNumber::new(1),
                 question: viewer_core::ScriptQuestion::Alert {
                     message: message.to_owned(),
                     icon: viewer_core::AlertIcon::default(),

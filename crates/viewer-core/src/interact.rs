@@ -20,6 +20,7 @@ use pdf_model::submission::Click;
 use pdf_model::view::{Pointer, Request};
 use pdf_syntax::{Dictionary, Document, ObjectId};
 
+use crate::awaited::{Requested, purpose_of};
 use crate::command::Purpose;
 use crate::open::Open;
 
@@ -60,7 +61,7 @@ pub(crate) struct Outcome {
     /// A list because §12.6.2 makes `/Next` a sequence and two of its actions can each name one
     /// — §12.7.6.4's import-data and §12.6.4.4's Table 204 `/F` — and an `Option` would have kept
     /// whichever came last and dropped the other in silence.
-    pub(crate) needs_file: Vec<(Purpose, String)>,
+    pub(crate) needs_file: Vec<Requested>,
     /// §12.4.4: transitions to play, for a caller that has one.
     pub(crate) transitions: Vec<Transition>,
     /// §13.2.4.2: clips §13.2.2 called viable, and §13.3's and §13.4's files, for the reader's
@@ -877,7 +878,10 @@ fn resolve(
     if let Some(destination) = destination.as_ref() {
         jump.take(&open.document, &pages, destination);
     }
-    let (mut import, mut embedded, mut remote) = (None, None, None);
+    // Every import, because each fills this same document; a chain naming two documents to go to
+    // ends on the later (ADR 9838).
+    let mut imports: Vec<&ImportData> = Vec::new();
+    let (mut embedded, mut remote) = (None, None);
     let mut threaded: Option<ThreadJump> = None;
     let mut movies = Vec::new();
     let mut staged = Vec::new();
@@ -911,7 +915,7 @@ fn resolve(
                 subject,
                 &mut outcome,
             ),
-            Request::Import(request) => import = Some(request.clone()),
+            Request::Import(request) => imports.push(request),
             Request::Embedded(request) => embedded = Some(request.clone()),
             Request::Remote(request) => remote = Some(request.clone()),
             Request::Transition(transition) => {
@@ -985,8 +989,8 @@ fn resolve(
     outcome.redraw = open.view != before;
     outcome.target = jump.page.filter(|target| *target < open.page_count);
     outcome.view = outcome.target.and(jump.view);
-    if let Some(import) = import {
-        request_file(open, &import, &mut outcome);
+    for import in imports {
+        request_file(import, &mut outcome);
     }
     // §12.6.4.4 last, because it replaces the document every earlier request was about.
     if let Some(embedded) = embedded {
@@ -995,12 +999,12 @@ fn resolve(
     // §12.6.4.3 after it, for the same reason and in the order §12.6.2's chain states: a chain
     // holding both has asked for two documents and the later one is what a reader ends on.
     if let Some(remote) = remote {
-        open_remote(open, &remote, &mut outcome);
+        open_remote(&remote, &mut outcome);
     }
     // §12.6.4.7 last of the three that name a file, on the same rule: a chain holding more than
     // one has asked for more than one document and the later is what a reader ends on.
     if let Some(threaded) = threaded {
-        open_threaded(open, &threaded, &mut outcome);
+        open_threaded(&threaded, &mut outcome);
     }
     outcome
 }
@@ -1168,7 +1172,7 @@ fn carry_out(
 /// and the host's policy decides. What is decided here is the one thing that is about the
 /// *format*: Table 243 names "\[t]he FDF, XFDF or any other data format file", and this program
 /// reads the first two — the third is what a processor "supports", and it supports these.
-fn request_file(open: &mut Open, import: &ImportData, outcome: &mut Outcome) {
+fn request_file(import: &ImportData, outcome: &mut Outcome) {
     use pdf_model::action::DataFormat;
 
     if !matches!(import.format, DataFormat::Fdf | DataFormat::Xfdf) {
@@ -1179,10 +1183,7 @@ fn request_file(open: &mut Open, import: &ImportData, outcome: &mut Outcome) {
         ));
         return;
     }
-    open.importing = Some(import.clone());
-    outcome
-        .needs_file
-        .push((Purpose::ImportData, import.file.clone()));
+    outcome.needs_file.push(Requested::Import(import.clone()));
 }
 
 /// Where the form data [`apply_import`] applies came from, which is the word its sentences begin with.
@@ -1270,9 +1271,11 @@ impl HeldImport {
 /// for itself whether the bytes were that format. The two meet at `FormsData`, so everything below
 /// this — the `/ID` comparison, the `owed` sentences, `ViewState::import` — is written once.
 ///
-/// `None` is a file that could not be read, or no import waiting, and the outcome says why.
+/// `import` is the one that named the file. `None` is a file that could not be read, and the
+/// outcome says why.
 pub(crate) fn read_import(
     open: &mut Open,
+    import: ImportData,
     bytes: &[u8],
     arrival: Arrival,
 ) -> (Option<HeldImport>, Outcome) {
@@ -1281,9 +1284,6 @@ pub(crate) fn read_import(
 
     let word = arrival.word();
     let mut outcome = Outcome::default();
-    let Some(import) = open.importing.take() else {
-        return (None, outcome);
-    };
     let data = if import.format == DataFormat::Xfdf {
         match pdf_model::xfdf::read(bytes) {
             Ok(data) => data,
@@ -1457,10 +1457,7 @@ fn open_embedded(open: &mut Open, target: &EmbeddedGoTo, outcome: &mut Outcome) 
                  itself is is not this reader's to know"
             )),
             TargetRoot::File(_) | TargetRoot::Url { .. } => {
-                open.resuming = Some(target.clone());
-                outcome
-                    .needs_file
-                    .push((Purpose::TargetRoot, root.name().to_owned()));
+                outcome.needs_file.push(Requested::Root(target.clone()));
             }
         }
         return;
@@ -1486,13 +1483,10 @@ fn open_embedded(open: &mut Open, target: &EmbeddedGoTo, outcome: &mut Outcome) 
 /// about a child: a document reached through an action is held to the bounds of the one a person
 /// opened, whether it came out of that file or off a host's disk.
 ///
-/// A host that declines is answered by [`decline_root`] instead, and both say so out loud: a
+/// A host that declines is answered by [`decline`] instead, and both say so out loud: a
 /// click that silently does nothing is indistinguishable from a click on nothing (trap 5).
-pub(crate) fn resume_root(open: &mut Open, bytes: &[u8]) -> Outcome {
+pub(crate) fn resume_root(open: &Open, target: &EmbeddedGoTo, bytes: &[u8]) -> Outcome {
     let mut outcome = Outcome::default();
-    let Some(target) = open.resuming.take() else {
-        return outcome;
-    };
     let name = target
         .root
         .as_ref()
@@ -1508,7 +1502,7 @@ pub(crate) fn resume_root(open: &mut Open, bytes: &[u8]) -> Outcome {
         }
     };
     match target.target_from_root(root) {
-        Ok(lineage) => jump_into(&target, lineage, &[], &mut outcome),
+        Ok(lineage) => jump_into(target, lineage, &[], &mut outcome),
         Err(error) => outcome
             .notes
             .push(format!("this link declines — GoToE: {error}")),
@@ -1516,17 +1510,27 @@ pub(crate) fn resume_root(open: &mut Open, bytes: &[u8]) -> Outcome {
     outcome
 }
 
-/// What is said when a host will not supply Table 204's `/F`.
-pub(crate) fn decline_root(open: &mut Open) -> Outcome {
-    let mut outcome = Outcome::default();
-    let named = open
-        .resuming
-        .take()
-        .and_then(|target| target.root.as_ref().map(|root| root.name().to_owned()))
+/// What is said when a host will not supply the file `purpose` wanted, which `requested` named.
+///
+/// Out loud at every one: a click that silently does nothing is indistinguishable from a click on
+/// nothing (trap 5). §12.7.8's named page is [`decline_named_page`]'s, which lets its references go.
+pub(crate) fn decline(purpose: Purpose, requested: Option<&Requested>) -> Outcome {
+    let declines = match (purpose, requested) {
+        (Purpose::ImportData, _) => "import-data: declined —",
+        (Purpose::TargetRoot, _) => "this link declines — GoToE:",
+        (Purpose::ThreadDocument, _) => "this link declines — Thread:",
+        (Purpose::LaunchDocument, Some(_)) => "this link declines — Launch:",
+        (Purpose::RemoteDocument | Purpose::LaunchDocument, _) => "this link declines — GoToR:",
+        (Purpose::NamedPage, _) => "named page:",
+    };
+    let named = requested
+        .map(Requested::name)
+        .filter(|name| !name.is_empty())
         .map_or_else(String::new, |name| format!(" {name}"));
-    outcome.notes.push(format!(
-        "this link declines — GoToE:{named} was not supplied"
-    ));
+    let mut outcome = Outcome::default();
+    outcome
+        .notes
+        .push(format!("{declines}{named} was not supplied"));
     outcome
 }
 
@@ -1540,7 +1544,7 @@ pub(crate) fn decline_root(open: &mut Open) -> Outcome {
 /// suspends here and the *name* goes to whoever opened the document, which is exactly what
 /// [`open_embedded`] does with Table 204's `/F` and what §12.7.6.4's import does with Table
 /// 243's; [`resume_remote`] is where it continues against the bytes that come back. ADR 1227.
-fn open_remote(open: &mut Open, remote: &RemoteGoTo, outcome: &mut Outcome) {
+fn open_remote(remote: &RemoteGoTo, outcome: &mut Outcome) {
     match &remote.file {
         // §7.11.2.2's forbidden relative URL is the one form nothing is asked for, because
         // asking would mean having resolved it — which is the hazard that sentence is about.
@@ -1558,19 +1562,8 @@ fn open_remote(open: &mut Open, remote: &RemoteGoTo, outcome: &mut Outcome) {
             remote.act.action_name()
         )),
         TargetRoot::File(_) | TargetRoot::Url { .. } => {
-            open.opening = Some(remote.clone());
-            outcome
-                .needs_file
-                .push((purpose_of(remote.act), remote.file.name().to_owned()));
+            outcome.needs_file.push(Requested::Document(remote.clone()));
         }
-    }
-}
-
-/// Which question a host is asked for the file one of the two acts named.
-const fn purpose_of(act: RemoteAct) -> Purpose {
-    match act {
-        RemoteAct::GoTo => Purpose::RemoteDocument,
-        RemoteAct::Launch => Purpose::LaunchDocument,
     }
 }
 
@@ -1597,13 +1590,10 @@ pub fn states_a_pdf_header(bytes: &[u8]) -> bool {
 /// [`resume_root`]'s sentence for [`resume_root`]'s reason: a document reached through an action
 /// is held to the bounds of the one a person opened.
 ///
-/// A host that declines is answered by [`decline_remote`] instead, and both say so out loud: a
+/// A host that declines is answered by [`decline`] instead, and both say so out loud: a
 /// click that silently does nothing is indistinguishable from a click on nothing (trap 5).
-pub(crate) fn resume_remote(open: &mut Open, bytes: &[u8]) -> Outcome {
+pub(crate) fn resume_remote(open: &mut Open, remote: RemoteGoTo, bytes: &[u8]) -> Outcome {
     let mut outcome = Outcome::default();
-    let Some(remote) = open.opening.take() else {
-        return outcome;
-    };
     let name = remote.file.name().to_owned();
     let act = remote.act.action_name();
     // Table 207's `/F` is "[t]he application that shall be launched or the document that shall be
@@ -1661,7 +1651,7 @@ pub(crate) fn resume_remote(open: &mut Open, bytes: &[u8]) -> Outcome {
 
 /// A file a document named that asked for a password, held until the host opens it with one.
 ///
-/// The whole request, for `Open::opening`'s reason — Table 203's `/D` and `/SD`, Table 209's `/D`
+/// The whole request, for [`Requested`]'s reason — Table 203's `/D` and `/SD`, Table 209's `/D`
 /// and `/B` and Table 253's `/Name` are each read in the file that has not been opened yet — and
 /// the source's bounds, for [`resume_remote`]'s. One hold for the three clauses whose `/F` names a
 /// second PDF, so that every such file is asked about and retried the same way (ADR 1335).
@@ -1820,21 +1810,6 @@ pub(crate) fn place_remote(remote: &RemoteGoTo, replacement: &mut Open) -> Resul
     ))
 }
 
-/// What is said when a host will not supply Table 203's `/F`.
-pub(crate) fn decline_remote(open: &mut Open) -> Outcome {
-    let mut outcome = Outcome::default();
-    let (act, named) = open
-        .opening
-        .take()
-        .map_or(("GoToR", String::new()), |remote| {
-            (remote.act.action_name(), format!(" {}", remote.file.name()))
-        });
-    outcome.notes.push(format!(
-        "this link declines — {act}:{named} was not supplied"
-    ));
-    outcome
-}
-
 /// §12.6.4.7's thread action whose Table 209 `/F` names a second document.
 ///
 /// > A thread action jumps to a specified bead on an article thread (see 12.4.3, "Articles"), in
@@ -1845,7 +1820,7 @@ pub(crate) fn decline_remote(open: &mut Open) -> Outcome {
 /// specification like Table 203's and §7.11.2.2's restriction on a relative URL is about the
 /// specification rather than about the action. [`resume_threaded`] is where the jump is made.
 /// ADR 1239.
-fn open_threaded(open: &mut Open, threaded: &ThreadJump, outcome: &mut Outcome) {
+fn open_threaded(threaded: &ThreadJump, outcome: &mut Outcome) {
     let Some(file) = &threaded.file else {
         return;
     };
@@ -1862,10 +1837,7 @@ fn open_threaded(open: &mut Open, threaded: &ThreadJump, outcome: &mut Outcome) 
              is is not this reader's to know"
         )),
         TargetRoot::File(_) | TargetRoot::Url { .. } => {
-            open.threading = Some(threaded.clone());
-            outcome
-                .needs_file
-                .push((Purpose::ThreadDocument, file.name().to_owned()));
+            outcome.needs_file.push(Requested::Thread(threaded.clone()));
         }
     }
 }
@@ -1881,11 +1853,8 @@ fn open_threaded(open: &mut Open, threaded: &ThreadJump, outcome: &mut Outcome) 
 ///
 /// **The bounds are the source document's, unchanged across the pause**, which is
 /// [`resume_remote`]'s sentence for [`resume_remote`]'s reason.
-pub(crate) fn resume_threaded(open: &mut Open, bytes: &[u8]) -> Outcome {
+pub(crate) fn resume_threaded(open: &mut Open, threaded: ThreadJump, bytes: &[u8]) -> Outcome {
     let mut outcome = Outcome::default();
-    let Some(threaded) = open.threading.take() else {
-        return outcome;
-    };
     let name = threaded
         .file
         .as_ref()
@@ -1971,33 +1940,21 @@ pub(crate) fn place_threaded(
     ))
 }
 
-/// What is said when a host will not supply Table 209's `/F`.
-pub(crate) fn decline_threaded(open: &mut Open) -> Outcome {
-    let mut outcome = Outcome::default();
-    let named = open.threading.take().map_or_else(String::new, |threaded| {
-        threaded
-            .file
-            .as_ref()
-            .map_or_else(String::new, |file| format!(" {}", file.name()))
-    });
-    outcome.notes.push(format!(
-        "this link declines — Thread:{named} was not supplied"
-    ));
-    outcome
-}
-
 /// §12.7.8's named page in a second file, asked for one file at a time.
 ///
 /// Table 253's `/F` is "\[t]he file containing the named page", and an import that met one is
 /// holding it: `pdf_model::view::ViewState::file_awaited` names the next file and this is the
 /// only place that turns it into a question. One at a time because a person answering for two
 /// files at once is answering one question twice, and because each answer may raise the next —
-/// a template's own fields may state an `/APRef` in a third file. ADR 1239.
+/// a template's own fields may state an `/APRef` in a third file. A second import met while a
+/// question waits adds its files behind that one (ADRs 1239, 9838).
 fn request_named_page(open: &mut Open, outcome: &mut Outcome) {
-    if let Some(file) = open.view.file_awaited() {
+    if let Some(file) = open.view.file_awaited()
+        && !open.awaited.wants_a_named_page()
+    {
         outcome
             .needs_file
-            .push((Purpose::NamedPage, file.to_owned()));
+            .push(Requested::NamedPage(file.to_owned()));
     }
 }
 
@@ -2007,10 +1964,10 @@ fn request_named_page(open: &mut Open, outcome: &mut Outcome) {
 /// an action is held to the bounds of the one a person opened. What the pages become is
 /// `ViewState::supply_named_pages`'s, and nothing of the second document outlives this call — the
 /// copy it makes names nothing of it (ADR 1223).
-pub(crate) fn supply_named_page(open: &mut Open, bytes: &[u8]) -> Outcome {
-    let Some(file) = open.view.file_awaited().map(ToOwned::to_owned) else {
-        return Outcome::default();
-    };
+pub(crate) fn supply_named_page(open: &mut Open, file: String, bytes: &[u8]) -> Outcome {
+    if open.view.file_awaited() != Some(file.as_str()) {
+        return no_longer_awaited(open);
+    }
     let limits = open.document.limits();
     match Document::open_with_limits(bytes.to_vec(), limits) {
         // §7.6.4.1's prompt, on [`resume_remote`]'s argument: Table 253's `/F` names a PDF this
@@ -2030,6 +1987,14 @@ pub(crate) fn supply_named_page(open: &mut Open, bytes: &[u8]) -> Outcome {
         }
         source => named_pages_from(open, &file, source),
     }
+}
+
+/// A file the import waiting for it was undone before it was given: nothing is made of it, and what
+/// the document waits for now is asked for.
+fn no_longer_awaited(open: &mut Open) -> Outcome {
+    let mut outcome = Outcome::default();
+    request_named_page(open, &mut outcome);
+    outcome
 }
 
 /// §12.7.8's named pages applied from the second file, once it has been read — at once, or after
@@ -2080,12 +2045,12 @@ pub(crate) fn named_pages_from(
 }
 
 /// What is said when a host will not supply Table 253's `/F`.
-pub(crate) fn decline_named_page(open: &mut Open) -> Outcome {
+pub(crate) fn decline_named_page(open: &mut Open, file: &str) -> Outcome {
+    if open.view.file_awaited() != Some(file) {
+        return no_longer_awaited(open);
+    }
     let mut outcome = Outcome::default();
-    let Some(file) = open.view.file_awaited().map(ToOwned::to_owned) else {
-        return outcome;
-    };
-    say_declined(open, &file, &mut outcome);
+    say_declined(open, file, &mut outcome);
     request_named_page(open, &mut outcome);
     outcome
 }

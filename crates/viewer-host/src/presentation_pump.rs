@@ -69,7 +69,7 @@
 //!   presentation is parked its clock tells the core nothing, so the script ticker carries the time
 //!   and there is still one clock per window.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use pdf_render::{Raster, Rasterizer, TargetSpec, Transform};
@@ -97,6 +97,12 @@ pub struct Pump {
     rasterizer: Option<CpuRasterizer>,
     /// The dialogues documents raised and this window has not put up yet.
     held: QuestionQueue,
+    /// Which file stands in each tab, by which a question is known to be about one that has gone
+    /// (ADR 9837).
+    files: crate::asker::Files,
+    /// The script questions put up and not answered, by document: a script waits for its answer, so
+    /// a document has one at a time.
+    script_up: BTreeMap<DocumentId, viewer_core::QuestionNumber>,
 }
 
 impl Pump {
@@ -135,6 +141,31 @@ impl Pump {
     /// was one: the core withdrew it before anybody saw it.
     pub fn withdraw_held_script(&mut self, document: DocumentId) -> bool {
         self.held.withdraw_script(document)
+    }
+
+    /// Which file stands in each tab.
+    #[must_use]
+    pub const fn files(&self) -> &crate::asker::Files {
+        &self.files
+    }
+
+    /// Takes down the script question of `document`'s that is up, answering its number.
+    pub fn take_script_up(&mut self, document: DocumentId) -> Option<viewer_core::QuestionNumber> {
+        self.script_up.remove(&document)
+    }
+
+    /// Follows `event`, and where a file has gone with it takes that file's waiting questions out
+    /// of the queue: the document, and how many they were.
+    fn follow(&mut self, event: &viewer_core::Event) -> Option<(DocumentId, usize)> {
+        let document = self.files.follow(event)?;
+        let files = &self.files;
+        let withdrawn = self.held.withdraw(|held| match held {
+            Held::Question { about, .. } => about.lost_its_asker(files),
+            Held::Script { document: asks, .. } => *asks == document,
+            // About a file that has not opened, so no file that has gone raised it.
+            Held::Password { .. } => false,
+        });
+        Some((document, withdrawn))
     }
 }
 
@@ -341,6 +372,33 @@ pub trait PresentationPump: NativeWindow {
 
 impl<W: NativeWindow + ?Sized> PresentationPump for W {}
 
+/// Follows `event` for every window before it is reacted to: a file that has gone from its tab
+/// takes the questions it raised with it, said where the reader was owed one (ADR 9837).
+///
+/// A question already on the screen stays there, since its words are still true of what was asked;
+/// a yes to it is refused where it is carried out ([`NativeWindow::answer_the_question`]). A
+/// script's is taken down, because the script that waited for it is gone too.
+pub(crate) fn follow_the_files<W: NativeWindow + ?Sized>(
+    window: &mut W,
+    event: &viewer_core::Event,
+) {
+    let state = window.state_mut();
+    let Some((document, withdrawn)) = state.pump.follow(event) else {
+        return;
+    };
+    state.submitter.file_gone(document);
+    if state.fresh_copy_for == Some(document) {
+        state.fresh_copy_for = None;
+    }
+    let script_up = state.pump.take_script_up(document).is_some();
+    if withdrawn > 0 {
+        window.tell(&crate::asker::withdrawn(withdrawn));
+    }
+    if script_up {
+        window.withdraw_script_question(document);
+    }
+}
+
 /// Which kinds of dialogue `window` has up in a place a second of the kind would take. A password
 /// prompt never is: it is put about a document that is opening, and the documents open one at a
 /// time ([`crate::Arrivals`]).
@@ -358,7 +416,14 @@ fn standing<W: NativeWindow + ?Sized>(window: &W) -> impl Fn(Kind) -> bool + use
 fn show<W: NativeWindow + ?Sized>(window: &mut W, dialogue: Held) {
     match dialogue {
         Held::Question { about, words } => window.put_the_question(about, &words),
-        Held::Script { document, question } => window.ask_for_a_script(document, question),
+        Held::Script {
+            document,
+            question,
+            number,
+        } => {
+            window.state_mut().pump.script_up.insert(document, number);
+            window.ask_for_a_script(document, question);
+        }
         Held::Password { document } => window.password_required(document),
     }
 }

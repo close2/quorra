@@ -86,6 +86,7 @@
 #![forbid(unsafe_code)]
 
 mod accessibility;
+mod awaited;
 mod command;
 mod event;
 mod history;
@@ -98,6 +99,7 @@ mod open;
 mod page_index;
 mod presentation;
 mod query;
+mod questions;
 mod readback;
 mod recipient;
 mod report;
@@ -144,6 +146,7 @@ pub use query::{
     PageReports, PageStructure, PageText, PopupWindow, PrintPage, Query, Selected, StructureCut,
     Tagging,
 };
+pub use questions::{QuestionNumber, Wanted};
 pub use readback::ReadbackCache;
 pub use recipient::RecipientSecret;
 pub use script_question::{AlertButton, AlertButtons, AlertIcon, ScriptAnswer, ScriptQuestion};

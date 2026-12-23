@@ -343,7 +343,7 @@ impl Open {
                 "this URI's fragment asks for the form data in {file}, which the host is being \
                  asked for"
             ));
-            self.importing = Some(ImportData { file, format });
+            self.fragment_import = Some(ImportData { file, format });
         } else {
             notes.push(format!(
                 "this URI's fragment asks for the form data in {file}, which is neither \

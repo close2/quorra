@@ -180,6 +180,15 @@ fn an_environment_proxy_is_not_used() {
     assert!(nothing_arrived(&proxy), "the environment's proxy was used");
 }
 
+/// The import `document` asked for.
+fn wanted(document: DocumentId) -> viewer_core::Wanted {
+    viewer_core::Wanted {
+        document,
+        purpose: viewer_core::Purpose::ImportData,
+        number: viewer_core::QuestionNumber::new(1),
+    }
+}
+
 /// With no `--proxy`, a host that resolves to this machine is asked about by its address, as
 /// `doc/questions/A1755` built it, and no question names a proxy.
 #[test]
@@ -188,7 +197,7 @@ fn with_none_configured_the_checked_path_names_no_proxy() {
     let (wake, woken) = wake();
     submitter
         .fetch(
-            DocumentId(1),
+            wanted(DocumentId(1)),
             "http://127.0.0.1:9/form.fdf".to_owned(),
             None,
             wake,
@@ -214,7 +223,7 @@ fn a_configured_proxy_is_named_in_the_question_and_carries_the_request() {
     let url = "http://forms.invalid/form.fdf";
     let (asked, woken) = wake();
     submitter
-        .fetch(DocumentId(2), url.to_owned(), None, asked)
+        .fetch(wanted(DocumentId(2)), url.to_owned(), None, asked)
         .expect("a thread to fetch on");
     let stopped = the_answer(&mut submitter, &woken);
     assert!(

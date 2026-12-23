@@ -14,6 +14,9 @@ mod print_defaults_spec_audit;
 mod print_holds_the_tabs;
 mod print_losses;
 mod reaches_every_edit;
+mod replaced_file;
+#[path = "../../../../tools/conformance/test-support/runs_and_replaces.rs"]
+mod runs_and_replaces;
 mod shown_here;
 mod trusted_lists_shift_t;
 mod two_questions;

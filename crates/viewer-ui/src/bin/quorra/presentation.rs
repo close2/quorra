@@ -107,6 +107,35 @@ impl App {
         self.asked.is_some() || self.password.shown
     }
 
+    /// Follows `event`: where a file has gone from its tab, the questions it raised go with it —
+    /// those that wait and the card that is up — and are said withdrawn; what is on the wire for it
+    /// is imported into no other file (ADR 9837).
+    pub(crate) fn follow_the_files(&mut self, event: &viewer_core::Event) {
+        let Some(document) = self.files.follow(event) else {
+            return;
+        };
+        self.submitter.file_gone(document);
+        let waiting = self.held.withdraw(|card| match card {
+            Card::Question { about, .. } => about.goes_with(document, event),
+            Card::Script { document: asks, .. } => *asks == document,
+            // About a file that has not opened, so no file that has gone raised it.
+            Card::Password { .. } => false,
+        });
+        let up = self
+            .asked
+            .take_if(|about| about.goes_with(document, event))
+            .is_some();
+        if up {
+            self.script_wait = None;
+            self.question.answered();
+            self.redraw();
+        }
+        let withdrawn = waiting.saturating_add(usize::from(up));
+        if withdrawn > 0 {
+            println!("note: {}", viewer_host::asker::withdrawn(withdrawn));
+        }
+    }
+
     /// Puts up what was held, in the order it was raised, once the window is out of full screen:
     /// one card at a time, the next after the one up is answered.
     ///
@@ -124,9 +153,11 @@ impl App {
             };
             match card {
                 Card::Question { about, words } => self.show_the_question(about, &words),
-                Card::Script { document, question } => {
-                    self.show_script_question(document, question);
-                }
+                Card::Script {
+                    document,
+                    question,
+                    number,
+                } => self.show_script_question(document, question, number),
                 Card::Password { document } => self.ask_again(document),
             }
         }

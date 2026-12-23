@@ -1101,7 +1101,18 @@ int32_t quorra_attach(quorra_viewer *viewer, const uint8_t *bytes, size_t len, c
                     const char *description, const char *mime, uint32_t home, float x, float y,
                     quorra_events **events);
 int32_t quorra_detach(quorra_viewer *viewer, const char *name, quorra_events **events);
-/* The answer to a QUORRA_EVENT_ASKING, for the document the event named. */
+/* The answer to a QUORRA_EVENT_ASKING, for the document the event named.
+ *
+ * A document id outlives the file under it: a link may put another file in its place, and an id may
+ * be closed and used again. So an answer says which question it is to: read its number off the event
+ * with quorra_event_question and pass it to quorra_answering just before quorra_answer,
+ * quorra_answer_scripts, quorra_answer_script, quorra_supply or quorra_respond (to an import). An
+ * answer whose question went with its file does nothing, and a QUORRA_EVENT_REPORTED says so.
+ *
+ * An answer given without a number is to the document's oldest question of its kind. Once a file has
+ * gone from under the id with such a question unanswered, no yes says which file it was given to, so
+ * every later answer of that kind for that id without a number is refused the same way (ADR 9837). */
+int32_t quorra_answering(quorra_viewer *viewer, uint64_t question);
 int32_t quorra_answer(quorra_viewer *viewer, uint64_t document, bool proceed, quorra_events **events);
 int32_t quorra_undo(quorra_viewer *viewer, quorra_events **events);
 int32_t quorra_redo(quorra_viewer *viewer, quorra_events **events);
@@ -1562,6 +1573,9 @@ int32_t quorra_event_render_request(const quorra_events *events, size_t index,
 
 /* Which document the event is about. QUORRA_WRONG_KIND for DAMAGE, which is about the viewport. */
 int32_t quorra_event_document(const quorra_events *events, size_t index, uint64_t *document);
+/* Which question a NEEDS_FILE, an ASKING, an ASKING_TO_RUN_SCRIPTS or a SCRIPT_ASKING is, for
+ * quorra_answering. QUORRA_WRONG_KIND for an event that asks nothing. */
+int32_t quorra_event_question(const quorra_events *events, size_t index, uint64_t *question);
 /*
  * The bytes of a SAVED, a FRESH_COPY or an EXTRACTED, an embedded MEDIA clip, a POSTER's movie
  * file, or a SUBMIT's body. A BYTE buffer, not a string: each is a file or a body, and none is

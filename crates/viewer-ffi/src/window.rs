@@ -68,6 +68,8 @@ mod print_losses_tests;
 #[cfg(test)]
 mod question_tests;
 mod repainted;
+#[cfg(test)]
+mod replaced_file_tests;
 mod restrictions;
 #[cfg(test)]
 mod revocation_tests;
@@ -1142,7 +1144,10 @@ impl Window {
 
     /// One command through the viewer, with what it produced put back on the queue.
     fn run(&mut self, command: Command, queue: &mut VecDeque<Command>) {
-        let supplied = matches!(command, Command::Supply { .. } | Command::SupplyFor { .. });
+        let supplied = matches!(
+            command.bare(),
+            Command::Supply { .. } | Command::SupplyFor { .. }
+        );
         // A command that waits behind a turn's read is handed on when the read is in (ADR 2344).
         let Some(events) = self.through_the_viewer(command) else {
             return;

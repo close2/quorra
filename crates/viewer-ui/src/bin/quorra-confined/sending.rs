@@ -17,7 +17,7 @@
 //! arrangement, which `Submitter::interval` is written for — and not at all when none is.
 
 use pdf_model::submission::Submission;
-use viewer_core::{Command, DocumentId, Purpose};
+use viewer_core::{Command, DocumentId, Wanted};
 
 use crate::Host;
 use crate::asking::Asked;
@@ -51,19 +51,16 @@ impl Host {
     /// level a submission is sent at — the one answer `viewer_host::may_fetch_import` gives (ADRs
     /// 1527, 2076). A refusal is said and supplied as nothing, so the worker says the import
     /// declined; a fetch arrives as `Command::Respond`.
-    pub(crate) fn fetch_import(&mut self, document: DocumentId, url: String) {
+    pub(crate) fn fetch_import(&mut self, wanted: Wanted, url: String) {
         match viewer_host::may_fetch_import(&url, self.submissions) {
-            viewer_host::Sending::Send => self.start_fetch(document, url, None),
-            viewer_host::Sending::Warn(note) => self.start_fetch(document, url, Some(note)),
+            viewer_host::Sending::Send => self.start_fetch(wanted, url, None),
+            viewer_host::Sending::Warn(note) => self.start_fetch(wanted, url, Some(note)),
             viewer_host::Sending::Ask(words) => {
-                self.put_the_question(Asked::Fetch { document, url }, &words);
+                self.put_the_question(Asked::Fetch { wanted, url }, &words);
             }
             viewer_host::Sending::Refuse(why) => {
                 eprintln!("{}", viewer_host::fetch_note(&url, Some(&why)));
-                self.dispatch(Command::Supply {
-                    purpose: Purpose::ImportData,
-                    bytes: None,
-                });
+                self.dispatch(wanted.supplied(None));
             }
         }
     }
@@ -100,12 +97,12 @@ impl Host {
     /// Puts an import's GET on a `fetch-import` thread of its own, and says where it went.
     pub(crate) fn start_fetch(
         &mut self,
-        document: DocumentId,
+        wanted: Wanted,
         url: String,
         warned: Option<viewer_host::Warning>,
     ) {
         eprintln!("{}", viewer_host::fetch_note(&url, None));
-        if let Err(sentence) = self.submitter.fetch(document, url, warned, None) {
+        if let Err(sentence) = self.submitter.fetch(wanted, url, warned, None) {
             eprintln!("note: {sentence}");
         }
     }
@@ -136,13 +133,7 @@ impl Host {
                     note,
                 } => {
                     eprintln!("{note}");
-                    self.dispatch(Command::Respond {
-                        document,
-                        answers,
-                        source: url,
-                        format,
-                        bytes,
-                    });
+                    self.dispatch(answers.respond(document, url, format, bytes));
                 }
                 viewer_host::submit::Reply::Document { bytes, note } => {
                     match viewer_host::submit::keep_answer(&bytes) {

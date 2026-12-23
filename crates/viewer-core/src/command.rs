@@ -582,6 +582,27 @@ pub enum Command {
     /// Sending it again replaces whatever was held, and [`Self::Close`] on the reserved name does
     /// nothing, because nothing is open under it. ADR 1263.
     Beside(Option<DocumentId>),
+    /// An answer, and which question it is to: the number the question's event carried.
+    ///
+    /// `answer` is [`Self::Answer`], [`Self::AnswerScripts`], [`Self::AnswerScript`],
+    /// [`Self::SupplyFor`], a [`Self::Supply`], which then goes to the document that asked rather
+    /// than the one in front, or a [`Self::Respond`] to an import, and is carried out where the
+    /// question of that number still waits and is one that command answers. Where it is not — its
+    /// file was replaced or closed, or it was answered before — nothing is done and
+    /// [`crate::Event::Reported`] says so.
+    ///
+    /// **A host sends every answer in this**, because a document's name outlives the file under it
+    /// and only the number says which file the person was asked about. A bare answer is taken for
+    /// the oldest question of its kind, and is refused once a file has gone from under the name with
+    /// a question of that kind unanswered, so leaving the number out can lose a yes and never lend
+    /// it to another file (ADR 9837).
+    /// [`Self::in_answer_to`] and [`crate::Wanted::supplied`] make one.
+    InAnswerTo {
+        /// The question's number.
+        question: crate::QuestionNumber,
+        /// The answer.
+        answer: Box<Self>,
+    },
     /// The person's answer to [`crate::Event::Asking`].
     ///
     /// **The command that makes [`RestrictionLevel::Ask`] a level rather than a variant nothing

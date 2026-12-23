@@ -38,6 +38,8 @@ mod pcm_stream;
 
 #[path = "headless/held_annotation.rs"]
 mod held_annotation;
+#[path = "headless/replaced_file.rs"]
+mod replaced_file;
 #[path = "headless/two_questions.rs"]
 mod two_questions;
 
@@ -70,6 +72,24 @@ fn file_of(objects: &[&str]) -> Vec<u8> {
 /// The window on the document at `path`, with `reader`'s words, made as `main` makes it and given
 /// an 800 by 1000 viewport, as `resumed` gives it the window's size.
 fn window_on(path: &Path, reader: viewer_host::ReaderWords) -> App {
+    window_at(path, reader, standing())
+}
+
+/// The levels [`window_on`] stands at, under which a document's links reach nothing.
+fn standing() -> viewer_host::Restrictions {
+    viewer_host::Restrictions::new(RestrictionPolicy::uniform(RestrictionLevel::Off))
+        .with(viewer_host::ActLevel::Links(viewer_host::Links::Refuse))
+        .with(viewer_host::ActLevel::RemoteDocuments(
+            viewer_host::RemoteDocuments::Refuse,
+        ))
+}
+
+/// [`window_on`] at the levels `standing` states.
+fn window_at(
+    path: &Path,
+    reader: viewer_host::ReaderWords,
+    standing: viewer_host::Restrictions,
+) -> App {
     let trusting = reader.trusting();
     let opening = viewer_host::Loading::start({
         let path = path.to_path_buf();
@@ -91,6 +111,7 @@ fn window_on(path: &Path, reader: viewer_host::ReaderWords) -> App {
         }
     });
     let mut app = launched(path, trusting, opening);
+    app.restrictions = standing;
     app.take_the_opening();
     app.dispatch(Command::Resize {
         width: 800,
@@ -119,11 +140,7 @@ fn launched(
         coverage: crate::arguments::CoverageChoice::Auto,
         backend: None,
         backend_asked_for: false,
-        standing: viewer_host::Restrictions::new(RestrictionPolicy::uniform(RestrictionLevel::Off))
-            .with(viewer_host::ActLevel::Links(viewer_host::Links::Refuse))
-            .with(viewer_host::ActLevel::RemoteDocuments(
-                viewer_host::RemoteDocuments::Refuse,
-            )),
+        standing: standing(),
         archive: None,
         trusting,
         typing_language: viewer_host::typing::Typing::default(),

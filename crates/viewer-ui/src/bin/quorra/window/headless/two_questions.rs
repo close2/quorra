@@ -33,7 +33,7 @@ fn the_submission_is_asked_about_once_the_link_is_answered() {
     app.click_page(middle, ElementState::Pressed);
     app.click_page(middle, ElementState::Released);
     assert!(
-        matches!(&app.asked, Some(Pending::Link { uri }) if uri == "https://example.org/read"),
+        matches!(&app.asked, Some(Pending::Link { uri, .. }) if uri == "https://example.org/read"),
         "the first question raised is the one on the card: {:?}",
         app.asked
     );

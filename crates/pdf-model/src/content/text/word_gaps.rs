@@ -66,6 +66,9 @@ pub(in crate::content) struct WordGaps {
     fonts: Vec<Font>,
     /// Every step along a line, in the order the walk measured them.
     pub(super) steps: Vec<Step>,
+    /// Steps known to hold no provisional space, by their places in [`Self::steps`]: what the last
+    /// [`Self::discard_from`] looked at, so that the next one goes past them (ADR 9841).
+    without_space: std::ops::Range<usize>,
     /// The byte of the readback the last inferred separator — a space or a line break — was
     /// written at, for [`Interpreter::cut_replaced`](crate::content::Interpreter::cut_replaced) to tell it from what a section read back.
     pub(super) last_separator: Option<usize>,
@@ -131,17 +134,34 @@ impl WordGaps {
     ///
     /// Each one is still a step the page showed, so it stays in its font's steps; only its place
     /// in the text is gone.
+    ///
+    /// A step looked at here is never looked at again unless it still holds its space: a stream may
+    /// cut the readback once for every step, and each cut would otherwise walk every step before it.
     pub(in crate::content) fn discard_from(&mut self, len: usize) {
         if self.last_separator.is_some_and(|at| at >= len) {
             self.last_separator = None;
         }
-        for step in self.steps.iter_mut().rev() {
+        let mut unseen = self.steps.len();
+        loop {
+            if unseen == self.without_space.end {
+                unseen = self.without_space.start;
+            }
+            let Some(before) = unseen.checked_sub(1) else {
+                break;
+            };
+            let Some(step) = self.steps.get_mut(before) else {
+                break;
+            };
+            #[cfg(test)]
+            super::super::marked::tests::step_over();
             match step.provisional {
                 Provisional::At(at) if at >= len => step.provisional = Provisional::Discarded,
                 Provisional::At(_) => break,
                 Provisional::None | Provisional::Discarded => {}
             }
+            unseen = before;
         }
+        self.without_space = unseen..self.steps.len();
     }
 
     /// How many steps are held, for a rewind to come back to.
@@ -156,6 +176,9 @@ impl WordGaps {
     /// a byte something else is written to next.
     pub(in crate::content) fn truncate(&mut self, len: usize) {
         self.steps.truncate(len);
+        let known = &mut self.without_space;
+        // not a repair: this reader's own places, held inside the list they are places in.
+        *known = known.start.min(len)..known.end.min(len);
         self.last_separator = None;
         self.joins_next_line = false;
         self.run_start = None;

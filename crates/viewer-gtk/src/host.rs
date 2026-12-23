@@ -90,6 +90,8 @@ mod presentation;
 pub(crate) mod printing;
 mod questions;
 mod react;
+#[cfg(test)]
+mod replaced_file;
 mod requests;
 mod restrictions;
 mod rich_text;

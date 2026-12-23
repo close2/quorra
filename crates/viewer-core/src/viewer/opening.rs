@@ -10,7 +10,7 @@ use super::layout::damage;
 use super::{DocumentId, RenderToken, Standing, Viewer};
 #[cfg(doc)]
 use crate::Command;
-use crate::command::{Purpose, Rendered};
+use crate::command::Rendered;
 use crate::event::{Event, Extraction};
 use crate::open::{Interpreted, Open};
 
@@ -157,6 +157,7 @@ impl Viewer {
                             document: id,
                             operation: pdf_model::restriction::Operation::Process,
                             notes,
+                            number: crate::QuestionNumber::UNNUMBERED,
                         });
                         return;
                     }
@@ -415,18 +416,12 @@ impl Viewer {
         // open directly to the appropriate view", and the view is what everything above
         // has just settled. The name crosses as the document's own words, exactly as
         // §12.7.6.4's does, and a host is what resolves or refuses it (rule 2).
-        if let Some(name) = self
+        if let Some(import) = self
             .documents
-            .get(&id)
-            .and_then(|open| open.importing.as_ref())
-            .map(|import| import.file.clone())
+            .get_mut(&id)
+            .and_then(|open| open.fragment_import.take())
         {
-            events.push(Event::NeedsFile {
-                document: id,
-                purpose: Purpose::ImportData,
-                name,
-                beside: false,
-            });
+            self.ask_for_files(id, vec![crate::awaited::Requested::Import(import)], events);
         }
     }
 

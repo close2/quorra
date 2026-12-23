@@ -6,7 +6,7 @@
 //! worker has not even a descriptor to ask with. So the decision is `viewer_host::remote`'s and
 //! `viewer_host::policy::importing`'s, the levels are the reader's, the path is
 //! `viewer_host::resolve_import`'s rule against the document's own directory, the read is this
-//! process's, and the answer crosses as `Command::Supply` — the worker never names a path.
+//! process's, and the answer crosses as `Command::SupplyFor` — the worker never names a path.
 //!
 //! **No `Command::Beside`**: a tab here is a worker with one document, so a document a link opens
 //! replaces the one it was reached from in that worker, which is what `Command::Beside`'s
@@ -40,22 +40,41 @@
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use viewer_core::{Command, Purpose};
-use viewer_host::native_window::Asked;
+use viewer_core::{Event, Purpose, Wanted};
 
 use super::ConfinedWindow;
 
 impl ConfinedWindow {
+    /// [`Event::NeedsFile`] taken apart for [`Self::needs_file`]; every other event is nothing here.
+    pub(super) fn asked_for_a_file(&mut self, event: Event) {
+        let Event::NeedsFile {
+            document,
+            purpose,
+            name,
+            beside,
+            number,
+        } = event
+        else {
+            return;
+        };
+        let wanted = Wanted {
+            document,
+            purpose,
+            number,
+        };
+        self.needs_file(wanted, &name, beside);
+    }
+
     /// `Event::NeedsFile`, routed as the in-process window routes it
     /// (`viewer_host::under_remote_documents`): a second PDF under the remote-documents level, any
     /// other file under the import level.
-    pub(super) fn needs_file(&mut self, purpose: Purpose, name: &str, beside: bool) {
-        if viewer_host::under_remote_documents(purpose) {
-            self.remote(purpose, name, beside);
-        } else if purpose == Purpose::ImportData && viewer_host::import_is_fetched(name) {
-            self.fetch_import(name.to_owned());
+    pub(super) fn needs_file(&mut self, wanted: Wanted, name: &str, beside: bool) {
+        if viewer_host::under_remote_documents(wanted.purpose) {
+            self.remote(wanted, name, beside);
+        } else if wanted.purpose == Purpose::ImportData && viewer_host::import_is_fetched(name) {
+            self.fetch_import(wanted, name.to_owned());
         } else {
-            self.import(purpose, name);
+            self.import(wanted, name);
         }
     }
 
@@ -114,6 +133,7 @@ impl ConfinedWindow {
             viewer_host::Unpacking::Ask(question) => {
                 let me = self.me.clone();
                 let name = name.to_owned();
+                let whose = self.asker();
                 // A cell, so the one answer the dialogue gives moves the bytes out rather than
                 // copying the document.
                 let held = std::cell::Cell::new(Some((bytes, fragment)));
@@ -128,7 +148,9 @@ impl ConfinedWindow {
                         let mut this = this.borrow_mut();
                         match held.take() {
                             Some((bytes, fragment)) if proceed => {
-                                this.open_embedded(&name, bytes, fragment, None);
+                                if this.still_asks(whose) {
+                                    this.open_embedded(&name, bytes, fragment, None);
+                                }
                             }
                             _ => this.say(&viewer_host::embedded_declined(&name)),
                         }
@@ -173,7 +195,8 @@ impl ConfinedWindow {
 
     /// §12.6.4.3's, §12.6.4.6's, §12.6.4.7's or §12.7.8's second file, at the reader's
     /// remote-documents level.
-    fn remote(&mut self, purpose: Purpose, name: &str, beside: bool) {
+    fn remote(&mut self, wanted: Wanted, name: &str, beside: bool) {
+        let purpose = wanted.purpose;
         let directory = self.directory();
         match viewer_host::remote(
             directory.as_deref(),
@@ -183,20 +206,15 @@ impl ConfinedWindow {
             beside,
         ) {
             viewer_host::Remote::Supply { path, note } => {
-                self.supply_remote(purpose, name, &path, note.as_ref());
+                self.supply_remote(wanted, name, &path, note.as_ref());
             }
             viewer_host::Remote::Ask { path, question } => {
                 let me = self.me.clone();
-                let asked = Asked::RemoteDocument {
-                    document: super::DOCUMENT,
-                    purpose,
-                    name: name.to_owned(),
-                    path: path.clone(),
-                };
+                let asker = self.asker();
                 let name = name.to_owned();
                 crate::host::question_window(
                     &self.window,
-                    asked.subject().title(),
+                    viewer_host::Subject::Document.title(),
                     &question,
                     Rc::new(move |proceed| {
                         let Some(this) = me.upgrade() else {
@@ -204,23 +222,19 @@ impl ConfinedWindow {
                         };
                         let mut this = this.borrow_mut();
                         if proceed {
-                            this.supply_remote(purpose, &name, &path, None);
+                            if this.still_asks(asker) {
+                                this.supply_remote(wanted, &name, &path, None);
+                            }
                         } else {
                             this.say(&viewer_host::remote_declined(purpose, &name));
-                            this.dispatch(Command::Supply {
-                                purpose,
-                                bytes: None,
-                            });
+                            this.dispatch(wanted.supplied(None));
                         }
                     }),
                 );
             }
             viewer_host::Remote::Refuse(why) => {
                 self.say(&why);
-                self.dispatch(Command::Supply {
-                    purpose,
-                    bytes: None,
-                });
+                self.dispatch(wanted.supplied(None));
             }
         }
     }
@@ -232,11 +246,12 @@ impl ConfinedWindow {
     /// says the other has opened in its place ([`viewer_host::open_file`], ADR 9567).
     fn supply_remote(
         &mut self,
-        purpose: Purpose,
+        wanted: Wanted,
         name: &str,
         path: &Path,
         note: Option<&viewer_host::Warning>,
     ) {
+        let purpose = wanted.purpose;
         let bytes = match viewer_host::open_file::opened_and_read(path) {
             Ok((file, bytes)) => {
                 self.file.offer(purpose, path.to_owned(), file);
@@ -261,7 +276,7 @@ impl ConfinedWindow {
                 self.launched_elsewhere(name, path, read);
             }
         }
-        self.dispatch(Command::Supply { purpose, bytes });
+        self.dispatch(wanted.supplied(bytes));
     }
 
     /// §12.6.4.6's launched file once read: where it is not a PDF, what the reader's level does
@@ -279,14 +294,11 @@ impl ConfinedWindow {
             }
             Some(viewer_host::Launched::Ask(question)) => {
                 let me = self.me.clone();
-                let asked = Asked::LaunchedDocument {
-                    name: name.to_owned(),
-                    path: path.to_owned(),
-                };
+                let asker = self.asker();
                 let (name, path) = (name.to_owned(), path.to_owned());
                 crate::host::question_window(
                     &self.window,
-                    asked.subject().title(),
+                    viewer_host::Subject::Document.title(),
                     &question,
                     Rc::new(move |proceed| {
                         let Some(this) = me.upgrade() else {
@@ -294,7 +306,9 @@ impl ConfinedWindow {
                         };
                         let mut this = this.borrow_mut();
                         if proceed {
-                            this.hand_launched_over(&name, &path, None);
+                            if this.still_asks(asker) {
+                                this.hand_launched_over(&name, &path, None);
+                            }
                         } else {
                             this.say(&viewer_host::remote_declined(
                                 Purpose::LaunchDocument,
@@ -329,19 +343,16 @@ impl ConfinedWindow {
     /// Annex O.4's `fdf` naming an absolute URI, at the reader's submissions level, by the
     /// in-process window's decision (ADR 1527, ADR 5303): a refusal is said and supplied as nothing,
     /// so the worker's viewer says the import declined.
-    fn fetch_import(&mut self, url: String) {
+    fn fetch_import(&mut self, wanted: Wanted, url: String) {
         match viewer_host::may_fetch_import(&url, self.confining.submissions) {
-            viewer_host::Sending::Send => self.start_fetch(url, None),
-            viewer_host::Sending::Warn(note) => self.start_fetch(url, Some(note)),
+            viewer_host::Sending::Send => self.start_fetch(wanted, url, None),
+            viewer_host::Sending::Warn(note) => self.start_fetch(wanted, url, Some(note)),
             viewer_host::Sending::Ask(words) => {
                 let me = self.me.clone();
-                let asked = Asked::Fetch {
-                    document: super::DOCUMENT,
-                    url: url.clone(),
-                };
+                let asker = self.asker();
                 crate::host::question_window(
                     &self.window,
-                    asked.subject().title(),
+                    viewer_host::Subject::Fetch.title(),
                     &words,
                     Rc::new(move |proceed| {
                         let Some(this) = me.upgrade() else {
@@ -349,7 +360,9 @@ impl ConfinedWindow {
                         };
                         let mut this = this.borrow_mut();
                         if proceed {
-                            this.start_fetch(url.clone(), None);
+                            if this.still_asks(asker) {
+                                this.start_fetch(wanted, url.clone(), None);
+                            }
                         } else {
                             this.say(&viewer_host::fetch_note(
                                 &url,
@@ -358,39 +371,28 @@ impl ConfinedWindow {
                                     viewer_host::restriction::DO_NOT
                                 )),
                             ));
-                            this.dispatch(Command::Supply {
-                                purpose: Purpose::ImportData,
-                                bytes: None,
-                            });
+                            this.dispatch(wanted.supplied(None));
                         }
                     }),
                 );
             }
             viewer_host::Sending::Refuse(why) => {
                 self.say(&viewer_host::fetch_note(&url, Some(&why)));
-                self.dispatch(Command::Supply {
-                    purpose: Purpose::ImportData,
-                    bytes: None,
-                });
+                self.dispatch(wanted.supplied(None));
             }
         }
     }
 
     /// Puts the GET on a `fetch-import` thread of its own, whose answer wakes this window as the
     /// courier's does; a thread that could not start is said and supplied as nothing.
-    fn start_fetch(&mut self, url: String, warned: Option<viewer_host::Warning>) {
+    fn start_fetch(&mut self, wanted: Wanted, url: String, warned: Option<viewer_host::Warning>) {
         self.say(&viewer_host::fetch_note(&url, None));
         let fetches = self
             .fetches
             .get_or_insert_with(viewer_host::submit::Submitter::new);
-        if let Err(sentence) =
-            fetches.fetch(super::DOCUMENT, url, warned, Some(Box::new(super::wake)))
-        {
+        if let Err(sentence) = fetches.fetch(wanted, url, warned, Some(Box::new(super::wake))) {
             self.say(&sentence);
-            self.dispatch(Command::Supply {
-                purpose: Purpose::ImportData,
-                bytes: None,
-            });
+            self.dispatch(wanted.supplied(None));
         }
     }
 
@@ -411,13 +413,7 @@ impl ConfinedWindow {
                     note,
                 } => {
                     self.tell(&note);
-                    self.dispatch(Command::Respond {
-                        document: super::DOCUMENT,
-                        answers,
-                        source: url,
-                        format,
-                        bytes,
-                    });
+                    self.dispatch(answers.respond(super::DOCUMENT, url, format, bytes));
                 }
                 // `viewer_host::submit::fetched` answers an import with form data or a sentence, so
                 // a document is a request this window never makes; said, should one arrive.
@@ -425,21 +421,20 @@ impl ConfinedWindow {
                 | viewer_host::submit::Reply::Say(note) => self.tell(&note),
                 viewer_host::submit::Reply::Ask(unreached) => {
                     let words = unreached.question();
+                    let asker = self.asker();
                     let me = self.me.clone();
                     crate::host::question_window(
                         &self.window,
-                        Asked::Reach {
-                            unreached: unreached.clone(),
-                        }
-                        .subject()
-                        .title(),
+                        unreached.subject().title(),
                         &words,
                         Rc::new(move |proceed| {
                             let Some(this) = me.upgrade() else {
                                 return;
                             };
                             let mut this = this.borrow_mut();
-                            this.reach_answered((*unreached).clone(), proceed);
+                            if !proceed || this.still_asks(asker) {
+                                this.reach_answered((*unreached).clone(), proceed);
+                            }
                         }),
                     );
                 }
@@ -468,25 +463,22 @@ impl ConfinedWindow {
 
     /// §12.7.6.4's file beside the document, at the reader's import level, under
     /// `viewer_host::read_import`'s rule at every level (ADR 3991).
-    fn import(&mut self, purpose: Purpose, name: &str) {
+    fn import(&mut self, wanted: Wanted, name: &str) {
+        let purpose = wanted.purpose;
         match viewer_host::policy::importing(purpose, name, self.confining.import_data) {
             viewer_host::policy::Importing::Read(warned) => {
                 if let Some(warned) = warned {
                     self.say(&warned);
                 }
-                self.read_and_supply(purpose, name);
+                self.read_and_supply(wanted, name);
             }
             viewer_host::policy::Importing::Ask(question) => {
                 let me = self.me.clone();
-                let asked = Asked::Import {
-                    document: super::DOCUMENT,
-                    purpose,
-                    name: name.to_owned(),
-                };
+                let asker = self.asker();
                 let name = name.to_owned();
                 crate::host::question_window(
                     &self.window,
-                    asked.subject().title(),
+                    viewer_host::Subject::Import.title(),
                     &question,
                     Rc::new(move |proceed| {
                         let Some(this) = me.upgrade() else {
@@ -494,37 +486,33 @@ impl ConfinedWindow {
                         };
                         let mut this = this.borrow_mut();
                         if proceed {
-                            this.read_and_supply(purpose, &name);
+                            if this.still_asks(asker) {
+                                this.read_and_supply(wanted, &name);
+                            }
                         } else {
                             this.say(&viewer_host::policy::import_declined(&name));
-                            this.dispatch(Command::Supply {
-                                purpose,
-                                bytes: None,
-                            });
+                            this.dispatch(wanted.supplied(None));
                         }
                     }),
                 );
             }
             viewer_host::policy::Importing::Refuse(why) => {
                 self.say(&why);
-                self.dispatch(Command::Supply {
-                    purpose,
-                    bytes: None,
-                });
+                self.dispatch(wanted.supplied(None));
             }
         }
     }
 
     /// Reads §12.7.6.4's file and supplies it, or says why not and supplies nothing.
-    fn read_and_supply(&mut self, purpose: Purpose, name: &str) {
+    fn read_and_supply(&mut self, wanted: Wanted, name: &str) {
         let directory = self.directory();
         let bytes = match viewer_host::read_import(directory.as_deref(), name) {
             Ok(bytes) => Some(bytes),
             Err(why) => {
-                self.say(&viewer_host::supply_note(purpose, &why.to_string()));
+                self.say(&viewer_host::supply_note(wanted.purpose, &why.to_string()));
                 None
             }
         };
-        self.dispatch(Command::Supply { purpose, bytes });
+        self.dispatch(wanted.supplied(bytes));
     }
 }

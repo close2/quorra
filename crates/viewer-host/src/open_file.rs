@@ -190,7 +190,7 @@ impl OpenFile {
     /// And the answer that lets one go on opening ([`Self::asked_about`]).
     #[must_use]
     pub fn carries_a_file(&self, command: &Command) -> bool {
-        match command {
+        match command.bare() {
             Command::Supply { purpose, bytes } | Command::SupplyFor { purpose, bytes, .. } => {
                 bytes.is_some() && *purpose != Purpose::ImportData
             }
@@ -207,16 +207,19 @@ impl OpenFile {
     pub fn is_for_the_last_worker(command: &Command) -> bool {
         matches!(
             command,
-            Command::Supply { .. }
+            Command::InAnswerTo { .. }
+                | Command::Supply { .. }
                 | Command::SupplyFor { .. }
                 | Command::Open { .. }
                 | Command::Answer { .. }
+                | Command::AnswerScripts { .. }
+                | Command::AnswerScript { .. }
         )
     }
 
     /// `command` goes to the worker, and the events that answer it are the next ones seen.
     pub fn sent(&mut self, command: &Command) {
-        self.carried = match command {
+        self.carried = match command.bare() {
             Command::Answer { proceed, .. } => self.questioned.take().filter(|_| *proceed),
             _ if self.carries_a_file(command) => self.waiting.pop_front().flatten(),
             _ => None,

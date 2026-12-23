@@ -399,6 +399,19 @@ fn every_carried_command_round_trips() {
             format: DataFormat::Other,
             bytes: b"<p>thanks</p>".to_vec(),
         },
+        // An answer and the question it is to, about the document it names and about none that the
+        // number alone could tell (ADR 9837).
+        Command::Answer {
+            document: DocumentId(5),
+            proceed: true,
+        }
+        .in_answer_to(viewer_core::QuestionNumber::new(u64::MAX)),
+        Command::SupplyFor {
+            document: DocumentId(5),
+            purpose: Purpose::ImportData,
+            bytes: Some(b"%FDF-1.2".to_vec()),
+        }
+        .in_answer_to(viewer_core::QuestionNumber::new(3)),
         // A submission's end with no form data to import (ADR 2764).
         Command::Unanswered {
             document: DocumentId(5),
@@ -785,4 +798,17 @@ fn a_recipient_key_crosses_the_transport_unchanged() {
     assert_eq!(key.reveal_key(), [0x30, 0x02, 0x04, 0x00, 0xA5]);
     let none = decode_command(&encode_command(&Command::Recipient(None)).unwrap()).unwrap();
     assert!(matches!(none, Command::Recipient(None)), "{none:?}");
+}
+
+/// An answer inside an answer is refused where it is read: a frame of nothing but question numbers
+/// would otherwise be one call of the reader for each (ADR 9837).
+#[test]
+fn an_answer_inside_an_answer_is_refused() {
+    let number = viewer_core::QuestionNumber::new(4);
+    let nested = Command::Undo.in_answer_to(number).in_answer_to(number);
+    let read = decode_command(&encode_command(&nested).unwrap());
+    assert!(
+        matches!(read, Err(ProtocolError::Unrecognised { .. })),
+        "{read:?}"
+    );
 }

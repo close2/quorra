@@ -85,7 +85,7 @@ pub mod reach;
 
 use pdf_model::action::DataFormat;
 use pdf_model::submission::{Method, Submission};
-use viewer_core::DocumentId;
+use viewer_core::{DocumentId, QuestionNumber, Wanted};
 
 /// The longest a submission may take, from the lookup of its host to the last byte of the answer
 /// (ADR 4556).
@@ -654,8 +654,8 @@ fn media_type_of(value: &str) -> String {
 pub enum Reply {
     /// §12.7.8's form data: hand it to `viewer_core::Command::Respond` in this format.
     Import {
-        /// Which request the bytes answer: a submission, or a fetched import.
-        answers: viewer_core::Answered,
+        /// Which request the bytes answer: a submission, or the import that named the URL.
+        answers: Importing,
         /// FDF or XFDF: a submission's by the answer's media type, a fetched import's by the URI's
         /// name (`pdf_model::action::data_format`).
         format: DataFormat,
@@ -692,6 +692,9 @@ struct Request {
     url: String,
     /// The level's warning, where it gave one.
     warned: Option<crate::Warning>,
+    /// Whether the file that asked had left its tab when this was last sent
+    /// ([`Returned::asker_left`]).
+    asker_left: bool,
 }
 
 /// A request stopped before anything was sent, because its host resolved to addresses that are
@@ -710,6 +713,14 @@ pub struct Unreached {
 }
 
 impl Unreached {
+    /// The same request, for a file that has left its tab since it was stopped
+    /// ([`Returned::asker_left`]).
+    #[must_use]
+    pub const fn left(mut self) -> Self {
+        self.request.asker_left = true;
+        self
+    }
+
     /// The document that asked.
     #[must_use]
     pub const fn document(&self) -> DocumentId {
@@ -739,7 +750,7 @@ impl Unreached {
     pub const fn subject(&self) -> crate::Subject {
         match self.request.asked {
             Asked::Submission(_) => crate::Subject::Submission,
-            Asked::Import(_) => crate::Subject::Fetch,
+            Asked::Import { .. } => crate::Subject::Fetch,
             Asked::Policy(_) => crate::Subject::Policy,
             Asked::Revocation => crate::Subject::Revocation,
         }
@@ -749,7 +760,7 @@ impl Unreached {
     fn act(&self) -> &'static str {
         match self.request.asked {
             Asked::Submission(_) => "This document's form would be sent to",
-            Asked::Import(_) => "This document's import would fetch form data from",
+            Asked::Import { .. } => "This document's import would fetch form data from",
             Asked::Policy(_) => "This document's signature policy would be fetched from",
             Asked::Revocation => "A certificate's revocation status would be fetched from",
         }
@@ -837,13 +848,19 @@ impl Unreached {
 
     /// The command that ends the request where it is not sent, if one does: a submission not sent
     /// is a cancelled one, whose `postSubmit` the form still runs (XFA 3.3 page 389, ADR 2764).
+    ///
+    /// `None` where the file that composed it has left its tab: the form there now sent nothing
+    /// (ADR 9837).
     #[must_use]
     pub const fn ended(&self) -> Option<viewer_core::Command> {
+        if self.request.asker_left {
+            return None;
+        }
         match self.request.asked {
             Asked::Submission(_) => Some(viewer_core::Command::Unanswered {
                 document: self.request.document,
             }),
-            Asked::Import(_) | Asked::Policy(_) | Asked::Revocation => None,
+            Asked::Import { .. } | Asked::Policy(_) | Asked::Revocation => None,
         }
     }
 }
@@ -888,7 +905,7 @@ pub fn reply(url: &str, response: Response, warned: Option<&crate::Warning>) -> 
     }
     if let Some(format) = form_data(&response) {
         return Reply::Import {
-            answers: viewer_core::Answered::Submission,
+            answers: Importing::Submission,
             format,
             bytes: response.body,
             note,
@@ -936,6 +953,7 @@ fn form_data(response: &Response) -> Option<DataFormat> {
 pub fn fetched(
     url: &str,
     format: DataFormat,
+    number: QuestionNumber,
     response: Response,
     warned: Option<&crate::Warning>,
 ) -> Reply {
@@ -965,10 +983,44 @@ pub fn fetched(
         return Reply::Say(note);
     }
     Reply::Import {
-        answers: viewer_core::Answered::Import,
+        answers: Importing::Request(number),
         format,
         bytes: response.body,
         note,
+    }
+}
+
+/// Which request form data from a server answers, and so how it is given to the viewer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Importing {
+    /// A submission's answer.
+    Submission,
+    /// The import that asked for the file by this number.
+    Request(QuestionNumber),
+}
+
+impl Importing {
+    /// The command that gives `document` the form data `source` answered with, naming the question
+    /// it answers where it answers one (ADR 9837).
+    #[must_use]
+    pub fn respond(
+        self,
+        document: DocumentId,
+        source: String,
+        format: DataFormat,
+        bytes: Vec<u8>,
+    ) -> viewer_core::Command {
+        let respond = |answers| viewer_core::Command::Respond {
+            document,
+            answers,
+            source,
+            format,
+            bytes,
+        };
+        match self {
+            Self::Submission => respond(viewer_core::Answered::Submission),
+            Self::Request(number) => respond(viewer_core::Answered::Import).in_answer_to(number),
+        }
     }
 }
 
@@ -979,8 +1031,14 @@ pub enum Asked {
     /// one stopped at a reserved address can be sent again once the person agrees
     /// ([`Submitter::resend`]).
     Submission(Box<Submission>),
-    /// A fetched import, in the format its URI's name says, whose answer [`fetched`] reads.
-    Import(DataFormat),
+    /// A fetched import, whose answer [`fetched`] reads.
+    Import {
+        /// The format its URI's name says.
+        format: DataFormat,
+        /// Which of the viewer's questions it answers, so that what one file asked for is given to
+        /// no other that names the same URL (ADR 9837).
+        number: QuestionNumber,
+    },
     /// A signature policy's published copy, whose answer
     /// [`crate::policy::signature_policy_fetched`] compares with the digest the signer signed
     /// (ADRs 1728, 1738). Boxed because the identifier, the URL and the digest travel with it and
@@ -1007,6 +1065,11 @@ pub struct Returned {
     pub warned: Option<crate::Warning>,
     /// What the server answered, or why nothing was.
     pub answer: Result<Response, TransmitError>,
+    /// Whether the file that asked has left the tab since — closed, or another put in its place
+    /// ([`Submitter::file_gone`]). What the server sent for that file is then nobody's here: it
+    /// fills no other file's fields and stands behind no other file's signature (ADR 9837). A
+    /// document it answered with still opens, in a tab of its own.
+    pub asker_left: bool,
 }
 
 impl Returned {
@@ -1027,9 +1090,12 @@ impl Returned {
     /// ended (ADR 2764). A submission whose answer is imported ends with
     /// `viewer_core::Command::Respond` instead, which fires them before the import.
     ///
-    /// `None` for every other request.
+    /// `None` for every other request, and for one whose file has left ([`Self::asker_left`]).
     #[must_use]
     pub fn follow_up(&self) -> Option<viewer_core::Command> {
+        if self.asker_left {
+            return None;
+        }
         match (&self.asked, &self.answer) {
             (Asked::Policy(policy), Ok(response)) => {
                 (200..300)
@@ -1052,13 +1118,26 @@ impl Returned {
                     document: self.document,
                 })
             }
-            (Asked::Policy(_) | Asked::Revocation, Err(_)) | (Asked::Import(_), _) => None,
+            (Asked::Policy(_) | Asked::Revocation, Err(_)) | (Asked::Import { .. }, _) => None,
         }
     }
 
-    /// What the window does about it — [`reply`] for an answer, a sentence for none.
+    /// What the window does about it — [`reply`] for an answer, a sentence for none. Form data for
+    /// a file that has left is said and imported nowhere.
     #[must_use]
     pub fn reply(self) -> Reply {
+        let asker_left = self.asker_left;
+        match self.read() {
+            Reply::Import { mut note, .. } if asker_left => {
+                note.push_str("; not imported, because the file that asked is no longer open here");
+                Reply::Say(note)
+            }
+            read => read,
+        }
+    }
+
+    /// [`Self::reply`] for a file that is still there.
+    fn read(self) -> Reply {
         match (self.asked, self.answer) {
             // A revocation location is refused at a reserved address and never asked about:
             // nobody reading a document can judge a certification authority's address
@@ -1080,6 +1159,7 @@ impl Returned {
                         asked,
                         url,
                         warned: self.warned,
+                        asker_left: self.asker_left,
                     },
                     found,
                     through: None,
@@ -1092,6 +1172,7 @@ impl Returned {
                         asked,
                         url,
                         warned: self.warned,
+                        asker_left: self.asker_left,
                     },
                     found: Vec::new(),
                     through: Some(proxy),
@@ -1111,14 +1192,14 @@ impl Returned {
             (Asked::Submission(_), Ok(response)) => {
                 reply(&self.url, response, self.warned.as_ref())
             }
-            (Asked::Import(format), Ok(response)) => {
-                fetched(&self.url, format, response, self.warned.as_ref())
+            (Asked::Import { format, number }, Ok(response)) => {
+                fetched(&self.url, format, number, response, self.warned.as_ref())
             }
             (Asked::Submission(_), Err(error)) => Reply::Say(crate::Said::plain(format!(
                 "submit-form: {} was not answered — {error}",
                 self.url
             ))),
-            (Asked::Import(_), Err(error)) => Reply::Say(crate::Said::plain(format!(
+            (Asked::Import { .. }, Err(error)) => Reply::Say(crate::Said::plain(format!(
                 "import-data: {} was not fetched — {error}",
                 self.url
             ))),
@@ -1137,6 +1218,10 @@ fn ends_unanswered(answer: &Result<Response, TransmitError>) -> bool {
     }
 }
 
+/// A request's end as its thread sends it: how many files had left the tab when it was sent, or
+/// `None` where the file that asked was already among them.
+type Sent = (Option<u64>, Returned);
+
 /// The submissions a window has on the wire, and the answers that have come back.
 ///
 /// Held by the window for its life. [`Self::send`] starts a thread per submission; [`Self::collect`]
@@ -1144,9 +1229,12 @@ fn ends_unanswered(answer: &Result<Response, TransmitError>) -> bool {
 #[derive(Debug)]
 pub struct Submitter {
     /// Where each thread puts its [`Returned`].
-    sender: Sender<Returned>,
+    sender: Sender<Sent>,
     /// Where the window takes them from.
-    receiver: Receiver<Returned>,
+    receiver: Receiver<Sent>,
+    /// How many files have left each document's tab, by which an answer is known to have outlived
+    /// the file that asked.
+    gone: std::collections::BTreeMap<DocumentId, u64>,
     /// How many threads have not answered yet.
     outstanding: usize,
     /// The proxy [`reach::PROXY`] configured, which every request but a revocation fetch is asked
@@ -1168,6 +1256,7 @@ impl Submitter {
         Self {
             sender,
             receiver,
+            gone: std::collections::BTreeMap::new(),
             outstanding: 0,
             proxy: None,
         }
@@ -1182,6 +1271,18 @@ impl Submitter {
             proxy,
             ..Self::new()
         }
+    }
+
+    /// The file in `document`'s tab has left it, closed or replaced: whatever is on the wire for it
+    /// comes back with [`Returned::asker_left`] (ADR 9837).
+    pub fn file_gone(&mut self, document: DocumentId) {
+        let gone = self.gone.entry(document).or_default();
+        *gone = gone.saturating_add(1);
+    }
+
+    /// How many files have left `document`'s tab.
+    fn left(&self, document: DocumentId) -> u64 {
+        self.gone.get(&document).copied().unwrap_or_default()
     }
 
     /// Sends one submission on a `submit-form` thread of its own.
@@ -1206,6 +1307,7 @@ impl Submitter {
                 asked: Asked::Submission(Box::new(submission)),
                 url,
                 warned,
+                asker_left: false,
             },
             reach::Reach::Public,
             wake,
@@ -1222,7 +1324,7 @@ impl Submitter {
     /// The sentence to say where no thread could be started, in which case nothing was fetched.
     pub fn fetch(
         &mut self,
-        document: DocumentId,
+        wanted: Wanted,
         url: String,
         warned: Option<crate::Warning>,
         wake: Option<Box<dyn Fn() + Send>>,
@@ -1230,10 +1332,14 @@ impl Submitter {
         let format = pdf_model::action::data_format(&url);
         self.start(
             Request {
-                document,
-                asked: Asked::Import(format),
+                document: wanted.document,
+                asked: Asked::Import {
+                    format,
+                    number: wanted.number,
+                },
                 url,
                 warned,
+                asker_left: false,
             },
             reach::Reach::Public,
             wake,
@@ -1267,6 +1373,7 @@ impl Submitter {
                 asked: Asked::Policy(Box::new(policy)),
                 url,
                 warned,
+                asker_left: false,
             },
             reach::Reach::Public,
             wake,
@@ -1302,6 +1409,7 @@ impl Submitter {
                 asked: Asked::Revocation,
                 url,
                 warned,
+                asker_left: false,
             },
             reach::Reach::Public,
             wake,
@@ -1341,9 +1449,10 @@ impl Submitter {
         wake: Option<Box<dyn Fn() + Send>>,
     ) -> std::io::Result<()> {
         let sender = self.sender.clone();
+        let sent_after = (!request.asker_left).then(|| self.left(request.document));
         let name = match request.asked {
             Asked::Submission(_) => "submit-form",
-            Asked::Import(_) => "fetch-import",
+            Asked::Import { .. } => "fetch-import",
             Asked::Policy(_) => "fetch-policy",
             Asked::Revocation => "fetch-revocation",
         };
@@ -1365,19 +1474,21 @@ impl Submitter {
                         proxy,
                     }),
                     (Asked::Submission(submission), None) => transmit(submission, &reach),
-                    (Asked::Import(_) | Asked::Policy(_) | Asked::Revocation, None) => {
+                    (Asked::Import { .. } | Asked::Policy(_) | Asked::Revocation, None) => {
                         fetch(&request.url, &reach)
                     }
                 };
                 // A window that has closed has no receiver, and an answer nobody can read is one
                 // nobody is owed: the discard is the window's absence rather than a lost error.
-                let _ = sender.send(Returned {
+                let returned = Returned {
                     document: request.document,
                     asked: request.asked,
                     url: request.url,
                     warned: request.warned,
                     answer,
-                });
+                    asker_left: request.asker_left,
+                };
+                let _ = sender.send((sent_after, returned));
                 if let Some(wake) = wake {
                     wake();
                 }
@@ -1388,7 +1499,14 @@ impl Submitter {
 
     /// Every answer that has arrived since the last look.
     pub fn collect(&mut self) -> Vec<Returned> {
-        let arrived: Vec<Returned> = self.receiver.try_iter().collect();
+        let arrived: Vec<Returned> = self
+            .receiver
+            .try_iter()
+            .map(|(sent_after, returned)| Returned {
+                asker_left: sent_after != Some(self.left(returned.document)),
+                ..returned
+            })
+            .collect();
         self.outstanding = self.outstanding.saturating_sub(arrived.len());
         arrived
     }

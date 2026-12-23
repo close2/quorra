@@ -26,8 +26,7 @@ use std::rc::Rc;
 
 use gtk4::glib;
 use gtk4::prelude::*;
-use viewer_core::{Command, DocumentId, ScriptAnswer, ScriptQuestion};
-use viewer_host::native_window::Asked;
+use viewer_core::{Command, DocumentId, QuestionNumber, ScriptAnswer, ScriptQuestion};
 use viewer_host::script_asks;
 
 use super::{ConfinedWindow, Event};
@@ -45,10 +44,13 @@ impl ConfinedWindow {
                 document,
                 script,
                 first_line,
-            } => self.ask_to_run_scripts(document, &script, &first_line),
-            Event::ScriptAsking { document, question } => {
-                self.ask_for_a_script(document, &question);
-            }
+                number,
+            } => self.ask_to_run_scripts(document, &script, &first_line, number),
+            Event::ScriptAsking {
+                document,
+                question,
+                number,
+            } => self.ask_for_a_script(document, &question, number),
             Event::ScriptQuestionWithdrawn { .. } => self.withdraw_script_question(),
             // `app.beep` and `console.show`, `hide` and `clear`, which the worker's viewer raised
             // after the run the window's runner answered: sounded and said as in process (ADR 5445).
@@ -67,18 +69,29 @@ impl ConfinedWindow {
     /// RFC 0008 section 6.3's one question per document before its scripts run, at *ask*: the
     /// in-process window's words and dialogue, the answer said and sent to the worker's viewer,
     /// which holds the document's scripts (ADR 1616).
-    fn ask_to_run_scripts(&mut self, document: DocumentId, script: &str, first_line: &str) {
+    fn ask_to_run_scripts(
+        &mut self,
+        document: DocumentId,
+        script: &str,
+        first_line: &str,
+        number: QuestionNumber,
+    ) {
+        let asker = self.asker();
         let me = self.me.clone();
         let words = viewer_host::asked_to_run_scripts(script, first_line);
         crate::host::question_window(
             &self.window,
-            Asked::Scripts { document }.subject().title(),
+            viewer_host::Subject::Scripts.title(),
             &words,
             Rc::new(move |proceed| {
                 if let Some(this) = me.upgrade() {
                     let mut this = this.borrow_mut();
+                    if proceed && !this.still_asks(asker) {
+                        return;
+                    }
                     this.say(&viewer_host::scripts_answered(proceed));
-                    this.dispatch(Command::AnswerScripts { document, proceed });
+                    let answer = Command::AnswerScripts { document, proceed };
+                    this.dispatch(answer.in_answer_to(number));
                 }
             }),
         );
@@ -86,7 +99,12 @@ impl ConfinedWindow {
 
     /// RFC 0008 section 4.2's `app.alert` and `app.response`, put by the in-process window's
     /// dialogue; the script waits in its worker, on this side, while the person reads it (ADR 1628).
-    fn ask_for_a_script(&mut self, document: DocumentId, question: &ScriptQuestion) {
+    fn ask_for_a_script(
+        &mut self,
+        document: DocumentId,
+        question: &ScriptQuestion,
+        number: QuestionNumber,
+    ) {
         self.say(&script_asks::put(self.file.name(), question));
         let password = matches!(question, ScriptQuestion::Response { password: true, .. });
         let me = self.me.clone();
@@ -99,7 +117,7 @@ impl ConfinedWindow {
                     let mut this = this.borrow_mut();
                     this.script_dialogue = None;
                     this.say(&script_asks::answered(&answer, password));
-                    this.dispatch(Command::AnswerScript { document, answer });
+                    this.dispatch(Command::AnswerScript { document, answer }.in_answer_to(number));
                 }
             }),
         );
@@ -119,7 +137,7 @@ impl ConfinedWindow {
 
     /// The runner withdrew the question its script asked: its dialogue comes down, marked
     /// answered first so that closing it does not answer the script again (ADR 1643).
-    fn withdraw_script_question(&mut self) {
+    pub(super) fn withdraw_script_question(&mut self) {
         if let Some((dialogue, answered)) = self.script_dialogue.take() {
             answered.set(true);
             dialogue.close();

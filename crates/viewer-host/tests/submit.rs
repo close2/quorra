@@ -28,7 +28,9 @@ use pdf_model::view::ViewState;
 use pdf_syntax::{Document, Object, ObjectId};
 use viewer_core::{Command, DocumentId, Event, Viewer};
 use viewer_host::submit::reach::{AddressClass, Reach};
-use viewer_host::submit::{Reply, Submitter, TransmitError, UrlRefusal, check_url, transmit};
+use viewer_host::submit::{
+    Importing, Reply, Submitter, TransmitError, UrlRefusal, check_url, transmit,
+};
 use viewer_host::{ActLevel, Restrictions, Row, Sending, Submissions, may_submit};
 
 /// How long a loopback answer may take before the test calls it lost. A bound on a failure only:
@@ -372,18 +374,12 @@ fn an_fdf_answer_is_imported_into_the_document_that_sent_the_form() {
     else {
         panic!("an FDF answer is an import");
     };
-    assert_eq!(answers, viewer_core::Answered::Submission);
+    assert_eq!(answers, Importing::Submission);
     assert_eq!(format, DataFormat::Fdf);
     assert!(note.words().contains("answered 200"), "{note}");
 
     let notes: Vec<String> = viewer
-        .handle(Command::Respond {
-            document,
-            answers,
-            source,
-            format,
-            bytes,
-        })
+        .handle(answers.respond(document, source, format, bytes))
         .filter_map(|event| match event {
             Event::Reported { notes, .. } => Some(notes),
             _ => None,
@@ -555,6 +551,7 @@ fn a_submission_that_brought_no_form_data_ends_unanswered() {
         url: "https://example.org/form".to_owned(),
         warned: None,
         answer,
+        asker_left: false,
     };
     for (said, answer, imported) in endings() {
         let follow_up = returned(submission(), answer).follow_up();
@@ -576,7 +573,14 @@ fn a_submission_that_brought_no_form_data_ends_unanswered() {
         assert_eq!(matches!(reply, Reply::Import { .. }), imported, "{said}");
     }
     for (said, answer, _) in endings() {
-        let follow_up = returned(Asked::Import(DataFormat::Fdf), answer).follow_up();
+        let follow_up = returned(
+            Asked::Import {
+                format: DataFormat::Fdf,
+                number: viewer_core::QuestionNumber::new(1),
+            },
+            answer,
+        )
+        .follow_up();
         assert!(follow_up.is_none(), "an import's {said}: {follow_up:?}");
     }
 }
@@ -775,6 +779,7 @@ fn a_declined_reserved_address_ends_the_submission_unanswered() {
         url: "http://metadata.example.test/cgi".to_owned(),
         warned: None,
         answer,
+        asker_left: false,
     };
     let Reply::Ask(unreached) = returned.reply() else {
         panic!("a link-local address is asked about");

@@ -200,6 +200,8 @@ impl Interpreter<'_> {
             hides,
             presence: Presence::of(hides || self.is_hidden()),
             starts_at: self.text.len(),
+            described_from: self.described.len(),
+            placed_from: self.text_layer.len(),
             mcid: list.and_then(|list| self.document.get_key(list, "MCID").as_integer()),
             // §14.9.4's replacement text, which belongs to *extraction* and not to
             // drawing: the marks are unchanged and what a reader copies is not.
@@ -222,15 +224,13 @@ impl Interpreter<'_> {
     /// the content", so a language stated for that content governs nothing that is left; kept, it
     /// would be the innermost statement over whatever part of the replacement its range still
     /// covers. A sequence that also states a phrase keeps it, with the language the phrase is in.
-    /// What the section encloses is the end of the list, because everything recorded before the
-    /// section opened begins before it does.
-    fn forget_replaced_languages(&mut self, starts_at: usize) {
-        let inside = self
-            .described
-            .iter()
-            .rposition(|described| described.range.start < starts_at)
-            .map_or(0, |before| before.saturating_add(1));
-        let mut kept = self.described.split_off(inside);
+    /// What the section encloses is what was recorded since it opened, `from` on. Where a range
+    /// begins does not say so: sections that add no text all begin at one byte, and each `EMC`
+    /// would walk every one before it (ADR 9841).
+    fn forget_replaced_languages(&mut self, from: usize) {
+        let mut kept = self.described.split_off(from.min(self.described.len()));
+        #[cfg(test)]
+        super::super::marked::tests::look_at(kept.len());
         kept.retain(|described| described.alt.is_some() || described.expansion.is_some());
         self.described.append(&mut kept);
     }
@@ -266,7 +266,7 @@ impl Interpreter<'_> {
             {
                 let replacement = if repeated { String::new() } else { replacement };
                 self.cut_replaced(section.starts_at, &replacement);
-                self.forget_replaced_languages(section.starts_at);
+                self.forget_replaced_languages(section.described_from);
                 // "If each of two (or more) consecutive structure or marked-content
                 // sequences has an ActualText entry, they shall be treated as if no
                 // word break is present between them." The space between them is no
@@ -284,7 +284,7 @@ impl Interpreter<'_> {
                     self.truncate_readback(end);
                 }
                 let replaced_from = self.text.len();
-                self.push_replacement(&replacement);
+                self.push_replacement(&replacement, section.placed_from);
                 *replaced_ends_at = Some(self.text.len());
                 replacement_languages = language_runs(
                     replaced_from,

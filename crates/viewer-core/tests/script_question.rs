@@ -170,9 +170,9 @@ fn questions(events: &[Event]) -> Vec<ScriptQuestion> {
     events
         .iter()
         .filter_map(|event| match event {
-            Event::ScriptAsking { document, question } if *document == DOCUMENT => {
-                Some(question.clone())
-            }
+            Event::ScriptAsking {
+                document, question, ..
+            } if *document == DOCUMENT => Some(question.clone()),
             _ => None,
         })
         .collect()

@@ -58,12 +58,15 @@ fn a_question_raised_while_presenting_waits_until_the_presentation_ends() {
         reasons: "a document asks".to_owned(),
         choice: "go ahead, or do not".to_owned(),
     };
+    let asker = window.state.asker(window.state.documents.focused());
     let first = Asked::Link {
+        asker,
         uri: "https://example.org/first".to_owned(),
     };
     window.ask(first, &question);
     window.ask(
         Asked::Link {
+            asker,
             uri: "https://example.org/second".to_owned(),
         },
         &question,
@@ -106,8 +109,10 @@ fn a_question_raised_while_not_presenting_is_put_at_once() {
         Window::open(&path, None, viewer_host::policy::Words::default()).expect("open");
     window.resize(400, 400, 1.0).expect("resize");
     let _ = window.take_owed();
+    let asker = window.state.asker(window.state.documents.focused());
     window.ask(
         Asked::Link {
+            asker,
             uri: "https://example.org/".to_owned(),
         },
         &viewer_host::Question {

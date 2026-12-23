@@ -493,6 +493,7 @@ impl Viewer {
                     events.push(Event::ScriptAsking {
                         document: *id,
                         question,
+                        number: crate::QuestionNumber::UNNUMBERED,
                     });
                 }
             }
@@ -506,6 +507,7 @@ impl Viewer {
                 events.push(Event::ScriptAsking {
                     document: *id,
                     question,
+                    number: crate::QuestionNumber::UNNUMBERED,
                 });
             }
         }
@@ -529,6 +531,7 @@ impl Viewer {
                     document: *id,
                     script,
                     first_line,
+                    number: crate::QuestionNumber::UNNUMBERED,
                 });
             }
         }

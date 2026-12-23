@@ -62,36 +62,42 @@ fn every_carried_event_round_trips() {
             purpose: Purpose::ImportData,
             name: "data.fdf".to_owned(),
             beside: false,
+            number: viewer_core::QuestionNumber::new(1),
         },
         Event::NeedsFile {
             document,
             purpose: Purpose::TargetRoot,
             name: "target.pdf".to_owned(),
             beside: false,
+            number: viewer_core::QuestionNumber::new(2),
         },
         Event::NeedsFile {
             document,
             purpose: Purpose::RemoteDocument,
             name: "chapter2.pdf".to_owned(),
             beside: true,
+            number: viewer_core::QuestionNumber::new(3),
         },
         Event::NeedsFile {
             document,
             purpose: Purpose::NamedPage,
             name: "library.pdf".to_owned(),
             beside: false,
+            number: viewer_core::QuestionNumber::new(4),
         },
         Event::NeedsFile {
             document,
             purpose: Purpose::ThreadDocument,
             name: "articles.pdf".to_owned(),
             beside: false,
+            number: viewer_core::QuestionNumber::new(5),
         },
         Event::NeedsFile {
             document,
             purpose: Purpose::LaunchDocument,
             name: "file1.pdf".to_owned(),
             beside: true,
+            number: viewer_core::QuestionNumber::new(6),
         },
         // §12.8.3.4.4: each of the three commitments and the three specification shapes.
         Event::SignaturePoliciesPublished {
@@ -154,9 +160,11 @@ fn every_carried_event_round_trips() {
             document,
             script: "the calculate script of Total".to_owned(),
             first_line: "event.value = 1;".to_owned(),
+            number: viewer_core::QuestionNumber::new(7),
         },
         Event::ScriptAsking {
             document,
+            number: viewer_core::QuestionNumber::new(8),
             question: viewer_core::ScriptQuestion::Alert {
                 message: "Submit now?".to_owned(),
                 icon: viewer_core::AlertIcon::Question,
@@ -166,6 +174,7 @@ fn every_carried_event_round_trips() {
         },
         Event::ScriptAsking {
             document,
+            number: viewer_core::QuestionNumber::new(9),
             question: viewer_core::ScriptQuestion::Response {
                 question: "Your name?".to_owned(),
                 title: None,
@@ -391,6 +400,7 @@ fn every_carried_event_round_trips() {
             document,
             operation: Operation::Modify,
             notes: vec!["bit 4 is clear".to_owned(), "and /P 1".to_owned()],
+            number: viewer_core::QuestionNumber::new(10),
         },
         Event::Warned {
             document,

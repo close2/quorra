@@ -18,7 +18,7 @@ use pdf_syntax::Document;
 
 use crate::command::Zoom;
 use crate::viewer::RenderToken;
-use pdf_model::action::{EmbeddedGoTo, ImportData};
+use pdf_model::action::ImportData;
 use pdf_model::view::Pointer;
 use pdf_syntax::ObjectId;
 
@@ -295,34 +295,17 @@ pub(crate) struct Open {
     /// **And it moves by keyboard as well**: `Command::Focused` is that key's message and
     /// `pdf_model::tab_order` is Table 31's `/Tabs`, all five values.
     pub(crate) focus: Option<ObjectId>,
-    /// §12.7.6.4's import, waiting for the host to supply the file.
-    pub(crate) importing: Option<ImportData>,
-    /// §12.6.4.4's embedded go-to, suspended at Table 204's `/F` until the root document arrives.
-    ///
-    /// The whole action rather than what is left of it, because the rest of the walk is the
-    /// action's own `/T` and its `/D` is read in whatever document the walk ends in. Nothing
-    /// about the walk changes across the pause, which is why it can be *held* rather than
-    /// re-derived: `pdf_model::action::MAX_TARGET_DEPTH` bounded the path when the action was
-    /// read, and the limits the target's children are decoded under are this document's.
-    pub(crate) resuming: Option<EmbeddedGoTo>,
+    /// The files this document asked its host for and has not been given, each with the action that
+    /// waits for it.
+    pub(crate) awaited: crate::awaited::Awaited,
+    /// Annex O's `fdf`, which the fragment named and the open asks for last.
+    pub(crate) fragment_import: Option<ImportData>,
     /// The documents this one was taken out of by §12.6.4.4's embedded go-to, root first.
     ///
     /// Table 205's `/R /P` names "the parent of the current document", and an embedded file's
     /// parent is the file it came out of — which nothing in the child's own bytes says. So the
     /// parents are kept here, empty for a document a person or a host opened (ADR 2964).
     pub(crate) parents: Vec<Arc<Document>>,
-    /// §12.6.4.3's remote go-to, suspended at Table 203's `/F` until the document arrives.
-    ///
-    /// The whole action rather than its destination, for `resuming`'s reason: both of the
-    /// entries that name a page — `/D` and `/SD` — are read in the document that has not arrived
-    /// yet, and neither means anything in this one. ADR 1227.
-    pub(crate) opening: Option<pdf_model::action::RemoteGoTo>,
-    /// §12.6.4.7's thread action, suspended at Table 209's `/F` until the document arrives.
-    ///
-    /// The whole action rather than what is left of it, for `opening`'s reason: Table 209's `/D`
-    /// and `/B` are read in the document that has not arrived yet — its `/Threads` array, its
-    /// thread titles, its bead indices — and none of them means anything in this one. ADR 1239.
-    pub(crate) threading: Option<pdf_model::action::ThreadJump>,
     /// An edit the document restricts, held until the person answers `Event::Asking`.
     ///
     /// The *ask* level's whole state: resolved already, for [`Done`]'s reason — what goes ahead
@@ -1531,11 +1514,9 @@ impl Open {
             inside: None,
             hovered: None,
             focus: None,
-            importing: None,
-            resuming: None,
+            awaited: crate::awaited::Awaited::default(),
+            fragment_import: None,
             parents: Vec::new(),
-            opening: None,
-            threading: None,
             asking: None,
             authorizing: Vec::new(),
             signed_view: None,

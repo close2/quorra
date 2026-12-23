@@ -6,10 +6,12 @@ use pdf_syntax::{FileBytes, SyntaxError};
 use super::{DocumentId, Hold, Standing, Turn, Viewer};
 #[cfg(doc)]
 use crate::Command;
+use crate::awaited::Requested;
 use crate::command::Purpose;
 use crate::event::Event;
 use crate::interact;
 use crate::open::Open;
+use crate::questions::Settled;
 
 /// What a link says that would have replaced a document holding edits no save has written.
 pub(super) const UNSAVED: &str = "this link was not followed: its destination would replace this \
@@ -38,7 +40,8 @@ impl Place {
 }
 
 impl Viewer {
-    /// Takes the bytes a host was asked for on `id`'s behalf, or says that it declined.
+    /// Takes the bytes a host was asked for on `id`'s behalf, or says that it declined: for the
+    /// request `settled` found, which is the one the answer is to (ADR 9838).
     ///
     /// The document in front takes the whole of what follows. One behind it takes form data, a
     /// named page and a decline where it stands ([`Self::deliver`]); a jump moves what the reader
@@ -47,6 +50,7 @@ impl Viewer {
         &mut self,
         id: DocumentId,
         purpose: Purpose,
+        settled: Settled,
         bytes: Option<&[u8]>,
         events: &mut Vec<Event>,
     ) {
@@ -59,8 +63,9 @@ impl Viewer {
         }
         // A decline that finds a file held for §7.6.4.1's password is about that file: its prompt
         // was cancelled or ran out of attempts, and the hold ends here rather than waiting for
-        // the next open of any name (ADR 1345).
-        if bytes.is_none()
+        // the next open of any name (ADR 1345). One that answers a request is about that request.
+        if settled == Settled::AsItSays
+            && bytes.is_none()
             && let Some(hold) = self
                 .locked
                 .take_if(|hold| hold.source == id && hold.locked.purpose() == Some(purpose))
@@ -71,41 +76,40 @@ impl Viewer {
         let Some(open) = self.documents.get_mut(&id) else {
             return;
         };
-        let outcome = match (purpose, bytes) {
-            (Purpose::ImportData, Some(bytes)) => {
-                self.import(id, bytes, interact::Arrival::Action, events);
+        let requested = match settled {
+            Settled::Request(place) => open.awaited.take(purpose, place),
+            Settled::AsItSays | Settled::OfTheOpenFile => None,
+        };
+        let outcome = match (requested, bytes) {
+            // §12.7.8's named page in a second file, whose references wait in the view state
+            // (ADR 1239).
+            (Some(Requested::NamedPage(file)), Some(bytes)) => {
+                interact::supply_named_page(open, file, bytes)
+            }
+            (Some(Requested::NamedPage(file)), None) => interact::decline_named_page(open, &file),
+            (Some(Requested::Import(import)), Some(bytes)) => {
+                self.import(id, import, bytes, interact::Arrival::Action, events);
                 return;
             }
             // §12.6.4.4's suspended walk, resumed against the root that arrived.
-            (Purpose::TargetRoot, Some(bytes)) => interact::resume_root(open, bytes),
+            (Some(Requested::Root(target)), Some(bytes)) => {
+                interact::resume_root(open, &target, bytes)
+            }
             // §12.6.4.3's jump, made against the file Table 203's `/F` named.
             // §12.6.4.6's launch runs the same route, and `resume_remote` reads the bytes'
             // header before it opens anything (ADR 1358).
-            (Purpose::RemoteDocument | Purpose::LaunchDocument, Some(bytes)) => {
-                interact::resume_remote(open, bytes)
+            (Some(Requested::Document(remote)), Some(bytes)) => {
+                interact::resume_remote(open, remote, bytes)
             }
+            // §12.6.4.7's thread in another file (ADR 1239).
+            (Some(Requested::Thread(threaded)), Some(bytes)) => {
+                interact::resume_threaded(open, threaded, bytes)
+            }
+            // Bytes nothing asked for.
+            (None, Some(_)) => return,
             // Trap 5 on the one path where a *host* declines: a click that silently does
             // nothing is indistinguishable from a click on nothing.
-            (Purpose::ImportData, None) => {
-                let named = open
-                    .importing
-                    .take()
-                    .map_or_else(String::new, |import| format!(" {}", import.file));
-                let mut outcome = interact::Outcome::default();
-                outcome
-                    .notes
-                    .push(format!("import-data: declined —{named} was not supplied"));
-                outcome
-            }
-            (Purpose::TargetRoot, None) => interact::decline_root(open),
-            (Purpose::RemoteDocument | Purpose::LaunchDocument, None) => {
-                interact::decline_remote(open)
-            }
-            // §12.7.8's named page in a second file, and §12.6.4.7's thread in one (ADR 1239).
-            (Purpose::NamedPage, Some(bytes)) => interact::supply_named_page(open, bytes),
-            (Purpose::NamedPage, None) => interact::decline_named_page(open),
-            (Purpose::ThreadDocument, Some(bytes)) => interact::resume_threaded(open, bytes),
-            (Purpose::ThreadDocument, None) => interact::decline_threaded(open),
+            (requested, None) => interact::decline(purpose, requested.as_ref()),
         };
         self.deliver(id, outcome, events);
     }
@@ -122,8 +126,7 @@ impl Viewer {
         &mut self,
         document: DocumentId,
         answers: crate::Answered,
-        source: String,
-        format: pdf_model::action::DataFormat,
+        import: pdf_model::action::ImportData,
         bytes: &[u8],
         events: &mut Vec<Event>,
     ) {
@@ -139,10 +142,6 @@ impl Viewer {
         let Some(open) = self.documents.get_mut(&document) else {
             return;
         };
-        open.importing = Some(pdf_model::action::ImportData {
-            file: source,
-            format,
-        });
         // A fetched import reads as the import it is, whichever route asked for it, so that the
         // same parameter says the same sentence whether its file was beside the document or on a
         // server (ADR 1527).
@@ -155,7 +154,7 @@ impl Viewer {
             }
             crate::Answered::Import => interact::Arrival::Action,
         };
-        self.import(document, bytes, arrival, events);
+        self.import(document, import, bytes, arrival, events);
     }
 
     /// §12.7.6.4's form data, read, asked about once at the reader's level, and applied or held
@@ -168,6 +167,7 @@ impl Viewer {
     fn import(
         &mut self,
         document: DocumentId,
+        import: pdf_model::action::ImportData,
         bytes: &[u8],
         arrival: interact::Arrival,
         events: &mut Vec<Event>,
@@ -175,7 +175,7 @@ impl Viewer {
         let Some(open) = self.documents.get_mut(&document) else {
             return;
         };
-        let (held, outcome) = interact::read_import(open, bytes, arrival);
+        let (held, outcome) = interact::read_import(open, import, bytes, arrival);
         let Some(held) = held else {
             self.deliver(document, outcome, events);
             return;
@@ -339,11 +339,15 @@ impl Viewer {
         if outcome.redraw {
             open.stale();
         }
-        if !outcome.needs_file.is_empty() {
-            outcome.needs_file.clear();
-            outcome
-                .notes
-                .extend(interact::decline_named_page(open).notes);
+        // Each decline may name the next file an import waits for, which is declined as well.
+        let mut wanted = std::mem::take(&mut outcome.needs_file);
+        while let Some(requested) = wanted.pop() {
+            let declined = match &requested {
+                Requested::NamedPage(file) => interact::decline_named_page(open, file),
+                other => interact::decline(other.purpose(), Some(other)),
+            };
+            outcome.notes.extend(declined.notes);
+            wanted.extend(declined.needs_file);
         }
         if !outcome.notes.is_empty() {
             events.push(Event::Reported {
@@ -599,39 +603,40 @@ impl Viewer {
         }
     }
 
-    /// Every file an outcome asked a host for, as `Event::NeedsFile`.
+    /// Every file an outcome asked a host for, as `Event::NeedsFile`, and the action each one waits
+    /// for kept until it is answered (ADR 9838).
     ///
     /// Table 203's and Table 204's `/NewWindow true` travels on the question, and so does the
     /// reserve taken for a document holding unsaved edits ([`Self::place_for`]), so that a host
     /// asking a person about the file can say where it would open (ADR 1335).
-    fn ask_for_files(
-        &self,
+    pub(super) fn ask_for_files(
+        &mut self,
         id: DocumentId,
-        files: Vec<(Purpose, String)>,
+        files: Vec<Requested>,
         events: &mut Vec<Event>,
     ) {
-        let beside = |new_window| matches!(self.place_for(id, new_window), Place::Beside(_));
-        let (remote_beside, root_beside) = self.documents.get(&id).map_or((false, false), |open| {
-            (
-                open.opening.as_ref().is_some_and(|remote| {
-                    remote.new_window == Some(true) || beside(remote.new_window)
-                }),
-                open.resuming.as_ref().is_some_and(|target| {
-                    target.new_window == Some(true) || beside(target.new_window)
-                }),
-            )
-        });
-        for (purpose, name) in files {
+        for requested in files {
+            let new_window = match &requested {
+                Requested::Document(remote) => Some(remote.new_window),
+                Requested::Root(target) => Some(target.new_window),
+                Requested::Import(_) | Requested::NamedPage(_) | Requested::Thread(_) => None,
+            };
+            let beside = new_window.is_some_and(|new_window| {
+                new_window == Some(true)
+                    || matches!(self.place_for(id, new_window), Place::Beside(_))
+            });
             events.push(Event::NeedsFile {
                 document: id,
-                purpose,
-                name,
-                beside: match purpose {
-                    Purpose::RemoteDocument | Purpose::LaunchDocument => remote_beside,
-                    Purpose::TargetRoot => root_beside,
-                    Purpose::ImportData | Purpose::NamedPage | Purpose::ThreadDocument => false,
-                },
+                purpose: requested.purpose(),
+                name: requested.name().to_owned(),
+                beside,
+                number: crate::QuestionNumber::UNNUMBERED,
             });
+            // Kept where the question is raised and nowhere else, which is what lets a question's
+            // place name its request.
+            if let Some(open) = self.documents.get_mut(&id) {
+                open.awaited.push(requested);
+            }
         }
     }
 

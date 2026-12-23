@@ -176,9 +176,10 @@ fn every_unsafe_token_in_this_crate_is_in_one_file_and_is_one_of_three_forms() {
     // refused. ADR 9202 adds one for the store save `QUORRA_ACT_SAVE_REVOCATION` names. Review
     // 2313's S11 adds a sixth helper and no entry point: pixels or a file's bytes copied into a
     // caller's buffer through a slice built at the length written, never at the capacity. ADR 9401
-    // adds two for an untagged page's drawn text and one of its lines.
-    assert_eq!(no_mangle, 477, "one `#[unsafe(no_mangle)]` per entry point");
-    assert_eq!(signatures, 461, "455 `unsafe` entry points and six helpers");
+    // adds two for an untagged page's drawn text and one of its lines, and ADR 9837 two for the
+    // number of the question an event asks and the one the next answer is to.
+    assert_eq!(no_mangle, 479, "one `#[unsafe(no_mangle)]` per entry point");
+    assert_eq!(signatures, 463, "457 `unsafe` entry points and six helpers");
 }
 
 #[test]

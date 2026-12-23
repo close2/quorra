@@ -79,6 +79,7 @@ fn import(window: &mut Window) -> VecDeque<Command> {
             purpose: Purpose::ImportData,
             name: "data.fdf".to_owned(),
             beside: false,
+            number: viewer_core::QuestionNumber::new(1),
         },
         &mut queue,
     );
@@ -87,7 +88,7 @@ fn import(window: &mut Window) -> VecDeque<Command> {
 
 /// Whether the queue supplies the import with the file's bytes, without them, or not at all.
 fn supplied(queue: &VecDeque<Command>) -> Option<bool> {
-    queue.iter().find_map(|command| match command {
+    queue.iter().find_map(|command| match command.bare() {
         Command::SupplyFor {
             purpose: Purpose::ImportData,
             bytes,

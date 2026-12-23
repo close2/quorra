@@ -93,6 +93,8 @@ pub struct Session {
     /// Table 22's bit 5 twice. So the text is taken from the [`Event::Copied`] the grant released,
     /// whichever call released it, and a readback hands over only that (ADR 2087).
     copied: Option<viewer_host::Copied>,
+    /// The question the caller's next answer is to, as [`Session::answering`] was told it.
+    answering: Option<viewer_core::QuestionNumber>,
 }
 
 /// One printed page, rasterised and waiting for the caller's buffer.
@@ -132,6 +134,34 @@ impl Session {
             kept: viewer_host::password::Kept::new(),
             said: None,
             copied: None,
+            answering: None,
+        }
+    }
+
+    /// Says which question the caller's next answer is to, by the number
+    /// [`Events::question`](crate::events::Events::question) read off the event that asked it
+    /// (ADR 9837).
+    pub const fn answering(&mut self, question: u64) {
+        self.answering = Some(viewer_core::QuestionNumber::new(question));
+    }
+
+    /// `command` as the answer to the question [`Self::answering`] named, where it is one; the name
+    /// is spent on it. A command that answers nothing leaves the name for the answer that follows.
+    fn as_the_caller_named_it(&mut self, command: Command) -> Command {
+        let answers = matches!(
+            command,
+            Command::Answer { .. }
+                | Command::AnswerScripts { .. }
+                | Command::AnswerScript { .. }
+                | Command::Supply { .. }
+                | Command::Respond {
+                    answers: viewer_core::Answered::Import,
+                    ..
+                }
+        );
+        match self.answering.take_if(|_| answers) {
+            Some(question) => command.in_answer_to(question),
+            None => command,
         }
     }
 
@@ -146,6 +176,7 @@ impl Session {
         if matches!(command, Command::Copy) {
             self.copied = None;
         }
+        let command = self.as_the_caller_named_it(command);
         let events = self.viewer.handle(command).collect::<Vec<Event>>();
         // A conversion's grant is answered here, whichever call released it — `quorra_archive`,
         // or `quorra_answer` after the ask level's question — because a C caller cannot run
@@ -949,6 +980,44 @@ mod tests {
         // And an answer to a script that is not waiting reaches nothing.
         let unasked = session.answer_script(7, viewer_core::ScriptAnswer::Unanswerable);
         assert!(unasked.is_empty());
+    }
+
+    /// A second file opened under a document's id leaves the first one's question unanswered: a yes
+    /// that names no question is refused from then on, and one that names its question answers that
+    /// one and spends the name (ADR 9837).
+    #[test]
+    fn an_answer_is_to_the_question_the_caller_named() {
+        let mut session = Session::new(800, 600, 1.0);
+        drop(session.scripts(viewer_host::Scripts::Ask));
+        let asked = |session: &mut Session| {
+            drop(session.open(7, form(), None, None));
+            let presented = session.presented();
+            (0..presented.len())
+                .find(|index| presented.kind(*index) == Ok(EventKind::AskingToRunScripts))
+                .map(|index| presented.question(index).expect("it has a number"))
+                .expect("the open script is asked about")
+        };
+        let (first, second) = (asked(&mut session), asked(&mut session));
+        assert_ne!(first, second);
+        let refused = |events: &crate::events::Events| {
+            (0..events.len()).any(|index| {
+                events.kind(index) == Ok(EventKind::Reported)
+                    && events
+                        .describe(index)
+                        .is_ok_and(|said| said.contains("was not carried out"))
+            })
+        };
+        assert!(refused(&session.answer_scripts(7, true)), "whose is it");
+        session.answering(first);
+        assert!(
+            refused(&session.answer_scripts(7, true)),
+            "its file is gone"
+        );
+        session.answering(second);
+        drop(session.tick(0));
+        assert!(!refused(&session.answer_scripts(7, false)), "still open");
+        session.answering(second);
+        assert!(refused(&session.answer_scripts(7, true)), "answered once");
     }
 
     /// Under `off`, the default, the same document asks nothing and says its script did not run.

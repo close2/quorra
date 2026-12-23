@@ -26,7 +26,6 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use viewer_core::{MediaOperation, SoundData};
-use viewer_host::native_window::Asked;
 
 use crate::host::pictures::ShowsPictures as _;
 
@@ -147,17 +146,12 @@ impl ConfinedWindow {
     /// hands the clip over, or says the clip declined (`viewer_host::policy::media_declined`).
     fn ask_about_media(&mut self, handed: viewer_host::Handed, question: &viewer_host::Question) {
         let me = self.me.clone();
-        let title = Asked::Media {
-            id: DOCUMENT,
-            handed: handed.clone(),
-        }
-        .subject()
-        .title();
+        let asker = self.asker();
         // The dialogue's answer is called once; the clip is taken out of its cell then.
         let handed = RefCell::new(Some(handed));
         crate::host::question_window(
             &self.window,
-            title,
+            viewer_host::Subject::Media.title(),
             question,
             Rc::new(move |proceed| {
                 let (Some(this), Some(handed)) = (me.upgrade(), handed.borrow_mut().take()) else {
@@ -167,6 +161,9 @@ impl ConfinedWindow {
                 if !proceed {
                     let said = viewer_host::policy::media_declined(this.file.name(), &handed);
                     this.say(&said);
+                    return;
+                }
+                if !this.still_asks(asker) {
                     return;
                 }
                 match handed {

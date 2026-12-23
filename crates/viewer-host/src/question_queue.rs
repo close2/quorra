@@ -15,6 +15,10 @@
 //! question a window of its own, Qt and the C interface keep one per kind, and `quorra` draws one
 //! card for all three.
 //!
+//! **A dialogue goes with the file that raised it** ([`QuestionQueue::withdraw`], ADR 9837): a
+//! file replaced in its tab, or closed, takes its waiting questions with it, and each window says
+//! so. A password prompt is the exception, because the file it is about has not opened.
+//!
 //! **Generic over what the question is about**, because `quorra` is no
 //! [`crate::native_window::NativeWindow`] and names its subjects itself; the rule is one either
 //! way.
@@ -43,6 +47,8 @@ pub enum Held<A = Asked> {
         document: DocumentId,
         /// What it asks.
         question: viewer_core::ScriptQuestion,
+        /// Which of the viewer's questions it is, which the answer names (ADR 9837).
+        number: viewer_core::QuestionNumber,
     },
     /// §7.6.4.1's prompt ([`crate::native_window::NativeWindow::password_required`]).
     Password {
@@ -169,6 +175,14 @@ impl<A> QuestionQueue<A> {
         self.waiting.len() != before
     }
 
+    /// Takes every dialogue `gone` picks out of the queue, answering how many there were: the file
+    /// that raised them left before anybody saw them.
+    pub fn withdraw(&mut self, gone: impl Fn(&Held<A>) -> bool) -> usize {
+        let before = self.waiting.len();
+        self.waiting.retain(|held| !gone(held));
+        before.saturating_sub(self.waiting.len())
+    }
+
     /// How many dialogues wait.
     #[must_use]
     pub fn len(&self) -> usize {
@@ -281,5 +295,21 @@ mod tests {
             })
         ));
         assert_eq!(queue.len(), 1);
+    }
+
+    /// A file that goes takes its own questions and leaves the rest in their order (ADR 9837).
+    #[test]
+    fn a_file_that_goes_takes_its_own_questions() {
+        let mut queue = QuestionQueue::default();
+        for about in ["the first file's", "the other's", "the first file's"] {
+            let _ = queue.raise(question(about), true, |_| false);
+        }
+        let gone = |held: &Held<&'static str>| about(Some(held)) == Some("the first file's");
+        assert_eq!(queue.withdraw(gone), 2);
+        assert_eq!(
+            about(queue.take_next(false, |_| false).as_ref()),
+            Some("the other's")
+        );
+        assert_eq!(queue.withdraw(gone), 0);
     }
 }

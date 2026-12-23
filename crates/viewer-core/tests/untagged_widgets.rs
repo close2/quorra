@@ -1092,6 +1092,42 @@ fn an_element_is_read_in_the_order_its_kids_state() {
     assert_eq!(lines, ["After", "Before"]);
 }
 
+/// Two items on one baseline, named in the other order than the page drew them in, are two words of
+/// one line: the text a caret walks has the space the element's name has (ADRs 9764, 9840).
+///
+/// `Hello` is 27.3 units wide at 12 points, by Helvetica's widths, so it ends 2.7 short of `World`.
+#[test]
+fn a_line_read_in_another_order_than_drawn_keeps_its_words_apart() {
+    let content = "/P << /MCID 0 >> BDC BT /F1 12 Tf 60 100 Td (World) Tj ET EMC \
+                   /P << /MCID 1 >> BDC BT /F1 12 Tf 30 100 Td (Hello) Tj ET EMC";
+    let stream = format!(
+        "<< /Length {} >>\nstream\n{content}\nendstream",
+        content.len()
+    );
+    let page = answered(assembled(&[
+        "<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 6 0 R /MarkInfo << /Marked true >> >>",
+        "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R \
+         /Resources << /Font << /F1 5 0 R >> >> >>",
+        &stream,
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        "<< /Type /StructTreeRoot /K 7 0 R >>",
+        "<< /Type /StructElem /S /P /P 6 0 R /Pg 3 0 R /K [1 0] >>",
+    ]));
+    let paragraph = page.nodes.first().expect("the paragraph");
+    assert_eq!(paragraph.name.trim(), "Hello World");
+    let lines: Vec<&str> = paragraph
+        .lines
+        .iter()
+        .map(|line| line.text.trim())
+        .collect();
+    assert_eq!(lines, ["Hello World"]);
+    for line in &paragraph.lines {
+        let bytes: usize = line.characters.iter().map(|one| one.bytes).sum();
+        assert_eq!(bytes, line.text.len(), "every byte is some character's");
+    }
+}
+
 /// ISO 32000-2 §14.9.2.3: "The Lang entry in the document catalog dictionary shall specify the
 /// default natural language for all text in the document", a field's that no element names
 /// included; and Table 166's `/Lang` on the widget overrides it, the empty identifier too, which

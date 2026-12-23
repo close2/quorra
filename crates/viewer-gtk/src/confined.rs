@@ -350,6 +350,9 @@ pub struct ConfinedWindow {
     /// The imports named by a URL this window fetches, each on a thread of its own, made at the
     /// first (ADR 5303).
     fetches: Option<viewer_host::submit::Submitter>,
+    /// Which file stands in this tab, by which an answer is known to be about one that has gone —
+    /// a link's file in its place, or a worker started afresh (ADR 9837).
+    files: viewer_host::asker::Files,
     /// The area the pages are over, which takes the pointer and shows its cursor.
     area: gtk4::DrawingArea,
     /// The pages, placed at their origins.
@@ -589,6 +592,7 @@ impl ConfinedWindow {
                 unserved: BTreeSet::new(),
                 script_dialogue: None,
                 fetches: None,
+                files: viewer_host::asker::Files::default(),
                 converter: viewer_host::archiving::Converter::new(),
                 heard: Heard::default(),
                 asking: viewer_host::password::Asking::new(),
@@ -886,6 +890,9 @@ impl ConfinedWindow {
             opening.push(Command::View(reopen.view));
             self.held
                 .retain(|held| !OpenFile::is_for_the_last_worker(held));
+            // The dead worker's questions went with its viewer, and the new one's numbers begin
+            // again: what stands on the screen is about the file as that worker held it.
+            self.follow_the_file(&Event::Closed(DOCUMENT));
         }
         let canceller = Canceller::new();
         let (asks, asked) = mpsc::channel();
@@ -1311,17 +1318,21 @@ impl ConfinedWindow {
             viewer_host::Link::Say(note) => self.say(&note),
             viewer_host::Link::Ask(words) => {
                 let me = self.me.clone();
+                let asker = self.asker();
                 crate::host::question_window(
                     &self.window,
-                    viewer_host::native_window::Asked::Link { uri: uri.clone() }
-                        .subject()
-                        .title(),
+                    viewer_host::Subject::Link.title(),
                     &words,
                     Rc::new(move |proceed| {
-                        let said = viewer_host::answered(&uri, proceed);
-                        if let Some(this) = me.upgrade() {
-                            this.borrow_mut().say(&said);
+                        let Some(this) = me.upgrade() else {
+                            return;
+                        };
+                        let mut this = this.borrow_mut();
+                        if proceed && !this.still_asks(asker) {
+                            return;
                         }
+                        let said = viewer_host::answered(&uri, proceed);
+                        this.say(&said);
                     }),
                 );
             }
@@ -1605,6 +1616,7 @@ impl ConfinedWindow {
 
     /// What the worker's viewer said.
     fn event(&mut self, event: Event) {
+        self.follow_the_file(&event);
         match event {
             Event::PageChanged {
                 index, label, of, ..
@@ -1615,12 +1627,7 @@ impl ConfinedWindow {
             Event::OpenFailed { reason, .. } => self.open_failed(&reason),
             Event::PasswordRequired { .. } => self.password_required(),
             Event::Opened { .. } => self.document_opened(),
-            Event::NeedsFile {
-                purpose,
-                name,
-                beside,
-                ..
-            } => self.needs_file(purpose, &name, beside),
+            asked @ Event::NeedsFile { .. } => self.asked_for_a_file(asked),
             Event::Refused { notes, .. } => {
                 eprintln!(
                     "note: {}",
@@ -1645,9 +1652,10 @@ impl ConfinedWindow {
                 document,
                 operation,
                 notes,
+                number,
             } => {
                 self.file.asked_about(operation);
-                self.ask_whether_to_proceed(document, operation, &notes);
+                self.ask_whether_to_proceed(document, operation, &notes, number);
             }
             // The report is in this window's charter, printed as every window prints it.
             Event::Reported { page, notes, .. } => print_the_report(page, notes),

@@ -539,11 +539,22 @@ impl Viewer {
     /// Addressed by document rather than to the focused one, because the question named a
     /// document and a person may have turned to another window before answering.
     pub(super) fn answer(&mut self, document: DocumentId, proceed: bool, events: &mut Vec<Event>) {
-        use crate::open::Held;
         if let Some(arriving) = self.arriving.remove(&document) {
             self.answer_arriving(document, arriving, proceed, events);
             return;
         }
+        self.answer_about_the_open_file(document, proceed, events);
+    }
+
+    /// [`Self::answer`] for a question about the file that is open, whatever other file waits under
+    /// its name to be processed (ADR 9837).
+    pub(super) fn answer_about_the_open_file(
+        &mut self,
+        document: DocumentId,
+        proceed: bool,
+        events: &mut Vec<Event>,
+    ) {
+        use crate::open::Held;
         let Some(open) = self.documents.get_mut(&document) else {
             return;
         };
@@ -2020,6 +2031,7 @@ pub(super) fn ask(
         document: id,
         operation,
         notes,
+        number: crate::QuestionNumber::UNNUMBERED,
     });
     true
 }

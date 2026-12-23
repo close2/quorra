@@ -1052,7 +1052,9 @@ pub struct StructureCut {
     pub children: bool,
     /// One of §14.7.5.4's routes from the page to its elements — the parent tree's array, the
     /// page's annotations, its forms' resources — held more than the reader takes, so an element
-    /// the page names may not have been looked for.
+    /// the page names may not have been looked for; or the cells a continued table has off the page
+    /// hold more than [`Self::COUNTED`] elements, so one with content of the page that those routes
+    /// leave out may not have been (ADR 9839).
     pub page_route: bool,
     /// **A recovery rather than a cut**: the parent tree named an element the `/K` chain from the
     /// root did not lead to, so the two statements a document makes about its tree disagree, and

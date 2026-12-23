@@ -8,6 +8,7 @@ use std::sync::Arc;
 use pdf_render::{DisplayList, Rect, TargetSpec};
 
 use crate::command::Purpose;
+use crate::questions::QuestionNumber;
 use crate::viewer::{DocumentId, RenderToken};
 
 /// One thing the viewer tells its host.
@@ -144,6 +145,8 @@ pub enum Event {
         /// owes them where it would open: beside the document they are reading, where the host
         /// offers [`crate::Command::Beside`] a name, or in place of it (ADR 1335).
         beside: bool,
+        /// Which question this is, for [`crate::Wanted::supplied`]'s answer to it (ADR 9837).
+        number: QuestionNumber,
     },
     /// §12.8.3.4.4: a signature names a server where a copy of its policy document is published.
     /// Fetch it, or decline and say so.
@@ -378,6 +381,8 @@ pub enum Event {
         operation: pdf_model::restriction::Operation,
         /// One sentence per restriction that applied, worded as a question's reasons.
         notes: Vec<String>,
+        /// Which question this is, for [`crate::Command::InAnswerTo`] (ADR 9837).
+        number: QuestionNumber,
     },
     /// A document's first script is waiting on the person's answer — RFC 0008 section 6.3's *ask*
     /// level, put once per document at the first trigger that would run one.
@@ -393,6 +398,8 @@ pub enum Event {
         script: String,
         /// That script's first line that says anything, cut where a card can show it.
         first_line: String,
+        /// Which question this is, for [`crate::Command::InAnswerTo`] (ADR 9837).
+        number: QuestionNumber,
     },
     /// A document's script asks the person something — Adobe's `app.alert` or `app.response`,
     /// which RFC 0008 section 4.2 gives a host the way every other question here has one.
@@ -408,6 +415,8 @@ pub enum Event {
         document: DocumentId,
         /// What it asks.
         question: crate::ScriptQuestion,
+        /// Which question this is, for [`crate::Command::InAnswerTo`] (ADR 9837).
+        number: QuestionNumber,
     },
     /// The question [`Self::ScriptAsking`] put for this document is no longer asked: its wait ran
     /// out, and the runner answered it as a closed dialogue answers (ADR 1627) — so the host drops

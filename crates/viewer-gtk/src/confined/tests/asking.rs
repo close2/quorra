@@ -8,14 +8,16 @@ use std::rc::Rc;
 use gtk4::prelude::*;
 use pdf_model::restriction::Operation;
 use pdf_model::view::Sound;
-use viewer_core::{Command, Committing, DocumentId, Edit, RestrictionLevel, RestrictionPolicy};
-use viewer_host::native_window::Asked;
+use viewer_core::{
+    Command, Committing, Edit, Event, QuestionNumber, RestrictionLevel, RestrictionPolicy,
+};
 
 use super::archiving::{button, put_up};
 use super::filling::settled;
 use super::{
     ConfinedWindow, a_window_confined, nothing_restricted, said, shown, turn_until, written,
 };
+use crate::confined::DOCUMENT;
 use crate::worker_programs;
 
 /// A one-page document whose `/Requirements` cost more than ISO 32000-2 §12.11.3's threshold of
@@ -34,13 +36,7 @@ fn asked(name: &str) -> (Rc<RefCell<ConfinedWindow>>, gtk4::Window) {
     confining.restrictions = RestrictionPolicy::uniform(RestrictionLevel::Off)
         .with(Operation::Process, RestrictionLevel::Ask);
     let window = a_window_confined(&written(name, OVER_THE_THRESHOLD), None, confining);
-    let title = Asked::Restricted {
-        document: DocumentId(1),
-        operation: Operation::Process,
-    }
-    .subject()
-    .title();
-    (window, put_up(title))
+    (window, put_up(viewer_host::Subject::Restricted.title()))
 }
 
 /// **A restriction's *ask* is the in-process window's question, and its `yes` opens the document**
@@ -72,6 +68,30 @@ fn a_restriction_s_no_is_said_and_nothing_is_shown() {
     });
     settled(&window);
     assert!(!shown(&window.borrow(), 0), "nothing shown after a no");
+}
+
+/// **A yes about a file that has gone from the tab is said and carried out nowhere** (ADR 9837): the
+/// question stands in a window of its own, so it outlives the file that raised it.
+#[gtk4::test]
+fn a_yes_about_a_file_that_was_replaced_is_said_and_answers_nothing() {
+    let path = written("asking-replaced", OVER_THE_THRESHOLD);
+    let window = a_window_confined(&path, None, nothing_restricted());
+    turn_until(&window, "showed the page", |window| shown(window, 0));
+    window.borrow_mut().ask_whether_to_proceed(
+        DOCUMENT,
+        Operation::Modify,
+        &[],
+        QuestionNumber::new(7),
+    );
+    let question = put_up(viewer_host::Subject::Restricted.title());
+    window.borrow_mut().follow_the_file(&Event::Opened {
+        document: DOCUMENT,
+        pages: 1,
+    });
+    button(&question, viewer_host::restriction::GO_AHEAD).emit_clicked();
+    turn_until(&window, "said whose question it was", |window| {
+        said(window, viewer_host::asker::ASKER_GONE)
+    });
 }
 
 /// A one-page form: `A`, a text field, and `Total`, whose §12.6.3 calculation script is

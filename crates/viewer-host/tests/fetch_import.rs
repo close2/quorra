@@ -24,8 +24,8 @@ use std::net::TcpListener;
 use std::time::Duration;
 
 use pdf_model::action::DataFormat;
-use viewer_core::{Answered, Command, DocumentId, Event, Purpose, Viewer};
-use viewer_host::submit::{RESPONSE_LIMIT, Reply, Returned, Submitter};
+use viewer_core::{Command, DocumentId, Event, Purpose, QuestionNumber, Viewer, Wanted};
+use viewer_host::submit::{Importing, RESPONSE_LIMIT, Reply, Returned, Submitter};
 use viewer_host::{Sending, Submissions, import_is_fetched, may_fetch_import};
 
 /// A form of one text field, `name`, valued `Ada`, beside §7.5.4's table.
@@ -111,6 +111,39 @@ fn opened(document: DocumentId, fragment: &str) -> (Viewer, Vec<Event>) {
     (viewer, events)
 }
 
+/// The one import `events` ask for, and the name the document gave it.
+fn request(events: &[Event]) -> (Wanted, String) {
+    events
+        .iter()
+        .find_map(|event| match event {
+            Event::NeedsFile {
+                document,
+                purpose: Purpose::ImportData,
+                name,
+                number,
+                ..
+            } => Some((
+                Wanted {
+                    document: *document,
+                    purpose: Purpose::ImportData,
+                    number: *number,
+                },
+                name.clone(),
+            )),
+            _ => None,
+        })
+        .expect("the fragment asked the host for its file")
+}
+
+/// A request no viewer is asked to answer, for a test of what the server's side of it comes to.
+fn anybodys() -> Wanted {
+    Wanted {
+        document: DocumentId(1),
+        purpose: Purpose::ImportData,
+        number: QuestionNumber::new(1),
+    }
+}
+
 /// Every sentence a run of events reported.
 fn notes(events: impl IntoIterator<Item = Event>) -> Vec<String> {
     events
@@ -129,12 +162,12 @@ const ANSWERED_WITHIN: Duration = Duration::from_mins(1);
 
 /// One fetch on the submitter's thread, waited for at the wake a window's loop is given, so the
 /// test looks once the answer is there rather than on a timer of its own (ADR 1800).
-fn fetched(document: DocumentId, url: &str) -> Returned {
+fn fetched(wanted: Wanted, url: &str) -> Returned {
     let mut submitter = Submitter::new();
     let (wake, woken) = std::sync::mpsc::channel();
     submitter
         .fetch(
-            document,
+            wanted,
             url.to_owned(),
             None,
             Some(Box::new(move || {
@@ -166,23 +199,13 @@ fn an_fdf_on_a_server_is_fetched_and_imported_into_the_document_that_asked() {
     let url = format!("{base}/values.fdf");
     let document = DocumentId(3);
     let (mut viewer, events) = opened(document, &format!("fdf={url}"));
-    let asked = events.iter().find_map(|event| match event {
-        Event::NeedsFile {
-            document: asking,
-            purpose: Purpose::ImportData,
-            name,
-            ..
-        } if *asking == document => Some(name.clone()),
-        _ => None,
-    });
-    let Some(name) = asked else {
-        panic!("the fragment asked the host for its file: {events:?}");
-    };
+    let (wanted, name) = request(&events);
+    assert_eq!(wanted.document, document);
     assert_eq!(name, url);
     assert!(import_is_fetched(&name), "an absolute URI is fetched");
     assert_eq!(may_fetch_import(&name, Submissions::Send), Sending::Send);
 
-    let returned = fetched(document, &name);
+    let returned = fetched(wanted, &name);
     assert_eq!(
         server.join().expect("the server thread returns"),
         "GET /values.fdf HTTP/1.1"
@@ -198,16 +221,13 @@ fn an_fdf_on_a_server_is_fetched_and_imported_into_the_document_that_asked() {
         panic!("a 200 answer to an .fdf name is an import");
     };
     // The name decides the format, not the server's `application/octet-stream`.
-    assert_eq!((answers, format), (Answered::Import, DataFormat::Fdf));
+    assert_eq!(
+        (answers, format),
+        (Importing::Request(wanted.number), DataFormat::Fdf)
+    );
     assert!(note.words().contains("answered 200"), "{note}");
 
-    let said = notes(viewer.handle(Command::Respond {
-        document,
-        answers,
-        source: url.clone(),
-        format,
-        bytes,
-    }));
+    let said = notes(viewer.handle(answers.respond(document, url.clone(), format, bytes)));
     assert!(
         said.contains(&"import-data: status — Fetched".to_owned()),
         "{said:?}"
@@ -292,7 +312,7 @@ fn an_answer_over_the_bound_is_refused_by_name() {
     let over = usize::try_from(RESPONSE_LIMIT).expect("the bound fits in memory") + 1;
     let (base, server) = serve_once("200 OK", "application/vnd.fdf", vec![b' '; over]);
     let url = format!("{base}/values.fdf");
-    let returned = fetched(DocumentId(1), &url);
+    let returned = fetched(anybodys(), &url);
     let _ = server.join().expect("the server thread returns");
     let Reply::Say(said) = returned.reply() else {
         panic!("an answer over the bound is no import");
@@ -310,8 +330,8 @@ fn a_body_that_is_not_form_data_is_reported() {
     let (base, server) = serve_once("200 OK", "text/html", b"<html>no form here</html>".to_vec());
     let url = format!("{base}/values.fdf");
     let document = DocumentId(2);
-    let (mut viewer, _) = opened(document, &format!("fdf={url}"));
-    let returned = fetched(document, &url);
+    let (mut viewer, events) = opened(document, &format!("fdf={url}"));
+    let returned = fetched(request(&events).0, &url);
     let _ = server.join().expect("the server thread returns");
     let Reply::Import {
         answers,
@@ -322,13 +342,7 @@ fn a_body_that_is_not_form_data_is_reported() {
     else {
         panic!("a 200 answer to an .fdf name is handed to the import");
     };
-    let said = notes(viewer.handle(Command::Respond {
-        document,
-        answers,
-        source: url.clone(),
-        format,
-        bytes,
-    }));
+    let said = notes(viewer.handle(answers.respond(document, url.clone(), format, bytes)));
     assert!(
         said.iter()
             .any(|note| note.starts_with(&format!("import-data: cannot read {url}: "))),
@@ -341,7 +355,7 @@ fn a_body_that_is_not_form_data_is_reported() {
 fn an_error_status_imports_nothing() {
     let (base, server) = serve_once("404 Not Found", "application/vnd.fdf", FDF.to_vec());
     let url = format!("{base}/values.fdf");
-    let returned = fetched(DocumentId(1), &url);
+    let returned = fetched(anybodys(), &url);
     let _ = server.join().expect("the server thread returns");
     let Reply::Say(said) = returned.reply() else {
         panic!("a 404 is no import");

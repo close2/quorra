@@ -199,6 +199,7 @@ fn needs_other() -> Event {
         purpose: viewer_core::Purpose::RemoteDocument,
         name: "other.pdf".to_owned(),
         beside: false,
+        number: viewer_core::QuestionNumber::new(1),
     }
 }
 
@@ -362,6 +363,40 @@ fn a_locked_remote_file_is_the_prompts_and_a_cancel_declines_it() {
         host.heading
     );
     std::fs::remove_dir_all(&directory).expect("the scratch directory goes");
+}
+
+/// A card is about the file it was put for: where another file opens in this window under it, it
+/// comes down and no key answers it, and what a file still to be processed asks stays up
+/// (ADR 9837).
+#[test]
+fn a_card_goes_with_the_file_it_asks_about() {
+    let opened = || Event::Opened {
+        document: DocumentId(0),
+        pages: 1,
+    };
+    let restricted = |operation| Event::Asking {
+        document: DocumentId(0),
+        operation,
+        notes: Vec::new(),
+        number: viewer_core::QuestionNumber::new(1),
+    };
+    let mut host = a_host();
+    host.event(opened());
+    host.event(Event::OpenUri {
+        document: DocumentId(0),
+        uri: "https://example.org/linked".to_owned(),
+    });
+    assert!(host.question.shown);
+    host.event(opened());
+    assert!(host.asked.is_none(), "the link was the first file's");
+    assert!(!host.question.shown, "and its card is down");
+
+    host.event(restricted(pdf_model::restriction::Operation::Process));
+    host.event(opened());
+    assert!(
+        host.question.shown,
+        "a file still to be processed is not the one that went"
+    );
 }
 
 /// One question stands at a time: a second that arrives while one is up is declined, and the
@@ -540,6 +575,7 @@ fn an_import_named_by_a_uri_is_asked_and_fetched_on_a_yes() {
         purpose: viewer_core::Purpose::ImportData,
         name: url.clone(),
         beside: false,
+        number: viewer_core::QuestionNumber::new(1),
     });
     assert!(
         matches!(&host.asked, Some(super::asking::Asked::Fetch { url: asked, .. }) if *asked == url),
@@ -829,6 +865,7 @@ fn a_restriction_at_ask_is_put_on_the_card() {
         document: DocumentId(0),
         operation: pdf_model::restriction::Operation::FillInForm,
         notes: vec!["the document asks that its form not be filled in".to_owned()],
+        number: viewer_core::QuestionNumber::new(1),
     });
     assert!(host.question.shown, "the question is up");
     assert!(matches!(

@@ -66,6 +66,7 @@ impl Host {
             self.trace
                 .say(Topic::Events, format_args!("<- {}", brief(&event)));
         }
+        self.follow_the_file(&event);
         match event {
             Event::Opened { pages, .. } => {
                 // A file a document named and this window supplied is the window's document now.
@@ -213,27 +214,34 @@ impl Host {
             //
             // An import named by an absolute URI is fetched from this side, under the level a
             // submission is sent at, as in the other three windows (ADRs 1527, 2076).
-            Event::NeedsFile { purpose, name, .. }
-                if viewer_host::under_remote_documents(purpose) =>
-            {
-                self.needs_remote(purpose, &name);
-            }
             Event::NeedsFile {
                 document,
-                purpose: viewer_core::Purpose::ImportData,
+                purpose,
                 name,
+                number,
                 ..
-            } if viewer_host::import_is_fetched(&name) => self.fetch_import(document, name),
-            Event::NeedsFile { purpose, name, .. } => {
+            } => {
+                let wanted = viewer_core::Wanted {
+                    document,
+                    purpose,
+                    number,
+                };
+                if viewer_host::under_remote_documents(purpose) {
+                    self.needs_remote(wanted, &name);
+                    return;
+                }
+                if purpose == viewer_core::Purpose::ImportData
+                    && viewer_host::import_is_fetched(&name)
+                {
+                    self.fetch_import(wanted, name);
+                    return;
+                }
                 let why = format!(
                     "this window supplies no file a document names, and has no dialogue to ask \
                      you about one. The document asked for {name}"
                 );
                 say!("{}", viewer_host::policy::supply_note(purpose, &why));
-                self.dispatch(Command::Supply {
-                    purpose,
-                    bytes: None,
-                });
+                self.dispatch(wanted.supplied(None));
             }
             // §12.8.3.4.4's policy, whose published copy is a server's: declined at every level
             // here, because what a fetched copy is for is a document opened beside the one that
@@ -327,12 +335,14 @@ impl Host {
                 document,
                 operation,
                 notes,
+                number,
             } => {
                 let words = viewer_host::asked(operation, &notes);
                 self.put_the_question(
                     crate::asking::Asked::Restricted {
                         document,
                         operation,
+                        number,
                     },
                     &words,
                 );
@@ -340,26 +350,32 @@ impl Host {
             // RFC 0008 section 6.3's question cannot arrive: this window is pinned to `off` and
             // hands its worker no runner. Answered `no` where it does, for the arm above's reason
             // (ADR 1616).
-            Event::AskingToRunScripts { document, .. } => {
+            Event::AskingToRunScripts {
+                document, number, ..
+            } => {
                 say!(
                     "note: {SCRIPTS_PINNED}",
                     SCRIPTS_PINNED = viewer_host::SCRIPTS_PINNED
                 );
-                self.dispatch(Command::AnswerScripts {
+                let answer = Command::AnswerScripts {
                     document,
                     proceed: false,
-                });
+                };
+                self.dispatch(answer.in_answer_to(number));
             }
             // RFC 0008 section 4.2's `app.alert` and `app.response` cannot arrive either, for the
             // arm above's reason; this window has no dialogue for a script, so it refuses by name
             // and answers as a closed dialogue does, rather than hold the script until its wait
             // runs out (ADR 1628).
-            Event::ScriptAsking { document, .. } => {
+            Event::ScriptAsking {
+                document, number, ..
+            } => {
                 say!("note: {}", viewer_host::script_asks::UNANSWERABLE);
-                self.dispatch(Command::AnswerScript {
+                let answer = Command::AnswerScript {
                     document,
                     answer: viewer_core::ScriptAnswer::Unanswerable,
-                });
+                };
+                self.dispatch(answer.in_answer_to(number));
             }
             // A question is answered the moment it arrives, so none stands for a withdrawal to
             // take down; the arm says so rather than receiving a newer worker's event in silence

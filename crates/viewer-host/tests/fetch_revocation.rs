@@ -190,6 +190,7 @@ fn answered(url: &str, status: u16, body: Vec<u8>) -> Returned {
             location: None,
             body,
         }),
+        asker_left: false,
     }
 }
 
@@ -220,6 +221,7 @@ fn a_fetched_crl_leaves_nothing_wanted() {
         url: named,
         warned: None,
         answer,
+        asker_left: false,
     };
     let command = returned.follow_up().expect("a 2xx is handed on");
     viewer.handle(command).for_each(drop);

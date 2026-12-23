@@ -221,6 +221,38 @@ fn a_page_inside_every_bound_is_read_whole() {
 /// paragraph: the last ten rows and the paragraph are on the second page, whose parent tree names
 /// their elements unless `left_out` cells of the first of those rows are left out of it.
 fn a_table_over_two_pages(rows: usize, left_out: usize) -> Vec<u8> {
+    two_pages(rows, left_out, Cells::HoldTheirText, "")
+}
+
+/// What the cells of [`two_pages`] hold.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Cells {
+    /// The marked content itself.
+    HoldTheirText,
+    /// A `P` that holds it, whose `/P` names the cell.
+    HoldParagraphs {
+        /// Whether that is so of the ones the parent tree leaves out too, which name the root of the
+        /// tree where it is not.
+        parent_agrees: bool,
+    },
+}
+
+/// One of [`two_pages`]' pages, showing the content in object `contents`, with `key` beside it.
+fn page_of(contents: u32, key: &str) -> String {
+    format!(
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 100] {key} \
+         /Resources << /Font << /F1 7 0 R >> >> /Contents {contents} 0 R >>"
+    )
+}
+
+/// [`a_table_over_two_pages`], with what its cells hold and the children of the root after the
+/// paragraph, whose objects follow the paragraph's and which `after` writes out from there.
+fn two_pages(rows: usize, left_out: usize, cells_hold: Cells, after: &str) -> Vec<u8> {
+    let paragraphs = matches!(cells_hold, Cells::HoldParagraphs { .. });
+    // The paragraphs' objects come last, so that every other object keeps its number.
+    let after_objects = after.lines().count();
+    let paragraph_in = |row: usize, cell: usize| 11 + rows * 9 + after_objects + row * 8 + cell - 1;
+    let mut inner = Vec::new();
     let row_object = |row: usize| 10 + row * 9;
     let paragraph = row_object(rows);
     let first_here = rows - 10;
@@ -250,30 +282,55 @@ fn a_table_over_two_pages(rows: usize, left_out: usize) -> Vec<u8> {
                 named.push(if mcid < left_out {
                     "null".to_owned()
                 } else {
-                    format!("{} 0 R", own + cell)
+                    let owner = if paragraphs {
+                        paragraph_in(row, cell)
+                    } else {
+                        own + cell
+                    };
+                    format!("{owner} 0 R")
                 });
                 (4, mcid)
             };
+            let Cells::HoldParagraphs { parent_agrees } = cells_hold else {
+                elements.push(format!(
+                    "<< /Type /StructElem /S /TD /P {own} 0 R /Pg {page} 0 R /K {mcid} >>"
+                ));
+                continue;
+            };
             elements.push(format!(
-                "<< /Type /StructElem /S /TD /P {own} 0 R /Pg {page} 0 R /K {mcid} >>"
+                "<< /Type /StructElem /S /TD /P {own} 0 R /K {} 0 R >>",
+                paragraph_in(row, cell)
+            ));
+            let is_left_out = page == 4 && mcid < left_out;
+            let above = if parent_agrees || !is_left_out {
+                own + cell
+            } else {
+                8
+            };
+            inner.push(format!(
+                "<< /Type /StructElem /S /P /P {above} 0 R /Pg {page} 0 R /K {mcid} >>"
             ));
         }
     }
-    content.push_str("/P << /MCID 80 >> BDC (after) Tj EMC ET");
+    content.push_str("/P << /MCID 80 >> BDC (after) Tj EMC ");
     named.push(format!("{paragraph} 0 R"));
     elements.push("<< /Type /StructElem /S /P /P 8 0 R /Pg 4 0 R /K 80 >>".to_owned());
-    let page = |contents: u32, key: &str| {
-        format!(
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 100] {key} \
-             /Resources << /Font << /F1 7 0 R >> >> /Contents {contents} 0 R >>"
-        )
-    };
+    let mut roots = format!("9 0 R {paragraph} 0 R");
+    if after_objects > 0 {
+        let _ = write!(roots, " {} 0 R", paragraph + 1);
+        // Its two cells, which are the last two objects `after` writes.
+        content.push_str("/TH << /MCID 81 >> BDC (head) Tj EMC /TD << /MCID 82 >> BDC (x) Tj EMC ");
+        named.extend([3, 4].map(|object| format!("{} 0 R", paragraph + object)));
+    }
+    content.push_str("ET");
+    elements.extend(after.lines().map(ToOwned::to_owned));
+    elements.extend(inner);
     let mut bodies = vec![
         "<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 8 0 R /MarkInfo << /Marked true >> >>"
             .to_owned(),
         "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>".to_owned(),
-        page(5, ""),
-        page(6, "/StructParents 0"),
+        page_of(5, ""),
+        page_of(6, "/StructParents 0"),
         "<< /Length 0 >>\nstream\n\nendstream".to_owned(),
         format!(
             "<< /Length {} >>\nstream\n{content}\nendstream",
@@ -281,7 +338,7 @@ fn a_table_over_two_pages(rows: usize, left_out: usize) -> Vec<u8> {
         ),
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
         format!(
-            "<< /Type /StructTreeRoot /K [9 0 R {paragraph} 0 R] \
+            "<< /Type /StructTreeRoot /K [{roots}] \
              /ParentTree << /Nums [0 [{}]] >> >>",
             named.join(" ")
         ),
@@ -353,4 +410,66 @@ fn a_cell_the_parent_tree_leaves_out_is_found_in_its_table() {
     let page = the_second_page(a_table_over_two_pages(20, 3));
     let cells = page.nodes.iter().filter(|node| node.role == "TD").count();
     assert_eq!(cells, 80, "{:?}", page.cut);
+}
+
+/// ISO 32000-2 §14.8.4.8.3 lets a cell hold paragraphs, and the marked content is then the
+/// paragraph's: one the parent tree leaves out is found below its cell, whose place in the grid is
+/// the one it has in the whole table (ADR 9839).
+#[test]
+fn a_paragraph_the_parent_tree_leaves_out_is_found_below_its_cell() {
+    let agrees = Cells::HoldParagraphs {
+        parent_agrees: true,
+    };
+    let page = the_second_page(two_pages(20, 3, agrees, ""));
+    let count = |role: &str| page.nodes.iter().filter(|node| node.role == role).count();
+    // Eighty in cells and the one after the table.
+    assert_eq!((count("TD"), count("P")), (80, 81), "{:?}", page.cut);
+    assert_eq!(
+        page.nodes
+            .iter()
+            .find_map(|node| node.cell.map(|cell| cell.place.row)),
+        Some(10)
+    );
+    assert!(page.cut.is_whole(), "{:?}", page.cut);
+}
+
+/// A paragraph found below its cell whose Table 355 `/P` does not lead back there is a document
+/// that disagrees with itself: the page is read from the whole tree, and says so (ADR 9839).
+#[test]
+fn a_paragraph_found_where_its_parent_is_not_is_read_from_the_whole_tree() {
+    let disagrees = Cells::HoldParagraphs {
+        parent_agrees: false,
+    };
+    let page = the_second_page(two_pages(20, 3, disagrees, ""));
+    let paragraphs = page.nodes.iter().filter(|node| node.role == "P").count();
+    assert_eq!(paragraphs, 81, "{:?}", page.cut);
+    assert!(page.cut.recovered, "{:?}", page.cut);
+}
+
+/// A table that begins and ends on this page has its rows and columns, whatever an earlier one
+/// left uncounted: ISO 32000-2 §14.8.5.7 reads a cell's place from its own table (ADR 9839).
+#[test]
+fn a_table_after_an_uncounted_one_keeps_its_own_numbers() {
+    let rows = 7400;
+    let table = 11 + rows * 9;
+    let after = format!(
+        "<< /Type /StructElem /S /Table /P 8 0 R /K {row} 0 R >>\n\
+         << /Type /StructElem /S /TR /P {table} 0 R /K [{head} 0 R {cell} 0 R] >>\n\
+         << /Type /StructElem /S /TH /P {row} 0 R /Pg 4 0 R /K 81 >>\n\
+         << /Type /StructElem /S /TD /P {row} 0 R /Pg 4 0 R /K 82 >>",
+        row = table + 1,
+        head = table + 2,
+        cell = table + 3,
+    );
+    let page = the_second_page(two_pages(rows, 0, Cells::HoldTheirText, &after));
+    let places: Vec<(usize, usize)> = page
+        .nodes
+        .iter()
+        .filter_map(|node| node.cell.map(|cell| (cell.place.row, cell.place.column)))
+        .collect();
+    assert_eq!(places, [(0, 0), (0, 1)]);
+    assert!(
+        page.cut.table_rows,
+        "the first table's rows are not numbered"
+    );
 }

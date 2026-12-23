@@ -1250,20 +1250,20 @@ pub(crate) fn nodes(
         .as_dict()
         .and_then(|dict| tree.page_elements(document, dict));
     let route_cut = found.as_ref().is_some_and(|found| found.truncated);
-    let owners = found.map(|found| found.elements);
+    let mut owners = found.map(|found| found.elements);
     let within = owners
         .as_ref()
         .map(|owners| tree.ancestry(document, owners));
     let mut gathering = gather(document, &tree, page, default_language, within.as_ref());
     // An element of a table this page continues that holds content of this page and that the
     // parent tree does not name for it: the page's route left it out, so the page is read again
-    // with it among the page's own (ADR 9761).
-    if let Some(owners) = &owners
+    // with it among the page's own (ADR 9761). It is one of them from here on, so that one whose
+    // `/P` does not lead back to where it was found is the disagreement below (ADR 9839).
+    if let Some(owners) = &mut owners
         && !gathering.missed.is_empty()
     {
-        let mut widened = owners.clone();
-        widened.extend(gathering.missed.iter().copied());
-        let within = tree.ancestry(document, &widened);
+        owners.extend(gathering.missed.iter().copied());
+        let within = tree.ancestry(document, owners);
         gathering = gather(document, &tree, page, default_language, Some(&within));
     }
     let route = crate::StructureCut {
@@ -1340,8 +1340,12 @@ impl Reach<'_> {
 struct Counting {
     /// How many more may be looked at, of [`MAX_COUNTED`].
     left: usize,
-    /// Whether one was not, so that every place in a grid after it is unknown.
-    spent: bool,
+    /// How many more may be looked at below the cells off the page, of [`MAX_COUNTED`] again: kept
+    /// apart, because what a cell holds moves no other and may not cost the table its numbers.
+    sought: usize,
+    /// The tables one was not counted in, by [`TableStack::innermost_table`], so that every place
+    /// after it in that grid is unknown.
+    spent: BTreeSet<usize>,
     /// Whether a cell of the page's own was met after that, and so states no place.
     unplaced: bool,
     /// The ones that hold content of the page after all.
@@ -1369,7 +1373,8 @@ fn gather(
     let mut cut = crate::StructureCut::default();
     let mut counting = Counting {
         left: MAX_COUNTED,
-        spent: false,
+        sought: MAX_COUNTED,
+        spent: BTreeSet::new(),
         unplaced: false,
         missed: Vec::new(),
     };
@@ -2100,8 +2105,8 @@ fn walk(
 /// One element of a table that is off the page, and the elements below it that place the table's
 /// cells: given their places in the grid and not kept (ADR 9761).
 ///
-/// A cell is not descended into. Nothing inside it moves a cell of the table it is in, and a table
-/// inside it has a grid of its own.
+/// Nothing inside a cell moves a cell of the table it is in, and a table inside it has a grid of its
+/// own, so what is below a cell is only searched for content of this page ([`seek`]).
 ///
 /// An element that names a content item of this page after all is [`Counting::missed`], as the
 /// page's own route did not name it. One the page's route did name, met below an element that is
@@ -2128,7 +2133,10 @@ fn count(
         return;
     }
     let Some(left) = counting.left.checked_sub(1) else {
-        counting.spent = true;
+        // An element of no kind places nothing and closes the tables the walk has left, one inside
+        // an earlier cell among them, so the innermost is the one this element is a part of.
+        tables.pass(depth, None, || tree.cell_facts(document, dict));
+        counting.spent.extend(tables.innermost_table());
         return;
     };
     counting.left = left;
@@ -2144,21 +2152,100 @@ fn count(
     let children = tree.identified_children_reading(document, Some(dict));
     let below = depth.saturating_add(1);
     if below >= MAX_DEPTH {
-        cut.depth |= !is_cell && !children.items.is_empty();
+        cut.depth |= !children.items.is_empty();
         return;
     }
     cut.children |= children.truncated;
     let mut here = false;
     for (child, child_id) in children.items {
         match child {
-            Child::Element(_) if is_cell => {}
+            Child::Element(dict) => match child_id {
+                Some(child_id) if !reach.excludes(Some(child_id)) => {}
+                Some(child_id) if !is_cell => count(
+                    document, tree, page, &dict, child_id, below, reach, tables, counting, reached,
+                    cut,
+                ),
+                child_id => seek(
+                    document,
+                    tree,
+                    page,
+                    &dict,
+                    child_id,
+                    child_id.unwrap_or(id),
+                    below,
+                    reach,
+                    counting,
+                    reached,
+                    cut,
+                ),
+            },
+            Child::MarkedContent { page: on, .. } | Child::Object { page: on, .. } => {
+                here |= on.is_none_or(|on| on == page);
+            }
+        }
+    }
+    if here {
+        counting.missed.push(id);
+    }
+}
+
+/// The elements below a cell off the page, looked at for a content item of this page and for nothing
+/// else: ISO 32000-2 §14.8.4.8.3 lets a cell hold paragraphs, lists and tables, and the content is
+/// then theirs (ADR 9839).
+///
+/// `holder` is the element [`Counting::missed`] names where the item is found: the element itself,
+/// or the nearest above it that has an identity. One the page's route did name is left unreached,
+/// as in [`count`]. Past the bound the page says that some of its content may not have been looked
+/// for, which is [`crate::StructureCut::page_route`].
+#[expect(
+    clippy::too_many_arguments,
+    reason = "[`count`]'s own, less the grid it places nothing in"
+)]
+fn seek(
+    document: &Document,
+    tree: &Tree,
+    page: ObjectId,
+    dict: &Dictionary,
+    id: Option<ObjectId>,
+    holder: ObjectId,
+    depth: usize,
+    reach: Reach<'_>,
+    counting: &mut Counting,
+    reached: &mut BTreeSet<ObjectId>,
+    cut: &mut crate::StructureCut,
+) {
+    if id.is_some_and(|id| !reached.insert(id)) {
+        return;
+    }
+    let Some(left) = counting.sought.checked_sub(1) else {
+        cut.page_route = true;
+        return;
+    };
+    counting.sought = left;
+    let children = tree.identified_children_reading(document, Some(dict));
+    let below = depth.saturating_add(1);
+    if below >= MAX_DEPTH {
+        cut.depth |= !children.items.is_empty();
+        return;
+    }
+    cut.children |= children.truncated;
+    let mut here = false;
+    for (child, child_id) in children.items {
+        match child {
             Child::Element(dict) => {
-                if let Some(child_id) = child_id
-                    && reach.excludes(Some(child_id))
-                {
-                    count(
-                        document, tree, page, &dict, child_id, below, reach, tables, counting,
-                        reached, cut,
+                if child_id.is_none_or(|child_id| reach.excludes(Some(child_id))) {
+                    seek(
+                        document,
+                        tree,
+                        page,
+                        &dict,
+                        child_id,
+                        child_id.unwrap_or(holder),
+                        below,
+                        reach,
+                        counting,
+                        reached,
+                        cut,
                     );
                 }
             }
@@ -2168,7 +2255,7 @@ fn count(
         }
     }
     if here {
-        counting.missed.push(id);
+        counting.missed.push(holder);
     }
 }
 
@@ -2265,8 +2352,8 @@ fn list_entry(
 /// `index` is the element's place in the answer being built, which the stack keeps so that
 /// [`nodes`] can ask it for §14.8.4.8.3's headers once the whole tree has been walked.
 ///
-/// Where rows before this one went uncounted ([`Counting::spent`]) the cell's place in the grid is
-/// unknown, and is not stated: a row number that is wrong is worse to be told than none.
+/// Where rows of its table before this one went uncounted ([`Counting::spent`]) the cell's place in
+/// the grid is unknown, and is not stated: a row number that is wrong is worse to be told than none.
 #[expect(
     clippy::too_many_arguments,
     reason = "what the walk holds of one element, each read here once"
@@ -2282,7 +2369,10 @@ fn header_scope(
     tables: &mut TableStack,
 ) -> (Option<TableCell>, Option<HeaderScope>) {
     let mut placement = tables.enter(depth, kind, index, || tree.cell_facts(document, dict));
-    if counting.spent && placement.take().is_some() {
+    let uncounted = tables
+        .innermost_table()
+        .is_some_and(|table| counting.spent.contains(&table));
+    if uncounted && placement.take().is_some() {
         counting.unplaced = true;
     }
     // §14.8.5.4.5's operand, for every cell and not only a header's: the table it is in, the place

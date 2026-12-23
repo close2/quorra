@@ -212,6 +212,9 @@ pub(super) mod command_kind {
     pub(in crate::protocol) const WRITTEN: u8 = 70;
     // A file supplied to the document that asked for it, by name (ADR 9742).
     pub(in crate::protocol) const SUPPLY_FOR: u8 = 71;
+    // The number of the question an answer is to, and the answer's own frame whole after it
+    // (ADR 9837).
+    pub(in crate::protocol) const IN_ANSWER_TO: u8 = 72;
 }
 
 /// How [`Command::Open`]'s document is held, on the wire.
@@ -866,6 +869,14 @@ pub(crate) fn encode_command(command: &Command) -> Result<Vec<u8>, Uncarried> {
                 .str(url)
                 .bytes(material);
         }
+        Command::InAnswerTo { question, answer } => {
+            // The answer is a frame of its own, so its fields are stated once; one inside another
+            // is refused by the reader, so nothing here nests.
+            writer
+                .u8(k::IN_ANSWER_TO)
+                .u64(question.get())
+                .bytes(&encode_command(answer)?);
+        }
         Command::Unanswered { document } => {
             writer.u8(k::UNANSWERED).document(*document);
         }
@@ -1424,6 +1435,19 @@ pub(crate) fn decode_command_holding(
             url: reader.string("a revocation location")?,
             material: reader.owned_bytes("fetched revocation material")?,
         },
+        k::IN_ANSWER_TO => {
+            let question = viewer_core::QuestionNumber::new(reader.u64("a question's number")?);
+            let answer = reader.bytes("an answer")?;
+            // An answer answers one question. Read as deep as the bytes nest, a frame of nothing
+            // but numbers would be a call for each on this process's stack.
+            if answer.first() == Some(&k::IN_ANSWER_TO) {
+                return Err(ProtocolError::Unrecognised {
+                    what: "an answer inside an answer",
+                    value: u32::from(k::IN_ANSWER_TO),
+                });
+            }
+            decode_command(answer)?.in_answer_to(question)
+        }
         k::UNANSWERED => Command::Unanswered {
             document: reader.document(what)?,
         },

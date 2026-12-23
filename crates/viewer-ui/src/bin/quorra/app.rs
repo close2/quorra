@@ -33,9 +33,13 @@ pub(crate) enum Pending {
         document: viewer_core::DocumentId,
         /// Which operation the document restricts.
         operation: pdf_model::restriction::Operation,
+        /// Which of the viewer's questions it is, which the answer names (ADR 9837).
+        number: viewer_core::QuestionNumber,
     },
     /// §12.6.4.8's resolved URI, answered by `viewer_host::answered`.
     Link {
+        /// The document whose link or script it is.
+        document: viewer_core::DocumentId,
         /// The URI as `viewer_host::resolve_uri` left it.
         uri: String,
     },
@@ -54,8 +58,8 @@ pub(crate) enum Pending {
     },
     /// An import's form data named by an absolute URI, answered by fetching it (ADR 1527).
     Fetch {
-        /// The document that asked, which is where the answer is imported.
-        document: viewer_core::DocumentId,
+        /// The request the viewer is holding, whose document the answer is imported into.
+        wanted: viewer_core::Wanted,
         /// The URI as the fragment or the action named it.
         url: String,
     },
@@ -91,10 +95,8 @@ pub(crate) enum Pending {
     },
     /// A file a document named, answered by reading it and supplying it (ADRs 1227, 1239).
     RemoteDocument {
-        /// The document that named it, which the file is supplied to.
-        document: viewer_core::DocumentId,
-        /// Which of the three purposes asked, so that the answer goes back to the right one.
-        purpose: viewer_core::Purpose,
+        /// The request the viewer is holding, which the file is supplied to.
+        wanted: viewer_core::Wanted,
         /// The file as the *document* named it, for the sentence a decline prints.
         name: String,
         /// Where `viewer_host::resolve_import` put it, which is what would be read.
@@ -103,6 +105,8 @@ pub(crate) enum Pending {
     /// §12.6.4.6's launched document that is not a PDF, answered by handing it to this machine's
     /// own handler (ADR 2171).
     LaunchedDocument {
+        /// The document whose link named it.
+        document: viewer_core::DocumentId,
         /// The file as the *document* named it, for the sentence either answer prints.
         name: String,
         /// Where `viewer_host::resolve_import` put it, which is what would be handed over.
@@ -110,11 +114,9 @@ pub(crate) enum Pending {
     },
     /// §12.7.6.4's file beside the document, read and supplied on a `yes` (ADR 3991).
     Import {
-        /// The document that asked, whose directory the file is looked for in and whose fields it
-        /// fills.
-        document: viewer_core::DocumentId,
-        /// Which purpose asked, so that the answer goes back to the right one.
-        purpose: viewer_core::Purpose,
+        /// The request the viewer is holding, whose document's directory the file is looked for in
+        /// and whose fields it fills.
+        wanted: viewer_core::Wanted,
         /// The file as the *document* named it.
         name: String,
     },
@@ -152,6 +154,8 @@ pub(crate) enum Pending {
     Scripts {
         /// The document whose scripts are waiting.
         document: viewer_core::DocumentId,
+        /// Which of the viewer's questions it is, which the answer names (ADR 9837).
+        number: viewer_core::QuestionNumber,
     },
     /// RFC 0008 section 4.2's `app.alert` or `app.response`: a script waiting on the person,
     /// answered by `viewer_core::Command::AnswerScript` (ADR 1628).
@@ -160,7 +164,50 @@ pub(crate) enum Pending {
         document: viewer_core::DocumentId,
         /// What it asks: the buttons the keys answer with, or the entry's.
         question: viewer_core::ScriptQuestion,
+        /// Which of the viewer's questions it is, which the answer names (ADR 9837).
+        number: viewer_core::QuestionNumber,
     },
+}
+
+impl Pending {
+    /// Whether the question goes with the file `event` took from `document`'s tab, so that no key
+    /// answers for a file the reader is no longer looking at (ADR 9837).
+    ///
+    /// The rule is `viewer_host::native_window::Asked::lost_its_asker`'s: a file still to be
+    /// processed has not opened and is not the one that went; the trusted lists and a conversion
+    /// are the reader's own; and a link and a composed request outlive a *close*, because a closing
+    /// document's script may ask for either.
+    pub(crate) fn goes_with(
+        &self,
+        document: viewer_core::DocumentId,
+        event: &viewer_core::Event,
+    ) -> bool {
+        let closes = matches!(event, viewer_core::Event::Closed(_));
+        match self {
+            Self::Restricted {
+                document: asks,
+                operation,
+                ..
+            } => *asks == document && *operation != pdf_model::restriction::Operation::Process,
+            Self::Link { document: asks, .. } | Self::Submit { document: asks, .. } => {
+                *asks == document && !closes
+            }
+            Self::Reach { unreached } => unreached.document() == document && !closes,
+            Self::Fetch { wanted, .. }
+            | Self::RemoteDocument { wanted, .. }
+            | Self::Import { wanted, .. } => wanted.document == document,
+            Self::Policy { document: asks, .. }
+            | Self::Revocation { document: asks, .. }
+            | Self::FreshCopy { document: asks }
+            | Self::LaunchedDocument { document: asks, .. }
+            | Self::FullScreen { document: asks }
+            | Self::Media { id: asks, .. }
+            | Self::Embedded { document: asks, .. }
+            | Self::Scripts { document: asks, .. }
+            | Self::Script { document: asks, .. } => *asks == document,
+            Self::TrustedLists { .. } | Self::Unconfined => false,
+        }
+    }
 }
 
 /// Everything this window holds about the document **in front**, and nothing about the others.
@@ -570,6 +617,9 @@ pub(crate) struct App {
     /// §12.7.6.2's submissions on the wire, each on a thread of its own, and the answers that have
     /// come back — collected when the thread wakes this loop (ADR 1291).
     pub(crate) submitter: viewer_host::submit::Submitter,
+    /// Which file stands in each tab, by which a question is known to be about one that has gone
+    /// (ADR 9837).
+    pub(crate) files: viewer_host::asker::Files,
     /// The conversion `--archive` chose, or the person chose on [`Self::archive_card`], which
     /// the archive key asks for (ADRs 1954, 1966).
     pub(crate) archive: Option<viewer_core::Archiving>,
@@ -1050,6 +1100,7 @@ impl App {
             menu: viewer_ui::chrome::RestrictionsCard::default(),
             restrictions: standing,
             submitter: viewer_host::submit::Submitter::new(),
+            files: viewer_host::asker::Files::default(),
             archive,
             archive_card: viewer_ui::chrome::ArchiveCard::default(),
             kept: viewer_host::password::Kept::new(),

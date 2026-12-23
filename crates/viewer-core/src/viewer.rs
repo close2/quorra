@@ -323,6 +323,9 @@ pub struct Viewer {
     /// Beside the open documents rather than among them: one may be open under the same name, and a
     /// question about another file ends nothing of it (ADR 9569).
     arriving: BTreeMap<DocumentId, Arriving>,
+    /// What this viewer asked and has not been answered, by which an answer is known to be about
+    /// the file its question was about (ADR 9837).
+    questions: crate::questions::Questions,
     /// A file a document named that asked for §7.6.4.1's password, and the name it was asked under.
     ///
     /// Held here rather than on the source document because the retry is `Command::Open` under
@@ -442,6 +445,7 @@ impl Viewer {
             media_windows: pdf_model::media::Screens::default(),
             beside: None,
             arriving: BTreeMap::new(),
+            questions: crate::questions::Questions::default(),
             locked: None,
             references: Arc::new(pdf_model::reference::Supply::none()),
             reference_refusals: Vec::new(),
@@ -482,7 +486,87 @@ impl Viewer {
         for open in self.documents.values_mut() {
             open.allowance.renew();
         }
+        let arriving = &self.arriving;
+        self.questions
+            .number(&mut events, |id| arriving.contains_key(&id));
         events.into_iter()
+    }
+
+    /// `command` where it may be carried out: every command that answers no question, and an answer
+    /// whose question still waits. One whose question went with its file is dropped, since what it
+    /// would release now is the next file's, and said where it would have released something
+    /// (ADR 9837).
+    fn the_answer(
+        &mut self,
+        command: Command,
+        events: &mut Vec<Event>,
+    ) -> Option<(Command, crate::questions::Settled)> {
+        let (settled, command, why) = match command {
+            Command::InAnswerTo { question, answer } => {
+                let answer = match (*answer, self.questions.document(question)) {
+                    (Command::Supply { purpose, bytes }, Some(document)) => Command::SupplyFor {
+                        document,
+                        purpose,
+                        bytes,
+                    },
+                    (answer, _) => answer,
+                };
+                (
+                    self.questions.settle(question, &answer),
+                    answer,
+                    crate::questions::NOTHING_ASKED,
+                )
+            }
+            // §7.6.4.1's prompt cancelled is about the file held for it and answers no question.
+            command if self.withdraws_the_held_file(&command) => {
+                return Some((command, crate::questions::Settled::AsItSays));
+            }
+            command => {
+                let settled = self.questions.settle_bare(&command, self.focused);
+                // About a document that is gone, a bare answer reaches nothing and is not said:
+                // `Command::SupplyFor` states it.
+                if settled.is_none()
+                    && let Some(document) = crate::questions::document_of(&command, self.focused)
+                    && !self.documents.contains_key(&document)
+                {
+                    return None;
+                }
+                (settled, command, crate::questions::WHOSE_ANSWER)
+            }
+        };
+        if let Some(settled) = settled {
+            return Some((command, settled));
+        }
+        if !crate::questions::declines(&command)
+            && let Some(document) = crate::questions::document_of(&command, self.focused)
+        {
+            events.push(Event::Reported {
+                document,
+                page: None,
+                notes: vec![why.to_owned()],
+            });
+        }
+        None
+    }
+
+    /// Whether `command` declines the file held for §7.6.4.1's password, whose request was answered
+    /// with the file already (ADR 1345).
+    fn withdraws_the_held_file(&self, command: &Command) -> bool {
+        let (document, purpose) = match command {
+            Command::Supply {
+                purpose,
+                bytes: None,
+            } => (self.focused, *purpose),
+            Command::SupplyFor {
+                document,
+                purpose,
+                bytes: None,
+            } => (Some(*document), *purpose),
+            _ => return false,
+        };
+        self.locked.as_ref().is_some_and(|hold| {
+            Some(hold.source) == document && hold.locked.purpose() == Some(purpose)
+        })
     }
 
     /// Applies a command to the state, leaving what has to be *drawn* to [`Self::settle`].
@@ -497,7 +581,12 @@ impl Viewer {
                   match rests on: the compiler naming the command nobody handled"
     )]
     fn act(&mut self, command: Command, events: &mut Vec<Event>) {
+        let Some((command, settled)) = self.the_answer(command, events) else {
+            return;
+        };
         match command {
+            // Taken apart above, and one inside another names no question of its own.
+            Command::InAnswerTo { .. } => {}
             Command::Open {
                 id,
                 bytes,
@@ -826,6 +915,11 @@ impl Viewer {
             // touched, because what this carries is what the window *could* do rather than
             // something it has been asked to do (ADR 1263).
             Command::Beside(name) => self.beside = name,
+            Command::Answer { document, proceed }
+                if settled == crate::questions::Settled::OfTheOpenFile =>
+            {
+                self.answer_about_the_open_file(document, proceed, events);
+            }
             Command::Answer { document, proceed } => self.answer(document, proceed, events),
             // Table 29's arrangement, as the person reading has now chosen it. The scroll is
             // measured from the current page's row and a row is what has just changed, so it
@@ -944,21 +1038,33 @@ impl Viewer {
             Command::Pointer { at, action } => self.pointer(at, action, events),
             Command::Supply { purpose, bytes } => {
                 if let Some(id) = self.focused {
-                    self.supply(id, purpose, bytes.as_deref(), events);
+                    self.supply(id, purpose, settled, bytes.as_deref(), events);
                 }
             }
             Command::SupplyFor {
                 document,
                 purpose,
                 bytes,
-            } => self.supply(document, purpose, bytes.as_deref(), events),
+            } => self.supply(document, purpose, settled, bytes.as_deref(), events),
             Command::Respond {
                 document,
                 answers,
                 source,
                 format,
                 bytes,
-            } => self.respond(document, answers, source, format, &bytes, events),
+            } => {
+                // The import this is the data of waits no longer, whatever becomes of the data.
+                if let crate::questions::Settled::Request(place) = settled
+                    && let Some(open) = self.documents.get_mut(&document)
+                {
+                    let _ = open.awaited.take(crate::Purpose::ImportData, place);
+                }
+                let import = pdf_model::action::ImportData {
+                    file: source,
+                    format,
+                };
+                self.respond(document, answers, import, &bytes, events);
+            }
             Command::Unanswered { document } => self.unanswered(document),
             Command::PolicyCopy {
                 document,
@@ -1837,10 +1943,12 @@ mod tests {
         let Some(open) = viewer.documents.get_mut(&DocumentId(1)) else {
             panic!("the document opened");
         };
-        open.importing = Some(pdf_model::action::ImportData {
-            file: "answers.fdf".to_owned(),
-            format: pdf_model::action::DataFormat::Fdf,
-        });
+        open.awaited.push(crate::awaited::Requested::Import(
+            pdf_model::action::ImportData {
+                file: "answers.fdf".to_owned(),
+                format: pdf_model::action::DataFormat::Fdf,
+            },
+        ));
         let imported = notes(
             viewer
                 .handle(Command::Supply {

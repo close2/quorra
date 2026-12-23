@@ -8,14 +8,14 @@
 //! is this window's is where the question goes — the flagship's [`viewer_ui::chrome::QuestionCard`],
 //! over whatever the screen holds — and which key is the answer. Both acts are this side's: the
 //! handler a link is given to runs out here, and the file a document named is read out here and
-//! crosses to the worker as bytes inside `Command::Supply`, which the confinement then parses as it
+//! crosses to the worker as bytes inside `Command::SupplyFor`, which the confinement then parses as it
 //! parses the document it was started with. A form is sent from out here too, and what the server
 //! answered crosses inside `Command::Respond` for the same reason (`sending`).
 
 use std::path::{Path, PathBuf};
 
 use pdf_model::submission::Submission;
-use viewer_core::{Command, DocumentId, Purpose};
+use viewer_core::{Command, DocumentId, Event, Purpose, QuestionNumber, Wanted};
 use viewer_ui::chrome::Chrome;
 use winit::keyboard::{Key, NamedKey};
 
@@ -32,8 +32,8 @@ pub(crate) enum Asked {
     /// §12.6.4.3's file, or one of the three other purposes `viewer_host::under_remote_documents`
     /// puts under the same level.
     Remote {
-        /// Which purpose asked, so that the answer goes back under it.
-        purpose: Purpose,
+        /// The request the worker's viewer is holding, which the answer goes back to.
+        wanted: Wanted,
         /// The file as the document named it, for the sentence a decline prints.
         name: String,
         /// Where `viewer_host::resolve_import` put it, which is what would be read.
@@ -71,8 +71,8 @@ pub(crate) enum Asked {
     /// Table Annex O.4's `fdf`, or §12.7.6.4's file, named by an absolute URI, which a `yes`
     /// fetches (ADR 2076).
     Fetch {
-        /// The document that asked, which the data is imported into.
-        document: DocumentId,
+        /// The request the worker's viewer is holding, which the data is imported for.
+        wanted: Wanted,
         /// The URI, as the document named it.
         url: String,
     },
@@ -83,10 +83,60 @@ pub(crate) enum Asked {
         document: DocumentId,
         /// The operation held.
         operation: pdf_model::restriction::Operation,
+        /// Which of the viewer's questions it is.
+        number: QuestionNumber,
     },
 }
 
+impl Asked {
+    /// Whether the question goes with the file in this window, `event` having taken that file away.
+    /// The processing §12.11.6 asks about is another file's, which has not opened; and a link and a
+    /// composed request outlive a close, as `viewer_host::native_window::Asked::lost_its_asker`
+    /// states it.
+    const fn goes_with_the_file(&self, event: &Event) -> bool {
+        match self {
+            Self::Restricted { operation, .. } => {
+                !matches!(operation, pdf_model::restriction::Operation::Process)
+            }
+            Self::Link { .. } | Self::Submit { .. } | Self::Reach { .. } => {
+                !matches!(event, Event::Closed(_))
+            }
+            Self::Remote { .. }
+            | Self::Launched { .. }
+            | Self::Media { .. }
+            | Self::Fetch { .. } => true,
+        }
+    }
+}
+
 impl Host {
+    /// Follows `event`: where the file in this window has gone — another in its place, or the worker
+    /// started afresh — the card asking about it comes down and is said withdrawn, so that no key
+    /// answers for a file the person is no longer looking at; and what is on the wire for it is
+    /// imported into no other (ADR 9837).
+    pub(crate) fn follow_the_file(&mut self, event: &Event) {
+        let Some(document) = self.files.follow(event) else {
+            return;
+        };
+        self.submitter.file_gone(document);
+        if self
+            .asked
+            .as_ref()
+            .is_some_and(|asked| asked.goes_with_the_file(event))
+        {
+            self.take_down_the_card();
+        }
+    }
+
+    /// Takes down the card of a question nobody can answer any more, and says so.
+    pub(crate) fn take_down_the_card(&mut self) {
+        if self.asked.take().is_some() {
+            eprintln!("note: {}", viewer_host::asker::withdrawn(1));
+            self.question.answered();
+            self.card_changed();
+        }
+    }
+
     /// §12.6.4.8's URI, under the level this window was started at (ADRs 1155, 2040).
     pub(crate) fn open_uri(&mut self, uri: &str) {
         let uri = viewer_host::resolve_uri(Some(self.file.path()), uri);
@@ -101,7 +151,8 @@ impl Host {
     /// **Asked as a file that opens in place**, whatever Table 203's `/NewWindow` said: this window
     /// holds one document and reserves no name for a second, so the worker's viewer replaces the one
     /// showing and says so itself (ADR 1263), and the question says the same before it happens.
-    pub(crate) fn needs_remote(&mut self, purpose: Purpose, name: &str) {
+    pub(crate) fn needs_remote(&mut self, wanted: Wanted, name: &str) {
+        let purpose = wanted.purpose;
         match viewer_host::remote(
             self.file.path().parent(),
             name,
@@ -110,11 +161,11 @@ impl Host {
             false,
         ) {
             viewer_host::Remote::Supply { path, note } => {
-                self.supply_remote(purpose, name, path, note.as_ref());
+                self.supply_remote(wanted, name, path, note.as_ref());
             }
             viewer_host::Remote::Ask { path, question } => self.put_the_question(
                 Asked::Remote {
-                    purpose,
+                    wanted,
                     name: name.to_owned(),
                     path,
                 },
@@ -122,10 +173,7 @@ impl Host {
             ),
             viewer_host::Remote::Refuse(why) => {
                 eprintln!("note: {why}");
-                self.dispatch(Command::Supply {
-                    purpose,
-                    bytes: None,
-                });
+                self.dispatch(wanted.supplied(None));
             }
         }
     }
@@ -164,15 +212,12 @@ impl Host {
     fn decline(&mut self, asked: Asked, why: &str) {
         match asked {
             Asked::Link { uri } => eprintln!("{}", viewer_host::uri_note(&uri, Some(why))),
-            Asked::Remote { purpose, name, .. } => {
+            Asked::Remote { wanted, name, .. } => {
                 eprintln!(
                     "note: {}",
-                    viewer_host::remote_note(purpose, &name, Some(why))
+                    viewer_host::remote_note(wanted.purpose, &name, Some(why))
                 );
-                self.dispatch(Command::Supply {
-                    purpose,
-                    bytes: None,
-                });
+                self.dispatch(wanted.supplied(None));
             }
             // A submit not sent is a cancelled one, whose `postSubmit` the form still runs
             // (XFA 3.3 page 389, ADR 2764).
@@ -192,12 +237,9 @@ impl Host {
                     self.dispatch(command);
                 }
             }
-            Asked::Fetch { url, .. } => {
+            Asked::Fetch { wanted, url } => {
                 eprintln!("{}", viewer_host::fetch_note(&url, Some(why)));
-                self.dispatch(Command::Supply {
-                    purpose: Purpose::ImportData,
-                    bytes: None,
-                });
+                self.dispatch(wanted.supplied(None));
             }
             Asked::Launched { name, .. } => eprintln!(
                 "note: {}",
@@ -210,12 +252,14 @@ impl Host {
             Asked::Restricted {
                 document,
                 operation,
+                number,
             } => {
                 eprintln!("note: {} ({why})", viewer_host::declined(operation));
-                self.dispatch(Command::Answer {
+                let answer = Command::Answer {
                     document,
                     proceed: false,
-                });
+                };
+                self.dispatch(answer.in_answer_to(number));
             }
         }
     }
@@ -242,17 +286,15 @@ impl Host {
         };
         match asked {
             Asked::Link { uri } => eprintln!("{}", viewer_host::answered(&uri, proceed)),
-            Asked::Remote {
-                purpose,
-                name,
-                path,
-            } if proceed => self.supply_remote(purpose, &name, path, None),
-            Asked::Remote { purpose, name, .. } => {
-                eprintln!("note: {}", viewer_host::remote_declined(purpose, &name));
-                self.dispatch(Command::Supply {
-                    purpose,
-                    bytes: None,
-                });
+            Asked::Remote { wanted, name, path } if proceed => {
+                self.supply_remote(wanted, &name, path, None);
+            }
+            Asked::Remote { wanted, name, .. } => {
+                eprintln!(
+                    "note: {}",
+                    viewer_host::remote_declined(wanted.purpose, &name)
+                );
+                self.dispatch(wanted.supplied(None));
             }
             Asked::Submit {
                 document,
@@ -275,13 +317,12 @@ impl Host {
                     self.dispatch(command);
                 }
             }
-            Asked::Fetch { document, url } if proceed => self.start_fetch(document, url, None),
-            Asked::Fetch { url, .. } => {
+            Asked::Fetch { wanted, url } if proceed => {
+                self.start_fetch(wanted, url, None);
+            }
+            Asked::Fetch { wanted, url } => {
                 eprintln!("{}", viewer_host::fetch_note(&url, Some(&you_did_not())));
-                self.dispatch(Command::Supply {
-                    purpose: Purpose::ImportData,
-                    bytes: None,
-                });
+                self.dispatch(wanted.supplied(None));
             }
             Asked::Launched { name, path } if proceed => {
                 hand_over(&name, &path, &viewer_host::policy::handed(&name));
@@ -303,11 +344,12 @@ impl Host {
             Asked::Restricted {
                 document,
                 operation,
+                number,
             } => {
                 if !proceed {
                     eprintln!("note: {}", viewer_host::declined(operation));
                 }
-                self.dispatch(Command::Answer { document, proceed });
+                self.dispatch(Command::Answer { document, proceed }.in_answer_to(number));
             }
         }
     }
@@ -371,16 +413,17 @@ impl Host {
 
     /// Reads a file a document named and hands it to the worker, or says why it could not.
     ///
-    /// Read rather than opened as a descriptor because `Command::Supply` carries bytes; this side
+    /// Read rather than opened as a descriptor because `Command::SupplyFor` carries bytes; this side
     /// reads them and never parses one, and the worker opens them under its own limits (ADR 1358).
     /// `note` is what [`viewer_host::RemoteDocuments::Warn`] adds, said once the file was read.
     fn supply_remote(
         &mut self,
-        purpose: Purpose,
+        wanted: Wanted,
         name: &str,
         path: PathBuf,
         note: Option<&viewer_host::Warning>,
     ) {
+        let purpose = wanted.purpose;
         let bytes = match viewer_host::open_file::opened_and_read(&path) {
             Ok((file, bytes)) => {
                 if let Some(note) = note {
@@ -404,7 +447,7 @@ impl Host {
                 None
             }
         };
-        self.dispatch(Command::Supply { purpose, bytes });
+        self.dispatch(wanted.supplied(bytes));
     }
 
     /// The prompt was cancelled or ran out of attempts. Whether it was about a file a document

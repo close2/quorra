@@ -174,6 +174,7 @@ pub(super) fn encode_event(event: &Event) -> Result<Vec<u8>, Uncarried> {
             purpose,
             name,
             beside,
+            number,
         } => {
             writer
                 .u8(k::NEEDS_FILE)
@@ -187,7 +188,8 @@ pub(super) fn encode_event(event: &Event) -> Result<Vec<u8>, Uncarried> {
                     Purpose::LaunchDocument => 5,
                 })
                 .str(name)
-                .bool(*beside);
+                .bool(*beside)
+                .u64(number.get());
         }
         Event::Transition {
             document,
@@ -323,12 +325,14 @@ pub(super) fn encode_event(event: &Event) -> Result<Vec<u8>, Uncarried> {
             document,
             operation,
             notes,
+            number,
         } => {
             writer
                 .u8(k::ASKING)
                 .document(*document)
                 .u8(operation_code(*operation))
-                .strings(notes);
+                .strings(notes)
+                .u64(number.get());
         }
         Event::Warned {
             document,
@@ -348,15 +352,24 @@ pub(super) fn encode_event(event: &Event) -> Result<Vec<u8>, Uncarried> {
             document,
             script,
             first_line,
+            number,
         } => {
             writer
                 .u8(k::ASKING_TO_RUN_SCRIPTS)
                 .document(*document)
                 .str(script)
-                .str(first_line);
+                .str(first_line)
+                .u64(number.get());
         }
-        Event::ScriptAsking { document, question } => {
-            writer.u8(k::SCRIPT_ASKING).document(*document);
+        Event::ScriptAsking {
+            document,
+            question,
+            number,
+        } => {
+            writer
+                .u8(k::SCRIPT_ASKING)
+                .document(*document)
+                .u64(number.get());
             write_script_question(&mut writer, question);
         }
         Event::ScriptQuestionWithdrawn { document } => {
@@ -575,6 +588,7 @@ pub(super) fn decode_event(bytes: &[u8]) -> Result<Event, ProtocolError> {
             },
             name: reader.string("a file specification's name")?,
             beside: reader.bool("whether the file opens beside")?,
+            number: viewer_core::QuestionNumber::new(reader.u64("a question's number")?),
         },
         k::TRANSITION => Event::Transition {
             document: reader.document(what)?,
@@ -698,6 +712,7 @@ pub(super) fn decode_event(bytes: &[u8]) -> Result<Event, ProtocolError> {
             document: reader.document(what)?,
             operation: operation_of(&mut reader)?,
             notes: reader.strings("a question's notes")?,
+            number: viewer_core::QuestionNumber::new(reader.u64("a question's number")?),
         },
         k::WARNED => Event::Warned {
             document: reader.document(what)?,
@@ -711,9 +726,11 @@ pub(super) fn decode_event(bytes: &[u8]) -> Result<Event, ProtocolError> {
             document: reader.document(what)?,
             script: reader.string("the script a question names")?,
             first_line: reader.string("a script's first line")?,
+            number: viewer_core::QuestionNumber::new(reader.u64("a question's number")?),
         },
         k::SCRIPT_ASKING => Event::ScriptAsking {
             document: reader.document(what)?,
+            number: viewer_core::QuestionNumber::new(reader.u64("a question's number")?),
             question: read_script_question(&mut reader)?,
         },
         k::SCRIPT_QUESTION_WITHDRAWN => Event::ScriptQuestionWithdrawn {

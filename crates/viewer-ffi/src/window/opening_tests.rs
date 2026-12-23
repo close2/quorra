@@ -201,7 +201,10 @@ fn a_link_is_owed_to_the_host_and_a_scheme_not_handed_over_is_refused() {
         .state
         .restrictions
         .set(ActLevel::Links(viewer_host::Links::Open));
-    window.follow_the_link("https://example.org/a%20page");
+    window.follow_the_link(
+        window.state.documents.focused(),
+        "https://example.org/a%20page",
+    );
     let records = owed(&mut window);
     assert!(
         records.iter().any(
@@ -216,7 +219,7 @@ fn a_link_is_owed_to_the_host_and_a_scheme_not_handed_over_is_refused() {
                 && text == "link: https://example.org/a%20page"),
         "{records:?}"
     );
-    window.follow_the_link("ftp://example.org/file");
+    window.follow_the_link(window.state.documents.focused(), "ftp://example.org/file");
     let refused = owed(&mut window);
     assert!(
         !refused.iter().any(|(kind, _)| *kind == OwedKind::OpenUri),
@@ -252,7 +255,10 @@ fn refuse_picked_in_the_menu_refuses_the_next_link_without_a_question() {
     );
     window.choose_restriction(index).expect("a level");
     let _ = owed(&mut window);
-    window.follow_the_link("https://example.org/a%20page");
+    window.follow_the_link(
+        window.state.documents.focused(),
+        "https://example.org/a%20page",
+    );
     let records = owed(&mut window);
     assert!(
         !records.iter().any(|(kind, _)| *kind == OwedKind::Question),

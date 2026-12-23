@@ -2990,3 +2990,23 @@ fn a_node_named_many_times_whose_kids_name_nothing_reaches_the_budget() {
         document.cuts()
     );
 }
+
+/// A code whose section was replaced by nothing keeps reading back as nothing when the next
+/// section, which stands at the same byte, is replaced by something: ISO 32000-2 §14.9.4's value is
+/// a replacement "for the content" it is stated on (ADR 9841).
+#[test]
+fn a_replacement_is_given_to_the_codes_of_its_own_section() {
+    let document = page(
+        "BT /F1 12 Tf 10 10 Td /Span <</ActualText()>> BDC (a) Tj EMC \
+         /Span <</ActualText(y)>> BDC (b) Tj EMC ET",
+        "<< /Font << /F1 5 0 R >> >>",
+        "5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+    );
+    let (interpretation, _) = timed(&document);
+    let read: Vec<Option<&str>> = interpretation
+        .text_layer
+        .iter()
+        .map(|placed| interpretation.text.get(placed.span.clone()))
+        .collect();
+    assert_eq!(read, [Some(""), Some("y")], "{:?}", interpretation.text);
+}

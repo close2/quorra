@@ -36,6 +36,12 @@ pub(super) struct Marked {
     pub(super) presence: super::report::Presence,
     /// Where in the readback this section's text began, for the two rules that need its extent.
     pub(super) starts_at: usize,
+    /// How many descriptions were recorded when the section opened, so that the ones it encloses are
+    /// known by their place in the list. Read only where the section states an `/ActualText`, and
+    /// written only where one could be.
+    pub(super) described_from: usize,
+    /// How many codes the text layer held then, for the same reader.
+    pub(super) placed_from: usize,
     /// §14.9.4's `/ActualText`, which replaces what the section reads back.
     pub(super) actual_text: Option<String>,
     /// The languages §7.9.2.2.2's escape sequences state inside [`Self::actual_text`], each with
@@ -784,6 +790,88 @@ impl Interpreter<'_> {
                 .resource(resources, "Properties", name)
                 .and_then(|list| list.as_dict().cloned()),
             _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use std::cell::Cell;
+
+    use pdf_syntax::Document;
+
+    thread_local! {
+        /// How many recorded entries closing a replaced section has looked at on this thread.
+        static LOOKED_AT: Cell<usize> = const { Cell::new(0) };
+        /// How many steps between shows cutting the readback has looked at on this thread.
+        static STEPPED_OVER: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// Counts `entries` as looked at.
+    pub(in crate::content) fn look_at(entries: usize) {
+        LOOKED_AT.set(LOOKED_AT.get().saturating_add(entries));
+    }
+
+    /// Counts one step as looked at.
+    pub(in crate::content) fn step_over() {
+        STEPPED_OVER.set(STEPPED_OVER.get().saturating_add(1));
+    }
+
+    /// How many entries closing the sections of `content` looks at, and how many steps.
+    fn looked_at(content: &str) -> (usize, usize) {
+        let body = format!(
+            "%PDF-1.7\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
+             2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
+             3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R \
+             /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n\
+             4 0 obj\n<< /Length {} >>\nstream\n{content}\nendstream\nendobj\n\
+             5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n\
+             trailer\n<< /Root 1 0 R >>\n%%EOF\n",
+            content.len()
+        );
+        // No cross-reference table: §7.5.4's is rebuilt from the objects, which the count is not
+        // about.
+        let document = Document::open(body.into_bytes()).expect("the fixture opens");
+        let page = crate::Pages::new(&document).get(0).expect("one page");
+        LOOKED_AT.set(0);
+        STEPPED_OVER.set(0);
+        drop(crate::interpret(&document, &page));
+        (LOOKED_AT.get(), STEPPED_OVER.get())
+    }
+
+    /// ISO 32000-2 §14.9.4's replacement is of what its own section encloses, so closing one looks
+    /// at what was recorded since it opened and at nothing before. Sections that read back as
+    /// nothing all stand at one byte of the page's text; found by where they stand, the n-th would
+    /// look at the n - 1 before it (ADR 9841).
+    #[test]
+    fn closing_a_replaced_section_looks_at_what_it_encloses_and_no_more() {
+        let described = "/Span <</ActualText()>> BDC /Span <</Alt(x)>> BDC EMC EMC\n";
+        let shown = "/Span <</ActualText()>> BDC (x) Tj EMC\n";
+        for sections in [10, 400] {
+            assert_eq!(looked_at(&described.repeat(sections)).0, sections);
+            let shown = format!("BT /F1 12 Tf 10 10 Td\n{}ET", shown.repeat(sections));
+            assert_eq!(looked_at(&shown).0, sections);
+        }
+    }
+
+    /// The same cut takes back the spaces inferred inside the section, and looks for them among the
+    /// steps between shows: at each once, and once more at the one that still holds its space.
+    #[test]
+    fn cutting_a_replaced_section_looks_at_each_step_once() {
+        // A step too short to read as a space: Helvetica's `x` is half an em wide.
+        let shown = "/Span <</ActualText()>> BDC 1 0 0 1 10 10 Tm (x) Tj 6.3 0 Td (y) Tj EMC\n";
+        for before in ["", "(a) Tj 40 0 Td (b) Tj\n"] {
+            for sections in [10, 400] {
+                let content = format!(
+                    "BT /F1 12 Tf 10 10 Td\n{before}{}ET",
+                    shown.repeat(sections)
+                );
+                let (_, steps) = looked_at(&content);
+                assert!(
+                    (sections..=sections.saturating_mul(4)).contains(&steps),
+                    "{steps} steps for {sections} sections"
+                );
+            }
         }
     }
 }

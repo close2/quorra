@@ -626,6 +626,26 @@ pub unsafe extern "C" fn quorra_detach(
     Status::Ok.code()
 }
 
+/// Says which question the next answer is to, by the number
+/// [`quorra_event_question`](super::quorra_event_question) read off the event that asked it.
+///
+/// The next `quorra_answer`, `quorra_answer_scripts`, `quorra_answer_script`, `quorra_supply` or
+/// `quorra_respond` to an import on this viewer answers that question and no other, and spends the
+/// number. Where the question's file has been replaced or closed since, or it was answered before,
+/// that answer does nothing and a `QUORRA_EVENT_REPORTED` says so (ADR 9837).
+///
+/// # Safety
+///
+/// See the module documentation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_answering(viewer: *mut Session, question: u64) -> c_int {
+    let Some(viewer) = viewer.as_mut() else {
+        return Status::NullArgument.code();
+    };
+    viewer.answering(question);
+    Status::Ok.code()
+}
+
 /// The answer to a `QUORRA_EVENT_ASKING`: whether the edit the document restricts goes ahead.
 ///
 /// `document` is the one the event named ([`quorra_event_document`](super::quorra_event_document)). `true` performs the held

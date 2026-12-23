@@ -282,6 +282,33 @@ pub unsafe extern "C" fn quorra_event_document(
     }
 }
 
+/// Which question the event at `index` asks: a `QUORRA_EVENT_NEEDS_FILE`, `QUORRA_EVENT_ASKING`,
+/// `QUORRA_EVENT_ASKING_TO_RUN_SCRIPTS` or `QUORRA_EVENT_SCRIPT_ASKING`.
+///
+/// [`Status::WrongKind`] for an event that asks nothing. The number goes to
+/// [`quorra_answering`](super::quorra_answering) before the answer.
+///
+/// # Safety
+///
+/// See the module documentation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_event_question(
+    events: *const Events,
+    index: usize,
+    question: *mut u64,
+) -> c_int {
+    let (Some(events), Some(question)) = (events.as_ref(), question.as_mut()) else {
+        return Status::NullArgument.code();
+    };
+    match events.question(index) {
+        Ok(number) => {
+            *question = number;
+            Status::Ok.code()
+        }
+        Err(status) => status.code(),
+    }
+}
+
 /// The bytes of a `QUORRA_EVENT_SAVED`, `QUORRA_EVENT_FRESH_COPY` or `QUORRA_EVENT_EXTRACTED`, an
 /// embedded `QUORRA_EVENT_MEDIA` clip, a `QUORRA_EVENT_POSTER`'s movie file, or a
 /// `QUORRA_EVENT_SUBMIT`'s body.

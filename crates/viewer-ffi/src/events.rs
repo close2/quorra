@@ -613,6 +613,23 @@ impl Events {
         }
     }
 
+    /// Which question an [`Event::NeedsFile`], [`Event::Asking`], [`Event::AskingToRunScripts`] or
+    /// [`Event::ScriptAsking`] is, which tells apart two files that stood under one document's name
+    /// (ADR 9837).
+    ///
+    /// # Errors
+    ///
+    /// [`Status::OutOfRange`], or [`Status::WrongKind`] for an event that asks nothing.
+    pub fn question(&self, index: usize) -> Result<u64, Status> {
+        match self.events.get(index).ok_or(Status::OutOfRange)? {
+            Event::NeedsFile { number, .. }
+            | Event::Asking { number, .. }
+            | Event::AskingToRunScripts { number, .. }
+            | Event::ScriptAsking { number, .. } => Ok(number.get()),
+            _ => Err(Status::WrongKind),
+        }
+    }
+
     /// [`Event::NeedsFile`]: what the bytes are wanted for, and the document's own words for the
     /// file.
     ///
@@ -1144,6 +1161,7 @@ mod tests {
         let events = Events::new(vec![
             viewer_core::Event::ScriptAsking {
                 document: DocumentId(3),
+                number: viewer_core::QuestionNumber::new(1),
                 question: viewer_core::ScriptQuestion::Alert {
                     message: "Sure?".to_owned(),
                     icon: viewer_core::AlertIcon::Question,
@@ -1153,6 +1171,7 @@ mod tests {
             },
             viewer_core::Event::ScriptAsking {
                 document: DocumentId(3),
+                number: viewer_core::QuestionNumber::new(1),
                 question: viewer_core::ScriptQuestion::Response {
                     question: "Name?".to_owned(),
                     title: Some("Form".to_owned()),

@@ -410,6 +410,13 @@ pub(crate) fn describe_command(command: &Command) -> String {
         Command::SequenceBudget(budget) => {
             format!("script sequences {} ms", budget.as_millis())
         }
+        Command::InAnswerTo { question, answer } => {
+            format!(
+                "to question {}: {}",
+                question.get(),
+                describe_command(answer)
+            )
+        }
         Command::Answer { proceed, .. } => format!("answer {proceed}"),
         Command::Scripts(scripting) => describe_scripting(scripting).to_owned(),
         Command::AnswerScripts { proceed, .. } => format!("answer scripts {proceed}"),

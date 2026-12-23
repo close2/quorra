@@ -358,6 +358,8 @@ fn place(viewer: &dyn Answering, page: usize, viewport: (f32, f32)) -> [f32; 4] 
 pub fn republishes(command: &viewer_core::Command) -> bool {
     use viewer_core::{Command, PointerAction};
     match command {
+        // What the answer itself does, whichever question it is to (ADR 9837).
+        Command::InAnswerTo { answer, .. } => republishes(answer),
         // Which document is shown, and so every node in the tree.
         Command::Open { .. }
         | Command::Close(..)

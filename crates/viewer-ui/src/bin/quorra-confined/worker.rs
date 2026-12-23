@@ -229,6 +229,9 @@ impl Host {
             !matches!(held, Held::Command { command, .. }
                 if viewer_host::open_file::OpenFile::is_for_the_last_worker(command))
         });
+        // The dead worker's question went with its viewer, and the new one's numbers begin again.
+        self.follow_the_file(&viewer_core::Event::Closed(DOCUMENT));
+        self.take_down_the_card();
         // A canceller of its own, because a cancellation holds the worker it was made for: the
         // old one names a process that has already been reaped, and Escape must reach the new one.
         let canceller = Canceller::new();

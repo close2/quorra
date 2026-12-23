@@ -95,6 +95,15 @@ fn heard(window: &mut Window) {
     );
 }
 
+/// The request `document` makes for `purpose`.
+fn wanted(document: viewer_core::DocumentId, purpose: Purpose) -> viewer_core::Wanted {
+    viewer_core::Wanted {
+        document,
+        purpose,
+        number: viewer_core::QuestionNumber::new(1),
+    }
+}
+
 /// `--media-files=warn`: an embedded clip handed to the host.
 #[test]
 fn a_clip_handed_over_at_warn_shows_the_hidden_status_line() {
@@ -144,8 +153,7 @@ fn a_remote_document_supplied_at_warn_shows_the_hidden_status_line() {
     let document = window.state.documents.focused();
     let mut queue = VecDeque::new();
     window.needs_file(
-        document,
-        Purpose::RemoteDocument,
+        wanted(document, Purpose::RemoteDocument),
         other.clone(),
         false,
         &mut queue,
@@ -172,8 +180,7 @@ fn a_launched_document_handed_over_at_warn_shows_the_hidden_status_line() {
     let document = window.state.documents.focused();
     let mut queue = VecDeque::new();
     window.needs_file(
-        document,
-        Purpose::LaunchDocument,
+        wanted(document, Purpose::LaunchDocument),
         notes.clone(),
         false,
         &mut queue,

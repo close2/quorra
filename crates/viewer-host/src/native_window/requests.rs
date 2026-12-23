@@ -19,46 +19,57 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
-use viewer_core::{Command, DocumentId, Purpose};
+use viewer_core::{Command, DocumentId, Purpose, QuestionNumber, Wanted};
 
 use super::NativeWindow;
+use crate::asker::{Asker, Files, Whereabouts};
 
 /// What the one outstanding question is about, at `CLAUDE.md`'s *ask* level.
 ///
 /// **Closed**, so that a subject cannot be answered by another's branch (ADR 1155), and carried by
 /// value to the dialogue and back, so that the answer acts on exactly what was asked.
+///
+/// **A subject a document raised names the file that asked**, not its tab alone: an [`Asker`], and
+/// beside it the viewer's own [`QuestionNumber`] where the viewer holds what is asked about. A yes
+/// to a file that has gone since is refused ([`Asked::lost_its_asker`], ADR 9837).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Asked {
     /// An operation the viewer is holding, answered by `viewer_core::Command::Answer`.
     Restricted {
-        /// Which document it is holding it for.
-        document: DocumentId,
+        /// The file it is holding it for.
+        asker: Asker,
         /// Which operation the document restricts.
         operation: pdf_model::restriction::Operation,
+        /// Which of the viewer's questions it is.
+        number: QuestionNumber,
     },
     /// §12.6.4.8's resolved URI, which no core is holding: starting a program is the host's act.
     Link {
+        /// The file whose link or script it is.
+        asker: Asker,
         /// The URI as `crate::resolve_uri` left it.
         uri: String,
     },
     /// §12.7.6.2's composed request, answered by sending it or by saying it was not (ADR 1291).
     Submit {
-        /// The document whose form it is, which is where an FDF answer goes.
-        document: DocumentId,
+        /// The file whose form it is, which is where an FDF answer goes.
+        asker: Asker,
         /// The request exactly as `pdf_model::submission::compose` made it.
         submission: Box<pdf_model::submission::Submission>,
     },
     /// An import's form data named by an absolute URI, answered by fetching it (ADR 1527).
     Fetch {
-        /// The document that asked, which is where the answer is imported.
-        document: DocumentId,
+        /// The file that asked, which is where the answer is imported.
+        asker: Asker,
+        /// The request the viewer is holding.
+        wanted: Wanted,
         /// The URI as the fragment or the action named it.
         url: String,
     },
     /// A signature policy's published copy, answered by fetching it (ADR 1738).
     Policy {
-        /// The document whose signature named it, which a bound copy opens beside.
-        document: DocumentId,
+        /// The file whose signature named it, which a bound copy opens beside.
+        asker: Asker,
         /// The URL, the identifier and the digest the signer committed to.
         policy: Box<crate::PublishedPolicy>,
     },
@@ -74,17 +85,17 @@ pub enum Asked {
     /// location their certificates name (ADR 4216). A document never asks; the reader pressed the
     /// key, and the question named every location, so a yes fetches what it named.
     Revocation {
-        /// The document whose certificates name them, which each answer is handed to.
-        document: DocumentId,
+        /// The file whose certificates name them, which each answer is handed to.
+        asker: Asker,
         /// The locations `viewer_core::Query::RevocationLocations` answered with when asked.
         locations: Vec<String>,
     },
     /// A file a document named, answered by reading it and supplying it (ADRs 1227, 1239).
     RemoteDocument {
-        /// The document that named it, which the file is supplied to.
-        document: DocumentId,
-        /// Which of the three purposes asked, so that the answer goes back to the right one.
-        purpose: Purpose,
+        /// The file that named it, whose directory it was looked for in.
+        asker: Asker,
+        /// The request the viewer is holding, which the file is supplied to.
+        wanted: Wanted,
         /// The file as the *document* named it, for the sentence a decline says.
         name: String,
         /// Where `crate::remote` put it, which is what would be read.
@@ -93,6 +104,8 @@ pub enum Asked {
     /// §12.6.4.6's launched document that is not a PDF, answered by handing it to this machine's
     /// own handler (ADR 2171).
     LaunchedDocument {
+        /// The file whose link named it.
+        asker: Asker,
         /// The file as the *document* named it, for the sentence either answer says.
         name: String,
         /// Where `crate::remote` put it, which is what would be handed over.
@@ -100,8 +113,8 @@ pub enum Asked {
     },
     /// §O.2.1's embedded document, answered by opening it in a tab of its own (ADR 1331).
     Embedded {
-        /// The document holding it.
-        document: DocumentId,
+        /// The file holding it.
+        asker: Asker,
         /// The name the document filed it under.
         name: String,
         /// Its bytes, out of the holding document.
@@ -112,39 +125,43 @@ pub enum Asked {
     /// Clause 13's media file, answered by handing it to this machine's player (ADR 3201), or by
     /// playing a sound in this window (ADR 3329).
     Media {
-        /// Which document: its label is the sentence's, and a sound played on a `yes` stops when
-        /// it closes.
-        id: DocumentId,
+        /// The file it is in: its tab's label is the sentence's, and a sound played on a `yes`
+        /// stops when it closes.
+        asker: Asker,
         /// What would be handed over.
         handed: crate::Handed,
     },
     /// §12.7.6.4's file beside the document, answered by reading it and supplying it (ADR 3991).
     Import {
-        /// The document that asked, whose directory the file is looked for in and whose fields it
+        /// The file that asked, whose directory the data is looked for in and whose fields it
         /// fills.
-        document: DocumentId,
-        /// Which purpose asked, so that the answer goes back to it: §12.7.6.4's import is the one
+        asker: Asker,
+        /// The request the viewer is holding: §12.7.6.4's import is the one
         /// [`crate::policy::importing`] puts a question about.
-        purpose: Purpose,
+        wanted: Wanted,
         /// The file as the *document* named it.
         name: String,
     },
     /// Table 29's `/PageMode /FullScreen`, answered by presenting full screen (ADR 3991).
     FullScreen {
-        /// The document whose catalog asked.
-        document: DocumentId,
+        /// The file whose catalog asked.
+        asker: Asker,
     },
     /// A request whose host resolved to an address on this machine or its network, answered by
     /// sending it again to those addresses (`doc/questions/A1755`, ADR 4436).
     Reach {
+        /// The file it was sent for.
+        asker: Asker,
         /// The request, and the addresses the question names.
         unreached: Box<crate::submit::Unreached>,
     },
     /// RFC 0008 section 6.3's one question per document, answered by
     /// `viewer_core::Command::AnswerScripts` (ADR 1616).
     Scripts {
-        /// The document whose scripts are waiting.
-        document: DocumentId,
+        /// The file whose scripts are waiting.
+        asker: Asker,
+        /// Which of the viewer's questions it is.
+        number: QuestionNumber,
     },
     /// A conversion to ISO 19005 whose confined worker is missing, answered by running it in this
     /// process, unconfined, or not at all (ADR 4443). The conversion itself is held by
@@ -173,8 +190,60 @@ impl Asked {
             Self::Media { .. } => crate::Subject::Media,
             Self::Import { .. } => crate::Subject::Import,
             Self::FullScreen { .. } => crate::Subject::FullScreen,
-            Self::Reach { unreached } => unreached.subject(),
+            Self::Reach { unreached, .. } => unreached.subject(),
             Self::Unconfined { .. } => crate::Subject::Unconfined,
+        }
+    }
+
+    /// The file that asked, or `None` where what is asked about is not the file in a tab: a file
+    /// §12.11.6 asks about before it is opened, which the viewer's number alone knows; and an act
+    /// the window carries whole, whoever stands in a tab by then — the reader's own refresh of the
+    /// trusted lists, and a conversion already granted its bytes.
+    #[must_use]
+    pub const fn asker(&self) -> Option<Asker> {
+        match self {
+            Self::Restricted {
+                operation: pdf_model::restriction::Operation::Process,
+                ..
+            }
+            | Self::TrustedLists { .. }
+            | Self::Unconfined { .. } => None,
+            Self::Restricted { asker, .. }
+            | Self::Link { asker, .. }
+            | Self::Submit { asker, .. }
+            | Self::Reach { asker, .. }
+            | Self::Fetch { asker, .. }
+            | Self::Policy { asker, .. }
+            | Self::Revocation { asker, .. }
+            | Self::RemoteDocument { asker, .. }
+            | Self::LaunchedDocument { asker, .. }
+            | Self::Embedded { asker, .. }
+            | Self::Media { asker, .. }
+            | Self::Import { asker, .. }
+            | Self::FullScreen { asker }
+            | Self::Scripts { asker, .. } => Some(*asker),
+        }
+    }
+
+    /// Whether the file that asked has gone, so that a yes is no longer an answer to anything
+    /// (ADR 9837).
+    ///
+    /// A link and a composed request outlive a *close*, and nothing else does: ISO 32000-2 Table
+    /// 200's `/WC` runs before the document closes, its script may ask for either, and the question
+    /// is put as the document goes (ADR 7253). Neither needs the document that asked, and both say
+    /// in their own words what they would do.
+    #[must_use]
+    pub fn lost_its_asker(&self, files: &Files) -> bool {
+        let Some(asker) = self.asker() else {
+            return false;
+        };
+        match files.whereabouts(asker) {
+            Whereabouts::Here => false,
+            Whereabouts::Closed => !matches!(
+                self,
+                Self::Link { .. } | Self::Submit { .. } | Self::Reach { .. }
+            ),
+            Whereabouts::Replaced => true,
         }
     }
 }
@@ -185,29 +254,35 @@ impl Asked {
 /// person is still owed the fact that what they asked for did not happen.
 pub(super) fn answer<W: NativeWindow + ?Sized>(window: &mut W, about: Asked, proceed: bool) {
     let refused = || format!("you answered \"{}\"", crate::restriction::DO_NOT);
+    if proceed && about.lost_its_asker(window.state().pump.files()) {
+        window.tell(&gone(&about));
+        return;
+    }
     match about {
         // §O.2.1: the act is the host's own, so the answer decides whether the file opens at all
         // (ADR 1331).
         Asked::Embedded {
-            document,
+            asker,
             name,
             bytes,
             fragment,
         } => {
             if proceed {
-                window.open_embedded(document, &name, bytes, fragment);
+                window.open_embedded(asker.document(), &name, bytes, fragment);
             } else {
                 window.say(&crate::embedded_declined(&name));
             }
         }
         Asked::Restricted {
-            document,
+            asker,
             operation,
+            number,
         } => {
+            let document = asker.document();
             if !proceed {
                 window.say(&crate::declined(operation));
             }
-            window.dispatch(Command::Answer { document, proceed });
+            window.dispatch(Command::Answer { document, proceed }.in_answer_to(number));
             // §12.11.6's `no` puts the document down unopened, so one on its way to a tab never
             // arrives and the next may start.
             if !proceed && operation == pdf_model::restriction::Operation::Process {
@@ -216,46 +291,33 @@ pub(super) fn answer<W: NativeWindow + ?Sized>(window: &mut W, about: Asked, pro
         }
         // §12.6.4.8: the act is the host's own rather than an edit the core is holding, so what
         // the answer decides is whether the URI reaches another program (ADR 1155).
-        Asked::Link { uri } => link_answered(window, &uri, proceed),
+        Asked::Link { uri, .. } => link_answered(window, &uri, proceed),
         // RFC 0008 section 6.3: the viewer holds the document's scripts, so the answer goes to it
         // whichever it is (ADR 1616).
-        Asked::Scripts { document } => {
+        Asked::Scripts { asker, number } => {
             window.say(&crate::scripts_answered(proceed));
-            window.dispatch(Command::AnswerScripts { document, proceed });
+            let answer = Command::AnswerScripts {
+                document: asker.document(),
+                proceed,
+            };
+            window.dispatch(answer.in_answer_to(number));
         }
         // §12.7.6.2: the answer decides whether the request leaves this machine at all (ADR 1291).
-        Asked::Submit {
-            document,
-            submission,
-        } => {
-            if proceed {
-                window.send_form(document, *submission, None);
-            } else {
-                window.say(&crate::policy::submission_note(
-                    &submission,
-                    Some(&refused()),
-                ));
-                window.dispatch(Command::Unanswered { document });
-            }
-        }
+        Asked::Submit { asker, submission } => submit_answered(window, asker, *submission, proceed),
         // Table Annex O.4's `fdf` from a server: a `no` fetches nothing, and the core is told so
         // the import says it declined (ADR 1527).
-        Asked::Fetch { document, url } => {
+        Asked::Fetch { wanted, url, .. } => {
             if proceed {
-                start_fetch(window, document, url, None);
+                start_fetch(window, wanted, url, None);
             } else {
                 window.say(&crate::fetch_note(&url, Some(&refused())));
-                window.dispatch(Command::SupplyFor {
-                    document,
-                    purpose: Purpose::ImportData,
-                    bytes: None,
-                });
+                window.dispatch(wanted.supplied(None));
             }
         }
         // A signature policy's copy from a server: a `no` fetches nothing and says so (ADR 1738).
-        Asked::Policy { document, policy } => {
+        Asked::Policy { asker, policy } => {
             if proceed {
-                window.start_policy_fetch(document, *policy, None);
+                window.start_policy_fetch(asker.document(), *policy, None);
             } else {
                 window.say(&crate::policy::signature_policy_declined(
                     &policy,
@@ -266,25 +328,18 @@ pub(super) fn answer<W: NativeWindow + ?Sized>(window: &mut W, about: Asked, pro
         // §12.6.4.3: the act is opening a document in place of this one, so a `no` supplies
         // nothing and the core says the link declined (ADR 1227).
         Asked::RemoteDocument {
-            document,
-            purpose,
-            name,
-            path,
+            wanted, name, path, ..
         } => {
             let mut queue = VecDeque::new();
-            if proceed && is_open(window, document) {
-                supply_remote(window, document, purpose, &name, &path, None, &mut queue);
+            if proceed && is_open(window, wanted.document) {
+                supply_remote(window, wanted, &name, &path, None, &mut queue);
             } else {
                 window.say(&if proceed {
                     crate::policy::asker_closed(&name)
                 } else {
-                    crate::remote_declined(purpose, &name)
+                    crate::remote_declined(wanted.purpose, &name)
                 });
-                queue.push_back(Command::SupplyFor {
-                    document,
-                    purpose,
-                    bytes: None,
-                });
+                queue.push_back(wanted.supplied(None));
             }
             window.drain(queue);
         }
@@ -292,7 +347,9 @@ pub(super) fn answer<W: NativeWindow + ?Sized>(window: &mut W, about: Asked, pro
         // decides whether it is handed over at all (ADR 2171).
         // Clause 13: the act is the host's own, starting this machine's player on a file a document
         // supplied, so the answer decides whether it is handed over at all (ADR 3201).
-        Asked::Media { id, handed } => media_answered(window, id, handed, proceed),
+        Asked::Media { asker, handed } => {
+            media_answered(window, asker.document(), handed, proceed);
+        }
         // §12.7.6.4's file and Table 29's full screen (ADR 3991), the two fetches a reader starts
         // with a key (ADRs 2886, 4216) and the question about a reserved address (ADR 4436).
         about @ (Asked::Import { .. }
@@ -303,7 +360,42 @@ pub(super) fn answer<W: NativeWindow + ?Sized>(window: &mut W, about: Asked, pro
         // The conversion is the window's own act, so the answer decides whether it runs here
         // at all (ADR 4443).
         Asked::Unconfined { .. } => window.unconfined_answered(proceed),
-        Asked::LaunchedDocument { name, path } => launched_answered(window, &name, &path, proceed),
+        Asked::LaunchedDocument { name, path, .. } => {
+            launched_answered(window, &name, &path, proceed);
+        }
+    }
+}
+
+/// The question `submit` put, answered: a yes sends the request as it was composed, and a no says
+/// it was not sent and ends it.
+fn submit_answered<W: NativeWindow + ?Sized>(
+    window: &mut W,
+    asker: Asker,
+    submission: pdf_model::submission::Submission,
+    proceed: bool,
+) {
+    if proceed {
+        window.send_form(asker.document(), submission, None);
+        return;
+    }
+    let why = format!("you answered \"{}\"", crate::restriction::DO_NOT);
+    window.say(&crate::policy::submission_note(&submission, Some(&why)));
+    // The `postSubmit` it owes is the file's that composed it.
+    if window.state().pump.files().whereabouts(asker) == Whereabouts::Here {
+        window.dispatch(Command::Unanswered {
+            document: asker.document(),
+        });
+    }
+}
+
+/// What is said of a yes about a file that has gone from its tab.
+fn gone(about: &Asked) -> String {
+    match about {
+        Asked::Import { name, .. } | Asked::RemoteDocument { name, .. } => {
+            crate::policy::asker_closed(name)
+        }
+        Asked::FullScreen { .. } => crate::policy::PRESENTED_DOCUMENT_CLOSED.to_owned(),
+        _ => crate::asker::ASKER_GONE.to_owned(),
     }
 }
 
@@ -352,7 +444,7 @@ pub(super) fn submit<W: NativeWindow + ?Sized>(
         crate::Sending::Warn(note) => window.send_form(document, submission, Some(note)),
         crate::Sending::Ask(words) => window.ask(
             Asked::Submit {
-                document,
+                asker: window.state().asker(document),
                 submission: Box::new(submission),
             },
             &words,
@@ -392,7 +484,7 @@ pub(super) fn fetch_policy<W: NativeWindow + ?Sized>(
             let words = asked_to_fetch_policy(&policy);
             window.ask(
                 Asked::Policy {
-                    document,
+                    asker: window.state().asker(document),
                     policy: Box::new(policy),
                 },
                 &words,
@@ -509,7 +601,7 @@ pub(super) fn revocation<W: NativeWindow + ?Sized>(window: &mut W) {
         )),
         crate::Sending::Ask(words) => window.ask(
             Asked::Revocation {
-                document,
+                asker: window.state().asker(document),
                 locations,
             },
             &words,
@@ -575,12 +667,15 @@ fn start_revocation_fetch<W: NativeWindow + ?Sized>(
 
 /// §12.6.4.8's URI, resolved against this document's location and then said, or put to the
 /// person, at the level the window holds (ADR 1155).
-pub(super) fn link<W: NativeWindow + ?Sized>(window: &mut W, uri: &str) {
+pub(super) fn link<W: NativeWindow + ?Sized>(window: &mut W, document: DocumentId, uri: &str) {
     let uri = crate::resolve_uri(Some(&window.state().showing.path), uri);
     let level = window.state().restrictions.links();
     match crate::link_through(&uri, level, |uri| window.hand_link_over(uri)) {
         crate::Link::Say(note) => window.tell(&note),
-        crate::Link::Ask(words) => window.ask(Asked::Link { uri }, &words),
+        crate::Link::Ask(words) => {
+            let asker = window.state().asker(document);
+            window.ask(Asked::Link { asker, uri }, &words);
+        }
     }
 }
 
@@ -596,18 +691,17 @@ fn link_answered<W: NativeWindow + ?Sized>(window: &mut W, uri: &str, proceed: b
 /// is sent at (ADR 1527), and any other import read (ADRs 1227, 1239).
 pub(super) fn needs_file<W: NativeWindow + ?Sized>(
     window: &mut W,
-    document: DocumentId,
-    purpose: Purpose,
+    wanted: Wanted,
     name: &str,
     beside: bool,
     queue: &mut VecDeque<Command>,
 ) {
-    if crate::under_remote_documents(purpose) {
-        remote(window, document, purpose, name, beside, queue);
-    } else if purpose == Purpose::ImportData && crate::import_is_fetched(name) {
-        fetch_import(window, document, name.to_owned(), queue);
+    if crate::under_remote_documents(wanted.purpose) {
+        remote(window, wanted, name, beside, queue);
+    } else if wanted.purpose == Purpose::ImportData && crate::import_is_fetched(name) {
+        fetch_import(window, wanted, name.to_owned(), queue);
     } else {
-        import(window, document, purpose, name, queue);
+        import(window, wanted, name, queue);
     }
 }
 
@@ -648,7 +742,7 @@ pub(super) fn extracted<W: NativeWindow + ?Sized>(
         crate::Unpacking::Refuse(why) => window.tell(&why),
         crate::Unpacking::Ask(question) => window.ask(
             Asked::Embedded {
-                document,
+                asker: window.state().asker(document),
                 name: name.to_owned(),
                 bytes,
                 fragment,
@@ -663,23 +757,21 @@ pub(super) fn extracted<W: NativeWindow + ?Sized>(
 /// arrives as `Command::Respond` by document, whichever is in front by then.
 fn fetch_import<W: NativeWindow + ?Sized>(
     window: &mut W,
-    document: DocumentId,
+    wanted: Wanted,
     url: String,
     queue: &mut VecDeque<Command>,
 ) {
+    let document = wanted.document;
     match crate::may_fetch_import(&url, window.state().restrictions.submissions()) {
-        crate::Sending::Send => start_fetch(window, document, url, None),
-        crate::Sending::Warn(note) => start_fetch(window, document, url, Some(note)),
+        crate::Sending::Send => start_fetch(window, wanted, url, None),
+        crate::Sending::Warn(note) => start_fetch(window, wanted, url, Some(note)),
         crate::Sending::Ask(words) => {
-            window.ask(Asked::Fetch { document, url }, &words);
+            let asker = window.state().asker(document);
+            window.ask(Asked::Fetch { asker, wanted, url }, &words);
         }
         crate::Sending::Refuse(why) => {
             window.tell(&crate::fetch_note(&url, Some(&why)));
-            queue.push_back(Command::SupplyFor {
-                document,
-                purpose: Purpose::ImportData,
-                bytes: None,
-            });
+            queue.push_back(wanted.supplied(None));
         }
     }
 }
@@ -688,16 +780,18 @@ fn fetch_import<W: NativeWindow + ?Sized>(
 /// it named, a no says so and ends the request (`doc/questions/A1755`).
 fn reach_answered<W: NativeWindow + ?Sized>(
     window: &mut W,
+    asker: Asker,
     unreached: crate::submit::Unreached,
     proceed: bool,
 ) {
+    let here = window.state().pump.files().whereabouts(asker) == Whereabouts::Here;
     if proceed {
-        resend(window, unreached);
+        resend(window, unreached, here);
     } else {
         window.speak(
             &unreached.declined(&format!("you answered \"{}\"", crate::restriction::DO_NOT)),
         );
-        if let Some(command) = unreached.ended() {
+        if here && let Some(command) = unreached.ended() {
             window.dispatch(command);
         }
     }
@@ -705,9 +799,17 @@ fn reach_answered<W: NativeWindow + ?Sized>(
 
 /// Sends a request again to the reserved addresses the person agreed to, looked for as every
 /// answer is; a thread that could not start ends the request as a no would.
-fn resend<W: NativeWindow + ?Sized>(window: &mut W, unreached: crate::submit::Unreached) {
+///
+/// `here` is whether the file that asked still stands in its tab: a request sent for one that has
+/// left ends no other file's submission.
+fn resend<W: NativeWindow + ?Sized>(
+    window: &mut W,
+    unreached: crate::submit::Unreached,
+    here: bool,
+) {
     let first = !window.state().looking();
-    let follow_up = unreached.ended();
+    let follow_up = unreached.ended().filter(|_| here);
+    let unreached = if here { unreached } else { unreached.left() };
     if let Err(sentence) = window.state_mut().submitter.resend(unreached, None) {
         window.say(&sentence);
         if let Some(command) = follow_up {
@@ -723,7 +825,7 @@ fn resend<W: NativeWindow + ?Sized>(window: &mut W, unreached: crate::submit::Un
 /// Puts the GET on a `fetch-import` thread of its own, looked for as a submission's answer is.
 fn start_fetch<W: NativeWindow + ?Sized>(
     window: &mut W,
-    document: DocumentId,
+    wanted: Wanted,
     url: String,
     warned: Option<crate::Warning>,
 ) {
@@ -732,7 +834,7 @@ fn start_fetch<W: NativeWindow + ?Sized>(
     if let Err(sentence) = window
         .state_mut()
         .submitter
-        .fetch(document, url, warned, None)
+        .fetch(wanted, url, warned, None)
     {
         window.say(&sentence);
         return;
@@ -751,33 +853,32 @@ fn start_fetch<W: NativeWindow + ?Sized>(
 /// swallowed (trap 5), so it reaches the status line in full screen too (ADR 3981).
 fn import<W: NativeWindow + ?Sized>(
     window: &mut W,
-    document: DocumentId,
-    purpose: Purpose,
+    wanted: Wanted,
     name: &str,
     queue: &mut VecDeque<Command>,
 ) {
-    match crate::policy::importing(purpose, name, window.state().restrictions.import_data()) {
+    match crate::policy::importing(
+        wanted.purpose,
+        name,
+        window.state().restrictions.import_data(),
+    ) {
         crate::policy::Importing::Read(warned) => {
             if let Some(warned) = warned {
                 window.tell(&warned);
             }
-            read_and_supply(window, document, purpose, name, queue);
+            read_and_supply(window, wanted, name, queue);
         }
         crate::policy::Importing::Ask(question) => window.ask(
             Asked::Import {
-                document,
-                purpose,
+                asker: window.state().asker(wanted.document),
+                wanted,
                 name: name.to_owned(),
             },
             &question,
         ),
         crate::policy::Importing::Refuse(why) => {
             window.tell(&why);
-            queue.push_back(Command::SupplyFor {
-                document,
-                purpose,
-                bytes: None,
-            });
+            queue.push_back(wanted.supplied(None));
         }
     }
 }
@@ -788,25 +889,20 @@ fn acted<W: NativeWindow + ?Sized>(window: &mut W, about: Asked, proceed: bool) 
     match about {
         // §12.7.6.4: the act is reading a file on this machine, so a `no` supplies nothing and the
         // core says the import declined.
-        Asked::Import {
-            document,
-            purpose,
-            name,
-        } => import_answered(window, document, purpose, &name, proceed),
+        Asked::Import { wanted, name, .. } => import_answered(window, wanted, &name, proceed),
         // Table 29: a `yes` presents the document full screen as the catalog asked, and a `no`
         // leaves it in the window.
-        Asked::FullScreen { document } => full_screen_answered(window, document, proceed),
+        Asked::FullScreen { asker } => full_screen_answered(window, asker.document(), proceed),
         Asked::TrustedLists { references } => {
             trusted_lists_answered(window, references, proceed);
         }
         // A yes fetches every location the question named, and a `no` fetches none (ADR 4216).
-        Asked::Revocation {
-            document,
-            locations,
-        } => revocation_answered(window, document, locations, proceed),
+        Asked::Revocation { asker, locations } => {
+            revocation_answered(window, asker.document(), locations, proceed);
+        }
         // A reserved address: a yes sends the request to the addresses named, a no says so and
         // ends a submission as a cancelled one (`doc/questions/A1755`).
-        Asked::Reach { unreached } => reach_answered(window, *unreached, proceed),
+        Asked::Reach { asker, unreached } => reach_answered(window, asker, *unreached, proceed),
         _ => {}
     }
 }
@@ -815,25 +911,20 @@ fn acted<W: NativeWindow + ?Sized>(window: &mut W, about: Asked, proceed: bool) 
 /// the core says the import declined (ADR 3991).
 fn import_answered<W: NativeWindow + ?Sized>(
     window: &mut W,
-    document: DocumentId,
-    purpose: Purpose,
+    wanted: Wanted,
     name: &str,
     proceed: bool,
 ) {
     let mut queue = VecDeque::new();
-    if proceed && is_open(window, document) {
-        read_and_supply(window, document, purpose, name, &mut queue);
+    if proceed && is_open(window, wanted.document) {
+        read_and_supply(window, wanted, name, &mut queue);
     } else {
         window.say(&if proceed {
             crate::policy::asker_closed(name)
         } else {
             crate::policy::import_declined(name)
         });
-        queue.push_back(Command::SupplyFor {
-            document,
-            purpose,
-            bytes: None,
-        });
+        queue.push_back(wanted.supplied(None));
     }
     window.drain(queue);
 }
@@ -896,24 +987,22 @@ fn directory_of<W: NativeWindow + ?Sized>(window: &mut W, document: DocumentId) 
 /// not and supplies nothing.
 fn read_and_supply<W: NativeWindow + ?Sized>(
     window: &mut W,
-    document: DocumentId,
-    purpose: Purpose,
+    wanted: Wanted,
     name: &str,
     queue: &mut VecDeque<Command>,
 ) {
-    let read = crate::policy::read_import(directory_of(window, document).as_deref(), name);
+    let read = crate::policy::read_import(directory_of(window, wanted.document).as_deref(), name);
     let bytes = match read {
         Ok(bytes) => Some(bytes),
         Err(refusal) => {
-            window.say(&crate::policy::supply_note(purpose, &refusal.to_string()));
+            window.say(&crate::policy::supply_note(
+                wanted.purpose,
+                &refusal.to_string(),
+            ));
             None
         }
     };
-    queue.push_back(Command::SupplyFor {
-        document,
-        purpose,
-        bytes,
-    });
+    queue.push_back(wanted.supplied(bytes));
 }
 
 /// §12.6.4.3's file, under the level the window holds now (ADR 6693).
@@ -922,27 +1011,26 @@ fn read_and_supply<W: NativeWindow + ?Sized>(
 /// windows' worth of editing — ADR 1079's shape and ADR 1155's, one clause along (ADR 1227).
 fn remote<W: NativeWindow + ?Sized>(
     window: &mut W,
-    document: DocumentId,
-    purpose: Purpose,
+    wanted: Wanted,
     name: &str,
     beside: bool,
     queue: &mut VecDeque<Command>,
 ) {
     let decided = crate::remote(
-        directory_of(window, document).as_deref(),
+        directory_of(window, wanted.document).as_deref(),
         name,
         window.state().restrictions.remote_documents(),
-        purpose,
+        wanted.purpose,
         beside,
     );
     match decided {
         crate::Remote::Supply { path, note } => {
-            supply_remote(window, document, purpose, name, &path, note.as_ref(), queue);
+            supply_remote(window, wanted, name, &path, note.as_ref(), queue);
         }
         crate::Remote::Ask { path, question } => window.ask(
             Asked::RemoteDocument {
-                document,
-                purpose,
+                asker: window.state().asker(wanted.document),
+                wanted,
                 name: name.to_owned(),
                 path,
             },
@@ -950,11 +1038,7 @@ fn remote<W: NativeWindow + ?Sized>(
         ),
         crate::Remote::Refuse(why) => {
             window.tell(&why);
-            queue.push_back(Command::SupplyFor {
-                document,
-                purpose,
-                bytes: None,
-            });
+            queue.push_back(wanted.supplied(None));
         }
     }
 }
@@ -964,13 +1048,15 @@ fn remote<W: NativeWindow + ?Sized>(
 /// Table 203's `/NewWindow` may open under is offered beside it there (ADRs 1263, 9742).
 fn supply_remote<W: NativeWindow + ?Sized>(
     window: &mut W,
-    document: DocumentId,
-    purpose: Purpose,
+    wanted: Wanted,
     name: &str,
     path: &Path,
     note: Option<&crate::Warning>,
     queue: &mut VecDeque<Command>,
 ) {
+    let Wanted {
+        document, purpose, ..
+    } = wanted;
     let bytes = read_remote(window, purpose, name, path);
     if let Some(read) = bytes.as_deref() {
         if let Some(note) = note {
@@ -981,14 +1067,10 @@ fn supply_remote<W: NativeWindow + ?Sized>(
         }
         window.offer_a_name(path, read, purpose, queue);
         if purpose == Purpose::LaunchDocument {
-            launched_elsewhere(window, name, path, read);
+            launched_elsewhere(window, document, name, path, read);
         }
     }
-    queue.push_back(Command::SupplyFor {
-        document,
-        purpose,
-        bytes,
-    });
+    queue.push_back(wanted.supplied(bytes));
 }
 
 /// §12.6.4.6's launched file once read: where it is not a PDF, what the reader's level does with it
@@ -998,6 +1080,7 @@ fn supply_remote<W: NativeWindow + ?Sized>(
 /// this adds is what became of the file outside it.
 fn launched_elsewhere<W: NativeWindow + ?Sized>(
     window: &mut W,
+    document: DocumentId,
     name: &str,
     path: &Path,
     read: &[u8],
@@ -1011,6 +1094,7 @@ fn launched_elsewhere<W: NativeWindow + ?Sized>(
         }
         Some(crate::Launched::Ask(question)) => window.ask(
             Asked::LaunchedDocument {
+                asker: window.state().asker(document),
                 name: name.to_owned(),
                 path: path.to_owned(),
             },

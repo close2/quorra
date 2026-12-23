@@ -104,6 +104,7 @@ impl Viewer {
                         document: id,
                         operation,
                         notes,
+                        number: crate::QuestionNumber::UNNUMBERED,
                     });
                 }
                 return;

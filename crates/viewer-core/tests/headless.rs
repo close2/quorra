@@ -10881,6 +10881,7 @@ fn an_attach_at_ask_waits_for_the_answer(
             operation: asked,
             notes,
             document,
+            ..
         },
     ] = events.as_slice()
     else {
