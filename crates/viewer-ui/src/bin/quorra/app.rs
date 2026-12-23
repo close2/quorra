@@ -170,6 +170,20 @@ pub(crate) enum Pending {
 }
 
 impl Pending {
+    /// Whether carrying out this answer brings the asking document to the front, or opens one
+    /// there: `viewer_host::native_window::Asked::takes_the_front`'s rule, for this window's own
+    /// subjects.
+    pub(crate) fn takes_the_front(&self, proceed: bool) -> bool {
+        match self {
+            Self::Restricted { operation, .. } => {
+                viewer_host::native_window::takes_the_front(*operation, proceed)
+            }
+            Self::RemoteDocument { wanted, .. } => proceed && wanted.purpose.is_a_jump(),
+            Self::FullScreen { .. } => proceed,
+            _ => false,
+        }
+    }
+
     /// Whether the question goes with the file `event` took from `document`'s tab, so that no key
     /// answers for a file the reader is no longer looking at (ADR 9837).
     ///
@@ -819,6 +833,9 @@ pub(crate) struct App {
     /// event to the layers, §12.5.6.22's watermarks against the sheet — and the same key ends it;
     /// over it, [`Self::print_panel`] offers this machine's CUPS queues (ADR 8998).
     pub(crate) printing: bool,
+    /// Answers whose act brings a document to the front, given while [`Self::printing`] stands:
+    /// carried out once it has ended ([`Self::answer_what_waited_for_the_print`], ADR 9789).
+    pub(crate) answered_during_the_print: std::collections::VecDeque<(Pending, bool)>,
     /// RFC 0009 section 2.12's panel, from the grant until it is closed or its job ends: the
     /// queues listed, one chosen, the press's route asked of it (ADR 8998).
     pub(crate) print_panel: Option<viewer_host::print_route::panel::Panel>,
@@ -1144,6 +1161,7 @@ impl App {
             drawing: None,
             arranging: viewer_host::Annotating::default(),
             printing: false,
+            answered_during_the_print: std::collections::VecDeque::new(),
             print_panel: None,
             press_print: None,
             separations,
@@ -1432,6 +1450,16 @@ impl App {
         self.bring_the_presentation_forward();
         self.retitle();
         self.redraw();
+    }
+
+    /// The file `document` was opened from, in front or parked.
+    pub(crate) fn path_of(&mut self, document: viewer_core::DocumentId) -> Option<PathBuf> {
+        if self.documents.focused() == document {
+            return Some(self.path.clone());
+        }
+        self.documents
+            .parked_mut(document)
+            .map(|showing| showing.path.clone())
     }
 
     /// Whether a tab still holds `document`: a question waits for its answer longer than a tab

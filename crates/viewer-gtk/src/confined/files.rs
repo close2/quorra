@@ -252,7 +252,7 @@ impl ConfinedWindow {
         note: Option<&viewer_host::Warning>,
     ) {
         let purpose = wanted.purpose;
-        let bytes = match viewer_host::open_file::opened_and_read(path) {
+        let bytes = match viewer_host::policy::read_linked(purpose, path) {
             Ok((file, bytes)) => {
                 self.file.offer(purpose, path.to_owned(), file);
                 Some(bytes)
@@ -261,7 +261,7 @@ impl ConfinedWindow {
                 self.say(&viewer_host::remote_note(
                     purpose,
                     name,
-                    Some(&format!("cannot read {}: {error}", path.display())),
+                    Some(&error.to_string()),
                 ));
                 None
             }
@@ -284,7 +284,13 @@ impl ConfinedWindow {
     /// not — by the in-process window's decision (ADR 2171, ADR 5302). A PDF the worker's viewer
     /// opens itself.
     fn launched_elsewhere(&mut self, name: &str, path: &Path, read: &[u8]) {
-        match viewer_host::policy::launched(path, name, read, self.confining.launched_documents) {
+        match viewer_host::policy::launched(
+            path,
+            name,
+            read,
+            self.confining.launched_documents,
+            viewer_host::URI_HANDLER,
+        ) {
             None => {}
             Some(viewer_host::Launched::Program(said) | viewer_host::Launched::Refuse(said)) => {
                 self.say(&said);

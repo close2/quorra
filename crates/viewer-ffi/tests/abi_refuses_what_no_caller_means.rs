@@ -108,3 +108,39 @@ fn a_string_that_is_not_utf8_is_refused() {
     assert!(events.is_null(), "a refusal hands back nothing");
     release(session, events);
 }
+
+/// A sheet's corner that is not finite, and a scale that is not finite and positive, answer
+/// `QUORRA_NUMBER_OUT_OF_RANGE` at both print calls, before the document is asked anything.
+#[test]
+fn a_sheet_no_printer_has_is_refused_as_a_number_out_of_range() {
+    let session = viewer();
+    let mut events: *mut Events = std::ptr::null_mut();
+    let refused = Status::OutOfRange64.code();
+    let sheet = [0.0_f32, 0.0, 612.0, 792.0];
+    let endless = [0.0_f32, 0.0, f32::INFINITY, 792.0];
+    // SAFETY: `session` and `events` are live and writable, and each sheet is four floats.
+    let answers = unsafe {
+        [
+            viewer_ffi::abi::quorra_print(session, sheet.as_ptr(), f32::NAN, &raw mut events),
+            viewer_ffi::abi::quorra_print(session, sheet.as_ptr(), 0.0, &raw mut events),
+            viewer_ffi::abi::quorra_print(session, endless.as_ptr(), 1.0, &raw mut events),
+            viewer_ffi::abi::quorra_print_placed(
+                session,
+                sheet.as_ptr(),
+                1.0,
+                0.0,
+                &raw mut events,
+            ),
+            viewer_ffi::abi::quorra_print_placed(
+                session,
+                endless.as_ptr(),
+                1.0,
+                1.0,
+                &raw mut events,
+            ),
+        ]
+    };
+    assert_eq!(answers, [refused; 5]);
+    assert!(events.is_null(), "a refusal hands back nothing");
+    release(session, events);
+}

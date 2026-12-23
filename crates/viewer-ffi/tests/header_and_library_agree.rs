@@ -204,7 +204,7 @@ fn every_entry_point_is_declared_once_in_the_header_and_nowhere_else() {
     let exported = exported_names();
     assert_eq!(
         exported.len(),
-        480,
+        481,
         "the count `unsafe_position.rs` also states"
     );
     let missing: Vec<&String> = exported.difference(&declared).collect();
@@ -1442,5 +1442,12 @@ fn the_print_job(expected: &mut BTreeMap<String, i64>) {
         ("TITLE", viewer_ffi::PrintHeldKind::Title),
     ] {
         expected.insert(format!("QUORRA_PRINT_HELD_{name}"), part as i64);
+    }
+    for (name, part) in [
+        ("TITLE", viewer_ffi::QuestionLabelKind::Title),
+        ("GO_AHEAD", viewer_ffi::QuestionLabelKind::GoAhead),
+        ("DO_NOT", viewer_ffi::QuestionLabelKind::DoNot),
+    ] {
+        expected.insert(format!("QUORRA_QUESTION_LABEL_{name}"), part as i64);
     }
 }

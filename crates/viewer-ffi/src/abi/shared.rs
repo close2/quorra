@@ -75,6 +75,33 @@ pub(super) fn caller_array_fits<T>(count: usize) -> bool {
         .is_some_and(|bytes| isize::try_from(bytes).is_ok())
 }
 
+/// The `count` elements at `values`: the one place a caller's array becomes a slice.
+///
+/// No elements are the empty slice, whatever the pointer; some behind a null pointer are
+/// `QUORRA_NULL_ARGUMENT`; and a count no array can have is `QUORRA_OUT_OF_RANGE`
+/// ([`caller_array_fits`]) before anything is read, because building the slice is undefined
+/// behaviour whether or not it is read (`core::slice::from_raw_parts`).
+///
+/// # Safety
+///
+/// Where it is not null, `values` is readable for `count` elements, or `count` is past what one
+/// array can hold; what is answered lives no longer than the caller's array.
+pub(super) unsafe fn caller_array<'a, T>(
+    values: *const T,
+    count: usize,
+) -> Result<&'a [T], Status> {
+    if count == 0 {
+        return Ok(&[]);
+    }
+    if values.is_null() {
+        return Err(Status::NullArgument);
+    }
+    if !caller_array_fits::<T>(count) {
+        return Err(Status::OutOfRange);
+    }
+    Ok(core::slice::from_raw_parts(values, count))
+}
+
 /// A NUL-terminated argument as an owned `String`, or `None` for a null pointer.
 ///
 /// Owned rather than borrowed because what it becomes is a [`viewer_core::Command`] field, which

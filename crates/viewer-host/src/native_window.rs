@@ -44,7 +44,7 @@ mod requests;
 
 pub use launch::{FirstSize, Joining, Launch, Refusals, Sizing};
 pub use placing::{Extents, NOT_CENTRED, NOT_CENTRED_TITLE, Placement};
-pub use requests::Asked;
+pub use requests::{Asked, prints, takes_the_front};
 
 /// The identity a native window gives the one document it opens with.
 pub const DOCUMENT: DocumentId = DocumentId(1);
@@ -302,6 +302,10 @@ pub struct WindowState {
     /// [`NativeWindow::finish_the_print`]: while it stands no arrival opens, because an open
     /// focuses what it opens and the job is the document in front's (ADR 4363).
     pub printing: Option<DocumentId>,
+    /// Answers whose act brings a document to the front, given while [`Self::printing`] holds the
+    /// front for another: carried out once the job is over, where the next arrival opens
+    /// ([`NativeWindow::open_the_next`], ADR 9789).
+    pub answered_during_the_print: VecDeque<(Asked, bool)>,
     /// The document the last [`viewer_core::Event::FreshCopyOffered`] named, which the reader's
     /// answer copies whichever document is in front by then: the question may be one the window
     /// does not hold still (review 2470's V05, ADR 8417).
@@ -575,6 +579,7 @@ impl WindowState {
             documents: crate::Documents::new(DOCUMENT, crate::documents::label(path)),
             arrivals: crate::Arrivals::new(),
             printing: None,
+            answered_during_the_print: VecDeque::new(),
             fresh_copy_for: None,
             // No thread yet, and none until a page needs one: `CLAUDE.md` section 2's rule that
             // nothing page one does not need happens before page one.
@@ -1331,7 +1336,7 @@ pub trait NativeWindow {
                     self.print(pages, grant, scaling_held);
                 }
             }
-            Event::ListOpens { field, .. } => self.open_list(&field),
+            Event::ListOpens { document, field } => self.list_opens(document, &field),
             // Table 22's bit 11 granted: the conversion runs on a thread of its own (ADR 1954).
             granted @ Event::Archiving { .. } => self.convert(granted),
             Event::Copied {
@@ -1671,8 +1676,9 @@ pub trait NativeWindow {
             .then(|| self.state().sounds.hearing().missing().map(str::to_owned))
             .flatten()
             .filter(|_| crate::is_a_sound(content_type, sound.is_some()));
-        let directory = self.state().showing.directory.clone();
+        let directory = self.directory_of(document);
         let level = self.state().restrictions.media_files();
+        let opener = self.media_opener();
         let decided = if let Some(missing) = &missing {
             // No helper to play it through: handed on as any window that plays nothing hands it,
             // and said (ADR 3417).
@@ -1683,6 +1689,7 @@ pub trait NativeWindow {
                 media,
                 missing,
                 level,
+                opener,
             )
         } else {
             let sound = sound
@@ -1695,6 +1702,7 @@ pub trait NativeWindow {
                 media,
                 sound,
                 level,
+                opener,
             )
         };
         if missing.is_some() && matches!(decided, crate::Handing::Hand { .. }) {
@@ -1845,6 +1853,20 @@ pub trait NativeWindow {
         if first && self.state().looking() {
             self.look_for_answers();
         }
+    }
+
+    /// What a question calls the program a URI or a launched document would be handed to:
+    /// [`crate::URI_HANDLER`], or the name the C ABI's window gives the program hosting it — a
+    /// question names what [`Self::hand_link_over`] and [`Self::hand_launched_over`] would do
+    /// (ADR 9792).
+    fn opener(&self) -> &'static str {
+        crate::URI_HANDLER
+    }
+
+    /// [`Self::opener`] for a media clip, which [`Self::hand_media_over`] gives to the desktop
+    /// portal.
+    fn media_opener(&self) -> &'static str {
+        crate::policy::DESKTOP_PORTAL
     }
 
     /// Hands §12.6.4.8's resolved URI, which the level or the person let through, to this
@@ -2492,18 +2514,45 @@ pub trait NativeWindow {
             .map(|showing| showing.path.clone())
     }
 
-    /// §7.11.4's file, written beside the document by [`crate::saving::extracted`], the one writer
-    /// every window uses: a new file under a cleaned name, never over anything and never over the
-    /// document (ADR 4031).
-    fn write_extracted(&mut self, asked: viewer_core::Extraction, name: &str, bytes: &[u8]) {
-        let showing = &self.state().showing;
-        let said = crate::saving::extracted(
-            asked,
-            showing.directory.as_deref(),
-            Some(&showing.path),
-            name,
-            bytes,
-        );
+    /// The directory `document`'s own file is in, which a file it names is resolved against and one
+    /// taken out of it is written to — the asking document's, whichever is in front (§7.11.2's
+    /// relative file specifications).
+    fn directory_of(&mut self, document: DocumentId) -> Option<PathBuf> {
+        let state = self.state_mut();
+        if state.documents.focused() == document {
+            return state.showing.directory.clone();
+        }
+        state
+            .documents
+            .parked_mut(document)
+            .and_then(|showing| showing.directory.clone())
+    }
+
+    /// The list a script or the reader's level held, displayed: on the page of the document it is a
+    /// field of, which comes to the front where another took it while the question waited (ADRs
+    /// 2791, 9789).
+    fn list_opens(&mut self, document: DocumentId, field: &pdf_model::view::QualifiedName) {
+        let mut queue = VecDeque::new();
+        requests::bring_forward(self, document, &mut queue);
+        if !queue.is_empty() {
+            self.drain(queue);
+        }
+        self.open_list(field);
+    }
+
+    /// §7.11.4's file, written beside the `document` it came out of by
+    /// [`crate::saving::extracted`], the one writer every window uses: a new file under a cleaned
+    /// name, never over anything and never over the document (ADRs 4031, 9789).
+    fn write_extracted(
+        &mut self,
+        document: DocumentId,
+        asked: viewer_core::Extraction,
+        name: &str,
+        bytes: &[u8],
+    ) {
+        let (directory, path) = (self.directory_of(document), self.path_of(document));
+        let said =
+            crate::saving::extracted(asked, directory.as_deref(), path.as_deref(), name, bytes);
         self.say(&said.unwrap_or_else(|refusal| refusal));
     }
 
@@ -3316,7 +3365,12 @@ pub trait NativeWindow {
         else {
             return;
         };
-        let path = self.state().showing.path.clone();
+        // The copy goes beside the document it is of, which may not be the one in front by the time
+        // its question is answered (ADR 9789).
+        let Some(path) = self.path_of(document) else {
+            self.say(crate::asker::ASKER_GONE);
+            return;
+        };
         let password = self.state().kept.lend(document);
         let started = self
             .state_mut()
@@ -3385,8 +3439,8 @@ pub trait NativeWindow {
         fragment: Option<String>,
     ) {
         self.say(&crate::opening_embedded(name, fragment.as_deref()));
-        let named =
-            crate::Named::embedded(self.state().showing.directory.as_deref(), name, fragment);
+        let directory = self.directory_of(document);
+        let named = crate::Named::embedded(directory.as_deref(), name, fragment);
         let behind = document != self.state().documents.focused();
         self.state_mut()
             .arrivals
@@ -3452,6 +3506,14 @@ pub trait NativeWindow {
         // (ADRs 4351, 4363).
         if self.state_mut().printing.is_some() {
             return;
+        }
+        // An answer given during the job goes before a file named during it: the person was asked
+        // first. It may start a job of its own, which the rest then waits for.
+        while let Some((about, proceed)) = self.state_mut().answered_during_the_print.pop_front() {
+            requests::answer(self, about, proceed);
+            if self.state().printing.is_some() {
+                return;
+            }
         }
         if let Some(declined) = self.state_mut().arrivals.declined() {
             self.dispatch(declined);

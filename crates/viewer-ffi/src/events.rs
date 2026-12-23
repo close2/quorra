@@ -947,7 +947,6 @@ pub struct TransitionNumbers {
     pub opaque: bool,
 }
 
-/// Table 164's own spelling of a style.
 /// A script's question as `quorra_events_describe` words it: the message or the question asked.
 fn script_question_text(question: &viewer_core::ScriptQuestion) -> &str {
     match question {
@@ -956,6 +955,7 @@ fn script_question_text(question: &viewer_core::ScriptQuestion) -> &str {
     }
 }
 
+/// Table 164's own spelling of a style.
 fn style_name(style: &Style) -> String {
     match style {
         Style::Split => "Split".to_owned(),
@@ -976,9 +976,8 @@ fn style_name(style: &Style) -> String {
 
 /// [`Events::describe`]'s sentence for [`Event::Extracted`], which is its longest.
 ///
-/// The provenance is in the sentence rather than in an accessor, because this ABI has no
-/// structured answer for an extraction at all — a C caller learns the kind and reads this.
-/// §O.2.1 is why it matters: a URI naming a file is not a person asking for one, and a caller
+/// The provenance is in the sentence as well as in `quorra_event_extracted`'s answer, because a
+/// caller that only prints what it is told is owed it too. §O.2.1 is why it matters: a URI naming a file is not a person asking for one, and a caller
 /// writing bytes to disk needs to know which it has (ADR 0310).
 fn extracted(asked: Extraction, name: &str, bytes: &[u8], fragment: Option<&str>) -> String {
     format!(

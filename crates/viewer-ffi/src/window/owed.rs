@@ -207,6 +207,8 @@ pub(crate) enum Owed {
     Question {
         /// The number the answer names it by (ADR 9741).
         number: u64,
+        /// What the dialogue is called (ADR 9793).
+        title: &'static str,
         /// What it says.
         text: String,
     },
@@ -520,6 +522,30 @@ impl Owing {
         }
     }
 
+    /// One of the labels of the question at `index`: its title, and the two buttons' words, which
+    /// are every window's (`viewer_host::restriction::GO_AHEAD`, `DO_NOT`), because the question's
+    /// own text explains the buttons by them (ADR 9793).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::document`], for a kind that is not a question at the *ask* level.
+    pub fn question_label(
+        &self,
+        index: usize,
+        part: crate::kinds::QuestionLabelKind,
+    ) -> Result<&'static str, crate::Status> {
+        use crate::kinds::QuestionLabelKind;
+        match self.records.get(index) {
+            None => Err(crate::Status::OutOfRange),
+            Some(Owed::Question { title, .. }) => Ok(match part {
+                QuestionLabelKind::Title => title,
+                QuestionLabelKind::GoAhead => viewer_host::restriction::GO_AHEAD,
+                QuestionLabelKind::DoNot => viewer_host::restriction::DO_NOT,
+            }),
+            Some(_) => Err(crate::Status::WrongKind),
+        }
+    }
+
     /// The script question at `index`.
     ///
     /// # Errors
@@ -619,6 +645,117 @@ mod tests {
         }
         assert_eq!(seen, OwedKind::COUNT);
         assert_eq!(OwedKind::from_code(OwedKind::COUNT), None);
+    }
+
+    /// A record of `kind`, with the least each carries.
+    fn record(kind: OwedKind) -> Owed {
+        let words = || "words".to_owned();
+        let document = viewer_core::DocumentId(1);
+        match kind {
+            OwedKind::Said => Owed::Said(words()),
+            OwedKind::Repaint => Owed::Repaint(Repainted::default()),
+            OwedKind::Title => Owed::Title(words()),
+            OwedKind::Password => Owed::Password {
+                document,
+                words: words(),
+            },
+            OwedKind::Question => Owed::Question {
+                number: 1,
+                title: "title",
+                text: words(),
+            },
+            OwedKind::Clipboard => Owed::Clipboard(words()),
+            OwedKind::Beep => Owed::Beep,
+            OwedKind::Panels => Owed::Panels,
+            OwedKind::Chrome => Owed::Chrome(None),
+            OwedKind::Place => Owed::Place,
+            OwedKind::Controls => Owed::Controls(Vec::new()),
+            OwedKind::Popups => Owed::Popups,
+            OwedKind::Strip => Owed::Strip,
+            OwedKind::Archive => Owed::Archive {
+                target: 0,
+                profile: 0,
+                words: words(),
+            },
+            OwedKind::Script => Owed::Script {
+                document,
+                title: words(),
+                question: viewer_core::ScriptQuestion::Alert {
+                    message: words(),
+                    icon: viewer_core::AlertIcon::Error,
+                    buttons: viewer_core::AlertButtons::Ok,
+                    title: None,
+                },
+            },
+            OwedKind::ScriptWithdrawn => Owed::ScriptWithdrawn { document },
+            OwedKind::Print => Owed::Print {
+                pages: 1,
+                degraded: false,
+                held: None,
+                words: words(),
+            },
+            OwedKind::ListOpens => Owed::ListOpens("words".into()),
+            OwedKind::OpenFile => Owed::OpenFile(words()),
+            OwedKind::OpenUri => Owed::OpenUri(words()),
+            OwedKind::Preferences => Owed::Preferences(words()),
+            OwedKind::FreshCopy => Owed::FreshCopy(words()),
+            OwedKind::TypingLanguage => Owed::TypingLanguage(words()),
+            OwedKind::FreeText => Owed::FreeText(words()),
+        }
+    }
+
+    /// The kinds `quorra_owed_text` writes a text for, by the names the header gives them.
+    fn kinds_with_a_text() -> std::collections::BTreeSet<String> {
+        (0..OwedKind::COUNT)
+            .filter_map(OwedKind::from_code)
+            .filter(|&kind| {
+                let mut owing = Owing::default();
+                owing.owe(record(kind));
+                let batch = owing.take();
+                batch.text(0).is_ok() || batch.field_name(0).is_ok()
+            })
+            .map(|kind| {
+                kind.name()
+                    .trim_end_matches('\0')
+                    .replace([' ', '-'], "_")
+                    .to_uppercase()
+            })
+            .collect()
+    }
+
+    /// The header is the only documentation a C host has, so the kinds it says carry a text are
+    /// the ones that do: a host that believes a shorter list hands its opener an empty path.
+    #[test]
+    fn the_header_names_every_kind_that_carries_a_text() {
+        let header = include_str!("../../include/quorra.h");
+        let (before, _) = header
+            .split_once("int32_t quorra_owed_text(")
+            .expect("the header declares it");
+        let comment = before.rsplit_once("/*").expect("and explains it").1;
+        let named: std::collections::BTreeSet<String> = comment
+            .split(|letter: char| !(letter.is_ascii_uppercase() || letter == '_'))
+            .filter(|word| word.len() > 1 && !word.starts_with("QUORRA_"))
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(named, kinds_with_a_text());
+    }
+
+    /// The Windows application asks for the text of every record and takes the library's
+    /// `QUORRA_WRONG_KIND` for none: a list of kinds of its own is a second copy of
+    /// [`Owed::text`], and one that falls behind hands an allowed link on as an empty string.
+    #[test]
+    fn the_windows_application_keeps_no_list_of_the_kinds_with_a_text() {
+        let window = include_str!("../../../../hosts/windows/Quorra.App/QuorraWindow.cs");
+        let (before, after) = window
+            .split_once("Native.quorra_owed_text(")
+            .expect("it reads a record's text");
+        let around = format!(
+            "{}{}",
+            &before[before.len().saturating_sub(400)..],
+            after.get(..200).unwrap_or(after)
+        );
+        assert!(around.contains("ReadTextOfAnyKind"), "{around}");
+        assert!(!window.contains("CarriesText"));
     }
 
     /// A repaint asked twice is one record, and a second title replaces the first where it stood.

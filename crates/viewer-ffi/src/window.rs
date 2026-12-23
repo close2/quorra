@@ -38,6 +38,8 @@ mod annotating;
 #[cfg(test)]
 mod annotating_tests;
 #[cfg(test)]
+mod answered_for_tests;
+#[cfg(test)]
 mod archive_tests;
 mod arranging;
 #[cfg(test)]
@@ -794,11 +796,16 @@ impl Window {
         self.answer_question(number, proceed)
     }
 
-    /// Owes `text` as the next question, answering the number it is owed under.
-    fn owe_a_question(&mut self, text: String) -> u64 {
+    /// Owes `text` as the next question, in a dialogue called `title`, answering the number it is
+    /// owed under.
+    fn owe_a_question(&mut self, title: &'static str, text: String) -> u64 {
         self.questions_owed = self.questions_owed.saturating_add(1);
         let number = self.questions_owed;
-        self.owing.owe(Owed::Question { number, text });
+        self.owing.owe(Owed::Question {
+            number,
+            title,
+            text,
+        });
         number
     }
 
@@ -1447,6 +1454,14 @@ impl NativeWindow for Window {
         }
     }
 
+    fn opener(&self) -> &'static str {
+        opening::HOST_OPENER
+    }
+
+    fn media_opener(&self) -> &'static str {
+        opening::HOST_OPENER
+    }
+
     fn bring_to_front(&mut self, document: DocumentId, queue: &mut VecDeque<Command>) {
         if self.take_the_front(document, false) {
             queue.push_back(Command::Focus(document));
@@ -1514,12 +1529,10 @@ impl NativeWindow for Window {
                 self.owe_the_print(pages, fidelity, scaling_held);
             }
             viewer_host::printing::Held::Ask { question, declined } => {
-                let number = self.owe_a_question(format!(
-                    "{}\n\n{}\n\n{}",
+                let number = self.owe_a_question(
                     viewer_host::printing::PRINT_LOSSES_TITLE,
-                    question.reasons,
-                    question.choice
-                ));
+                    format!("{}\n\n{}", question.reasons, question.choice),
+                );
                 self.print_question = Some(HeldPrint {
                     number,
                     pages,
@@ -1544,7 +1557,7 @@ impl NativeWindow for Window {
     /// joins them for its one label; answered with `quorra_window_answer_question`.
     fn put_the_question(&mut self, about: Asked, words: &viewer_host::Question) {
         let text = format!("{}\n\n{}", words.reasons, words.choice);
-        let number = self.owe_a_question(text);
+        let number = self.owe_a_question(about.subject().title(), text);
         self.question = Some((number, about));
     }
 

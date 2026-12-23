@@ -14,7 +14,7 @@ use viewer_host::printing::{PRINT_LOSSES_TITLE, PrintLosses};
 use super::{OwedKind, Window};
 
 /// A file of `objects`, numbered from 1, with a cross-reference table and the first as root.
-fn written(path: &Path, objects: &[&str]) {
+pub(super) fn written(path: &Path, objects: &[&str]) {
     let mut pdf = String::from("%PDF-1.7\n");
     let mut offsets = Vec::new();
     for (index, object) in objects.iter().enumerate() {
@@ -130,7 +130,7 @@ fn a_mark_the_page_cannot_draw_is_asked_about_before_the_print_record_and_a_no_p
         .find(|(kind, _)| *kind == OwedKind::Question)
         .map(|(_, text)| text.as_str())
         .expect("ask puts a question");
-    assert!(question.starts_with(PRINT_LOSSES_TITLE), "{question}");
+    assert!(!question.contains(PRINT_LOSSES_TITLE), "{question}");
     assert!(
         question.contains("page 1") && question.contains("object 4"),
         "{question}"
@@ -236,6 +236,29 @@ fn the_level_picked_in_the_restrictions_menu_is_the_one_the_print_is_held_at() {
     let refused = owed(&mut window);
     assert!(!printed(&refused), "the level chosen refuses");
     assert!(not_printed(&refused), "{refused:?}");
+    drop(window);
+    std::fs::remove_file(path).expect("remove fixture");
+}
+
+/// A print asked for again while its question stands takes the first question with it: the answer
+/// a person then gives to the withdrawn one prints nothing.
+#[test]
+fn a_question_a_second_print_withdraws_has_no_answer() {
+    let (mut window, path) = opened("again", STAMPED, Some(Level::Ask));
+    let held = viewer_host::Modifiers {
+        shift: false,
+        ctrl: true,
+    };
+    window.press(viewer_host::Key::P, held);
+    let first = owed(&mut window);
+    assert!(first.iter().any(|(kind, _)| *kind == OwedKind::Question));
+    window.press(viewer_host::Key::P, held);
+    assert_eq!(
+        window.answer_what_waits(true),
+        Err(crate::Status::NoAnswer),
+        "the question that stood is withdrawn"
+    );
+    assert!(!printed(&owed(&mut window)));
     drop(window);
     std::fs::remove_file(path).expect("remove fixture");
 }

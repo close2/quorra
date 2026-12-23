@@ -23,10 +23,10 @@ use crate::submit::reach::PROXY;
 use crate::typing::TYPING_LANGUAGE;
 
 use super::{
-    CHOSEN_FILE_LIMIT, DOCUMENT_MEMO, EMBEDDED_DOCUMENTS, EmbeddedDocuments, FULL_SCREEN,
-    FullScreen, IMPORT_DATA, ImportRefusal, ImportedData, LAUNCHED_DOCUMENTS, LINK_SCHEMES, LINKS,
-    LaunchedDocuments, Links, MEDIA_FILES, MediaFiles, REMOTE_DOCUMENTS, RemoteDocuments, SCRIPTS,
-    SEPARATIONS, SUBMISSIONS, Scripts, Submissions, URI_HANDLER,
+    DOCUMENT_MEMO, EMBEDDED_DOCUMENTS, EmbeddedDocuments, FULL_SCREEN, FullScreen, IMPORT_DATA,
+    ImportRefusal, ImportedData, LAUNCHED_DOCUMENTS, LINK_SCHEMES, LINKS, LaunchedDocuments, Links,
+    MEDIA_FILES, MediaFiles, REMOTE_DOCUMENTS, RemoteDocuments, SCRIPTS, SEPARATIONS, SUBMISSIONS,
+    Scripts, Submissions, URI_HANDLER,
 };
 use crate::printing::{PRINT_LOSSES, PrintLosses};
 
@@ -273,7 +273,7 @@ pub enum ReadRefusal {
     /// A file-select control's text names no file.
     #[error("no file is named, so there is nothing to submit for this field")]
     Unnamed,
-    /// A field's file names something that is not a regular file.
+    /// The path names something that is not a regular file.
     #[error("{} is not a file", .path.display())]
     NotAFile {
         /// The path as it was named.
@@ -285,17 +285,18 @@ pub enum ReadRefusal {
         /// The path as it was named.
         path: PathBuf,
     },
-    /// A field's file is larger than [`CHOSEN_FILE_LIMIT`].
+    /// A file is larger than what is read for its purpose ([`super::ReadFor::limit`]).
     #[error(
-        "{} is {size} bytes, over this program's {CHOSEN_FILE_LIMIT}-byte limit for a \
-         file-select control",
-        .path.display()
+        "{} is {size} bytes, over this program's {}-byte limit for {purpose}",
+        .path.display(), .purpose.limit()
     )]
     OverTheLimit {
         /// The path as it was named.
         path: PathBuf,
         /// Its length, as the file system states it.
         size: u64,
+        /// What it was to be read for.
+        purpose: super::ReadFor,
     },
     /// The file system would not state or read the file.
     #[error("cannot read {}: {source}", .path.display())]

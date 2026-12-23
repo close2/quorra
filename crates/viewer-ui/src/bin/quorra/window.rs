@@ -210,6 +210,7 @@ impl ApplicationHandler for App {
         // The print panel and its job, looked at without waiting; a job's threads wake nobody,
         // so while one runs the loop comes round at the job's poll (ADR 8998).
         let printing = self.look_at_the_printing();
+        self.answer_what_waited_for_the_print();
         self.come_to_rest(event_loop);
         if let Some(due) = printing
             .then(|| std::time::Instant::now().checked_add(viewer_host::printing::POLL))

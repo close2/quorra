@@ -184,7 +184,7 @@ fn launch(stem: &str, bytes: &[u8], level: viewer_host::LaunchedDocuments) -> St
         "the in-process viewer asks for the file the launch names"
     );
     let Some(viewer_host::Launched::Program(said) | viewer_host::Launched::Refuse(said)) =
-        viewer_host::policy::launched(&target, &name, bytes, level)
+        viewer_host::policy::launched(&target, &name, bytes, level, viewer_host::URI_HANDLER)
     else {
         panic!("the file is one the level does not hand over");
     };

@@ -437,7 +437,12 @@ impl App {
     ) {
         use viewer_host::archiving::NotStarted;
         let wake = self.conversion_waker();
-        let path = self.path.clone();
+        // The copy goes beside the document it is of, which may not be the one in front by the time
+        // its question is answered (ADR 9789).
+        let Some(path) = self.path_of(document) else {
+            println!("note: {}", viewer_host::asker::ASKER_GONE);
+            return;
+        };
         let password = self.kept.lend(document);
         match self
             .converter
@@ -1127,7 +1132,7 @@ answers in two places"
             } => self.extracted(document, asked, &name, bytes, fragment),
             // The mark comes off when the bytes are on disk, which only this side knows (ADR 8415).
             Event::Saved { document, bytes } => {
-                if self.write_saved(&bytes) {
+                if self.write_saved(document, &bytes) {
                     queue.push_back(Command::Written { document });
                 }
             }
@@ -1171,7 +1176,15 @@ answers in two places"
             // edit that went ahead. *Ask* is the question this window puts, on a card of its own
             // (ADR 1145).
             Event::Warned { notes, .. } => println!("note: {}", viewer_host::warned(&notes)),
-            Event::ListOpens { field, .. } => self.list_opens(field, queue),
+            Event::ListOpens {
+                document, field, ..
+            } => {
+                // The list is drawn over the page in front, so its own document comes there first.
+                if document != self.documents.focused() {
+                    self.show_document(document);
+                }
+                self.list_opens(field, queue);
+            }
             // The grant. The window shows it — §12.5.3's bit 3, §8.11.4.5's `Print` event and
             // §12.5.6.22's sheet are already in force on every page it draws, which is RFC 0004
             // §6's preview — and opens its print panel over it (ADR 8998).
@@ -1472,17 +1485,40 @@ impl App {
     /// deliberately (ADR 0814) — and a person is still owed the fact that what they asked for did
     /// not happen. Taking the question rather than reading it is what makes a card answered twice
     /// answer once.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one arm per question this window asks, the exhaustive match that keeps a \
-                  subject from being answered by another's branch"
-    )]
     pub(crate) fn question_answered(&mut self, proceed: bool) {
         self.question.answered();
         self.redraw();
         let Some(about) = self.asked.take() else {
             return;
         };
+        // The preview standing is one document's, so an act that would bring another to the front
+        // waits for it to end (ADRs 4363, 9789).
+        if self.printing && about.takes_the_front(proceed) {
+            println!("note: {}", viewer_host::printing::HELD);
+            self.answered_during_the_print.push_back((about, proceed));
+            return;
+        }
+        self.carry_out(about, proceed);
+    }
+
+    /// The answers a standing print held back, in the order they were given, once it has ended;
+    /// one that starts a print of its own keeps the rest waiting (ADR 9789).
+    pub(crate) fn answer_what_waited_for_the_print(&mut self) {
+        while !self.printing {
+            let Some((about, proceed)) = self.answered_during_the_print.pop_front() else {
+                return;
+            };
+            self.carry_out(about, proceed);
+        }
+    }
+
+    /// What an answer does, by what was asked.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per question this window asks, the exhaustive match that keeps a \
+                  subject from being answered by another's branch"
+    )]
+    fn carry_out(&mut self, about: crate::app::Pending, proceed: bool) {
         match about {
             // §O.2.1: the act is this host's own, so the answer decides whether the file opens
             // at all (ADR 1331).
@@ -1505,6 +1541,14 @@ impl App {
             } => {
                 if !proceed {
                     println!("note: {}", viewer_host::declined(operation));
+                }
+                // A print's preview and its job are of the document in front, so the one whose
+                // print this may grant is there before it does (ADR 9789).
+                if viewer_host::native_window::prints(operation, proceed)
+                    && self.documents.focused() != document
+                    && self.is_open(document)
+                {
+                    self.show_document(document);
                 }
                 self.dispatch(Command::Answer { document, proceed }.in_answer_to(number));
                 // §12.11.6's `no` puts the document down unopened, so one on its way to a tab
@@ -1874,6 +1918,7 @@ impl App {
         sound: Option<viewer_core::SoundData>,
     ) {
         let label = self.documents.label_of(document);
+        let directory = self.directory_of(document);
         let missing = self
             .hearing
             .get_or_insert_with(viewer_host::sound::Hearing::of_a_playing_window)
@@ -1886,19 +1931,21 @@ impl App {
         let decided = match &missing {
             Some(missing) => viewer_host::handing_without_helper(
                 &label,
-                self.directory.as_deref(),
+                directory.as_deref(),
                 content_type,
                 media,
                 missing,
                 self.restrictions.media_files(),
+                viewer_host::policy::DESKTOP_PORTAL,
             ),
             None => viewer_host::handing_here(
                 &label,
-                self.directory.as_deref(),
+                directory.as_deref(),
                 content_type,
                 media,
                 sound,
                 self.restrictions.media_files(),
+                viewer_host::policy::DESKTOP_PORTAL,
             ),
         };
         match decided {
@@ -1978,6 +2025,7 @@ impl App {
             name,
             read,
             self.restrictions.launched_documents(),
+            viewer_host::URI_HANDLER,
         ) {
             None => {}
             Some(viewer_host::Launched::Program(said) | viewer_host::Launched::Refuse(said)) => {
@@ -2275,14 +2323,7 @@ impl App {
     /// the document the offer named, not whichever is in front — and answers whether it is on
     /// disk.
     fn write_fresh_copy(&mut self, document: viewer_core::DocumentId, bytes: &[u8]) -> bool {
-        let path = if self.documents.focused() == document {
-            Some(self.path.clone())
-        } else {
-            self.documents
-                .parked_mut(document)
-                .map(|showing| showing.path.clone())
-        };
-        let Some(path) = path else {
+        let Some(path) = self.path_of(document) else {
             println!(
                 "note: a copy of {} bytes arrived for a document that is no longer open, and \
                  nothing was written",

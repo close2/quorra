@@ -72,11 +72,23 @@ internal static unsafe class Library
     /// <see cref="ReadText"/> for a string the library may have no answer for, as a field with no
     /// text value at all: null where it answers QUORRA_NO_ANSWER, which differs from the empty string.
     /// </summary>
-    internal static string? ReadTextOrNone(string entryPoint, TwoCall call)
+    internal static string? ReadTextOrNone(string entryPoint, TwoCall call) =>
+        ReadTextUnless(Native.QUORRA_NO_ANSWER, entryPoint, call);
+
+    /// <summary>
+    /// <see cref="ReadText"/> of a record whose kind may carry no text: the empty string where the
+    /// library answers QUORRA_WRONG_KIND, so that which kinds carry one is known in one place, the
+    /// library's (ADR 9796).
+    /// </summary>
+    internal static string ReadTextOfAnyKind(string entryPoint, TwoCall call) =>
+        ReadTextUnless(Native.QUORRA_WRONG_KIND, entryPoint, call) ?? string.Empty;
+
+    // The text, or null where the library answers `none`; any other refusal throws.
+    private static string? ReadTextUnless(int none, string entryPoint, TwoCall call)
     {
         nuint needed = 0;
         int sized = call(null, 0, &needed);
-        if (sized == Native.QUORRA_NO_ANSWER)
+        if (sized == none)
         {
             return null;
         }

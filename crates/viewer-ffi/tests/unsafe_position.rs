@@ -178,9 +178,38 @@ fn every_unsafe_token_in_this_crate_is_in_one_file_and_is_one_of_three_forms() {
     // caller's buffer through a slice built at the length written, never at the capacity. ADR 9401
     // adds two for an untagged page's drawn text and one of its lines, ADR 9750 one that makes a
     // form control again, and ADR 9837 two for the number of the question an event asks and the one
-    // the next answer is to.
-    assert_eq!(no_mangle, 480, "one `#[unsafe(no_mangle)]` per entry point");
-    assert_eq!(signatures, 464, "458 `unsafe` entry points and six helpers");
+    // the next answer is to. ADR 9793 adds one for a question's title and its buttons' words, and
+    // ADR 9794 a seventh helper and no entry point: a caller's array as a slice, or its refusal.
+    assert_eq!(no_mangle, 481, "one `#[unsafe(no_mangle)]` per entry point");
+    assert_eq!(
+        signatures, 466,
+        "459 `unsafe` entry points and seven helpers"
+    );
+}
+
+/// A caller's array becomes a slice in one place, which refuses a length no array has before the
+/// slice is made (ADR 9794): `abi/shared.rs`'s `caller_array`.
+#[test]
+fn a_callers_array_becomes_a_slice_in_one_place() {
+    let mut found = Vec::new();
+    for path in sources() {
+        let text = std::fs::read_to_string(&path).expect("a source file of this crate");
+        for line in text.lines() {
+            if code_only(line).contains("from_raw_parts(") {
+                found.push((
+                    path.file_name().map(std::ffi::OsStr::to_owned),
+                    line.trim().to_owned(),
+                ));
+            }
+        }
+    }
+    assert_eq!(
+        found,
+        [(
+            Some("shared.rs".into()),
+            "Ok(core::slice::from_raw_parts(values, count))".to_owned()
+        )]
+    );
 }
 
 #[test]

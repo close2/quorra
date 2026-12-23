@@ -398,7 +398,15 @@ fn a_sound_action_s_parameters_reach_the_device_and_hold_the_reader() {
     let Handing::Hand {
         handed: Handed::Here { name, sound },
         ..
-    } = viewer_host::handing_here("doc.pdf", None, None, media, sound, MediaFiles::Open)
+    } = viewer_host::handing_here(
+        "doc.pdf",
+        None,
+        None,
+        media,
+        sound,
+        MediaFiles::Open,
+        viewer_host::policy::DESKTOP_PORTAL,
+    )
     else {
         panic!("at open a sound holding its samples is played here");
     };
@@ -494,6 +502,7 @@ fn a_rendition_s_wave_clip_is_held_at_its_start_until_resumed() {
         media,
         sound,
         MediaFiles::Open,
+        viewer_host::policy::DESKTOP_PORTAL,
     )
     else {
         panic!("at open a WAVE clip judged for this player is played here");

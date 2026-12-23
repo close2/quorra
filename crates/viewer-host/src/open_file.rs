@@ -321,18 +321,6 @@ impl OpenFile {
     }
 }
 
-/// The file at `path`, held open, and its bytes as the command that supplies it carries them: one
-/// open, so that a password typed for it later goes with the file that asked.
-///
-/// # Errors
-///
-/// The file system's, where the file cannot be opened or read.
-pub fn opened_and_read(path: &Path) -> io::Result<(FileBytes, Vec<u8>)> {
-    let file = FileBytes::on_disk(path)?;
-    let bytes = file.whole().map_err(io::Error::other)?.to_vec();
-    Ok((file, bytes))
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};

@@ -140,8 +140,8 @@ extern "C" {
 /* ISO 32000-2 §12.8.3.4.4: a signature names a server where a copy of its policy's document is
  * published (ETSI EN 319 122-1 clause 5.2.9.2). `quorra_events_describe` gives each URL and policy
  * identifier. Fetching one tells that server the document is being validated, which is the
- * caller's decision; the comparison that binds a copy to the digest the signer signed is the Rust
- * hosts' and is not offered here (ADR 1738). */
+ * caller's decision; quorra_event_policy_bind compares the copy with the digest the signer signed,
+ * and quorra_policy_copy hands it to the document's validation (ADRs 1738, 3169). */
 #define QUORRA_EVENT_SIGNATURE_POLICIES_PUBLISHED 26u
 
 /* A document's script asked something of the host's console: console.show, hide or clear, as
@@ -225,7 +225,7 @@ extern "C" {
 /* Which operation a level is being set for: CLAUDE.md's four levels, per restriction (ADR 1144).
  * Table 22 states eight positions with eight different subjects, and a reader who wants to be
  * asked before text leaves the program has said nothing about form filling. ASSEMBLE is
- * settable and performed by no entry point yet. */
+ * what quorra_archive asks. */
 #define QUORRA_RESTRICTED_COPY     0u
 #define QUORRA_RESTRICTED_ANNOTATE 1u
 #define QUORRA_RESTRICTED_FILL     2u
@@ -235,9 +235,8 @@ extern "C" {
 /* §12.11.6: going on with a document at all, where the requirements it states and this library
  * cannot meet total more penalty than §12.11.3 admits. Not one of Table 22's positions — a
  * security handler says nothing about it — and it is answered where quorra_open is, so a caller
- * at QUORRA_RESTRICT_ON gets QUORRA_EVENT_KIND_REFUSED and no QUORRA_EVENT_KIND_OPENED, and one
- * at QUORRA_RESTRICT_ASK gets QUORRA_EVENT_KIND_ASKING and answers it with quorra_answer (ADR
- * 1167). */
+ * at QUORRA_RESTRICT_ON gets QUORRA_EVENT_REFUSED and no QUORRA_EVENT_OPENED, and one at
+ * QUORRA_RESTRICT_ASK gets QUORRA_EVENT_ASKING and answers it with quorra_answer (ADR 1167). */
 #define QUORRA_RESTRICTED_PROCESS  6u
 /* Bit 12: printing at a quality a copy of the document could be rebuilt from. A second operation
  * beside QUORRA_RESTRICTED_PRINT and not a second answer to it — Table 22 states two
@@ -525,7 +524,7 @@ extern "C" {
  *
  * A struct passed by value would put Table 147's SIZE in this ABI, so an entry added by a later
  * part of ISO 32000 would change a type every caller has already compiled — the one hazard
- * QUORRA_ABI_VERSION exists for, and this header has exactly two instances of it. A key is a number:
+ * QUORRA_ABI_VERSION exists for, and this header has as few as it can. A key is a number:
  * an entry added later is a new constant beside `quorra_preference`, which every compiled caller
  * already links, and `quorra_preference_key_name` prints a key this build did not have.
  *
@@ -1093,7 +1092,8 @@ int32_t quorra_markup(quorra_viewer *viewer, uint32_t kind, float red, float gre
 /* §12.5.6.6: a free text annotation over a rectangle DRAWN — that subtype has no text under it. */
 int32_t quorra_free_text(quorra_viewer *viewer, float from_x, float from_y, float to_x, float to_y,
                        float red, float green, float blue, quorra_events **events);
-/* §12.5.6.6: what one this session added says. Only one this session added. */
+/* §12.5.6.6: what a free text annotation says, the file's own or one added since: the object
+ * quorra_free_text_at names. */
 int32_t quorra_set_free_text(quorra_viewer *viewer, uint32_t number, uint16_t generation,
                            const char *text, quorra_events **events);
 /* §12.5.6.4: what a text note says, as a person typing into its window does; the note is the one
@@ -1189,13 +1189,15 @@ int32_t quorra_copy(quorra_viewer *viewer, quorra_events **events);
 /* A person asked to print: §7.6.4.2 bit 3, asked as an operation. `media` is the sheet in default
  * user space units, four floats, lower-left corner first; `scale` is pixels per unit at the
  * printer's resolution, so 300 dpi is 300.0f/72.0f. The grant arrives as a QUORRA_EVENT_PRINTING.
- * QUORRA_NUMBER_OUT_OF_RANGE where a corner or the scale is not a finite positive number. */
+ * QUORRA_NUMBER_OUT_OF_RANGE where a corner is not finite, or `scale` is not finite and positive:
+ * nothing is printed and no events are handed back. */
 int32_t quorra_print(quorra_viewer *viewer, const float *media, float scale,
                        quorra_events **events);
 /* The same with §12.5.6.22's matrix B stated: `page_scale` is what the page is scaled by onto the
  * media, 1.0 being quorra_print. A caller that shrinks a page onto the paper or composes an n-up
  * sheet states the factor, and a fixed print watermark is drawn immune to it — the clause's two
- * post-EXAMPLE bullets both require the mark at the size the media was measured in (ADR 1204). */
+ * post-EXAMPLE bullets both require the mark at the size the media was measured in (ADR 1204).
+ * `page_scale` is held to the rule `scale` is: finite and positive. */
 int32_t quorra_print_placed(quorra_viewer *viewer, const float *media, float scale,
                        float page_scale, quorra_events **events);
 /* A QUORRA_EVENT_PRINTING's two facts: how many pages the job has, and whether §7.6.4.2's Table 22
@@ -1890,7 +1892,8 @@ int32_t quorra_offset(const quorra_viewer *viewer, float x, float y, float point
                     size_t *offset);
 int32_t quorra_field_selection(const quorra_viewer *viewer, float x, float y, size_t from, size_t to,
                              quorra_quads **quads);
-/* §12.5.6.6: the annotation THIS SESSION added at a point, which quorra_set_free_text names back. */
+/* §12.5.6.6: the free text annotation at a point and what it says now, the file's own or one
+ * added since, the topmost where several are; quorra_set_free_text names it back. */
 int32_t quorra_free_text_at(const quorra_viewer *viewer, float x, float y, uint32_t *number,
                           uint16_t *generation, char *out, size_t cap, size_t *needed);
 
@@ -2263,7 +2266,7 @@ int32_t quorra_collection_folder_text(const quorra_collection *collection, size_
 /* Table 153's /Sort applied: how many /EmbeddedFiles keys it put in an order, and the key at one
  * place in it. Zero keys is a document stating no /Sort, and the /EmbeddedFiles tree's own order
  * — which is quorra_attachments_read's — then stands. The key is the tree's, folder number and
- * all, so it matches QUORRA_ATTACHMENT_NAME and quorra_extract by string (ADR 1168). */
+ * all, so it matches a quorra_attachments_read row's label and quorra_extract by string (ADR 1168). */
 int32_t quorra_collection_ordered(const quorra_collection *collection, size_t *count);
 int32_t quorra_collection_order_key(const quorra_collection *collection, size_t index, char *out,
                        size_t cap, size_t *needed);
@@ -2360,8 +2363,10 @@ typedef struct quorra_owed quorra_owed;
 #define QUORRA_OWED_TITLE      2u  /* quorra_owed_text: the title bar */
 #define QUORRA_OWED_PASSWORD   3u  /* §7.6.4.1's prompt for quorra_owed_document; the question, a
                                     * line feed, the attempt counted; quorra_window_password */
-#define QUORRA_OWED_QUESTION   4u  /* the reasons, an empty line, the choice; numbered by
-                                    * quorra_owed_question, quorra_window_answer_question */
+#define QUORRA_OWED_QUESTION   4u  /* the reasons, an empty line, the choice; its title and its
+                                    * two buttons' words are quorra_owed_question_label's;
+                                    * numbered by quorra_owed_question for
+                                    * quorra_window_answer_question */
 #define QUORRA_OWED_CLIPBOARD  5u  /* quorra_owed_text, for the platform's clipboard */
 #define QUORRA_OWED_BEEP       6u  /* app.beep: the display's one system sound */
 #define QUORRA_OWED_PANELS     7u  /* the panels, built again */
@@ -2467,19 +2472,20 @@ void quorra_settings_free(quorra_settings *settings);
 int32_t quorra_settings_set(quorra_settings *settings, uint32_t policy, uint32_t level);
 /* A QUORRA_RESTRICTED_* operation at a QUORRA_RESTRICT_* level, as quorra_restrict_operation. */
 int32_t quorra_settings_restrict(quorra_settings *settings, uint32_t operation, uint32_t level);
-/* One command-line word: `*taken` is true where it was --restrictions=, --ignore-restrictions,
- * --links=, --remote-documents=, --embedded-documents=, --submissions=, --separations=,
- * --print-losses= or
- * --accept-unknown-revocation, --accept-phased-out-suites or --real-time-revocation and is now in
- * force, false where it is none of them.
+/* One command-line word: `*taken` is true where it was one that is whole in itself and is now in
+ * force, false where it is none of them: --restrictions=, --ignore-restrictions, --links=,
+ * --remote-documents=, --embedded-documents=, --launched-documents=, --media-files=,
+ * --import-data=, --full-screen=, --submissions=, --separations=, --print-losses=,
+ * --accept-unknown-revocation, --accept-phased-out-suites and --real-time-revocation.
  * QUORRA_WRONG_KIND where it names no level its word takes, or wants the word after it, with the
  * sentence every window prints from quorra_settings_refusal. */
 int32_t quorra_settings_take(quorra_settings *settings, const char *word, bool *taken);
 /* One command-line word and the one after it (`next` null at the line's end): `*used` is how many
  * of the two were taken — 0 where `word` is none of the words, 1 where it takes no value, 2 where
- * `next` was its value, as --trust-anchors, --reference-files, --reader-name, --reader-title,
- * --reader-organisation, --interface-language, --scripts, --archive, --annotation-author and
- * --document-memo take one.
+ * `next` was its value: --trust-anchors, --reference-files, --reader-name, --reader-title,
+ * --reader-organisation, --interface-language, --typing-language, --recipient-certificate,
+ * --recipient-key, --trusted-lists, --proxy, --scripts, --archive, --archive-profiles,
+ * --annotation-author and --document-memo.
  * QUORRA_WRONG_KIND where it is refused, with quorra_settings_refusal's sentence. */
 int32_t quorra_settings_take_next(quorra_settings *settings, const char *word, const char *next,
                                   size_t *used);
@@ -2735,8 +2741,10 @@ int32_t quorra_window_take_owed(quorra_window *window, quorra_owed **owed);
 void quorra_owed_free(quorra_owed *owed);
 size_t quorra_owed_count(const quorra_owed *owed);
 int32_t quorra_owed_kind(const quorra_owed *owed, size_t index, uint32_t *kind);
-/* A SAID, TITLE, PASSWORD, QUESTION, CLIPBOARD, ARCHIVE, SCRIPT or PRINT record's text;
- * QUORRA_WRONG_KIND for others. */
+/* The text of a SAID, TITLE, PASSWORD, QUESTION, CLIPBOARD, ARCHIVE, SCRIPT, PRINT, LIST_OPENS,
+ * OPEN_FILE, OPEN_URI, PREFERENCES, FRESH_COPY, TYPING_LANGUAGE or FREE_TEXT record, whose
+ * QUORRA_OWED_* line says what it holds; QUORRA_WRONG_KIND for others. A host that asks for every
+ * record's text and takes QUORRA_WRONG_KIND for none needs no list of its own. */
 int32_t quorra_owed_text(const quorra_owed *owed, size_t index, char *out, size_t cap,
                          size_t *needed);
 /* A PASSWORD, SCRIPT or SCRIPT_WITHDRAWN record's document; QUORRA_WRONG_KIND for others. */
@@ -2744,6 +2752,15 @@ int32_t quorra_owed_document(const quorra_owed *owed, size_t index, uint64_t *do
 /* A QUESTION record's number, which quorra_window_answer_question names it by;
  * QUORRA_WRONG_KIND for others. */
 int32_t quorra_owed_question(const quorra_owed *owed, size_t index, uint64_t *question);
+/* What a QUESTION record's dialogue is called and what its two buttons say: a
+ * QUORRA_QUESTION_LABEL_*. The record's text explains each button by these words, so a dialogue
+ * shows them and none of its own (ADR 9793). QUORRA_WRONG_KIND for another record or a part that
+ * is none of the three. */
+#define QUORRA_QUESTION_LABEL_TITLE    0u  /* what is asked: "Open this link?" */
+#define QUORRA_QUESTION_LABEL_GO_AHEAD 1u  /* the button quorra_window_answer_question's true is */
+#define QUORRA_QUESTION_LABEL_DO_NOT   2u  /* the button its false is, and a dialogue closed */
+int32_t quorra_owed_question_label(const quorra_owed *owed, size_t index, uint32_t part, char *out,
+                                   size_t cap, size_t *needed);
 /* An ARCHIVE record's starting target and profile, as indices into quorra_archive_target's and
  * quorra_archive_profile's lists. */
 int32_t quorra_owed_archive(const quorra_owed *owed, size_t index, size_t *target,

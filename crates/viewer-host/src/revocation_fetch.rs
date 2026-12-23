@@ -175,7 +175,7 @@ pub fn asked_to_fetch_revocation(locations: &RevocationLocations) -> crate::rest
              that issued the certificate signed it, and it is kept beside the document, not \
              written into it.",
             locations.urls.len(),
-            locations.urls.join(", ")
+            crate::submit::each_shown(&locations.urls)
         ),
         choice: format!(
             "You have set this reader to ask before anything is sent to a server ({submitting}: \

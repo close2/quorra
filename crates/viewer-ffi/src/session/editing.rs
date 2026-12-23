@@ -100,12 +100,12 @@ impl Session {
         }
     }
 
-    /// §12.5.6.6: the free text annotation **this session added** at a point, and what it says.
+    /// §12.5.6.6: the free text annotation at a point, one the file states or one added since,
+    /// and what it says.
     ///
     /// # Errors
     ///
-    /// [`Status::NoAnswer`] where no such annotation covers the point — including for every free
-    /// text annotation the file itself states, which nothing in this vocabulary can change.
+    /// [`Status::NoAnswer`] where no such annotation covers the point.
     pub fn free_text_at(&self, at: (f32, f32)) -> Result<((u32, u16), String), Status> {
         match self.viewer.query(Query::FreeTextAt { at }) {
             Answer::FreeText { annotation, text } => {
@@ -140,7 +140,7 @@ impl Session {
         self.handle(Command::Edit(Edit::FreeText { from, to, colour }))
     }
 
-    /// §12.5.6.6: say what a free text annotation this session added says.
+    /// §12.5.6.6: say what a free text annotation says.
     #[must_use]
     pub fn set_free_text(&mut self, number: u32, generation: u16, text: String) -> Events {
         self.handle(Command::Edit(Edit::SetFreeText {

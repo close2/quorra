@@ -107,8 +107,8 @@ pub enum EventKind {
     Beep = 25,
     /// [`viewer_core::Event::SignaturePoliciesPublished`] — §12.8.3.4.4's signatures name servers
     /// where a copy of their policy's document is published. `quorra_events_describe` gives each
-    /// URL; fetching one is a decision about the caller's machine, and the comparison that binds a
-    /// copy to the signer's digest is the Rust hosts' and is not offered here (ADR 1738).
+    /// URL; fetching one is a decision about the caller's machine, and `quorra_event_policy_bind`
+    /// compares the copy with the signer's digest (ADRs 1738, 3169).
     SignaturePoliciesPublished = 26,
     /// [`viewer_core::Event::Console`] — a document's script asked something of the host's
     /// console, which `quorra_events_describe` words (ADR 1771).
@@ -2818,6 +2818,32 @@ pub enum PrintHeldKind {
     Declined = 3,
     /// The question's window title.
     Title = 4,
+}
+
+/// One of a question's three labels, for `quorra_owed_question_label`: `QUORRA_QUESTION_LABEL_*`
+/// (ADR 9793).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(u32)]
+pub enum QuestionLabelKind {
+    /// What the dialogue is called.
+    Title = 0,
+    /// The button that does what is asked about.
+    GoAhead = 1,
+    /// The button that leaves it undone.
+    DoNot = 2,
+}
+
+impl QuestionLabelKind {
+    /// The label a number names, or `None` for a number that names none.
+    #[must_use]
+    pub const fn from_code(code: u32) -> Option<Self> {
+        Some(match code {
+            0 => Self::Title,
+            1 => Self::GoAhead,
+            2 => Self::DoNot,
+            _ => return None,
+        })
+    }
 }
 
 impl PrintHeldKind {

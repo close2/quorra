@@ -3,7 +3,7 @@
 //! The pointer contract and the one `unsafe` position are stated in [`super`] (ADR 2272).
 
 use super::layouts::{PdfvFrame, PdfvGeometry, PdfvViewing};
-use super::shared::{copy_bytes_into, copy_out, owned_text};
+use super::shared::{caller_array, copy_bytes_into, copy_out, owned_text};
 use crate::answers::Matches;
 use crate::events::Events;
 use crate::kinds::{ControlKind, PageModeKind, PixelFormat, PreferenceKey, RowKind, ZoomKind};
@@ -377,12 +377,9 @@ pub unsafe extern "C" fn quorra_print_hold(
     let (Some(viewer), Some(verdict)) = (viewer.as_mut(), verdict.as_mut()) else {
         return Status::NullArgument.code();
     };
-    let pages = if count == 0 {
-        &[]
-    } else if pages.is_null() {
-        return Status::NullArgument.code();
-    } else {
-        core::slice::from_raw_parts(pages, count)
+    let pages = match caller_array(pages, count) {
+        Ok(pages) => pages,
+        Err(status) => return status.code(),
     };
     match viewer.print_hold(pages, level) {
         Ok(held) => {

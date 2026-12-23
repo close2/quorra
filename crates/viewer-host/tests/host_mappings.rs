@@ -505,7 +505,9 @@ fn a_partial_uri_resolves_against_the_documents_own_location() {
 
     // And the verb, which is the one question left once the string is decided.
     let resolved = resolve_uri(Some(document), "https://example.invalid/a");
-    let Opening::Ask(question) = may_open_uri(&resolved, Links::default()) else {
+    let Opening::Ask(question) =
+        may_open_uri(&resolved, Links::default(), viewer_host::URI_HANDLER)
+    else {
         panic!("the default level puts the URI to a person rather than deciding for them");
     };
     assert!(
@@ -514,7 +516,9 @@ fn a_partial_uri_resolves_against_the_documents_own_location() {
          {}",
         question.reasons
     );
-    let Opening::Refuse(unresolvable) = may_open_uri("next.pdf", Links::Open) else {
+    let Opening::Refuse(unresolvable) =
+        may_open_uri("next.pdf", Links::Open, viewer_host::URI_HANDLER)
+    else {
         panic!("a partial reference names no resource at any level");
     };
     assert!(
@@ -547,12 +551,18 @@ fn a_partial_uri_resolves_against_the_documents_own_location() {
 #[test]
 fn four_levels_decide_whether_a_link_reaches_this_machine() {
     let uri = "https://example.invalid/a";
-    assert_eq!(may_open_uri(uri, Links::Open), Opening::Proceed);
+    assert_eq!(
+        may_open_uri(uri, Links::Open, viewer_host::URI_HANDLER),
+        Opening::Proceed
+    );
     assert!(
-        matches!(may_open_uri(uri, Links::Ask), Opening::Ask(_)),
+        matches!(
+            may_open_uri(uri, Links::Ask, viewer_host::URI_HANDLER),
+            Opening::Ask(_)
+        ),
         "the ask level is a question rather than a verdict"
     );
-    let Opening::Warn(warned) = may_open_uri(uri, Links::Warn) else {
+    let Opening::Warn(warned) = may_open_uri(uri, Links::Warn, viewer_host::URI_HANDLER) else {
         panic!("the warn level opens it and says so");
     };
     assert!(
@@ -560,7 +570,8 @@ fn four_levels_decide_whether_a_link_reaches_this_machine() {
         "the warning names what the URI was handed to; `uri_note` names the URI itself, which is \
          why `link` composes the two: {warned}"
     );
-    let Opening::Refuse(refused) = may_open_uri(uri, Links::Refuse) else {
+    let Opening::Refuse(refused) = may_open_uri(uri, Links::Refuse, viewer_host::URI_HANDLER)
+    else {
         panic!("the refuse level hands nothing over");
     };
     assert!(
@@ -602,7 +613,8 @@ fn a_scheme_this_machine_will_not_start_a_handler_for_is_refused_at_every_level(
         "javascript:alert(1)",
     ] {
         for level in Links::ALL {
-            let Opening::Refuse(refused) = may_open_uri(uri, level) else {
+            let Opening::Refuse(refused) = may_open_uri(uri, level, viewer_host::URI_HANDLER)
+            else {
                 panic!("{uri} is not a scheme this reader hands over, {level:?} or not");
             };
             assert!(
@@ -622,7 +634,8 @@ fn a_scheme_this_machine_will_not_start_a_handler_for_is_refused_at_every_level(
         assert_eq!(
             may_open_uri(
                 &format!("{}:example.invalid", scheme.to_uppercase()),
-                Links::Open
+                Links::Open,
+                viewer_host::URI_HANDLER
             ),
             Opening::Proceed,
             "{scheme} is one of the three, in any case"

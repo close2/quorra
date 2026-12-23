@@ -370,6 +370,7 @@ impl Host {
             content_type,
             media,
             self.media_files,
+            viewer_host::policy::DESKTOP_PORTAL,
         ) {
             viewer_host::Handing::Hand { handed, note } => eprintln!(
                 "note: {}",
@@ -390,7 +391,13 @@ impl Host {
     /// does with it — a program started never, a document handed over or not (ADR 2171). The bytes
     /// still cross to the worker, whose sentence says the link opened nothing in this reader.
     fn launched_elsewhere(&mut self, name: &str, path: &Path, read: &[u8]) {
-        match viewer_host::policy::launched(path, name, read, self.launched_documents) {
+        match viewer_host::policy::launched(
+            path,
+            name,
+            read,
+            self.launched_documents,
+            viewer_host::URI_HANDLER,
+        ) {
             None => {}
             Some(viewer_host::Launched::Program(said) | viewer_host::Launched::Refuse(said)) => {
                 eprintln!("note: {said}");
@@ -424,7 +431,7 @@ impl Host {
         note: Option<&viewer_host::Warning>,
     ) {
         let purpose = wanted.purpose;
-        let bytes = match viewer_host::open_file::opened_and_read(&path) {
+        let bytes = match viewer_host::policy::read_linked(purpose, &path) {
             Ok((file, bytes)) => {
                 if let Some(note) = note {
                     eprintln!("note: {note}");
@@ -438,11 +445,7 @@ impl Host {
             Err(error) => {
                 eprintln!(
                     "note: {}",
-                    viewer_host::remote_note(
-                        purpose,
-                        name,
-                        Some(&format!("cannot read {}: {error}", path.display()))
-                    )
+                    viewer_host::remote_note(purpose, name, Some(&error.to_string()))
                 );
                 None
             }

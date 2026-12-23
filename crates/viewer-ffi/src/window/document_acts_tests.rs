@@ -223,3 +223,36 @@ fn both_acts_ask_by_default_in_a_window() {
     );
     let _ = std::fs::remove_file(path);
 }
+
+/// A question names its three words for a host's dialogue — the act as its title, and the two
+/// answers — so that no host writes them down, or titles every question alike.
+#[test]
+fn a_question_carries_its_own_title_and_the_words_of_its_two_answers() {
+    use crate::QuestionLabelKind;
+
+    let (mut asking, directory) = window("labels", "", Policy::ImportData, Level::Ask);
+    let _ = owed(&mut asking);
+    let _ = import(&mut asking);
+    let records = asking.take_owed();
+    let index = (0..records.len())
+        .find(|index| records.kind(*index) == Some(OwedKind::Question))
+        .expect("ask puts a question");
+    let label = |kind| {
+        records
+            .question_label(index, kind)
+            .expect("a question's words")
+    };
+    assert_eq!(
+        label(QuestionLabelKind::Title),
+        viewer_host::restriction::Subject::Import.title()
+    );
+    assert_eq!(
+        label(QuestionLabelKind::GoAhead),
+        viewer_host::restriction::GO_AHEAD
+    );
+    assert_eq!(
+        label(QuestionLabelKind::DoNot),
+        viewer_host::restriction::DO_NOT
+    );
+    let _ = std::fs::remove_dir_all(directory);
+}

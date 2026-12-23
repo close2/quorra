@@ -24,7 +24,7 @@
 
 use std::path::Path;
 
-use super::URI_HANDLER;
+use super::{URI_HANDLER, shown_in_a_question};
 
 /// The word a person types to say what this reader does with a launched file that is a document
 /// and not a PDF.
@@ -40,11 +40,49 @@ pub const LAUNCHED_DOCUMENTS: &str = "--launched-documents=";
 ///
 /// `desktop` is the one that matters most and is the reason the list exists: the freedesktop.org
 /// handler `xdg-open` starts the application a `.desktop` entry names. The rest are the kinds a
-/// desktop's handler hands to an interpreter or a loader on the systems this program is built for.
-/// Compared without regard to case.
-pub const RUN_BY_HANDLERS: [&str; 15] = [
-    "appimage", "bat", "cmd", "com", "command", "desktop", "exe", "jar", "msi", "ps1", "run",
-    "scr", "sh", "vbs", "wsf",
+/// desktop's handler hands to an interpreter, a loader or an installer, on every system a window of
+/// this program is hosted on: the list is their union rather than one per system, because a file
+/// named so is no document anywhere and the Windows window's decision is made here too. A
+/// shortcut (`lnk`, `url`) is among them because opening one starts what it names. Compared
+/// without regard to case, and in alphabetical order (ADR 9795).
+pub const RUN_BY_HANDLERS: [&str; 37] = [
+    "appimage",
+    "application",
+    "appref-ms",
+    "appx",
+    "appxbundle",
+    "bat",
+    "chm",
+    "cmd",
+    "com",
+    "command",
+    "cpl",
+    "desktop",
+    "exe",
+    "hta",
+    "jar",
+    "jnlp",
+    "js",
+    "jse",
+    "lnk",
+    "msc",
+    "msi",
+    "msix",
+    "msixbundle",
+    "msp",
+    "pif",
+    "ps1",
+    "reg",
+    "run",
+    "scf",
+    "scr",
+    "settingcontent-ms",
+    "sh",
+    "url",
+    "vbe",
+    "vbs",
+    "wsf",
+    "wsh",
 ];
 
 /// The first bytes of a file that is executed rather than shown: an ELF image, a PE image, a script
@@ -141,13 +179,15 @@ pub enum Launched {
 /// are a PDF, which `viewer_core` opens itself.
 ///
 /// `path` is where the remote-documents rule put the file and `name` what the document called it;
-/// the level is asked only of a document, never of a program.
+/// the level is asked only of a document, never of a program. `opener` is what the question calls
+/// the program it would be given to: [`URI_HANDLER`], or a host's own (ADR 9792).
 #[must_use]
 pub fn launched(
     path: &Path,
     name: &str,
     bytes: &[u8],
     level: LaunchedDocuments,
+    opener: &str,
 ) -> Option<Launched> {
     if viewer_core::states_a_pdf_header(bytes) {
         return None;
@@ -166,7 +206,7 @@ pub fn launched(
             LaunchedDocuments::Refuse.as_str(),
             LaunchedDocuments::Ask.as_str()
         )),
-        LaunchedDocuments::Ask => Launched::Ask(asked_to_hand_over(name, path)),
+        LaunchedDocuments::Ask => Launched::Ask(asked_to_hand_over(name, path, opener)),
         LaunchedDocuments::Warn => Launched::Hand {
             warning: Some(crate::Warning::new(format!(
                 "it was handed over without asking you first, because this reader is set to \
@@ -202,7 +242,9 @@ pub(super) fn program(path: &Path, bytes: &[u8]) -> Option<&'static str> {
     {
         return Some("it begins as an executable or a script does");
     }
-    let ending = path.extension()?.to_str()?.to_ascii_lowercase();
+    // Windows opens `a.exe.` and `a.exe ` as `a.exe`, so what follows the ending is no part of it.
+    let name = path.file_name()?.to_str()?.trim_end_matches(['.', ' ']);
+    let ending = Path::new(name).extension()?.to_str()?.to_ascii_lowercase();
     RUN_BY_HANDLERS
         .contains(&ending.as_str())
         .then_some("its name ends in a kind this machine's handlers run")
@@ -229,15 +271,16 @@ const fn executable_by_permission(_path: &Path) -> bool {
 ///
 /// `asked_to_open_remote`'s two-string shape, naming the file the document asked for and the path
 /// it resolved to, and saying which program would be given it — the desktop's handler, which is the
-/// person's setting and not this reader's.
+/// person's setting and not this reader's. `opener` is [`launched`]'s.
 #[must_use]
-pub fn asked_to_hand_over(name: &str, path: &Path) -> crate::restriction::Question {
+pub fn asked_to_hand_over(name: &str, path: &Path, opener: &str) -> crate::restriction::Question {
     crate::restriction::Question {
         reasons: format!(
-            "This document asks to launch {name}, which is {}. It is not a PDF, so this reader \
-             would hand it to this machine's own handler ({URI_HANDLER}), which opens it in the \
+            "This document asks to launch {}, which is {}. It is not a PDF, so this reader \
+             would hand it to this machine's own handler ({opener}), which opens it in the \
              program this machine opens such a file with (ISO 32000-2 §12.6.4.6, Table 207).",
-            path.display()
+            shown_in_a_question(name),
+            shown_in_a_question(&path.display().to_string())
         ),
         choice: format!(
             "You have set this reader to ask before handing over a document that is not a PDF \
@@ -294,12 +337,37 @@ mod tests {
         path
     }
 
+    /// Windows opens a name with full stops or blanks after its ending as the name without them.
+    #[test]
+    fn what_follows_an_ending_does_not_hide_it() {
+        for name in ["note.lnk", "note.LNK.", "note.exe. .", "note.hta "] {
+            assert!(
+                super::program(&written(name, b"Dear reader", 0o644), b"Dear reader").is_some(),
+                "{name:?}"
+            );
+        }
+        let letter = written("letter.txt.", b"Dear reader", 0o644);
+        assert_eq!(super::program(&letter, b"Dear reader"), None);
+    }
+
+    /// The list is one a reader can look a name up in.
+    #[test]
+    fn the_endings_are_in_order_and_named_once() {
+        assert!(super::RUN_BY_HANDLERS.is_sorted_by(|one, next| one < next));
+    }
+
     /// A PDF is the core's to open, and nothing here decides about it.
     #[test]
     fn a_pdf_is_not_this_modules_question() {
         let path = written("a.pdf", b"%PDF-2.0\n", 0o644);
         assert_eq!(
-            launched(&path, "a.pdf", b"%PDF-2.0\n", LaunchedDocuments::Open),
+            launched(
+                &path,
+                "a.pdf",
+                b"%PDF-2.0\n",
+                LaunchedDocuments::Open,
+                super::URI_HANDLER
+            ),
             None
         );
     }
@@ -320,7 +388,7 @@ mod tests {
         for (path, why) in cases {
             let bytes = std::fs::read(&path).expect("read back");
             for level in LaunchedDocuments::ALL {
-                match launched(&path, "named", &bytes, level) {
+                match launched(&path, "named", &bytes, level, super::URI_HANDLER) {
                     Some(Launched::Program(said)) => {
                         assert!(said.contains(why) && said.contains("§12.6.4.6"), "{said}");
                     }
@@ -335,7 +403,15 @@ mod tests {
     #[test]
     fn a_document_that_is_not_a_pdf_is_the_levels() {
         let path = written("letter.txt", b"Dear reader", 0o644);
-        let at = |level| launched(&path, "letter.txt", b"Dear reader", level);
+        let at = |level| {
+            launched(
+                &path,
+                "letter.txt",
+                b"Dear reader",
+                level,
+                super::URI_HANDLER,
+            )
+        };
         assert_eq!(LaunchedDocuments::default(), LaunchedDocuments::Ask);
         assert!(matches!(
             at(LaunchedDocuments::Refuse),

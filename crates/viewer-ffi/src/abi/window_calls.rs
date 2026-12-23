@@ -4,8 +4,8 @@
 
 use super::layouts::PdfvFrame;
 use super::shared::{
-    copy_bytes_into, copy_floats, copy_name_out, copy_out, hand_over, owned_text, script_answer,
-    write_script_question,
+    caller_array, copy_bytes_into, copy_floats, copy_name_out, copy_out, hand_over, owned_text,
+    script_answer, write_script_question,
 };
 use crate::answers::{Matches, Miniature, Popups};
 use crate::form::Form;
@@ -1487,8 +1487,8 @@ pub unsafe extern "C" fn quorra_owed_kind(
     }
 }
 
-/// The text of a `SAID`, `TITLE`, `PASSWORD`, `QUESTION` or `CLIPBOARD` record, in the two-call
-/// idiom; `QUORRA_WRONG_KIND` for a record that carries none.
+/// The text of a record of a kind that carries one, in the two-call idiom; `QUORRA_WRONG_KIND` for
+/// a record that carries none. The kinds are [`Owing::text`]'s, and a `LIST_OPENS`'s field name.
 ///
 /// # Safety
 ///
@@ -1509,6 +1509,34 @@ pub unsafe extern "C" fn quorra_owed_text(
     }
     match owed.text(index) {
         Ok(text) => copy_out(text, out, cap, needed),
+        Err(status) => status.code(),
+    }
+}
+
+/// One label of a `QUESTION` record's dialogue, a `QUORRA_QUESTION_LABEL_*`: its title, or what one
+/// of its two buttons says, in the two-call idiom. `QUORRA_WRONG_KIND` for any other record, and for
+/// a part that is none of the three (ADR 9793).
+///
+/// # Safety
+///
+/// See the module documentation. `out` is writable for `cap` bytes, or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_owed_question_label(
+    owed: *const Owing,
+    index: usize,
+    part: u32,
+    out: *mut c_char,
+    cap: usize,
+    needed: *mut usize,
+) -> c_int {
+    let Some(owed) = owed.as_ref() else {
+        return Status::NullArgument.code();
+    };
+    let Some(part) = crate::kinds::QuestionLabelKind::from_code(part) else {
+        return Status::WrongKind.code();
+    };
+    match owed.question_label(index, part) {
+        Ok(label) => copy_out(label, out, cap, needed),
         Err(status) => status.code(),
     }
 }
@@ -2290,15 +2318,9 @@ pub unsafe extern "C" fn quorra_window_controls_measured(
     let Some(values) = count.checked_mul(4) else {
         return Status::OutOfRange.code();
     };
-    let measured: Vec<[i32; 4]> = if values == 0 {
-        Vec::new()
-    } else if sizes.is_null() {
-        return Status::NullArgument.code();
-    } else {
-        core::slice::from_raw_parts(sizes, values)
-            .as_chunks::<4>()
-            .0
-            .to_vec()
+    let measured: Vec<[i32; 4]> = match caller_array(sizes, values) {
+        Ok(sizes) => sizes.as_chunks::<4>().0.to_vec(),
+        Err(status) => return status.code(),
     };
     let fits = window.controls_measured(&measured);
     if let Some(magnification) = magnification.as_mut() {
@@ -2389,14 +2411,11 @@ pub unsafe extern "C" fn quorra_window_set_field_options(
         Ok(None) => return Status::NullArgument.code(),
         Err(()) => return Status::NotUtf8.code(),
     };
-    let chosen = if count == 0 {
-        Vec::new()
-    } else if options.is_null() {
-        return Status::NullArgument.code();
-    } else {
-        core::slice::from_raw_parts(options, count).to_vec()
+    let chosen = match caller_array(options, count) {
+        Ok(chosen) => chosen,
+        Err(status) => return status.code(),
     };
-    match window.set_field_options(&field, chosen) {
+    match window.set_field_options(&field, chosen.to_vec()) {
         Ok(()) => Status::Ok.code(),
         Err(status) => status.code(),
     }

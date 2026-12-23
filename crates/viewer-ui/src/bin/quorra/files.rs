@@ -9,7 +9,6 @@
 use std::path::Path;
 
 use viewer_core::Purpose;
-use viewer_host::ImportRefusal;
 
 use crate::app::App;
 
@@ -51,7 +50,7 @@ impl App {
         fragment: Option<String>,
     ) {
         if !viewer_host::opens_as_document(asked, &bytes) {
-            self.write_extracted(asked, name, &bytes);
+            self.write_extracted(document, asked, name, &bytes);
             return;
         }
         // The other half of §O.2.1's row, asked once and in the place all three hosts ask it, at
@@ -87,24 +86,32 @@ impl App {
             "note: {}",
             viewer_host::opening_embedded(name, fragment.as_deref())
         );
-        let named = viewer_host::Named::embedded(self.directory.as_deref(), name, fragment);
+        let directory = self.directory_of(document);
+        let named = viewer_host::Named::embedded(directory.as_deref(), name, fragment);
         let behind = document != self.documents.focused();
         self.arrivals.wait_held(named, bytes.into(), behind);
         // Started from `about_to_wait`, never from inside the pump that extracted it (ADR 1275).
         self.arrival_due = true;
     }
 
-    /// Writes an extracted embedded file beside the document.
+    /// Writes an extracted embedded file beside the `document` it came out of (ADR 9789).
     ///
     /// **Rule 2 in the other direction**: the core produced the bytes and the host decides where
     /// they go — beside the open document and nowhere else, which is the mirror of the policy
     /// §12.7.6.4's import takes. `viewer_host::saving::extracted` is the one writer every window
     /// uses: the name cleaned, a new file never over anything, and never the document (ADR 4031).
-    pub(crate) fn write_extracted(&self, asked: viewer_core::Extraction, name: &str, bytes: &[u8]) {
+    pub(crate) fn write_extracted(
+        &mut self,
+        document: viewer_core::DocumentId,
+        asked: viewer_core::Extraction,
+        name: &str,
+        bytes: &[u8],
+    ) {
+        let (directory, path) = (self.directory_of(document), self.path_of(document));
         match viewer_host::saving::extracted(
             asked,
-            self.directory.as_deref(),
-            Some(&self.path),
+            directory.as_deref(),
+            path.as_deref(),
             name,
             bytes,
         ) {
@@ -113,11 +120,15 @@ impl App {
         }
     }
 
-    /// §7.5.6's update, written beside the document rather than over it or an earlier update, by
+    /// §7.5.6's update of `document`, written beside it rather than over it or an earlier update, by
     /// the writer every window uses (ADR 4031). Answers whether the bytes are on disk, which is
     /// what takes the unsaved mark off (ADR 8415).
-    pub(crate) fn write_saved(&self, bytes: &[u8]) -> bool {
-        match viewer_host::saving::saved(&self.path, bytes) {
+    pub(crate) fn write_saved(&mut self, document: viewer_core::DocumentId, bytes: &[u8]) -> bool {
+        let Some(path) = self.path_of(document) else {
+            println!("note: {}", viewer_host::asker::ASKER_GONE);
+            return false;
+        };
+        match viewer_host::saving::saved(&path, bytes) {
             Ok(said) => {
                 println!("{said}");
                 true
@@ -155,16 +166,12 @@ impl App {
     /// with four levels, which may have put a question in between. Every failure is printed,
     /// which is trap 5 on a path a person clicked (ADR 1227).
     pub(crate) fn read_remote(purpose: Purpose, name: &str, path: &Path) -> Option<Vec<u8>> {
-        match std::fs::read(path) {
-            Ok(bytes) => Some(bytes),
-            Err(error) => {
+        match viewer_host::policy::read_linked(purpose, path) {
+            Ok((_, bytes)) => Some(bytes),
+            Err(refusal) => {
                 println!(
                     "note: {}",
-                    viewer_host::remote_note(
-                        purpose,
-                        name,
-                        Some(&format!("cannot read {}: {error}", path.display()))
-                    )
+                    viewer_host::remote_note(purpose, name, Some(&refusal.to_string()))
                 );
                 None
             }
@@ -181,8 +188,8 @@ impl App {
     ///   and any absolute path are refused (§7.11.2.2, ADR 1369);
     /// - it is resolved against the directory `document` is in, and nowhere else.
     ///
-    /// Both rules are `viewer_host::resolve_import`, which is where the three hosts keep the one
-    /// decision rather than three copies of it; what is this window's is the sentence below,
+    /// Both rules, and how much of a file is read, are `viewer_host::read_import`'s, which is where
+    /// the hosts keep the one decision rather than a copy each; what is this window's is the sentence below,
     /// because a terminal is the only place this host has to say anything.
     ///
     /// Every refusal is printed, which is trap 5 on the one path where a click can decline.
@@ -192,26 +199,12 @@ impl App {
         purpose: Purpose,
         name: &str,
     ) -> Option<Vec<u8>> {
-        let path = match viewer_host::resolve_import(self.directory_of(document).as_deref(), name) {
-            Ok(path) => path,
-            Err(
-                refusal @ (ImportRefusal::NoDirectory
-                | ImportRefusal::OutsideTheDocumentsDirectory { .. }),
-            ) => {
+        match viewer_host::read_import(self.directory_of(document).as_deref(), name) {
+            Ok(bytes) => Some(bytes),
+            Err(refusal) => {
                 println!(
                     "{}",
                     viewer_host::supply_note(purpose, &refusal.to_string())
-                );
-                return None;
-            }
-        };
-        match std::fs::read(&path) {
-            Ok(bytes) => Some(bytes),
-            Err(error) => {
-                println!(
-                    "{}: cannot read {}: {error}",
-                    viewer_host::asked_for(purpose),
-                    path.display()
                 );
                 None
             }

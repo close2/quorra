@@ -225,6 +225,20 @@ impl Asked {
         }
     }
 
+    /// Whether carrying out this answer brings the asking document to the front, or opens one
+    /// there: a print, whose job is drawn from the document in front; a field's list, displayed on
+    /// its page; a file opened in the asker's place; a document presented full screen; and one
+    /// §12.11.6 asks about before it opens.
+    #[must_use]
+    pub fn takes_the_front(&self, proceed: bool) -> bool {
+        match self {
+            Self::Restricted { operation, .. } => takes_the_front(*operation, proceed),
+            Self::RemoteDocument { wanted, .. } => proceed && wanted.purpose.is_a_jump(),
+            Self::FullScreen { .. } => proceed,
+            _ => false,
+        }
+    }
+
     /// Whether the file that asked has gone, so that a yes is no longer an answer to anything
     /// (ADR 9837).
     ///
@@ -248,6 +262,28 @@ impl Asked {
     }
 }
 
+/// Whether an answer about `operation` may grant a print. A `no` does too where the question was how
+/// the job is printed and not whether: Table 22's bit 12 then asks for the degraded job, and §12.2's
+/// `/Enforce` for the document's own scaling (ADRs 1203, 2840).
+#[must_use]
+pub fn prints(operation: pdf_model::restriction::Operation, proceed: bool) -> bool {
+    use pdf_model::restriction::Operation;
+    match operation {
+        Operation::Print => proceed,
+        Operation::PrintFaithfully | Operation::OverridePreference => true,
+        _ => false,
+    }
+}
+
+/// [`Asked::takes_the_front`] for an answer about `operation`: a print; a field whose list a yes
+/// may display; and a file asked about before it opens.
+#[must_use]
+pub fn takes_the_front(operation: pdf_model::restriction::Operation, proceed: bool) -> bool {
+    use pdf_model::restriction::Operation;
+    prints(operation, proceed)
+        || (proceed && matches!(operation, Operation::FillInForm | Operation::Process))
+}
+
 /// What the person answered.
 ///
 /// The decline is said out loud, because `viewer-core` says nothing on a `no` (ADR 0814) and a
@@ -256,6 +292,16 @@ pub(super) fn answer<W: NativeWindow + ?Sized>(window: &mut W, about: Asked, pro
     let refused = || format!("you answered \"{}\"", crate::restriction::DO_NOT);
     if proceed && about.lost_its_asker(window.state().pump.files()) {
         window.tell(&gone(&about));
+        return;
+    }
+    // The job on the paper is the document in front's, so an act that would bring another there
+    // waits for it to end, as a tab chosen or a file arriving does (ADRs 4363, 9789).
+    if window.state().printing.is_some() && about.takes_the_front(proceed) {
+        window.say(crate::printing::HELD);
+        window
+            .state_mut()
+            .answered_during_the_print
+            .push_back((about, proceed));
         return;
     }
     match about {
@@ -278,16 +324,7 @@ pub(super) fn answer<W: NativeWindow + ?Sized>(window: &mut W, about: Asked, pro
             operation,
             number,
         } => {
-            let document = asker.document();
-            if !proceed {
-                window.say(&crate::declined(operation));
-            }
-            window.dispatch(Command::Answer { document, proceed }.in_answer_to(number));
-            // §12.11.6's `no` puts the document down unopened, so one on its way to a tab never
-            // arrives and the next may start.
-            if !proceed && operation == pdf_model::restriction::Operation::Process {
-                window.given_up(document);
-            }
+            restricted_answered(window, asker, operation, number, proceed);
         }
         // §12.6.4.8: the act is the host's own rather than an edit the core is holding, so what
         // the answer decides is whether the URI reaches another program (ADR 1155).
@@ -363,6 +400,33 @@ pub(super) fn answer<W: NativeWindow + ?Sized>(window: &mut W, about: Asked, pro
         Asked::LaunchedDocument { name, path, .. } => {
             launched_answered(window, &name, &path, proceed);
         }
+    }
+}
+
+/// The answer to an operation the viewer holds, sent to the document it was asked about.
+fn restricted_answered<W: NativeWindow + ?Sized>(
+    window: &mut W,
+    asker: Asker,
+    operation: pdf_model::restriction::Operation,
+    number: QuestionNumber,
+    proceed: bool,
+) {
+    let document = asker.document();
+    if !proceed {
+        window.say(&crate::declined(operation));
+    }
+    // A host draws the job of the document in front, so the one whose print this may
+    // grant is there before it does (ADR 9789).
+    if prints(operation, proceed) && is_open(window, document) {
+        let mut queue = VecDeque::new();
+        bring_forward(window, document, &mut queue);
+        window.drain(queue);
+    }
+    window.dispatch(Command::Answer { document, proceed }.in_answer_to(number));
+    // §12.11.6's `no` puts the document down unopened, so one on its way to a tab never
+    // arrives and the next may start.
+    if !proceed && operation == pdf_model::restriction::Operation::Process {
+        window.given_up(document);
     }
 }
 
@@ -670,7 +734,8 @@ fn start_revocation_fetch<W: NativeWindow + ?Sized>(
 pub(super) fn link<W: NativeWindow + ?Sized>(window: &mut W, document: DocumentId, uri: &str) {
     let uri = crate::resolve_uri(Some(&window.state().showing.path), uri);
     let level = window.state().restrictions.links();
-    match crate::link_through(&uri, level, |uri| window.hand_link_over(uri)) {
+    let opener = window.opener();
+    match crate::link_through(&uri, level, opener, |uri| window.hand_link_over(uri)) {
         crate::Link::Say(note) => window.tell(&note),
         crate::Link::Ask(words) => {
             let asker = window.state().asker(document);
@@ -726,7 +791,7 @@ pub(super) fn extracted<W: NativeWindow + ?Sized>(
     fragment: Option<String>,
 ) {
     if !crate::opens_as_document(asked, &bytes) {
-        window.write_extracted(asked, name, &bytes);
+        window.write_extracted(document, asked, name, &bytes);
         return;
     }
     match crate::may_open_extracted(
@@ -961,7 +1026,7 @@ fn is_open<W: NativeWindow + ?Sized>(window: &W, document: DocumentId) -> bool {
 /// Brings `document`'s tab to the front where another stands there, because what is about to
 /// happen to it happens on the page the reader is looking at. The fields of the one that stood
 /// there are finished with while the core and the window both have it in front (ADR 9752).
-fn bring_forward<W: NativeWindow + ?Sized>(
+pub(super) fn bring_forward<W: NativeWindow + ?Sized>(
     window: &mut W,
     document: DocumentId,
     queue: &mut VecDeque<Command>,
@@ -972,19 +1037,6 @@ fn bring_forward<W: NativeWindow + ?Sized>(
     }
 }
 
-/// The directory `document`'s own file is in, which a file it names is resolved against — the
-/// asking document's, whichever is in front (§7.11.2's relative file specifications).
-fn directory_of<W: NativeWindow + ?Sized>(window: &mut W, document: DocumentId) -> Option<PathBuf> {
-    let state = window.state_mut();
-    if state.documents.focused() == document {
-        return state.showing.directory.clone();
-    }
-    state
-        .documents
-        .parked_mut(document)
-        .and_then(|showing| showing.directory.clone())
-}
-
 /// Reads §12.7.6.4's file under `crate::policy::read_import`'s rule and supplies it, or says why
 /// not and supplies nothing.
 fn read_and_supply<W: NativeWindow + ?Sized>(
@@ -993,7 +1045,7 @@ fn read_and_supply<W: NativeWindow + ?Sized>(
     name: &str,
     queue: &mut VecDeque<Command>,
 ) {
-    let read = crate::policy::read_import(directory_of(window, wanted.document).as_deref(), name);
+    let read = crate::policy::read_import(window.directory_of(wanted.document).as_deref(), name);
     let bytes = match read {
         Ok(bytes) => Some(bytes),
         Err(refusal) => {
@@ -1019,7 +1071,7 @@ fn remote<W: NativeWindow + ?Sized>(
     queue: &mut VecDeque<Command>,
 ) {
     let decided = crate::remote(
-        directory_of(window, wanted.document).as_deref(),
+        window.directory_of(wanted.document).as_deref(),
         name,
         window.state().restrictions.remote_documents(),
         wanted.purpose,
@@ -1088,7 +1140,7 @@ fn launched_elsewhere<W: NativeWindow + ?Sized>(
     read: &[u8],
 ) {
     let level = window.state().restrictions.launched_documents();
-    match crate::policy::launched(path, name, read, level) {
+    match crate::policy::launched(path, name, read, level, window.opener()) {
         None => {}
         Some(crate::Launched::Program(said) | crate::Launched::Refuse(said)) => window.tell(&said),
         Some(crate::Launched::Hand { warning }) => {
@@ -1113,13 +1165,13 @@ fn read_remote<W: NativeWindow + ?Sized>(
     name: &str,
     path: &Path,
 ) -> Option<Vec<u8>> {
-    match std::fs::read(path) {
-        Ok(bytes) => Some(bytes),
-        Err(error) => {
+    match crate::policy::read_linked(purpose, path) {
+        Ok((_, bytes)) => Some(bytes),
+        Err(refusal) => {
             window.say(&crate::remote_note(
                 purpose,
                 name,
-                Some(&format!("cannot read {}: {error}", path.display())),
+                Some(&refusal.to_string()),
             ));
             None
         }

@@ -234,6 +234,27 @@ fn a_link_is_owed_to_the_host_and_a_scheme_not_handed_over_is_refused() {
     let _ = std::fs::remove_file(pdf);
 }
 
+/// At `ask`, the question about a link names the program that will open it — the host — and not
+/// `xdg-open`, which a host of this library may not have.
+#[test]
+fn a_question_about_a_link_names_the_host_as_its_opener() {
+    let (mut window, pdf) = window("link-ask", MediaFiles::Ask);
+    window
+        .state
+        .restrictions
+        .set(ActLevel::Links(viewer_host::Links::Ask));
+    window.follow_the_link(window.state.documents.focused(), "https://example.org/a");
+    let records = owed(&mut window);
+    let question = records
+        .iter()
+        .find(|(kind, _)| *kind == OwedKind::Question)
+        .map(|(_, text)| text.as_str())
+        .expect("ask puts a question");
+    assert!(question.contains(super::opening::HOST_OPENER), "{question}");
+    assert!(!question.contains("xdg-open"), "{question}");
+    let _ = std::fs::remove_file(pdf);
+}
+
 /// A link's level is a row of the window's shared restrictions menu: `refuse` picked there makes
 /// the next link refused without a question, and hands nothing to the host's opener (review 2316
 /// finding R05, ADR 6693).

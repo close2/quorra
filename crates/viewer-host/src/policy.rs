@@ -111,11 +111,11 @@ pub use launched::{
     hand_over, hand_over_telling, handed, handed_to, launched, launched_documents,
 };
 pub use media::{
-    Handed, Handing, MEDIA_DIRECTORY_PREFIX, MEDIA_ENDINGS, MEDIA_FILES, MEDIA_SCHEMES, MediaFiles,
-    Opener, Portal, PortalCalls, SWEPT_AFTER, Told, asked_to_play, declined as media_note,
-    file_name_for, gvariant_string, hand_media, hand_over_media, hand_over_media_to, handing,
-    handing_here, handing_without_helper, is_a_sound, media_declined, media_directory, media_files,
-    not_opened, not_played, sweep,
+    DESKTOP_PORTAL, Handed, Handing, MEDIA_DIRECTORY_PREFIX, MEDIA_ENDINGS, MEDIA_FILES,
+    MEDIA_SCHEMES, MediaFiles, Opener, Portal, PortalCalls, SWEPT_AFTER, Told, asked_to_play,
+    declined as media_note, file_name_for, gvariant_string, hand_media, hand_over_media,
+    hand_over_media_to, handing, handing_here, handing_without_helper, is_a_sound, media_declined,
+    media_directory, media_files, not_opened, not_played, sweep,
 };
 pub use recipient::{
     RECIPIENT_CERTIFICATE, RECIPIENT_KEY, RecipientRefusal, recipient_key, recipient_required,
@@ -387,11 +387,12 @@ fn file_specification_components(name: &str) -> Vec<String> {
 ///
 /// # Errors
 ///
-/// [`ReadRefusal::Import`] with the policy's refusal, or [`ReadRefusal::Unreadable`] with the
-/// file system's.
+/// [`ReadRefusal::Import`] with the policy's refusal, [`ReadRefusal::NotAFile`] for a name that is
+/// no regular file, [`ReadRefusal::OverTheLimit`] for one over [`CHOSEN_FILE_LIMIT`], or
+/// [`ReadRefusal::Unreadable`] with the file system's refusal.
 pub fn read_import(directory: Option<&Path>, name: &str) -> Result<Vec<u8>, ReadRefusal> {
     let path = resolve_import(directory, name)?;
-    std::fs::read(&path).map_err(|source| ReadRefusal::Unreadable { path, source })
+    bounded(&path, ReadFor::Import).and_then(|file| held(&path, &file))
 }
 
 /// How many bytes of a person's chosen file this program will take into memory.
@@ -402,7 +403,132 @@ pub fn read_import(directory: Option<&Path>, name: &str) -> Result<Vec<u8>, Read
 /// composed in memory. Sixty-four mebibytes is chosen as comfortably larger than anything a form
 /// attachment plausibly is and far below what a window may hold, and a file over it is refused
 /// with its size said out loud rather than read and then dropped (ADR 1216).
+///
+/// §12.7.6.4's file, which the *document* names, is held to the same bound for the same reason:
+/// form data is composed in memory whichever way it travels (ADR 9790).
 pub const CHOSEN_FILE_LIMIT: u64 = 64 * 1024 * 1024;
+
+/// How many bytes of a PDF a **document** named — §12.6.4.3's remote go-to, a launch, a
+/// thread or a named page's file — this program will take into memory.
+///
+/// Such a file is supplied to the core as bytes, where one the person opens is read from disk in
+/// place (ADR 0809) and has no bound. The standard states none, so this is a choice about this
+/// machine (`CLAUDE.md` principle 3): four times [`CHOSEN_FILE_LIMIT`], because a whole document is
+/// larger than a form's data, and a file over it is refused with its size said, which the person
+/// can then open themselves (ADR 9790).
+pub const LINKED_FILE_LIMIT: u64 = 256 * 1024 * 1024;
+
+/// What a file is read into memory for, which decides how much of one is read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadFor {
+    /// §12.7.5.3's file-select control: a file the person chose, submitted as a field's value.
+    FileSelect,
+    /// §12.7.6.4's import: a file the document named, read into its form.
+    Import,
+    /// A PDF a document's action or named page opens.
+    LinkedDocument,
+}
+
+impl ReadFor {
+    /// The most bytes read for it.
+    #[must_use]
+    pub const fn limit(self) -> u64 {
+        match self {
+            Self::FileSelect | Self::Import => CHOSEN_FILE_LIMIT,
+            Self::LinkedDocument => LINKED_FILE_LIMIT,
+        }
+    }
+}
+
+impl std::fmt::Display for ReadFor {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::FileSelect => "a file-select control",
+            Self::Import => "a file a document reads into its form",
+            Self::LinkedDocument => "a document another document opens",
+        })
+    }
+}
+
+/// The file at `path` open, where it is a regular file no longer than `purpose` allows.
+///
+/// The kind is asked of the path before anything is opened, because opening a named pipe waits for
+/// a writer that may never come; the length is the opened file's, so what is measured is what is
+/// read.
+fn bounded(path: &Path, purpose: ReadFor) -> Result<pdf_syntax::FileBytes, ReadRefusal> {
+    let file = regular(path)?;
+    // A width: a length `u64` cannot hold is over every limit there is.
+    let size = u64::try_from(file.len()).unwrap_or(u64::MAX);
+    if size > purpose.limit() {
+        return Err(ReadRefusal::OverTheLimit {
+            path: path.to_path_buf(),
+            size,
+            purpose,
+        });
+    }
+    Ok(file)
+}
+
+/// The file at `path` open, or the refusal for one that is not a regular file.
+fn regular(path: &Path) -> Result<pdf_syntax::FileBytes, ReadRefusal> {
+    let unreadable = |source| ReadRefusal::Unreadable {
+        path: path.to_path_buf(),
+        source,
+    };
+    if !std::fs::metadata(path).map_err(unreadable)?.is_file() {
+        return Err(ReadRefusal::NotAFile {
+            path: path.to_path_buf(),
+        });
+    }
+    pdf_syntax::FileBytes::on_disk(path).map_err(unreadable)
+}
+
+/// Every byte of `file`, which [`bounded`] opened at `path`.
+fn held(path: &Path, file: &pdf_syntax::FileBytes) -> Result<Vec<u8>, ReadRefusal> {
+    let bytes = file.read(0..file.len()).into_owned();
+    if bytes.len() == file.len() {
+        return Ok(bytes);
+    }
+    Err(ReadRefusal::Unreadable {
+        path: path.to_path_buf(),
+        source: file.read_failure().map_or_else(
+            || std::io::Error::from(std::io::ErrorKind::UnexpectedEof),
+            std::io::Error::other,
+        ),
+    })
+}
+
+/// How many bytes at a launched file's start say whether it is a PDF: the window
+/// [`viewer_core::states_a_pdf_header`] looks for §7.5.2's header in, which also holds every start
+/// a program is told by.
+const LAUNCHED_HEAD: usize = 1024;
+
+/// The PDF at `path`, which a document named and [`remote`] decided on, for `purpose`: open, and
+/// the bytes the core is supplied with.
+///
+/// A launched file that is not a PDF is not this program's to parse, so only its start is read —
+/// what [`launched()`] judges it by and what the core says of it — and its size is no reason to
+/// refuse it: a film is handed to this machine's own handler by its path.
+///
+/// # Errors
+///
+/// [`ReadRefusal::NotAFile`] for a path that is no regular file, [`ReadRefusal::OverTheLimit`] for
+/// a PDF over [`LINKED_FILE_LIMIT`], or [`ReadRefusal::Unreadable`] with the file system's refusal.
+pub fn read_linked(
+    purpose: Purpose,
+    path: &Path,
+) -> Result<(pdf_syntax::FileBytes, Vec<u8>), ReadRefusal> {
+    if purpose == Purpose::LaunchDocument {
+        let file = regular(path)?;
+        let head = file.read(0..LAUNCHED_HEAD).into_owned();
+        if !viewer_core::states_a_pdf_header(&head) {
+            return Ok((file, head));
+        }
+    }
+    let file = bounded(path, ReadFor::LinkedDocument)?;
+    let bytes = held(path, &file)?;
+    Ok((file, bytes))
+}
 
 /// Whether this host may put a **file chooser** in front of a person for this control.
 ///
@@ -469,23 +595,7 @@ pub fn read_chosen(pathname: &str) -> Result<Vec<u8>, ReadRefusal> {
         return Err(ReadRefusal::Unnamed);
     }
     let path = Path::new(pathname);
-    let unreadable = |source| ReadRefusal::Unreadable {
-        path: path.to_path_buf(),
-        source,
-    };
-    let stated = std::fs::metadata(path).map_err(unreadable)?;
-    if !stated.is_file() {
-        return Err(ReadRefusal::NotAFile {
-            path: path.to_path_buf(),
-        });
-    }
-    if stated.len() > CHOSEN_FILE_LIMIT {
-        return Err(ReadRefusal::OverTheLimit {
-            path: path.to_path_buf(),
-            size: stated.len(),
-        });
-    }
-    std::fs::read(path).map_err(unreadable)
+    bounded(path, ReadFor::FileSelect).and_then(|file| held(path, &file))
 }
 
 thread_local! {
@@ -799,7 +909,11 @@ pub fn asked_to_submit(submission: &Submission) -> crate::restriction::Question 
     crate::restriction::Question {
         reasons: format!(
             "This document asks to send its form from this machine: {}.",
-            request_line(submission)
+            request_line(
+                submission,
+                &shown_in_a_question(&submission.url),
+                &shown_in_a_question(&submission.media_type)
+            )
         ),
         choice: format!(
             "You have set this reader to ask before a form is sent ({submitting}: {}). \"{}\" sends \
@@ -816,16 +930,16 @@ pub fn asked_to_submit(submission: &Submission) -> crate::restriction::Question 
     }
 }
 
-/// The request in one line: method, URL, media type, fields and bytes.
-fn request_line(submission: &Submission) -> String {
+/// The request in one line: method, URL, media type, fields and bytes, the URL and the media type
+/// as `url` and `media_type` write them — a question's escaped, a sentence's left to the window
+/// that says it.
+fn request_line(submission: &Submission, url: &str, media_type: &str) -> String {
     let method = match submission.method {
         Method::Get => "GET",
         Method::Post => "POST",
     };
     format!(
-        "{method} {} ({}), {} field(s), {} byte(s)",
-        submission.url,
-        submission.media_type,
+        "{method} {url} ({media_type}), {} field(s), {} byte(s)",
         submission.fields,
         submission.body.len(),
     )
@@ -839,7 +953,7 @@ fn request_line(submission: &Submission) -> String {
 /// `Submission::owed` into an `Event::Reported`, and a host that said both would say them twice.
 #[must_use]
 pub fn submission_note(submission: &Submission, refused: Option<&str>) -> String {
-    let what = request_line(submission);
+    let what = request_line(submission, &submission.url, &submission.media_type);
     match refused {
         Some(why) => format!("submit-form: declined — {why}. It would have been {what}"),
         None => format!("submit-form: {what}"),
@@ -905,6 +1019,7 @@ pub fn may_fetch_import(url: &str, level: Submissions) -> Sending {
 /// [`Submissions::Ask`]: the URL whole, and what fetching it would do.
 #[must_use]
 pub fn asked_to_fetch(url: &str) -> crate::restriction::Question {
+    let url = shown_in_a_question(url);
     crate::restriction::Question {
         reasons: format!(
             "This document asks for its form data from a server: GET {url}. Fetching it tells \
@@ -991,7 +1106,8 @@ pub fn asked_to_fetch_policy(
              that policy's document is at {}. Fetching it tells that server this document is \
              being validated here; what comes back is checked against the digest the signer \
              signed and, if it is theirs, opened beside this document.",
-            policy.identifier, policy.url
+            shown_in_a_question(&policy.identifier),
+            shown_in_a_question(&policy.url)
         ),
         choice: format!(
             "You have set this reader to ask before anything is sent to a server on a document's \
@@ -1146,7 +1262,8 @@ fn bound(
                 note.push_str(match onward {
                     Onward::ToValidation => "; its media type is above",
                     Onward::NoCopy | Onward::ByTheCaller => {
-                        "; what kind of document it is, the caller that fetched it was told and                          this program was not"
+                        "; what kind of document it is, the caller that fetched it was told and \
+                         this program was not"
                     }
                 });
                 Reply::Say(closed(note, warned, onward))
@@ -1462,8 +1579,11 @@ pub enum Opening {
 /// reference nothing could resolve names no resource at any level, and a scheme outside
 /// [`LINK_SCHEMES`] is one this machine does not hand to a handler however permissive the reader
 /// is — so neither is a thing *open* turns on. What the level decides is the one act that is left.
+///
+/// `opener` is what the URI would be given to, as the person reads it: [`URI_HANDLER`], or the
+/// name a host whose platform has another gives its own (ADR 9792).
 #[must_use]
-pub fn may_open_uri(uri: &str, level: Links) -> Opening {
+pub fn may_open_uri(uri: &str, level: Links, opener: &str) -> Opening {
     if !pdf_model::uri::is_absolute(uri) {
         return Opening::Refuse(
             "it is still a relative reference and names no resource: the document states no /Base \
@@ -1492,9 +1612,9 @@ pub fn may_open_uri(uri: &str, level: Links) -> Opening {
             Links::Refuse.as_str(),
             Links::Ask.as_str()
         )),
-        Links::Ask => Opening::Ask(asked_to_open(uri)),
+        Links::Ask => Opening::Ask(asked_to_open(uri, opener)),
         Links::Warn => Opening::Warn(format!(
-            "it was handed to {URI_HANDLER} without asking you first, because this reader is \
+            "it was handed to {opener} without asking you first, because this reader is \
              set to {LINKS}{}",
             Links::Warn.as_str()
         )),
@@ -1531,14 +1651,15 @@ fn scheme_of(uri: &str) -> Option<String> {
 /// the subject: the restriction prompt says what the *document* asserts, and this one says what the
 /// document asked this machine to **start** — so the URI is in the first string whole and
 /// unabbreviated, because the URI is the only thing a person can judge this by, and written
-/// through [`shown_in_a_question`] so that what is asked is what would be opened.
+/// through [`shown_in_a_question`] so that what is asked is what would be opened. `opener` is
+/// [`may_open_uri`]'s.
 #[must_use]
-pub fn asked_to_open(uri: &str) -> crate::restriction::Question {
+pub fn asked_to_open(uri: &str, opener: &str) -> crate::restriction::Question {
     let uri = shown_in_a_question(uri);
     crate::restriction::Question {
         reasons: format!(
             "A link in this document asks to open {uri}. This reader would hand that URI to \
-             {URI_HANDLER}, which starts whichever program this machine opens that scheme with."
+             {opener}, which starts whichever program this machine opens that scheme with."
         ),
         choice: format!(
             "You have set this reader to ask before opening a link ({LINKS}{}). \"{}\" opens this \
@@ -1697,21 +1818,23 @@ pub enum Link {
 /// which is what keeps *ask* from being the level a window forgets to implement.
 #[must_use]
 pub fn link(uri: &str, level: Links) -> Link {
-    link_through(uri, level, open_uri)
+    link_through(uri, level, URI_HANDLER, open_uri)
 }
 
 /// [`link`] with the opener a host supplies: [`open_uri`] for a window on this machine's desktop,
 /// and a record its host carries out for a window hosted through the C ABI, whose host has the
 /// platform's own opener (ADR 3280). The level and every sentence are this function's either way,
 /// and an opener's refusal is said by its `Display`, so each opener keeps its own error type
-/// ([`HandOverError`] for [`open_uri`], ADR 6510).
+/// ([`HandOverError`] for [`open_uri`], ADR 6510). `opener` names it in the question and the
+/// warning (ADR 9792).
 #[must_use]
 pub fn link_through<E: std::fmt::Display>(
     uri: &str,
     level: Links,
+    opener: &str,
     open: impl FnOnce(&str) -> Result<(), E>,
 ) -> Link {
-    match may_open_uri(uri, level) {
+    match may_open_uri(uri, level, opener) {
         Opening::Proceed => Link::Say(handed_over(uri, None, open)),
         Opening::Warn(note) => Link::Say(handed_over(uri, Some(&note), open)),
         Opening::Ask(question) => Link::Ask(question),
@@ -2584,8 +2707,9 @@ pub const RUNNING_SCRIPTS: &str = "running a document's scripts";
 pub fn asked_to_run_scripts(script: &str, first_line: &str) -> crate::restriction::Question {
     crate::restriction::Question {
         reasons: format!(
-            "This document carries scripts, and {script} is the first to run. Its first line \
-             reads: {first_line}"
+            "This document carries scripts, and {} is the first to run. Its first line reads: {}",
+            shown_in_a_question(script),
+            shown_in_a_question(first_line)
         ),
         choice: format!(
             "You have set this reader to {} before {RUNNING_SCRIPTS} ({SCRIPTS} {}). \"{}\" \
@@ -2761,8 +2885,9 @@ pub const OPENING_EMBEDDED: &str = "opening an embedded document";
 pub fn asked_to_open_embedded(name: &str) -> crate::restriction::Question {
     crate::restriction::Question {
         reasons: format!(
-            "The fragment of the URI this document was opened with asks to open {name:?}, a file \
-             carried inside it (ISO 32000-2 §O.2.1's ef). It would open in a tab of its own."
+            "The fragment of the URI this document was opened with asks to open {}, a file \
+             carried inside it (ISO 32000-2 §O.2.1's ef). It would open in a tab of its own.",
+            shown_in_a_question(name)
         ),
         choice: format!(
             "You have set this reader to ask before {OPENING_EMBEDDED} ({}). \"{}\" opens this one \

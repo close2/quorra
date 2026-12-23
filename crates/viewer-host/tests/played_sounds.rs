@@ -283,7 +283,15 @@ fn a_document_s_sound_is_decoded_converted_and_handed_to_the_device() {
     }) else {
         panic!("the sound annotation hands its sound over");
     };
-    let handing = viewer_host::handing_here("doc.pdf", None, None, media, sound, MediaFiles::Open);
+    let handing = viewer_host::handing_here(
+        "doc.pdf",
+        None,
+        None,
+        media,
+        sound,
+        MediaFiles::Open,
+        viewer_host::policy::DESKTOP_PORTAL,
+    );
     let Handing::Hand {
         handed: Handed::Here { name, sound },
         note: None,
@@ -449,7 +457,15 @@ fn the_four_levels_answer_a_sound_played_here() {
         bytes: b"RIFF".to_vec(),
     };
     let at = |level, sound| {
-        viewer_host::handing_here("doc.pdf", None, Some("audio/wav"), media(), sound, level)
+        viewer_host::handing_here(
+            "doc.pdf",
+            None,
+            Some("audio/wav"),
+            media(),
+            sound,
+            level,
+            viewer_host::policy::DESKTOP_PORTAL,
+        )
     };
     assert!(matches!(
         at(MediaFiles::Refuse, Some(sound.clone())),

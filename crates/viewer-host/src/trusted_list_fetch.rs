@@ -104,7 +104,7 @@ pub fn asked_to_fetch_trusted_lists(
              too, where the list of trusted lists does not already lead to them: {}. Each is kept \
              only where the list of trusted lists authenticates the Member State's list it is.",
             references.len(),
-            references.join(", ")
+            crate::submit::each_shown(references)
         )
     };
     crate::restriction::Question {

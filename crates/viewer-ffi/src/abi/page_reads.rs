@@ -2,7 +2,7 @@
 //!
 //! The pointer contract and the one `unsafe` position are stated in [`super`] (ADR 2272).
 
-use super::shared::{copy_bytes_into, copy_out};
+use super::shared::{caller_array, copy_bytes_into, copy_out};
 use crate::answers::Miniature;
 use crate::kinds::{PixelFormat, ShortfallKind};
 use crate::session::Session;
@@ -67,23 +67,14 @@ pub unsafe extern "C" fn quorra_measure(
     let Some(viewer) = viewer.as_ref() else {
         return Status::NullArgument.code();
     };
-    if points.is_null() && count != 0 {
-        return Status::NullArgument.code();
-    }
     let Some(pairs) = count.checked_mul(2) else {
         return Status::OutOfRange.code();
     };
-    let path: Vec<[f32; 2]> = if count == 0 {
-        Vec::new()
-    } else {
-        core::slice::from_raw_parts(points, pairs)
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|pair| [pair[0], pair[1]])
-            .collect()
+    let path = match caller_array(points, pairs) {
+        Ok(points) => points.as_chunks::<2>().0,
+        Err(status) => return status.code(),
     };
-    match viewer.measure(&path, part) {
+    match viewer.measure(path, part) {
         Ok(said) => copy_out(&said, out, cap, needed),
         Err(status) => status.code(),
     }

@@ -2,7 +2,7 @@
 //!
 //! The pointer contract and the one `unsafe` position are stated in [`super`] (ADR 2272).
 
-use super::shared::{finite, owned_text};
+use super::shared::{caller_array, finite, owned_text};
 use crate::events::Events;
 use crate::kinds::{AttachKind, MarkupKind, PurposeKind};
 use crate::session::Session;
@@ -81,15 +81,12 @@ pub unsafe extern "C" fn quorra_set_field_options(
     let Ok(Some(field)) = owned_text(field) else {
         return Status::NotUtf8.code();
     };
-    let chosen = if count == 0 {
-        Vec::new()
-    } else if options.is_null() {
-        return Status::NullArgument.code();
-    } else {
-        core::slice::from_raw_parts(options, count).to_vec()
+    let chosen = match caller_array(options, count) {
+        Ok(chosen) => chosen,
+        Err(status) => return status.code(),
     };
     *events = Box::into_raw(Box::new(
-        viewer.set_field(field, pdf_model::view::Entered::Chosen(chosen)),
+        viewer.set_field(field, pdf_model::view::Entered::Chosen(chosen.to_vec())),
     ));
     Status::Ok.code()
 }
@@ -194,7 +191,8 @@ pub unsafe extern "C" fn quorra_free_text(
     Status::Ok.code()
 }
 
-/// §12.5.6.6: says what a free text annotation this session added says — Table 166's `/Contents`.
+/// §12.5.6.6: says what a free text annotation says — Table 166's `/Contents` — the file's own or
+/// one added since.
 ///
 /// # Safety
 ///
@@ -590,12 +588,21 @@ pub unsafe extern "C" fn quorra_attach(
     else {
         return Status::NotUtf8.code();
     };
-    let file = core::slice::from_raw_parts(bytes, len).to_vec();
+    let file = match caller_array(bytes, len) {
+        Ok(file) => file,
+        Err(status) => return status.code(),
+    };
     let home = match home {
         AttachKind::Document => viewer_core::AttachHome::Document,
         AttachKind::Page => viewer_core::AttachHome::Page { at: (x, y) },
     };
-    *events = Box::into_raw(Box::new(viewer.attach(file, name, description, mime, home)));
+    *events = Box::into_raw(Box::new(viewer.attach(
+        file.to_vec(),
+        name,
+        description,
+        mime,
+        home,
+    )));
     Status::Ok.code()
 }
 
@@ -696,7 +703,10 @@ pub unsafe extern "C" fn quorra_supply(
     let file = if bytes.is_null() {
         None
     } else {
-        Some(core::slice::from_raw_parts(bytes, len).to_vec())
+        match caller_array(bytes, len) {
+            Ok(file) => Some(file.to_vec()),
+            Err(status) => return status.code(),
+        }
     };
     *events = Box::into_raw(Box::new(viewer.supply(purpose.purpose(), file)));
     Status::Ok.code()

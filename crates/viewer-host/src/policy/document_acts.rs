@@ -175,9 +175,10 @@ pub fn importing(purpose: viewer_core::Purpose, name: &str, level: ImportedData)
 pub fn asked_to_import(name: &str) -> crate::restriction::Question {
     crate::restriction::Question {
         reasons: format!(
-            "This document asks to read the file {name}, beside it on this machine, into its form \
+            "This document asks to read the file {}, beside it on this machine, into its form \
              (ISO 32000-2 §12.7.6.4's import-data action). Only a file in or below the \
-             document's own directory can be read."
+             document's own directory can be read.",
+            super::shown_in_a_question(name)
         ),
         choice: format!(
             "You have set this reader to ask before a document reads a file into its form \

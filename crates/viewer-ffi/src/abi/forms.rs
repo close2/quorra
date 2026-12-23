@@ -666,11 +666,10 @@ pub unsafe extern "C" fn quorra_field_selection(
     }
 }
 
-/// §12.5.6.6: the free text annotation **this session added** at a point, and what it says now.
+/// §12.5.6.6: the free text annotation at a point, and what it says now — the file's own or one
+/// added since, the topmost where several cover the point (ADR 0304).
 ///
-/// How a caller aims a keyboard at one: the object goes back to [`quorra_set_free_text`](super::quorra_set_free_text). An
-/// annotation the *file* states answers [`Status::NoAnswer`] deliberately — nothing in this
-/// vocabulary can change one, and offering it would be an interface pretending to work.
+/// How a caller aims a keyboard at one: the object goes back to [`quorra_set_free_text`](super::quorra_set_free_text).
 ///
 /// `QUORRA_NUMBER_OUT_OF_RANGE` for a number that is not finite, and nothing happens.
 ///

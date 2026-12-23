@@ -232,7 +232,7 @@ fn the_launched_url_meets_each_level_for_links() {
     let uri = uris.first().expect("the script's URL reaches the window");
     for level in Links::ALL {
         let opened = RefCell::new(Vec::new());
-        let link = viewer_host::link_through(uri, level, |uri| {
+        let link = viewer_host::link_through(uri, level, viewer_host::URI_HANDLER, |uri| {
             opened.borrow_mut().push(uri.to_owned());
             Ok::<(), std::convert::Infallible>(())
         });

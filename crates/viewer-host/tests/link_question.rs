@@ -10,7 +10,7 @@ use viewer_host::{asked_to_open, asked_to_open_remote, shown_in_a_question};
 #[test]
 fn a_right_to_left_override_in_a_link_is_shown_as_its_escape() {
     let uri = "https://evil.example/\u{202e}moc.knab.www//:sptth";
-    let asked = asked_to_open(uri);
+    let asked = asked_to_open(uri, viewer_host::URI_HANDLER);
     assert!(
         asked
             .reasons
@@ -24,7 +24,10 @@ fn a_right_to_left_override_in_a_link_is_shown_as_its_escape() {
 /// A line break (general category Cc) would show a second line the question did not write.
 #[test]
 fn a_line_break_in_a_link_is_shown_as_its_escape() {
-    let asked = asked_to_open("https://example.org/\nhttps://bank.example/");
+    let asked = asked_to_open(
+        "https://example.org/\nhttps://bank.example/",
+        viewer_host::URI_HANDLER,
+    );
     assert!(!asked.reasons.contains('\n'), "{}", asked.reasons);
     assert!(
         asked.reasons.contains("example.org/\\nhttps"),

@@ -21,9 +21,17 @@ namespace Quorra.App;
 /// <param name="Panel">A one-shot CHROME panel request: null preserves choice, -1 closes, otherwise selects a tab.</param>
 /// <param name="Print">The print preview's page count and quality restriction.</param>
 /// <param name="Question">The number a QUESTION record is answered by; zero for others.</param>
+/// <param name="Labels">A QUESTION record's title and the words of its two buttons; null for others.</param>
 internal readonly record struct Owed(uint Kind, string Text, ulong Document, uint Changed, IReadOnlyList<bool> Fresh,
     ScriptQuestion? Script, ArchiveChoice? Archive, PrintGrant? Print, int? Panel = null,
-    ulong Question = 0);
+    ulong Question = 0, QuestionLabels? Labels = null);
+
+/// <summary>What a question's dialogue is called and what its buttons say, in the words the question's
+/// own text explains them by (ADR 9793).</summary>
+/// <param name="Title">What is asked.</param>
+/// <param name="GoAhead">The button that does it.</param>
+/// <param name="DoNot">The button that leaves it undone.</param>
+internal sealed record QuestionLabels(string Title, string GoAhead, string DoNot);
 
 /// <summary>One picture the page area shows, its pixels QUORRA_FORMAT_RGBA8 with straight alpha.</summary>
 /// <param name="Width">The raster's width in pixels.</param>
@@ -438,11 +446,9 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
         uint kind = 0;
         Library.Check("quorra_owed_kind", Native.quorra_owed_kind(owed, index, &kind));
         nuint at = index;
-        string text = CarriesText(kind)
-            ? Library.ReadText(
-                "quorra_owed_text",
-                (into, cap, needed) => Native.quorra_owed_text(owed, at, into, cap, needed))
-            : string.Empty;
+        string text = Library.ReadTextOfAnyKind(
+            "quorra_owed_text",
+            (into, cap, needed) => Native.quorra_owed_text(owed, at, into, cap, needed));
         ulong document = 0;
         if (kind is Native.QUORRA_OWED_PASSWORD
             or Native.QUORRA_OWED_SCRIPT
@@ -451,9 +457,17 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
             Library.Check("quorra_owed_document", Native.quorra_owed_document(owed, index, &document));
         }
         ulong question = 0;
+        QuestionLabels? labels = null;
         if (kind == Native.QUORRA_OWED_QUESTION)
         {
             Library.Check("quorra_owed_question", Native.quorra_owed_question(owed, index, &question));
+            string Label(uint part) => Library.ReadText(
+                "quorra_owed_question_label",
+                (into, cap, needed) => Native.quorra_owed_question_label(owed, at, part, into, cap, needed));
+            labels = new QuestionLabels(
+                Label(Native.QUORRA_QUESTION_LABEL_TITLE),
+                Label(Native.QUORRA_QUESTION_LABEL_GO_AHEAD),
+                Label(Native.QUORRA_QUESTION_LABEL_DO_NOT));
         }
         uint changed = 0;
         var fresh = new List<bool>();
@@ -502,7 +516,7 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
         return new Owed(kind, text, document, changed, fresh,
             kind == Native.QUORRA_OWED_SCRIPT ? ReadScript(owed, at) : null,
             kind == Native.QUORRA_OWED_ARCHIVE ? ReadArchive(owed, at) : null,
-            kind == Native.QUORRA_OWED_PRINT ? ReadPrint(owed, at) : null, panel, question);
+            kind == Native.QUORRA_OWED_PRINT ? ReadPrint(owed, at) : null, panel, question, labels);
     }
 
     /// <summary>The pictures the page area shows: the viewer's frames and the stand-ins.</summary>
@@ -968,18 +982,4 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
         }
         return (labels, chosen);
     }
-
-    // The kinds quorra_owed_text answers; it refuses the others with QUORRA_WRONG_KIND (quorra.h).
-    private static bool CarriesText(uint kind) => kind is Native.QUORRA_OWED_SAID
-        or Native.QUORRA_OWED_TITLE
-        or Native.QUORRA_OWED_PASSWORD
-        or Native.QUORRA_OWED_QUESTION
-        or Native.QUORRA_OWED_CLIPBOARD
-        or Native.QUORRA_OWED_ARCHIVE
-        or Native.QUORRA_OWED_SCRIPT
-        or Native.QUORRA_OWED_PRINT
-        or Native.QUORRA_OWED_PREFERENCES
-        or Native.QUORRA_OWED_FRESH_COPY
-        or Native.QUORRA_OWED_TYPING_LANGUAGE
-        or Native.QUORRA_OWED_FREE_TEXT;
 }

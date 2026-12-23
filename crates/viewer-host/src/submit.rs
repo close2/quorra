@@ -180,6 +180,15 @@ fn said(found: &[reach::Found]) -> String {
         .join(" and ")
 }
 
+/// Addresses a document chose, each as a question shows it ([`crate::shown_in_a_question`]).
+pub(crate) fn each_shown(addresses: &[String]) -> String {
+    addresses
+        .iter()
+        .map(|address| crate::shown_in_a_question(address))
+        .collect::<Vec<String>>()
+        .join(", ")
+}
+
 /// Which of [`check_url`]'s checks a URL failed, by name.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum UrlRefusal {
@@ -785,7 +794,7 @@ impl Unreached {
                      looks up the host on its own network, so this program cannot tell whether it \
                      leads to the public internet or to a service near the proxy.",
                     self.act(),
-                    self.request.url,
+                    crate::shown_in_a_question(&self.request.url),
                     proxy.reached(),
                 ),
                 choice: format!(
@@ -804,7 +813,7 @@ impl Unreached {
                  public internet. A document that reaches such an address can reach a service \
                  that trusts it because it is local.",
                 self.act(),
-                self.request.url,
+                crate::shown_in_a_question(&self.request.url),
                 said(&self.found),
             ),
             choice: format!(

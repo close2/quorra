@@ -155,11 +155,28 @@ impl Handed {
     #[must_use]
     pub fn describe(&self) -> String {
         match self {
-            Self::Written { name, bytes, .. } => format!("{name:?}, {} bytes", bytes.len()),
             Self::File { name, path } => format!("the file {name:?} ({})", path.display()),
             Self::Url(url) => url.clone(),
+            Self::Written { .. } | Self::Here { .. } => self.described(|name| format!("{name:?}")),
+        }
+    }
+
+    /// [`Self::describe`] with every string the document chose written by `shown`.
+    fn described(&self, shown: impl Fn(&str) -> String) -> String {
+        match self {
+            Self::Written { name, bytes, .. } => format!("{}, {} bytes", shown(name), bytes.len()),
+            Self::File { name, path } => format!(
+                "the file {} ({})",
+                shown(name),
+                shown(&path.display().to_string())
+            ),
+            Self::Url(url) => shown(url),
             Self::Here { name, sound } => {
-                format!("{name:?}, {} bytes of samples", sound.recording.len())
+                format!(
+                    "{}, {} bytes of samples",
+                    shown(name),
+                    sound.recording.len()
+                )
             }
         }
     }
@@ -195,7 +212,9 @@ pub enum Handing {
 ///
 /// `document` is the document's label for the sentences, `directory` the directory the document
 /// was opened from — `resolve_import`'s first argument, `None` where it came from no file — and
-/// `content_type` Table 285's `/CT`, which chooses the temporary file's name.
+/// `content_type` Table 285's `/CT`, which chooses the temporary file's name. `opener` is what the
+/// question calls the program a clip would be given to: [`DESKTOP_PORTAL`], or a host's own
+/// (ADR 9792).
 #[must_use]
 pub fn handing(
     document: &str,
@@ -203,6 +222,7 @@ pub fn handing(
     content_type: Option<&str>,
     media: viewer_core::Media,
     level: MediaFiles,
+    opener: &str,
 ) -> Handing {
     let handed = match media {
         viewer_core::Media::Embedded { name, bytes } => {
@@ -246,7 +266,7 @@ pub fn handing(
             Handed::Url(url)
         }
     };
-    leveled(document, content_type, handed, level)
+    leveled(document, content_type, handed, level, opener)
 }
 
 /// What becomes of a media clip in a window that plays §13.3's sounds itself (ADR 3301).
@@ -266,16 +286,23 @@ pub fn handing_here(
     media: viewer_core::Media,
     sound: Option<viewer_core::SoundData>,
     level: MediaFiles,
+    opener: &str,
 ) -> Handing {
     let Some(sound) = sound else {
-        return handing(document, directory, content_type, media, level);
+        return handing(document, directory, content_type, media, level, opener);
     };
     let name = match media {
         viewer_core::Media::Embedded { name, .. }
         | viewer_core::Media::Url(name)
         | viewer_core::Media::File(name) => name,
     };
-    leveled(document, content_type, Handed::Here { name, sound }, level)
+    leveled(
+        document,
+        content_type,
+        Handed::Here { name, sound },
+        level,
+        opener,
+    )
 }
 
 /// What becomes of a media clip in a window that would play a sound itself and has no sound
@@ -294,12 +321,13 @@ pub fn handing_without_helper(
     media: viewer_core::Media,
     missing: &str,
     level: MediaFiles,
+    opener: &str,
 ) -> Handing {
     let why = format!(
         "a sound goes to this machine's player instead, because this window plays a sound \
          through its sound helper and {missing}"
     );
-    match handing(document, directory, content_type, media, level) {
+    match handing(document, directory, content_type, media, level, opener) {
         Handing::Hand { handed, note } => Handing::Hand {
             handed,
             note: Some(match note {
@@ -339,6 +367,7 @@ fn leveled(
     content_type: Option<&str>,
     handed: Handed,
     level: MediaFiles,
+    opener: &str,
 ) -> Handing {
     if matches!(handed, Handed::Here { .. }) {
         return match level {
@@ -353,7 +382,7 @@ fn leveled(
                 ),
             )),
             MediaFiles::Ask => Handing::Ask {
-                question: asked_to_play(document, content_type, &handed),
+                question: asked_to_play(document, content_type, &handed, opener),
                 handed,
             },
             MediaFiles::Warn => Handing::Hand {
@@ -379,7 +408,7 @@ fn leveled(
             ),
         )),
         MediaFiles::Ask => Handing::Ask {
-            question: asked_to_play(document, content_type, &handed),
+            question: asked_to_play(document, content_type, &handed, opener),
             handed,
         },
         MediaFiles::Warn => Handing::Hand {
@@ -412,36 +441,46 @@ pub fn declined(document: &str, what: &str, why: &str) -> String {
 /// What a window puts in front of a person at [`MediaFiles::Ask`].
 ///
 /// [`super::asked_to_open`]'s two-string shape and for its reason: no window words a question for
-/// itself.
+/// itself. `opener` is [`handing`]'s.
 #[must_use]
 pub fn asked_to_play(
     document: &str,
     content_type: Option<&str>,
     handed: &Handed,
+    opener: &str,
 ) -> crate::restriction::Question {
-    let kind = content_type.map_or_else(String::new, |kind| format!(" ({kind})"));
+    let kind = content_type.map_or_else(String::new, |kind| {
+        format!(" ({})", super::shown_in_a_question(kind))
+    });
+    let document = super::shown_in_a_question(document);
+    let what = handed.described(super::shown_in_a_question);
     let how = match handed {
         Handed::Written { .. } => {
-            "This reader would write it to a private temporary file and hand that file to this \
-             machine's opener (the desktop portal), which starts the player this machine opens \
-             such a file with."
+            format!(
+                "This reader would write it to a private temporary file and hand that file to this \
+                 machine's opener ({opener}), which starts the player this machine opens such a \
+                 file with."
+            )
         }
         Handed::File { .. } => {
-            "This reader would hand that file to this machine's opener (the desktop portal), \
-             which starts the player this machine opens such a file with."
+            format!(
+                "This reader would hand that file to this machine's opener ({opener}), which \
+                 starts the player this machine opens such a file with."
+            )
         }
         Handed::Url(_) => {
-            "This reader would hand that URL to this machine's opener (the desktop portal), which \
-             starts the program this machine opens such a URL with."
+            format!(
+                "This reader would hand that URL to this machine's opener ({opener}), which starts \
+                 the program this machine opens such a URL with."
+            )
         }
         Handed::Here { .. } => {
             return crate::restriction::Question {
                 reasons: format!(
-                    "{document} asks to play a sound{kind}: {}. This reader would play it in this \
+                    "{document} asks to play a sound{kind}: {what}. This reader would play it in this \
                      window, its samples decoded in a confined worker of its own and converted \
                      for this machine's audio device (ISO 32000-2 §13.3); no other program is \
-                     started.",
-                    handed.describe()
+                     started."
                 ),
                 choice: format!(
                     "You have set this reader to ask before a document's media is played \
@@ -459,9 +498,8 @@ pub fn asked_to_play(
     };
     crate::restriction::Question {
         reasons: format!(
-            "{document} asks to play a media clip{kind}: {}. This reader plays no audio or video \
-             itself (ISO 32000-2 §13.2.4.2, §13.3, §13.4). {how}",
-            handed.describe()
+            "{document} asks to play a media clip{kind}: {what}. This reader plays no audio or video \
+             itself (ISO 32000-2 §13.2.4.2, §13.3, §13.4). {how}"
         ),
         choice: format!(
             "You have set this reader to ask before handing a media file to a player \
@@ -548,6 +586,9 @@ pub struct Portal {
 const PORTAL_DESTINATION: &str = "org.freedesktop.portal.Desktop";
 const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
 const PORTAL_INTERFACE: &str = "org.freedesktop.portal.OpenURI";
+
+/// What a question calls the opener of a window on this machine's desktop.
+pub const DESKTOP_PORTAL: &str = "the desktop portal";
 
 impl Default for Portal {
     fn default() -> Self {

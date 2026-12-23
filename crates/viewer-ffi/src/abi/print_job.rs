@@ -14,7 +14,7 @@ use std::time::Duration;
 use print_windows::job::{Output, PrintJob};
 
 use super::layouts::QUORRA_RESTRICT_INHERIT;
-use super::shared::{copy_out, owned_text};
+use super::shared::{caller_array, copy_out, owned_text};
 use crate::printing::{PrintLosses, duplex, level, stage_code};
 use crate::status::Status;
 
@@ -53,7 +53,10 @@ pub unsafe extern "C" fn quorra_print_job_open(
     let (Ok(Some(name)), Ok(password)) = (owned_text(name), owned_text(password)) else {
         return Status::NotUtf8.code();
     };
-    let file = core::slice::from_raw_parts(bytes, len);
+    let file = match caller_array(bytes, len) {
+        Ok(file) => file,
+        Err(status) => return status.code(),
+    };
     let password = password.map(viewer_core::Secret::from);
     *job = Box::into_raw(Box::new(crate::printing::open_as_default(
         &name,
@@ -92,7 +95,10 @@ pub unsafe extern "C" fn quorra_print_job_open_in(
     else {
         return Status::NotUtf8.code();
     };
-    let file = core::slice::from_raw_parts(bytes, len);
+    let file = match caller_array(bytes, len) {
+        Ok(file) => file,
+        Err(status) => return status.code(),
+    };
     let password = password.map(viewer_core::Secret::from);
     let opened = match worker {
         Some(worker) => PrintJob::open_confined(

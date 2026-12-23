@@ -2,7 +2,7 @@
 //!
 //! The pointer contract and the one `unsafe` position are stated in [`super`] (ADR 2272).
 
-use super::shared::{copy_name_out, copy_out, write_script_question};
+use super::shared::{caller_array, copy_name_out, copy_out, write_script_question};
 use crate::events::Events;
 use crate::kinds::ScriptTextKind;
 use crate::status::Status;
@@ -460,15 +460,11 @@ pub unsafe extern "C" fn quorra_event_policy_bind(
     let Some(events) = events.as_ref() else {
         return Status::NullArgument.code();
     };
-    let copy = if bytes.is_null() {
-        if len > 0 {
-            return Status::NullArgument.code();
-        }
-        Vec::new()
-    } else {
-        core::slice::from_raw_parts(bytes, len).to_vec()
+    let copy = match caller_array(bytes, len) {
+        Ok(copy) => copy,
+        Err(status) => return status.code(),
     };
-    match events.policy_bound(index, policy, copy) {
+    match events.policy_bound(index, policy, copy.to_vec()) {
         Ok((bound, sentence)) => {
             if let Some(opens) = opens.as_mut() {
                 *opens = bound;

@@ -2,7 +2,7 @@
 //!
 //! The pointer contract and the one `unsafe` position are stated in [`super`] (ADR 2272).
 
-use super::shared::{finite, owned_text};
+use super::shared::{caller_array, finite, owned_text};
 use crate::events::Events;
 use crate::kinds::{PageTargetKind, ZoomKind};
 use crate::session::Drawn;
@@ -72,9 +72,17 @@ pub unsafe extern "C" fn quorra_open(
     let (Ok(password), Ok(fragment)) = (owned_text(password), owned_text(fragment)) else {
         return Status::NotUtf8.code();
     };
-    let file = core::slice::from_raw_parts(bytes, len).to_vec();
+    let file = match caller_array(bytes, len) {
+        Ok(file) => file,
+        Err(status) => return status.code(),
+    };
     let password = password.map(viewer_core::Secret::from);
-    *events = Box::into_raw(Box::new(viewer.open(document, file, password, fragment)));
+    *events = Box::into_raw(Box::new(viewer.open(
+        document,
+        file.to_vec(),
+        password,
+        fragment,
+    )));
     Status::Ok.code()
 }
 

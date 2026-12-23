@@ -82,7 +82,16 @@ fn the_default_is_ask_and_the_word_reads_four_levels() {
 /// `CLAUDE.md`'s four levels, each answered as its name says (ADR 3201).
 #[test]
 fn each_level_answers_as_it_is_named() {
-    let at = |level| handing("a.pdf", None, Some("audio/wav"), embedded(RIFF), level);
+    let at = |level| {
+        handing(
+            "a.pdf",
+            None,
+            Some("audio/wav"),
+            embedded(RIFF),
+            level,
+            super::DESKTOP_PORTAL,
+        )
+    };
     assert!(matches!(
         at(MediaFiles::Refuse),
         Handing::Refuse(said) if said.contains("--media-files=refuse") && said.contains("§13.2.4.2")
@@ -120,6 +129,7 @@ fn a_window_without_its_helper_hands_a_sound_on_and_says_why() {
             embedded(RIFF),
             MISSING,
             level,
+            super::DESKTOP_PORTAL,
         )
     };
     assert!(matches!(
@@ -149,7 +159,8 @@ fn a_window_without_its_helper_hands_a_sound_on_and_says_why() {
             None,
             Some("audio/wav"),
             embedded(RIFF),
-            MediaFiles::Open
+            MediaFiles::Open,
+            super::DESKTOP_PORTAL
         ),
         Handing::Hand { note: None, .. }
     ));
@@ -188,12 +199,20 @@ fn a_document_cannot_raise_the_level() {
                 None,
                 content_type,
                 media.clone(),
-                MediaFiles::default()
+                MediaFiles::default(),
+                super::DESKTOP_PORTAL
             ),
             Handing::Ask { .. }
         ));
         assert!(matches!(
-            handing("a.pdf", None, content_type, media, MediaFiles::Refuse),
+            handing(
+                "a.pdf",
+                None,
+                content_type,
+                media,
+                MediaFiles::Refuse,
+                super::DESKTOP_PORTAL
+            ),
             Handing::Refuse(_)
         ));
     }
@@ -211,6 +230,7 @@ fn what_no_level_lets_through() {
         Some("video/mp4"),
         media,
         MediaFiles::Open,
+        super::DESKTOP_PORTAL,
     ) {
         Handing::Refuse(said) => assert!(said.contains(expected), "{said}"),
         other => panic!("refused at open: {other:?}"),
@@ -237,7 +257,8 @@ fn what_no_level_lets_through() {
             None,
             None,
             viewer_core::Media::File("a.wav".to_owned()),
-            MediaFiles::Open
+            MediaFiles::Open,
+            super::DESKTOP_PORTAL
         ),
         Handing::Refuse(_)
     ));
@@ -248,8 +269,7 @@ fn what_no_level_lets_through() {
             Some(directory),
             None,
             viewer_core::Media::File("clips/a.wav".to_owned()),
-            MediaFiles::Open
-        ),
+            MediaFiles::Open, super::DESKTOP_PORTAL),
         Handing::Hand { handed: Handed::File { path, .. }, .. }
             if path == Path::new("/documents/clips/a.wav")
     ));
@@ -298,7 +318,14 @@ fn a_clip_of_a_type_the_table_does_not_name_is_refused_at_every_level() {
         .chain([(None, &b"[Desktop Entry]\nExec=true\n"[..])])
     {
         for level in MediaFiles::ALL {
-            let answer = handing("a.pdf", None, kind, embedded(bytes), level);
+            let answer = handing(
+                "a.pdf",
+                None,
+                kind,
+                embedded(bytes),
+                level,
+                super::DESKTOP_PORTAL,
+            );
             let Handing::Refuse(said) = &answer else {
                 panic!("{kind:?} at {level:?} is refused, not {answer:?}");
             };
@@ -348,6 +375,7 @@ fn the_written_file_carries_the_clips_bytes_and_type() {
         Some("audio/wav"),
         embedded(RIFF),
         MediaFiles::Open,
+        super::DESKTOP_PORTAL,
     ) else {
         panic!("open hands it over")
     };
@@ -392,6 +420,7 @@ fn a_file_beside_the_document_is_handed_over_unless_it_is_a_program() {
             None,
             viewer_core::Media::File(name.to_owned()),
             MediaFiles::Open,
+            super::DESKTOP_PORTAL,
         ) else {
             panic!("open hands it over")
         };
@@ -419,6 +448,7 @@ fn a_url_goes_to_the_openers_uri_call() {
         None,
         viewer_core::Media::Url("https://example.org/a.mp4".to_owned()),
         MediaFiles::Open,
+        super::DESKTOP_PORTAL,
     ) else {
         panic!("open hands it over")
     };

@@ -132,10 +132,11 @@ internal sealed class WindowDialogs
                     result == ContentDialogResult.Primary ? password.Password : null);
                 break;
             case Native.QUORRA_OWED_QUESTION:
-                card.Title = "Permission";
+                QuestionLabels labels = record.Labels ?? throw new QuorraException("a question has no labels");
+                card.Title = labels.Title;
                 card.Content = Text(record.Text);
-                card.PrimaryButtonText = "Allow";
-                card.CloseButtonText = "Decline";
+                card.PrimaryButtonText = labels.GoAhead;
+                card.CloseButtonText = labels.DoNot;
                 answer = (open, result) => open.Answer(record.Question, result == ContentDialogResult.Primary);
                 break;
             case Native.QUORRA_OWED_ARCHIVE:

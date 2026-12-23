@@ -84,10 +84,10 @@
 //! `Command` costs it nothing. A changed *shape* — the kind of change ADR 0167 and ADR 0247 both
 //! made, where a variant gains a field — costs it a new accessor function and leaves the old one
 //! answering what it always answered. And a change to a **struct passed by value**, of which this
-//! header has exactly two (`quorra_geometry`, `quorra_frame`), costs it a recompilation it has no
-//! way of knowing it needs — which is why those two are small, are output-only, and are the
-//! boundary's most expensive kind of change. `quorra_abi_version` is what a caller checks before
-//! believing either of them.
+//! header has three (`quorra_geometry`, `quorra_frame`, `quorra_viewing`), costs it a recompilation
+//! it has no way of knowing it needs — which is why they are few and small, and are the boundary's
+//! most expensive kind of change. `quorra_abi_version` is what a caller checks before believing any
+//! of them.
 //!
 //! **And a change to a variant's *shape* that this ABI does not expose costs it nothing at all.**
 //! `viewer_core::Edit::SetField`'s value is a [`viewer_core::Entered`] rather than one string, so
@@ -157,9 +157,9 @@ pub use kinds::{
     EventKind, FocusKind, FolderTextKind, InitialKind, LayoutKind, LevelKind, MarkupKind,
     MeasurePart, MethodKind, NavigatorKind, NoteKind, OrderKind, OversizeKind, PageModeKind,
     PageTargetKind, PixelFormat, PointerKind, PolicyKind, PositionKind, PreferenceKey, PresentKind,
-    PrintHeldKind, PrintHoldKind, PrintScalingKind, PurposeKind, ReaderKind, RestrictKind,
-    RestrictedKind, RowKind, ScopeKind, ScriptAnswerKind, ScriptQuestionKind, ScriptTextKind,
-    ScriptsKind, SelectKind, ShortfallKind, TextKind, ZoomKind,
+    PrintHeldKind, PrintHoldKind, PrintScalingKind, PurposeKind, QuestionLabelKind, ReaderKind,
+    RestrictKind, RestrictedKind, RowKind, ScopeKind, ScriptAnswerKind, ScriptQuestionKind,
+    ScriptTextKind, ScriptsKind, SelectKind, ShortfallKind, TextKind, ZoomKind,
 };
 pub use panels::{Outline, OutlineStyle, Panel};
 pub use printing::{PrintFindingKind, PrintLosses};

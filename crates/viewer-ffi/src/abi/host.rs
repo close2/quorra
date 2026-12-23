@@ -3,7 +3,7 @@
 //! The pointer contract and the one `unsafe` position are stated in [`super`] (ADR 2272).
 
 use super::layouts::QUORRA_RESTRICT_INHERIT;
-use super::shared::{caller_array_fits, copy_out, owned_text, script_answer, utf8};
+use super::shared::{caller_array, caller_array_fits, copy_out, owned_text, script_answer, utf8};
 use crate::events::Events;
 use crate::keyboard::{ActKind, KeyKind};
 use crate::kinds::{
@@ -243,16 +243,16 @@ pub unsafe extern "C" fn quorra_copy(viewer: *mut Session, events: *mut *mut Eve
 /// `media` is the sheet in default user space units, lower-left corner first — the origin
 /// §12.5.6.22 measures Table 194's percentages from — and `scale` is pixels per unit at the
 /// printer's resolution, so 300 dpi is `300.0 / 72.0`. A sheet whose numbers are not finite, or a
-/// scale that is not a positive finite number, is refused here rather than one page at a time.
+/// scale that is not a positive finite number, is refused here with `QUORRA_NUMBER_OUT_OF_RANGE`
+/// rather than one page at a time.
 ///
 /// The grant arrives as a `QUORRA_EVENT_PRINTING`. Under `QUORRA_RESTRICT_ON` with the bit
 /// withheld a `QUORRA_EVENT_REFUSED` arrives instead; under `QUORRA_RESTRICT_ASK` a
 /// `QUORRA_EVENT_ASKING` does, and the operation begins after a `quorra_answer` of `true`.
 ///
-/// **What this ABI does not offer is the pages themselves.** `viewer_core::Query::PrintPage`
-/// answers with a display list, which has no C representation in this library, so a caller here
-/// prints what it can already see: the window's own pages, which are interpreted for paper for as
-/// long as the operation stands. ADR 1180 says what a page accessor would need.
+/// `quorra_print_page` draws each page of the operation at `scale`, and `quorra_print_page_copy`
+/// hands it over; the display list `viewer_core::Query::PrintPage` answers with has no C
+/// representation.
 ///
 /// # Safety
 ///
@@ -272,7 +272,7 @@ pub unsafe extern "C" fn quorra_print(
     }
     let media: [f32; 4] = std::array::from_fn(|corner| *media.add(corner));
     if !scale.is_finite() || scale <= 0.0 || !media.iter().all(|corner| corner.is_finite()) {
-        return Status::OutOfRange.code();
+        return Status::OutOfRange64.code();
     }
     *events = Box::into_raw(Box::new(viewer.print(viewer_core::Printing::Start(
         viewer_core::Sheet {
@@ -320,7 +320,7 @@ pub unsafe extern "C" fn quorra_print_placed(
         || page_scale <= 0.0
         || !media.iter().all(|corner| corner.is_finite())
     {
-        return Status::OutOfRange.code();
+        return Status::OutOfRange64.code();
     }
     *events = Box::into_raw(Box::new(viewer.print(viewer_core::Printing::Start(
         viewer_core::Sheet {
@@ -448,9 +448,16 @@ pub unsafe extern "C" fn quorra_recipient_key(
         if key.is_null() {
             return Status::NullArgument.code();
         }
+        let (certificate, key) = match (
+            caller_array(certificate, certificate_length),
+            caller_array(key, key_length),
+        ) {
+            (Ok(certificate), Ok(key)) => (certificate, key),
+            (Err(status), _) | (_, Err(status)) => return status.code(),
+        };
         Some(viewer_core::RecipientSecret::new(
-            core::slice::from_raw_parts(certificate, certificate_length).to_vec(),
-            core::slice::from_raw_parts(key, key_length).to_vec(),
+            certificate.to_vec(),
+            key.to_vec(),
         ))
     };
     *events = Box::into_raw(Box::new(viewer.recipient(held)));
@@ -525,9 +532,10 @@ pub unsafe extern "C" fn quorra_trust_anchors(
         if pointer.is_null() {
             return Status::NullArgument.code();
         }
-        if !caller_array_fits::<u8>(length) {
-            return Status::OutOfRange.code();
-        }
+        let octets = match caller_array(pointer, length) {
+            Ok(octets) => octets,
+            Err(status) => return status.code(),
+        };
         let name = if names.is_null() {
             format!("certificate {}", index.saturating_add(1))
         } else {
@@ -541,7 +549,7 @@ pub unsafe extern "C" fn quorra_trust_anchors(
                 given
             }
         };
-        held.push((name, core::slice::from_raw_parts(pointer, length).to_vec()));
+        held.push((name, octets.to_vec()));
     }
     let source = if source.is_null() {
         String::new()
@@ -626,13 +634,14 @@ pub unsafe extern "C" fn quorra_trusted_lists(
         if pointer.is_null() || name.is_null() {
             return Status::NullArgument.code();
         }
-        if !caller_array_fits::<u8>(length) {
-            return Status::OutOfRange.code();
-        }
+        let octets = match caller_array(pointer, length) {
+            Ok(octets) => octets,
+            Err(status) => return status.code(),
+        };
         let Some(name) = utf8(name) else {
             return Status::NotUtf8.code();
         };
-        held.push((name, core::slice::from_raw_parts(pointer, length).to_vec()));
+        held.push((name, octets.to_vec()));
     }
     let source = if source.is_null() {
         String::new()
@@ -718,9 +727,10 @@ pub unsafe extern "C" fn quorra_reference_files(
         if pointer.is_null() {
             return Status::NullArgument.code();
         }
-        if !caller_array_fits::<u8>(length) {
-            return Status::OutOfRange.code();
-        }
+        let octets = match caller_array(pointer, length) {
+            Ok(octets) => octets,
+            Err(status) => return status.code(),
+        };
         let name = if names.is_null() {
             format!("file {}", index.saturating_add(1))
         } else {
@@ -734,7 +744,7 @@ pub unsafe extern "C" fn quorra_reference_files(
                 given
             }
         };
-        held.push((name, core::slice::from_raw_parts(pointer, length).to_vec()));
+        held.push((name, octets.to_vec()));
     }
     let source = if source.is_null() {
         String::new()
@@ -1205,13 +1215,16 @@ pub unsafe extern "C" fn quorra_respond(
     let Ok(Some(source)) = owned_text(source) else {
         return Status::NotUtf8.code();
     };
-    let body = core::slice::from_raw_parts(bytes, len).to_vec();
+    let body = match caller_array(bytes, len) {
+        Ok(body) => body,
+        Err(status) => return status.code(),
+    };
     *events = Box::into_raw(Box::new(viewer.respond(
         document,
         answers.answered(),
         source,
         format.format(),
-        body,
+        body.to_vec(),
     )));
     Status::Ok.code()
 }
@@ -1273,18 +1286,14 @@ pub unsafe extern "C" fn quorra_policy_copy(
     else {
         return Status::NullArgument.code();
     };
-    let copy = if bytes.is_null() {
-        if len > 0 {
-            return Status::NullArgument.code();
-        }
-        Vec::new()
-    } else {
-        core::slice::from_raw_parts(bytes, len).to_vec()
+    let copy = match caller_array(bytes, len) {
+        Ok(copy) => copy,
+        Err(status) => return status.code(),
     };
     match published.published(index, policy) {
         Ok((document, named)) => {
             let named = named.clone();
-            *events = Box::into_raw(Box::new(viewer.policy_copy(document, named, copy)));
+            *events = Box::into_raw(Box::new(viewer.policy_copy(document, named, copy.to_vec())));
             Status::Ok.code()
         }
         Err(status) => status.code(),
@@ -1323,20 +1332,18 @@ pub unsafe extern "C" fn quorra_revocation_material(
     if url.is_null() {
         return Status::NullArgument.code();
     }
-    let material = if bytes.is_null() {
-        if len > 0 {
-            return Status::NullArgument.code();
-        }
-        Vec::new()
-    } else {
-        core::slice::from_raw_parts(bytes, len).to_vec()
+    let material = match caller_array(bytes, len) {
+        Ok(material) => material,
+        Err(status) => return status.code(),
     };
     let Some(url) = utf8(url) else {
         return Status::NotUtf8.code();
     };
-    *events = Box::into_raw(Box::new(
-        viewer.revocation_material(document, url, material),
-    ));
+    *events = Box::into_raw(Box::new(viewer.revocation_material(
+        document,
+        url,
+        material.to_vec(),
+    )));
     Status::Ok.code()
 }
 

@@ -291,6 +291,11 @@ fn a_handed_copy_that_is_not_a_pdf_names_no_media_type_it_was_not_given() {
         "{note}"
     );
     assert!(!note.words().contains("media type is above"), "{note}");
+    assert!(
+        note.words()
+            .contains("the caller that fetched it was told and this program was not"),
+        "{note}"
+    );
 }
 
 /// How long a loopback answer may take before the test calls it lost. A bound on a failure only:

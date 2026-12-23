@@ -111,6 +111,7 @@ impl ConfinedWindow {
                 media,
                 missing,
                 level,
+                viewer_host::policy::DESKTOP_PORTAL,
             )
         } else {
             let sound = sound.filter(|_| plays_here).map(|sound| *sound);
@@ -121,6 +122,7 @@ impl ConfinedWindow {
                 media,
                 sound,
                 level,
+                viewer_host::policy::DESKTOP_PORTAL,
             )
         };
         if missing.is_some() && matches!(decided, viewer_host::Handing::Hand { .. }) {
