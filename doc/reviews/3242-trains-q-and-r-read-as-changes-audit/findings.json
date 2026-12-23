@@ -1,0 +1,62 @@
+[
+ {
+  "id": "3242-C01",
+  "kind": "a cost that is quadratic in a content stream",
+  "severity": "medium",
+  "principle": "Principle 3 (explicit time budgets against pathological content); ISO 32000-2 §14.9.4; ADR 9841, which says \"The work is linear in the stream\"",
+  "summary": "What is left of 3237-C05 after round 3238. `WordGaps::discard_from` remembers one range of steps known to hold no space, and every call replaces it with the range it has just walked. In a nested `/ActualText` section the inner `EMC` stops at the space the outer section still holds, so the range over everything before that space is forgotten. The outer `EMC` then discards the space and walks every earlier step of the page again. n such sections in a row cost about n²/2 steps. The walk was quadratic before the round too, so the train makes nothing worse, but the ADR's sentence does not hold for this shape. A model of the function, written in Python and not the program itself, gave 65, 5 150 and 80 600 steps for 10, 100 and 400 sections.",
+  "code": "crates/pdf-model/src/content/text/word_gaps.rs:140-165; the test that misses it, crates/pdf-model/src/content/marked.rs:860, uses sections that do not nest",
+  "source": "Read here; the count is from a model of the function.",
+  "failing_test": "pdf-model, beside `cutting_a_replaced_section_looks_at_each_step_once`: `/Span <</ActualText()>> BDC 1 0 0 1 10 10 Tm (a) Tj 40 0 Td (b) Tj /Span <</ActualText()>> BDC (x) Tj EMC EMC`, repeated 10 and 400 times; the steps looked at stay within a small multiple of the sections.",
+  "change": "Keep what is known on both sides of a held space: the places of the steps that hold one, as a stack, answer every cut without a walk. Or keep the earlier range when a walk stops at a held space.",
+  "fix_group": "G1-word-gaps: crates/pdf-model/src/content/text/word_gaps.rs, crates/pdf-model/src/content/marked.rs (tests)",
+  "execution": "Not run: the audit reads only.",
+  "remaining": "",
+  "status": "open"
+ },
+ {
+  "id": "3242-C02",
+  "kind": "a lossless conversion turned into a refusal",
+  "severity": "medium",
+  "principle": "The converter's principles (the owner): refusing a whole document is the worst outcome, and a stop with no mitigation needs its own argument; ISO 32000-2 §7.7.3.4 and §7.8.3; ISO 19005-2 section 6.2.2 as TechNote 0010's A003 reads it",
+  "summary": "New in 0320fd1c7 (round 3228, ADR 9774). A default colour space goes into each page's own `/Resources`. Where the page tree node writes that dictionary directly, each page is given a copy, and past 32 MiB of copies all four default rows are now refused. Such a file was archived before, at the size of its pages times the dictionary: about 480 pages over a 70 000-byte dictionary are enough. ADR 9774's section 4 records the refusal and gives no argument for it and no other answer, and neither document of mitigations and limits names it. The refusal is not needed. The dictionary can be written once, as an object of its own that every such page names: Table 31 lets `/Resources` be a reference, no name on any page resolves differently, and `DefaultSites` already writes the default into a dictionary reached by reference once for all the pages that share it. Review 3219's C11 asked for this bound; the bound is right for copies, and it is the copies that can go.",
+  "code": "crates/pdf-archive-convert/src/sites.rs:907-910 and 1001-1017; crates/pdf-archive-convert/src/prepare.rs:1220; the sharing that exists, crates/pdf-archive-convert/src/rewrite.rs:3691-3702; the older refusal of the same shape, sites.rs `page_resources`",
+  "source": "Read here. That no other rewrite answers these rows for such a file was not traced.",
+  "failing_test": "pdf-archive-convert, over `shared_copies::inheriting_a_large_dictionary(500)`: the `DeviceCMYK` row is not refused, the output conforms and is smaller than two copies of the dictionary for each hundred pages, and every page's `/Resources` is one reference. It replaces the first half of `defaults_whose_copied_dictionaries_pass_the_budget_are_refused_by_name`.",
+  "change": "Give the inherited direct dictionary an object of its own (`Spare`), one for each page tree node that writes one, and have the pages name it, in `DefaultSites::inherited` and in `page_resources`. The budget then counts dictionaries and not pages.",
+  "fix_group": "G2-inherited-resources: crates/pdf-archive-convert/src/sites.rs, rewrite.rs, prepare.rs, tests/archive/shared_copies.rs",
+  "execution": "Not run: the audit reads only.",
+  "remaining": "",
+  "status": "open"
+ },
+ {
+  "id": "3242-C03",
+  "kind": "a page archived with entries it did not inherit",
+  "severity": "low",
+  "principle": "ISO 32000-2 §7.7.3.4 (an omitted attribute is inherited from an ancestor node); ADR 9778, which says a page takes its entries from the nodes the reader came down through",
+  "summary": "New in 0320fd1c7 (round 3228). `Descent::of` records a node's children when it enters the node, before it enters any of them. Its comment says the node kept is \"the first the reader comes down through where two hold it\", and that is not so. With a root whose `/Kids` is `[A X]` and an `A` whose `/Kids` is `[X]`, X is recorded under the root; the reader draws it first through A, with A's resources and boxes, and `pages_to_carry` carries that first drawing. The rebuilt page then states the root's `/Resources`, `/MediaBox` and `/Rotate`, or none. A page whose `/Parent` names A correctly was rebuilt right before this round. The second half is of the same kind: a page written directly in `/Kids` is read from the node its `/Parent` names wherever that node holds any direct child, not where it holds this one. Both need a damaged tree in a file that is being rebuilt.",
+  "code": "crates/pdf-archive-convert/src/recovered.rs:685-729 (724 is the insert), 732-734, 511",
+  "source": "Read here.",
+  "failing_test": "pdf-archive-convert `recovered`: `a_page_whose_parent_entry_is(\"/Parent 3 0 R\")` with the root's `/Kids [3 0 R 4 0 R 5 0 R]` and a `/MediaBox [0 0 50 50]` on the root; page one is 123 by 456 and turned by 90.",
+  "change": "Push each child with the node it was reached from and record the pair when the child is taken off the stack, so that the first arrival wins. Say of a direct page which node held it, or always state the values the reader resolved for it.",
+  "fix_group": "G3-rebuilt-inheritance: crates/pdf-archive-convert/src/recovered.rs, tests/archive/recovered.rs",
+  "execution": "Not run: the audit reads only.",
+  "remaining": "",
+  "status": "open"
+ },
+ {
+  "id": "3242-C04",
+  "kind": "an answer to a question that is gone",
+  "severity": "low",
+  "principle": "Principle 3 (a document's restrictions are the reader's to set); ADR 9837 point 6, that what a predecessor asked is withdrawn",
+  "summary": "Left by round 3238 in the confined GTK window. A yes is checked by `still_asks` before it is sent, and a no is not: it goes to the worker with the number of its question. A worker that is started again numbers its questions from 1, so a no given in a dialogue the dead worker put up can settle the new worker's question of the same number and kind. The person's yes to the new dialogue is then refused as already answered. It fails closed: nothing is run or read that was not allowed. The other direction is checked everywhere.",
+  "code": "crates/viewer-gtk/src/confined/scripts.rs:89-94; crates/viewer-gtk/src/confined/files.rs:230, 374, 494",
+  "source": "Read here.",
+  "failing_test": "viewer-gtk confined tests: put a scripts question, call `follow_the_file(&Event::Closed(DOCUMENT))` as a restart does, answer no, and assert that no `Command::InAnswerTo` is held or sent.",
+  "change": "Ask `still_asks` of both answers. A no whose asker is gone is said, and sent nowhere.",
+  "fix_group": "G4-confined-answers: crates/viewer-gtk/src/confined/scripts.rs, confined/files.rs, confined/asking.rs",
+  "execution": "Not run: the audit reads only.",
+  "remaining": "",
+  "status": "open"
+ }
+]
