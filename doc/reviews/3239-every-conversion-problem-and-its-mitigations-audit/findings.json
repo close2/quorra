@@ -47,7 +47,7 @@
   "code": "doc/profiles/as-if-printed.toml:1-16, :36, :56-70, :94-124, :153-161, :253-265, :484-506, :508-547, :579-585, :608-627; doc/pdfa-blocking-issues.md:13-22, :243-244, :523-524, :564-565, :749-750, :782-785; doc/pdf-a-mitigations.md:2612-2616, :2739-2740, :2846-2847, :1001-1003; doc/pdf-a-conversion-limits.md:607-608; doc/rfc/0007…:596-618, :663-679; crates/pdf-archive-convert/src/decision.rs:287-289, :466; crates/pdf-archive-convert/src/fenced.rs:9-10, :353, :432, :683-685; crates/pdf-archive-convert/src/overprint.rs:212-213; crates/pdf-archive-convert/src/fonts/photographed.rs:40-41",
   "source": "Read here at the lines given; not run. A sweep listed the places; each one named here was read.",
   "failing_test": "tests/profiles.rs: the profile's sentence is the new one; viewer-host/src/archiving.rs:779's assertion changes with it.",
-  "change": "New name at-least-a-scan, the old one kept as an alias; new sentence; the file rewritten from doc/profiles/README (the definition page drafted in ~/scratch/agent/r3239/definition.md).",
+  "change": "New name at-least-a-scan, the old one kept as an alias; new sentence; the file rewritten from doc/profiles/README (the definition page drafted in doc/reviews/3239-every-conversion-problem-and-its-mitigations-audit/definition.md).",
   "fix_group": "D1-the-definition-the-name-and-the-answers: doc/profiles/*.toml, crates/pdf-archive-convert/src/profiles.rs, crates/pdf-archive-convert/src/base.rs, crates/quorra-transform/src/bin/quorra-transform.rs (help), crates/viewer-host/src/archiving.rs, tools/drive-windows.sh, the tests that name the profile",
   "status": "open"
  },

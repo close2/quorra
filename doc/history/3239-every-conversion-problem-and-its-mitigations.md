@@ -4,8 +4,8 @@
 
 - **Subject.** The PDF/A converter, its tables and the nine files of `doc/profiles/`, against the owner's three messages of the day.
 - **Result.** `doc/reviews/3239-every-conversion-problem-and-its-mitigations-audit.md` and its `findings.json`: 24 findings, seven high,
-  14 medium, three low, in nine fix groups. The catalogue, the plan, the definition's draft and the page for the owner are under
-  `~/scratch/agent/r3239/`.
+  14 medium, three low, in nine fix groups. The catalogue and the definition's draft are beside
+  the findings.
 - **The departure.** `as-if-printed` asks what paper would have carried, so it stops at three sites `as-shown` drops (M01), removes
   visible annotations by their Print flag (M05) and moves colours to a press (M07).
 - **The last resort.** The picture of a page is granted at one site, answers eighteen rows and overrides a `stop` elsewhere (M02). The

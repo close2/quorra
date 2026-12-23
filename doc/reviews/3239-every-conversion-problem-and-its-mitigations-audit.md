@@ -78,7 +78,7 @@ would not have, and `as-shown` may lose neither.
 
 ## 4. The catalogue, and how much of it is new
 
-`~/scratch/agent/r3239/catalogue.md` has one row a requirement, 233 in all, then the problems no row states and the rows
+`doc/reviews/3239-every-conversion-problem-and-its-mitigations-audit/catalogue.md` has one row a requirement, 233 in all, then the problems no row states and the rows
 that hold several. The mitigations worth building that no document of the tree named:
 
 - **The screen's side of a print fault**: a distinct name for the second ink; a transfer function carried in the colour spaces; a
@@ -175,7 +175,7 @@ tests can move over time. Records (`doc/adr/`, `doc/history/`, `doc/questions/`)
 
 Paragraphs to correct are in M04 and M21 by line. RFC 0007 section 5a.1a is where the misreading began (Table 167's Print flag as
 the anchor), so it gets a dated note there. The page that holds the definition is drafted, with the over-long name as its worked
-example: `~/scratch/agent/r3239/definition.md`, meant for `doc/profiles/README.md`.
+example: `doc/reviews/3239-every-conversion-problem-and-its-mitigations-audit/definition.md`, meant for `doc/profiles/README.md`.
 
 ## 10. The open converter questions
 
