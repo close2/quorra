@@ -1,0 +1,74 @@
+[
+ {
+  "id": "3260-C01",
+  "kind": "redaction reads less than the reader",
+  "severity": "medium",
+  "principle": "ISO 32000-2 §7.3.3 as ADR 9716: a real of integral value is the integer it spells, and only a validator keeps `as_integer`; CLAUDE.md principle 1 (no silent error)",
+  "summary": "Round 3214 taught the reader `/MCID 0.0`, `/K [0.0]` and `/PatternType 1.0`. Redaction still reads only integers there, and says nothing where it finds a real. (a) A marked-content sequence whose `/MCID` is a real, or an element whose `/K` names it by a real, is not counted as reached, and an element nothing reached is left alone: its `/Alt`, `/ActualText`, `/E` and `/T` stay in the output, where the reader now speaks them. The survivor search only warns, and only about removed text it finds again; an `/Alt` that describes a removed picture is not text and stays without a word. (b) A path or text painted in a pattern whose `/PatternType` is a real passes `pattern_admits_a_cut` through its empty last arm: the tiling cell's text, or the shading's data under the region, stays in the file. (c) `/SMaskInData 1.0` is read as no opacity in the data, so the picture is rewritten without the opacity the reader now applies. (d) A form's `/StructParents`, or a parent-tree key, written as a real gives the form's copies no key. The leak in (a) and (b) is older than the round. What the round adds is that the page now shows or speaks the content, so a person has a reason to redact it and is told it is gone.",
+  "code": "crates/pdf-transform/src/redact/marked.rs:98 (inline list), :178 (named list); crates/pdf-transform/src/redact/traces.rs:1231, :1239, :1339, :1345, :1593 (the element left alone); crates/pdf-transform/src/redact/traces/split.rs:229; crates/pdf-transform/src/redact/shading.rs:237-241; crates/pdf-transform/src/redact/images.rs:62; crates/pdf-transform/src/redact.rs:4912; crates/pdf-transform/src/redact/parent_tree.rs:79; crates/pdf-transform/src/redact/located.rs:813 (the nesting check does not count a real `/FunctionType`)",
+  "source": "Read here. The reader's side: crates/pdf-model/src/content/run/marked_ops.rs:224, crates/pdf-model/src/structure.rs:406, crates/pdf-model/src/content/pattern.rs:526, crates/pdf-model/src/image/jpx.rs:400. The other real-valued entries redaction meets (`/ShadingType`, `/FunctionType` of a cut shading, `/BitsPerComponent`, an image's size, a mesh's bits) refuse the page by name.",
+  "failing_test": "crates/pdf-transform/tests/redaction_leaves_no_trace.rs: a tagged page `/P <</MCID 0.0>> BDC … (SECRET) Tj … EMC`, its element `/K [0.0] /Alt (SECRET)`; redact the line; assert the output holds no `/Alt` on that element. The same with a named property list. Second: a rectangle filled with a tiling pattern of `/PatternType 1.0` whose cell shows (SECRET), the region over it; assert the text is gone from the output or the page is refused by name. Each beside its integer twin, which passes today.",
+  "change": "Ask `Document::integer` or `Object::as_integral` at each site, take an integral `Token::Real` in `entries`, and make the last arm of `pattern_admits_a_cut` refuse the page by name.",
+  "fix_group": "F1"
+ },
+ {
+  "id": "3260-C02",
+  "kind": "a key carried unread into a renumbered tree",
+  "severity": "medium",
+  "principle": "ISO 32000-2 §14.7.5.4, Table 359; ADR 9716: a real of integral value is the integer it spells, and only a validator keeps `as_integer`",
+  "summary": "Merge, split and insert renumber the structure parent tree and restate each key that names an entry in it. Each reads the old key with `as_integer`. An annotation, picture or form whose `/StructParent` is `1.0` is therefore copied with the key it had, into a tree where 1 belongs to another document's element. The reader now reads `1.0` as 1, so assistive technology is told the wrong element for it; before the round it was told none. A page or form whose `/StructParents` is a real loses its structure instead, and a page is not counted among those the report says lost it. A deleted page's real keys leave their entries in the tree. Beside it, `/AcroForm /Q 1.0` is read as 0 when two forms' defaults are compared, so a merged form's fields can lose the alignment their document gave them.",
+  "code": "crates/pdf-transform/src/merge.rs:856-881, :2543; crates/pdf-transform/src/split.rs:395-421; crates/pdf-transform/src/structure.rs:409-411, :580, :601; crates/pdf-transform/src/update.rs:1533-1541; crates/pdf-transform/src/update/structure.rs:142, :148",
+  "source": "Read here. The reader's side: crates/pdf-model/src/structure/owners.rs:542-543 and :565, crates/pdf-model/src/structure.rs:97.",
+  "failing_test": "crates/pdf-transform/tests/merge.rs: merge two tagged one-page files, the second with a link whose `/StructParent` is `1.0`; assert that the output's key for that link names the link's own element, as with `/StructParent 1`. The same through split, and through an insert in tests/update.rs. For `/Q`: two forms, `/Q 1.0` and `/Q 0`; assert the first one's fields stay centred.",
+  "change": "Read the old key with `as_integral` at each site; the new key is written as an integer already.",
+  "fix_group": "F2"
+ },
+ {
+  "id": "3260-C03",
+  "kind": "a hidden annotation shown in the archive",
+  "severity": "medium",
+  "principle": "ISO 32000-2 §12.5.3: \"The value of the annotation dictionary's F entry is an integer interpreted as one-bit flags\"; Table 167, bit 2, \"do not render the annotation\"; ADR 9716: a real of integral value is the integer it spells, and only a validator keeps `as_integer`",
+  "summary": "The PDF/A converter reads an annotation's `/F 2.0` as no flags at all. The flags repair takes it for an annotation that states none and writes `/F 4`, Print, over it: an annotation its producer hid, and which this reader has hidden since round 3214, is shown and printed in the archive. The rows that ask whether an annotation is drawn, hidden for good, or may be moved into the page read it the same way, so a hidden appearance can also be drawn into the page's content. The report calls this the repair of a missing entry.",
+  "code": "crates/pdf-archive-convert/src/rewrite.rs:3480 (`needs_flags`), crates/pdf-archive-convert/src/rewrite/annotations.rs:311, crates/pdf-archive-convert/src/prepare/annotations_and_attachments.rs:433, :1818, crates/pdf-archive-convert/src/prepare/appended_pages.rs:1822, :2039, crates/pdf-archive-convert/src/derived.rs:651, crates/pdf-archive-convert/src/hidden_for_good.rs:66, crates/pdf-archive-convert/src/relocated_by_default.rs:117",
+  "source": "Read here. The reader's side: crates/pdf-model/src/annotation.rs, `flags_as_stated`. The validator is right to fail the file: it judges what is written.",
+  "failing_test": "crates/pdf-archive-convert/tests/archive/annotation_flags.rs: a page with a Square annotation, an appearance and `/F 2.0`; convert; assert the output is what `/F 2` gives under the same profile, and never an annotation with Print set and Hidden clear.",
+  "change": "One reading of the entry for the converter, through `as_integral`; where a real is found, the repair writes the integer it spells.",
+  "fix_group": "F3"
+ },
+ {
+  "id": "3260-C04",
+  "kind": "hostile cost: an unbounded compare on every string shown",
+  "severity": "medium",
+  "principle": "CLAUDE.md principle 3 (explicit time budgets against pathological content)",
+  "summary": "Since ADR 9712 the page's account of a font is found by the font's origin. For a font written directly in `/Resources /Font`, `FontAccounts::of` compares the whole dictionary, entry by entry, on every string shown. The compare has no shortcut for the same shared map, so a direct `/Widths` of N numbers and M strings cost N times M. Before the round it was one lookup by name. About 1 MB of widths and 1 MB of `(a)Tj` (before compression) are of the order of 10^10 compares or more, on the thread that reads the page, and no budget counts them. The comment says the route is slower and that no document of the corpus reaches it; it states no bound.",
+  "code": "crates/pdf-model/src/content/text/accounts.rs:60-64, crates/pdf-model/src/content/text/show.rs:21-25, crates/pdf-model/src/content/font.rs:935; crates/pdf-syntax/src/object.rs:222 (the equality)",
+  "source": "Read here; the figure is an estimate from the sizes, not a measurement.",
+  "failing_test": "Unit test in accounts.rs: one `FontOrigin::Stated` dictionary with a `/Widths` of 100 000 numbers, asked for 10 000 times; assert, by a counter kept under `cfg(test)`, that its entries are compared at most once per distinct dictionary value and not once per call.",
+  "change": "Settle the account once, at `Tf`, and keep its index in the text state; or compare the shared map's pointer first and the entries only where it differs. The second alone leaves two equal dictionaries under one name slow, if a file alternates them.",
+  "fix_group": "F4"
+ },
+ {
+  "id": "3260-C05",
+  "kind": "one entry read two ways",
+  "severity": "low",
+  "principle": "ISO 32000-2 §7.9.7: a number tree's \"keys shall be integers\"; ADR 9716, which reads page labels and the structure keys so that a page and its structure cannot read one identifier two ways",
+  "summary": "The round reads `/StructParents 3.0` as 3, but the number tree that key is looked up in takes only integers. `/ParentTree /Nums [3.0 […]]` answers nothing, and `/PageLabels /Nums [0.0 <<…>>]` gives a document no labels; a node whose `/Limits` are reals is not searched. A producer that writes every number as a real, the case the ADR argues from, loses its labels and the structure its pages name. The ADR's list of what is still owed does not name it.",
+  "code": "crates/pdf-syntax/src/tree.rs:229-235 (`compare`), :410 (`number_pairs_within`), :490 (`/Limits`), :545 (the floor search)",
+  "source": "Read here.",
+  "failing_test": "Unit tests in tree.rs: `lookup` of 3 in `/Nums [3.0 (x)]`, and in a child with `/Limits [3.0 3.0]`, answers as with integers; `number_pairs_within` gives the pair; a key of 3.5 is still none. crates/pdf-model/tests: `/PageLabels /Nums [0.0 <</S /r>>]` labels page one `i`.",
+  "change": "`as_integral` at the four places. The tree is read without a document to log at, so either the caller logs or the ADR says why none does.",
+  "fix_group": "F5"
+ },
+ {
+  "id": "3260-C06",
+  "kind": "a word break the clause takes away",
+  "severity": "low",
+  "principle": "ISO 32000-2 §14.9.4: \"If each of two (or more) consecutive structure or marked-content sequences has an ActualText entry, they shall be treated as if no word break is present between them.\"",
+  "summary": "Older than the round, in the function ADR 9713 rewrote. Where the second of two consecutive replaced sequences holds a replaced sequence of its own, the inner one overwrites the place where the first one's text ended. The outer sequence then looks for the word break at the wrong place and keeps it: a word divided between the two is copied as two words.",
+  "code": "crates/pdf-model/src/content/run/marked_ops.rs:271-283 (`follows: *replaced_ends_at`)",
+  "source": "Read here.",
+  "failing_test": "Beside the round's own tests of `/ActualText`: `/Span<</ActualText(a)>>BDC (k)Tj EMC 30 0 Td /Span<</ActualText(b)>>BDC (he)Tj /Span<</ActualText(x)>>BDC (l)Tj EMC EMC`, the move wide enough to read as a gap; assert the text is `ab`, as it is without the inner sequence.",
+  "change": "Keep where the last replaced text ended as it was when the outer sequence opened, and hand the outer sequence that.",
+  "fix_group": "F4"
+ }
+]
