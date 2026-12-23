@@ -421,10 +421,43 @@ fn two_field_form() -> Vec<u8> {
     bytes
 }
 
+/// §12.7's controls are placed as the document opens and the page's picture is made with its first
+/// frame, so the picture goes under the controls: over them it would hide what each field holds and
+/// take every press meant for one (ADR 9749).
+#[gtk4::test]
+fn a_page_s_picture_lies_under_the_controls_of_its_form() {
+    let path = std::env::temp_dir().join(format!(
+        "quorra-gtk-under-controls-{}.pdf",
+        std::process::id()
+    ));
+    std::fs::write(&path, two_field_form()).expect("a form is written");
+    let host = a_window_on(&path);
+    turn_until(&host, "drew the page and placed its controls", |host| {
+        !host.placed.is_empty() && !host.ui.pictures.is_empty()
+    });
+    // Which came first here is the display's to decide, so the picture is made once more.
+    let mut host = host.borrow_mut();
+    for picture in std::mem::take(&mut host.ui.pictures) {
+        host.ui.fixed.remove(&picture);
+    }
+    host.refresh();
+    let picture = host.ui.pictures[0].clone().upcast::<gtk4::Widget>();
+    let above = std::iter::successors(picture.next_sibling(), WidgetExt::next_sibling);
+    let controls = above
+        .filter(|child| host.placed.iter().any(|placed| placed.widget == *child))
+        .count();
+    assert_eq!(
+        controls,
+        host.placed.len(),
+        "every control is over the page"
+    );
+    let _ = std::fs::remove_file(&path);
+}
+
 /// **What a person typed into one copy of a form stays out of the other** (ADR 9603): the two
 /// have the same fields under the same objects, and a password's characters are nowhere but in
 /// the control, so the second document's control is another control and holds none of them; a
-/// path typed and not committed stays with the document it was typed in.
+/// path typed there is read and committed there as the second takes the front (ADR 9752).
 #[gtk4::test]
 fn a_second_copy_of_a_form_gets_controls_of_its_own() {
     let directory =
@@ -444,6 +477,14 @@ fn a_second_copy_of_a_form_gets_controls_of_its_own() {
     };
     let typed = password(&host);
     typed.set_text("abcd");
+    let upload = {
+        let fixed = host.borrow().ui.fixed.clone();
+        descendant::<gtk4::Entry>(fixed.upcast_ref(), &|_| true).expect("a file-select entry")
+    };
+    let chosen = directory.join("chosen.txt");
+    std::fs::write(&chosen, "typed").expect("the chosen file is written");
+    upload.set_text(&chosen.to_string_lossy());
+    let before = viewer_host::chosen_reads();
     let first = host.borrow().state.documents.focused();
     host.borrow_mut()
         .dropped(&gio::File::for_path(&paths[1]).uri());
@@ -455,6 +496,21 @@ fn a_second_copy_of_a_form_gets_controls_of_its_own() {
     let second = password(&host);
     assert!(second != typed, "the second form has a control of its own");
     assert_eq!(second.text(), "", "which holds nothing of the first's");
+    assert_eq!(viewer_host::chosen_reads(), before.saturating_add(1));
+    let held = |host: &Host| {
+        viewer_host::form::fields(&host.state.viewer)
+            .into_iter()
+            .find(|field| field.name.qualified == "upload")
+            .and_then(|field| field.value)
+            .map(|value| value.text)
+            .filter(|text| !text.is_empty())
+    };
+    assert_eq!(held(&host.borrow()), None);
+    host.borrow_mut().go_to_document(first);
+    assert_eq!(
+        held(&host.borrow()),
+        Some(chosen.to_string_lossy().into_owned())
+    );
     let _ = std::fs::remove_dir_all(&directory);
 }
 

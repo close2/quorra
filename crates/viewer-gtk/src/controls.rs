@@ -10,15 +10,16 @@
 //! entry and a person sees the field twice (ADR 0244). [`viewer_core::Command::Delegate`] asks for
 //! that page, and [`crate::Host`] sends it on every open (ADR 0245).
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gtk4::prelude::*;
+use pdf_model::form::Control;
 use pdf_model::view::{FieldName, QualifiedName};
 use pdf_syntax::ObjectId;
 use viewer_core::{Entered, FormField, FormWidget};
 
-use viewer_host::form::{Clicked, ControlKind, control_kind};
+use viewer_host::form::{Built, Clicked, ControlKind, Remake, control_kind, remake};
 
 /// What a person did to a control, in the vocabulary the viewer takes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,6 +80,18 @@ pub(crate) enum FieldChange {
     Said(String),
 }
 
+/// What the window and a choice control's signals share.
+#[derive(Default)]
+struct Held {
+    /// Which entries of Table 234's `/Opt` the field holds, as the window last read them: what its
+    /// drop-down or list shows, and what a read-only one goes back to when the keyboard moves it.
+    options: RefCell<Vec<usize>>,
+    /// The option a drop-down shows, written before the drop-down is and before a choice is sent.
+    /// GTK reports the selected row once more after the answer to a choice has moved it
+    /// ([`show_the_option`]), and that is no second choice.
+    shown: Cell<Option<usize>>,
+}
+
 /// A control on the screen, and enough to know whether the next frame may keep it.
 pub(crate) struct Placed {
     /// §12.7.4.2's qualified name and the widget annotation, which together name this control.
@@ -87,6 +100,27 @@ pub(crate) struct Placed {
     pub(crate) widget: gtk4::Widget,
     /// What it is, so that a value read back after a keystroke goes to the right place.
     pub(crate) kind: ControlKind,
+    /// The options a choice field holds, which [`write_back`] keeps current; empty for every other
+    /// control.
+    held: Rc<Held>,
+    /// What it was made from, which decides whether the next frame may keep it (ADR 9750).
+    built: Built,
+}
+
+impl Placed {
+    /// Whether this control and the one made in its place list other options, so that a position in
+    /// one list is another option in the other.
+    pub(crate) fn lists_other_options_than(&self, made: &Self) -> bool {
+        listed(&self.kind) != listed(&made.kind)
+    }
+}
+
+/// The labels a choice control lists, and none for any other control.
+fn listed(kind: &ControlKind) -> &[String] {
+    match kind {
+        ControlKind::Combo { options, .. } | ControlKind::List { options, .. } => options,
+        _ => &[],
+    }
 }
 
 impl std::fmt::Debug for Placed {
@@ -97,26 +131,6 @@ impl std::fmt::Debug for Placed {
             .field("kind", &self.kind)
             .finish_non_exhaustive()
     }
-}
-
-/// Which fields and widgets a frame's controls are for.
-///
-/// Compared between frames so that a scroll or a zoom *moves* the controls instead of rebuilding
-/// them: rebuilding would take the keyboard away from whatever a person is typing into, and the
-/// page moves under them every time the window is resized. Only the fields
-/// [`ControlKind::is_placed`] builds a control for are in it, so that a page holding a push-button
-/// or a signature is not a page whose controls differ from the last frame's on every frame.
-pub(crate) fn signature(fields: &[FormField]) -> Vec<(QualifiedName, ObjectId)> {
-    fields
-        .iter()
-        .filter(|field| control_kind(&field.control).is_placed())
-        .flat_map(|field| {
-            field
-                .widgets
-                .iter()
-                .map(|widget| (field.name.qualified.clone(), widget.annotation))
-        })
-        .collect()
 }
 
 /// Builds one control per widget of one field, or nothing where the field is not a control.
@@ -134,6 +148,10 @@ pub(crate) fn build(
     change: &Rc<dyn Fn(FieldChange)>,
 ) -> Option<Placed> {
     let kind = control_kind(&field.control);
+    let held = Rc::new(Held {
+        options: RefCell::new(options_held(field).to_vec()),
+        shown: Cell::default(),
+    });
     let control: gtk4::Widget = match &kind {
         ControlKind::Entry {
             multiline,
@@ -161,16 +179,14 @@ pub(crate) fn build(
             no_toggle_to_off,
         } => toggle(field, widget, *on, *no_toggle_to_off, suppress, change),
         ControlKind::Combo {
-            options,
-            selected,
-            editable,
-        } => combo(field, options, *selected, *editable, suppress, change),
+            options, editable, ..
+        } => combo(field, options, &held, *editable, suppress, change),
         ControlKind::List {
             options,
-            selected,
             multi,
             top,
-        } => list(field, options, selected, *multi, *top, suppress, change),
+            ..
+        } => list(field, options, &held, *multi, *top, suppress, change),
         // `ControlKind::is_placed`'s three: the page draws each one's own appearance, because
         // `pdf_model::form::Control::is_delegable` leaves it there. A push-button's `/AP` is the
         // producer's whole statement of what it looks like, and a toolkit button labelled with
@@ -185,7 +201,17 @@ pub(crate) fn build(
         key: (field.name.qualified.clone(), widget.annotation),
         widget: control,
         kind,
+        held,
+        built: Built::of(field, widget)?,
     })
+}
+
+/// Which entries of Table 234's `/Opt` the field holds, and none for a field that is no choice.
+fn options_held(field: &FormField) -> &[usize] {
+    match &field.control {
+        Control::Choice(choice) => &choice.selected,
+        _ => &[],
+    }
 }
 
 /// Table 227's bit 1 as the control takes no pointer, and bits 1 and 2 as GTK's accessibility tree
@@ -347,7 +373,7 @@ fn entry(
         if let Some(max) = max_len {
             limits_the_buffer(&view.buffer(), max);
         }
-        commits_on_leaving(&view, &name, change);
+        commits_on_leaving(&view, &name, suppress, change);
         abandons_on_escape(&view, &name, change);
         holds_on_entering(&view, &name, change);
         let suppress = Rc::clone(suppress);
@@ -373,8 +399,9 @@ fn entry(
         // and it is the one to use — a native host that drew bullets itself would be reproducing
         // what the platform already knows how to do.
         //
-        // **This is the one control whose value is not read back**, and the reason is a fact
-        // about the boundary rather than about GTK: `Answer::Field` answers a password field with
+        // **This is the one control whose characters are not read back** — an empty value is, which
+        // is no echo of anything — and the reason is a fact about the boundary rather than about
+        // GTK: `Answer::Field` answers a password field with
         // Table 231 bit 14's bullets rather than with its characters, so writing the answer into
         // the control would replace what a person typed with a row of dots and send *those* as
         // the next value. ADR 0244 found it; since ADR 0247 `write_back` refuses it on the
@@ -387,7 +414,7 @@ fn entry(
         }
         let name = field.name.qualified.clone();
         commits_on_enter(&secure, &name, change);
-        commits_on_leaving(&secure, &name, change);
+        commits_on_leaving(&secure, &name, suppress, change);
         abandons_on_escape(&secure, &name, change);
         let suppress = Rc::clone(suppress);
         let typed = Rc::clone(change);
@@ -408,11 +435,11 @@ fn entry(
     if let Some(max) = max_len {
         limits_the_line(&entry, max);
     }
-    let suppress = Rc::clone(suppress);
+    let writing = Rc::clone(suppress);
     let typed = Rc::clone(change);
     let commits = name.clone();
     entry.connect_changed(move |entry| {
-        if suppress.get() {
+        if writing.get() {
             return;
         }
         typed(FieldChange::Set {
@@ -421,7 +448,7 @@ fn entry(
         });
     });
     commits_on_enter(&entry, &commits, change);
-    commits_on_leaving(&entry, &commits, change);
+    commits_on_leaving(&entry, &commits, suppress, change);
     abandons_on_escape(&entry, &commits, change);
     holds_on_entering(&entry, &commits, change);
     if choose_a_file && !field.read_only {
@@ -456,19 +483,33 @@ fn commits_on_enter(
 ///
 /// From an idle rather than in the signal: GTK takes the keyboard away while it rebuilds or
 /// destroys a control, which can be inside this host's own borrow, and a commit there would be an
-/// action dropped. A field already committed by the page's own focus move commits nothing.
+/// action dropped. A field already committed by the page's own focus move commits nothing, and so
+/// does a control whose keyboard goes to the one made in its place ([`takes_over`]).
 fn commits_on_leaving(
     control: &impl IsA<gtk4::Widget>,
     field: &QualifiedName,
+    suppress: &Rc<Cell<bool>>,
     change: &Rc<dyn Fn(FieldChange)>,
 ) {
     let focus = gtk4::EventControllerFocus::new();
     let field = field.clone();
+    let suppress = Rc::clone(suppress);
     let change = Rc::clone(change);
-    focus.connect_leave(move |_| {
+    focus.connect_leave(move |focus| {
+        if suppress.get() {
+            return;
+        }
         let field = field.clone();
         let change = Rc::clone(&change);
+        let control = focus.widget().map(|control| control.downgrade());
         gtk4::glib::idle_add_local_once(move || {
+            // GTK says that a drop-down was left as its own list takes the keyboard.
+            if control
+                .and_then(|control| control.upgrade())
+                .is_some_and(|control| has_the_keyboard_in_its_list(&control))
+            {
+                return;
+            }
             change(FieldChange::Commit {
                 field,
                 enter: false,
@@ -716,9 +757,18 @@ fn selects(change: &dyn Fn(FieldChange), field: &QualifiedName, chosen: Vec<usiz
     }
 }
 
+/// Whether the keyboard is in the list a control has open.
+fn has_the_keyboard_in_its_list(control: &gtk4::Widget) -> bool {
+    control
+        .root()
+        .and_then(|root| root.focus())
+        .and_then(|focus| focus.ancestor(gtk4::Popover::static_type()))
+        .is_some_and(|list| list.is_ancestor(control))
+}
+
 /// Table 233 bit 27 of a choice field, false for any other.
 fn commits_on_selection(field: &FormField) -> bool {
-    matches!(&field.control, pdf_model::form::Control::Choice(choice) if choice.commit_on_selection)
+    matches!(&field.control, Control::Choice(choice) if choice.commit_on_selection)
 }
 
 /// §12.7.5.4's combo box, which Table 233 bit 18 distinguishes from a list.
@@ -743,49 +793,45 @@ fn commits_on_selection(field: &FormField) -> bool {
 fn combo(
     field: &FormField,
     options: &[String],
-    selected: Option<usize>,
+    held: &Rc<Held>,
     editable: bool,
     suppress: &Rc<Cell<bool>>,
     change: &Rc<dyn Fn(FieldChange)>,
 ) -> gtk4::Widget {
     if editable {
-        return editable_combo(field, options, selected, suppress, change);
+        return editable_combo(field, options, suppress, change);
     }
     let shown: Vec<&str> = options.iter().map(String::as_str).collect();
     let drop = gtk4::DropDown::from_strings(&shown);
-    match selected.and_then(|index| u32::try_from(index).ok()) {
-        Some(index) => drop.set_selected(index),
-        None => drop.set_selected(gtk4::INVALID_LIST_POSITION),
-    }
-    let name = field.name.qualified.clone();
     let count = options.len();
+    show_the_option(&drop, count, held);
+    let name = field.name.qualified.clone();
     if let Some(popover) = descendant_popover(drop.upcast_ref()) {
         reports_shown(&popover, &name, change);
     }
     let arrow = arrows_choose(&drop, suppress);
-    commits_on_leaving(&drop, &name, change);
+    commits_on_leaving(&drop, &name, suppress, change);
     let commits = commits_on_selection(field);
     let read_only = field.read_only;
-    let held = drop.selected();
+    let held = Rc::clone(held);
     let suppress = Rc::clone(suppress);
     let change = Rc::clone(change);
     drop.connect_selected_notify(move |drop| {
-        if suppress.get() {
+        let option = option_shown(drop, count);
+        if suppress.get() || option == held.shown.get() {
             return;
         }
         if read_only {
             // Table 227 bit 1 (ADR 8273): the choice is put back, as a refused toggle is.
             suppress.set(true);
-            drop.set_selected(held);
+            show_the_option(drop, count, &held);
             suppress.set(false);
             return;
         }
-        let Ok(index) = usize::try_from(drop.selected()) else {
+        held.shown.set(option);
+        let Some(index) = option else {
             return;
         };
-        if index >= count {
-            return;
-        }
         let arrows = arrow.get();
         if arrows {
             change(FieldChange::Arrows { held: true });
@@ -801,6 +847,59 @@ fn combo(
         }
     });
     drop.upcast()
+}
+
+/// Shows in a drop-down of `count` options the first one a field holds, which is what `viewer_host`
+/// makes a combo box's, or an empty row where the field holds none.
+///
+/// ISO 32000-2 §12.7.5.4: "The default value of V is null , indicating that no item is currently
+/// selected." A `GtkDropDown` cannot say so itself: over a list with a row in it one is always
+/// selected, and `GTK_INVALID_LIST_POSITION` changes nothing. So the empty row stands above the
+/// options for as long as the field holds none of them, and goes with the first choice (ADR 9749).
+fn show_the_option(drop: &gtk4::DropDown, count: usize, held: &Held) {
+    let first = held.options.borrow().first().copied();
+    held.shown.set(first);
+    let Some(rows) = drop.model().and_downcast::<gtk4::StringList>() else {
+        return;
+    };
+    let option = first.and_then(|index| u32::try_from(index).ok());
+    match (option, has_an_empty_row(drop, count)) {
+        (None, false) => rows.splice(0, 0, &[""]),
+        (Some(_), true) => rows.remove(0),
+        _ => {}
+    }
+    let row = option.unwrap_or(0);
+    if drop.selected() != row {
+        drop.set_selected(row);
+    }
+}
+
+/// The option of its `count` a drop-down shows, or `None` while it shows [`show_the_option`]'s empty
+/// row.
+fn option_shown(drop: &gtk4::DropDown, count: usize) -> Option<usize> {
+    let row = usize::try_from(drop.selected()).ok()?;
+    let option = row.checked_sub(usize::from(has_an_empty_row(drop, count)))?;
+    (option < count).then_some(option)
+}
+
+/// Whether [`show_the_option`]'s empty row stands above a drop-down's `count` options.
+fn has_an_empty_row(drop: &gtk4::DropDown, count: usize) -> bool {
+    drop.model()
+        .and_then(|rows| usize::try_from(rows.n_items()).ok())
+        .is_some_and(|rows| rows > count)
+}
+
+/// Makes `held` the whole of a list's selection.
+///
+/// The first item clears whatever the model selected and the rest add to it, which is one path for
+/// GTK's single and multiple selections alike.
+fn select_only(selection: &gtk4::SelectionModel, held: &[usize]) {
+    selection.unselect_all();
+    for (nth, index) in held.iter().enumerate() {
+        if let Ok(index) = u32::try_from(*index) {
+            selection.select_item(index, nth == 0);
+        }
+    }
 }
 
 /// An arrow in a `GtkDropDown`'s open list selects the option it moves to, as it does in
@@ -858,7 +957,6 @@ fn arrows_choose(drop: &gtk4::DropDown, suppress: &Rc<Cell<bool>>) -> Rc<Cell<bo
 fn editable_combo(
     field: &FormField,
     options: &[String],
-    selected: Option<usize>,
     suppress: &Rc<Cell<bool>>,
     change: &Rc<dyn Fn(FieldChange)>,
 ) -> gtk4::Widget {
@@ -898,12 +996,7 @@ fn editable_combo(
         row.set_child(Some(&label));
         list.append(&row);
     }
-    if let Some(row) = selected
-        .and_then(|index| i32::try_from(index).ok())
-        .and_then(|index| list.row_at_index(index))
-    {
-        list.select_row(Some(&row));
-    }
+    show_the_row(&list, options_held(field));
     let scroller = gtk4::ScrolledWindow::new();
     scroller.set_child(Some(&list));
     scroller.set_propagate_natural_width(true);
@@ -950,7 +1043,7 @@ fn editable_combo(
     // field's Table 199 `/K` in its commit form and `/V` wait for that moment (ADRs 1592, 1617).
     let name = field.name.qualified.clone();
     commits_on_enter(&entry, &name, change);
-    commits_on_leaving(&entry, &name, change);
+    commits_on_leaving(&entry, &name, suppress, change);
     abandons_on_escape(&entry, &name, change);
     holds_on_entering(&entry, &name, change);
     let composed = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
@@ -960,6 +1053,30 @@ fn editable_combo(
     composed.append(&entry);
     composed.append(&button);
     composed.upcast()
+}
+
+/// The row of an [`editable_combo`]'s list for the option the field holds, or no row where its text
+/// is none of them.
+fn show_the_row(list: &gtk4::ListBox, held: &[usize]) {
+    let wanted = held.first().and_then(|index| i32::try_from(*index).ok());
+    if list.selected_row().map(|row| row.index()) != wanted {
+        list.select_row(wanted.and_then(|index| list.row_at_index(index)).as_ref());
+    }
+}
+
+/// The list behind an [`editable_combo`]'s button. A `GtkListBox` does not scroll itself, so the
+/// scrolled window puts a viewport between them.
+fn rows_behind(composed: &gtk4::Box) -> Option<gtk4::ListBox> {
+    let popover = composed
+        .last_child()
+        .and_downcast::<gtk4::MenuButton>()?
+        .popover()?;
+    let scroller = popover.child().and_downcast::<gtk4::ScrolledWindow>()?;
+    let inner = scroller.child()?;
+    match inner.downcast::<gtk4::Viewport>() {
+        Ok(viewport) => viewport.child().and_downcast(),
+        Err(inner) => inner.downcast().ok(),
+    }
 }
 
 /// An arrow in an [`editable_combo`]'s list selects the row it moves to, as it does in [`list`]
@@ -1033,7 +1150,7 @@ pub(crate) fn give_the_keyboard(control: &gtk4::Widget) {
 fn list(
     field: &FormField,
     options: &[String],
-    selected: &[usize],
+    held: &Rc<Held>,
     multi: bool,
     top: usize,
     suppress: &Rc<Cell<bool>>,
@@ -1051,14 +1168,7 @@ fn list(
         one.set_can_unselect(true);
         one.upcast()
     };
-    selection.unselect_all();
-    for (nth, index) in selected.iter().enumerate() {
-        if let Ok(index) = u32::try_from(*index) {
-            // The first call clears whatever the model started with and the rest add to it, which
-            // is one code path for both models: a single selection has exactly one iteration.
-            selection.select_item(index, nth == 0);
-        }
-    }
+    select_only(&selection, &held.options.borrow());
     let factory = gtk4::SignalListItemFactory::new();
     factory.connect_bind(|_, item| {
         let Some(item) = item.downcast_ref::<gtk4::ListItem>() else {
@@ -1075,24 +1185,20 @@ fn list(
     let view = gtk4::ListView::new(Some(selection.clone()), Some(factory));
     let arrow = marks_arrows(&view);
     let name = field.name.qualified.clone();
-    commits_on_leaving(&view, &name, change);
+    commits_on_leaving(&view, &name, suppress, change);
     let commits = commits_on_selection(field);
-    let held = field.read_only.then(|| chosen(&selection));
+    let read_only = field.read_only;
+    let held = Rc::clone(held);
     let suppress = Rc::clone(suppress);
     let change = Rc::clone(change);
     selection.connect_selection_changed(move |selection, _, _| {
         if suppress.get() {
             return;
         }
-        if let Some(held) = &held {
+        if read_only {
             // Table 227 bit 1 (ADR 8273): the selection is put back, as a refused toggle is.
             suppress.set(true);
-            selection.unselect_all();
-            for (nth, index) in held.iter().enumerate() {
-                if let Ok(index) = u32::try_from(*index) {
-                    selection.select_item(index, nth == 0);
-                }
-            }
+            select_only(selection, &held.options.borrow());
             suppress.set(false);
             return;
         }
@@ -1274,14 +1380,82 @@ fn scroll_to_top_index(scroller: &gtk4::ScrolledWindow, top: usize, options: usi
     });
 }
 
-/// Whether the controls placed are other than the ones `fields` asks for: the test both windows
-/// make before rebuilding, which [`signature`] states.
-pub(crate) fn stale(placed: &[Placed], fields: &[FormField]) -> bool {
-    signature(fields)
-        != placed
-            .iter()
-            .map(|placed| placed.key.clone())
-            .collect::<Vec<_>>()
+/// Which of the controls placed are not the ones `fields` asks for: the test both windows make
+/// before they build any ([`viewer_host::form::remake`], ADR 9750).
+pub(crate) fn stale(placed: &[Placed], fields: &[FormField]) -> Remake {
+    remake(placed.iter().map(|placed| &placed.built), fields)
+}
+
+/// The control at `place` among those [`build_all`] makes for `fields`, made alone.
+pub(crate) fn build_at(
+    fields: &[FormField],
+    place: usize,
+    described: bool,
+    suppress: &Rc<Cell<bool>>,
+    change: &Rc<dyn Fn(FieldChange)>,
+) -> Option<Placed> {
+    let (field, widget) = fields
+        .iter()
+        .filter(|field| control_kind(&field.control).is_placed())
+        .flat_map(|field| field.widgets.iter().map(move |widget| (field, widget)))
+        .nth(place)?;
+    build(field, widget, described, suppress, change)
+}
+
+/// Gives the control made in place of another what the person had in that one: the characters and
+/// the caret of a text control, and the keyboard where `was` holds it (ADR 9750).
+///
+/// Called while both are in the window, so that the keyboard goes from one to the other and not
+/// through the page. The person did not leave the field, so the leaving that GTK reports is held
+/// back by `suppress`, and [`commits_on_leaving`] commits nothing.
+///
+/// The characters are carried although the next placement writes the field's value: a password
+/// field answers no characters to write, and a worker's answer may be older than what was typed.
+pub(crate) fn takes_over(
+    was: &gtk4::Widget,
+    now: &gtk4::Widget,
+    focused: Option<&gtk4::Widget>,
+    suppress: &Rc<Cell<bool>>,
+) {
+    let held = suppress.replace(true);
+    if let (Some(was), Some(now)) = (line_of(was), line_of(now)) {
+        now.set_text(&was.text());
+        now.set_position(was.position());
+    }
+    if let (Some(was), Some(now)) = (lines_of(was), lines_of(now)) {
+        let (start, end) = was.bounds();
+        now.set_text(&was.text(&start, &end, false));
+        now.place_cursor(&now.iter_at_offset(was.cursor_position()));
+    }
+    if focused.is_some_and(|focused| focused == was || focused.is_ancestor(was)) {
+        give_the_keyboard(now);
+        // GTK selects an entry's whole text as it takes the keyboard.
+        if let (Some(was), Some(now)) = (line_of(was), line_of(now)) {
+            now.set_position(was.position());
+        }
+    }
+    suppress.set(held);
+}
+
+/// The one line of text a control is, or the text box of an [`editable_combo`].
+fn line_of(control: &gtk4::Widget) -> Option<gtk4::Editable> {
+    control
+        .downcast_ref::<gtk4::Box>()
+        .and_then(WidgetExt::first_child)
+        .unwrap_or_else(|| control.clone())
+        .dynamic_cast()
+        .ok()
+}
+
+/// The buffer of a text control of several lines.
+fn lines_of(control: &gtk4::Widget) -> Option<gtk4::TextBuffer> {
+    Some(
+        control
+            .downcast_ref::<gtk4::ScrolledWindow>()?
+            .child()
+            .and_downcast::<gtk4::TextView>()?
+            .buffer(),
+    )
 }
 
 /// Every control `fields` asks for, built with [`build`]: one per widget of each field that is a
@@ -1312,10 +1486,16 @@ pub(crate) fn build_all(
 /// moves the control in its `GtkFixed`, the confined window states it to its overlay. `focused` is
 /// the widget holding the keyboard, which decides what a text control shows ([`write_back`]).
 /// Signals are held while the values are written, so a value written back is not sent again.
+///
+/// `unanswered` names the fields whose last change the answer behind `fields` does not hold yet.
+/// Only a window whose viewer is in another process has any: the control shows what the person
+/// just did there and `fields` what the field held before it, so such a control is moved and not
+/// written, and the next answer writes it (ADR 9749).
 pub(crate) fn place(
     placed: &[Placed],
     fields: &[FormField],
     (scale, focused): (f64, Option<&gtk4::Widget>),
+    unanswered: &[QualifiedName],
     suppress: &Rc<Cell<bool>>,
     mut put: impl FnMut(&gtk4::Widget, (f64, f64)),
 ) -> viewer_host::ControlFit {
@@ -1343,7 +1523,9 @@ pub(crate) fn place(
             let holds = focused.is_some_and(|focused| {
                 focused.is_ancestor(&placed.widget) || *focused == placed.widget
             });
-            write_back(placed, field, widget, holds);
+            if !unanswered.contains(&field.name.qualified) {
+                write_back(placed, field, widget, holds);
+            }
         }
     }
     suppress.set(false);
@@ -1375,6 +1557,11 @@ pub(crate) fn place(
 /// the field's characters while it holds the keyboard, so that typing starts from the value the
 /// format was made of, and [`FormField::displayed`] — Table 199's `/F` applied — while it does not,
 /// which is what the page shows under it everywhere else. `holds` is whether it has the keyboard.
+///
+/// **A drop-down and a list follow the options the field holds** (ADR 9749), for the toggles'
+/// reason, and before the value is asked for: ISO 32000-2 §12.7.5.4's list box has no text for
+/// [`FormField::value`] to answer with. A field's widgets are several controls of one value, and
+/// §12.7.4.2 says of them that they "would represent the same field value to users".
 pub(crate) fn write_back(placed: &Placed, field: &FormField, widget: &FormWidget, holds: bool) {
     if let Some(button) = placed.widget.downcast_ref::<gtk4::CheckButton>() {
         // The same expression `controls::toggle` builds the button with, re-derived from what
@@ -1390,10 +1577,33 @@ pub(crate) fn write_back(placed: &Placed, field: &FormField, widget: &FormWidget
         }
         return;
     }
+    let held = options_held(field);
+    if *placed.held.options.borrow() != held {
+        *placed.held.options.borrow_mut() = held.to_vec();
+    }
+    if let Some(drop) = placed.widget.downcast_ref::<gtk4::DropDown>() {
+        show_the_option(drop, listed(&placed.kind).len(), &placed.held);
+        return;
+    }
+    if let Some(selection) = list_selection(placed) {
+        if chosen(&selection) != held {
+            select_only(&selection, held);
+        }
+        return;
+    }
     let Some(shown) = field.value.as_ref() else {
         return;
     };
     if shown.obscured {
+        // The echo says how many characters there are and not which, so it is never written back —
+        // except that none is a value the control can show: a field reset or undone to nothing
+        // empties the control too.
+        if shown.text.is_empty()
+            && let Some(secure) = placed.widget.downcast_ref::<gtk4::PasswordEntry>()
+            && !secure.text().is_empty()
+        {
+            secure.set_text("");
+        }
         return;
     }
     let value = shown.text.as_str();
@@ -1406,20 +1616,8 @@ pub(crate) fn write_back(placed: &Placed, field: &FormField, widget: &FormWidget
         ControlKind::Entry {
             multiline: false, ..
         } => {
-            if let Some(entry) = placed.widget.downcast_ref::<gtk4::Entry>()
-                && entry.text() != written
-            {
-                // GTK selects an entry's whole text as it takes the keyboard; the characters that
-                // replace the displayed string keep that, and otherwise the caret is after them.
-                let whole = entry.selection_bounds().is_some_and(|(start, end)| {
-                    start == 0 && usize::try_from(end).ok() == Some(entry.text().chars().count())
-                });
-                entry.set_text(written);
-                if holds && whole {
-                    entry.select_region(0, -1);
-                } else if holds {
-                    entry.set_position(-1);
-                }
+            if let Some(entry) = placed.widget.downcast_ref::<gtk4::Entry>() {
+                write_line(entry, written, holds);
             }
         }
         ControlKind::Entry {
@@ -1440,18 +1638,50 @@ pub(crate) fn write_back(placed: &Placed, field: &FormField, widget: &FormWidget
         // resolves it to the string Table 234's `/Opt` entry displays, so the entry shows what the
         // *field* holds rather than what this host guessed it would.
         ControlKind::Combo { editable: true, .. } => {
-            if let Some(entry) = placed
-                .widget
-                .downcast_ref::<gtk4::Box>()
-                .and_then(WidgetExt::first_child)
-                .and_downcast::<gtk4::Entry>()
-                && entry.text() != value
-            {
-                entry.set_text(value);
+            let Some(composed) = placed.widget.downcast_ref::<gtk4::Box>() else {
+                return;
+            };
+            if let Some(entry) = composed.first_child().and_downcast::<gtk4::Entry>() {
+                write_line(&entry, written, holds);
+            }
+            if let Some(rows) = rows_behind(composed) {
+                show_the_row(&rows, held);
             }
         }
+        // The toggles, the drop-down, the list and the password entry have been answered above.
         _ => {}
     }
+}
+
+/// A line of text written into an entry where it shows another.
+fn write_line(entry: &gtk4::Entry, written: &str, holds: bool) {
+    if entry.text() == written {
+        return;
+    }
+    // GTK selects an entry's whole text as it takes the keyboard; the characters that replace the
+    // displayed string keep that, and otherwise the caret is after them.
+    let whole = entry.selection_bounds().is_some_and(|(start, end)| {
+        start == 0 && usize::try_from(end).ok() == Some(entry.text().chars().count())
+    });
+    entry.set_text(written);
+    if holds && whole {
+        entry.select_region(0, -1);
+    } else if holds {
+        entry.set_position(-1);
+    }
+}
+
+/// The selection of a list box's control, and nothing for any other control.
+fn list_selection(placed: &Placed) -> Option<gtk4::SelectionModel> {
+    if !matches!(placed.kind, ControlKind::List { .. }) {
+        return None;
+    }
+    placed
+        .widget
+        .downcast_ref::<gtk4::ScrolledWindow>()?
+        .child()
+        .and_downcast::<gtk4::ListView>()?
+        .model()
 }
 
 #[cfg(test)]
@@ -1459,10 +1689,14 @@ mod deep_names;
 #[cfg(test)]
 mod file_select_reads;
 #[cfg(test)]
+mod made_again;
+#[cfg(test)]
 mod max_len_audit;
 #[cfg(test)]
 mod selection_commits;
 
+#[cfg(test)]
+mod choices_follow;
 #[cfg(test)]
 mod chooser_answers;
 #[cfg(test)]

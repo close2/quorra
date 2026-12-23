@@ -393,6 +393,10 @@ internal static unsafe partial class Native
 
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial int quorra_owed_control_remade(nint owed, nuint index, nuint control, byte* remade);
+
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     internal static partial uint quorra_owed_kind_count();
 
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]

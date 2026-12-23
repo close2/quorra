@@ -850,17 +850,30 @@ impl NativeWindow for Host {
     /// comes back through `with` (ADR 1180).
     /// The grant: the field's popover is shown from an idle, because showing it reports the
     /// showing, which reaches this window again, and this runs inside its pump (ADR 2791).
+    ///
+    /// The popover is looked for in the idle and not before it: a `preOpen` script may rewrite the
+    /// list, and the refresh between the grant and the idle then makes the control again
+    /// (ADR 9750).
     fn open_list(&mut self, field: &pdf_model::view::QualifiedName) {
-        let Some(popover) = self.list_popover(field) else {
-            // The control went with a frame since the press: the display failed, which page
-            // 392 fires `postOpen` for too.
-            self.dispatch(Command::OpenedList {
-                field: field.clone(),
-            });
-            return;
-        };
         self.list_granted = Some(field.clone());
-        glib::idle_add_local_once(move || gtk4::prelude::PopoverExt::popup(&popover));
+        let me = self.me.clone();
+        let field = field.clone();
+        glib::idle_add_local_once(move || {
+            let mut popover = None;
+            with(&me, |host| {
+                popover = host.list_popover(&field);
+                if popover.is_none() {
+                    // The control went with a frame since the press: the display failed, which
+                    // page 392 fires `postOpen` for too.
+                    host.list_granted = None;
+                    host.dispatch(Command::OpenedList { field });
+                }
+            });
+            // Outside the borrow, because showing it is reported to this window.
+            if let Some(popover) = popover {
+                gtk4::prelude::PopoverExt::popup(&popover);
+            }
+        });
     }
 
     fn print(

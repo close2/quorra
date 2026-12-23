@@ -31,6 +31,10 @@ use viewer_core::{Answer, Query, Viewer};
 
 use crate::answering::Answering;
 
+mod built;
+
+pub use built::{Built, Remake, remake};
+
 /// Which platform control a field is.
 ///
 /// One variant per control a toolkit has for the job, rather than one per §12.7.5 type: the clause's
@@ -260,12 +264,23 @@ pub fn commit_of(
     // Table 231 bit 21 is asked through `may_choose_file` rather than matched here, so that the
     // window offering the chooser and this, which reads what came back, cannot disagree about
     // which fields take a file (ADR 1240).
-    if pathname.is_empty() || crate::policy::may_choose_file(control).is_err() {
+    if crate::policy::may_choose_file(control).is_err() {
+        return Ok(None);
+    }
+    chosen_file(field.addressed(), pathname)
+}
+
+/// [`commit_of`] for a control already known to be a file-select control.
+fn chosen_file(
+    field: QualifiedName,
+    pathname: &str,
+) -> Result<Option<viewer_core::Edit>, crate::ReadRefusal> {
+    if pathname.is_empty() {
         return Ok(None);
     }
     let bytes = crate::policy::read_chosen(pathname)?;
     Ok(Some(viewer_core::Edit::ChooseFile {
-        field: field.addressed(),
+        field,
         pathname: pathname.to_owned(),
         bytes: bytes.into(),
         // Table 44's `/Subtype` is what an embedded file states and a path on a filesystem
@@ -282,9 +297,14 @@ pub fn commit_of(
 /// *which* field was finished with; the text was handed over keystroke by keystroke before it.
 /// This keeps the last of those per field so that [`Self::commit`] can read the file once, at the
 /// moment ADR 1216 names, and the three windows cannot come to keep it three ways (ADR 3041).
+///
+/// A field of characters or of a choice is kept too, with no path, so that a window about to show
+/// another document can finish with every field of this one ([`Self::commit_all`], ADR 9752).
 #[derive(Debug, Default)]
 pub struct TypedPaths {
-    typed: std::collections::BTreeMap<QualifiedName, String>,
+    /// The fields a person changed and has not finished with; a file-select control's path beside
+    /// its name.
+    typed: std::collections::BTreeMap<QualifiedName, Option<String>>,
 }
 
 /// What a window sends when a person finishes with a control: [`TypedPaths::commit`]'s answer.
@@ -295,6 +315,29 @@ pub struct Commit {
     pub commands: Vec<viewer_core::Command>,
     /// [`crate::policy::read_chosen`]'s refusal, whose sentence the window says.
     pub refusal: Option<crate::ReadRefusal>,
+}
+
+/// One field finished with: the file chosen for it and its commit, or its typing abandoned where the
+/// file could not be read.
+fn finished(
+    field: QualifiedName,
+    chosen: Result<Option<viewer_core::Edit>, crate::ReadRefusal>,
+    by: viewer_core::Committing,
+) -> Commit {
+    match chosen {
+        Ok(chosen) => Commit {
+            commands: chosen
+                .map(viewer_core::Command::Edit)
+                .into_iter()
+                .chain([viewer_core::Command::CommitField { field, by }])
+                .collect(),
+            refusal: None,
+        },
+        Err(refusal) => Commit {
+            commands: vec![viewer_core::Command::CancelField { field }],
+            refusal: Some(refusal),
+        },
+    }
 }
 
 impl TypedPaths {
@@ -312,15 +355,20 @@ impl TypedPaths {
         value: viewer_core::Entered,
     ) -> viewer_core::Edit {
         let field = field.addressed();
-        if crate::policy::may_choose_file(control).is_ok() {
-            match &value {
-                viewer_core::Entered::Text(path) => {
-                    self.typed.insert(field.clone(), path.clone());
+        // A button's click is whole in itself: no field is left for it to be finished with.
+        if let Some(
+            ControlKind::Entry { .. } | ControlKind::Combo { .. } | ControlKind::List { .. },
+        ) = control
+        {
+            let path = match &value {
+                viewer_core::Entered::Text(path)
+                    if crate::policy::may_choose_file(control).is_ok() =>
+                {
+                    Some(path.clone())
                 }
-                _ => {
-                    self.typed.remove(&field);
-                }
-            }
+                _ => None,
+            };
+            self.typed.insert(field.clone(), path);
         }
         viewer_core::Edit::SetField { field, value }
     }
@@ -337,30 +385,31 @@ impl TypedPaths {
         by: viewer_core::Committing,
     ) -> Commit {
         let field = field.addressed();
-        let commit = viewer_core::Command::CommitField {
-            field: field.clone(),
-            by,
+        let chosen = match self.typed.remove(&field).flatten() {
+            Some(path) if crate::policy::may_choose_file(control).is_ok() => {
+                chosen_file(field.clone(), &path)
+            }
+            _ => Ok(None),
         };
-        let Some(path) = self.typed.remove(&field) else {
-            return Commit {
-                commands: vec![commit],
-                refusal: None,
-            };
-        };
-        match commit_of(control, &field, &path) {
-            Ok(chosen) => Commit {
-                commands: chosen
-                    .map(viewer_core::Command::Edit)
-                    .into_iter()
-                    .chain([commit])
-                    .collect(),
-                refusal: None,
-            },
-            Err(refusal) => Commit {
-                commands: vec![viewer_core::Command::CancelField { field }],
-                refusal: Some(refusal),
-            },
-        }
+        finished(field, chosen, by)
+    }
+
+    /// A person left the document: every field changed and not finished with is, as
+    /// [`Self::commit`] finishes with one.
+    ///
+    /// For a window that puts another document's controls where this one's stood. Those controls
+    /// go with whatever they had to say, and a field's name is its own document's, so a commit
+    /// sent after the change would name the other document's field (ADR 9752).
+    #[must_use = "the commits are what the window sends, while this document is still in front"]
+    pub fn commit_all(&mut self) -> Vec<Commit> {
+        std::mem::take(&mut self.typed)
+            .into_iter()
+            .map(|(field, path)| {
+                // Kept for a file-select control only, so there is no control left to ask.
+                let chosen = path.map_or(Ok(None), |path| chosen_file(field.clone(), &path));
+                finished(field, chosen, viewer_core::Committing::Unstated)
+            })
+            .collect()
     }
 
     /// Escape: what was typed is abandoned, and with it the path it spelled (ADR 2756).

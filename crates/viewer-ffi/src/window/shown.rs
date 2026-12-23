@@ -4,8 +4,8 @@
 //!
 //! **What changed is a record and what it changed to is read**, which is `viewer-qt`'s update
 //! flags beside its getters (ADR 0246) and this window's own shape (ADR 2088): a
-//! `QUORRA_OWED_PANELS` says the rows are to be read again, a `QUORRA_OWED_CONTROLS` that the set
-//! of controls moved and the widgets are to be rebuilt rather than moved, a `QUORRA_OWED_POPUPS`
+//! `QUORRA_OWED_PANELS` says the rows are to be read again, a `QUORRA_OWED_CONTROLS` which of the
+//! controls are to be rebuilt rather than moved (ADR 9750), a `QUORRA_OWED_POPUPS`
 //! that a popup opened, closed or moved, and a `QUORRA_OWED_REPAINT` which of the page area's
 //! frames, their places and the marks over them changed (`repainted`, ADR 2168). The rows
 //! themselves cross as the handles the vocabulary layer already hands over, read through the same
@@ -21,6 +21,7 @@
 use pdf_model::view::Entered;
 use pdf_syntax::ObjectId;
 use viewer_core::{Answer, Command, Edit, FormField, Query};
+use viewer_host::form::{Built, Remake, remake};
 use viewer_host::native_window::NativeWindow;
 
 use super::Window;
@@ -38,9 +39,8 @@ pub(super) struct Shown {
     /// position (ADR 8494), with the file whose they are: a name alone is another file's
     /// attachment as soon as that file is in front (ADR 9743).
     pub(super) offered_removal: Option<(viewer_host::native_window::Sitting, Vec<String>)>,
-    /// The controls placed over the page, by the two names that identify one between two frames:
-    /// the field's qualified name and its widget, as `viewer-qt`'s `Placement::key` names them.
-    controls: Vec<(pdf_model::view::QualifiedName, ObjectId)>,
+    /// What each control placed over the page was made from (ADR 9750).
+    pub(super) controls: Vec<Built>,
     /// §12.5.6.14's open windows as the viewer last answered them.
     popups: Vec<viewer_core::PopupWindow>,
     /// The pictures and the marks over them, as the last repaint told them (ADR 2168).
@@ -302,25 +302,36 @@ impl Window {
     /// record that says so — compared rather than inferred from `Event::Damage`, which is "a bound
     /// on what changed" and not a list (ADR 0244 finding 5).
     pub(super) fn owe_what_moved(&mut self) {
-        // Compared rather than written out: the names of one page's fields come from one table,
-        // so the comparison is mostly of shared links (ADR 4693).
-        let controls: Vec<(pdf_model::view::QualifiedName, ObjectId)> = self
-            .fields_on_the_page()
-            .iter()
-            .filter(|field| viewer_host::control_kind(&field.control).is_placed())
-            .flat_map(|field| {
-                field
-                    .widgets
-                    .iter()
-                    .map(|widget| (field.name.qualified.clone(), widget.annotation))
-            })
-            .collect();
+        let fields = self.fields_on_the_page();
         let sitting = Some(self.state.showing.sitting());
         let another = self.shown.told_of != sitting;
         self.shown.told_of = sitting;
-        if controls != self.shown.controls || another && !controls.is_empty() {
-            self.shown.controls = controls;
-            self.owing.owe(Owed::Controls);
+        let remade = if another {
+            Remake::Everything
+        } else {
+            remake(&self.shown.controls, &fields)
+        };
+        if remade != Remake::Nothing {
+            let had_none = self.shown.controls.is_empty();
+            self.shown.controls = fields
+                .iter()
+                .flat_map(|field| {
+                    field
+                        .widgets
+                        .iter()
+                        .filter_map(move |widget| Built::of(field, widget))
+                })
+                .collect();
+            let count = self.shown.controls.len();
+            // Another file's page with no control, after one with none, changes nothing.
+            if !had_none || count > 0 {
+                self.owing.owe(Owed::Controls(match remade {
+                    Remake::These(places) => {
+                        (0..count).map(|place| places.contains(&place)).collect()
+                    }
+                    Remake::Everything | Remake::Nothing => vec![true; count],
+                }));
+            }
         }
         let popups = match self.state.viewer.query(Query::Popups) {
             Answer::Popups(windows) => windows,
@@ -385,8 +396,14 @@ impl Window {
     /// One edit to a field the page shows, by name.
     fn edit_field(&mut self, field: &str, value: Entered) -> Result<(), Status> {
         // The field found is named by the field tree's link, which the command carries (ADR 4933).
-        let field = self.field(field)?.name.qualified;
-        self.dispatch(Command::Edit(Edit::SetField { field, value }));
+        let found = self.field(field)?;
+        let kind = viewer_host::control_kind(&found.control);
+        let edit = self
+            .state
+            .showing
+            .typed_paths
+            .typed(Some(&kind), &found.name.qualified, value);
+        self.dispatch(Command::Edit(edit));
         self.settle();
         Ok(())
     }

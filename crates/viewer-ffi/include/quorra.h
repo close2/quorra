@@ -774,6 +774,7 @@ extern "C" {
 #define QUORRA_FIELD_MULTI_SELECT     16384u  /* Table 233 bit 22 */
 #define QUORRA_FIELD_COMMIT_ON_SEL    32768u  /* Table 233 bit 27 */
 #define QUORRA_FIELD_OBSCURED         65536u  /* the value is bit 14's echo, not the characters */
+#define QUORRA_FIELD_MAX_LEN         131072u  /* Table 232: the field states a /MaxLen, 0 among them */
 
 /* Table 164's `/Dm` and `/M`, which `quorra_event_transition` answers with. */
 #define QUORRA_DIMENSION_HORIZONTAL  0u
@@ -1846,7 +1847,9 @@ int32_t quorra_field_partial(const quorra_fields *fields, size_t partial, char *
 /* QUORRA_CONTROL_* and a word of QUORRA_FIELD_* bits. */
 int32_t quorra_field_control(const quorra_fields *fields, size_t field, uint32_t *kind,
                            uint32_t *flags);
-/* Table 232's /MaxLen and Table 231 bit 25's cell count; zero where the field states none. */
+/* Table 232's /MaxLen, in Unicode characters, and Table 231 bit 25's cell count; zero where the
+ * field states none. A /MaxLen of 0 is a limit too, which QUORRA_FIELD_MAX_LEN tells from none (ADR
+ * 9753). Both are the file's numbers as it states them: bound what you allocate for the cells. */
 int32_t quorra_field_limits(const quorra_fields *fields, size_t field, uint32_t *max_len,
                           uint32_t *comb_cells);
 /* QUORRA_NO_ANSWER for a field with no text value AT ALL, which differs from the empty string. */
@@ -2359,7 +2362,8 @@ typedef struct quorra_owed quorra_owed;
 #define QUORRA_OWED_PANELS     7u  /* the panels, built again */
 #define QUORRA_OWED_CHROME     8u  /* the chrome, as Table 29's /PageMode and §12.2 now permit */
 #define QUORRA_OWED_PLACE      9u  /* Table 147's /FitWindow or /CenterWindow: quorra_window_place */
-#define QUORRA_OWED_CONTROLS  10u  /* the set of controls over the page changed: rebuilt, not moved */
+#define QUORRA_OWED_CONTROLS  10u  /* controls over the page are rebuilt, not moved: those
+                                    * quorra_owed_control_remade names, or all of them */
 #define QUORRA_OWED_POPUPS    11u  /* §12.5.6.14's open popup windows changed, or one moved */
 #define QUORRA_OWED_STRIP     12u  /* the strip of open documents: one added, closed, or brought
                                     * to the front */
@@ -2583,7 +2587,9 @@ int32_t quorra_window_pointer(quorra_window *window, float x, float y, uint32_t 
 int32_t quorra_window_find(quorra_window *window, const char *needle, bool backward);
 int32_t quorra_window_find_stop(quorra_window *window);
 /* The strip of open documents: how many, what each is called, which is in front, and choosing one
- * (QUORRA_OUT_OF_RANGE for an index it does not hold). */
+ * (QUORRA_OUT_OF_RANGE for an index it does not hold). The fields changed in the document left are
+ * committed in it first, so a caller sends no commit of its own for a control the change takes
+ * away: by then the name is the other document's (ADR 9752). */
 size_t quorra_window_document_count(const quorra_window *window);
 int32_t quorra_window_document_label(const quorra_window *window, size_t index, char *out,
                                      size_t cap, size_t *needed);
@@ -2756,6 +2762,12 @@ int32_t quorra_owed_print_scaling(const quorra_owed *owed, size_t index, bool *h
 int32_t quorra_owed_repaint(const quorra_owed *owed, size_t index, uint32_t *changed);
 int32_t quorra_owed_repaint_fresh(const quorra_owed *owed, size_t index, size_t frame,
                                   bool *fresh);
+/* Whether a CONTROLS record rebuilds control `control`: its place among the widgets the window's
+ * fields answer whose kind a control is placed for. The others stay, with the keyboard and what was
+ * typed in them; a caller that rebuilds them all takes the keyboard from a person typing. A new
+ * function, so QUORRA_ABI_VERSION did not move (ADR 9750). QUORRA_OUT_OF_RANGE past the controls. */
+int32_t quorra_owed_control_remade(const quorra_owed *owed, size_t index, size_t control,
+                                   bool *remade);
 uint32_t quorra_owed_kind_count(void);
 const char *quorra_owed_kind_name(uint32_t kind);
 

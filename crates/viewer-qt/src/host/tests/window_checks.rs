@@ -3,7 +3,7 @@
 //! The rest of this suite drives `Host` with no `QApplication`; these four findings live in
 //! `window.cpp`, so the window is built for real and `window_checks` reports what it found there.
 
-use super::{committed, opened, written};
+use super::{committed, opened, opened_with_scripts, written};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// Held while a test builds a real window. Each bridge call constructs its own `QApplication`,
@@ -40,6 +40,69 @@ fn the_window_holds_no_dead_field_and_reads_no_document_as_markup() {
             .expect("the committed document's path is UTF-8"),
     );
     assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// A page of §12.7.5.3's and §12.7.5.4's fields, in the order `form_checks` numbers them: three
+/// combo boxes (Table 233 bit 18) — `country` over `/Opt [(a) (b)]` with no value; `city`, with bit
+/// 19's text box, over the same options and holding `z`, which is neither; `title`, whose first
+/// option has an empty label — then a multi-line text field (Table 231 bit 13), a drop-down and a
+/// list box, each holding 5 under a Table 199 `/V` that refuses a value outside 5 to 10; and a
+/// multi-line field whose lines end with carriage returns.
+fn choices_form() -> Vec<u8> {
+    let widget = "/Type /Annot /Subtype /Widget /P 3 0 R /DA (/Helv 12 Tf 0 g)";
+    let refuses = "/V (5) /AA << /V << /S /JavaScript /JS \
+                   (AFRange_Validate\\(true, 5, true, 10\\)) >> >>";
+    let field = |stated: &str, bottom: u32| {
+        format!(
+            "<< {widget} {stated} /Rect [20 {bottom} 220 {}] >>",
+            bottom.saturating_add(40)
+        )
+    };
+    written(&[
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R 6 0 R 7 0 R 8 0 R 9 0 R 10 0 R \
+         11 0 R] /DA (/Helv 12 Tf 0 g) /DR << /Font << /Helv 4 0 R >> >> >> >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] \
+         /Annots [5 0 R 6 0 R 7 0 R 8 0 R 9 0 R 10 0 R 11 0 R] >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+        &field("/FT /Ch /Ff 131072 /T (country) /Opt [(a) (b)]", 350),
+        &field("/FT /Ch /Ff 393216 /T (city) /Opt [(a) (b)] /V (z)", 300),
+        &field("/FT /Ch /Ff 131072 /T (title) /Opt [() (Dr)]", 250),
+        &field(&format!("/FT /Tx /Ff 4096 /T (memo) {refuses}"), 200),
+        &field(
+            &format!("/FT /Ch /Ff 131072 /T (level) /Opt [(5) (7) (1)] {refuses}"),
+            150,
+        ),
+        &field(
+            &format!("/FT /Ch /T (grade) /Opt [(5) (7) (1)] {refuses}"),
+            100,
+        ),
+        &field("/FT /Tx /Ff 4096 /T (lines) /V (one\\rtwo\\rthree)", 50),
+    ])
+}
+
+/// ISO 32000-2 §12.7.5.4: a combo box shows the option its field holds and none where it holds
+/// none — "\[t]he default value of V is null , indicating that no item is currently selected" — and
+/// every option of its list can be chosen, the first included (ADR 9749). A control left for the
+/// window's own furniture commits its field (ADR 1592), Escape abandons what was typed in one (ADR
+/// 2756), and an update moves no caret (ADR 9751).
+#[test]
+fn a_control_shows_what_its_field_holds_and_commits_when_it_is_left() {
+    let failed = checked_over("controls", &choices_form());
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// What `form_checks` finds in a window over a document of these bytes.
+fn checked_over(name: &str, document: &[u8]) -> Vec<String> {
+    let path = std::env::temp_dir().join(format!("quorra-qt-{name}-{}.pdf", std::process::id()));
+    std::fs::write(&path, document).expect("the document is written");
+    let host = opened_with_scripts(&path);
+    let failed = {
+        let _window = one_application_at_a_time();
+        crate::bridge::ffi::form_checks(Box::new(host))
+    };
+    std::fs::remove_file(&path).expect("the document is removed");
+    failed
 }
 
 /// Table 147's `/HideMenubar` hides the key table's command menus and leaves the reader's levels:

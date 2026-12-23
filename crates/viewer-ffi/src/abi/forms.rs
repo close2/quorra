@@ -233,7 +233,8 @@ pub unsafe extern "C" fn quorra_field_control(
     }
 }
 
-/// Table 232's `/MaxLen` and Table 231 bit 25's cell count, zero where the field states none.
+/// Table 232's `/MaxLen` and Table 231 bit 25's cell count, zero where the field states none; a
+/// stated `/MaxLen` of zero is told from none by `QUORRA_FIELD_MAX_LEN` (ADR 9753).
 ///
 /// # Safety
 ///

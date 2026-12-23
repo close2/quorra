@@ -959,13 +959,15 @@ fn is_open<W: NativeWindow + ?Sized>(window: &W, document: DocumentId) -> bool {
 }
 
 /// Brings `document`'s tab to the front where another stands there, because what is about to
-/// happen to it happens on the page the reader is looking at.
+/// happen to it happens on the page the reader is looking at. The fields of the one that stood
+/// there are finished with while the core and the window both have it in front (ADR 9752).
 fn bring_forward<W: NativeWindow + ?Sized>(
     window: &mut W,
     document: DocumentId,
     queue: &mut VecDeque<Command>,
 ) {
     if window.state().documents.focused() != document {
+        window.leave_the_fields();
         window.bring_to_front(document, queue);
     }
 }

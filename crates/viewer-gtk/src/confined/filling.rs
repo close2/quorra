@@ -36,7 +36,8 @@ use std::rc::{Rc, Weak};
 use gtk4::glib;
 use gtk4::prelude::*;
 use pdf_model::view::QualifiedName;
-use viewer_core::{Command, Edit, PointerAction};
+use viewer_core::{Command, Edit, Entered, FormField, PointerAction};
+use viewer_host::form::Remake;
 
 use super::ConfinedWindow;
 use crate::controls::{self, FieldChange};
@@ -116,13 +117,63 @@ pub(super) fn later(
     });
 }
 
+/// The field a command gives a value to, where that is what the command does.
+pub(super) fn field_changed_by(command: &Command) -> Option<&QualifiedName> {
+    match command {
+        Command::Edit(Edit::SetField { field, .. } | Edit::ChooseFile { field, .. }) => Some(field),
+        _ => None,
+    }
+}
+
 impl ConfinedWindow {
-    /// The controls over the page, from the fields the worker last named: rebuilt only where the
-    /// fields or their widgets changed, for [`crate::Host`]'s reason — a rebuild takes the
-    /// keyboard from a person typing — and moved every exchange.
+    /// The controls over the page, from the fields the worker last named: all rebuilt only where
+    /// the fields or their widgets changed, for [`crate::Host`]'s reason — a rebuild takes the
+    /// keyboard from a person typing — made again one by one where a script changed what a control
+    /// is made from (ADR 9750), and moved every exchange.
     pub(super) fn place_fields(&mut self) {
+        self.place_fields_by(false);
+    }
+
+    /// [`Self::place_fields`] for a file that took the place of the one this tab showed: every
+    /// control is made anew and no path typed for the other file is kept.
+    ///
+    /// Two copies of one form have the same fields over the same objects, so the answer alone does
+    /// not tell them apart, and a control holds what was typed into it — a password's characters
+    /// nowhere else (ADRs 9603, 9752). What a person did in a field while the batch that brought
+    /// the file was out names the other file's field, so it is given up and said.
+    pub(super) fn place_controls_afresh(&mut self) {
+        self.typed_paths = viewer_host::TypedPaths::default();
+        let before = self.held.len();
+        self.held.retain(|command| {
+            !matches!(
+                command,
+                Command::Edit(Edit::SetField { .. } | Edit::ChooseFile { .. })
+                    | Command::CommitField { .. }
+                    | Command::CancelField { .. }
+                    | Command::OpeningList { .. }
+                    | Command::OpenedList { .. }
+            )
+        });
+        if self.held.len() != before {
+            self.say(
+                "another file took this one's place while you were filling a field, and what you \
+                 entered last is not in it",
+            );
+        }
+        self.place_fields_by(true);
+    }
+
+    fn place_fields_by(&mut self, afresh: bool) {
         let fields = viewer_host::form::fields(&self.heard);
-        if controls::stale(&self.placed, &fields) {
+        let remade = if afresh {
+            Remake::Everything
+        } else {
+            controls::stale(&self.placed, &fields)
+        };
+        if let Remake::These(places) = &remade {
+            self.make_again(&fields, places);
+        }
+        if remade == Remake::Everything {
             for placed in self.placed.drain(..) {
                 self.overlay.remove_overlay(&placed.widget);
             }
@@ -150,10 +201,12 @@ impl ConfinedWindow {
         if !self.placed.is_empty() {
             let scale = self.viewport.map_or(1.0, |viewport| f64::from(viewport.2));
             let focused = GtkWindowExt::focus(&self.window);
+            let unanswered = self.unanswered();
             let _fit = controls::place(
                 &self.placed,
                 &fields,
                 (scale, focused.as_ref()),
+                &unanswered,
                 &self.suppress,
                 |widget, at| positions.push((widget.clone(), at)),
             );
@@ -175,6 +228,65 @@ impl ConfinedWindow {
         }
         *self.positions.borrow_mut() = positions;
         self.overlay.queue_allocate();
+    }
+
+    /// Makes the controls at these places again, each where it stood (`Host::make_again`).
+    ///
+    /// A choice held behind the batch that is out names an option by its position in the list the
+    /// old control showed, and the field has another list now, so it is given up and said: sent, it
+    /// would choose whatever stands at that position.
+    pub(super) fn make_again(&mut self, fields: &[FormField], places: &[usize]) {
+        let change = self.field_sink();
+        let focused = GtkWindowExt::focus(&self.window);
+        for place in places {
+            // No accessibility bridge is up in this window, so no control is described to one.
+            let made = controls::build_at(fields, *place, false, &self.suppress, &change);
+            let (Some(standing), Some(made)) = (self.placed.get_mut(*place), made) else {
+                continue;
+            };
+            let relisted = standing.lists_other_options_than(&made);
+            let field = made.key.0.clone();
+            let was = std::mem::replace(standing, made).widget;
+            let now = &standing.widget;
+            self.overlay.add_overlay(now);
+            // In the old one's turn of the drawing order, under the windows and the chrome.
+            now.insert_after(&self.overlay, Some(&was));
+            controls::takes_over(&was, now, focused.as_ref(), &self.suppress);
+            self.overlay.remove_overlay(&was);
+            if relisted && self.give_up_held_choices(&field) {
+                self.say(&format!(
+                    "the options of {field} changed before the choice reached it, so nothing was \
+                     chosen"
+                ));
+            }
+        }
+        self.trace.say(
+            viewer_host::trace::Topic::Panel,
+            format_args!("{} control(s) made again where they stood", places.len()),
+        );
+    }
+
+    /// Takes the choices held for `field` out of the queue, and says whether there were any.
+    fn give_up_held_choices(&mut self, field: &QualifiedName) -> bool {
+        let before = self.held.len();
+        self.held.retain(|command| {
+            !matches!(
+                command,
+                Command::Edit(Edit::SetField { field: held, value: Entered::Chosen(_) })
+                    if held == field
+            )
+        });
+        self.held.len() != before
+    }
+
+    /// The fields a person changed since what [`super::Heard`] holds was answered: those whose
+    /// change is in the batch that is out, and those whose change waits behind it (ADR 9749).
+    fn unanswered(&self) -> Vec<QualifiedName> {
+        self.changed_in_the_batch
+            .iter()
+            .chain(self.held.iter().filter_map(field_changed_by))
+            .cloned()
+            .collect()
     }
 
     /// §12.5.6.14's open windows, from the worker's last answer: rebuilt where they changed, since
@@ -485,16 +597,26 @@ impl ConfinedWindow {
     }
 
     /// `Event::ListOpens`: the grant, the list shown from an idle because showing it reports the
-    /// showing, which reaches this window again (`Host::open_list`'s reason).
+    /// showing, which reaches this window again, and looked for there and not before, because the
+    /// exchange that granted it may make the control again (`Host::open_list`'s reasons).
     pub(super) fn open_list(&mut self, field: QualifiedName) {
-        let Some(popover) = self.list_popover(&field) else {
+        self.list_granted = Some(field.clone());
+        let me = self.me.clone();
+        glib::idle_add_local_once(move || {
+            let Some(this) = me.upgrade() else {
+                return;
+            };
+            let popover = this.borrow().list_popover(&field);
+            if let Some(popover) = popover {
+                popover.popup();
+                return;
+            }
             // The control went with an exchange since the press: the display failed, which page
             // 392 fires `postOpen` for too.
-            self.dispatch(Command::OpenedList { field });
-            return;
-        };
-        self.list_granted = Some(field);
-        glib::idle_add_local_once(move || popover.popup());
+            let mut window = this.borrow_mut();
+            window.list_granted = None;
+            window.dispatch(Command::OpenedList { field });
+        });
     }
 
     /// The popover of the drop-down control placed for `field`, where one is.

@@ -1795,6 +1795,33 @@ pub unsafe extern "C" fn quorra_owed_repaint_fresh(
     }
 }
 
+/// Whether a `CONTROLS` record rebuilds the control `control` of the page: its place among the
+/// widgets of `quorra_window_fields_read` whose kind a control is placed for (ADR 9750). Every
+/// other control stays where it is and is moved, with the keyboard and what was typed in it;
+/// `QUORRA_OUT_OF_RANGE` past the controls, `QUORRA_WRONG_KIND` for another record.
+///
+/// # Safety
+///
+/// See the module documentation. `remade` is writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_owed_control_remade(
+    owed: *const Owing,
+    index: usize,
+    control: usize,
+    remade: *mut bool,
+) -> c_int {
+    let (Some(owed), Some(remade)) = (owed.as_ref(), remade.as_mut()) else {
+        return Status::NullArgument.code();
+    };
+    match owed.control_remade(index, control) {
+        Ok(again) => {
+            *remade = again;
+            Status::Ok.code()
+        }
+        Err(status) => status.code(),
+    }
+}
+
 /// How many record kinds this build defines, against the header's `QUORRA_OWED_KIND_COUNT`: a
 /// caller compiled before a kind was added says so at startup rather than meeting it unarmed.
 #[unsafe(no_mangle)]

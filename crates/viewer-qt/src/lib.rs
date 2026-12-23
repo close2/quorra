@@ -79,8 +79,8 @@ mod access;
     unreachable_pub,
     reason = "cxx's expansion qualifies the names it generates and makes them `pub` in a module               this crate keeps to itself; neither is reachable from a hand-written line"
 )]
-// `window_checks` and `menu_bar_shown` are the C++ half's own tests (review 2392, ADRs 4043 to 4046
-// and 6189), declared in the bridge because only the bridge reaches `window.cpp`, and called from
+// `window_checks`, `menu_bar_shown` and `form_checks` are the C++ half's own tests (review 2392,
+// ADRs 4043 to 4046, 6189 and 9749), declared in the bridge because only the bridge reaches `window.cpp`, and called from
 // the crate's tests alone. `cxx` refuses `#[cfg(test)]` on a bridge item, since the build script
 // that generates the C++ runs once for the library and its tests, so outside the tests they are the
 // unused items.
@@ -88,7 +88,7 @@ mod access;
     not(test),
     expect(
         dead_code,
-        reason = "`window_checks` and `menu_bar_shown` are called only by the crate's tests, and cxx admits no cfg(test)"
+        reason = "`window_checks`, `menu_bar_shown` and `form_checks` are called only by the crate's tests, and cxx admits no cfg(test)"
     )
 )]
 mod bridge;

@@ -53,6 +53,8 @@ mod document_acts_tests;
 mod held_tests;
 #[cfg(test)]
 mod hold_tests;
+#[cfg(test)]
+mod made_again_tests;
 mod opening;
 #[cfg(test)]
 mod opening_tests;
@@ -659,8 +661,13 @@ impl Window {
         // A print job is the document in front's, and the caller prints what the screen shows:
         // another tab brought forward mid-job would print the rest from the wrong document and
         // leave the printed one under §8.11.4.5's print state (review 2473-W01, ADR 4363).
-        if id != self.state.documents.focused() && self.holds_for_the_print() {
-            return Ok(());
+        if id != self.state.documents.focused() {
+            if self.holds_for_the_print() {
+                return Ok(());
+            }
+            // The fields of the document left are finished with while the core has it in front
+            // (ADR 9752).
+            self.leave_the_fields();
         }
         if self.take_the_front(id, false) {
             self.dispatch(Command::Focus(id));
@@ -1187,7 +1194,13 @@ impl Window {
     /// A document that arrived under a name this window was holding out gets a tab of its own,
     /// and answers the document it gives the front back to where it was opened behind.
     fn opened_beside(&mut self, id: DocumentId) -> Option<DocumentId> {
-        let arriving = self.state.arrivals.settle(id)?;
+        let Some(arriving) = self.state.arrivals.settle(id) else {
+            // The first document, or one the core put in the place of the one in front.
+            if id == self.state.documents.focused() {
+                self.state.showing.replaced_in_place();
+            }
+            return None;
+        };
         let (path, behind, bytes) = (
             arriving.named.path.clone(),
             arriving.behind,

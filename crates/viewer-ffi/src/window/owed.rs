@@ -45,8 +45,9 @@ pub enum OwedKind {
     Chrome = 8,
     /// Table 147's `/FitWindow` or `/CenterWindow` is owed at this frame.
     Place = 9,
-    /// The set of controls placed over the page changed: rebuilt from `quorra_window_fields_read`
-    /// rather than moved, so a control a person is typing into keeps the keyboard while it stays.
+    /// Controls placed over the page are to be rebuilt from `quorra_window_fields_read` rather
+    /// than moved: those `quorra_owed_control_remade` names, so that a control a person is typing
+    /// into keeps the keyboard while it stays (ADR 9750).
     Controls = 10,
     /// §12.5.6.14's open popup windows changed, or one moved: `quorra_window_popups_read`.
     Popups = 11,
@@ -218,8 +219,9 @@ pub(crate) enum Owed {
     Chrome(Option<i32>),
     /// Table 147's placement.
     Place,
-    /// The controls over the page rebuilt.
-    Controls,
+    /// The controls over the page, and whether each of them is rebuilt: every one where the set is
+    /// another page's or another file's.
+    Controls(Vec<bool>),
     /// The popups rebuilt.
     Popups,
     /// The strip of open documents read again.
@@ -291,7 +293,7 @@ impl Owed {
             Self::Panels => OwedKind::Panels,
             Self::Chrome(_) => OwedKind::Chrome,
             Self::Place => OwedKind::Place,
-            Self::Controls => OwedKind::Controls,
+            Self::Controls(_) => OwedKind::Controls,
             Self::Popups => OwedKind::Popups,
             Self::Strip => OwedKind::Strip,
             Self::Archive { .. } => OwedKind::Archive,
@@ -333,7 +335,7 @@ impl Owed {
             | Self::Panels
             | Self::Chrome(_)
             | Self::Place
-            | Self::Controls
+            | Self::Controls(_)
             | Self::Popups
             | Self::Strip => None,
         }
@@ -366,7 +368,23 @@ impl Owing {
                     None => self.records.push(Owed::Repaint(later)),
                 }
             }
-            Owed::Panels | Owed::Place | Owed::Controls | Owed::Popups | Owed::Strip
+            Owed::Controls(later) => {
+                match self.records.iter_mut().find_map(|record| match record {
+                    Owed::Controls(earlier) => Some(earlier),
+                    _ => None,
+                }) {
+                    // As many controls are the same ones, or others and all rebuilt; another number
+                    // is another set, and all of it is rebuilt.
+                    Some(earlier) if earlier.len() == later.len() => {
+                        for (was, is) in earlier.iter_mut().zip(later) {
+                            *was |= is;
+                        }
+                    }
+                    Some(earlier) => *earlier = later,
+                    None => self.records.push(Owed::Controls(later)),
+                }
+            }
+            Owed::Panels | Owed::Place | Owed::Popups | Owed::Strip
                 if self.records.contains(&owed) => {}
             Owed::Title(title) => {
                 match self
@@ -527,6 +545,24 @@ impl Owing {
         }
     }
 
+    /// Whether the control at `control`, counted among the page's widgets a control is placed for,
+    /// is rebuilt by the record at `index`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::document`], for a kind that is not the controls', and
+    /// [`Status::OutOfRange`](crate::Status::OutOfRange) past the controls too.
+    pub fn control_remade(&self, index: usize, control: usize) -> Result<bool, crate::Status> {
+        match self.records.get(index) {
+            None => Err(crate::Status::OutOfRange),
+            Some(Owed::Controls(remade)) => remade
+                .get(control)
+                .copied()
+                .ok_or(crate::Status::OutOfRange),
+            Some(_) => Err(crate::Status::WrongKind),
+        }
+    }
+
     /// Whether the print let through at `index` holds its scaling, and the scaling it holds —
     /// `AppDefault` where it holds none, the caller's own default and the reader's choice.
     ///
@@ -604,6 +640,28 @@ mod tests {
         assert_eq!(taken.document(2), Err(crate::Status::WrongKind));
         assert_eq!(taken.kind(3), None);
     }
+
+    /// Two changes to one page's controls ask for both; the controls of another page ask for all of
+    /// theirs, whatever was asked before (ADR 9750).
+    #[test]
+    fn controls_owed_twice_are_rebuilt_where_either_asked() {
+        let mut owing = Owing::default();
+        owing.owe(Owed::Controls(vec![true, false, false]));
+        owing.owe(Owed::Controls(vec![false, false, true]));
+        let taken = owing.take();
+        assert_eq!(taken.len(), 1);
+        assert_eq!(taken.control_remade(0, 0), Ok(true));
+        assert_eq!(taken.control_remade(0, 1), Ok(false));
+        assert_eq!(taken.control_remade(0, 2), Ok(true));
+        assert_eq!(taken.control_remade(0, 3), Err(crate::Status::OutOfRange));
+
+        owing.owe(Owed::Controls(vec![true, false, false]));
+        owing.owe(Owed::Controls(vec![true, true]));
+        let taken = owing.take();
+        assert_eq!(taken.control_remade(0, 1), Ok(true));
+        assert_eq!(taken.control_remade(0, 2), Err(crate::Status::OutOfRange));
+    }
+
     #[test]
     fn chrome_commands_survive_refresh_and_are_consumed_with_the_batch() {
         let mut owing = Owing::default();

@@ -44,4 +44,9 @@ rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen);
 /// what §12.2's `/HideMenubar` reached (ADR 6189). Called by the crate's tests and nothing else.
 rust::Vec<rust::String> menu_bar_shown(rust::Box<Host> host);
 
+/// Builds the window around `host` on Qt's offscreen platform and checks §12.7's controls in it, on
+/// the form `host/tests/window_checks.rs` writes: one sentence for each check that failed. Called by
+/// the crate's tests and nothing else.
+rust::Vec<rust::String> form_checks(rust::Box<Host> host);
+
 } // namespace quorra_qt

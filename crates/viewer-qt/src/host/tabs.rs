@@ -67,7 +67,13 @@ impl Host {
     /// Two things move together and neither may move without the other: what this window holds
     /// about the document ([`Showing`]), and the document scope of the restriction menu — which
     /// `viewer_core` already keeps beside the document it is about (ADR 1145).
+    ///
+    /// The fields of the document a person leaves are finished with first, while the core still
+    /// has it in front (ADR 9752).
     pub(super) fn show_document(&mut self, id: DocumentId) {
+        if id != self.state.documents.focused() {
+            self.leave_the_fields();
+        }
         if self.take_the_front(id, false) {
             self.dispatch(Command::Focus(id));
             self.build_panels();
@@ -112,7 +118,13 @@ impl Host {
     /// A document a *reader* named arrives here too, under the name `viewer_host::Arrivals` reserved
     /// for it; what comes back is the tab to put in front again, for one named behind the first.
     pub(super) fn opened_beside(&mut self, id: DocumentId) -> Option<DocumentId> {
-        let arriving = self.state.arrivals.settle(id)?;
+        let Some(arriving) = self.state.arrivals.settle(id) else {
+            // The first document, or one the core put in the place of the one in front.
+            if id == self.state.documents.focused() {
+                self.state.showing.replaced_in_place();
+            }
+            return None;
+        };
         let (path, behind, bytes) = (
             arriving.named.path.clone(),
             arriving.behind,

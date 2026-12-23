@@ -404,6 +404,9 @@ pub struct ConfinedWindow {
     worker: Option<Worker>,
     /// What the reader did while a batch was out, sent as the next batch.
     held: Vec<Command>,
+    /// The fields the batch that is out gives a value to, whose answer is not heard yet: their
+    /// controls show what the person did and `heard` what the field held before (ADR 9749).
+    changed_in_the_batch: Vec<pdf_model::view::QualifiedName>,
     /// How many restarts in a row a breach is worth, and the view each goes back to.
     resuming: Resuming,
     /// Why the window takes no more commands, once it does not.
@@ -585,6 +588,7 @@ impl ConfinedWindow {
                 inks: 0,
                 worker: None,
                 held: Vec::new(),
+                changed_in_the_batch: Vec::new(),
                 resuming: Resuming::new(),
                 stopped: None,
                 viewport: None,
@@ -894,6 +898,9 @@ impl ConfinedWindow {
             // again: what stands on the screen is about the file as that worker held it.
             self.follow_the_file(&Event::Closed(DOCUMENT));
         }
+        // A dead worker's batch is not sent again, so nothing answers the changes it carried and
+        // the controls go back to what the new worker reads.
+        self.changed_in_the_batch.clear();
         let canceller = Canceller::new();
         let (asks, asked) = mpsc::channel();
         let (tell, told) = mpsc::channel();
@@ -1011,6 +1018,11 @@ impl ConfinedWindow {
         if let Some(last) = commands.last() {
             self.file.sent(last);
         }
+        self.changed_in_the_batch = commands
+            .iter()
+            .filter_map(filling::field_changed_by)
+            .cloned()
+            .collect();
         let batch = Batch {
             commands,
             needle: self.needle.clone(),
@@ -1545,6 +1557,7 @@ impl ConfinedWindow {
             printing,
         } = exchanged;
         self.heard = heard;
+        self.changed_in_the_batch.clear();
         self.play_the_waiting_press();
         self.after_the_answers();
         // Before the events: `Event::Printing` opens the dialogue on what this carried.
@@ -1589,7 +1602,12 @@ impl ConfinedWindow {
     /// tab showed.
     fn document_opened(&mut self) {
         self.asking.opened();
+        // A file a link named, or one the worker's viewer had embedded in the file it showed.
+        let replaces = self.file.is_open();
         let afresh = self.file.opened();
+        if replaces || afresh {
+            self.place_controls_afresh();
+        }
         if afresh {
             // Another file's objects are not the ones held, so its page starts with nothing held.
             self.let_go();

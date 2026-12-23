@@ -558,6 +558,7 @@ public:
     /// The window's own checks, which reach into it (`host.h`).
     friend rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen);
     friend rust::Vec<rust::String> menu_bar_shown(rust::Box<Host> host);
+    friend rust::Vec<rust::String> form_checks(rust::Box<Host> host);
     /// Watches the window's `QWindow` for exposure once it exists, which is after `show`: §12.4.4's
     /// presentation parks while the window is not exposed (ADR 2300).
     void watchExposure();
@@ -569,12 +570,21 @@ private:
     void showFrame();
     /// Rebuilds §12.7's controls, which happens only when the set of them changes.
     void rebuildControls();
+    /// The control `index` of the page, made for what the host says of it, or null for a kind this
+    /// window has none for. The caller puts it in `controls_`.
+    QWidget* makeControl(std::size_t index, const QtControl& control);
+    /// Makes the controls at these indices again, each in place of the one that stands there, with
+    /// the characters, the caret and the keyboard that one had (ADR 9750).
+    void makeControlsAgain(const rust::Vec<std::uint32_t>& places);
     /// Sets each placed control's §14.9.3 name as its accessible name, made by the host now.
     void nameControls();
     /// ISO 32000-2 §12.7.5.3's file-select chooser for `entry`: whether a chosen path was written.
     bool chooseFileInto(QPointer<QLineEdit> entry);
     /// Commits a line edit's field when Qt says a person finished with it (ADR 1592).
     void commitsWhenFinished(QLineEdit* entry, std::size_t index);
+    /// Commits the field of the control `typedInto` is or is part of, once the host is free;
+    /// `after` is when it is asked again where it is in use, in milliseconds.
+    void commitControl(QPointer<QWidget> typedInto, bool enter, int after = 0);
     /// Moves the controls the page already has and writes their values back into them.
     void placeControls();
     /// Rebuilds the three trees.

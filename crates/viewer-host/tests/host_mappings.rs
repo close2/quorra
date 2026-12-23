@@ -1458,6 +1458,83 @@ fn a_typed_path_is_read_once_at_its_commit() {
     let _ = std::fs::remove_file(&written);
 }
 
+/// A person who brings another document to the front has left the fields of this one, each of which
+/// is finished with as its own control's loss of the keyboard would (§12.7.5.4's "leaving the field
+/// action"; ADR 9752): a path read and committed, characters and a choice committed, a path nobody
+/// can read abandoned. A field already finished with, one given up by Escape and a clicked button
+/// are not finished with again.
+#[test]
+fn leaving_a_document_finishes_with_every_field_changed_in_it() {
+    let entry = |file_select| ControlKind::Entry {
+        multiline: false,
+        password: false,
+        max_len: None,
+        file_select,
+    };
+    let list = ControlKind::List {
+        options: vec!["a".to_owned(), "b".to_owned()],
+        selected: Vec::new(),
+        multi: false,
+        top: 0,
+    };
+    let text = |text: &str| viewer_core::Entered::Text(text.to_owned());
+    let written = std::env::temp_dir().join(format!("quorra-9752-{}.txt", std::process::id()));
+    std::fs::write(&written, b"typed").expect("the test writes its own file");
+    let path = written.to_string_lossy().into_owned();
+    let unspecified = viewer_core::Committing::Unstated;
+
+    let mut paths = viewer_host::TypedPaths::default();
+    let _ = paths.typed(Some(&entry(true)), "a file", text(&path));
+    let _ = paths.typed(
+        Some(&entry(true)),
+        "b no file",
+        text(&format!("{path}.gone")),
+    );
+    let _ = paths.typed(
+        Some(&list),
+        "c choice",
+        viewer_core::Entered::Chosen(vec![1]),
+    );
+    let _ = paths.typed(Some(&entry(false)), "d text", text("Ada"));
+    let _ = paths.typed(Some(&entry(false)), "e finished", text("Ada"));
+    let _ = paths.commit(Some(&entry(false)), "e finished", unspecified);
+    let _ = paths.typed(Some(&entry(false)), "f given up", text("Ada"));
+    paths.cancel("f given up");
+    let _ = paths.typed(
+        Some(&ControlKind::Check { on: true }),
+        "g box",
+        viewer_core::Entered::Cleared,
+    );
+
+    let commits = paths.commit_all();
+    let _ = std::fs::remove_file(&written);
+    let [file, no_file, choice, characters] = commits.as_slice() else {
+        panic!("four fields were left changed: {commits:?}");
+    };
+    assert!(
+        matches!(
+            file.commands.as_slice(),
+            [
+                Command::Edit(viewer_core::Edit::ChooseFile { .. }),
+                Command::CommitField { .. }
+            ]
+        ),
+        "{file:?}"
+    );
+    assert!(no_file.refusal.is_some());
+    assert!(matches!(
+        no_file.commands.as_slice(),
+        [Command::CancelField { .. }]
+    ));
+    for commit in [choice, characters] {
+        assert!(
+            matches!(commit.commands.as_slice(), [Command::CommitField { .. }]),
+            "{commit:?}"
+        );
+    }
+    assert!(paths.commit_all().is_empty(), "each was finished with once");
+}
+
 /// Which controls a window may put a **file chooser** on, asked in one place.
 ///
 /// Table 231 bit 21 is the whole condition — a file-select control's text "represents the

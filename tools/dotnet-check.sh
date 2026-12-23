@@ -84,4 +84,5 @@ PY
 cp -R "$check_root/hosts/windows/Quorra.Chrome.Tests" "$check_work/Quorra.Chrome.Tests"
 cp "$check_root/hosts/windows/Quorra.App/Chrome.cs" "$check_work/Quorra.App/Chrome.cs"
 cp "$check_root/hosts/windows/Quorra.App/KeyboardLanguage.cs" "$check_work/Quorra.App/KeyboardLanguage.cs"
+cp "$check_root/hosts/windows/Quorra.App/TextLimits.cs" "$check_work/Quorra.App/TextLimits.cs"
 "$check_sdk" run --project "$check_work/Quorra.Chrome.Tests/Quorra.Chrome.Tests.csproj" --no-launch-profile

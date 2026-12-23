@@ -14,7 +14,8 @@ namespace Quorra.App;
 /// <param name="Text">The record's text, for the kinds quorra_owed_text answers; empty for others.</param>
 /// <param name="Document">The document a PASSWORD, SCRIPT or SCRIPT_WITHDRAWN record is about.</param>
 /// <param name="Changed">A REPAINT record's QUORRA_REPAINT_* bits; zero for others.</param>
-/// <param name="Fresh">For a REPAINT record, whether each picture has pixels this window has not copied (ADR 2168).</param>
+/// <param name="Fresh">For a REPAINT record, whether each picture has pixels this window has not copied (ADR 2168);
+/// for a CONTROLS record, whether each control is made again (ADR 9750).</param>
 /// <param name="Script">The copied script question, for a SCRIPT record.</param>
 /// <param name="Archive">The archive chooser's starting selections and choices.</param>
 /// <param name="Panel">A one-shot CHROME panel request: null preserves choice, -1 closes, otherwise selects a tab.</param>
@@ -70,7 +71,7 @@ internal sealed record Marks(
 /// <param name="Flags">A word of QUORRA_FIELD_* bits.</param>
 /// <param name="Value">The field's text value, or null where it has none at all.</param>
 /// <param name="Displayed">The value through Table 199's /F, which a control without the keyboard shows.</param>
-/// <param name="MaxLength">Table 232's /MaxLen, zero where the field states none.</param>
+/// <param name="MaxLength">Table 232's /MaxLen, null where the field states none.</param>
 /// <param name="Cells">Table 231 bit 25's combs, zero where the field is not divided into any.</param>
 /// <param name="Options">Table 234's /Opt labels, in /Opt's own order.</param>
 /// <param name="Selected">Whether each option is chosen.</param>
@@ -85,7 +86,7 @@ internal sealed record Placed(
     uint Flags,
     string? Value,
     string? Displayed,
-    uint MaxLength,
+    uint? MaxLength,
     uint Cells,
     IReadOnlyList<string> Options,
     IReadOnlyList<bool> Selected,
@@ -472,6 +473,21 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
                 fresh.Add(isFresh != 0);
             }
         }
+        if (kind == Native.QUORRA_OWED_CONTROLS)
+        {
+            // One answer per control placed, QUORRA_OUT_OF_RANGE past the last.
+            for (nuint control = 0; ; control++)
+            {
+                byte again = 0;
+                int status = Native.quorra_owed_control_remade(owed, index, control, &again);
+                if (status == Native.QUORRA_OUT_OF_RANGE)
+                {
+                    break;
+                }
+                Library.Check("quorra_owed_control_remade", status);
+                fresh.Add(again != 0);
+            }
+        }
         int? panel = null;
         if (kind == Native.QUORRA_OWED_CHROME)
         {
@@ -799,7 +815,8 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
                             Native.quorra_field_widget(fields, field, widget, &number, &generation, into, &on));
                     }
                     placed.Add(new Placed(
-                        name, shown, kind, flags, value, displayed, maxLength, cells, options, chosen,
+                        name, shown, kind, flags, value, displayed,
+                        (flags & Native.QUORRA_FIELD_MAX_LEN) != 0 ? maxLength : null, cells, options, chosen,
                         number, generation, quad, on != 0));
                 }
             }

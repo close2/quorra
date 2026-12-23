@@ -406,7 +406,7 @@ public sealed partial class MainWindow : Window
                 Present(open);
                 break;
             case Native.QUORRA_OWED_CONTROLS:
-                controls.Rebuild(open.Controls(), scale);
+                controls.Rebuild(open.Controls(), scale, owed.Fresh);
                 placedAt = null;
                 Measured(open);
                 break;

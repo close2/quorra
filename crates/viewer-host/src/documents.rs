@@ -813,6 +813,17 @@ impl Arrivals {
         self.offered = None;
     }
 
+    /// Whether [`Self::start`] would start a document that takes the front, which a window asks
+    /// before it does: the fields of the one in front are finished with first (ADR 9752).
+    #[must_use]
+    pub fn next_takes_the_front(&self) -> bool {
+        self.now.is_none()
+            && self
+                .waiting
+                .front()
+                .is_some_and(|(_, behind, _, _)| !*behind)
+    }
+
     /// The next document to open, where nothing is being opened and something is waiting.
     ///
     /// Reserves its name from the window's strip, which is what makes the name one no other tab

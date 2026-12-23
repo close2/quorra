@@ -254,6 +254,95 @@ fn a_box_ticked_and_an_option_chosen_through_the_worker_are_as_in_process() {
     let _ = std::fs::remove_file(&path);
 }
 
+/// **What a person did while the worker was at the batch before it stays on its control** (ADR
+/// 9749). The box's tick goes out at once; the text and the option are held behind it, so the first
+/// answer to come back holds neither, and a control written from it would show the value the person
+/// has just replaced — and give the next key that value to be typed into.
+#[gtk4::test]
+fn a_change_held_behind_a_batch_is_not_taken_back_by_its_answer() {
+    let path = written("held-change", &a_form());
+    let (window, _viewer) = both_sides(&path);
+    let check = control::<gtk4::CheckButton>(&window, "agree");
+    let entry = control::<gtk4::Entry>(&window, "name");
+    let drop = control::<gtk4::DropDown>(&window, "colour");
+    settled(&window);
+    check.set_active(true);
+    assert!(
+        window
+            .borrow()
+            .worker
+            .as_ref()
+            .is_some_and(|worker| worker.busy),
+        "the tick is out"
+    );
+    entry.set_text("Grace");
+    drop.set_selected(2);
+    for field in ["name", "colour"] {
+        assert!(
+            window.borrow().held.iter().any(|command| matches!(
+                command,
+                Command::Edit(Edit::SetField { field: held, .. }) if *held == field
+            )),
+            "{field} waits behind it"
+        );
+    }
+    turn_until(&window, "answered every batch", |window| {
+        assert_eq!(entry.text(), "Grace");
+        assert_eq!(drop.selected(), 2);
+        window.held.is_empty() && window.worker.as_ref().is_some_and(|worker| !worker.busy)
+    });
+    let fields = viewer_host::form::fields(&window.borrow().heard);
+    assert_eq!(value_of(&fields, "name").as_deref(), Some("Grace"));
+    assert_eq!(value_of(&fields, "colour").as_deref(), Some("Blue"));
+    let _ = std::fs::remove_file(&path);
+}
+
+/// **A choice that waits for the worker is a position in the list the control showed** (ISO 32000-2
+/// §12.7.5.4, ADR 9750). A script's new list reaches the window before the choice reaches the
+/// worker: the position is another option there, so the choice is given up and the drop-down lists
+/// what the field has now. Text held beside it names no option and stays.
+#[gtk4::test]
+fn a_choice_held_while_the_options_changed_is_given_up() {
+    let path = written("held-choice", &a_form());
+    let (window, _viewer) = both_sides(&path);
+    let check = control::<gtk4::CheckButton>(&window, "agree");
+    let entry = control::<gtk4::Entry>(&window, "name");
+    let drop = control::<gtk4::DropDown>(&window, "colour");
+    settled(&window);
+    check.set_active(true);
+    entry.set_text("Grace");
+    drop.set_selected(2);
+    let mut fields = viewer_host::form::fields(&window.borrow().heard);
+    let place = fields
+        .iter()
+        .position(|field| field.name.qualified == QualifiedName::root("colour"))
+        .expect("the combo box");
+    let pdf_model::form::Control::Choice(choice) = &mut fields[place].control else {
+        panic!("a choice field");
+    };
+    choice.options.remove(0);
+    window.borrow_mut().make_again(&fields, &[place]);
+    assert!(
+        !window.borrow().held.iter().any(|command| matches!(
+            command,
+            Command::Edit(Edit::SetField {
+                value: Entered::Chosen(_),
+                ..
+            })
+        )),
+        "the choice named an option of the old list"
+    );
+    let listed = control::<gtk4::DropDown>(&window, "colour")
+        .model()
+        .map(|model| model.n_items());
+    assert_eq!(listed, Some(2));
+    settled(&window);
+    let fields = viewer_host::form::fields(&window.borrow().heard);
+    assert_eq!(value_of(&fields, "colour").as_deref(), Some("Red"));
+    assert_eq!(value_of(&fields, "name").as_deref(), Some("Grace"));
+    let _ = std::fs::remove_file(&path);
+}
+
 /// No window open.
 const NONE: [viewer_core::PopupWindow; 0] = [];
 

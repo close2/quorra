@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 
 use viewer_core::{Answer, Command, DocumentId, Query};
 use viewer_host::PresentationPump as _;
-use viewer_host::form::control_kind;
+use viewer_host::form::{Remake, control_kind, remake};
 use viewer_host::native_window::NativeWindow;
 use viewer_host::trace::Topic;
 
@@ -226,14 +226,26 @@ impl Host {
                     .filter_map(move |widget| placement(field, widget, &kind))
             })
             .collect();
-        let keys: Vec<(pdf_model::view::QualifiedName, pdf_syntax::ObjectId)> =
-            placed.iter().map(Placement::key).collect();
-        let was: Vec<(pdf_model::view::QualifiedName, pdf_syntax::ObjectId)> =
-            self.placed.iter().map(Placement::key).collect();
         let sitting = Some(self.state.showing.sitting());
         let another = sitting != self.placed_in && !placed.is_empty();
         self.placed_in = sitting;
-        if keys != was || another {
+        let remade = if another {
+            Remake::Everything
+        } else {
+            remake(self.placed.iter().map(|placed| &placed.built), &fields)
+        };
+        if let Remake::These(places) = &remade {
+            for place in places.iter().filter_map(|place| u32::try_from(*place).ok()) {
+                if !self.remade.contains(&place) {
+                    self.remade.push(place);
+                }
+            }
+            self.state.trace.say(
+                Topic::Panel,
+                format_args!("{} control(s) made again where they stood", places.len()),
+            );
+        }
+        if remade == Remake::Everything {
             self.update.controls = true;
             self.state.trace.say(
                 Topic::Panel,

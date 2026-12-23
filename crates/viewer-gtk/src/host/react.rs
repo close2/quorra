@@ -216,6 +216,9 @@ impl Host {
                 picture.set_content_fit(gtk4::ContentFit::Fill);
                 picture.set_can_shrink(false);
                 self.ui.fixed.put(&picture, 0.0, 0.0);
+                // Under §12.7's controls, which are placed before the first picture is made: a
+                // child put later is drawn over them and takes their presses.
+                picture.insert_after(&self.ui.fixed, self.ui.pictures.last());
                 self.ui.pictures.push(picture);
             }
             for (slot, picture) in self.ui.pictures.iter().zip(&placements) {

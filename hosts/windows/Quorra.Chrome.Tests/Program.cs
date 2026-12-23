@@ -39,6 +39,37 @@ static void Same(string expected, string actual)
     if (actual != expected) throw new InvalidOperationException($"Expected \"{expected}\"; got \"{actual}\"");
 }
 
+// ADR 9753: ISO 32000-2 Table 232's /MaxLen counts characters and keeps zero as a limit, and Table
+// 231 bit 25's combs are made for as many positions as the rectangle has device pixels.
+static void Keeps(string text, int caret, (string Text, int Caret) actual)
+{
+    if (actual != (text, caret)) throw new InvalidOperationException($"Expected \"{text}\" at {caret}; got \"{actual.Text}\" at {actual.Caret}");
+}
+
+static void Holds(bool held, string what)
+{
+    if (!held) throw new InvalidOperationException(what);
+}
+
+Keeps("ab", 2, TextLimits.Kept("a", "ab", 2, null));
+Keeps("ab", 2, TextLimits.Kept("a", "ab", 2, 2));
+Keeps(string.Empty, 0, TextLimits.Kept(string.Empty, "a", 1, 0));
+Keeps("abc", 1, TextLimits.Kept("abc", "aXbc", 2, 3));
+Keeps("aaa", 1, TextLimits.Kept("aaa", "aaaa", 2, 3));
+Keeps("aXYbc", 3, TextLimits.Kept("abc", "aXYZbc", 4, 5));
+const string Four = "\U0001F600\U0001F601\U0001F602\U0001F603";
+Keeps(Four, 8, TextLimits.Kept(string.Empty, Four, 8, 4));
+Keeps(Four, 8, TextLimits.Kept(Four, Four + "\U0001F604", 10, 4));
+Keeps(Four, 2, TextLimits.Kept(Four, Four.Insert(2, "\U0001F605"), 4, 4));
+Keeps("abcd", 4, TextLimits.Kept("abcde", "abcd", 4, 2));
+Holds(TextLimits.Units("ab", null) == 0, "no limit is XAML's none");
+Holds(TextLimits.Units("ab", 3) == 4, "room for one character of two units");
+Holds(TextLimits.Units("abc", 3) == 3 && TextLimits.Units(Four, 4) == 8, "a full text has no room");
+Holds(TextLimits.Divides(4, 200) && !TextLimits.Divides(0, 200), "a comb of a few positions");
+Holds(!TextLimits.Divides(201, 200), "a position narrower than a pixel shows nothing");
+Holds(!TextLimits.Divides(50_000_000, 1e9), "the file's number does not decide what is allocated");
+Console.WriteLine("Text limits: characters, zero and combs passed.");
+
 if (OperatingSystem.IsWindows())
 {
     Same("de-AT", KeyboardLanguage.Named(KeyboardLanguage.LanguageOf(unchecked((nint)0x0C070C07))));

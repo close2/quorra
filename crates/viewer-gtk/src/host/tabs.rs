@@ -59,6 +59,17 @@ impl Host {
         let Some(id) = self.state.documents.id_at(index) else {
             return;
         };
+        self.go_to_document(id);
+    }
+
+    /// A person brought another open document to the front, by its tab or by the key for the next.
+    ///
+    /// The fields of the one they leave are finished with first, while the core still has it in
+    /// front (ADR 9752).
+    pub(super) fn go_to_document(&mut self, id: DocumentId) {
+        if id != self.state.documents.focused() {
+            self.leave_the_fields();
+        }
         let mut queue = VecDeque::new();
         self.show_document(id, &mut queue, false);
         if !queue.is_empty() {
@@ -147,7 +158,13 @@ impl Host {
         id: DocumentId,
         queue: &mut VecDeque<Command>,
     ) -> Option<DocumentId> {
-        let arriving = self.state.arrivals.settle(id)?;
+        let Some(arriving) = self.state.arrivals.settle(id) else {
+            // The first document, or one the core put in the place of the one in front.
+            if id == self.state.documents.focused() {
+                self.state.showing.replaced_in_place();
+            }
+            return None;
+        };
         let (path, behind, bytes) = (
             arriving.named.path.clone(),
             arriving.behind,

@@ -127,11 +127,25 @@ fn a_typed_path_is_read_once_when_the_field_is_committed() {
     );
 }
 
+/// The path the field of the document in front holds.
+fn held(host: &Host) -> Option<String> {
+    let Answer::Fields(fields) = host.state.viewer.query(Query::Fields) else {
+        panic!("the host answers its fields");
+    };
+    fields
+        .into_iter()
+        .find(|field| field.name.qualified == "upload")
+        .and_then(|field| field.value)
+        .map(|value| value.text)
+        .filter(|text| !text.is_empty())
+}
+
 /// Table 231 bit 21 beside §12.7.4.2: a field's name is its document's. A path typed into one
-/// copy of a form and not committed is not the other copy's, whose own commit reads no file; and
-/// the other copy's controls are built afresh, since a widget keeps what was typed (ADR 9603).
+/// copy of a form is committed there when the person leaves it for the other copy, whose own
+/// commit reads no file; and the other copy's controls are built afresh, since a widget keeps
+/// what was typed (ADRs 9603, 9752).
 #[test]
-fn a_path_typed_in_one_document_is_not_committed_in_another() {
+fn a_path_typed_before_a_tab_change_is_read_for_the_document_it_was_typed_in() {
     let directory =
         std::env::temp_dir().join(format!("quorra-qt-two-forms-{}", std::process::id()));
     std::fs::create_dir_all(&directory).expect("a temporary directory");
@@ -151,10 +165,19 @@ fn a_path_typed_in_one_document_is_not_committed_in_another() {
     let index = host.control_named("upload").expect("the first's control");
     host.set_control(index, &chosen.to_string_lossy());
     let _ = host.take_update();
+    let before = viewer_host::chosen_reads();
+    host.choose_document(0);
+    assert_eq!(
+        viewer_host::chosen_reads(),
+        before,
+        "the tab in front, chosen again, is not left"
+    );
     host.choose_document(1);
+    let before = before.saturating_add(1);
+    assert_eq!(viewer_host::chosen_reads(), before, "read as it was left");
     super::drawn(&mut host);
     assert!(host.take_update().controls, "the second's own controls");
-    let before = viewer_host::chosen_reads();
+    assert_eq!(held(&host), None, "nothing reached the second form");
     let index = host.control_named("upload").expect("the second's control");
     host.commit_control(index, true);
     assert_eq!(
@@ -169,8 +192,9 @@ fn a_path_typed_in_one_document_is_not_committed_in_another() {
     host.commit_control(index, true);
     assert_eq!(
         viewer_host::chosen_reads(),
-        before.saturating_add(1),
-        "the first form still has the path typed into it"
+        before,
+        "the first form's field was finished with"
     );
+    assert_eq!(held(&host), Some(chosen.to_string_lossy().into_owned()));
     let _ = std::fs::remove_dir_all(&directory);
 }

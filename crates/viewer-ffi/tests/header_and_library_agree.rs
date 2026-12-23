@@ -204,7 +204,7 @@ fn every_entry_point_is_declared_once_in_the_header_and_nowhere_else() {
     let exported = exported_names();
     assert_eq!(
         exported.len(),
-        479,
+        480,
         "the count `unsafe_position.rs` also states"
     );
     let missing: Vec<&String> = exported.difference(&declared).collect();
@@ -1034,6 +1034,7 @@ fn the_field_flags(expected: &mut BTreeMap<String, i64>) {
             viewer_ffi::form::FLAG_COMMIT_ON_SELECTION,
         ),
         ("QUORRA_FIELD_OBSCURED", viewer_ffi::form::FLAG_OBSCURED),
+        ("QUORRA_FIELD_MAX_LEN", viewer_ffi::form::FLAG_MAX_LEN),
     ] {
         expected.insert(name.to_owned(), i64::from(bit));
     }

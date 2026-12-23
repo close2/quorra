@@ -1157,6 +1157,10 @@ pub mod ffi {
         fn collection_takes_the_window(self: &Host) -> bool;
         /// Every control the page's form wants.
         fn controls(self: &Host) -> Vec<QtControl>;
+        /// Which of them, by index, are to be made again where they stand, because a script changed
+        /// what they are made from; answered once, and all of them where `QtUpdate::controls` is
+        /// set (ADR 9750).
+        fn controls_made_again(self: &mut Host) -> Vec<u32>;
         /// §14.9.3's name of control `index` and Table 227 bit 2, made when it is shown.
         fn control_name(self: &Host, index: usize) -> String;
         /// Control `index`'s accessible name: §14.9.3's name bounded (ADR 4926), and Table 227
@@ -1442,5 +1446,9 @@ pub mod ffi {
         /// The window built around `host` on Qt's offscreen platform, its chrome applied, and each
         /// menu bar heading answered as `"<title>: shown"` or `"<title>: hidden"` (`cpp/host.h`).
         fn menu_bar_shown(host: Box<Host>) -> Vec<String>;
+
+        /// The window built around `host` on Qt's offscreen platform and §12.7's controls checked
+        /// in it, on the form the tests write: one sentence per failed check (`cpp/host.h`).
+        fn form_checks(host: Box<Host>) -> Vec<String>;
     }
 }

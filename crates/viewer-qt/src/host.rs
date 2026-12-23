@@ -204,6 +204,8 @@ pub struct Host {
     fields: Vec<FormField>,
     /// One entry per control, in the order the C++ side placed them.
     placed: Vec<Placement>,
+    /// Which of them the C++ side has still to make again, by index (ADR 9750).
+    remade: Vec<u32>,
     /// The file the controls were placed for: another file's are other controls, however alike
     /// its fields (ADR 9603).
     placed_in: Option<viewer_host::native_window::Sitting>,
@@ -457,6 +459,7 @@ impl Host {
             trees: std::array::from_fn(|_| Vec::new()),
             fields: Vec::new(),
             placed: Vec::new(),
+            remade: Vec::new(),
             placed_in: None,
             popups_shown: Vec::new(),
             under: viewer_host::Under::Nothing,

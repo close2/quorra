@@ -8,6 +8,7 @@ mod ef_host_route;
 mod file_select_reads;
 mod language_question;
 mod launch_refusals;
+mod made_again;
 mod menus_and_keys;
 mod played_here;
 mod print_defaults_spec_audit;
@@ -484,6 +485,24 @@ fn opened(path: &Path) -> Host {
 /// this is where a test can see whether the value the command line supplies reaches the core
 /// at all — no display, no `QApplication`, and a real file asserting a real `/P`.
 fn opened_under(path: &Path, level: viewer_core::RestrictionLevel) -> Host {
+    opened_as(path, level, viewer_host::Scripts::Off)
+}
+
+/// The same, with the document's scripts turned on, which is how a field's own validation runs.
+fn opened_with_scripts(path: &Path) -> Host {
+    opened_as(
+        path,
+        viewer_core::RestrictionLevel::On,
+        viewer_host::Scripts::On,
+    )
+}
+
+/// A host under these two of the reader's levels, and the rest at what refuses.
+fn opened_as(
+    path: &Path,
+    level: viewer_core::RestrictionLevel,
+    scripts: viewer_host::Scripts,
+) -> Host {
     let restrictions = viewer_core::RestrictionPolicy::uniform(level);
     let mut host = Host::open(
         path,
@@ -496,7 +515,7 @@ fn opened_under(path: &Path, level: viewer_core::RestrictionLevel) -> Host {
             embedded_documents: viewer_host::EmbeddedDocuments::Refuse,
             submissions: viewer_host::Submissions::Refuse,
             separations: false,
-            scripts: viewer_host::Scripts::Off,
+            scripts,
             launched_documents: viewer_host::LaunchedDocuments::Refuse,
             media_files: viewer_host::MediaFiles::Refuse,
             import_data: viewer_host::ImportedData::Ask,

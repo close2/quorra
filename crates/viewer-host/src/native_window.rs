@@ -192,9 +192,9 @@ pub struct Showing {
     /// How many of this document's signed revisions Shift with `o` has opened, which says which
     /// signature the next press takes (ADR 3992).
     pub signed_shown: usize,
-    /// The paths typed into this document's file-select fields and not yet committed, by the
-    /// field's name — which is this document's name for it, and another document may hold a field
-    /// of the same one (ADR 9603).
+    /// The fields of this document a person changed and has not finished with, and the paths typed
+    /// into its file-select fields, by the field's name — which is this document's name for it, and
+    /// another document may hold a field of the same one (ADRs 9603, 9752).
     pub typed_paths: crate::TypedPaths,
     /// Which file of all the files this program has shown this is ([`Self::sitting`]).
     sitting: Sitting,
@@ -222,6 +222,16 @@ impl Showing {
     #[must_use]
     pub const fn sitting(&self) -> Sitting {
         self.sitting
+    }
+
+    /// The core put another file in this one's place, from bytes it already held: §12.6.4.4's
+    /// embedded go-to shown in the same view, which no host read a file for.
+    ///
+    /// The file's name and path here stay the document's it is embedded in. What a person typed was
+    /// the replaced file's, and so are the controls built for it (ADR 9752).
+    pub fn replaced_in_place(&mut self) {
+        self.sitting = Sitting::next();
+        self.typed_paths = crate::TypedPaths::default();
     }
 
     /// A document this window has just been handed, before anything has been read from it.
@@ -999,6 +1009,25 @@ pub trait NativeWindow {
             Asked::Scripts { asker, number },
             &crate::asked_to_run_scripts(script, first_line),
         );
+    }
+
+    /// The person leaves the document in front: every field they changed and have not finished
+    /// with is committed in it, a file-select field's file read, and a refusal said as at any
+    /// commit (`crate::TypedPaths::commit_all`, ADR 9752).
+    ///
+    /// Asked before another document takes the front, because a commit is about the document the
+    /// core has in front, what it brings about is shown on the page in front, and this window's
+    /// controls are about to be another's. A print holds the front (ADR 4363) and no commit starts
+    /// one, so a caller asks about one before this and not again.
+    fn leave_the_fields(&mut self) {
+        for commit in self.state_mut().showing.typed_paths.commit_all() {
+            if let Some(refusal) = &commit.refusal {
+                self.say(&refusal.to_string());
+            }
+            for command in commit.commands {
+                self.dispatch(command);
+            }
+        }
     }
 
     /// Brings `document`'s tab to the front, as choosing the tab does, the core's
@@ -3279,24 +3308,28 @@ pub trait NativeWindow {
             self.dispatch(declined);
         }
         loop {
+            // One opened behind gives the front back before anything is placed, and the typing in
+            // the document in front goes on.
+            if self.state().arrivals.next_takes_the_front() {
+                self.leave_the_fields();
+            }
             let state = self.state_mut();
             let Some(arriving) = state.arrivals.start(&mut state.documents) else {
                 return;
             };
             let id = arriving.id;
-            let fragment = arriving.named.fragment.clone();
-            if let Some((of, signature)) = arriving.signed() {
-                self.dispatch(Command::OpenSignedRevision { id, of, signature });
-                return;
-            }
-            match arriving.bytes() {
-                Ok(bytes) => {
-                    self.dispatch(Command::Open {
-                        id,
-                        bytes,
-                        password: None,
-                        fragment,
-                    });
+            let open = match arriving.signed() {
+                Some((of, signature)) => Ok(Command::OpenSignedRevision { id, of, signature }),
+                None => arriving.bytes().map(|bytes| Command::Open {
+                    id,
+                    bytes,
+                    password: None,
+                    fragment: arriving.named.fragment.clone(),
+                }),
+            };
+            match open {
+                Ok(open) => {
+                    self.dispatch(open);
                     return;
                 }
                 Err(refusal) => {

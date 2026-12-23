@@ -9,6 +9,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -21,7 +22,7 @@ namespace Quorra.App;
 
 /// <summary>What a person did to a control, which MainWindow carries to quorra_window.</summary>
 /// <param name="Typed">Characters typed into a text control, the whole text as it now stands.</param>
-/// <param name="Finished">A text control finished with: the keyboard taken elsewhere.</param>
+/// <param name="Finished">A text or a choice control finished with: the keyboard taken elsewhere.</param>
 /// <param name="Entered">A text control finished with by Enter, which XFA 3.3 page 402 numbers (ADR 2755).</param>
 /// <param name="Abandoned">Escape in a text control: what was typed is abandoned, XFA 3.3 page 402's
 /// example of a value "not committed" (ADR 2756).</param>
@@ -56,6 +57,8 @@ internal sealed class PageControls
     // the write, one option at a time: a list of several chosen passes through selections nobody
     // made on its way to the field's.
     private bool writing;
+    // The mark on a control another was made in place of, whose lost focus is no commit.
+    private static readonly object Replaced = new();
     // The combo box whose drop-down list the core granted and this window is opening, so that its
     // DropDownOpened is the display rather than a person asking for one (ADR 2791).
     private ComboBox? granted;
@@ -91,34 +94,103 @@ internal sealed class PageControls
     internal int Count => fields.Count;
 
     /// <summary>The controls made again for <paramref name="wanted"/>, as QUORRA_OWED_CONTROLS asks.</summary>
-    /// <remarks>
-    /// Rebuilt rather than moved, because the set changed: a control being typed into keeps the
-    /// keyboard only while it stays, and the window owes this record only where it does not (ADR 2104).
-    /// </remarks>
-    internal void Rebuild(IReadOnlyList<Placed> wanted, double scale)
+    /// <param name="wanted">Every widget the page's fields have, in the library's order.</param>
+    /// <param name="scale">Device pixels a logical pixel.</param>
+    /// <param name="remade">Whether each control, counted among the widgets that have one, is made
+    /// again. The others stay where they are, with the keyboard and what was typed in them (ADR 9750).</param>
+    internal void Rebuild(IReadOnlyList<Placed> wanted, double scale, IReadOnlyList<bool> remade)
     {
-        layer.Children.Clear();
-        fields.Clear();
-        elements.Clear();
-        written.Clear();
+        bool others = wanted.Count != fields.Count;
+        if (others)
+        {
+            layer.Children.Clear();
+            fields.Clear();
+            elements.Clear();
+            written.Clear();
+            foreach (Placed field in wanted)
+            {
+                fields.Add(field);
+                elements.Add(null);
+                written.Add(null);
+            }
+        }
+        // The layer holds the controls and nothing else, in the order they are counted in.
+        int control = 0;
         for (int index = 0; index < wanted.Count; index++)
         {
-            fields.Add(wanted[index]);
-            written.Add(null);
-            FrameworkElement? element = Make(index, wanted[index]);
-            elements.Add(element);
-            if (element is not null)
+            fields[index] = wanted[index];
+            FrameworkElement? was = elements[index];
+            bool again = others || control >= remade.Count || remade[control];
+            if (was is not null && !again)
             {
-                HoldsItsValue(element, wanted[index]);
-                // §14.9.3: the name "shall be used in place of the actual field name when an
-                // interactive PDF processor identifies the field in a user-interface".
-                ToolTipService.SetToolTip(element, wanted[index].Shown);
-                AutomationProperties.SetName(element is CombBox comb ? comb.Box : element, wanted[index].Shown);
-                layer.Children.Add(element);
+                control++;
+                continue;
             }
+            // A widget the page draws itself is asked again and has none again.
+            FrameworkElement? now = Make(index, wanted[index]);
+            elements[index] = now;
+            if (was is not null)
+            {
+                // All of them made again is another page's controls or another file's, however alike
+                // its fields, and what was typed into those is not carried into these (ADR 9603).
+                // Before the old one leaves the tree, which takes the keyboard from it.
+                if (now is not null && remade.Contains(false))
+                {
+                    TakesOver(was, now, written[index]);
+                }
+                layer.Children.RemoveAt(control);
+            }
+            if (now is null)
+            {
+                continue;
+            }
+            HoldsItsValue(now, wanted[index]);
+            // §14.9.3: the name "shall be used in place of the actual field name when an
+            // interactive PDF processor identifies the field in a user-interface".
+            ToolTipService.SetToolTip(now, wanted[index].Shown);
+            AutomationProperties.SetName(TypedInto(now), wanted[index].Shown);
+            layer.Children.Insert(control, now);
+            control++;
         }
         Place(wanted, scale);
     }
+
+    // What the person had in the control that stood here, given to the one made in its place: the
+    // characters, the caret and the keyboard. The person did not leave the field, so the lost focus
+    // WinUI raises for the old one is no commit, which the mark on it says.
+    private static void TakesOver(FrameworkElement was, FrameworkElement now, Written? mine)
+    {
+        Control from = TypedInto(was);
+        Control into = TypedInto(now);
+        from.Tag = Replaced;
+        if (from is TextBox had && into is TextBox has && mine is not null)
+        {
+            mine.Text = had.Text;
+            has.Text = had.Text;
+            has.SelectionStart = had.SelectionStart;
+        }
+        else if (from is PasswordBox hidden && into is PasswordBox hides && mine is not null)
+        {
+            mine.Text = hidden.Password;
+            hides.Password = hidden.Password;
+        }
+        if (from.FocusState == FocusState.Unfocused)
+        {
+            return;
+        }
+        // A control takes the keyboard once it is in the tree and loaded, and not before.
+        void TakeIt(object sender, RoutedEventArgs loaded)
+        {
+            into.Loaded -= TakeIt;
+            into.Focus(FocusState.Programmatic);
+        }
+
+        into.Loaded += TakeIt;
+    }
+
+    // The control a person types into or chooses in, which a comb keeps under its cells.
+    private static Control TypedInto(FrameworkElement element) =>
+        element is CombBox comb ? comb.Box : (Control)element;
 
     /// <summary>
     /// Each placed control against the rectangle it was given, four logical pixels a control: the
@@ -204,6 +276,7 @@ internal sealed class PageControls
             Canvas.SetTop(element, top / scale);
             element.Width = (right - left) / scale;
             element.Height = (bottom - top) / scale;
+            (element as CombBox)?.Divide(right - left);
             Show(index, element, wanted[index]);
         }
         return true;
@@ -276,6 +349,12 @@ internal sealed class PageControls
     {
         bool holds = box.FocusState != FocusState.Unfocused;
         string shows = (holds ? field.Value : field.Displayed) ?? string.Empty;
+        if (box.AcceptsReturn)
+        {
+            // A XAML text box spells each line break a carriage return, whatever the file writes,
+            // and text spelled another way would be written back, caret and all, on every update.
+            shows = shows.ReplaceLineEndings("\r");
+        }
         if (box.Text != shows && written[index] is Written mine)
         {
             mine.Text = shows;
@@ -291,7 +370,7 @@ internal sealed class PageControls
         switch (field.Kind)
         {
             case Native.QUORRA_CONTROL_ENTRY when Has(field, Native.QUORRA_FIELD_PASSWORD):
-                return PasswordControl(field, readOnly);
+                return PasswordControl(index, field, readOnly);
             // ISO 32000-2 §12.7.5.3, Table 231 bit 25, may be set "only if the MaxLen entry is
             // present ... and if the Multiline, Password, and FileSelect flags are clear"; a field
             // that breaks the rule keeps its plain control (a password field took its own above).
@@ -370,34 +449,43 @@ internal sealed class PageControls
             TextWrapping = multiline ? TextWrapping.Wrap : TextWrapping.NoWrap,
             IsReadOnly = readOnly,
             IsSpellCheckEnabled = !Has(field, Native.QUORRA_FIELD_DO_NOT_SPELL_CHECK),
-            MaxLength = Length(field.MaxLength),
         };
         var mine = new Written();
         written[index] = mine;
         box.TextChanged += (_, _) =>
         {
-            if (box.Text != mine.Text)
+            if (box.Text == mine.Text)
             {
-                mine.Text = box.Text;
-                commits.Typed(Current(field), box.Text);
+                return;
+            }
+            string before = mine.Text ?? string.Empty;
+            (string kept, int caret) = TextLimits.Kept(before, box.Text, box.SelectionStart, field.MaxLength);
+            mine.Text = kept;
+            if (box.Text != kept)
+            {
+                box.Text = kept;
+                box.SelectionStart = caret;
+            }
+            if (kept != before)
+            {
+                commits.Typed(Current(field), kept);
             }
         };
-        // The keyboard leaving a single-line field is Table 197's /Bl, and Enter gives the keyboard
-        // back to the page, so the two end in one commit; a multi-line field's text is typed as it
-        // stands, as it is in viewer-qt.
-        if (!multiline)
-        {
-            box.LostFocus += (_, _) => commits.Finished(Current(field));
-            box.KeyDown += (_, pressed) => ToPageOnEnter(field, pressed);
-        }
+        // The keyboard leaving a field is Table 197's /Bl, and Enter gives the keyboard back to the
+        // page, so the two end in one commit; in a multi-line field Enter is a character, and
+        // Escape abandons what was typed as it does in one line (ADRs 2756, 9751).
+        box.LostFocus += (_, _) => Left(box, field);
+        box.KeyDown += (_, pressed) => ToPageOnEnter(field, pressed, multiline);
         return Fitted(box);
     }
 
     // Table 231 bit 14: "a secure password that should not be echoed visibly to the screen", which
     // is the platform's own secure entry.
-    private PasswordBox PasswordControl(Placed field, bool readOnly)
+    private PasswordBox PasswordControl(int index, Placed field, bool readOnly)
     {
-        var box = new PasswordBox { MaxLength = Length(field.MaxLength) };
+        var box = new PasswordBox { MaxLength = TextLimits.Units(string.Empty, field.MaxLength) };
+        var mine = new Written { Text = string.Empty };
+        written[index] = mine;
         // A PasswordBox has no read-only state, and this one is never written to (see Write), so
         // what is typed into a read-only one is taken back out and nothing is sent (ADR 8273).
         box.PasswordChanged += (_, _) =>
@@ -410,9 +498,24 @@ internal sealed class PageControls
                 }
                 return;
             }
-            commits.Typed(Current(field), box.Password);
+            if (box.Password == mine.Text)
+            {
+                return;
+            }
+            string before = mine.Text ?? string.Empty;
+            (string kept, _) = TextLimits.Kept(before, box.Password, box.Password.Length, field.MaxLength);
+            mine.Text = kept;
+            box.MaxLength = TextLimits.Units(kept, field.MaxLength);
+            if (box.Password != kept)
+            {
+                box.Password = kept;
+            }
+            if (kept != before)
+            {
+                commits.Typed(Current(field), kept);
+            }
         };
-        box.LostFocus += (_, _) => commits.Finished(Current(field));
+        box.LostFocus += (_, _) => Left(box, field);
         box.KeyDown += (_, pressed) => ToPageOnEnter(field, pressed);
         return Fitted(box);
     }
@@ -478,6 +581,15 @@ internal sealed class PageControls
             commits.Typed(Current(field), submitted.Text);
             commits.Entered(Current(field));
         };
+        // A choice whose Table 233 bit 27 is clear is committed when the field is left (ADR 2816),
+        // and WinUI raises the lost focus for the combo box's own list too, which is not leaving it.
+        combo.LostFocus += (_, _) =>
+        {
+            if (!combo.IsDropDownOpen)
+            {
+                Left(combo, field);
+            }
+        };
         return Fitted(combo);
     }
 
@@ -526,15 +638,38 @@ internal sealed class PageControls
                 commits.Chose(now, chosen);
             }
         };
+        list.LostFocus += (_, _) => Left(list, field);
         return Fitted(list);
+    }
+
+    // The keyboard left a control, which is Table 197's /Bl and the field's commit — unless it was
+    // taken by the control made in this one's place (ADR 9750).
+    private void Left(Control control, Placed field)
+    {
+        if (!ReferenceEquals(control.Tag, Replaced) && !HoldsTheKeyboard(control))
+        {
+            commits.Finished(Current(field));
+        }
+    }
+
+    // Whether the keyboard is in a control or in a part of it: a list's LostFocus is raised as the
+    // keyboard goes from one of its rows to the next.
+    private static bool HoldsTheKeyboard(Control control)
+    {
+        var at = control.XamlRoot is XamlRoot root ? FocusManager.GetFocusedElement(root) as DependencyObject : null;
+        while (at is not null && !ReferenceEquals(at, control))
+        {
+            at = VisualTreeHelper.GetParent(at);
+        }
+        return at is not null;
     }
 
     // Enter commits and Escape abandons what was typed, XFA 3.3 page 402's example of a value
     // "not committed"; either gives the keyboard back to the page, and the commit the control's
     // LostFocus then makes finds nothing typed (ADRs 2755, 2756).
-    private void ToPageOnEnter(Placed field, KeyRoutedEventArgs pressed)
+    private void ToPageOnEnter(Placed field, KeyRoutedEventArgs pressed, bool multiline = false)
     {
-        if (pressed.Key == VirtualKey.Enter)
+        if (pressed.Key == VirtualKey.Enter && !multiline)
         {
             pressed.Handled = true;
             commits.Entered(Current(field));
@@ -584,18 +719,44 @@ internal sealed class PageControls
     // combs". The page draws no widget under a delegated control, so the combs are this control's:
     // a cell for each position with a character centred in each, shown while the text box does not
     // hold the keyboard; while it does, the box's own text, which is what a person types into.
+    // Where the rectangle has less than a pixel for a position, the box is all there is (ADR 9753).
     private sealed class CombBox : Grid
     {
-        private readonly TextBlock[] cells;
+        private readonly uint count;
+        private readonly Brush? rule;
         private readonly Grid layout = new() { IsHitTestVisible = false };
+        private readonly Border outline;
+        private TextBlock[] cells = [];
 
         internal CombBox(TextBox box, uint count)
         {
             Box = box;
-            cells = new TextBlock[checked((int)count)];
-            Brush? rule = Application.Current.Resources.TryGetValue("TextControlForeground", out object? found)
+            this.count = count;
+            rule = Application.Current.Resources.TryGetValue("TextControlForeground", out object? found)
                 ? found as Brush
                 : null;
+            outline = new Border { BorderBrush = rule, BorderThickness = new Thickness(1), IsHitTestVisible = false };
+            Children.Add(box);
+            Children.Add(layout);
+            Children.Add(outline);
+            box.GotFocus += (_, _) => ShowCells();
+            box.LostFocus += (_, _) => ShowCells();
+            box.TextChanged += (_, _) => ShowCells();
+            ShowCells();
+        }
+
+        /// <summary>The combs made for a rectangle this many device pixels wide, or taken away where
+        /// it has no room for them; nothing where they stand as they should.</summary>
+        internal void Divide(double devicePixels)
+        {
+            bool divided = TextLimits.Divides(count, devicePixels);
+            if (divided == cells.Length > 0)
+            {
+                return;
+            }
+            layout.Children.Clear();
+            layout.ColumnDefinitions.Clear();
+            cells = divided ? new TextBlock[count] : [];
             for (int at = 0; at < cells.Length; at++)
             {
                 layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -614,13 +775,6 @@ internal sealed class PageControls
                 Grid.SetColumn(cell, at);
                 layout.Children.Add(cell);
             }
-            var outline = new Border { BorderBrush = rule, BorderThickness = new Thickness(1), IsHitTestVisible = false };
-            Children.Add(box);
-            Children.Add(layout);
-            Children.Add(outline);
-            box.GotFocus += (_, _) => ShowCells();
-            box.LostFocus += (_, _) => ShowCells();
-            box.TextChanged += (_, _) => ShowCells();
             ShowCells();
         }
 
@@ -630,7 +784,8 @@ internal sealed class PageControls
         /// <summary>The cells drawn from the box's text, or the box itself while it holds the keyboard.</summary>
         internal void ShowCells()
         {
-            bool holds = Box.FocusState != FocusState.Unfocused;
+            bool holds = cells.Length == 0 || Box.FocusState != FocusState.Unfocused;
+            outline.Visibility = cells.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
             Box.Opacity = holds ? 1 : 0;
             layout.Visibility = holds ? Visibility.Collapsed : Visibility.Visible;
             // A position holds one character as a reader sees one, which is a text element rather
@@ -661,7 +816,4 @@ internal sealed class PageControls
         }
         return -1;
     }
-
-    // Table 232's /MaxLen as a XAML control's MaxLength, where zero is no limit for both.
-    private static int Length(uint maxLength) => maxLength > int.MaxValue ? int.MaxValue : (int)maxLength;
 }

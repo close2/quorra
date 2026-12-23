@@ -157,12 +157,20 @@ fn a_yes_to_another_file_opens_it_in_the_tab_of_the_document_that_named_it() {
     let question = asked(&mut window);
     window.choose_document(1).expect("the second tab");
     window
+        .set_field_text("named", "typed".to_owned())
+        .expect("the second document's field");
+    window
         .answer_question(question, true)
         .expect("the first document's question waits");
     assert_eq!(window.state.documents.focused(), first, "the asker's tab");
     assert_eq!(pages(&window), 3, "the file beside the first document");
     window.choose_document(1).expect("the second tab");
     assert_eq!(pages(&window), 1, "the second document stands");
+    assert_eq!(value(&window).as_deref(), Some("typed"));
+    assert!(
+        window.state.showing.typed_paths.commit_all().is_empty(),
+        "its field was finished with as the first took the front (ADR 9752)"
+    );
     std::fs::remove_dir_all(&root).expect("the fixtures are removed");
 }
 

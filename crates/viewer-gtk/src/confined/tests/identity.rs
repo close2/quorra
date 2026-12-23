@@ -271,6 +271,39 @@ fn a_linked_file_that_fails_to_open_does_not_end_the_tab() {
     assert_eq!(filled(&linked.window.borrow()).as_deref(), Some("Grace"));
 }
 
+/// **A linked copy of a form has controls of its own** (§12.7.4.2: a field's name is its
+/// document's; ADR 9752): the two files have one field each, of one name over one object, so
+/// nothing the worker answers tells them apart, and the control placed for the first holds what
+/// was typed there. What was typed while the link's file was on its way was typed for the first.
+#[gtk4::test]
+fn a_linked_copy_of_a_form_has_controls_of_its_own() {
+    let linked = Linked::to("linked-copy", &a_form_linking_to("nowhere.pdf"));
+    let first = linked.window.borrow().placed[0].widget.clone();
+    linked.follow();
+    turn_until(&linked.window, "showed the linked file", |window| {
+        window.file.path() == linked.target
+    });
+    settled(&linked.window);
+    let second = linked.window.borrow().placed[0].widget.clone();
+    assert!(second != first, "the second file's own control");
+
+    let mut window = linked.window.borrow_mut();
+    window.worker.as_mut().expect("it is there").busy = true;
+    window.dispatch(Command::Edit(Edit::SetField {
+        field: QualifiedName::root("name"),
+        value: viewer_core::Entered::Text("Grace".to_owned()),
+    }));
+    assert_eq!(window.held.len(), 1, "it waits behind the batch");
+    // §12.6.4.4's embedded go-to: the worker's viewer opened a file this side was not asked for.
+    window.event(Event::Opened {
+        document: DOCUMENT,
+        pages: 1,
+    });
+    assert!(window.held.is_empty(), "{:?}", window.held);
+    assert!(window.placed[0].widget != second, "a control of its own");
+    window.worker.as_mut().expect("it is there").busy = false;
+}
+
 /// **A save after a link is the linked file's** (review 3170's C16): the update the worker writes
 /// extends the file the link opened (§7.5.6), so it is checked against those bytes and written
 /// beside that file.

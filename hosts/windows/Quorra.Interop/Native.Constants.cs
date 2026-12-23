@@ -466,6 +466,7 @@ internal static partial class Native
     internal const uint QUORRA_FIELD_MULTI_SELECT = 16384;
     internal const uint QUORRA_FIELD_COMMIT_ON_SEL = 32768;
     internal const uint QUORRA_FIELD_OBSCURED = 65536;
+    internal const uint QUORRA_FIELD_MAX_LEN = 131072;
 
     internal const uint QUORRA_DIMENSION_HORIZONTAL = 0;
     internal const uint QUORRA_DIMENSION_VERTICAL = 1;

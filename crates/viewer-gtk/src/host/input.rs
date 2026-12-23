@@ -3,7 +3,6 @@
 use std::cell::RefCell;
 
 use super::pictures::ShowsPictures;
-use std::collections::VecDeque;
 use std::rc::{Rc, Weak};
 
 use gtk4::glib;
@@ -325,12 +324,7 @@ impl Host {
             // message. One document is its own next, so the key is harmless before anything has
             // opened a second (ADR 1264).
             viewer_host::WindowAct::NextDocument => {
-                let next = self.state.documents.next_id();
-                let mut queue = VecDeque::new();
-                self.show_document(next, &mut queue, false);
-                if !queue.is_empty() {
-                    self.pump(queue);
-                }
+                self.go_to_document(self.state.documents.next_id());
             }
             viewer_host::WindowAct::CloseDocument => self.close_document(),
             viewer_host::WindowAct::OpenDocument => self.choose_a_document(),

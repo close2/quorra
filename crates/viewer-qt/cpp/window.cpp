@@ -257,6 +257,67 @@ void capInCharacters(QLineEdit* entry, int cap)
     }
 }
 
+/// `held` as a text editor holding it answers it.
+///
+/// `QTextDocument::toPlainText` spells every line break a line feed and a no-break space a space,
+/// and a value keeps the ones its file states, so the two are compared in the editor's spelling: a
+/// value written back because it differs takes the caret, the selection and the scrolling with it.
+QString asPlainText(QString held)
+{
+    held.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+    for (const QChar ends : {QChar(u'\r'), QChar(QChar::LineSeparator), QChar(QChar::ParagraphSeparator)}) {
+        held.replace(ends, QChar(u'\n'));
+    }
+    held.replace(QChar(QChar::Nbsp), QChar(u' '));
+    return held;
+}
+
+/// The line of text a control is typed into: the line edit itself, or an editable combo box's.
+QLineEdit* lineOf(QWidget* control)
+{
+    if (auto* combo = qobject_cast<QComboBox*>(control); combo != nullptr) {
+        return combo->lineEdit();
+    }
+    return qobject_cast<QLineEdit*>(control);
+}
+
+/// Shows `shows` in a line of text that shows something else.
+///
+/// Qt selects a line edit's whole text as a Tab gives it the keyboard; the characters that replace
+/// the displayed string keep that, and otherwise the caret is after them, where `setText` leaves it.
+void showTheLine(QLineEdit* line, const QString& shows, bool holds)
+{
+    if (line->text() == shows) {
+        return;
+    }
+    const bool whole = line->hasSelectedText() && line->selectedText() == line->text();
+    line->setText(shows);
+    if (holds && whole) {
+        line->selectAll();
+    }
+}
+
+/// Shows what a choice field holds in its combo box: the option at `row`, or none where `row` is -1.
+///
+/// ISO 32000-2 §12.7.5.4: "The default value of V is null , indicating that no item is currently
+/// selected", so none is written like any other answer. A box with Table 233 bit 19's text box shows
+/// `shows` in it, which need not be an option at all. That box is left alone while the person is
+/// typing what it shows: moving the index rewrites the text, and the caret and a completion's
+/// selection go with it (ADR 9749).
+void showTheChoice(QComboBox* combo, int row, const QString& shows, bool holds)
+{
+    QLineEdit* line = combo->lineEdit();
+    if (line != nullptr && holds && line->text() == shows) {
+        return;
+    }
+    if (combo->currentIndex() != row) {
+        combo->setCurrentIndex(row);
+    }
+    if (line != nullptr) {
+        showTheLine(line, shows, holds);
+    }
+}
+
 /// How many rows §12.3.3's `/Count` will open before the tree stops obeying it.
 ///
 /// The same bound `viewer-gtk` sets, and for the same reason: ISO 32000-2's own outline is nine
@@ -2976,16 +3037,15 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
         }
         return true;
     }
-    // A placed line edit takes Escape as a note's editor does, and abandons what was typed into
-    // its field; the keyboard then goes back to the page, and the commit the line edit makes as
-    // it loses it finds nothing typed (ADR 2756).
-    if (auto* line = qobject_cast<QLineEdit*>(watched);
-        line != nullptr && line->property("quorraControl").isValid()
+    // A placed text control takes Escape as a note's editor does, and abandons what was typed into
+    // its field; the keyboard then goes back to the page, and the commit the control makes as it
+    // loses it finds nothing typed (ADR 2756).
+    if (watched->property("quorraControl").isValid()
         && (event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress)
         && static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
         event->accept();
         if (event->type() == QEvent::KeyPress && !busy_) {
-            const auto index = static_cast<std::size_t>(line->property("quorraControl").toULongLong());
+            const auto index = static_cast<std::size_t>(watched->property("quorraControl").toULongLong());
             {
                 Busy guard(busy_);
                 host_->cancel_control(index);
@@ -2998,6 +3058,22 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
             });
         }
         return true;
+    }
+    // A control that says nothing of its own when the keyboard leaves it commits its field here:
+    // Table 197's /Bl for a focus Qt moved (ADR 1592), which is where a choice whose Table 233
+    // bit 27 is clear is committed too. Not for the keyboard going to its own list or its own
+    // menu, which comes back.
+    if (event->type() == QEvent::FocusOut && watched->property("quorraLeaves").toBool()
+        && static_cast<QFocusEvent*>(event)->reason() != Qt::PopupFocusReason) {
+        QWidget* left = static_cast<QWidget*>(watched);
+        // By parent, because `isAncestorOf` stops at a window and a popup is one.
+        const QObject* popup = QApplication::activePopupWidget();
+        while (popup != nullptr && popup != left) {
+            popup = popup->parent();
+        }
+        if (popup == nullptr) {
+            commitControl(left, false);
+        }
     }
     pointerThroughControl(watched, event);
     // A list box or a combo box moves its selection inside its own handling of an arrow, so the
@@ -3123,8 +3199,12 @@ void MainWindow::applyUpdates()
     if (update.panels) {
         rebuildPanels();
     }
+    // Taken whichever is done: a control that all of them are rebuilt with is not made again too.
+    const rust::Vec<std::uint32_t> again = host_->controls_made_again();
     if (update.controls) {
         rebuildControls();
+    } else if (!again.empty()) {
+        makeControlsAgain(again);
     }
     if (update.frame) {
         showFrame();
@@ -3859,25 +3939,12 @@ void MainWindow::commitsWhenFinished(QLineEdit* entry, std::size_t index)
     // `editingFinished` is Enter or the keyboard leaving the control: ISO 32000-2 Table 231 bit 13
     // keeps a single-line field's text to one line, so Enter is the commit rather than a
     // character, and the keyboard leaving is Table 197's /Bl for a focus Qt moved. Qt emits it
-    // while this window is busy whenever a tab hands the keyboard to the next control, so the
-    // commit then waits for the event loop rather than being lost.
-    connect(entry, &QLineEdit::editingFinished, this, [this, index] {
+    // while this window is busy whenever a tab hands the keyboard to the next control, and
+    // `commitControl` waits then.
+    connect(entry, &QLineEdit::editingFinished, this, [this, entry] {
         const bool enter = enterPressed_;
         enterPressed_ = false;
-        if (busy_) {
-            QTimer::singleShot(0, this, [this, index, enter] {
-                if (busy_) {
-                    return;
-                }
-                Busy guard(busy_);
-                host_->commit_control(index, enter);
-                applyUpdates();
-            });
-            return;
-        }
-        Busy guard(busy_);
-        host_->commit_control(index, enter);
-        applyUpdates();
+        commitControl(entry, enter);
     });
     // Escape in the line edit abandons what was typed — XFA 3.3 page 402's example of a value
     // "not committed" — which `eventFilter` takes before the window's own binding of the key, by
@@ -3895,6 +3962,29 @@ void MainWindow::commitsWhenFinished(QLineEdit* entry, std::size_t index)
             }
         });
     });
+}
+
+void MainWindow::commitControl(QPointer<QWidget> typedInto, bool enter, int after)
+{
+    if (busy_) {
+        // Asked again rather than dropped: the host may be in use for as long as a dialogue is up.
+        QTimer::singleShot(after, this, [this, typedInto, enter] {
+            commitControl(typedInto, enter, kAskAgainMs);
+        });
+        return;
+    }
+    // By the control and not by the index it had: while the commit waited, the controls may have
+    // become another page's, and the index another field's.
+    const auto at = std::find_if(controls_.begin(), controls_.end(), [&typedInto](QWidget* control) {
+        return !typedInto.isNull()
+            && (control == typedInto.data() || control->isAncestorOf(typedInto.data()));
+    });
+    if (at == controls_.end()) {
+        return;
+    }
+    Busy guard(busy_);
+    host_->commit_control(static_cast<std::size_t>(std::distance(controls_.begin(), at)), enter);
+    applyUpdates();
 }
 
 bool MainWindow::chooseFileInto(QPointer<QLineEdit> entry)
@@ -3928,259 +4018,346 @@ void MainWindow::rebuildControls()
 
     const rust::Vec<QtControl> wanted = host_->controls();
     for (std::size_t index = 0; index < wanted.size(); ++index) {
-        const QtControl& control = wanted[index];
-        QWidget* widget = nullptr;
-        switch (control.kind) {
-        case 0: { // §12.7.5.3's single-line text field
-            auto* entry = new QLineEdit(page_);
-            capInCharacters(entry, control.max_len);
-            // `textEdited` rather than `textChanged`: Qt emits the first only for what a person
-            // typed, so writing the field's own value back cannot look like a second keystroke.
-            // That is one flag `viewer-gtk` needs and this host does not — GTK4's `Entry` has no
-            // signal that distinguishes the two.
-            connect(entry, &QLineEdit::textEdited, this, [this, index](const QString& typed) {
-                if (busy_) {
-                    return;
-                }
-                Busy guard(busy_);
-                const QByteArray utf8 = typed.toUtf8();
-                host_->set_control(index, rust::Str(utf8.constData(), static_cast<std::size_t>(utf8.size())));
-                applyUpdates();
-            });
-            commitsWhenFinished(entry, index);
-            // ISO 32000-2 12.7.5.3, Table 231 bit 21: the text "represents the pathname of a
-            // file whose contents shall be submitted as the value of the field". So the control
-            // stays an entry holding a path, and this only fills it in and commits it: a
-            // chooser's answer is a commit in itself, and the file is read at the commit as a
-            // typed path's is (viewer_host::TypedPaths, ADR 3041). An action inside the
-            // line edit rather than a button beside it, because the widget's rectangle is the
-            // document's own (12.5.2) and a second control would be this window resizing what
-            // the file sized.
-            if (control.choose_file) {
-                QAction* choose = entry->addAction(
-                    QIcon::fromTheme(QStringLiteral("document-open")),
-                    QLineEdit::TrailingPosition);
-                choose->setToolTip(plainTip(QStringLiteral("Choose the file this field submits")));
-                connect(choose, &QAction::triggered, this, [this, entry] { chooseFileInto(entry); });
-            }
-            widget = entry;
-            break;
+        if (QWidget* widget = makeControl(index, wanted[index]); widget != nullptr) {
+            controls_.push_back(widget);
         }
-        case 1: { // Table 231 bit 13: "the field may contain multiple lines of text"
-            auto* entry = new QPlainTextEdit(page_);
-            const int cap = control.max_len;
-            connect(entry, &QPlainTextEdit::textChanged, this, [this, index, entry, cap] {
-                if (busy_ || writing_) {
-                    return;
-                }
-                Busy guard(busy_);
-                // ISO 32000-2 12.7.5.3, Table 232's MaxLen: "The maximum length of the field's
-                // text, in characters", which no flag exempts a multiline field from. A
-                // QPlainTextEdit has no length property, so the characters past the limit that
-                // this change put in front of the cursor are taken out again before the field
-                // hears of it; under `busy_`, so the removal is not a second change (ADR 2816).
-                // Where the cursor has fewer characters before it than the excess, the rest
-                // comes off the end, so the cap holds whatever the change was.
-                if (cap >= 0) {
-                    QTextCursor cursor = entry->textCursor();
-                    for (int pass = 0; pass < 2; ++pass) {
-                        const qsizetype excess = entry->toPlainText().toUcs4().size() - cap;
-                        if (excess <= 0) {
-                            break;
-                        }
-                        if (pass == 1) {
-                            cursor.movePosition(QTextCursor::End);
-                        }
-                        cursor.clearSelection();
-                        cursor.movePosition(QTextCursor::PreviousCharacter, QTextCursor::KeepAnchor,
-                            static_cast<int>(std::min<qsizetype>(excess, cursor.position())));
-                        cursor.removeSelectedText();
-                    }
-                    entry->setTextCursor(cursor);
-                }
-                const QByteArray utf8 = entry->toPlainText().toUtf8();
-                host_->set_control(index, rust::Str(utf8.constData(), static_cast<std::size_t>(utf8.size())));
-                applyUpdates();
-            });
-            widget = entry;
-            break;
-        }
-        case 2: { // Table 231 bit 14: "a secure password that should not be echoed visibly"
-            // Qt's answer is an echo mode on the ordinary entry where GTK4 has a control of its
-            // own. Either way it is the platform's own secure entry, which is what the flag asks
-            // for — and it is the one control whose value this host never writes back, because
-            // `Answer::Field` answers a password field with bullets (ADR 0244 finding 3).
-            auto* entry = new QLineEdit(page_);
-            entry->setEchoMode(QLineEdit::Password);
-            capInCharacters(entry, control.max_len);
-            connect(entry, &QLineEdit::textEdited, this, [this, index](const QString& typed) {
-                if (busy_) {
-                    return;
-                }
-                Busy guard(busy_);
-                const QByteArray utf8 = typed.toUtf8();
-                host_->set_control(index, rust::Str(utf8.constData(), static_cast<std::size_t>(utf8.size())));
-                applyUpdates();
-            });
-            commitsWhenFinished(entry, index);
-            widget = entry;
-            break;
-        }
-        case 3:   // §12.7.5.2.3's check box
-        case 4: { // §12.7.5.2.4's radio button
-            QAbstractButton* button = control.kind == 3 ? static_cast<QAbstractButton*>(new QCheckBox(page_))
-                                                        : static_cast<QAbstractButton*>(new QRadioButton(page_));
-            button->setParent(page_);
-            // Qt would put every radio button of one parent into one exclusive group, which is not
-            // §12.7.5.2.4's grouping: a PDF's set is the widgets of one *field*, and two fields'
-            // buttons on one page are two sets. So exclusivity is off and the clause's own rule —
-            // `/V` names the on state, Table 229 bit 15 decides what a second click does — is
-            // enforced where it belongs, on the Rust side.
-            button->setAutoExclusive(false);
-            connect(button, &QAbstractButton::toggled, this, [this, index](bool on) {
-                if (busy_ || writing_) {
-                    return;
-                }
-                Busy guard(busy_);
-                host_->toggle_control(index, on);
-                applyUpdates();
-            });
-            widget = button;
-            break;
-        }
-        case 6: { // Table 233 bit 18 set: a combo box
-            // Its list is asked for at `showPopup` and displayed at the core's grant, because XFA
-            // 3.3 page 392's `preOpen` runs in between (ADR 2791).
-            auto* combo = new DropDown(
-                page_,
-                [this, index] {
-                    host_->opening_list(index);
-                    applyUpdates();
-                },
-                [this, index] {
-                    host_->opened_list(index);
-                    applyUpdates();
-                });
-            for (const rust::String& option : host_->control_options(index)) {
-                combo->addItem(text(option));
-            }
-            // Bit 19: "the combo box shall include an editable text box as well as a drop-down
-            // list; if clear, it shall include only a drop-down list". One property here because
-            // Qt has one widget for both halves.
-            combo->setEditable(control.editable);
-            // The text box commits as a line edit's does — Enter, and the keyboard leaving it —
-            // because what is typed there is characters held until the commit, and the field's
-            // Table 199 /K in its commit form and /V wait for that moment (ADRs 1592, 1617).
-            if (control.editable && combo->lineEdit() != nullptr) {
-                commitsWhenFinished(combo->lineEdit(), index);
-            }
-            connect(combo, &QComboBox::currentTextChanged, this, [this, index, combo](const QString& chosen) {
-                if (busy_ || writing_) {
-                    return;
-                }
-                Busy guard(busy_);
-                // A closed combo box takes the arrows as a new value (ADR 1786).
-                const bool arrows = arrowKey_;
-                if (arrows) {
-                    keys(true);
-                }
-                // An editable combo box's text need not be one of Table 234's options at all —
-                // bit 19 lets "the user … type a value other than the predefined choices" — so
-                // that one sends characters and a plain drop-down sends the position it picked.
-                if (combo->isEditable() || combo->currentIndex() < 0) {
-                    const QByteArray utf8 = chosen.toUtf8();
-                    host_->set_control(index, rust::Str(utf8.constData(), static_cast<std::size_t>(utf8.size())));
-                } else {
-                    const std::uint32_t one = static_cast<std::uint32_t>(combo->currentIndex());
-                    host_->choose_control(index, rust::Slice<const std::uint32_t>(&one, 1));
-                }
-                if (arrows) {
-                    keys(false);
-                }
-                applyUpdates();
-            });
-            widget = combo;
-            break;
-        }
-        case 7: { // Table 233 bit 18 clear: a list box
-            auto* list = new QListWidget(page_);
-            for (const rust::String& option : host_->control_options(index)) {
-                list->addItem(text(option));
-            }
-            // Table 233 bit 22: "(PDF 1.4) If set, more than one of the field's option items may
-            // be selected simultaneously; if clear, at most one item shall be selected." The
-            // edit vocabulary carries a set of values, so this flag decides the selection mode
-            // (ADR 0248).
-            list->setSelectionMode(control.multi ? QAbstractItemView::ExtendedSelection
-                                                 : QAbstractItemView::SingleSelection);
-            // Table 234's `/TI`, "the index in the Opt array of the first option visible in the
-            // list": where a scrollable list *starts*, which is not where the selection is. The
-            // page's own appearance has obeyed it since ADR 0407, and a control placed over that
-            // picture showing a different first row is the same disagreement a mark would be.
-            if (const int top = static_cast<int>(control.top); top > 0 && top < list->count()) {
-                list->scrollToItem(list->item(top), QAbstractItemView::PositionAtTop);
-            }
-            connect(list, &QListWidget::itemSelectionChanged, this, [this, index, list] {
-                if (busy_ || writing_) {
-                    return;
-                }
-                Busy guard(busy_);
-                // The rows themselves, ascending, which is the order Table 234's `/I` wants and
-                // the order `QListWidget::selectedIndexes` does not promise.
-                std::vector<std::uint32_t> chosen;
-                for (int row = 0; row < list->count(); ++row) {
-                    if (list->item(row)->isSelected()) {
-                        chosen.push_back(static_cast<std::uint32_t>(row));
-                    }
-                }
-                // Table 199's /K runs when a person "modifies the selection in a scrollable list
-                // box", and reads whether an arrow made it as Adobe's event.keyDown (ADR 1786).
-                const bool arrows = arrowKey_;
-                if (arrows) {
-                    keys(true);
-                }
-                host_->choose_control(index, rust::Slice<const std::uint32_t>(chosen.data(), chosen.size()));
-                if (arrows) {
-                    keys(false);
-                }
-                applyUpdates();
-            });
-            widget = list;
-            break;
-        }
-        default:
-            // §12.7.5.5's signature and Table 226's absent `/FT` never reach here — the Rust side
-            // places no control for either — and a number this host does not know is said rather
-            // than drawn as something else.
-            host_->note("a control kind this window has no widget for was skipped");
-            break;
-        }
-        if (widget == nullptr) {
-            continue;
-        }
-        // Table 227 bit 1: "the field shall not be modified by the user". The platform's own way
-        // of saying so, rather than a refusal after the fact.
-        widget->setEnabled(!control.read_only);
-        // The name is made when it is shown (ADR 4762): `eventFilter` asks the host for it as the
-        // pointer rests on the control, and `nameControls` while an assistive technology is
-        // listening. A field's name joins every ancestor's, so text made for every control here
-        // held `d²/2` partial names for a chain `d` deep.
-        if (control.named) {
-            widget->setProperty("quorraNamed", QVariant::fromValue(static_cast<qulonglong>(index)));
-        }
-        widget->show();
-        // The control and every widget it is built of: an editable combo box takes a press in its
-        // own line edit, which the box never sees.
-        widget->installEventFilter(this);
-        for (QWidget* inner : widget->findChildren<QWidget*>()) {
-            inner->installEventFilter(this);
-        }
-        controls_.push_back(widget);
     }
     if (QAccessible::isActive()) {
         nameControls();
     }
     host_->note("controls rebuilt");
+}
+
+QWidget* MainWindow::makeControl(std::size_t index, const QtControl& control)
+{
+    QWidget* widget = nullptr;
+    switch (control.kind) {
+    case 0: { // §12.7.5.3's single-line text field
+        auto* entry = new QLineEdit(page_);
+        capInCharacters(entry, control.max_len);
+        // `textEdited` rather than `textChanged`: Qt emits the first only for what a person
+        // typed, so writing the field's own value back cannot look like a second keystroke.
+        // That is one flag `viewer-gtk` needs and this host does not — GTK4's `Entry` has no
+        // signal that distinguishes the two.
+        connect(entry, &QLineEdit::textEdited, this, [this, index](const QString& typed) {
+            if (busy_) {
+                return;
+            }
+            Busy guard(busy_);
+            const QByteArray utf8 = typed.toUtf8();
+            host_->set_control(index, rust::Str(utf8.constData(), static_cast<std::size_t>(utf8.size())));
+            applyUpdates();
+        });
+        commitsWhenFinished(entry, index);
+        // ISO 32000-2 12.7.5.3, Table 231 bit 21: the text "represents the pathname of a
+        // file whose contents shall be submitted as the value of the field". So the control
+        // stays an entry holding a path, and this only fills it in and commits it: a
+        // chooser's answer is a commit in itself, and the file is read at the commit as a
+        // typed path's is (viewer_host::TypedPaths, ADR 3041). An action inside the
+        // line edit rather than a button beside it, because the widget's rectangle is the
+        // document's own (12.5.2) and a second control would be this window resizing what
+        // the file sized.
+        if (control.choose_file) {
+            QAction* choose = entry->addAction(
+                QIcon::fromTheme(QStringLiteral("document-open")),
+                QLineEdit::TrailingPosition);
+            choose->setToolTip(plainTip(QStringLiteral("Choose the file this field submits")));
+            connect(choose, &QAction::triggered, this, [this, entry] { chooseFileInto(entry); });
+        }
+        widget = entry;
+        break;
+    }
+    case 1: { // Table 231 bit 13: "the field may contain multiple lines of text"
+        auto* entry = new QPlainTextEdit(page_);
+        const int cap = control.max_len;
+        connect(entry, &QPlainTextEdit::textChanged, this, [this, index, entry, cap] {
+            if (busy_ || writing_) {
+                return;
+            }
+            Busy guard(busy_);
+            // ISO 32000-2 12.7.5.3, Table 232's MaxLen: "The maximum length of the field's
+            // text, in characters", which no flag exempts a multiline field from. A
+            // QPlainTextEdit has no length property, so the characters past the limit that
+            // this change put in front of the cursor are taken out again before the field
+            // hears of it; under `busy_`, so the removal is not a second change (ADR 2816).
+            // Where the cursor has fewer characters before it than the excess, the rest
+            // comes off the end, so the cap holds whatever the change was.
+            if (cap >= 0) {
+                QTextCursor cursor = entry->textCursor();
+                for (int pass = 0; pass < 2; ++pass) {
+                    const qsizetype excess = entry->toPlainText().toUcs4().size() - cap;
+                    if (excess <= 0) {
+                        break;
+                    }
+                    if (pass == 1) {
+                        cursor.movePosition(QTextCursor::End);
+                    }
+                    cursor.clearSelection();
+                    cursor.movePosition(QTextCursor::PreviousCharacter, QTextCursor::KeepAnchor,
+                        static_cast<int>(std::min<qsizetype>(excess, cursor.position())));
+                    cursor.removeSelectedText();
+                }
+                entry->setTextCursor(cursor);
+            }
+            const QByteArray utf8 = entry->toPlainText().toUtf8();
+            host_->set_control(index, rust::Str(utf8.constData(), static_cast<std::size_t>(utf8.size())));
+            applyUpdates();
+        });
+        // Escape and the keyboard leaving it are this window's to hear (`eventFilter`): a
+        // QPlainTextEdit has no `editingFinished`.
+        entry->setProperty("quorraControl", QVariant::fromValue(static_cast<qulonglong>(index)));
+        entry->setProperty("quorraLeaves", true);
+        widget = entry;
+        break;
+    }
+    case 2: { // Table 231 bit 14: "a secure password that should not be echoed visibly"
+        // Qt's answer is an echo mode on the ordinary entry where GTK4 has a control of its
+        // own. Either way it is the platform's own secure entry, which is what the flag asks
+        // for — and it is the one control whose value this host never writes back, because
+        // `Answer::Field` answers a password field with bullets (ADR 0244 finding 3).
+        auto* entry = new QLineEdit(page_);
+        entry->setEchoMode(QLineEdit::Password);
+        capInCharacters(entry, control.max_len);
+        connect(entry, &QLineEdit::textEdited, this, [this, index](const QString& typed) {
+            if (busy_) {
+                return;
+            }
+            Busy guard(busy_);
+            const QByteArray utf8 = typed.toUtf8();
+            host_->set_control(index, rust::Str(utf8.constData(), static_cast<std::size_t>(utf8.size())));
+            applyUpdates();
+        });
+        commitsWhenFinished(entry, index);
+        widget = entry;
+        break;
+    }
+    case 3:   // §12.7.5.2.3's check box
+    case 4: { // §12.7.5.2.4's radio button
+        QAbstractButton* button = control.kind == 3 ? static_cast<QAbstractButton*>(new QCheckBox(page_))
+                                                    : static_cast<QAbstractButton*>(new QRadioButton(page_));
+        button->setParent(page_);
+        // Qt would put every radio button of one parent into one exclusive group, which is not
+        // §12.7.5.2.4's grouping: a PDF's set is the widgets of one *field*, and two fields'
+        // buttons on one page are two sets. So exclusivity is off and the clause's own rule —
+        // `/V` names the on state, Table 229 bit 15 decides what a second click does — is
+        // enforced where it belongs, on the Rust side.
+        button->setAutoExclusive(false);
+        connect(button, &QAbstractButton::toggled, this, [this, index](bool on) {
+            if (busy_ || writing_) {
+                return;
+            }
+            Busy guard(busy_);
+            host_->toggle_control(index, on);
+            applyUpdates();
+        });
+        widget = button;
+        break;
+    }
+    case 6: { // Table 233 bit 18 set: a combo box
+        // Its list is asked for at `showPopup` and displayed at the core's grant, because XFA
+        // 3.3 page 392's `preOpen` runs in between (ADR 2791).
+        auto* combo = new DropDown(
+            page_,
+            [this, index] {
+                host_->opening_list(index);
+                applyUpdates();
+            },
+            [this, index] {
+                host_->opened_list(index);
+                applyUpdates();
+            });
+        for (const rust::String& option : host_->control_options(index)) {
+            combo->addItem(text(option));
+        }
+        // Qt makes the first item added to an empty box the current one, and the field may hold
+        // none: `placeControls` writes the one it holds.
+        combo->setCurrentIndex(-1);
+        // Bit 19: "the combo box shall include an editable text box as well as a drop-down
+        // list; if clear, it shall include only a drop-down list". One property here because
+        // Qt has one widget for both halves.
+        combo->setEditable(control.editable);
+        // The text box commits as a line edit's does — Enter, and the keyboard leaving it —
+        // because what is typed there is characters held until the commit, and the field's
+        // Table 199 /K in its commit form and /V wait for that moment (ADRs 1592, 1617).
+        if (control.editable && combo->lineEdit() != nullptr) {
+            commitsWhenFinished(combo->lineEdit(), index);
+        }
+        // The list is Table 234's /Opt and nothing else: Qt's own policy adds what is typed
+        // before an Enter to it.
+        combo->setInsertPolicy(QComboBox::NoInsert);
+        const auto changed = [this](const std::function<void()>& tell) {
+            if (busy_ || writing_) {
+                return;
+            }
+            Busy guard(busy_);
+            // A closed combo box takes the arrows as a new value (ADR 1786).
+            const bool arrows = arrowKey_;
+            if (arrows) {
+                keys(true);
+            }
+            tell();
+            if (arrows) {
+                keys(false);
+            }
+            applyUpdates();
+        };
+        // An editable combo box's text need not be one of Table 234's options at all — bit 19
+        // lets "the user … type a value other than the predefined choices" — so that one sends
+        // characters and a plain drop-down sends the position it picked. The position and not
+        // the text is what is listened to there: two options may have one label, and the first
+        // may have an empty one, which is the text of a box with nothing chosen.
+        if (control.editable) {
+            connect(combo, &QComboBox::currentTextChanged, this, [this, index, changed](const QString& typed) {
+                changed([this, index, &typed] {
+                    const QByteArray utf8 = typed.toUtf8();
+                    host_->set_control(index, rust::Str(utf8.constData(), static_cast<std::size_t>(utf8.size())));
+                });
+            });
+        } else {
+            connect(combo, &QComboBox::currentIndexChanged, this, [this, index, changed](int row) {
+                if (row < 0) {
+                    return;
+                }
+                changed([this, index, row] {
+                    const std::uint32_t one = static_cast<std::uint32_t>(row);
+                    host_->choose_control(index, rust::Slice<const std::uint32_t>(&one, 1));
+                });
+            });
+        }
+        // The text box says when it is left, and a plain drop-down does not.
+        combo->setProperty("quorraLeaves", !control.editable);
+        widget = combo;
+        break;
+    }
+    case 7: { // Table 233 bit 18 clear: a list box
+        auto* list = new QListWidget(page_);
+        for (const rust::String& option : host_->control_options(index)) {
+            list->addItem(text(option));
+        }
+        // Table 233 bit 22: "(PDF 1.4) If set, more than one of the field's option items may
+        // be selected simultaneously; if clear, at most one item shall be selected." The
+        // edit vocabulary carries a set of values, so this flag decides the selection mode
+        // (ADR 0248).
+        list->setSelectionMode(control.multi ? QAbstractItemView::ExtendedSelection
+                                             : QAbstractItemView::SingleSelection);
+        // Table 234's `/TI`, "the index in the Opt array of the first option visible in the
+        // list": where a scrollable list *starts*, which is not where the selection is. The
+        // page's own appearance has obeyed it since ADR 0407, and a control placed over that
+        // picture showing a different first row is the same disagreement a mark would be.
+        if (const int top = static_cast<int>(control.top); top > 0 && top < list->count()) {
+            list->scrollToItem(list->item(top), QAbstractItemView::PositionAtTop);
+        }
+        connect(list, &QListWidget::itemSelectionChanged, this, [this, index, list] {
+            if (busy_ || writing_) {
+                return;
+            }
+            Busy guard(busy_);
+            // The rows themselves, ascending, which is the order Table 234's `/I` wants and
+            // the order `QListWidget::selectedIndexes` does not promise.
+            std::vector<std::uint32_t> chosen;
+            for (int row = 0; row < list->count(); ++row) {
+                if (list->item(row)->isSelected()) {
+                    chosen.push_back(static_cast<std::uint32_t>(row));
+                }
+            }
+            // Table 199's /K runs when a person "modifies the selection in a scrollable list
+            // box", and reads whether an arrow made it as Adobe's event.keyDown (ADR 1786).
+            const bool arrows = arrowKey_;
+            if (arrows) {
+                keys(true);
+            }
+            host_->choose_control(index, rust::Slice<const std::uint32_t>(chosen.data(), chosen.size()));
+            if (arrows) {
+                keys(false);
+            }
+            applyUpdates();
+        });
+        list->setProperty("quorraLeaves", true);
+        widget = list;
+        break;
+    }
+    default:
+        // §12.7.5.5's signature and Table 226's absent `/FT` never reach here — the Rust side
+        // places no control for either — and a number this host does not know is said rather
+        // than drawn as something else.
+        host_->note("a control kind this window has no widget for was skipped");
+        break;
+    }
+    if (widget == nullptr) {
+        return nullptr;
+    }
+    // Table 227 bit 1: "the field shall not be modified by the user". The platform's own way
+    // of saying so, rather than a refusal after the fact.
+    widget->setEnabled(!control.read_only);
+    // The name is made when it is shown (ADR 4762): `eventFilter` asks the host for it as the
+    // pointer rests on the control, and `nameControls` while an assistive technology is
+    // listening. A field's name joins every ancestor's, so text made for every control here
+    // held `d²/2` partial names for a chain `d` deep.
+    if (control.named) {
+        widget->setProperty("quorraNamed", QVariant::fromValue(static_cast<qulonglong>(index)));
+    }
+    widget->show();
+    // The control and every widget it is built of: an editable combo box takes a press in its
+    // own line edit, which the box never sees.
+    widget->installEventFilter(this);
+    for (QWidget* inner : widget->findChildren<QWidget*>()) {
+        inner->installEventFilter(this);
+    }
+    return widget;
+}
+
+void MainWindow::makeControlsAgain(const rust::Vec<std::uint32_t>& places)
+{
+    const rust::Vec<QtControl> wanted = host_->controls();
+    if (wanted.size() != controls_.size()) {
+        rebuildControls();
+        return;
+    }
+    for (const std::uint32_t place : places) {
+        const auto index = static_cast<std::size_t>(place);
+        QWidget* was = index < controls_.size() ? controls_[index] : nullptr;
+        QWidget* now = was != nullptr ? makeControl(index, wanted[index]) : nullptr;
+        if (now == nullptr) {
+            continue;
+        }
+        controls_[index] = now;
+        // The person did not leave the field, so the old control says nothing more: not that the
+        // keyboard left it, which is a commit, and not what it is made to show from here on. It may
+        // be the one whose signal this runs in, so it is deleted when that has returned.
+        const bool holds = was->hasFocus() || was->isAncestorOf(QApplication::focusWidget());
+        was->removeEventFilter(this);
+        was->disconnect(this);
+        for (QWidget* inner : was->findChildren<QWidget*>()) {
+            inner->removeEventFilter(this);
+            inner->disconnect(this);
+        }
+        now->setGeometry(was->geometry());
+        now->stackUnder(was);
+        // The half-typed characters and the caret. `placeControls` writes the field's value
+        // afterwards, except into a password field, whose answer is no characters.
+        writing_ = true;
+        if (QLineEdit *from = lineOf(was), *into = lineOf(now); from != nullptr && into != nullptr) {
+            into->setText(from->text());
+            into->setCursorPosition(from->cursorPosition());
+        }
+        if (auto *from = qobject_cast<QPlainTextEdit*>(was), *into = qobject_cast<QPlainTextEdit*>(now);
+            from != nullptr && into != nullptr) {
+            into->setPlainText(from->toPlainText());
+            QTextCursor caret = into->textCursor();
+            caret.setPosition(from->textCursor().position());
+            into->setTextCursor(caret);
+        }
+        writing_ = false;
+        if (holds) {
+            // A control that a script made read-only takes no keyboard, and the page then has it.
+            (now->isEnabled() ? now : static_cast<QWidget*>(page_))->setFocus(Qt::OtherFocusReason);
+        }
+        was->hide();
+        was->deleteLater();
+    }
+    if (QAccessible::isActive()) {
+        nameControls();
+    }
 }
 
 void MainWindow::nameControls()
@@ -4343,9 +4520,7 @@ void MainWindow::styleNote(const QtPopup& window)
     // The spans are positions of the text the window answers, so they are set only over that
     // text; and the faces are the window's, sized at the resolution it draws them at.
     std::vector<NoteFaces::Span> spans;
-    // The editor's plain text spells every line break a line feed (`QTextDocument::toPlainText`).
-    QString answered = text(window.text);
-    answered.replace(QStringLiteral("\r\n"), QStringLiteral("\n")).replace(u'\r', u'\n');
+    const QString answered = asPlainText(text(window.text));
     const bool same = noteEditor_->toPlainText() == answered;
     const qreal pixelsPerPoint = noteEditor_->logicalDpiX() / 72.0;
     for (const QtNoteSpan& span : window.spans) {
@@ -4423,6 +4598,12 @@ void MainWindow::placeControls()
         // so rather than this switch leaving the password entry out: Table 231 bit 14's field
         // answers with bullets, and writing those back would send them as the next value.
         if (control.obscured) {
+            // The echo of nothing is a value the control can show: a password field reset or undone
+            // to nothing empties its control (ADR 9749).
+            if (auto* entry = qobject_cast<QLineEdit*>(widget);
+                entry != nullptr && control.value.empty() && !entry->text().isEmpty()) {
+                entry->setText(QString());
+            }
             continue;
         }
         const QString value = text(control.value);
@@ -4433,21 +4614,19 @@ void MainWindow::placeControls()
         const QString shows = holds ? value : text(control.displayed);
         switch (control.kind) {
         case 0:
-            if (auto* entry = qobject_cast<QLineEdit*>(widget); entry != nullptr && entry->text() != shows) {
-                // Qt selects a line edit's whole text as a Tab gives it the keyboard; the
-                // characters that replace the displayed string keep that, and otherwise the caret
-                // is after them, where `setText` leaves it.
-                const bool whole = entry->hasSelectedText() && entry->selectedText() == entry->text();
-                entry->setText(shows);
-                if (holds && whole) {
-                    entry->selectAll();
-                }
+            if (auto* entry = qobject_cast<QLineEdit*>(widget); entry != nullptr) {
+                showTheLine(entry, shows, holds);
             }
             break;
         case 1:
             if (auto* entry = qobject_cast<QPlainTextEdit*>(widget);
-                entry != nullptr && entry->toPlainText() != shows) {
+                entry != nullptr && entry->toPlainText() != asPlainText(shows)) {
+                const int caret = entry->textCursor().position();
                 entry->setPlainText(shows);
+                QTextCursor put = entry->textCursor();
+                put.movePosition(QTextCursor::End);
+                put.setPosition(std::min(caret, put.position()));
+                entry->setTextCursor(put);
             }
             break;
         case 3:
@@ -4459,9 +4638,7 @@ void MainWindow::placeControls()
         case 6:
             if (auto* combo = qobject_cast<QComboBox*>(widget); combo != nullptr) {
                 const rust::Vec<std::uint32_t> chosen = host_->control_selection(index);
-                if (!chosen.empty()) {
-                    combo->setCurrentIndex(static_cast<int>(chosen[0]));
-                }
+                showTheChoice(combo, chosen.empty() ? -1 : static_cast<int>(chosen[0]), shows, holds);
             }
             break;
         case 7:
@@ -5152,6 +5329,196 @@ rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen)
         fail(QStringLiteral("the chooser was not answered after its field was destroyed"));
     } else if (wrote) {
         fail(QStringLiteral("the chooser wrote into a field destroyed while it was open"));
+    }
+    return failed;
+}
+
+rust::Vec<rust::String> form_checks(rust::Box<Host> host)
+{
+    // Offscreen, as `window_checks` is. The form is `window_checks.rs`'s `choices_form`, and the
+    // numbers below are its fields' places in the page's /Annots.
+    qputenv("QT_QPA_PLATFORM", "offscreen");
+    qunsetenv("QT_QPA_PLATFORMTHEME");
+    static char program[] = "pdf-viewer-qt-checks";
+    static char* argv[] = {program, nullptr};
+    static int argc = 1;
+    QApplication app(argc, argv);
+
+    rust::Vec<rust::String> failed;
+    const auto fail = [&failed](const QString& sentence) {
+        const QByteArray utf8 = sentence.toUtf8();
+        failed.push_back(rust::String(utf8.constData(), static_cast<std::size_t>(utf8.size())));
+    };
+    const auto turn = [](int milliseconds) {
+        QEventLoop loop;
+        QTimer::singleShot(milliseconds, &loop, &QEventLoop::quit);
+        loop.exec();
+    };
+
+    MainWindow window(std::move(host));
+    window.show();
+    window.activateWindow();
+    constexpr std::size_t fields = 7;
+    for (int look = 0; look < 250 && window.controls_.size() != fields; ++look) {
+        turn(20);
+    }
+    if (window.controls_.size() != fields) {
+        fail(QStringLiteral("%1 controls stand over the form").arg(window.controls_.size()));
+        return failed;
+    }
+    const auto held = [&window](std::size_t at) { return text(window.host_->controls()[at].value); };
+    const auto undo = [&window] {
+        Busy guard(window.busy_);
+        window.host_->key_at(static_cast<unsigned int>(Qt::Key_Z), false, false, 0, 0);
+        window.applyUpdates();
+    };
+
+    // 3206-W21, 3215-A02: a drop-down whose field holds nothing shows nothing; its first option can
+    // be chosen; and an undo of that choice shows nothing again.
+    auto* country = qobject_cast<QComboBox*>(window.controls_[0]);
+    auto* city = qobject_cast<QComboBox*>(window.controls_[1]);
+    auto* title = qobject_cast<QComboBox*>(window.controls_[2]);
+    if (country == nullptr || city == nullptr || title == nullptr || city->lineEdit() == nullptr) {
+        fail(QStringLiteral("the form's combo boxes are not combo boxes"));
+        return failed;
+    }
+    if (country->currentIndex() != -1 || !country->currentText().isEmpty()) {
+        fail(QStringLiteral("a drop-down of no value shows \"%1\", option %2")
+                 .arg(country->currentText())
+                 .arg(country->currentIndex()));
+    }
+    country->setCurrentIndex(0);
+    if (held(0) != QStringLiteral("a")) {
+        fail(QStringLiteral("the first option chosen left the field holding \"%1\"").arg(held(0)));
+    }
+    undo();
+    if (!held(0).isEmpty() || country->currentIndex() != -1) {
+        fail(QStringLiteral("the choice undone, the field holds \"%1\" and the drop-down shows option %2")
+                 .arg(held(0))
+                 .arg(country->currentIndex()));
+    }
+
+    // Table 233 bit 19: a value that is no option is the box's text, and what is typed there does
+    // not become an option of the list.
+    if (city->currentIndex() != -1 || city->currentText() != QStringLiteral("z")) {
+        fail(QStringLiteral("an editable box holding z shows \"%1\", option %2")
+                 .arg(city->currentText())
+                 .arg(city->currentIndex()));
+    }
+    city->setCurrentIndex(0);
+    if (held(1) != QStringLiteral("a")) {
+        fail(QStringLiteral("the editable box's first option left the field holding \"%1\"").arg(held(1)));
+    }
+    QLineEdit* line = city->lineEdit();
+    city->setFocus();
+    turn(20);
+    if (!line->hasFocus()) {
+        fail(QStringLiteral("the offscreen window gave its text box no keyboard, so typing was not checked"));
+    } else {
+        line->setCursorPosition(0);
+        line->insert(QStringLiteral("x"));
+        if (held(1) != QStringLiteral("xa") || line->cursorPosition() != 1) {
+            fail(QStringLiteral("x typed before a: the field holds \"%1\" and the caret is at %2")
+                     .arg(held(1))
+                     .arg(line->cursorPosition()));
+        }
+        // 3215-A06: made again under the person's hands, as it is when a script rewrites its
+        // options, the box keeps the characters, the caret and the keyboard, and the one beside it
+        // is not touched.
+        rust::Vec<std::uint32_t> one;
+        one.push_back(1);
+        {
+            Busy guard(window.busy_);
+            window.makeControlsAgain(one);
+            window.placeControls();
+        }
+        turn(20);
+        auto* made = qobject_cast<QComboBox*>(window.controls_[1]);
+        if (made == nullptr || made == city || window.controls_[0] != country) {
+            fail(QStringLiteral("not the one control asked for was made again"));
+            return failed;
+        }
+        city = made;
+        line = city->lineEdit();
+        if (line->text() != QStringLiteral("xa") || line->cursorPosition() != 1 || !line->hasFocus()) {
+            fail(QStringLiteral("the box made again holds \"%1\", its caret at %2, the keyboard %3")
+                     .arg(line->text())
+                     .arg(line->cursorPosition())
+                     .arg(line->hasFocus() ? QStringLiteral("there") : QStringLiteral("elsewhere")));
+        }
+        QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier, QStringLiteral("\r"));
+        QCoreApplication::sendEvent(line, &enter);
+        turn(20);
+        if (city->count() != 2) {
+            fail(QStringLiteral("Enter after typing left %1 options in the list").arg(city->count()));
+        }
+    }
+
+    // 3206-W24: a value whose lines a producer ended with carriage returns is what the editor
+    // already shows, so an update leaves the caret where the person put it.
+    auto* lines = qobject_cast<QPlainTextEdit*>(window.controls_[6]);
+    if (lines == nullptr) {
+        fail(QStringLiteral("the multi-line field's control is not a QPlainTextEdit"));
+        return failed;
+    }
+    QTextCursor caret = lines->textCursor();
+    caret.setPosition(5);
+    lines->setTextCursor(caret);
+    window.placeControls();
+    if (lines->textCursor().position() != 5) {
+        fail(QStringLiteral("an update moved the caret from 5 to %1").arg(lines->textCursor().position()));
+    }
+
+    // 3206-W25: each control that is left for the window's own furniture commits its field, whose
+    // validation refuses a value outside 5 to 10 and puts the 5 back.
+    auto* memo = qobject_cast<QPlainTextEdit*>(window.controls_[3]);
+    auto* drop = qobject_cast<QComboBox*>(window.controls_[4]);
+    auto* list = qobject_cast<QListWidget*>(window.controls_[5]);
+    if (memo == nullptr || drop == nullptr || list == nullptr) {
+        fail(QStringLiteral("the validated fields' controls are not the kinds they were written as"));
+        return failed;
+    }
+    window.find_->show();
+    const auto holds = [&window, &held](std::size_t at) {
+        const rust::Vec<std::uint32_t> chosen = window.host_->control_selection(at);
+        return at == 5 ? (chosen.size() == 1 && chosen[0] == 0) : held(at) == QStringLiteral("5");
+    };
+    const auto leaves = [&](std::size_t at, const QString& what, const std::function<void()>& change) {
+        window.controls_[at]->setFocus();
+        turn(20);
+        change();
+        if (holds(at)) {
+            fail(QStringLiteral("a change to %1 did not reach its field").arg(what));
+        }
+        window.needle_->setFocus();
+        turn(20);
+        if (!holds(at)) {
+            fail(QStringLiteral("%1 left for the find bar did not commit: it holds \"%2\"").arg(what, held(at)));
+        }
+    };
+    leaves(3, QStringLiteral("a multi-line field"), [memo] { memo->setPlainText(QStringLiteral("1")); });
+    leaves(4, QStringLiteral("a drop-down"), [drop] { drop->setCurrentIndex(2); });
+    leaves(5, QStringLiteral("a list"), [list] { list->setCurrentRow(2); });
+
+    // ADR 2756: Escape abandons what was typed, in a text of several lines as in one.
+    memo->setFocus();
+    turn(20);
+    memo->setPlainText(QStringLiteral("7"));
+    QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+    QCoreApplication::sendEvent(memo, &escape);
+    turn(20);
+    if (!holds(3) || memo->hasFocus()) {
+        fail(QStringLiteral("Escape left the multi-line field holding \"%1\", the keyboard %2")
+                 .arg(held(3))
+                 .arg(memo->hasFocus() ? QStringLiteral("still in it") : QStringLiteral("on the page")));
+    }
+
+    // Two options of one text differ in their place, and the text of an unanswered box is empty: an
+    // option with an empty label is chosen all the same.
+    title->setCurrentIndex(0);
+    const rust::Vec<std::uint32_t> chosen = window.host_->control_selection(2);
+    if (chosen.size() != 1 || chosen[0] != 0) {
+        fail(QStringLiteral("an option with an empty label was chosen and the field took nothing"));
     }
     return failed;
 }

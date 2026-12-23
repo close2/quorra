@@ -75,6 +75,9 @@ pub const FLAG_COMMIT_ON_SELECTION: u32 = 1 << 15;
 /// password control would send those bullets as the next value, which is the bug ADR 0247 found in
 /// `viewer-ui` and the reason `ShownValue` carries the flag beside the string it describes.
 pub const FLAG_OBSCURED: u32 = 1 << 16;
+/// Table 232: the field states a `/MaxLen`, which may be zero and is a limit then as well (ADR
+/// 2816); [`Form::limits`] answers zero both for that and for no limit.
+pub const FLAG_MAX_LEN: u32 = 1 << 17;
 
 /// Where one widget of a field sits, and whether it is on.
 ///
@@ -280,8 +283,9 @@ impl Form {
 
     /// Table 232's `/MaxLen` and Table 231 bit 25's cell count, zero where the field states none.
     ///
-    /// Zero rather than a sentinel because both are lengths and neither may be zero: Table 231
-    /// bit 25 is permitted only where `/MaxLen` "is present", and a comb of no cells is not a comb.
+    /// A `/MaxLen` of zero is stated by [`FLAG_MAX_LEN`] and answered as the zero it is. A comb of
+    /// no cells is not a comb, so zero cells need no flag. Both are the file's own numbers, which
+    /// bound the text and not what a caller allocates (ADR 9753).
     ///
     /// # Errors
     ///
@@ -525,6 +529,7 @@ fn flags_of(field: &FormField) -> u32 {
             set(FLAG_DO_NOT_SPELL_CHECK, text.do_not_spell_check);
             set(FLAG_DO_NOT_SCROLL, text.do_not_scroll);
             set(FLAG_COMB, text.comb.is_some());
+            set(FLAG_MAX_LEN, text.max_len.is_some());
             set(FLAG_RICH_TEXT, text.rich_text);
         }
         pdf_model::form::Control::Choice(choice) => {

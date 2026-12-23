@@ -9,6 +9,7 @@ use viewer_core::{Answer, Command, Entered, FormField, Query};
 use crate::controls::FieldChange;
 use pdf_model::view::QualifiedName;
 use viewer_host::ControlFit;
+use viewer_host::form::Remake;
 use viewer_host::trace::Topic;
 
 use crate::controls;
@@ -44,10 +45,11 @@ impl Host {
 
     /// §12.7's controls, built once and moved thereafter.
     ///
-    /// Rebuilt only when the set of fields and widgets on the page changes or another file takes
-    /// the front, because rebuilding
-    /// takes the keyboard away from whatever a person is typing into and the page moves under
-    /// them on every scroll.
+    /// All of them are built again only when the set of fields and widgets on the page changes or
+    /// another file takes the front, because that takes the keyboard away from whatever a person
+    /// is typing into and the page moves under them on every scroll. A control whose own field was
+    /// changed under it — a script's options, flag or limit — is made again where it stands
+    /// (ADR 9750).
     pub(super) fn place_fields(&mut self, fields: &[FormField]) {
         let scale = self.scale;
         let described = self
@@ -57,7 +59,15 @@ impl Host {
         let sitting = Some(self.state.showing.sitting());
         let another = sitting != self.placed_in && !self.placed.is_empty();
         self.placed_in = sitting;
-        if described != self.placed_described || another || controls::stale(&self.placed, fields) {
+        let remade = if described != self.placed_described || another {
+            Remake::Everything
+        } else {
+            controls::stale(&self.placed, fields)
+        };
+        if let Remake::These(places) = &remade {
+            self.make_again(fields, places, described);
+        }
+        if remade == Remake::Everything {
             self.placed_described = described;
             for placed in self.placed.drain(..) {
                 self.ui.fixed.remove(&placed.widget);
@@ -82,10 +92,36 @@ impl Host {
             &self.placed,
             fields,
             (scale, focused.as_ref()),
+            // The viewer is in this process, so its answer holds every change made here.
+            &[],
             &self.suppress,
             |widget, (x, y)| fixed.move_(widget, x, y),
         );
         self.report_fit(&fit);
+    }
+
+    /// Makes the controls at these places again, each where it stood, the keyboard and the
+    /// half-typed characters going to the new one where the old one had them (ADR 9750).
+    fn make_again(&mut self, fields: &[FormField], places: &[usize], described: bool) {
+        let change = self.field_sink();
+        let focused = GtkWindowExt::focus(&self.ui.window);
+        for place in places {
+            let made = controls::build_at(fields, *place, described, &self.suppress, &change);
+            let (Some(standing), Some(made)) = (self.placed.get_mut(*place), made) else {
+                continue;
+            };
+            let was = std::mem::replace(standing, made).widget;
+            let now = &standing.widget;
+            self.ui.fixed.put(now, 0.0, 0.0);
+            // In the old one's turn of the drawing order and of GTK's Tab.
+            now.insert_after(&self.ui.fixed, Some(&was));
+            controls::takes_over(&was, now, focused.as_ref(), &self.suppress);
+            self.ui.fixed.remove(&was);
+        }
+        self.state.trace.say(
+            Topic::Panel,
+            format_args!("{} control(s) made again where they stood", places.len()),
+        );
     }
 
     /// What the controls' minimum sizes say about the magnification, said once per placement.
@@ -155,10 +191,21 @@ impl Host {
     /// A change names its field by the field tree's link, and the command it sends carries that
     /// link on to the core, so that no name's text is made for anything a person did (ADRs 4762,
     /// 4933).
+    ///
+    /// The name is that of the document the control was placed for. A control taken off the window
+    /// loses the keyboard and says so from the idle queue, when another document may be in front
+    /// with a field of the same name, so what a control has to say of a field is heard only while
+    /// its document is there; the typing in it was committed as it was left (ADR 9752).
     fn field_sink(&self) -> Rc<dyn Fn(FieldChange)> {
         let me = self.me.clone();
+        let sitting = self.state.showing.sitting();
         Rc::new(move |change| {
             with(&me, |host| match change {
+                FieldChange::Set { .. }
+                | FieldChange::Commit { .. }
+                | FieldChange::Cancel { .. }
+                | FieldChange::ListShown { .. }
+                    if host.state.showing.sitting() != sitting => {}
                 FieldChange::Set { field, value } => {
                     if let Entered::Chosen(chosen) = &value {
                         host.state.trace.say(

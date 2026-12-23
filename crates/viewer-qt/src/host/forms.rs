@@ -3,7 +3,7 @@
 
 use viewer_core::{Answer, Command, Edit, Entered, FormField, Query};
 use viewer_host::ControlFit;
-use viewer_host::form::{ControlKind, control_kind};
+use viewer_host::form::{Built, ControlKind, control_kind};
 use viewer_host::trace::Topic;
 
 use crate::bridge::ffi::{QtControl, QtMeasure, QtQuad};
@@ -42,13 +42,8 @@ pub(super) struct Placement {
     read_only: bool,
     /// Table 227 bit 2, which the control's name is shown with.
     required: bool,
-}
-
-impl Placement {
-    /// What identifies this control between two frames: the field's name and its widget.
-    pub(super) fn key(&self) -> (pdf_model::view::QualifiedName, pdf_syntax::ObjectId) {
-        (self.name.qualified.clone(), self.annotation)
-    }
+    /// What the control was made from, which decides whether the next frame keeps it (ADR 9750).
+    pub(super) built: Built,
 }
 
 impl Host {
@@ -162,6 +157,7 @@ impl Host {
         };
         let field = placed.name.qualified.clone();
         let commits = placed.commit_on_selection;
+        let kind = placed.kind.clone();
         let chosen: Vec<usize> = chosen
             .iter()
             .filter_map(|index| usize::try_from(*index).ok())
@@ -170,10 +166,12 @@ impl Host {
             Topic::Panel,
             format_args!("{field}: option(s) {chosen:?} of Table 234's /Opt selected"),
         );
-        self.dispatch(Command::Edit(Edit::SetField {
-            field: field.clone(),
-            value: Entered::Chosen(chosen),
-        }));
+        let edit =
+            self.state
+                .showing
+                .typed_paths
+                .typed(Some(&kind), &field, Entered::Chosen(chosen));
+        self.dispatch(Command::Edit(edit));
         // ISO 32000-2 §12.7.5.4, Table 233 bit 27:
         //
         // > If this flag is on, then processing does not wait for leaving the field action to
@@ -183,10 +181,14 @@ impl Host {
         // changing of this data", which is the one `Command::CommitField` runs; with the bit clear
         // the selection waits for the field to be left, as typed text does (ADR 2816).
         if commits {
-            self.dispatch(Command::CommitField {
-                field,
-                by: viewer_core::Committing::Unstated,
-            });
+            let commit = self.state.showing.typed_paths.commit(
+                Some(&kind),
+                &field,
+                viewer_core::Committing::Unstated,
+            );
+            for command in commit.commands {
+                self.dispatch(command);
+            }
         }
     }
 
@@ -354,6 +356,11 @@ impl Host {
         controls
     }
 
+    /// The controls to make again where they stand, answered once (ADR 9750).
+    pub(crate) fn controls_made_again(&mut self) -> Vec<u32> {
+        std::mem::take(&mut self.remade)
+    }
+
     /// §14.9.3's name of control `index` and Table 227 bit 2 beside it, as the window shows it on
     /// a control: its tooltip, and the name an assistive technology reads.
     ///
@@ -457,6 +464,7 @@ pub(super) fn placement(
     match kind {
         kind if !kind.is_placed() => None,
         _ => Some(Placement {
+            built: Built::of(field, widget)?,
             name: field.name.clone(),
             annotation: widget.annotation,
             kind: kind.clone(),
