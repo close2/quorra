@@ -1,0 +1,99 @@
+[
+ {
+  "id": "3257-C01",
+  "kind": "security: work not charged to its bound",
+  "severity": "medium",
+  "principle": "CLAUDE.md principle 3: \"Explicit memory and time budgets guard against decompression bombs, xref cycles, and pathological content\"; ADR 9862, which charges a string decoded for each field that names it as a copy",
+  "summary": "Round 3244 charges a field's /RV to the FDF file's copy allowance after decoding it, by the length of the text that is left. Section 7.9.2.2.2's language escape sequences are taken out of that text, so a text made of nothing else is charged nothing, and the allowance is never cut. Up to 65 536 fields of one small FDF file may name one such stream of some megabytes, and each decodes it again: minutes to hours of work with no bound named. The same order lets one /RV build its whole text, up to the document's stream limit, before it is refused as larger than this reader copies. The names of an /APRef are decoded before they are charged in the same way.",
+  "code": [
+   "crates/pdf-model/src/forms_data.rs:1799-1826 (rich_value: decoded, then charged by text.len())",
+   "crates/pdf-model/src/forms_data.rs:1833-1846 (page_reference: the same order)",
+   "crates/pdf-model/src/forms_data.rs:131 (MAX_FIELDS, 65536)",
+   "crates/pdf-model/src/variable_text.rs:4234-4252 (value_text, stated_text: decoded_stream_data, no bound but the document's)",
+   "crates/pdf-syntax/src/text_string.rs:209 (without_language_escapes)"
+  ],
+  "source": "ISO 32000-2 7.9.2.2.2 as text_string.rs reads it: an escape sequence carries no character to display. charge_text in the same file charges bytes \"about to be decoded\", which is the order wanted here.",
+  "failing_test": "crates/pdf-model/tests/hostile_forms.rs, a sixth case beside those of `copies_of_one_object_are_charged_element_by_element`: 1000 fields `<< /T (x) /RV 3 0 R >>`, object 3 a stream of the UTF-8 byte order mark and one megabyte of `ESC en ESC` (/FlateDecode makes the file small). Expected: the cut `model/fdf-copied-bytes`, named once, with every field listed. Today no cut is recorded.",
+  "change": "Charge the bytes the text is decoded from before turning them to text: a string's own length, and a stream decoded with `decoded_within` to no more than the allowance has left. Do the same for the strings of a named page reference.",
+  "fix_group": "F1: crates/pdf-model/src/forms_data.rs, crates/pdf-model/src/variable_text.rs, crates/pdf-model/src/named_page.rs, crates/pdf-model/tests/hostile_forms.rs",
+  "execution": "Nothing was built or run; the evidence is the code read at the lines given.",
+  "remaining": "The time was not measured. A stream the decode memo keeps is not inflated again, but its text is decoded again for each field."
+ },
+ {
+  "id": "3257-C02",
+  "kind": "security: quadratic cost on a hostile file",
+  "severity": "medium",
+  "principle": "CLAUDE.md principle 3: \"Explicit memory and time budgets guard against decompression bombs, xref cycles, and pathological content\"",
+  "summary": "New in round 3244. Every reply asks `has_its_own_window` of what it answers, and for a file attachment that answer decodes the attachment's whole /Contents (and, where that is empty, its /RC) into a new string only to learn whether it is empty. Ten thousand replies to one attachment with a megabyte of /Contents decode ten gigabytes each time the page's windows are asked for, which the GTK, Qt and C interface windows do on a refresh. The file is small once compressed, no bound is named, and the window does not answer meanwhile. Before the round the question compared names only.",
+  "code": [
+   "crates/pdf-model/src/popup.rs:672-693 (has_its_own_window, has_words)",
+   "crates/pdf-model/src/popup.rs:620-649 (thread_window: asked for each reply and each hop)",
+   "crates/pdf-model/src/popup.rs:653-663 (primary_with_its_own_window: asked for each subordinate)",
+   "crates/pdf-model/src/popup.rs:1129-1140, 1236-1241 (rich_text, text: a new string each)",
+   "crates/viewer-ffi/src/window/shown.rs:353 (Query::Popups on a refresh)"
+  ],
+  "source": "The function it replaced, `states_its_own_window`, read no text. ADR 9866 states one answer for the window, the thread and the group, and says nothing of its price.",
+  "failing_test": "crates/pdf-model/tests/hostile_walks.rs, in a child with counted bounds: a page of one /FileAttachment with 1 MiB of /Contents and 10 000 /Text replies (/IRT naming it, no /Popup), asked for `popup::popups` once. Expected: inside the bounds. A case with the words in an /RC stream belongs beside it.",
+  "change": "Remember the answer per annotation for the length of one `popups` call, so that each annotation is asked once.",
+  "fix_group": "F2: crates/pdf-model/src/popup.rs, crates/pdf-model/tests/hostile_walks.rs",
+  "execution": "Nothing was built or run; the evidence is the code read at the lines given.",
+  "remaining": "The time was not measured."
+ },
+ {
+  "id": "3257-C03",
+  "kind": "correctness: an allowed act that does nothing",
+  "severity": "low",
+  "principle": "ADR 9789, decision 2: \"An act drawn on the page brings its document to the front first\", a field's list among them",
+  "summary": "In quorra's own window a list held for the person's answer is not shown where another document came to the front meanwhile, for instance a file dropped on the window while the question stood. `show_document` and `opened_beside` put the keyboard away before they park the document, which forgets the list that was asked for. The yes brings the document back to the front, `list_opens` finds nothing asked for, and the core is told the list was displayed: no list, and no word about it. A second press opens it. GTK, Qt and the C interface look the field up after their own refresh and show the list.",
+  "code": [
+   "crates/viewer-ui/src/bin/quorra/app.rs:1398-1405 (put_the_keyboard_away: list_asked = None)",
+   "crates/viewer-ui/src/bin/quorra/app.rs:1433-1438, 1595-1597 (called before park)",
+   "crates/viewer-ui/src/bin/quorra/dispatch.rs:1179-1187 (Event::ListOpens)",
+   "crates/viewer-ui/src/bin/quorra/typing/choices.rs:63-73 (list_opens)"
+  ],
+  "source": "ADR 9789 counts \"a held field's list\" among what it mends; `Showing` has a place for `list_asked`, which is always empty when it is parked this way.",
+  "failing_test": "crates/viewer-ui/src/bin/quorra/window/headless.rs: a form with a drop-down, filling in at the ask level; press the drop-down, open a second document, answer yes. Expected: the first document in front and `choosing` naming the field. Today `choosing` is None.",
+  "change": "Leave a list that waits for an answer with its document when it is parked, and forget it where the file is replaced.",
+  "fix_group": "F3: crates/viewer-ui/src/bin/quorra/{app,arrivals,dispatch,presentation}.rs, crates/viewer-ui/src/bin/quorra/typing/choices.rs, crates/viewer-ui/src/bin/quorra/window/headless.rs, crates/viewer-ui/src/bin/quorra/window/headless/replaced_file.rs",
+  "execution": "Nothing was built or run; the evidence is the code read at the lines given.",
+  "remaining": "None."
+ },
+ {
+  "id": "3257-C04",
+  "kind": "correctness: a rule one window does not keep",
+  "severity": "low",
+  "principle": "ADR 9789, decision 3: \"An answer that would bring a document to the front waits for a standing print\", \"as a tab chosen or a file arriving does (ADR 4363)\"",
+  "summary": "In quorra's own window a file that arrives during a print does not wait. A file dropped on the window, or the next of several named, is opened at once and takes the front. The job then asks the core for its next page, is answered for the document now in front, which is not printing, and stops with nothing sent. Nothing wrong is printed, and the job is lost. `NativeWindow::open_the_next` holds an arrival until the job is over; round 3230 made answers wait here and left the arrivals.",
+  "code": [
+   "crates/viewer-ui/src/bin/quorra/arrivals.rs:45-57, 102-132 (dropped, open_the_next: `printing` is not asked)",
+   "crates/viewer-host/src/native_window.rs:3503-3509 (the shared window's check)",
+   "crates/viewer-ui/src/bin/quorra/printer.rs:136-150 (the next page asked of the document in front)",
+   "crates/viewer-ui/src/bin/quorra/dispatch.rs:1494-1501 (the answers that do wait)"
+  ],
+  "source": "Older than round 3230: ADR 4363 was written when this window had a preview and no printer, and ADR 8998 gave it one.",
+  "failing_test": "crates/viewer-ui/src/bin/quorra/window/headless.rs, beside `the_grant_opens_the_print_panel_which_takes_the_keys_until_escape`: with a print standing, name a second file and call `open_the_next`. Expected: the first document in front and the file waiting; after the print has ended, the second document open.",
+  "change": "Return from `open_the_next` while a print stands, and open what waited after `answer_what_waited_for_the_print` has run.",
+  "fix_group": "F3: crates/viewer-ui/src/bin/quorra/{app,arrivals,dispatch,presentation}.rs, crates/viewer-ui/src/bin/quorra/typing/choices.rs, crates/viewer-ui/src/bin/quorra/window/headless.rs, crates/viewer-ui/src/bin/quorra/window/headless/replaced_file.rs",
+  "execution": "Nothing was built or run; the evidence is the code read at the lines given.",
+  "remaining": "Whether the plain preview, with no job, should hold an arrival too is the fix round's to decide; the shared window holds it for any print standing."
+ },
+ {
+  "id": "3257-C05",
+  "kind": "correctness: a yes kept past its file",
+  "severity": "low",
+  "principle": "ADR 9837: a question goes with the file that raised it; ADR 9789, decision 3",
+  "summary": "New in round 3230. In quorra's own window a yes given during a print is kept, and nothing withdraws it where the file that asked is replaced in its tab before the print ends. `follow_the_files` goes through the card that is up and the cards that wait, not the answers kept, and `carry_out` asks at most whether the tab is still open. A yes to one file's full screen can so present the file that took its place. The shared window asks `lost_its_asker` when it takes the answer up.",
+  "code": [
+   "crates/viewer-ui/src/bin/quorra/presentation.rs:112-137 (follow_the_files)",
+   "crates/viewer-ui/src/bin/quorra/dispatch.rs:1494-1514 (kept, and carried out)",
+   "crates/viewer-ui/src/bin/quorra/dispatch.rs:1704-1716 (full screen: is_open alone)",
+   "crates/viewer-host/src/native_window/requests.rs:291-296 (the shared window's check)"
+  ],
+  "source": "The two windows are said to ask the one rule (ADR 9789); `Pending::goes_with` is that rule here and is not asked of the kept answers.",
+  "failing_test": "crates/viewer-ui/src/bin/quorra/window/headless/replaced_file.rs is the neighbour: keep a yes to full screen while a print stands, replace the file in its tab, end the print. Expected: the window is not presenting, and the note of a withdrawn question is said.",
+  "change": "Withdraw kept answers in `follow_the_files` by `goes_with`, and count them in its note.",
+  "fix_group": "F3: crates/viewer-ui/src/bin/quorra/{app,arrivals,dispatch,presentation}.rs, crates/viewer-ui/src/bin/quorra/typing/choices.rs, crates/viewer-ui/src/bin/quorra/window/headless.rs, crates/viewer-ui/src/bin/quorra/window/headless/replaced_file.rs",
+  "execution": "Nothing was built or run; the evidence is the code read at the lines given.",
+  "remaining": "None."
+ }
+]
