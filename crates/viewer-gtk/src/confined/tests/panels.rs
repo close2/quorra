@@ -444,3 +444,51 @@ fn files_that_have_the_whole_window_give_the_page_back_when_put_away() {
     assert!(!page(&window.borrow()));
     let _ = std::fs::remove_file(&document);
 }
+
+/// A page turn that moves the files list builds that panel and leaves the outline the reader
+/// scrolled and opened: the outline's list is the widget it was (ADR 9827).
+#[gtk4::test]
+fn a_page_turn_that_moves_the_files_leaves_the_outline_alone() {
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R /Outlines 5 0 R >>",
+        "<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Annots [7 0 R] >>",
+        "<< /Type /Outlines /First 6 0 R /Last 6 0 R /Count 1 >>",
+        "<< /Title (Closing) /Parent 5 0 R /Dest [4 0 R /Fit] >>",
+        "<< /Type /Annot /Subtype /FileAttachment /Rect [20 20 40 40] /F 4 /FS 8 0 R >>",
+        "<< /Type /Filespec /F (notes.txt) /UF (notes.txt) /EF << /F 9 0 R >> >>",
+        "<< /Type /EmbeddedFile /Length 5 >>\nstream\nhello\nendstream",
+    ]
+    .map(str::to_owned);
+    let path = written("panels-files", &a_document(&objects, None));
+    let window = super::a_window(&path);
+    window.borrow_mut().toggle_panels();
+    turn_until(&window, "built the panels", |window| {
+        window.side.built.is_some()
+    });
+    let lists = |window: &crate::confined::ConfinedWindow| {
+        [Tab::Contents, Tab::Files].map(|tab| {
+            let at = SHOWN.iter().position(|shown| *shown == tab);
+            at.and_then(|at| window.side.slots.get(at))
+                .and_then(WidgetExt::first_child)
+                .expect("a built panel has its list")
+        })
+    };
+    let before = lists(&window.borrow());
+
+    window
+        .borrow_mut()
+        .dispatch(Command::GoTo(viewer_core::PageTarget::Next));
+    turn_until(&window, "listed page two's file", |window| {
+        window
+            .side
+            .files
+            .as_ref()
+            .is_some_and(|(rows, _)| rows.iter().any(|row| row.label.contains("notes.txt")))
+    });
+    let after = lists(&window.borrow());
+    assert_eq!(after[0], before[0], "the outline is left as it was");
+    assert_ne!(after[1], before[1], "the files list is another");
+    let _ = std::fs::remove_file(&path);
+}

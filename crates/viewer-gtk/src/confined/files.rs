@@ -221,10 +221,11 @@ impl ConfinedWindow {
                             return;
                         };
                         let mut this = this.borrow_mut();
+                        if !this.still_asks(asker) {
+                            return;
+                        }
                         if proceed {
-                            if this.still_asks(asker) {
-                                this.supply_remote(wanted, &name, &path, None);
-                            }
+                            this.supply_remote(wanted, &name, &path, None);
                         } else {
                             this.say(&viewer_host::remote_declined(purpose, &name));
                             this.dispatch(wanted.supplied(None));
@@ -365,10 +366,11 @@ impl ConfinedWindow {
                             return;
                         };
                         let mut this = this.borrow_mut();
+                        if !this.still_asks(asker) {
+                            return;
+                        }
                         if proceed {
-                            if this.still_asks(asker) {
-                                this.start_fetch(wanted, url.clone(), None);
-                            }
+                            this.start_fetch(wanted, url.clone(), None);
                         } else {
                             this.say(&viewer_host::fetch_note(
                                 &url,
@@ -491,10 +493,11 @@ impl ConfinedWindow {
                             return;
                         };
                         let mut this = this.borrow_mut();
+                        if !this.still_asks(asker) {
+                            return;
+                        }
                         if proceed {
-                            if this.still_asks(asker) {
-                                this.read_and_supply(wanted, &name);
-                            }
+                            this.read_and_supply(wanted, &name);
                         } else {
                             this.say(&viewer_host::policy::import_declined(&name));
                             this.dispatch(wanted.supplied(None));

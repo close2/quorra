@@ -56,7 +56,7 @@ impl Viewer {
         let attachments = before || files_among(open);
         super::editing::say_the_mark(id, open, events);
         if attachments {
-            events.push(Event::AttachmentsChanged { document: id });
+            super::editing::say_the_files_moved(id, open, events);
         }
     }
 

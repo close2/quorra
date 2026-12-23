@@ -194,6 +194,22 @@ impl FileBytes {
         )))
     }
 
+    /// What the file system says now of the open file, or `None` for bytes held in memory.
+    ///
+    /// Of the file this handle has open, whatever stands at its path since. It is a system call the
+    /// confined worker's filter does not admit, and for a host alone: one that opens a path a
+    /// second time asks it of both handles to tell whether the file is the one it was.
+    ///
+    /// # Errors
+    ///
+    /// The file system's.
+    pub fn metadata(&self) -> io::Result<Option<std::fs::Metadata>> {
+        match &self.0 {
+            Held::OnDisk(on_disk, _) => on_disk.file.metadata().map(Some),
+            Held::Owned(_) | Held::Shared(_) => Ok(None),
+        }
+    }
+
     /// The first `length` bytes of this file, held as a file of their own.
     ///
     /// **§7.5.6 is what makes this meaningful rather than a slice:**

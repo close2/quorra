@@ -28,4 +28,5 @@ deferred page left GTK's print operation waiting for ever, and one closed over a
 ## What stays open
 
 Keeping the edits across a worker's death is C06's other half: the log would have to live on the window's side and be
-replayed into the next worker. Nothing here stands in its way.
+replayed into the next worker. Nothing here stands in its way. ADR 9821 does it: *lost* is now what is said of edits that
+could not be made again.

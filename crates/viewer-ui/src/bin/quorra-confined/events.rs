@@ -41,6 +41,9 @@ impl Host {
         if self.stopped.is_some() {
             return;
         }
+        let Some(command) = self.kept.goes_first(command) else {
+            return;
+        };
         if self.must_hold() {
             self.hold(Held::Command {
                 command,
@@ -49,6 +52,14 @@ impl Host {
             return;
         }
         self.send(command);
+    }
+
+    /// Puts the unsaved mark on or takes it off, and says it where it goes on.
+    pub(crate) fn marked(&mut self, dirty: bool) {
+        if let Some(said) = self.edits.told(dirty) {
+            say!("note: {said}");
+        }
+        self.retitle();
     }
 
     /// What this window does about each event the confined viewer sent back.
@@ -69,8 +80,12 @@ impl Host {
         self.follow_the_file(&event);
         match event {
             Event::Opened { pages, .. } => {
-                // A file a document named and this window supplied is the window's document now.
-                if self.file.opened() {
+                // A file a document named and this window supplied is the window's document now, or
+                // one the worker had embedded in the document it showed.
+                let replaces = self.file.is_open();
+                let supplied = self.file.opened();
+                self.kept.opened(replaces || supplied);
+                if supplied {
                     // Another document, of which nothing is unsaved and no save is owed.
                     self.edits = viewer_host::unsaved::Edits::default();
                     self.owed = viewer_host::saving::Owed::default();
@@ -143,10 +158,9 @@ impl Host {
             // The unsaved mark: on the title, and said once as it goes on, as `quorra` says it;
             // the close says it again if it is still on (review 2394, U09).
             Event::Dirty { dirty, .. } => {
-                if let Some(said) = self.edits.told(dirty) {
-                    say!("note: {said}");
+                if let Some(dirty) = self.kept.told(dirty) {
+                    self.marked(dirty);
                 }
-                self.retitle();
             }
             // Six arms with nothing to do, and each for its own reason, kept in one place so
             // that a message added to the boundary still breaks this build: a `Closed` follows

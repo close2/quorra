@@ -15,7 +15,8 @@ namespace Quorra.App;
 /// <param name="Document">The document a PASSWORD, SCRIPT or SCRIPT_WITHDRAWN record is about.</param>
 /// <param name="Changed">A REPAINT record's QUORRA_REPAINT_* bits; zero for others.</param>
 /// <param name="Fresh">For a REPAINT record, whether each picture has pixels this window has not copied (ADR 2168);
-/// for a CONTROLS record, whether each control is made again (ADR 9750).</param>
+/// for a CONTROLS record, whether each control is made again (ADR 9750); for a PANELS record, whether each panel is
+/// built again, by QUORRA_TAB_* (ADR 9827).</param>
 /// <param name="Script">The copied script question, for a SCRIPT record.</param>
 /// <param name="Archive">The archive chooser's starting selections and choices.</param>
 /// <param name="Panel">A one-shot CHROME panel request: null preserves choice, -1 closes, otherwise selects a tab.</param>
@@ -499,6 +500,21 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
                     break;
                 }
                 Library.Check("quorra_owed_control_remade", status);
+                fresh.Add(again != 0);
+            }
+        }
+        if (kind == Native.QUORRA_OWED_PANELS)
+        {
+            // One answer per panel, QUORRA_OUT_OF_RANGE past the last.
+            for (nuint tab = 0; ; tab++)
+            {
+                byte again = 0;
+                int status = Native.quorra_owed_panel_remade(owed, index, tab, &again);
+                if (status == Native.QUORRA_OUT_OF_RANGE)
+                {
+                    break;
+                }
+                Library.Check("quorra_owed_panel_remade", status);
                 fresh.Add(again != 0);
             }
         }

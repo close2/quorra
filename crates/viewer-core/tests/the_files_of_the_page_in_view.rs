@@ -133,3 +133,22 @@ fn deleting_the_annotation_that_carries_a_file_says_so() {
     assert!(moves(&mut viewer, Command::Undo));
     assert_eq!(listed(&viewer), ["notes.txt"]);
 }
+
+/// The page is read again after an undo: it carried nothing when the reader arrived at it, and
+/// carries its file when they leave.
+#[test]
+fn a_turn_after_an_undo_takes_the_file_that_came_back_off_the_list() {
+    let mut viewer = opened();
+    moves(&mut viewer, Command::GoTo(PageTarget::Next));
+    moves(
+        &mut viewer,
+        Command::Edit(Edit::Delete { annotation: CLIP }),
+    );
+    moves(&mut viewer, Command::GoTo(PageTarget::Previous));
+    moves(&mut viewer, Command::GoTo(PageTarget::Next));
+    assert!(moves(&mut viewer, Command::Undo));
+    assert_eq!(listed(&viewer), ["notes.txt"]);
+
+    assert!(moves(&mut viewer, Command::GoTo(PageTarget::Previous)));
+    assert_eq!(listed(&viewer), Vec::<String>::new());
+}

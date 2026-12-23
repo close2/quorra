@@ -386,6 +386,9 @@ pub struct ConfinedWindow {
     /// Whether the worker's document holds an edit no save has written, as `Event::Dirty` last
     /// said, or lost one with its worker (ADR 9568).
     edits: viewer_host::unsaved::Edits,
+    /// The editing commands sent for the document, which a worker that replaces a dead one is sent
+    /// again (ADR 9821).
+    kept: viewer_host::kept_edits::KeptEdits,
     /// The saves and the copies the worker was asked for and has not answered.
     owed: viewer_host::saving::Owed,
     /// One picture per page shown, reused across frames.
@@ -580,6 +583,7 @@ impl ConfinedWindow {
                 pressed_a_note: None,
                 pressed_a_control: false,
                 edits: viewer_host::unsaved::Edits::default(),
+                kept: viewer_host::kept_edits::KeptEdits::default(),
                 owed: viewer_host::saving::Owed::default(),
                 pictures: Vec::new(),
                 slots: Vec::new(),
@@ -894,6 +898,11 @@ impl ConfinedWindow {
             opening.push(Command::View(reopen.view));
             self.held
                 .retain(|held| !OpenFile::is_for_the_last_worker(held));
+            // What the person did is made again in the file they did it to and in no other.
+            if let Some(said) = self.kept.handed_again(self.file.is_the_same_again()) {
+                self.say(&said);
+                self.edits_lost();
+            }
             // The dead worker's questions went with its viewer, and the new one's numbers begin
             // again: what stands on the screen is about the file as that worker held it.
             self.follow_the_file(&Event::Closed(DOCUMENT));
@@ -905,6 +914,7 @@ impl ConfinedWindow {
         let (asks, asked) = mpsc::channel();
         let (tell, told) = mpsc::channel();
         self.screens_asked = self.screens_held_up();
+        self.kept.sending(&opening);
         let opening = Batch {
             commands: opening,
             needle: self.needle.clone(),
@@ -914,7 +924,7 @@ impl ConfinedWindow {
             free_texts: Vec::new(),
             attachments: false,
             dirty: false,
-            panels: false,
+            panels: Vec::new(),
             reading: false,
             // Asked once page one is on the screen, never in front of it (ADR 5317).
             presentation: false,
@@ -974,6 +984,10 @@ impl ConfinedWindow {
             eprintln!("note: not sent, because {stopped}");
             return;
         }
+        let Some(command) = self.kept.goes_first(command) else {
+            self.send_held();
+            return;
+        };
         if matches!(command, Command::Resize { .. }) {
             self.held
                 .retain(|held| !matches!(held, Command::Resize { .. }));
@@ -1010,11 +1024,27 @@ impl ConfinedWindow {
         let Some(worker) = self.worker.as_mut() else {
             return;
         };
-        if worker.busy || (self.held.is_empty() && !self.reask) {
+        let restoring = self.kept.is_restoring();
+        if worker.busy || (self.held.is_empty() && !self.reask && !restoring) {
             return;
         }
+        // The edits a dead worker was sent go to the new one before what was done since.
+        let again = if restoring {
+            self.kept.next_exchange(
+                self.confining.restrictions,
+                viewer_core::RestrictionOverride::NONE,
+            )
+        } else {
+            None
+        };
         self.reask = false;
-        let commands = next_batch(&self.file, &mut self.held);
+        let commands = if let Some(again) = again {
+            again
+        } else {
+            let commands = next_batch(&self.file, &mut self.held);
+            self.kept.sending(&commands);
+            commands
+        };
         if let Some(last) = commands.last() {
             self.file.sent(last);
         }
@@ -1028,7 +1058,7 @@ impl ConfinedWindow {
             needle: self.needle.clone(),
             pointer,
             dirty: self.edits.unsaved(),
-            panels: std::mem::take(&mut self.side.wanted),
+            panels: self.side.wanted.take(),
             reading: std::mem::take(&mut self.speaking.wanted),
             presentation: self.side.opening.send(),
             printing: self.print.as_mut().and_then(|job| job.asking.take()),
@@ -1460,12 +1490,16 @@ impl ConfinedWindow {
         eprintln!("{said}");
         self.stopped = Some(said);
         self.worker_gone();
+        if let Some(said) = self.kept.abandoned() {
+            self.say(&said);
+        }
+        self.edits_lost();
         self.held.clear();
         self.retitle();
     }
 
-    /// The worker is gone, and with it the document it held: its unsaved edits, which the window
-    /// says and no longer claims (ADR 9568), the saves it owed, and a file it held for a password.
+    /// The worker is gone, whether another is started or not, and with it the saves it owed and a
+    /// file it held for a password.
     fn worker_gone(&mut self) {
         self.worker = None;
         self.owed = viewer_host::saving::Owed::default();
@@ -1476,6 +1510,11 @@ impl ConfinedWindow {
         if std::mem::take(&mut self.pages_left) > 0 && self.stopped.is_none() {
             self.say(viewer_host::finding::CUT_SHORT);
         }
+    }
+
+    /// The document's unsaved edits are gone, which the window says and no longer claims to hold
+    /// (ADR 9568).
+    fn edits_lost(&mut self) {
         if let Some(lost) = self.edits.worker_gone() {
             self.say(lost);
             self.retitle();
@@ -1508,6 +1547,13 @@ impl ConfinedWindow {
                         reopen.attempt, reopen.of
                     ),
                 );
+                let death = self.kept.worker_died();
+                for said in &death.said {
+                    self.say(said);
+                }
+                if death.lost {
+                    self.edits_lost();
+                }
                 self.speaking.forget();
                 self.start_worker(Some(reopen));
             }
@@ -1574,8 +1620,19 @@ impl ConfinedWindow {
         self.hold_the_miniatures();
         self.hold_the_previews();
         self.take_the_presentation();
+        let kept = self.kept.answered(&events, self.heard.focused());
         for event in events {
-            self.event(event);
+            if self.kept.withholds(&event) {
+                self.say(viewer_host::kept_edits::WITHHELD);
+            } else {
+                self.event(event);
+            }
+        }
+        if let Some(said) = kept {
+            self.say(&said);
+        }
+        if let Some(dirty) = self.kept.moved_mark() {
+            self.marked(dirty);
         }
         // The worker is free from here and not from the first event: what an event sends is held
         // until every one is read, since the events left are still about the batch before it.
@@ -1590,8 +1647,13 @@ impl ConfinedWindow {
         if shown {
             // A frame crossed, so this is where a restart goes back to, and the restart budget
             // starts again: what it bounds is a recovery that is not working (ADR 0734).
-            if let Some(view) = view {
+            // Not while edits are made again: the frame between two exchanges of those is where an
+            // edit was made, and the reader is where they were.
+            if let Some(view) = view
+                && !self.kept.is_restoring()
+            {
                 self.resuming.showing(view);
+                self.kept.looked(view);
             }
             self.take(frames);
         }
@@ -1608,6 +1670,7 @@ impl ConfinedWindow {
         // A file a link named, or one the worker's viewer had embedded in the file it showed.
         let replaces = self.file.is_open();
         let afresh = self.file.opened();
+        self.kept.opened(replaces || afresh);
         if replaces || afresh {
             self.place_controls_afresh();
         }
@@ -1635,6 +1698,14 @@ impl ConfinedWindow {
         } else {
             self.stop(format!("cannot open {}: {reason}", named.display()));
         }
+    }
+
+    /// Puts the unsaved mark on or takes it off, and says it where it goes on.
+    fn marked(&mut self, dirty: bool) {
+        if let Some(said) = self.edits.told(dirty) {
+            self.say(said);
+        }
+        self.retitle();
     }
 
     /// What the worker's viewer said.
@@ -1717,10 +1788,9 @@ impl ConfinedWindow {
             // damaged region is in the next frame the batch already asked for.
             Event::Damage(_) => {}
             Event::Dirty { dirty, .. } => {
-                if let Some(said) = self.edits.told(dirty) {
-                    self.say(said);
+                if let Some(dirty) = self.kept.told(dirty) {
+                    self.marked(dirty);
                 }
-                self.retitle();
             }
             // A save, ADR 4219's offer and its copy, each the in-process window's from here on
             // (ADR 5413), and ISO 19005's grant (ADR 5414).
@@ -1736,13 +1806,8 @@ impl ConfinedWindow {
                 fragment,
                 ..
             } => self.extracted(asked, &name, bytes, fragment),
-            // The list a shown panel was built from has moved: asked again, as the in-process
-            // window builds its files and layers tabs again; a hidden panel asks when it is shown.
-            Event::AttachmentsChanged { .. } | Event::LayersChanged { .. } => {
-                if self.side.notebook.is_visible() {
-                    self.want_panels();
-                }
-            }
+            Event::AttachmentsChanged { .. } => self.a_panel_moved(viewer_host::Tab::Files),
+            Event::LayersChanged { .. } => self.a_panel_moved(viewer_host::Tab::Layers),
             granted @ Event::Printing { .. } => self.print_granted(&granted),
             other => self.media_or_unserved(other),
         }
@@ -2159,13 +2224,14 @@ fn stacked(
 
 /// The commands the next batch carries, taken off `held`: all of them, except that a command that
 /// carries a file the worker may open goes alone, so that every event answering its batch is about
-/// that file ([`OpenFile::sent`]).
+/// that file ([`OpenFile::sent`]), and that an edit goes apart from what else could be refused, so
+/// that what became of it can be told ([`viewer_host::kept_edits::together`]).
 fn next_batch(file: &OpenFile, held: &mut Vec<Command>) -> Vec<Command> {
     let carries = held.iter().position(|command| file.carries_a_file(command));
-    match carries {
-        None => std::mem::take(held),
-        Some(first) => held.drain(..first.max(1)).collect(),
-    }
+    let most = carries
+        .map_or(held.len(), |first| first.max(1))
+        .min(viewer_host::kept_edits::together(held));
+    held.drain(..most).collect()
 }
 
 /// `Event::Reported`'s notes, one line each, named by the page they are about or the document.

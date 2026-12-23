@@ -57,8 +57,8 @@ pub(crate) struct Batch {
     pub pointer: Option<(f32, f32)>,
     /// The document held an unsaved edit before the batch (ADR 5167).
     pub dirty: bool,
-    /// Whether the panels' answers are wanted with this exchange (ADR 5189).
-    pub panels: bool,
+    /// The panels whose answers are wanted with this exchange (ADR 5189).
+    pub panels: Vec<viewer_host::Tab>,
     /// Whether §14.7's reading answers are wanted with this exchange (ADR 5214).
     pub reading: bool,
     /// Whether Table 29's `/PageMode` and §12.3.5's collection are asked, once page one is on the

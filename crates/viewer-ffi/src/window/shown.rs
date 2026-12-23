@@ -302,7 +302,7 @@ impl Window {
         self.settle();
     }
 
-    /// The panels the window owes, as the one record that has the caller build them all again: once
+    /// The panels the window owes, as the one record that names those to be built again: once
     /// the core has the window's document in front, since the caller asks as soon as it is told.
     pub(super) fn owe_the_panels(&mut self) {
         let owed = self.state.take_the_panels_owed();
@@ -312,7 +312,9 @@ impl Window {
         if owed.len() == viewer_host::Tab::ALL.len() {
             self.state.panels_built();
         }
-        self.owing.owe(Owed::Panels);
+        self.owing.owe(Owed::Panels(std::array::from_fn(|at| {
+            owed.iter().any(|tab| tab.index() == at)
+        })));
     }
 
     /// What changed of the controls and the popups since the caller was last told, owed as the

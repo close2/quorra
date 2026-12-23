@@ -216,8 +216,8 @@ pub(crate) enum Owed {
     Clipboard(String),
     /// The system sound.
     Beep,
-    /// The panels built again.
-    Panels,
+    /// Which of the panels are built again, in [`viewer_host::Tab::ALL`]'s order.
+    Panels([bool; viewer_host::Tab::ALL.len()]),
     /// The chrome as Table 29 and §12.2 now permit it.
     Chrome(Option<i32>),
     /// Table 147's placement.
@@ -293,7 +293,7 @@ impl Owed {
             Self::Question { .. } => OwedKind::Question,
             Self::Clipboard(_) => OwedKind::Clipboard,
             Self::Beep => OwedKind::Beep,
-            Self::Panels => OwedKind::Panels,
+            Self::Panels(_) => OwedKind::Panels,
             Self::Chrome(_) => OwedKind::Chrome,
             Self::Place => OwedKind::Place,
             Self::Controls(_) => OwedKind::Controls,
@@ -335,7 +335,7 @@ impl Owed {
             | Self::ListOpens(_)
             | Self::Repaint(_)
             | Self::Beep
-            | Self::Panels
+            | Self::Panels(_)
             | Self::Chrome(_)
             | Self::Place
             | Self::Controls(_)
@@ -387,8 +387,20 @@ impl Owing {
                     None => self.records.push(Owed::Controls(later)),
                 }
             }
-            Owed::Panels | Owed::Place | Owed::Popups | Owed::Strip
-                if self.records.contains(&owed) => {}
+            Owed::Panels(later) => {
+                match self.records.iter_mut().find_map(|record| match record {
+                    Owed::Panels(earlier) => Some(earlier),
+                    _ => None,
+                }) {
+                    Some(earlier) => {
+                        for (was, is) in earlier.iter_mut().zip(later) {
+                            *was |= is;
+                        }
+                    }
+                    None => self.records.push(Owed::Panels(later)),
+                }
+            }
+            Owed::Place | Owed::Popups | Owed::Strip if self.records.contains(&owed) => {}
             Owed::Title(title) => {
                 match self
                     .records
@@ -590,6 +602,21 @@ impl Owing {
         }
     }
 
+    /// Whether the panel at `tab`, counted in the order the panels are offered, is built again by
+    /// the record at `index`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::document`], for a kind that is not the panels', and
+    /// [`Status::OutOfRange`](crate::Status::OutOfRange) past the panels too.
+    pub fn panel_remade(&self, index: usize, tab: usize) -> Result<bool, crate::Status> {
+        match self.records.get(index) {
+            None => Err(crate::Status::OutOfRange),
+            Some(Owed::Panels(remade)) => remade.get(tab).copied().ok_or(crate::Status::OutOfRange),
+            Some(_) => Err(crate::Status::WrongKind),
+        }
+    }
+
     /// Whether the print let through at `index` holds its scaling, and the scaling it holds —
     /// `AppDefault` where it holds none, the caller's own default and the reader's choice.
     ///
@@ -666,7 +693,7 @@ mod tests {
             },
             OwedKind::Clipboard => Owed::Clipboard(words()),
             OwedKind::Beep => Owed::Beep,
-            OwedKind::Panels => Owed::Panels,
+            OwedKind::Panels => Owed::Panels([true; viewer_host::Tab::ALL.len()]),
             OwedKind::Chrome => Owed::Chrome(None),
             OwedKind::Place => Owed::Place,
             OwedKind::Controls => Owed::Controls(Vec::new()),
@@ -798,6 +825,19 @@ mod tests {
         let taken = owing.take();
         assert_eq!(taken.control_remade(0, 1), Ok(true));
         assert_eq!(taken.control_remade(0, 2), Err(crate::Status::OutOfRange));
+    }
+
+    /// Two panels that moved in one call are both built again, and no other.
+    #[test]
+    fn panels_owed_twice_are_built_where_either_asked() {
+        let only = |place: usize| Owed::Panels(std::array::from_fn(|at| at == place));
+        let mut owing = Owing::default();
+        owing.owe(only(2));
+        owing.owe(only(3));
+        let taken = owing.take();
+        assert_eq!(taken.len(), 1);
+        let remade: Vec<_> = (0..4).map(|tab| taken.panel_remade(0, tab)).collect();
+        assert_eq!(remade, [Ok(false), Ok(false), Ok(true), Ok(true)]);
     }
 
     #[test]

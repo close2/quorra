@@ -122,7 +122,7 @@ pub(super) fn give(viewer: &mut Viewer, commands: Vec<Command>) {
 }
 
 /// The value the field named `name` holds, as `Query::Fields` answered it.
-fn value_of(fields: &[viewer_core::FormField], name: &str) -> Option<String> {
+pub(super) fn value_of(fields: &[viewer_core::FormField], name: &str) -> Option<String> {
     fields
         .iter()
         .find(|field| field.name.qualified == QualifiedName::root(name))

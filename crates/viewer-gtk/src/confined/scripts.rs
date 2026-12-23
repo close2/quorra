@@ -76,6 +76,11 @@ impl ConfinedWindow {
         first_line: &str,
         number: QuestionNumber,
     ) {
+        // Asked again by a worker that replaced a dead one, over the file it was answered about.
+        if let Some(answer) = self.kept.scripts_answered_again(document) {
+            self.dispatch(answer.in_answer_to(number));
+            return;
+        }
         let asker = self.asker();
         let me = self.me.clone();
         let words = viewer_host::asked_to_run_scripts(script, first_line);
@@ -86,9 +91,12 @@ impl ConfinedWindow {
             Rc::new(move |proceed| {
                 if let Some(this) = me.upgrade() {
                     let mut this = this.borrow_mut();
-                    if proceed && !this.still_asks(asker) {
+                    // A no as much as a yes: the question of the worker started since bears the
+                    // same number, and is about scripts the person has not answered for (ADR 9826).
+                    if !this.still_asks(asker) {
                         return;
                     }
+                    this.kept.scripts_answered(proceed);
                     this.say(&viewer_host::scripts_answered(proceed));
                     let answer = Command::AnswerScripts { document, proceed };
                     this.dispatch(answer.in_answer_to(number));

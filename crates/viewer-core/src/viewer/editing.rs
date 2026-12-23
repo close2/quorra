@@ -1856,8 +1856,19 @@ pub(super) fn commit(
     open.commit(done);
     say_the_mark(id, open, events);
     if files {
-        events.push(Event::AttachmentsChanged { document: id });
+        say_the_files_moved(id, open, events);
     }
+}
+
+/// Says that an edit, made or taken back, moved the files `Query::Attachments` answers.
+///
+/// What is remembered of the page in view is forgotten with it: whether that page carries files
+/// was read before the edit, and the turn away from it asks again.
+pub(super) fn say_the_files_moved(id: DocumentId, open: &mut Open, events: &mut Vec<Event>) {
+    if let Some((_, known)) = &mut open.files_of {
+        *known = None;
+    }
+    events.push(Event::AttachmentsChanged { document: id });
 }
 
 /// Whether `done`, applied or taken back, moves the files `Query::Attachments` answers: a file
@@ -2031,10 +2042,11 @@ pub(super) fn ask(
             document: id,
             page: None,
             notes: vec![format!(
-                "{} was not done: a question about {} is waiting for an answer, and one \
-                 question is asked at a time",
+                "{} was not done: a question about {} is waiting for an answer, and \
+                 {}",
                 capitalised(held.about()),
-                waiting.about()
+                waiting.about(),
+                crate::questions::ONE_QUESTION_AT_A_TIME
             )],
         });
         return false;

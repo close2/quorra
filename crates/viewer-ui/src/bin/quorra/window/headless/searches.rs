@@ -123,6 +123,48 @@ fn a_word_found_under_the_bar_is_scrolled_clear_of_it() {
     );
 }
 
+/// A word on a page's first line stays under the bar rather than carry a continuous view back into
+/// the page before, where the next step would find the same word again (ADR 9770).
+#[test]
+fn next_goes_past_a_word_on_a_pages_first_line_in_a_continuous_view() {
+    let path = temporary("search-first-lines.pdf");
+    let text = "BT /F 10 Tf 20 195 Td (needle) Tj ET";
+    let stream = format!("<< /Length {} >>\nstream\n{text}\nendstream", text.len());
+    let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 6 0 R \
+                /Resources << /Font << /F 7 0 R >> >> >>";
+    let fixture = file_of(&[
+        "<< /Type /Catalog /Pages 2 0 R /PageLayout /OneColumn >>",
+        "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>",
+        page,
+        page,
+        page,
+        &stream,
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]);
+    std::fs::write(&path, fixture).expect("the fixture is written");
+    let mut app = window_on(&path, ReaderWords::default());
+    let _ = std::fs::remove_file(&path);
+    app.dispatch(viewer_core::Command::Zoom {
+        zoom: viewer_core::Zoom::Scale(12.0),
+        at: None,
+    });
+    app.find.toggle();
+    assert!(app.find_key(&Key::Character("needle")));
+    let mut found = Vec::new();
+    for _ in 0..3 {
+        assert!(app.find_key(&Key::Named(NamedKey::Enter)));
+        while app.search.runs() {
+            app.dispatch(viewer_core::Command::Find(viewer_core::Find::Continue));
+        }
+        let Answer::View(view) = app.viewer.query(Query::View) else {
+            panic!("a document is in front");
+        };
+        found.push((app.find.note.clone(), view.page));
+    }
+    let expected = [("page 1", 0), ("page 2", 1), ("page 3", 2)];
+    assert_eq!(found, expected.map(|(note, page)| (note.to_owned(), page)));
+}
+
 #[test]
 fn escape_ends_the_search_of_every_tab() {
     let mut app = searched_and_left("search-ended");

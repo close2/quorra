@@ -175,8 +175,12 @@ impl App {
     ///
     /// The core brings a word found into the viewport, and in this window the bar lies over the
     /// viewport's top, where the two toolkits give theirs a band of its own. So a word the bar
-    /// covers is brought down to stand its own height below it. One at the very top of the first
-    /// page stays: there is no more page above it to scroll to.
+    /// covers is brought down to stand its own height below it.
+    ///
+    /// **By no more than the page is scrolled**, as the core holds its own scroll: in a continuous
+    /// view a step past the page's top makes the page before the current one, and *next* would
+    /// then find the same word again. So a word within the bar's height of the top of any page
+    /// stays under the bar until the reader scrolls or closes it (ADR 9770).
     pub(crate) fn clear_the_word_of_the_bar(&mut self) {
         if !std::mem::take(&mut self.found_under_the_bar) {
             return;
@@ -195,11 +199,15 @@ impl App {
         }
         let scale = self.window().map_or(1.0, |(_, _, scale)| scale);
         let covered = self.find.covers(scale);
-        if top < covered && top <= bottom {
-            self.dispatch(Command::Scroll {
-                dx: 0.0,
-                dy: top - (covered + (bottom - top)),
-            });
+        if top >= covered || top > bottom {
+            return;
+        }
+        let Answer::View(view) = self.viewer.query(Query::View) else {
+            return;
+        };
+        let up = (top - (covered + (bottom - top))).max(-view.scroll.1.max(0.0));
+        if up < 0.0 {
+            self.dispatch(Command::Scroll { dx: 0.0, dy: up });
         }
     }
 

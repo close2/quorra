@@ -2369,7 +2369,8 @@ typedef struct quorra_owed quorra_owed;
                                     * quorra_window_answer_question */
 #define QUORRA_OWED_CLIPBOARD  5u  /* quorra_owed_text, for the platform's clipboard */
 #define QUORRA_OWED_BEEP       6u  /* app.beep: the display's one system sound */
-#define QUORRA_OWED_PANELS     7u  /* the panels, built again */
+#define QUORRA_OWED_PANELS     7u  /* panels are built again: those
+                                    * quorra_owed_panel_remade names, or all of them */
 #define QUORRA_OWED_CHROME     8u  /* the chrome, as Table 29's /PageMode and §12.2 now permit */
 #define QUORRA_OWED_PLACE      9u  /* Table 147's /FitWindow or /CenterWindow: quorra_window_place */
 #define QUORRA_OWED_CONTROLS  10u  /* controls over the page are rebuilt, not moved: those
@@ -2790,6 +2791,12 @@ int32_t quorra_owed_repaint_fresh(const quorra_owed *owed, size_t index, size_t 
  * function, so QUORRA_ABI_VERSION did not move (ADR 9750). QUORRA_OUT_OF_RANGE past the controls. */
 int32_t quorra_owed_control_remade(const quorra_owed *owed, size_t index, size_t control,
                                    bool *remade);
+/* Whether a PANELS record builds the panel `tab` again, a QUORRA_TAB_*. The others stay as the
+ * person scrolled and folded them; a page turn that moves the files list builds that one alone. A
+ * new function, so QUORRA_ABI_VERSION did not move (ADR 9827). QUORRA_OUT_OF_RANGE past the
+ * panels. */
+int32_t quorra_owed_panel_remade(const quorra_owed *owed, size_t index, size_t tab,
+                                 bool *remade);
 uint32_t quorra_owed_kind_count(void);
 const char *quorra_owed_kind_name(uint32_t kind);
 

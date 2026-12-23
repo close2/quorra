@@ -21,4 +21,4 @@ and close what a person opened. Where the rows are the same but for their switch
 keeps the states for the rows still to come, and Qt's model announces the rows whose state changed.
 
 The event crosses the confined window's pipe and is a kind of the C library, whose count of kinds moves from 36 to 37. The confined
-GTK window builds its panels again as it did after a switch.
+GTK window builds its layers panel again as it did after a switch (ADR 9827).

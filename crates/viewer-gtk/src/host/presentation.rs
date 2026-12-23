@@ -37,6 +37,7 @@ impl Host {
             // goes back is what the reader had — a choice rather than a reading (ADR 0470).
             if let Some(mode) = self.state.presenting.on_exit() {
                 self.say(&format!("§12.2's /NonFullScreenPageMode asks for {mode:?}"));
+                self.panel_wanted = viewer_host::Tab::of_page_mode(mode).is_some();
                 self.show_page_mode(mode);
             } else {
                 self.say("presentation stopped");

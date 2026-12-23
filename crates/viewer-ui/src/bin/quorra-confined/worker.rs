@@ -134,21 +134,29 @@ impl Host {
         self.stopped = Some(said);
         self.confined = None;
         self.the_worker_is_gone();
+        if let Some(said) = self.kept.abandoned() {
+            eprintln!("note: {said}");
+        }
+        self.edits_lost();
         // Nothing is left to do what the reader did meanwhile, and nothing is being waited for.
         self.held.clear();
         self.waiting = None;
         self.retitle();
     }
 
-    /// What went with the worker: the saves it owed, which are never answered, the prompt about a
-    /// file it held, and every edit no save had written — said in the window, whose mark then
-    /// claims nothing that is no longer anywhere (ADR 9568).
+    /// What went with the worker whether another is started or not: the saves it owed, which are
+    /// never answered, and the prompt about a file it held.
     fn the_worker_is_gone(&mut self) {
         self.owed = viewer_host::saving::Owed::default();
         if self.password.shown {
             drop(self.password.take());
             self.card_changed();
         }
+    }
+
+    /// Every edit no save had written is gone: said in the window, whose mark then claims nothing
+    /// that is no longer anywhere (ADR 9568).
+    fn edits_lost(&mut self) {
         if let Some(lost) = self.edits.worker_gone() {
             eprintln!("note: {lost}");
         }
@@ -172,6 +180,13 @@ impl Host {
             Resume::Reopen(reopen) => {
                 self.confined = None;
                 self.the_worker_is_gone();
+                let death = self.kept.worker_died();
+                for said in death.said {
+                    eprintln!("note: {said}");
+                }
+                if death.lost {
+                    self.edits_lost();
+                }
                 // The document scope's levels are the reader's for this document, which the
                 // restart reopens: kept for its `Opened` (ADR 7254).
                 self.carried_departures = Some(self.departures);
@@ -201,9 +216,10 @@ impl Host {
     /// side already holds, and a window that blanked while it recovered would tell the reader
     /// something worse than the truth. The next frame replaces them, page by page, when it lands.
     ///
-    /// The command that killed the last worker is *not* among these: the resume sends the extent,
-    /// the document and the view, and stops. If the document's own open is what kills a worker,
-    /// this fails again and `Resuming`'s budget ends it.
+    /// The resume sends the extent, the document and the view, and the edits the last worker was
+    /// sent follow once the document is open ([`Host::make_again`]), once: a worker they end is
+    /// replaced by one that is not sent them (ADR 9824). If the document's own open is what kills a
+    /// worker, this fails again and `Resuming`'s budget ends it.
     ///
     /// **The view is one command and not three** (ADR 0737): [`Command::View`] states the page,
     /// the magnification and the offset together, in the values [`viewer_core::Query::View`]
@@ -224,6 +240,11 @@ impl Host {
                 return;
             }
         };
+        if let Some(said) = self.kept.handed_again(self.file.is_the_same_again()) {
+            eprintln!("note: {said}");
+            self.edits_lost();
+            self.retitle();
+        }
         let password = self.file.password();
         self.held.retain(|held| {
             !matches!(held, Held::Command { command, .. }
@@ -380,7 +401,7 @@ impl Host {
             )
         });
         self.ahead_of_the_held(|host| {
-            host.the_answers(opened.events);
+            host.the_answers(opened.events, None);
             host.dispatch(Command::Resize {
                 width: extent.width,
                 height: extent.height,

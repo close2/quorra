@@ -411,7 +411,7 @@ public sealed partial class MainWindow : Window
                 Measured(open);
                 break;
             case Native.QUORRA_OWED_PANELS:
-                panels.Changed();
+                panels.Changed(owed.Fresh);
                 break;
             case Native.QUORRA_OWED_POPUPS:
                 notes.Show(open.Popups(), scale);

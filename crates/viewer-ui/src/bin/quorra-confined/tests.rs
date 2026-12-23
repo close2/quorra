@@ -327,7 +327,7 @@ fn an_offer_nothing_took_is_spent() {
         directory.join("other.pdf"),
         "read and offered at open, unasked"
     );
-    host.the_answers(Vec::new());
+    host.the_answers(Vec::new(), None);
     host.event(Event::Opened {
         document: DocumentId(0),
         pages: 1,
@@ -1082,18 +1082,21 @@ fn a_linked_file_is_the_windows_only_once_it_has_opened() {
         "the first open that fails is the end"
     );
     host.stopped = None;
-    host.the_answers(vec![opened()]);
+    host.the_answers(vec![opened()], None);
 
     host.event(needs_other());
-    host.the_answers(vec![Event::OpenFailed {
-        document: DocumentId(0),
-        reason: "no page".to_owned(),
-    }]);
+    host.the_answers(
+        vec![Event::OpenFailed {
+            document: DocumentId(0),
+            reason: "no page".to_owned(),
+        }],
+        None,
+    );
     assert_eq!(host.stopped, None, "the window's own document goes on");
     assert_eq!(host.file.path(), own);
 
     host.event(needs_other());
-    host.the_answers(vec![opened()]);
+    host.the_answers(vec![opened()], None);
     assert_eq!(host.file.path(), linked);
     host.ask_to_save();
     host.event(Event::Saved {
@@ -1116,26 +1119,32 @@ fn a_file_supplied_by_an_event_is_not_what_the_next_event_is_about() {
     let mut host = a_host();
     host.remote_documents = viewer_host::RemoteDocuments::Open;
     host.file = OpenFile::at(own.clone(), None);
-    host.the_answers(vec![
-        needs_other(),
-        Event::Opened {
-            document: DocumentId(0),
-            pages: 1,
-        },
-    ]);
+    host.the_answers(
+        vec![
+            needs_other(),
+            Event::Opened {
+                document: DocumentId(0),
+                pages: 1,
+            },
+        ],
+        None,
+    );
     assert_eq!(host.file.path(), own);
     host.release_held();
-    host.the_answers(vec![Event::Opened {
-        document: DocumentId(0),
-        pages: 1,
-    }]);
+    host.the_answers(
+        vec![Event::Opened {
+            document: DocumentId(0),
+            pages: 1,
+        }],
+        None,
+    );
     assert_eq!(host.file.path(), directory.join("other.pdf"));
     std::fs::remove_dir_all(&directory).expect("remove temporary directory");
 }
 
-/// **Edits that went with their worker are said to be gone and not marked as held** (review 3170's
-/// C06, ADR 9568): the title loses its mark and says the loss, a save the dead worker owed is owed
-/// no more, and the close claims nothing.
+/// **Work no command of this window's made goes with its worker** — a script's, say — and is said to
+/// be gone and not marked as held (review 3170's C06, ADRs 9568, 9821): the title loses its mark and
+/// says the loss, a save the dead worker owed is owed no more, and the close claims nothing.
 #[test]
 fn a_worker_that_dies_over_unsaved_work_is_said_to_have_lost_it() {
     let mut host = a_host();

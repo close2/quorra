@@ -62,3 +62,33 @@ fn a_panel_put_away_and_brought_back_is_the_readers() {
         assert_eq!(host.panel_wanted(), -1, "nothing asks for another tab");
     }
 }
+
+/// Table 147's `/NonFullScreenPageMode`, "how to display the document on exiting full-screen
+/// mode": the panel it names is shown when full screen ends, and none where it names none.
+#[test]
+fn leaving_full_screen_shows_the_panel_the_document_asks_for_then() {
+    for (mode, asked) in [("UseOutlines", Some(Tab::Contents)), ("UseNone", None)] {
+        let mut host = window_on(
+            &format!("leaves-{mode}"),
+            &format!(
+                "/PageMode /FullScreen /ViewerPreferences << /NonFullScreenPageMode /{mode} >>"
+            ),
+        );
+        if !host.chrome().full_screen {
+            host.present_or_stop();
+        }
+        assert!(host.chrome().full_screen);
+        assert!(
+            !host.chrome().other_windows,
+            "no other window in full screen"
+        );
+        // What the reader had open before does not stand in the way of what the document states.
+        host.panel_shown = asked.is_none();
+        host.present_or_stop();
+        assert_eq!(host.chrome().other_windows, asked.is_some(), "{mode}");
+        let place = asked.map_or(-1, |tab| {
+            i32::try_from(tab.index()).expect("one of six panels")
+        });
+        assert_eq!(host.panel_wanted(), place, "{mode}");
+    }
+}

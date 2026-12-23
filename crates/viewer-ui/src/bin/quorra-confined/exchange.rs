@@ -83,6 +83,16 @@ pub(crate) enum Answer {
     },
     /// A keystroke left the field's value as it was, so nothing was sent.
     Unchanged,
+    /// A keystroke sent as the field's whole value, which the errand's thread made and the loop
+    /// learns here.
+    Typed {
+        /// The edit sent.
+        edit: viewer_core::Edit,
+        /// Its answer.
+        commanded: Commanded,
+    },
+    /// A keystroke whose field could not be read, so nothing was sent.
+    Unread(ConfinedError),
     /// A print job's hold: every loss on its pages, and the print extents its paper is settled by
     /// (`printing`).
     Counted(Result<(Vec<viewer_confined::PageLoss>, Vec<pdf_render::Size>), ConfinedError>),
@@ -106,6 +116,8 @@ pub(crate) struct Commanded {
     pub(crate) answered: Result<Vec<Event>, ConfinedError>,
     /// The frame and the view, asked only where the command was answered.
     pub(crate) shown: Option<Shown>,
+    /// The widget the worker's focus is on, asked after a command that may have moved it.
+    pub(crate) focus: Option<pdf_syntax::ObjectId>,
 }
 
 /// The frame a command left and where the reader is looking, asked behind it on the errand's
@@ -125,8 +137,33 @@ pub(crate) struct Shown {
 /// Sends `command` and asks for the frame and view it leaves: the errand of every command.
 pub(crate) fn commanded(confined: &mut Confined, command: &Command, sent: Instant) -> Commanded {
     let answered = confined.handle(command);
+    // A worker that does not answer this is found by the frame's question behind it.
+    let focus = if answered.is_ok() && viewer_host::kept_edits::may_leave_a_field(command) {
+        match confined.query(Query::Focus) {
+            Ok(Reply::Focus { object, .. }) => Some(object),
+            _ => None,
+        }
+    } else {
+        None
+    };
     let shown = answered.is_ok().then(|| shown(confined, sent));
-    Commanded { answered, shown }
+    Commanded {
+        answered,
+        shown,
+        focus,
+    }
+}
+
+/// Sends `commands` in one exchange, with one frame and view behind them: the edits made again in a
+/// new worker (ADR 9821).
+fn commanded_all(confined: &mut Confined, commands: &[Command], sent: Instant) -> Commanded {
+    let answered = confined.handle_all(commands);
+    let shown = answered.is_ok().then(|| shown(confined, sent));
+    Commanded {
+        answered,
+        shown,
+        focus: None,
+    }
 }
 
 /// Asks the frame and, beside a frame, the view.
@@ -216,19 +253,51 @@ impl Host {
     /// Whether what the reader does now must be held: the worker is busy, or something taken
     /// while it was is still owed and would otherwise be overtaken.
     pub(crate) fn must_hold(&self) -> bool {
-        self.busy() || self.answering || !self.held.is_empty()
+        self.busy() || self.answering || !self.held.is_empty() || self.kept.is_restoring()
+    }
+
+    /// Sends the new worker the next of the edits its predecessor was sent, where the worker is
+    /// free and some are owed. What the reader does meanwhile is held behind them
+    /// ([`Self::must_hold`]).
+    pub(crate) fn make_again(&mut self) {
+        if self.busy() || self.stopped.is_some() || self.confined.is_none() {
+            return;
+        }
+        let Some(commands) = self.kept.next_exchange(self.restrictions, self.departures) else {
+            return;
+        };
+        if self.trace.on(Topic::Events) {
+            self.trace.say(
+                Topic::Events,
+                format_args!("-> {} command(s) made again", commands.len()),
+            );
+        }
+        let sent = Instant::now();
+        self.sent = Some(sent);
+        self.start(move |confined| Answer::Commanded(commanded_all(confined, &commands, sent)));
     }
 
     /// The events that answer the command last sent, every one of them seen before anything they
     /// cause is sent: an event left is still about that command, and about the file it carried
     /// ([`viewer_host::open_file::OpenFile::sent`]).
-    pub(crate) fn the_answers(&mut self, events: Vec<Event>) {
+    pub(crate) fn the_answers(&mut self, events: Vec<Event>, focus: Option<pdf_syntax::ObjectId>) {
         self.answering = true;
+        let kept = self.kept.answered(&events, focus);
         for event in events {
+            if self.kept.withholds(&event) {
+                eprintln!("note: {}", viewer_host::kept_edits::WITHHELD);
+                continue;
+            }
             self.event(event);
         }
         self.answering = false;
         self.file.answered();
+        if let Some(said) = kept {
+            eprintln!("note: {said}");
+        }
+        if let Some(dirty) = self.kept.moved_mark() {
+            self.marked(dirty);
+        }
     }
 
     /// Takes something the reader did while the worker was busy, and says so at once — the line
@@ -305,6 +374,7 @@ impl Host {
         if self.confined.is_none() {
             return;
         }
+        self.kept.sending(std::slice::from_ref(&command));
         let sent = Instant::now();
         self.sent = Some(sent);
         self.start(move |confined| Answer::Commanded(commanded(confined, &command, sent)));
@@ -393,16 +463,14 @@ impl Host {
         }
         self.confined = Some(confined);
         match answer {
-            Answer::Commanded(Commanded { answered, shown }) => {
-                self.ahead_of_the_held(|host| match answered {
-                    Ok(events) => {
-                        host.the_answers(events);
-                        if let Some(shown) = shown {
-                            host.take_frame(shown);
-                        }
-                    }
-                    Err(problem) => host.died(&problem),
-                });
+            Answer::Commanded(commanded) => self.take_the_answer(commanded),
+            Answer::Typed { edit, commanded } => {
+                self.kept.sending(&[Command::Edit(edit)]);
+                self.take_the_answer(commanded);
+            }
+            Answer::Unread(problem) => {
+                eprintln!("note: the last key was not typed, because the field could not be read");
+                self.died(&problem);
             }
             Answer::Focus { focus, fields } => self.focused(focus, fields),
             Answer::Measured { points, reply } => Self::measured(points, reply),
@@ -416,7 +484,7 @@ impl Host {
                 {
                     match answered {
                         Ok(events) => {
-                            host.the_answers(events);
+                            host.the_answers(events, None);
                             if let Some(shown) = shown {
                                 host.take_frame(shown);
                             }
@@ -435,6 +503,24 @@ impl Host {
         }
     }
 
+    /// Takes in one command's answer: its events, then its frame, or the worker's end.
+    fn take_the_answer(&mut self, commanded: Commanded) {
+        let Commanded {
+            answered,
+            shown,
+            focus,
+        } = commanded;
+        self.ahead_of_the_held(|host| match answered {
+            Ok(events) => {
+                host.the_answers(events, focus);
+                if let Some(shown) = shown {
+                    host.take_frame(shown);
+                }
+            }
+            Err(problem) => host.died(&problem),
+        });
+    }
+
     /// Runs `work` with what the reader did meanwhile set aside, so that whatever `work` asks of
     /// the worker goes in front of it — a landing's own consequences, an open's first size, a
     /// restart's view.
@@ -451,6 +537,10 @@ impl Host {
     /// Does what was held, in order, until the worker is busy again or `WARN` of this thread has
     /// gone; what is left waits for the next turn of the loop.
     pub(crate) fn release_held(&mut self) {
+        // The edits made again go first: what was held was done to a document that had them.
+        if self.kept.is_restoring() {
+            return;
+        }
         let began = Instant::now();
         let mut owed = std::mem::take(&mut self.held);
         while !self.busy() && self.stopped.is_none() && began.elapsed() < WARN {
@@ -763,6 +853,217 @@ pub(crate) mod tests {
             detail: "a test's".to_owned(),
         });
         assert_eq!(host.resume.map(|reopen| reopen.view.page), Some(1));
+    }
+
+    /// A host on a one-field form in a file of its own, `name` holding "Ada", open in a real worker.
+    fn a_form_on_disk(stem: &str) -> (Host, PathBuf) {
+        let bytes = document(&[
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] /DR << /Font << /F1 5 0 R \
+             >> >> /DA (/F1 12 Tf 0 g) >> >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Annots [4 0 R] >>",
+            "<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /V (Ada) /F 4 /P 3 0 R \
+             /DA (/F1 12 Tf 0 g) /Rect [10 10 210 40] >>",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        ]);
+        let directory =
+            std::env::temp_dir().join(format!("quorra-confined-{stem}-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).expect("a directory");
+        let path = directory.join("form.pdf");
+        std::fs::write(&path, &bytes).expect("written");
+        let mut host = a_host();
+        host.file = viewer_host::open_file::OpenFile::at(path, None);
+        let handed = host.file.for_a_new_worker().expect("opens");
+        host.confined = Some(crate::start_worker(&host.canceller, false).expect(
+            "`pdf-view-worker` is built beside the tests: cargo build -p viewer-confined --bins",
+        ));
+        for command in [
+            Command::Resize {
+                width: 300,
+                height: 200,
+                scale: 1.0,
+            },
+            Command::Open {
+                id: crate::DOCUMENT,
+                bytes: handed,
+                password: None,
+                fragment: None,
+            },
+        ] {
+            host.send(command);
+            land(&mut host);
+        }
+        (host, directory)
+    }
+
+    /// The loop's turns, as `about_to_wait` takes them, until nothing is out or owed, or `until`.
+    fn turns(host: &mut Host, until: impl Fn(&Host) -> bool) {
+        let began = Instant::now();
+        loop {
+            assert!(began.elapsed().as_secs() < 60, "the worker never answered");
+            if until(host) {
+                return;
+            }
+            host.mind_the_exchange();
+            if let Some(reopen) = host.resume.take() {
+                host.reopen(reopen);
+            }
+            if !host.busy() && !host.held.is_empty() {
+                host.release_held();
+            }
+            host.make_again();
+            if !host.must_hold() && host.resume.is_none() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    fn fill(host: &mut Host, text: &str) {
+        host.dispatch(Command::Edit(viewer_core::Edit::SetField {
+            field: pdf_model::view::QualifiedName::root("name"),
+            value: viewer_core::Entered::Text(text.to_owned()),
+        }));
+        turns(host, |_| false);
+    }
+
+    /// What the worker says the field holds.
+    fn name_holds(host: &mut Host) -> Option<String> {
+        let confined = host.confined.as_mut().expect("a worker");
+        match confined.query(viewer_core::Query::Fields) {
+            Ok(viewer_confined::Reply::Fields(fields)) => {
+                fields.into_iter().next()?.value.map(|value| value.text)
+            }
+            other => panic!("the fields, not {other:?}"),
+        }
+    }
+
+    fn killed(host: &mut Host) {
+        host.died(&viewer_confined::ConfinedError::WorkerDied {
+            detail: "killed by signal 9".to_owned(),
+        });
+    }
+
+    /// **The edits a dead worker had are in the one that replaces it** (review 3170's C06,
+    /// `doc/questions/A2670`, ADR 9821), a keystroke typed through the window among them, and the
+    /// title says they are unsaved and not lost.
+    #[test]
+    fn a_new_worker_has_the_edits_the_dead_one_had() {
+        let (mut host, directory) = a_form_on_disk("again");
+        fill(&mut host, "Grac");
+        host.typing = Some(pdf_model::view::QualifiedName::root("name"));
+        host.press(&Key::Character("e".into()));
+        turns(&mut host, |_| false);
+        assert_eq!(name_holds(&mut host).as_deref(), Some("Grace"), "control");
+        killed(&mut host);
+        turns(&mut host, |_| false);
+        assert!(host.stopped.is_none(), "{:?}", host.stopped);
+        assert_eq!(name_holds(&mut host).as_deref(), Some("Grace"));
+        let title = host.title();
+        assert!(title.starts_with(viewer_host::unsaved::MARK), "{title}");
+        assert!(!title.contains(viewer_host::unsaved::LOST), "{title}");
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    /// **What was typed before a click is one step to undo in the new worker as in the old** (ADR
+    /// 9821): a click on the page takes the keyboard from the field and commits it, which makes its
+    /// typing one step (ADR 7933), and one in the field does neither. Only the old worker's focus
+    /// told the two apart.
+    #[test]
+    fn a_click_ends_a_step_again_only_where_it_left_the_field() {
+        for (stem, at, before) in [
+            ("left", (250.0, 50.0), "Ada"),
+            ("stayed", (100.0, 175.0), "Grac"),
+        ] {
+            for dies in [false, true] {
+                let (mut host, directory) = a_form_on_disk(stem);
+                host.dispatch(Command::Focused(viewer_core::FocusMove::Next));
+                turns(&mut host, |_| false);
+                fill(&mut host, "Grac");
+                fill(&mut host, "Grace");
+                for action in [
+                    viewer_core::PointerAction::Pressed,
+                    viewer_core::PointerAction::Released,
+                ] {
+                    host.dispatch(Command::Pointer { at, action });
+                    turns(&mut host, |_| false);
+                }
+                if dies {
+                    killed(&mut host);
+                    turns(&mut host, |_| false);
+                }
+                assert_eq!(name_holds(&mut host).as_deref(), Some("Grace"), "control");
+                host.dispatch(Command::Undo);
+                turns(&mut host, |_| false);
+                assert_eq!(
+                    name_holds(&mut host).as_deref(),
+                    Some(before),
+                    "{stem}, dies: {dies}"
+                );
+                let _ = std::fs::remove_dir_all(&directory);
+            }
+        }
+    }
+
+    /// **A key pressed over a worker that has died types nothing**: the field cannot be read, and
+    /// the key alone is not the field's value. What was typed before is there in the next worker.
+    #[test]
+    fn a_key_over_a_dead_worker_does_not_become_the_whole_value() {
+        let (mut host, directory) = a_form_on_disk("unread");
+        fill(&mut host, "Grac");
+        let process = host.canceller.process_id().expect("a worker");
+        let ended = std::process::Command::new("kill")
+            .args(["-KILL", &process.to_string()])
+            .status()
+            .expect("kill runs");
+        assert!(ended.success());
+        host.typing = Some(pdf_model::view::QualifiedName::root("name"));
+        host.press(&Key::Character("e".into()));
+        turns(&mut host, |_| false);
+        assert!(host.stopped.is_none(), "{:?}", host.stopped);
+        assert_eq!(name_holds(&mut host).as_deref(), Some("Grac"));
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    /// **A second death while the edits are being made again ends the trying** (ADR 9824): the
+    /// third worker has the file as it is, and the title says the loss.
+    #[test]
+    fn a_second_death_while_making_them_again_is_not_tried_a_third_time() {
+        let (mut host, directory) = a_form_on_disk("twice");
+        fill(&mut host, "Grace");
+        killed(&mut host);
+        turns(&mut host, |host| host.kept.is_restoring());
+        assert!(host.kept.is_restoring(), "control");
+        // The exchange goes with its worker, as one the death answered would.
+        drop(host.exchanging.take());
+        killed(&mut host);
+        turns(&mut host, |_| false);
+        assert!(host.stopped.is_none(), "{:?}", host.stopped);
+        assert_eq!(name_holds(&mut host).as_deref(), Some("Ada"));
+        let title = host.title();
+        assert!(title.contains(viewer_host::unsaved::LOST), "{title}");
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    /// **What was saved is made again too, and is not called unsaved** (ADR 9822): the save is
+    /// beside the file and the new worker opens the file, the save is not made twice, and the next
+    /// edit puts the mark on although the worker says nothing of it.
+    #[test]
+    fn a_saved_edit_comes_back_saved() {
+        let (mut host, directory) = a_form_on_disk("saved");
+        fill(&mut host, "Grace");
+        host.ask_to_save();
+        turns(&mut host, |_| false);
+        assert!(!host.edits.unsaved(), "control");
+        killed(&mut host);
+        turns(&mut host, |_| false);
+        assert_eq!(name_holds(&mut host).as_deref(), Some("Grace"));
+        assert!(!host.edits.unsaved(), "it is in the saved file");
+        fill(&mut host, "Hedy");
+        assert!(host.edits.unsaved(), "this is in no file");
+        let files = std::fs::read_dir(&directory).expect("listed").count();
+        assert_eq!(files, 2, "the document and the one save");
+        let _ = std::fs::remove_dir_all(&directory);
     }
 
     /// Escape while a turn is out ends the worker at once, and the errand's answer, when it

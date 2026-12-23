@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use pdf_model::viewer_preferences::PageLayout;
 use viewer_core::{Answer, Command, PageTarget, Query};
+use viewer_host::Tab;
 use viewer_host::native_window::NativeWindow as _;
 
 use super::{OwedKind, Window};
@@ -83,6 +84,24 @@ fn panels_owed(window: &mut Window) -> bool {
     (0..owed.len()).any(|index| owed.kind(index) == Some(OwedKind::Panels))
 }
 
+/// The panels the window's record names, everything else it owed taken with it.
+fn panels_named(window: &mut Window) -> Vec<Tab> {
+    let owed = window.take_owed();
+    let Some(record) = (0..owed.len()).find(|index| owed.kind(*index) == Some(OwedKind::Panels))
+    else {
+        return Vec::new();
+    };
+    assert_eq!(
+        owed.panel_remade(record, Tab::ALL.len()),
+        Err(crate::Status::OutOfRange)
+    );
+    Tab::ALL
+        .iter()
+        .copied()
+        .filter(|tab| owed.panel_remade(record, tab.index()) == Ok(true))
+        .collect()
+}
+
 /// How many pages the document the core has in front holds: what the panels would be built from.
 fn pages(window: &Window) -> usize {
     match window.state.viewer.query(Query::PageCount) {
@@ -132,7 +151,11 @@ fn the_files_list_is_owed_when_the_page_turned_to_carries_one() {
     let (directory, mut window) = two_tabs("files");
     window.dispatch(Command::GoTo(PageTarget::Next));
     rest(&mut window);
-    assert!(panels_owed(&mut window), "page two carries a file");
+    assert_eq!(
+        panels_named(&mut window),
+        [Tab::Files],
+        "page two carries a file, and the outline is left as it is (ADR 9827)"
+    );
     let Answer::Attachments(files) = window.state.viewer.query(Query::Attachments) else {
         panic!("the window answers its files");
     };
@@ -185,6 +208,9 @@ fn a_tab_chosen_while_a_page_is_read_owes_its_panels_once_the_core_has_it() {
     assert!(panels_owed(&mut window));
     assert!(!window.state.showing.catalog_due);
     assert_eq!(window.state.showing.layout, PageLayout::TwoColumnLeft);
+    window.choose_document(0).expect("the first tab");
+    rest(&mut window);
+    assert_eq!(panels_named(&mut window), Tab::ALL, "another document's");
     let _ = std::fs::remove_dir_all(&directory);
 }
 

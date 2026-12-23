@@ -71,7 +71,8 @@ answered by ADR 0597, which found it was in fact *worse* than that: see below.
   hold *before* the first byte is read, in a sentence naming the size, the ceiling and the budget.
   It reads past the message rather than closing, so **the worker survives the refusal with whatever
   it had open**, which is why the "worker restart plus document re-open" this item used to ask for
-  is not owed for that population.
+  is not owed for that population. For a worker that does die, both confined windows start another,
+  open the document again and send it the edits its predecessor was sent (ADR 9821).
 - **The open path held three copies of the document** and now holds two, because the frame buffer
   was alive across the work for no reason. `VmPeak` was the worker's start-up size plus exactly
   three times the document's length; it is now plus twice.

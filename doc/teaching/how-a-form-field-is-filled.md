@@ -204,7 +204,9 @@ There are two shapes of window, and the difference is who draws the field.
   `crates/viewer-ui/src/winit_input.rs::stated`, one translation for both `winit` windows. The
   confined window offers the key to the field the same way over its boundary
   (`crates/viewer-ui/src/bin/quorra-confined/typing.rs`, ADR 0713), reading the field's value back
-  from its worker and sending the whole of it as one errand on a thread of its own (ADR 9086); a
+  from its worker and sending the whole of it as one errand on a thread of its own (ADR 9086). It keeps
+  each edit it sent, since the log they are in goes with the worker, and sends them once to the worker
+  that replaces a dead one (`crates/viewer-host/src/kept_edits.rs`, ADR 9821). A
   key that reaches its page goes to `crates/viewer-host/src/keys.rs::meaning` directly, because
   `decide`'s push-button question is asked of a viewer, and that window's viewer is in the worker
   (ADR 9326).

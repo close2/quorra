@@ -85,8 +85,12 @@ internal sealed class WindowPanels
         if (available) navigation.IsPaneOpen = !navigation.IsPaneOpen;
     }
 
-    internal void Changed()
+    /// <summary>The panels the record names are read again. The one shown stays as it was scrolled and
+    /// folded where it is not among them, and another is read when it is chosen (ADR 9827).</summary>
+    internal void Changed(IReadOnlyList<bool> remade)
     {
+        int tab = Math.Max(0, choice.SelectedIndex);
+        if (tab < remade.Count && !remade[tab]) return;
         dirty = true;
         if (navigation.IsPaneOpen) guard("a panel updated", Refresh);
     }

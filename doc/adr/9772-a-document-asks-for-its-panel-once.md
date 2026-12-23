@@ -7,7 +7,9 @@ Context: an audit of the windows; ISO 32000-2 Tables 29, 147 and 158 and §12.3.
 its `/View` hides them, else no panel. The Qt window, the C library and `quorra` still asked the older question, so Qt opened every
 document with its panel up, and none of them opened a collection on its files. **All of them ask `at_opening`**, which
 now names the files for a collection that has the whole window, where each window forced them after every build of its panels. A window leaving full
-screen asks Table 147's `/NonFullScreenPageMode` alone, because that entry states what is shown then.
+screen asks Table 147's `/NonFullScreenPageMode` alone, because that entry states what is shown then. The entry decides whether
+the panel is up as well as which one it is: `UseNone` shows none, and a mode that names a panel shows it whatever the reader had. The
+confined windows run no presentation, so they have no full screen to leave.
 
 **When.** Qt's window read the answer whenever its furniture was applied, so any later command put a person back on the document's
 tab. **The answer is taken once**, at an opening and at the end of full screen; after it the panel is the reader's.

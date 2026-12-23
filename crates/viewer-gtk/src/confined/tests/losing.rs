@@ -11,12 +11,13 @@ use viewer_core::{Command, Edit, Event};
 use viewer_host::unsaved;
 
 use super::super::printing::PrintJob;
-use super::archiving::ended;
+use super::archiving::{button, ended, put_up};
 use super::filling::{a_form, settled};
 use super::printing::{Recorded, granted};
 use super::{a_window, shown, the_workers_process, turn_until, written};
 use crate::confined::{ConfinedWindow, DOCUMENT};
 use crate::host::printing::{PrintingWindow as _, Spooling};
+use crate::host::typing_question;
 
 /// A window on the form with its page shown and its field `name` filled in, which no save has
 /// written.
@@ -151,13 +152,11 @@ fn an_abort_over_unsaved_work_says_it_is_lost() {
     let _ = std::fs::remove_file(&path);
 }
 
-/// **A worker's death takes the edits, and the window says so** (review 3170's C06): the tab goes
-/// on in another worker with the file as it is on the disk, its title without the mark and with the
-/// loss, until there is an edit again.
-#[gtk4::test]
-fn a_worker_that_dies_over_unsaved_work_is_said_to_have_lost_it() {
-    let (window, path) = an_edited_window("unsaved-died");
+/// Kills the window's worker, and waits until another has the document open and has been sent what
+/// it is owed.
+fn kill_the_worker(window: &Rc<RefCell<ConfinedWindow>>) {
     let pid = the_workers_process(&window.borrow()).expect("it has a worker");
+    let next = window.borrow().workers.saturating_add(1);
     let kill = std::process::Command::new("kill")
         .args(["-KILL", &pid.to_string()])
         .status()
@@ -165,12 +164,55 @@ fn a_worker_that_dies_over_unsaved_work_is_said_to_have_lost_it() {
     assert!(kill.success());
     // An idle worker's death is found, and its process reaped, by the next batch alone, so until one is
     // sent the process may stay a zombie.
-    turn_until(&window, "saw the killed worker end", |_| ended(pid));
+    turn_until(window, "saw the killed worker end", |_| ended(pid));
     window.borrow_mut().dispatch(Command::Report);
-    turn_until(&window, "started another worker", |window| {
-        window.workers == 2 && window.at.is_some()
+    turn_until(window, "started another worker", |window| {
+        window.workers == next && window.file.is_open() && !window.kept.is_restoring()
     });
+    settled(window);
+}
+
+/// What the field `name` holds, as the worker last answered.
+fn name_holds(window: &Rc<RefCell<ConfinedWindow>>) -> Option<String> {
+    viewer_host::form::fields(&window.borrow().heard)
+        .into_iter()
+        .find(|field| field.name.qualified == QualifiedName::root("name"))
+        .and_then(|field| field.value)
+        .map(|value| value.text)
+}
+
+/// **A worker's death leaves the edits where they were** (review 3170's C06, `doc/questions/A2670`,
+/// ADR 9821): the tab goes on in another worker that was sent them again, still marked unsaved and
+/// with no loss said, and what was undone can still be done again.
+#[gtk4::test]
+fn a_worker_that_dies_over_unsaved_work_is_followed_by_one_that_has_it() {
+    let (window, path) = an_edited_window("unsaved-again");
+    edit(&window, "Hedy");
+    assert!(window.borrow_mut().pressed(Key::z, ModifierType::empty()));
     settled(&window);
+    assert_eq!(name_holds(&window).as_deref(), Some("Grace"), "control");
+    kill_the_worker(&window);
+    assert_eq!(name_holds(&window).as_deref(), Some("Grace"));
+    let again = title(&window);
+    assert!(again.starts_with(unsaved::MARK), "{again}");
+    assert!(!again.contains(unsaved::LOST), "{again}");
+    assert!(window.borrow_mut().pressed(Key::y, ModifierType::empty()));
+    settled(&window);
+    assert_eq!(name_holds(&window).as_deref(), Some("Hedy"));
+    let _ = std::fs::remove_file(&path);
+}
+
+/// **Edits are not made in a file that changed under them** (ADR 9823): the window opens the file
+/// as it is now, says which changes it did not make again, and its title loses the mark and says
+/// the loss until there is an edit again.
+#[gtk4::test]
+fn a_file_changed_before_the_worker_died_is_not_given_the_edits() {
+    let (window, path) = an_edited_window("unsaved-changed");
+    let mut other = a_form();
+    other.extend_from_slice(b"% another program's\n");
+    std::fs::write(&path, other).expect("written");
+    kill_the_worker(&window);
+    assert_eq!(name_holds(&window).as_deref(), Some("Ada"));
     let lost = title(&window);
     assert!(!lost.starts_with(unsaved::MARK), "{lost}");
     assert!(lost.contains(unsaved::LOST), "{lost}");
@@ -178,6 +220,281 @@ fn a_worker_that_dies_over_unsaved_work_is_said_to_have_lost_it() {
     let edited = title(&window);
     assert!(edited.starts_with(unsaved::MARK), "{edited}");
     assert!(!edited.contains(unsaved::LOST), "{edited}");
+    let _ = std::fs::remove_file(&path);
+}
+
+/// **A no to a dead worker's question answers no other's** (review 3242's C04, ADR 9826): the
+/// question's number is the new worker's first as it was the old one's, so the answer is said and
+/// sent nowhere.
+#[gtk4::test]
+fn a_no_to_a_dead_workers_question_is_not_sent_to_the_next() {
+    let (window, path) = an_edited_window("unsaved-no");
+    window.borrow_mut().event(Event::AskingToRunScripts {
+        document: DOCUMENT,
+        script: "a script".to_owned(),
+        first_line: "1".to_owned(),
+        number: viewer_core::QuestionNumber::new(1),
+    });
+    let question = put_up(viewer_host::Subject::Scripts.title());
+    {
+        let mut window = window.borrow_mut();
+        window.follow_the_file(&Event::Closed(DOCUMENT));
+        // A busy worker, so that a command sent would be held here to be seen.
+        window.worker.as_mut().expect("it has a worker").busy = true;
+    }
+    button(&question, viewer_host::restriction::DO_NOT).emit_clicked();
+    turn_until(&window, "said whose question it was", |window| {
+        super::said(window, viewer_host::asker::ASKER_GONE)
+    });
+    assert!(nothing_is_held(&window));
+    let _ = std::fs::remove_file(&path);
+}
+
+/// Whether nothing waits for the worker but the pointer's own moves, which the display sends as a
+/// question's window goes.
+fn nothing_is_held(window: &Rc<RefCell<ConfinedWindow>>) -> bool {
+    window
+        .borrow()
+        .held
+        .iter()
+        .all(|held| matches!(held, Command::Pointer { .. }))
+}
+
+/// The document is asked for the file `asked` names at the level `confining` puts to the person;
+/// its worker ends, and the question is then answered no.
+fn a_no_after_the_worker_ended(
+    stem: &str,
+    confining: crate::confined::Confining,
+    asked: (viewer_core::Purpose, &str),
+    title: &str,
+) {
+    let path = written(stem, &a_form());
+    let window = super::a_window_confined(&path, None, confining);
+    turn_until(&window, "showed page one", |window| shown(window, 0));
+    settled(&window);
+    window.borrow_mut().event(Event::NeedsFile {
+        document: DOCUMENT,
+        purpose: asked.0,
+        name: asked.1.to_owned(),
+        beside: false,
+        number: viewer_core::QuestionNumber::new(1),
+    });
+    let question = put_up(title);
+    kill_the_worker(&window);
+    // A busy worker, so that a command sent would be held here to be seen.
+    window
+        .borrow_mut()
+        .worker
+        .as_mut()
+        .expect("it has a worker")
+        .busy = true;
+    button(&question, viewer_host::restriction::DO_NOT).emit_clicked();
+    turn_until(&window, "said whose question it was", |window| {
+        super::said(window, viewer_host::asker::ASKER_GONE)
+    });
+    assert!(nothing_is_held(&window), "{stem}");
+    let _ = std::fs::remove_file(&path);
+}
+
+/// The no to a linked file is the dead worker's too (ADR 9826).
+#[gtk4::test]
+fn a_no_to_a_dead_workers_linked_file_is_not_sent_to_the_next() {
+    let linked = written("unsaved-no-linked", &a_form());
+    let name = linked
+        .file_name()
+        .expect("a written file has a name")
+        .to_string_lossy()
+        .into_owned();
+    a_no_after_the_worker_ended(
+        "unsaved-no-link",
+        crate::confined::Confining {
+            remote_documents: viewer_host::RemoteDocuments::Ask,
+            ..super::nothing_restricted()
+        },
+        (viewer_core::Purpose::RemoteDocument, &name),
+        viewer_host::Subject::Document.title(),
+    );
+    let _ = std::fs::remove_file(&linked);
+}
+
+/// And the no to form data fetched from a server.
+#[gtk4::test]
+fn a_no_to_a_dead_workers_fetched_import_is_not_sent_to_the_next() {
+    a_no_after_the_worker_ended(
+        "unsaved-no-fetch",
+        crate::confined::Confining {
+            submissions: viewer_host::Submissions::Ask,
+            ..super::nothing_restricted()
+        },
+        (
+            viewer_core::Purpose::ImportData,
+            "https://example.invalid/answers.fdf",
+        ),
+        viewer_host::Subject::Fetch.title(),
+    );
+}
+
+/// And the no to form data in a file beside the document.
+#[gtk4::test]
+fn a_no_to_a_dead_workers_import_is_not_sent_to_the_next() {
+    a_no_after_the_worker_ended(
+        "unsaved-no-import",
+        crate::confined::Confining {
+            import_data: viewer_host::ImportedData::Ask,
+            ..super::nothing_restricted()
+        },
+        (viewer_core::Purpose::ImportData, "answers.fdf"),
+        viewer_host::Subject::Import.title(),
+    );
+}
+
+/// **Edit, save, edit, a death, save** (ADR 9822): each file written beside the document holds what
+/// the window showed as it was written, and the document itself is as it was.
+#[gtk4::test]
+fn both_saves_about_a_death_hold_what_the_window_shows() {
+    let document = typing_question::claiming_document("confined-died", &a_form());
+    let window = a_window(&document);
+    turn_until(&window, "showed page one", |window| shown(window, 0));
+    let save = |count: usize| {
+        window.borrow_mut().save();
+        turn_until(&window, "wrote the update", |window| {
+            typing_question::updates(&document).len() == count && !window.edits.unsaved()
+        });
+        settled(&window);
+    };
+    // The values of `name` and `colour` in each file written, sorted since a directory is not.
+    let files = || {
+        let mut held: Vec<(Option<String>, Option<String>)> = typing_question::updates(&document)
+            .into_iter()
+            .map(|bytes| {
+                let mut viewer = viewer_core::Viewer::new(300, 200, 1.0);
+                super::filling::give(
+                    &mut viewer,
+                    vec![Command::Open {
+                        id: viewer_core::DocumentId(1),
+                        bytes: bytes.into(),
+                        password: None,
+                        fragment: None,
+                    }],
+                );
+                let fields = viewer_host::form::fields(&viewer);
+                (
+                    super::filling::value_of(&fields, "name"),
+                    super::filling::value_of(&fields, "colour"),
+                )
+            })
+            .collect();
+        held.sort();
+        held
+    };
+    let holds = |name: &str, colour: &str| (Some(name.to_owned()), Some(colour.to_owned()));
+    edit(&window, "Grace");
+    save(1);
+    assert_eq!(files(), [holds("Grace", "Red")]);
+    window.borrow_mut().dispatch(Command::Edit(Edit::SetField {
+        field: QualifiedName::root("colour"),
+        value: viewer_core::Entered::Chosen(vec![2]),
+    }));
+    settled(&window);
+    kill_the_worker(&window);
+    assert_eq!(name_holds(&window).as_deref(), Some("Grace"));
+    assert!(window.borrow().edits.unsaved(), "the choice is in no file");
+    save(2);
+    assert_eq!(files(), [holds("Grace", "Blue"), holds("Grace", "Red")]);
+    assert_eq!(std::fs::read(&document).expect("it reads"), a_form());
+}
+
+/// **One document's worker dies and the other's goes on**: each tab keeps its own edits, and only
+/// the tab whose worker died is sent them again.
+#[gtk4::test]
+fn a_death_in_one_tab_leaves_the_others_edits_alone() {
+    let (first, first_path) = an_edited_window("unsaved-tab-first");
+    let second_path = written("unsaved-tab-second", &a_form());
+    let second = first.borrow().open_beside(&second_path);
+    turn_until(&second, "showed page one", |window| shown(window, 0));
+    edit(&second, "Hedy");
+    let going_on = the_workers_process(&second.borrow());
+    kill_the_worker(&first);
+    assert_eq!(name_holds(&first).as_deref(), Some("Grace"));
+    assert_eq!(name_holds(&second).as_deref(), Some("Hedy"));
+    assert_eq!(the_workers_process(&second.borrow()), going_on);
+    kill_the_worker(&second);
+    assert_eq!(name_holds(&second).as_deref(), Some("Hedy"));
+    assert!(first.borrow().edits.unsaved() && second.borrow().edits.unsaved());
+    let _ = std::fs::remove_file(&first_path);
+    let _ = std::fs::remove_file(&second_path);
+}
+
+/// **An encrypted file is opened again with the password already typed**, and holds its edits
+/// again, with nothing asked.
+#[gtk4::test]
+fn an_encrypted_files_edits_come_back_without_its_password_being_asked() {
+    let path = written(
+        "unsaved-encrypted",
+        &super::opening::encrypted(&a_form(), "confined"),
+    );
+    let window = a_window(&path);
+    turn_until(&window, "put the prompt", |window| window.prompt.is_some());
+    let entry = super::opening::the_entry(&window.borrow());
+    entry.set_text("confined");
+    entry.emit_by_name::<()>("activate", &[]);
+    turn_until(&window, "showed page one", |window| {
+        window.prompt.is_none() && shown(window, 0)
+    });
+    edit(&window, "Grace");
+    kill_the_worker(&window);
+    assert!(window.borrow().prompt.is_none());
+    assert_eq!(name_holds(&window).as_deref(), Some("Grace"));
+    assert!(window.borrow().edits.unsaved());
+    let _ = std::fs::remove_file(&path);
+}
+
+/// **A markup over a search's result is said, as it is made, to end the keeping** (ADR 9821), and
+/// the edits are then named as lost if the worker dies.
+#[gtk4::test]
+fn a_markup_over_a_searchs_result_says_the_edits_are_no_longer_kept() {
+    let (window, path) = an_edited_window("unsaved-found");
+    window
+        .borrow_mut()
+        .dispatch(Command::Find(viewer_core::Find::Start {
+            needle: "Hello".to_owned(),
+            direction: viewer_core::FindDirection::Forward,
+        }));
+    settled(&window);
+    window.borrow_mut().dispatch(Command::Edit(Edit::Markup {
+        kind: pdf_model::view::Markup::Highlight,
+        colour: [1.0, 1.0, 0.0],
+    }));
+    settled(&window);
+    assert_eq!(
+        said(&window).as_deref(),
+        Some(viewer_host::kept_edits::Stopped::Selected.said())
+    );
+    kill_the_worker(&window);
+    assert_eq!(name_holds(&window).as_deref(), Some("Ada"));
+    assert!(title(&window).contains(unsaved::LOST), "{}", title(&window));
+    let _ = std::fs::remove_file(&path);
+}
+
+/// **An import of form data is said, as it is made, to end the keeping** (ADR 9821).
+#[gtk4::test]
+fn an_import_says_the_edits_are_no_longer_kept() {
+    let (window, path) = an_edited_window("unsaved-imported");
+    let data = b"%FDF-1.2\n1 0 obj\n<< /FDF << /Fields [<< /T (name) /V (Hedy) >>] >> >>\nendobj\n\
+                 trailer\n<< /Root 1 0 R >>\n%%EOF\n";
+    window.borrow_mut().dispatch(Command::Respond {
+        document: DOCUMENT,
+        answers: viewer_core::Answered::Submission,
+        source: "https://example.invalid/form".to_owned(),
+        format: pdf_model::action::DataFormat::Fdf,
+        bytes: data.to_vec(),
+    });
+    settled(&window);
+    assert_eq!(name_holds(&window).as_deref(), Some("Hedy"), "control");
+    assert_eq!(
+        said(&window).as_deref(),
+        Some(viewer_host::kept_edits::Stopped::Imported.said())
+    );
     let _ = std::fs::remove_file(&path);
 }
 

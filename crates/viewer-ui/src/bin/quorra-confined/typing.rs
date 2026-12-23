@@ -138,19 +138,26 @@ impl Host {
                     .find(|shown| shown.name.qualified == field)
                     .and_then(|shown| shown.value)
                     .map(|value| value.text),
-                _ => None,
+                Ok(_) => None,
+                // A field that could not be read is not an empty one: the keystroke would be sent
+                // as its whole value, and be made again in the next worker as that.
+                Err(problem) => return Answer::Unread(problem),
             }
             .unwrap_or_default();
             let next = keystroke.applied_to(&current);
             if next == current {
                 return Answer::Unchanged;
             }
-            let command = Command::Edit(Edit::SetField {
+            let edit = Edit::SetField {
                 field,
                 value: Entered::Text(next),
-            });
+            };
+            let command = Command::Edit(edit.clone());
             trace.say(Topic::Events, format_args!("-> {}", brief(&command)));
-            Answer::Commanded(commanded(confined, &command, sent))
+            Answer::Typed {
+                edit,
+                commanded: commanded(confined, &command, sent),
+            }
         });
     }
 
@@ -288,6 +295,7 @@ impl Host {
         };
         match viewer_host::saving::saved_update(self.file.path(), handed, bytes) {
             Ok(said) => {
+                self.kept.saved();
                 self.dispatch(Command::Written { document });
                 said
             }

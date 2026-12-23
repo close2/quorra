@@ -186,6 +186,7 @@ impl ConfinedWindow {
         }
         let said = viewer_host::saving::fresh_copy(self.file.path(), bytes);
         if said.is_ok() {
+            self.kept.saved();
             self.dispatch(Command::Written { document });
         }
         self.say(&said.unwrap_or_else(|refusal| refusal));

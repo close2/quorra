@@ -1850,6 +1850,32 @@ pub unsafe extern "C" fn quorra_owed_control_remade(
     }
 }
 
+/// Whether a `PANELS` record builds the panel `tab` again, a `QUORRA_TAB_*`: the others stay as
+/// the person scrolled and folded them (ADR 9827). `QUORRA_OUT_OF_RANGE` past the panels,
+/// `QUORRA_WRONG_KIND` for another record.
+///
+/// # Safety
+///
+/// See the module documentation. `remade` is writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_owed_panel_remade(
+    owed: *const Owing,
+    index: usize,
+    tab: usize,
+    remade: *mut bool,
+) -> c_int {
+    let (Some(owed), Some(remade)) = (owed.as_ref(), remade.as_mut()) else {
+        return Status::NullArgument.code();
+    };
+    match owed.panel_remade(index, tab) {
+        Ok(again) => {
+            *remade = again;
+            Status::Ok.code()
+        }
+        Err(status) => status.code(),
+    }
+}
+
 /// How many record kinds this build defines, against the header's `QUORRA_OWED_KIND_COUNT`: a
 /// caller compiled before a kind was added says so at startup rather than meeting it unarmed.
 #[unsafe(no_mangle)]

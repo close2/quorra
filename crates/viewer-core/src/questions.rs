@@ -24,6 +24,11 @@ use crate::command::{Command, Purpose};
 use crate::event::Event;
 use crate::viewer::DocumentId;
 
+/// How the note ends that says an edit, a save or a print was not done because a restriction's
+/// question already waits for the reader ([`crate::Event::Reported`]): what tells it from a note
+/// about something that was done.
+pub const ONE_QUESTION_AT_A_TIME: &str = "one question is asked at a time";
+
 /// The name of one question a viewer asked: on the event that asks it, and on
 /// [`Command::InAnswerTo`].
 ///

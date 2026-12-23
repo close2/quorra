@@ -86,8 +86,14 @@ impl Host {
                 // recovery that is not working rather than the length of the reading. The view is
                 // *asked for* rather than assembled from what this window sent: `Zoom` and
                 // `Scroll` are relative and the viewer clamps them, so only the viewer knows.
-                if let Some(view) = view {
+                //
+                // Not while edits are made again: the frame between two exchanges of those is
+                // where an edit was made, and the reader is where they were.
+                if let Some(view) = view
+                    && !self.kept.is_restoring()
+                {
                     self.resuming.showing(view);
+                    self.kept.looked(view);
                 }
                 self.ask_frame();
                 self.redraw();

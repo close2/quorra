@@ -33,6 +33,7 @@ use std::collections::VecDeque;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use pdf_syntax::FileBytes;
 use viewer_core::{Command, Purpose, Secret};
@@ -48,6 +49,8 @@ struct File {
     held: Option<Arc<[u8]>>,
     /// The bytes a worker was handed for it.
     handed: Option<FileBytes>,
+    /// Which file those bytes were, as the file system told it apart when they were handed over.
+    stamp: Option<Stamp>,
     /// The password last typed for it.
     password: Option<Secret>,
 }
@@ -64,8 +67,66 @@ impl File {
             name,
             held,
             handed: None,
+            stamp: None,
             password: None,
         }
+    }
+
+    /// `bytes` are the ones a worker is handed for it.
+    fn hand(&mut self, bytes: FileBytes) {
+        self.stamp = Stamp::of(&bytes);
+        self.handed = Some(bytes);
+    }
+}
+
+/// What tells one state of one file from another without reading it: the file system's own number
+/// for it where it gives one, its length, when it was last written, and, on Unix, when its record
+/// last changed.
+///
+/// Asked of the open file rather than of the path, so a file renamed over the path between the two
+/// cannot answer for the one that was handed over. The record's time is what no program can put
+/// back, so other bytes of the same length under the old time of writing are another state too. It
+/// also moves where only the permissions or an extended attribute did, and the file then counts as
+/// changed although it reads the same.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Stamp {
+    /// Bytes this window holds itself, which nothing else can change.
+    Held,
+    /// A file on the disk.
+    OnDisk {
+        /// Its length.
+        length: u64,
+        /// When it was last written.
+        modified: SystemTime,
+        /// The device it is on, and its number there.
+        #[cfg(unix)]
+        number: (u64, u64),
+        /// When its record last changed, in seconds and nanoseconds.
+        #[cfg(unix)]
+        recorded: (i64, i64),
+    },
+}
+
+impl Stamp {
+    /// The stamp of `bytes` now; `None` where the file system does not say.
+    fn of(bytes: &FileBytes) -> Option<Self> {
+        let Some(metadata) = bytes.metadata().ok()? else {
+            return Some(Self::Held);
+        };
+        Some(Self::OnDisk {
+            length: metadata.len(),
+            modified: metadata.modified().ok()?,
+            #[cfg(unix)]
+            number: {
+                use std::os::unix::fs::MetadataExt as _;
+                (metadata.dev(), metadata.ino())
+            },
+            #[cfg(unix)]
+            recorded: {
+                use std::os::unix::fs::MetadataExt as _;
+                (metadata.ctime(), metadata.ctime_nsec())
+            },
+        })
     }
 }
 
@@ -85,6 +146,8 @@ pub struct OpenFile {
     file: File,
     /// Whether the worker that is running has opened it.
     in_the_worker: bool,
+    /// Whether the worker was handed the same file as the one before it.
+    same: bool,
     /// One entry per command not yet sent that carries a document's bytes, in the order they go
     /// out: the file offered, or `None` for a command about the window's own.
     waiting: VecDeque<Option<Offer>>,
@@ -103,6 +166,7 @@ impl OpenFile {
         Self {
             file: File::at(path, held),
             in_the_worker: false,
+            same: false,
             waiting: VecDeque::new(),
             carried: None,
             questioned: None,
@@ -168,7 +232,9 @@ impl OpenFile {
 
     /// [`Self::for_a_new_worker`], for a window whose worker was handed `bytes` on another thread.
     pub fn handed_to_a_new_worker(&mut self, bytes: FileBytes) {
-        self.file.handed = Some(bytes);
+        let before = self.file.stamp.take();
+        self.file.hand(bytes);
+        self.same = before.is_some() && before == self.file.stamp;
         self.in_the_worker = false;
         self.waiting.clear();
         self.carried = None;
@@ -176,11 +242,21 @@ impl OpenFile {
         self.prompting = None;
     }
 
+    /// Whether the worker was last handed the file the worker before it was, as it was: no other
+    /// program has written to it or put another in its place. `false` where that is not known.
+    ///
+    /// What a person did to the document is made again only in that file: an edit names a field, an
+    /// annotation's number or a place on a page, each of which another file may have as well.
+    #[must_use]
+    pub const fn is_the_same_again(&self) -> bool {
+        self.same
+    }
+
     /// A file a document named for `purpose`, read from `path` as `bytes`, goes to the worker in a
     /// `Command::Supply` sent after this.
     pub fn offer(&mut self, purpose: Purpose, path: PathBuf, bytes: FileBytes) {
         let mut file = File::at(path, None);
-        file.handed = Some(bytes);
+        file.hand(bytes);
         self.waiting.push_back(Some(Offer { purpose, file }));
     }
 
@@ -299,11 +375,13 @@ impl OpenFile {
             .prompting
             .as_mut()
             .map_or(&mut self.file, |offer| &mut offer.file);
-        let bytes = match &file.handed {
-            Some(handed) => handed.clone(),
-            None => FileBytes::on_disk(&file.path)?,
+        let bytes = if let Some(handed) = &file.handed {
+            handed.clone()
+        } else {
+            let bytes = FileBytes::on_disk(&file.path)?;
+            file.hand(bytes.clone());
+            bytes
         };
-        file.handed = Some(bytes.clone());
         file.password = Some(crate::password::copy(password));
         self.waiting.push_back(self.prompting.take());
         Ok(bytes)
@@ -359,6 +437,60 @@ mod tests {
             password: None,
             fragment: None,
         }
+    }
+
+    /// **A worker started again has the same file only where nothing touched it**: the file as it
+    /// was is the same, and the file written to, or another put in its place at the same length, is
+    /// not (ADR 9823).
+    #[test]
+    fn a_restart_knows_whether_the_file_is_the_one_it_was() {
+        let path =
+            std::env::temp_dir().join(format!("viewer-host-same-{}.pdf", std::process::id()));
+        let beside = path.with_extension("other");
+        std::fs::write(&path, b"own").expect("written");
+        let mut file = OpenFile::at(path.clone(), None);
+        file.for_a_new_worker().expect("opens");
+        assert!(!file.is_the_same_again(), "there was no worker before");
+        file.for_a_new_worker().expect("opens");
+        assert!(file.is_the_same_again());
+
+        std::fs::write(&path, b"own, and written to").expect("written");
+        file.for_a_new_worker().expect("opens");
+        assert!(!file.is_the_same_again(), "written to");
+        file.for_a_new_worker().expect("opens");
+        assert!(file.is_the_same_again(), "as it was the last time");
+
+        std::fs::write(&beside, b"OWN, AND WRITTEN TO").expect("written");
+        std::fs::rename(&beside, &path).expect("renamed over it");
+        file.for_a_new_worker().expect("opens");
+        assert!(!file.is_the_same_again(), "another file of the same length");
+
+        #[cfg(unix)]
+        {
+            let written = std::fs::metadata(&path)
+                .and_then(|metadata| metadata.modified())
+                .expect("a time of writing");
+            // Past the file system's own tick, so that the record's time can have moved.
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            std::fs::write(&path, b"own, and written TO").expect("written");
+            std::fs::File::options()
+                .write(true)
+                .open(&path)
+                .and_then(|file| file.set_modified(written))
+                .expect("the time put back");
+            file.for_a_new_worker().expect("opens");
+            assert!(!file.is_the_same_again(), "the time of writing put back");
+        }
+        std::fs::remove_file(&path).expect("removed");
+    }
+
+    /// Bytes the window holds itself are the same for every worker.
+    #[test]
+    fn an_embedded_document_is_the_same_for_every_worker() {
+        let mut file = OpenFile::at(PathBuf::from(OWN), Some(b"embedded".as_slice().into()));
+        file.for_a_new_worker().expect("held");
+        file.for_a_new_worker().expect("held");
+        assert!(file.is_the_same_again());
     }
 
     fn whole(bytes: &FileBytes) -> Vec<u8> {

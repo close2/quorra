@@ -45,7 +45,7 @@ use viewer_core::{
 };
 use viewer_host::answering::Answering;
 use viewer_host::attaching;
-use viewer_host::panel::{ListedFile, PanelRow};
+use viewer_host::panel::{ListedFile, PanelRow, Tab};
 
 use super::courier::{Batch, Hold};
 
@@ -168,7 +168,7 @@ pub(crate) struct Miniature {
 /// `/PageMode` and §12.3.5's collection as the worker's viewer answered them (ADR 5317): `None`
 /// where it opens on none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct OpensOn(pub(crate) Option<viewer_host::panel::Tab>);
+pub(crate) struct OpensOn(pub(crate) Option<Tab>);
 
 /// What `viewer_accessibility::Reading::of` asks, owned as it crossed (ADR 5214).
 #[derive(Debug, Clone, PartialEq)]
@@ -233,8 +233,10 @@ impl ReadingAnswers {
 
 /// §12.3.3's outline, §8.11.4.3's layers, §12.4.3's threads and §14.3.3's properties, owned as
 /// they crossed, which `viewer_host::panel::rows` reads as the in-process viewer's own answers.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Panels {
+    /// The panels these are the answers for; what only another panel shows is left empty.
+    carried: Vec<Tab>,
     outline: pdf_model::outline::Outline,
     layers: Vec<viewer_core::Layer>,
     articles: Vec<pdf_model::article::Thread>,
@@ -257,55 +259,65 @@ fn listed(confined: &mut Confined) -> Result<Vec<Listed>, ConfinedError> {
 }
 
 impl Panels {
-    /// Asks the four questions, and the files panel's three.
+    /// Asks what `carried` show: a question each for four of them, and the files panel's three.
     ///
     /// **Not every exchange**: a panel is chrome a person opens, and these answers change only
-    /// when the document does or a layer is turned — so they are asked when the panel is shown
-    /// and after a press on one of its rows, never in front of page one (`CLAUDE.md` principle 2's
-    /// "nothing eager").
-    fn ask(confined: &mut Confined) -> Result<Self, ConfinedError> {
-        let outline = match confined.query(Query::Outline)? {
-            Reply::Outline(outline) => outline,
-            _ => pdf_model::outline::Outline::default(),
-        };
-        let layers = match confined.query(Query::Layers)? {
-            Reply::Layers(layers) => layers,
-            _ => Vec::new(),
-        };
-        let articles = match confined.query(Query::Articles)? {
-            Reply::Articles(threads) => threads,
-            _ => Vec::new(),
-        };
-        let (information, metadata) = match confined.query(Query::Properties)? {
-            Reply::Properties {
-                information,
-                metadata,
-            } => (*information, metadata),
-            _ => (pdf_model::metadata::Information::default(), None),
-        };
-        let files = listed(confined)?;
-        let external = match confined.query(Query::ExternalFiles)? {
-            Reply::ExternalFiles(external) => external,
-            _ => Vec::new(),
-        };
-        let collection = match confined.query(Query::Collection)? {
-            Reply::Collection {
-                collection,
-                initial,
-                order,
-            } => Some((collection, initial, order)),
-            _ => None,
-        };
-        Ok(Self {
-            outline,
-            layers,
-            articles,
-            information,
-            metadata,
-            files,
-            external,
-            collection,
-        })
+    /// when the document does, a layer is turned or the page in view carries files — so they are
+    /// asked when the panels are shown and for the one panel whose list moved, never in front of
+    /// page one (`CLAUDE.md` principle 2's "nothing eager").
+    fn ask(confined: &mut Confined, carried: Vec<Tab>) -> Result<Self, ConfinedError> {
+        let mut panels = Self::default();
+        for tab in &carried {
+            panels.fill(confined, *tab)?;
+        }
+        panels.carried = carried;
+        Ok(panels)
+    }
+
+    /// Asks what one panel shows. The page list asks a row at a time and has nothing here.
+    fn fill(&mut self, confined: &mut Confined, tab: Tab) -> Result<(), ConfinedError> {
+        match tab {
+            Tab::Pages => {}
+            Tab::Contents => {
+                if let Reply::Outline(outline) = confined.query(Query::Outline)? {
+                    self.outline = outline;
+                }
+            }
+            Tab::Layers => {
+                if let Reply::Layers(layers) = confined.query(Query::Layers)? {
+                    self.layers = layers;
+                }
+            }
+            Tab::Articles => {
+                if let Reply::Articles(threads) = confined.query(Query::Articles)? {
+                    self.articles = threads;
+                }
+            }
+            Tab::Document => {
+                if let Reply::Properties {
+                    information,
+                    metadata,
+                } = confined.query(Query::Properties)?
+                {
+                    (self.information, self.metadata) = (*information, metadata);
+                }
+            }
+            Tab::Files => {
+                self.files = listed(confined)?;
+                if let Reply::ExternalFiles(external) = confined.query(Query::ExternalFiles)? {
+                    self.external = external;
+                }
+                if let Reply::Collection {
+                    collection,
+                    initial,
+                    order,
+                } = confined.query(Query::Collection)?
+                {
+                    self.collection = Some((collection, initial, order));
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -489,10 +501,10 @@ impl Heard {
                 confined.query(Query::SaveReadsTypingLanguage)?,
                 Reply::SaveReadsTypingLanguage(true)
             );
-        let panels = if batch.panels {
-            Some(Box::new(Panels::ask(confined)?))
-        } else {
+        let panels = if batch.panels.is_empty() {
             None
+        } else {
+            Some(Box::new(Panels::ask(confined, batch.panels.clone())?))
         };
         let presented = if batch.presentation {
             Some(Self::opening_panel(confined)?)
@@ -621,10 +633,7 @@ impl Heard {
             Reply::Collection { collection, .. } => Some(collection),
             _ => None,
         };
-        Ok(OpensOn(viewer_host::panel::Tab::at_opening(
-            mode,
-            collection.as_deref(),
-        )))
+        Ok(OpensOn(Tab::at_opening(mode, collection.as_deref())))
     }
 
     /// The panel the document opens on, where this exchange carried the question.
@@ -632,9 +641,14 @@ impl Heard {
         self.presented
     }
 
-    /// Whether this exchange carried the panels' answers.
-    pub(crate) const fn has_panels(&self) -> bool {
-        self.panels.is_some()
+    /// The widget the worker's focus is on, where the view shows it.
+    pub(crate) fn focused(&self) -> Option<ObjectId> {
+        self.focus.map(|(widget, _)| widget)
+    }
+
+    /// The panels whose answers this exchange carried.
+    pub(crate) fn panels_carried(&self) -> &[Tab] {
+        self.panels.as_ref().map_or(&[], |panels| &panels.carried)
     }
 
     /// The files panel's rows, by `viewer_host::panel::files_panel` as the in-process window

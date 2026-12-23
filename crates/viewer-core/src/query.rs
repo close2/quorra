@@ -325,10 +325,9 @@ pub enum Query<'a> {
     /// every keystroke for ADR 0201's reason: the value a host appends to must be the value the
     /// document has, and not one it remembers sending.
     ///
-    /// [`Answer::None`] where no such annotation covers the point — including for **every free
-    /// text annotation the file itself states**, because nothing in this crate can change one of
-    /// those and a host aiming a keyboard at it would be an interface pretending to work.
-    /// `doc/todo/33` carries what editing the producer's own object would cost.
+    /// [`Answer::None`] where no such annotation covers the point, where §12.5.3's flags keep the
+    /// one that does from interacting with the reader, and where the file states it directly inside
+    /// the page's `/Annots`, since an edit names its annotation by object.
     FreeTextAt {
         /// Device pixels from the viewport's top-left corner, as [`Query::FieldAt`] takes.
         at: (f32, f32),

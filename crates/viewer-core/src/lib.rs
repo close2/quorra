@@ -146,7 +146,7 @@ pub use query::{
     PageReports, PageStructure, PageText, PopupWindow, PrintPage, Query, Selected, StructureCut,
     Tagging,
 };
-pub use questions::{QuestionNumber, Wanted};
+pub use questions::{ONE_QUESTION_AT_A_TIME, QuestionNumber, Wanted};
 pub use readback::ReadbackCache;
 pub use recipient::RecipientSecret;
 pub use script_question::{AlertButton, AlertButtons, AlertIcon, ScriptAnswer, ScriptQuestion};

@@ -54,8 +54,9 @@ pub(super) struct Side {
     pub(super) notebook: gtk4::Notebook,
     /// One slot per panel of [`SHOWN`], in its order.
     pub(super) slots: Vec<gtk4::Box>,
-    /// The panels' answers are wanted with the next exchange.
-    pub(super) wanted: bool,
+    /// The panels whose answers are wanted with the next exchange, which builds those and leaves
+    /// the others as the reader scrolled and opened them.
+    pub(super) wanted: panel::PanelsOwed,
     /// §12.3.4's rows the worker has answered, beside the window rather than in it so that a row
     /// GTK binds while the window is borrowed still finds its picture, as the in-process window
     /// keeps them; bounded by [`viewer_host::KEPT_MINIATURES`].
@@ -125,7 +126,7 @@ impl Side {
         Self {
             notebook,
             slots,
-            wanted: false,
+            wanted: panel::PanelsOwed::default(),
             miniatures: Rc::default(),
             wanted_pages: BTreeSet::new(),
             previews: Rc::default(),
@@ -227,31 +228,57 @@ impl ConfinedWindow {
         self.want_panels();
     }
 
-    /// Asks for the panels' answers with the next exchange.
+    /// Asks for every panel's answers with the next exchange.
     pub(super) fn want_panels(&mut self) {
-        self.side.wanted = true;
+        self.side.wanted.owe_every();
         self.reask = true;
         self.send_held();
     }
 
-    /// Builds every shown panel from the answers the last exchange carried, where it carried them;
-    /// the page list is built afresh beside them, with the rows held before forgotten, as the
-    /// in-process window forgets them when it builds its panels.
+    /// The list a panel was built from has moved: asked again, as the in-process window builds its
+    /// files and layers tabs again. Hidden panels ask for everything when they are shown.
+    pub(super) fn a_panel_moved(&mut self, tab: Tab) {
+        if self.side.notebook.is_visible() {
+            self.want_the_panel(tab);
+        }
+    }
+
+    /// Asks for one panel's answers with the next exchange, where the answer it shows has moved
+    /// and the others' have not.
+    pub(super) fn want_the_panel(&mut self, tab: Tab) {
+        self.side.wanted.owe(tab);
+        self.reask = true;
+        self.send_held();
+    }
+
+    /// Builds the panels whose answers the last exchange carried, and no other, so that a page
+    /// turn that moves the files list leaves the outline scrolled and opened as the reader left it.
+    ///
+    /// A page list built afresh forgets the rows held before, and a files list its previews, which
+    /// are kept by file name while two pages may each carry a file of one name.
     pub(super) fn build_panels(&mut self) {
-        if !self.heard.has_panels() {
+        let asked = self.heard.panels_carried().to_vec();
+        if asked.is_empty() {
             return;
         }
         let act = self.row_sink();
         // Only §7.11.4's files have pictures; the four panels of rows ask for none.
         let pictures: crate::tree::Previews = Rc::new(|_| crate::tree::Preview::Drawn(None));
         let count = self.at.as_ref().map_or(0, |(_, _, of)| *of);
-        self.side.miniatures.borrow_mut().clear();
-        self.side.wanted_pages.clear();
-        self.side.previews.borrow_mut().clear();
-        self.side.wanted_previews.borrow_mut().clear();
-        self.dedicate_to_the_collection();
+        if asked.contains(&Tab::Pages) {
+            self.side.miniatures.borrow_mut().clear();
+            self.side.wanted_pages.clear();
+        }
+        if asked.contains(&Tab::Files) {
+            self.side.previews.borrow_mut().clear();
+            self.side.wanted_previews.borrow_mut().clear();
+            self.dedicate_to_the_collection();
+        }
         let (row, show) = (self.page_sink(), self.show_page_sink());
         for (tab, slot) in SHOWN.iter().zip(&self.side.slots) {
+            if !asked.contains(tab) {
+                continue;
+            }
             while let Some(child) = slot.first_child() {
                 slot.remove(&child);
             }
@@ -427,7 +454,7 @@ impl ConfinedWindow {
     }
 
     /// What a press on a row sends: §12.3.3's item's destination or action and §8.11.4.3's group
-    /// turned, as the in-process window's rows send them; a turned group asks for the panels
+    /// turned, as the in-process window's rows send them; a turned group asks for the layers
     /// again, since its own row's state is part of the answer.
     pub(super) fn row_sink(&self) -> Rc<dyn Fn(&RowAction)> {
         let me = self.me.clone();
@@ -440,7 +467,7 @@ impl ConfinedWindow {
                 RowAction::Activate(object) => this.dispatch(Command::Activate(object)),
                 RowAction::Toggle { group, on, .. } => {
                     this.dispatch(Command::SetGroup { group, on });
-                    this.want_panels();
+                    this.want_the_panel(Tab::Layers);
                 }
                 // §7.11.4's bytes come back as `Event::Extracted`, which `extracted` writes.
                 RowAction::Extract { name } => {

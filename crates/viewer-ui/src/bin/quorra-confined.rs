@@ -337,6 +337,9 @@ struct Host {
     /// said, or lost one with its worker: the title's mark, and the sentence said as the window
     /// closes (review 2394, U09; ADR 9568).
     edits: viewer_host::unsaved::Edits,
+    /// The editing commands sent for the document, which a worker that replaces a dead one is sent
+    /// again (ADR 9821).
+    kept: viewer_host::kept_edits::KeptEdits,
     /// §12.9's measuring mode and its points, shared with the other windows' rule for when a
     /// press is a point (ADR 1191).
     measuring: viewer_host::Measuring,
@@ -454,6 +457,7 @@ impl Host {
             modifiers: winit::keyboard::ModifiersState::empty(),
             zoom_wheel: viewer_host::ZoomWheel::default(),
             edits: viewer_host::unsaved::Edits::default(),
+            kept: viewer_host::kept_edits::KeptEdits::default(),
             measuring: viewer_host::Measuring::default(),
             cursor: (0.0, 0.0),
             print: printing::Print::default(),
@@ -623,6 +627,7 @@ impl ApplicationHandler<Woken> for Host {
         if !self.busy() && !self.held.is_empty() {
             self.release_held();
         }
+        self.make_again();
         let mut changed = false;
         // A page the processor drew whole, and a window of one it draws as the window shows it
         // (ADRs 1944, 2026), each said in the toolkit windows' words, so a drive tells the two

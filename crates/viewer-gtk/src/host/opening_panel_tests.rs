@@ -32,6 +32,11 @@ fn a_document(name: &str, catalog: &str) -> PathBuf {
 fn opens_on(document: &std::path::Path) -> Option<Tab> {
     let host = a_window_on(document);
     let host = host.borrow();
+    shown(&host)
+}
+
+/// The panel `host` is showing, where it shows one.
+fn shown(host: &super::Host) -> Option<Tab> {
     host.ui.split.start_child()?;
     let page = host.ui.tabs.current_page()?;
     Tab::ALL
@@ -158,4 +163,30 @@ fn files_that_have_the_whole_window_give_the_page_back_when_put_away() {
     host.panel_wanted = true;
     host.apply_chrome();
     assert_eq!(halves(&host), (true, false));
+}
+
+/// Table 147's `/NonFullScreenPageMode`, "how to display the document on exiting full-screen
+/// mode": the panel it names is shown when full screen ends, and none where it names none.
+#[gtk4::test]
+fn leaving_full_screen_shows_the_panel_the_document_asks_for_then() {
+    for (mode, expected) in [("UseOutlines", Some(Tab::Contents)), ("UseNone", None)] {
+        let document = a_document(
+            &format!("leaves-{mode}"),
+            &format!(
+                " /PageMode /FullScreen /ViewerPreferences << /NonFullScreenPageMode /{mode} >>"
+            ),
+        );
+        let host = a_window_on(&document);
+        let _ = std::fs::remove_file(&document);
+        let mut host = host.borrow_mut();
+        if !host.state.presenting.full_screen() {
+            host.present_or_stop();
+        }
+        assert!(host.state.presenting.full_screen());
+        assert_eq!(shown(&host), None, "no other window in full screen");
+        // What the reader had open before does not stand in the way of what the document states.
+        host.panel_wanted = mode == "UseNone";
+        host.present_or_stop();
+        assert_eq!(shown(&host), expected, "{mode}");
+    }
 }

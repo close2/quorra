@@ -22,5 +22,6 @@ page before and make that one current, so the scroll stops at the page's top.
 **The window that lays its find bar over the page brings the word clear of it.** The two toolkits give their bar a band of its own.
 `quorra` draws it over the viewport's top, and the core has no notion of an obscured strip; one is not added, on the wire and in
 every host, for one window. So `quorra` looks, once a word is found and no page is being read, whether the selection begins under
-the bar, and scrolls it to stand its own height below. A word at the very top of the first page stays under the bar, because the
-arrangement ends there and a page is not scrolled past its end; closing the bar shows it.
+the bar, and scrolls it to stand its own height below. That scroll too stops at the page's top, for the same reason: past it the page
+before becomes the current one, and the next step finds the same word again. So a word within the bar's height of the top of any
+page stays under the bar; scrolling or closing the bar shows it.
