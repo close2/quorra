@@ -243,9 +243,9 @@ try = ["append-statement", "discard"]
 [site."graphics/destination-profile-states-a-correct-profile-id"]
 try = ["append-statement", "discard"]
 
-# No row for an ICC profile claiming no permitted edition or stating the wrong component count: every
-# profile has it restated where that moves no colour, and refused by name where it would, so there is
-# nothing to choose (ADR 9850).
+# An ICC profile claiming no permitted edition or stating the wrong component count is restated where
+# that moves no colour, whatever this file says (ADR 9850). Where it would move one, the page is kept
+# as its picture, by the rows under "Colour" at the end of this file.
 
 [site."graphics/icc-profiles-carry-the-tags-a-permitted-edition-requires"]
 remedy = "supply"
@@ -694,9 +694,10 @@ try = ["append-statement", "discard", "picture:page"]
 
 # A composite font whose DescendantFonts is not the "one-element array specifying the CIDFont
 # dictionary" ISO 32000-2 Table 119 requires. It is answered by the embedding the row above decides,
-# at the same losses, and it is asked at its own row (ADR 9869).
+# at the same losses, and it is asked at its own row (ADR 9869). A font of this kind no route can
+# write is its page's picture, as the row above has it (ADR 10017).
 [site."fonts/descendant-fonts-holds-one-cidfont"]
-try = ["append-statement", "discard"]
+try = ["append-statement", "discard", "picture:page"]
 
 # A simple font outside the standard 14 that states a descriptor and no /Widths is given the widths
 # this viewer lays it out by, the loss `layout-from-this-viewer` (doc/questions/A859,
@@ -745,6 +746,184 @@ source = "shipped-cmaps"
 # font's encoding, ADR 0816's fence. So the page is kept as its picture (ADR 3996), its text drawn as
 # this viewer drew it and no longer text.
 [site."fonts/cmap-uses-only-predefined-cmaps"]
+try = ["picture:page"]
+
+# The page's picture where nothing else is built (ADR 10017). A fault at these sites is repaired where
+# the repair loses nothing, whatever this file says; where it is not, the page is kept as its picture
+# rather than the document refused. What the page loses is what the head of this file says, and the
+# report and xmpMM:History name each page and its row.
+
+# Content streams, and values past a limit of part 2.
+
+# A content stream draws with names, and no dictionary defining them can be found for it.
+[site."graphics/content-streams-have-an-explicit-resources-dictionary"]
+try = ["picture:page"]
+
+# An integer past 32 bits stands in an object the page draws with.
+[site."implementation-limits/integer-values"]
+try = ["picture:page"]
+
+# A real number is larger, or nearer to zero, than the part admits.
+[site."implementation-limits/real-values"]
+try = ["picture:page"]
+
+# A name is longer than 127 bytes.
+[site."implementation-limits/name-lengths"]
+try = ["picture:page"]
+
+# A string is longer than 32767 bytes.
+[site."implementation-limits/string-lengths"]
+try = ["picture:page"]
+
+# A composite font asks for a glyph by a number past 65535.
+[site."implementation-limits/character-identifiers"]
+try = ["picture:page"]
+
+# One colour space mixes more than 32 inks.
+[site."implementation-limits/devicen-colourants"]
+try = ["picture:page"]
+
+# Fonts. Each is repaired where every glyph stays as it is drawn; the picture is for the text no repair
+# leaves so.
+
+# A font's encoding states characters where the numbers of glyphs are asked for.
+[site."fonts/encoding-cmap-maps-codes-to-cids"]
+try = ["picture:page"]
+
+# A font and its encoding name two different character collections.
+[site."fonts/cid-system-info-agrees-with-the-cmap"]
+try = ["picture:page"]
+
+# A glyph map stands on a font that may not carry one.
+[site."fonts/cid-to-gid-map-only-on-embedded-type2"]
+try = ["picture:page"]
+
+# A glyph map stands beside a program whose glyphs are chosen without one.
+[site."fonts/cidfonttype0-glyphs-selected-by-cid"]
+try = ["picture:page"]
+
+# A font lists other glyph numbers than its program holds.
+[site."fonts/cidset-lists-every-cid-in-the-program"]
+try = ["picture:page"]
+
+# A font lists other glyph names than its program holds.
+[site."fonts/charset-lists-every-glyph-in-the-program"]
+try = ["picture:page"]
+
+# A font program holds a number that is none.
+[site."fonts/compact-font-reals-state-a-number"]
+try = ["picture:page"]
+
+# A font program is filed under the key of another format.
+[site."fonts/font-programs-filed-by-their-format"]
+try = ["picture:page"]
+
+# An encoding gives a glyph a name the Adobe Glyph List does not hold.
+[site."fonts/non-symbolic-truetype-differences-are-listed-names"]
+try = ["picture:page"]
+
+# An encoding names glyphs, and the program has no Unicode table to find them by.
+[site."fonts/non-symbolic-truetype-differences-need-the-unicode-cmap"]
+try = ["picture:page"]
+
+# The text uses a code the program has no glyph for.
+[site."fonts/non-symbolic-truetype-program-maps-every-code"]
+try = ["picture:page"]
+
+# A font names an encoding the part does not admit.
+[site."fonts/non-symbolic-truetype-uses-a-standard-encoding"]
+try = ["picture:page"]
+
+# A symbol font's program has no table that answers its codes.
+[site."fonts/symbolic-truetype-program-has-a-usable-cmap"]
+try = ["picture:page"]
+
+# A symbol font states an encoding, and may not.
+[site."fonts/symbolic-truetype-states-no-encoding"]
+try = ["picture:page"]
+
+# A glyph is found only by this viewer's own route, which the standard does not give.
+[site."fonts/truetype-codes-reach-glyphs-by-the-standard-route"]
+try = ["picture:page"]
+
+# A font says a glyph stands for the character zero, U+FEFF or U+FFFE.
+[site."fonts/to-unicode-values-are-usable"]
+try = ["picture:page"]
+
+# A font states other widths than its program does; the text is kept as it is laid out.
+[site."fonts/widths-agree-with-the-program"]
+try = ["picture:page"]
+
+# A font states fewer widths than the codes it covers.
+[site."fonts/widths-array-covers-character-range"]
+try = ["picture:page"]
+
+# The same as the widths, for text set downwards.
+[site."fonts/vertical-metrics-agree-with-the-program"]
+try = ["picture:page"]
+
+# Colour. Where a page's marks are blended under overprint mode 1, the DefaultCMYK that answers a device
+# space is written only beside the picture of that page. So the six rows about a group, a palette and
+# an ink take the picture's losses with it, and each is asked for them here (ADR 10017).
+
+# A page draws with transparency and states no colour space to blend in.
+[site."graphics/a-transparent-page-has-a-blending-space"]
+try = ["picture:page"]
+
+# The same, at part 4.
+[site."graphics/a-transparent-page-has-a-blending-space-or-an-output-intent"]
+try = ["picture:page"]
+
+# A transparency group blends in a device colour space nothing describes.
+[site."graphics/transparency-group-colour-spaces-obey-the-colour-rules"]
+try = ["picture:page"]
+
+# The same, at part 4.
+[site."graphics/transparency-group-colour-spaces-obey-the-colour-rules-of-part-four"]
+try = ["picture:page"]
+
+# A palette or a pattern is built on a device colour space nothing describes.
+[site."graphics/indexed-and-pattern-base-spaces-obey-the-colour-rules"]
+try = ["picture:page"]
+
+# The same, at part 4.
+[site."graphics/indexed-and-pattern-base-spaces-obey-the-colour-rules-of-part-four"]
+try = ["picture:page"]
+
+# An ink is shown on a screen through a device colour space nothing describes.
+[site."graphics/separation-alternate-spaces-obey-the-colour-rules"]
+try = ["picture:page"]
+
+# The same, at part 4.
+[site."graphics/separation-alternate-spaces-obey-the-colour-rules-of-part-four"]
+try = ["picture:page"]
+
+# An ink is shown through a copy of the profile the file already names for its output.
+[site."graphics/separation-alternate-space-does-not-duplicate-a-current-profile"]
+try = ["picture:page"]
+
+# A colour space is a copy of the profile the file already names for its output.
+[site."graphics/no-icc-space-duplicating-the-output-intent-profile"]
+try = ["picture:page"]
+
+# A mixture of inks uses one it does not define.
+[site."graphics/spot-colourants-appear-in-the-colorants-dictionary"]
+try = ["picture:page"]
+
+# A colour profile is of an edition the part does not admit.
+[site."graphics/icc-profiles-claim-a-permitted-edition"]
+try = ["picture:page"]
+
+# A colour profile does not fit the colour space that names it.
+[site."graphics/icc-profiles-conform-to-the-base-standard"]
+try = ["picture:page"]
+
+# An image or a graphics state names a rendering intent no standard defines.
+[site."graphics/rendering-intent-entries-name-one-of-four"]
+try = ["picture:page"]
+
+# A graphics state places a printer's halftone, which the window never draws.
+[site."graphics/no-halftone-phase-in-a-graphics-state"]
 try = ["picture:page"]
 
 [site."metadata/extension-schema-container-fields"]

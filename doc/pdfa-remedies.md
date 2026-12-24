@@ -42,6 +42,11 @@ admits.
   profiles RFC 0014 section 7 proposes, as the ordered `try` list each would state. Those two lists
   are section 7's rule applied to the row's remedies and the loss index's classes; they are a
   proposal, as the profiles are, and the owner's answer to `doc/questions/Q706` settles them.
+  **The page's picture is not repeated in each row.** At every site whose fault a page's content holds, or an
+  object only that content draws with, `at-least-a-scan` and `state-every-loss` keep the page as its picture
+  (`picture:page`) at 2b, 4, 4f and 4e where no remedy of the row answered, so a *stop*, or *the converter's own
+  answer*, in such a row is what every other profile does (ADR 9870, ADR 10017). `state-every-loss` leaves the
+  step out where it states a loss, keeps or supplies something, or says `stop`; the file names each.
 
 | letter | profile | its sentence |
 |---|---|---|

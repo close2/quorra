@@ -180,3 +180,41 @@ fn a_type0_font_naming_no_cidfont_over_another_cmap_stays_refused_by_name() {
     );
     assert!(output.is_none(), "and nothing is written");
 }
+
+#[test]
+fn a_type0_font_no_route_writes_a_cidfont_for_has_its_page_pictured_where_every_loss_is_stated() {
+    // The row is answered by the font row's own decision (`doc/adr/2262`), which keeps the page of a
+    // font no route carries as its picture. Here this row fails and the font row does not, so the
+    // step has to stand at this one (ADR 9869, ADR 10017).
+    for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
+        let source = between_two_glyphs(target, "UniGB-UCS2-H", "00240024");
+        let failed: Vec<&str> = holds(&source, target)
+            .failures()
+            .map(|judgement| judgement.id)
+            .collect();
+        assert_eq!(failed, [ROW], "{target}");
+        for name in ["at-least-a-scan", "state-every-loss"] {
+            let text = pdf_archive_convert::profiles::named(name)
+                .expect("a shipped profile")
+                .text;
+            let config = pdf_archive_convert::Configuration::read(text, target).expect("it reads");
+            let plan = ArchivePlan {
+                authorised: config.everywhere(),
+                stopped: config.stopped(target),
+                ..plan_from(text, target)
+            };
+            let (report, output) = convert_with_plan(&source, &plan);
+            let output = written(&report, output);
+            assert_eq!(
+                holds(&output, target).verdict(),
+                Verdict::Conforms,
+                "{name} at {target}"
+            );
+            assert_eq!(
+                conversion(&report).photographed.len(),
+                1,
+                "{name} at {target}"
+            );
+        }
+    }
+}

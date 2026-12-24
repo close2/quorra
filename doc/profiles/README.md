@@ -49,6 +49,8 @@ anyway. It loses the page's text as text, its lines and curves as shapes, and wh
 
 It is always the last step. The converter first decides the whole document without it, and takes pictures only of the pages
 whose problem no earlier step answered. It is taken only for a problem that names it, and never where a problem says `stop`.
+So a profile that takes it for one problem of a page's content says something at every other problem it can answer: the picture,
+another step, or `stop`. A problem left out would refuse the document by silence, and a test finds one in a shipped profile (ADR 10017).
 The report says, for each such problem, what was tried before and why that did not do.
 
 It answers a problem that sits in a page's content or in what only that content draws with. A problem that sits nowhere on a
@@ -102,5 +104,5 @@ stream, a font's name, an ink's name, or the type of a structure element.
 | 3 | Shorten the name everywhere, write the full names on an appended page | the full name in its place | each use must change together: the dictionary, the content streams, both of a font's names, every colour space with the ink, the role map. An ink must not become `Cyan`, `All` or `None`. A press finds the ink by its new name only | owed |
 | 4 | Shorten it everywhere, full names in the report and the file's history | as 3, and a reader of the pages is not told | as 3 | owed |
 | 5 | Cut it to 127 bytes | the end of the name | the cut can split a character, so it falls before one. Two names can become the same bytes and one object take the other's place, so the second gets a number | owed, for an operator who accepts it; no shipped profile will choose it |
-| 6 | The page as a picture | the page's text as text, its tags, the ink | it does not reach a name outside any page, or a structure type | built for a name in a content stream and for a font's name: `at-least-a-scan` and `state-every-loss` |
+| 6 | The page as a picture | the page's text as text, its tags, the ink | it does not reach a name outside any page, or a structure type | built for a name in a page's content or in an object only that content draws with, and for a font's name: `at-least-a-scan` and `state-every-loss` |
 | 7 | `stop` | the archive | | every other case, in every profile |

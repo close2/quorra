@@ -2365,7 +2365,8 @@ impl Configuration {
             }
             let pictured = lends_pictures
                 && site != FONTS_EMBEDDED
-                && super::fenced::PICTURED_BY_THE_FONT_ROW.contains(&site)
+                && (super::fenced::PICTURED_BY_THE_FONT_ROW.contains(&site)
+                    || answered_beside_a_picture(site))
                 && row.is_none_or(|row| row.remedy == Kind::Stop && !row.pictured);
             if pictured {
                 admitted_at.insert(FONTS_EMBEDDED.to_owned());
@@ -4361,6 +4362,15 @@ const TAKEN_BESIDE: &[(&str, Losses)] = &[
 /// The font row, whose `discard` keeps its own pages as pictures where no face can be embedded.
 const FONTS_EMBEDDED: &str = super::fonts::EMBEDDED_PROGRAMS;
 
+/// Whether the decision table answers `site` with the `/DefaultCMYK` of the `DeviceCMYK` row, which is
+/// written beside the pictures of the pages a mark is blended in four components on (`doc/adr/3358`)
+/// and so costs `site` the pictures' losses, though its own fault is on no such page (ADR 10017).
+fn answered_beside_a_picture(site: &str) -> bool {
+    REMEDIES.iter().any(|remedy| {
+        remedy.requirement == site && remedy.answer == Answer::RgbUnderPartTwoOrFour(None)
+    })
+}
+
 /// What [`TAKEN_BESIDE`] names at `site`.
 fn taken_beside(site: &str) -> Losses {
     TAKEN_BESIDE
@@ -5024,6 +5034,87 @@ mod tests {
                     .map(AdmittedElsewhere::sentence)
                     .collect();
                 assert_eq!(told, Vec::<String>::new(), "{} at {target}", shipped.name);
+            }
+        }
+    }
+
+    /// The sites `shipped` says nothing of at `target` though it keeps a page as its picture for
+    /// another fault of a page's content and the step is built there.
+    fn silent_beside_a_picture(
+        shipped: &crate::profiles::Shipped,
+        target: Target,
+    ) -> Vec<&'static str> {
+        let config = Configuration::read(shipped.text, target)
+            .unwrap_or_else(|error| panic!("{} at {target}: {error}", shipped.name));
+        let answers = config.stopped(target);
+        let built: Vec<&'static str> = table::binding(target)
+            .map(|requirement| requirement.id)
+            .filter(|site| crate::fenced::pictured_by_its_own_step(site))
+            .collect();
+        if !built
+            .iter()
+            .any(|site| answers.at(site).contains(Loss::PageAsImage))
+        {
+            return Vec::new();
+        }
+        built
+            .into_iter()
+            .filter(|site| !config.sites.iter().any(|row| row.site == *site))
+            .collect()
+    }
+
+    #[test]
+    fn a_shipped_profile_that_pictures_a_page_says_so_at_every_site_the_picture_answers() {
+        // An answer belongs to its site (ADR 9869), and one picture may be the ground another row
+        // stands on: the `/DefaultCMYK` that answers an ink's alternate is written only beside the
+        // picture of a page blended by the overprint mode. So a profile that takes the last resort
+        // for one fault of a page's content, and says nothing of another it answers, refuses a
+        // document by silence. A `stop` written at the site is an answer (ADR 10017).
+        for shipped in crate::profiles::SHIPPED {
+            for target in Target::ALL {
+                assert_eq!(
+                    silent_beside_a_picture(&shipped, target),
+                    Vec::<&str>::new(),
+                    "{} at {target}",
+                    shipped.name
+                );
+            }
+        }
+        // The walk reaches the profiles that take the step and leaves the ones that do not.
+        let pictures = |name: &str| {
+            let text = crate::profiles::named(name)
+                .expect("a shipped profile")
+                .text;
+            let config = Configuration::read(text, TWO_B).expect("it reads");
+            crate::fenced::HELD_BY_A_PAGE
+                .iter()
+                .any(|site| config.stopped(TWO_B).at(site).contains(Loss::PageAsImage))
+        };
+        assert!(pictures("at-least-a-scan") && pictures("state-every-loss"));
+        assert!(!pictures("as-shown") && !pictures("no-data-loss"));
+    }
+
+    #[test]
+    fn the_font_row_s_older_spelling_names_the_rows_the_default_beside_a_picture_answers() {
+        // The four-component default was written beside pictures the font row's `discard` allowed,
+        // and it answered these rows too, so a file written against that is told of them.
+        let text = "[site.\"fonts/font-programs-embedded\"]\nremedy = \"discard\"\n";
+        for target in [TWO_B, Target::Four(Flavour::Plain)] {
+            let config = Configuration::read(text, target).expect("the older spelling reads");
+            let told = config.admitted_only_elsewhere(target);
+            for remedy in REMEDIES {
+                if !answered_beside_a_picture(remedy.requirement)
+                    || !requirement_binds(remedy.requirement, target)
+                {
+                    continue;
+                }
+                assert!(
+                    told.iter().any(|told| told.site == remedy.requirement
+                        && told.pictured
+                        && told.sentence().contains("\"picture:page\"")),
+                    "{target}: {}",
+                    remedy.requirement
+                );
             }
         }
     }

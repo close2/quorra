@@ -21,6 +21,7 @@ use std::fmt::Write as _;
 
 const AS_IF_PRINTED: &str = include_str!("../../../../doc/profiles/at-least-a-scan.toml");
 const AS_SHOWN: &str = include_str!("../../../../doc/profiles/as-shown.toml");
+const STATE_EVERY_LOSS: &str = include_str!("../../../../doc/profiles/state-every-loss.toml");
 const KEEP_EVERYTHING: &str = include_str!("../../../../doc/profiles/keep-everything.toml");
 
 /// ISO 19005-4 section 6.2.4.3's `DeviceCMYK` row.
@@ -544,4 +545,107 @@ fn a_mark_blended_in_four_components_and_another_pages_fault_are_both_pictured()
         };
         assert!(losses.contains(Loss::PageAsImage), "{losses:?}");
     }
+}
+
+/// The objects 9 to 11 of a second page, the last of them, which paints one rectangle through the
+/// colour space `space`, the first of them, by the operand `value`; `page` is added to its dictionary.
+fn a_page_painting_through(space: &str, value: &str, page: &str) -> Vec<String> {
+    let content = format!("/CS0 cs {value} scn 10 10 50 50 re f");
+    vec![
+        space.to_owned(),
+        format!(
+            "<< /Length {} >> stream\n{content}\nendstream",
+            content.len()
+        ),
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] {page} /Resources << /ColorSpace \
+             << /CS0 9 0 R >> >> /Contents 10 0 R >>"
+        ),
+    ]
+}
+
+/// A page whose mark is blended in four components under mode 1, then the page `second` ends with,
+/// which fails `part_two` or its twin of part 4 and holds no mark the mode reaches. The profile that
+/// states every loss converts it, the first page alone kept as a picture.
+///
+/// The one `/DefaultCMYK` answers the second page's row with section 6.2.4.3's own, and it is written
+/// only beside the first page's picture, so the row takes the picture's losses and has to name the
+/// step (ADR 10017).
+fn assert_the_default_beside_a_picture_answers(part_two: &str, second: &[String]) {
+    for (target, base, row) in [
+        (
+            Target::Two(Level::B),
+            Conforming::part_two(),
+            part_two.to_owned(),
+        ),
+        (
+            Target::Four(Flavour::Plain),
+            Conforming::default(),
+            format!("{part_two}-of-part-four"),
+        ),
+    ] {
+        let source = source_before(
+            base,
+            "/Group << /S /Transparency /CS /DeviceCMYK >>",
+            second.to_vec(),
+        );
+        assert!(
+            holds(&source, target)
+                .failures()
+                .any(|failed| failed.id == row),
+            "{target}: the fixture fails {row}"
+        );
+        let (report, output) = convert_with_plan(&source, &planned(STATE_EVERY_LOSS, target));
+        let text = conversion(&report).render();
+        let output = output.unwrap_or_else(|| panic!("{target}: {row}: {text}"));
+        let held = holds(&output, target);
+        assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
+        let Decision::Authorised { losses, .. } = decision(&report, &row) else {
+            panic!("{target}: {row}: {:?}", decision(&report, &row));
+        };
+        assert!(losses.contains(Loss::PageAsImage), "{target}: {losses:?}");
+        let pictured: Vec<usize> = conversion(&report)
+            .photographed
+            .iter()
+            .map(|page| page.page)
+            .collect();
+        assert_eq!(pictured, [1], "{target}: {row}: {text}");
+    }
+}
+
+#[test]
+fn an_ink_shown_through_device_cmyk_converts_beside_a_picture_where_every_loss_is_stated() {
+    // ISO 19005-2 section 6.2.4.4 and ISO 19005-4 section 6.2.4.4 hold an ink's alternate to the
+    // rule for `DeviceCMYK`.
+    assert_the_default_beside_a_picture_answers(
+        "graphics/separation-alternate-spaces-obey-the-colour-rules",
+        &a_page_painting_through(
+            "[/Separation /Orange /DeviceCMYK << /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] \
+             /C1 [0 0.5 1 0] /N 1 >>]",
+            "1",
+            "",
+        ),
+    );
+}
+
+#[test]
+fn a_palette_over_device_cmyk_converts_beside_a_picture_where_every_loss_is_stated() {
+    // ISO 19005-2 section 6.2.4.5 and ISO 19005-4 section 6.2.4.5 hold a palette's base to it.
+    assert_the_default_beside_a_picture_answers(
+        "graphics/indexed-and-pattern-base-spaces-obey-the-colour-rules",
+        &a_page_painting_through("[/Indexed /DeviceCMYK 0 <00800000>]", "0", ""),
+    );
+}
+
+#[test]
+fn a_group_blending_in_device_cmyk_converts_beside_a_picture_where_every_loss_is_stated() {
+    // ISO 19005-2 section 6.2.10 and ISO 19005-4 section 6.2.9 hold a group's own space to it.
+    assert_the_default_beside_a_picture_answers(
+        "graphics/transparency-group-colour-spaces-obey-the-colour-rules",
+        &a_page_painting_through(
+            "[/CalGray << /WhitePoint [0.9505 1 1.089] >>]",
+            "0",
+            "/Group << /S /Transparency /CS /DeviceCMYK >>",
+        ),
+    );
 }

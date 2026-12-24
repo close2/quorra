@@ -31,6 +31,8 @@ What followed from it:
   one. The three keys at `fonts/font-programs-embedded` are its older spelling.
 - Each shipped profile names its own answer at each site it had been answering through another.
   No document that converted is refused for this.
+  > **Amended by ADR 10017**: two were, under `state-every-loss`. A row can take a picture's losses through
+  > a decision it shares with the `DeviceCMYK` row, and seven rows of that profile did not name the step.
 - An operator's older file reads as before and accepts less. The command that reads it prints one line
   per site that takes nothing now though the file accepts its loss elsewhere, with the line to write.
 

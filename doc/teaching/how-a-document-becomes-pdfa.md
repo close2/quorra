@@ -207,7 +207,9 @@ converter asks, so its answer can be written down in advance**, in a file. That 
    takes `signature-assertion` at every target, as its loss is asked there, and keeps what each
    signature stated where its `record` names (ADR 9134). `authorised` holds the few losses that
    belong to no site. `elsewhere` names each site the file leaves unanswered for a loss it takes at
-   another, and the command line and the window print the line to add, once. Beside them stand the departures,
+   another, and the command line and the window print the line to add, once. A site left out of a file is a
+   refusal nobody wrote, so a shipped profile that pictures a page answers every site a picture answers,
+   and a test in `config.rs` finds one that does not (ADR 10017). Beside them stand the departures,
    the form answers, the per-object `annotation_flags` answers, the `derive`, `supply` and
    `preserve` rows (among them the permissions row's, which takes nothing a reader saw — no
    processor can consult a handler §12.8.6 does not define — and names each removed handler where
@@ -270,7 +272,7 @@ flowchart TD
 `crates/pdf-archive-convert/src/config/steps.rs`, `crates/pdf-archive-convert/src/base.rs`,
 `crates/pdf-archive-convert/src/lib.rs`, `crates/pdf-archive-convert/src/decision/fonts.rs`,
 `doc/profiles/at-least-a-scan.toml`, `doc/profiles/`, ADR 1942, ADR 1954, ADR 9016, ADR 9062, ADR 9134, ADR 9166,
-ADR 9167, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9554, ADR 9817, ADR 9845, ADR 9846, ADR 9869, ADR 9870 and ADR 9871, `crates/pdf-archive-convert/src/site_answers.rs`. Redraw it when a row carries out more than two steps per
+ADR 9167, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9554, ADR 9817, ADR 9845, ADR 9846, ADR 9869, ADR 9870, ADR 9871 and ADR 10017, `crates/pdf-archive-convert/src/site_answers.rs`. Redraw it when a row carries out more than two steps per
 object, when a profile can state a `default` other than `stop`, when a remedy word joins `Kind`,
 when a base may name a base, when a step may follow the picture anywhere but at the four
 forbidden-annotation rows, or when the library starts reading the file itself.
