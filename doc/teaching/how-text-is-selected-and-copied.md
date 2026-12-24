@@ -175,7 +175,9 @@ the font and the paint for the whole string (ADR 8645).
    — the font's `/ToUnicode` first; then, for a simple font, the glyph name the encoding selects
    through the Adobe Glyph List, or, for a composite font on a predefined collection, that
    collection's CID; and last `text_from_program`, the choice the clause permits where its methods
-   fail. The clause prints the glyph name before the collection; the code asks the collection
+   fail. A choice serves a reader and is not a statement of the file's, so the PDF/A converter, which
+   writes a font's characters down, asks `stated_text`: the same route without this reader's own
+   choices (ADR 10001). The clause prints the glyph name before the collection; the code asks the collection
    first, and the two never compete, because a simple font is opened with glyph names and no
    collection and a composite one with the reverse (`crates/pdf-font/src/loading/opening.rs`). `/F1` has no `/ToUnicode`, so every code here is named by
    its glyph: `D`, `e`, `r`, and code 173's `/softhyphen`, which is U+00AD. Code 32 is
@@ -264,7 +266,7 @@ flowchart LR
 `crates/pdf-model/src/content/report.rs`, `crates/pdf-font/src/loading/codes.rs`,
 `crates/pdf-font/src/loading/opening.rs`, `crates/pdf-model/src/type3.rs`, `crates/pdf-transform/src/redact.rs`,
 `crates/pdf-transform/tests/redact.rs`, `crates/pdf-model/tests/text_layer.rs`, ADR 0118,
-ADR 1490, ADR 1502, ADR 1515, ADR 2304, ADR 2320, ADR 3356, ADR 5557, ADR 8709, ADR 8758, ADR 9322, ADR 9423, ADR 9482 and ADR 9608. Redraw it when the readback stops being written by the drawing
+ADR 1490, ADR 1502, ADR 1515, ADR 2304, ADR 2320, ADR 3356, ADR 5557, ADR 8709, ADR 8758, ADR 9322, ADR 9423, ADR 9482, ADR 9608 and ADR 10001. Redraw it when the readback stops being written by the drawing
 pass, when §9.10.2's methods change order, when the word gap stops being decided per font at the
 page's end, or when the text layer stops carrying one entry per code.
 

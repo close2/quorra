@@ -868,8 +868,10 @@ struct Subset<'a> {
     flags: i64,
     /// The font dictionary's `/Encoding` entry, or nothing.
     encoding: &'a str,
-    /// Whether the font states a `/ToUnicode` that maps no code.
-    empty_map: bool,
+    /// Whether the font states a `/ToUnicode`.
+    carries_map: bool,
+    /// The blocks of mappings that `/ToUnicode` states, or nothing.
+    mapped: &'a str,
 }
 
 /// A page showing codes 0x21 and 0x22 in a subset a producer numbered from 0x21: a (3, 0) `cmap`
@@ -892,10 +894,13 @@ fn a_subset_numbered_from_0x21(target: Target, subset: &Subset<'_>) -> Vec<u8> {
     let program =
         pdf_font::embedding::with_tables(LIBERATION_SANS, &[(*b"cmap", cmap), (*b"post", post)])
             .expect("Liberation Sans is an sfnt");
-    let map = b"/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CMapName /Test \
-                def\n/CMapType 2 def\n1 begincodespacerange\n<00> <FF>\nendcodespacerange\nendcmap\n\
-                CMapName currentdict /CMap defineresource pop\nend\nend\n";
-    let to_unicode = if subset.empty_map {
+    let map = format!(
+        "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CMapName /Test def\n\
+         /CMapType 2 def\n1 begincodespacerange\n<00> <FF>\nendcodespacerange\n{}endcmap\n\
+         CMapName currentdict /CMap defineresource pop\nend\nend\n",
+        subset.mapped
+    );
+    let to_unicode = if subset.carries_map {
         "/ToUnicode 9 0 R"
     } else {
         ""
@@ -926,7 +931,7 @@ fn a_subset_numbered_from_0x21(target: Target, subset: &Subset<'_>) -> Vec<u8> {
                 &format!("/Length {} /Length1 {}", program.len(), program.len()),
                 &program,
             ),
-            stream(&format!("/Length {}", map.len()), map),
+            stream(&format!("/Length {}", map.len()), map.as_bytes()),
         ],
         ..match target {
             Target::Two(_) => Conforming::part_two(),
@@ -956,14 +961,16 @@ fn a_code_this_reader_only_guesses_a_character_for_states_none() {
         Subset {
             flags: 4,
             encoding: "",
-            empty_map: true,
+            carries_map: true,
+            mapped: "",
         },
         // A nonsymbolic font stating no encoding: §9.6.5.4 selects its glyphs by the code, and
         // the names of the standard encoding are this reader's assumption.
         Subset {
             flags: 32,
             encoding: "",
-            empty_map: true,
+            carries_map: true,
+            mapped: "",
         },
     ] {
         let u = Target::Two(Level::U);
@@ -976,6 +983,11 @@ fn a_code_this_reader_only_guesses_a_character_for_states_none() {
             output.as_deref().map(stated_by_the_archive),
             report.conversion.render()
         );
+        let [(font, why)] = report.conversion.redrawn.not_redrawn.as_slice() else {
+            panic!("the font is named: {:?}", report.conversion.redrawn);
+        };
+        assert_eq!(font, "ABCDEF+Mystery");
+        assert!(why.contains("states no character"), "{why}");
 
         for target in [TWO_B, FOUR] {
             let source = a_subset_numbered_from_0x21(target, &subset);
@@ -1009,7 +1021,8 @@ fn a_character_the_producer_named_is_carried_where_the_encoding_selected_no_glyp
         &Subset {
             flags: 4,
             encoding: "/Encoding << /Type /Encoding /Differences [33 /A /B] >>",
-            empty_map: false,
+            carries_map: false,
+            mapped: "",
         },
     );
     let (report, output) = convert(&source, u, redrawing());
@@ -1017,6 +1030,37 @@ fn a_character_the_producer_named_is_carried_where_the_encoding_selected_no_glyp
     assert_eq!(holds(&output, u).verdict(), Verdict::Conforms);
     assert_eq!(stated_by_the_archive(&output), [Some('A'), Some('B')]);
     the_same_page(&source, &output);
+}
+
+/// ISO 19005-2 section 6.2.11.7.2 and ISO 19005-4 section 6.2.10.7 admit no U+0000, U+FEFF or U+FFFE
+/// as a value: a producer that wrote one stated no character. Copied into the font redrawn it would
+/// have the archive refused for a value nobody meant, so the code has none there, and at level U the
+/// font is named as one whose code states no character.
+#[test]
+fn a_placeholder_the_producer_wrote_is_no_character() {
+    for placeholder in ["0000", "FEFF", "FFFE"] {
+        let mapped = format!("2 beginbfchar\n<21> <{placeholder}>\n<22> <0042>\nendbfchar\n");
+        let subset = Subset {
+            flags: 4,
+            encoding: "",
+            carries_map: true,
+            mapped: &mapped,
+        };
+        for target in [TWO_B, FOUR] {
+            let source = a_subset_numbered_from_0x21(target, &subset);
+            let (report, output) = convert(&source, target, redrawing());
+            let output = output.unwrap_or_else(|| panic!("{}", report.conversion.render()));
+            assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+            assert_eq!(stated_by_the_archive(&output), [None, Some('B')]);
+        }
+        let u = Target::Two(Level::U);
+        let (report, output) = convert(&a_subset_numbered_from_0x21(u, &subset), u, redrawing());
+        assert!(output.is_none());
+        let [(_, why)] = report.conversion.redrawn.not_redrawn.as_slice() else {
+            panic!("the font is named: {:?}", report.conversion.redrawn);
+        };
+        assert!(why.contains("states no character"), "{why}");
+    }
 }
 
 /// `fixture` with its page's content replaced by one that runs past the bound on the streams one walk

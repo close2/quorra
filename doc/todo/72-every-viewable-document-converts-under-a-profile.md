@@ -340,8 +340,6 @@ groups, in the order a slot should take them:
    annotation with no appearance whose subtype clause states no artwork. Section 6.1.13's limits
    at part 2 (`not-this-target`; part 4 lifts them). Data outside the file nobody handed over.
    A PDF 2.0 header at part 2. A part 4f file with no attachment, a 3D stream neither U3D nor PRC.
-   A Level U font showing a code the file states no character for, which reports `not-this-target`
-   (ADR 8485: veraPDF's eight 6.2.11.7.2 witnesses).
 5. **Losses both profiles leave at `stop` by their yardstick.** Transfer functions, halftones under
    `at-least-a-scan`, image interpolation: section 3's argument stands, and an operator's
    `--authorise` answers each.
@@ -358,6 +356,26 @@ groups, in the order a slot should take them:
    with no Separation of its own, `graphics-state-blend-modes-are-defined`,
    `normal-appearance-shape`, `role-map-terminates-at-a-standard-type`
    at 2a. The catalogue entry of each says what its remedy would be.
+7. **A shown code the file states no character for, at Level U and A.** It reports `not-this-target`
+   (ADR 8485), and where it is the only fault it costs the person the whole document. No character can be
+   *derived*, and that is all ADR 8485 decided. ISO 19005-2 section 6.2.11.7.2 asks a value of each code
+   and refuses three, U+0000, U+FEFF and U+FFFE, so a value that says the character is unknown meets it.
+   It is a loss to name, one for every font with such a code, redrawn (ADR 10026) or the producer's own.
+   The mitigations:
+
+   | mitigation | what it keeps and what it costs |
+   |---|---|
+   | `U+FFFD` for each such code, at a loss of its own | the page, its font and every stated character; the unknown ones read as "unknown character", all alike. Meets Level A too, because it is not a private-use character |
+   | one private-use character for each font and code | as above, and equal codes stay equal in the text; no meaning outside the file, and at Level A section 6.2.11.7.3 asks an `/ActualText` of each, which the fence keeps from the content |
+   | the page as a picture | the shapes; every character of the page is lost, the stated ones too. `offered` in `fonts/photographed.rs` admits no picture at these levels |
+   | a table the operator supplies | everything, where somebody knows the characters |
+   | this viewer's guess, at a loss of its own | often the right text and often `!"#$`; it reads as the producer's statement to everybody after (ADR 10001) |
+   | `--or-else-to 2b` | everything but the level asked for; built (ADR 2499) |
+
+   Recommended: the first, taken by every shipped profile but `refuse-any-loss`, and the second as an
+   option none takes. What the file does state comes first: `to_unicode::derive` still refuses a font whose
+   embedded program maps its glyphs by Unicode (`not-built-yet`), where `LoadedFont::stated_text` reads it.
+   `doc/pdfa-remedies.md` lists `to-unicode-present` as owing no remedy, which this item contradicts.
 
 The other corpora — pdf.js's test documents and `doc/corpora`'s four collections, files real
 producers wrote — are swept at each part's lowest level by

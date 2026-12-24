@@ -2071,7 +2071,7 @@ pub(crate) const LINE_HEIGHT: f32 = 13.0 / 12.0;
 /// the clause asks only for "positioning values [the processor] determines to be appropriate".
 /// A font descriptor that states Table 120's `/Ascent` and `/Descent` is the document
 /// answering the question and outranks this — where the pair could be a measurement of a face,
-/// which is [`Metrics::read`]'s band. A standard-14 font has no descriptor at all, and
+/// which is `Metrics::read`'s band. A standard-14 font has no descriptor at all, and
 /// this is what stands in. Splitting the em three-to-one puts the baseline where Latin text
 /// normally sits, and being a constant it makes the layout independent of which fonts are
 /// installed — which the substitute glyphs themselves are not, and layout should not be.

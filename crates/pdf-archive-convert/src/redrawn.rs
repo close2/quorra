@@ -26,6 +26,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use pdf_archive::survey::{SelectedFont, Survey};
+use pdf_archive::{Level, Target};
 use pdf_font::LoadedFont;
 use pdf_model::appearance::SubsetNames;
 use pdf_syntax::Document;
@@ -370,7 +371,9 @@ pub(super) fn instead(
     if fonts.len() > MOST_FONTS {
         declined.push((base_font(document, &fonts[0].dict), TOO_MANY_FONTS));
     } else {
-        draw_each(document, &fonts, &withheld, &mut drawn, &mut declined);
+        let every_character = matches!(plan.target, Target::Two(Level::U | Level::A));
+        let asked = (&withheld as &dyn Fn(Losses) -> bool, every_character);
+        draw_each(document, &fonts, asked, &mut drawn, &mut declined);
     }
     let source = run.documents.get(run.at).unwrap_or(document);
     let proved = proved((document, source), &mut drawn, &mut declined);
@@ -460,10 +463,15 @@ fn stopped_at(conversion: &Conversion) -> BTreeSet<&'static str> {
 }
 
 /// Writes each of `fonts` from its outlines into `drawn`, or into `declined` with why not.
+///
+/// `every_character` is whether the target asks a character of every code shown, as ISO 19005-2
+/// section 6.2.11.7.2 does at Level U and A. A font that states none for one of them is then
+/// declined by itself: redrawn it would fail the target, and would take from the document the
+/// answer the other fonts give it (ADR 10026).
 fn draw_each<'a>(
     document: &Document,
     fonts: &'a [SelectedFont],
-    withheld: &dyn Fn(Losses) -> bool,
+    (withheld, every_character): (&dyn Fn(Losses) -> bool, bool),
     drawn: &mut Vec<Drawn<'a>>,
     declined: &mut Vec<(String, &'static str)>,
 ) {
@@ -484,6 +492,9 @@ fn draw_each<'a>(
                 return Err(READING_WITHHELD);
             }
             let written = written::written(document, used, &font, (spare, names))?;
+            if every_character && written.characters < written.codes {
+                return Err(CHARACTER_NOT_STATED);
+            }
             let readings = if written.undrawn == 0 {
                 readings
             } else if withheld(Losses::one(Loss::UnreadableProgram)) {
@@ -995,6 +1006,12 @@ const READING_WITHHELD: &str = "its shapes would be another face's, or its width
 /// Why a font past [`MOST_PROGRAM_BYTES`] is not redrawn.
 const PROGRAMS_TOO_LARGE: &str = "the programs redrawn before it in this document take the 64 MiB \
      this converter writes of them";
+
+/// Why a font showing a code the file states no character for is not redrawn at a target that asks
+/// one of every code.
+const CHARACTER_NOT_STATED: &str = "the document shows a code in it that the file states no \
+     character for, and this target asks a character of every code shown: written as the file's, \
+     one would be this viewer's guess (ISO 19005-2 section 6.2.11.7.2, which Level B does not ask)";
 
 /// Why a font holding a glyph this viewer refused is not redrawn where nobody authorised
 /// [`Loss::UnreadableProgram`].

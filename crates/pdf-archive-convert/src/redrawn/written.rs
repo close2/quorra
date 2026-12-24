@@ -32,7 +32,7 @@ use super::super::fonts::embedded_cmap::{RANGES_PER_BLOCK, stream_stating};
 use super::super::fonts::{base_font, program_stream};
 use super::super::prepare::Spare;
 use super::super::shown_fonts::distinct_codes;
-use super::super::to_unicode::{BFCHAR_LIMIT, stream_object, utf16be};
+use super::super::to_unicode::{BFCHAR_LIMIT, UNUSABLE, stream_object, utf16be};
 
 /// The most codes one font is written for: a CID is a 16-bit number and CID 0 is `.notdef`.
 const MOST_CODES: usize = pdf_font::drawn_program::MOST_DRAWN_GLYPHS;
@@ -304,10 +304,12 @@ fn every_code(used: &SelectedFont, font: &LoadedFont) -> Result<Vec<Shown>, &'st
 ///
 /// A character this reader chose where the source states none is nobody's statement and is not
 /// written as one ([`LoadedFont::stated_text`], ADR 10001): a reader that wants it can choose it
-/// again from the code.
+/// again from the code. Nor is one of the placeholders ISO 19005 refuses as a value, which says that
+/// the producer knew no character (ADR 10026).
 fn characters_of(font: &LoadedFont, code: Code) -> Option<String> {
     let mut text = String::new();
-    (font.stated_text(code, &mut text) && !text.is_empty()).then_some(text)
+    (font.stated_text(code, &mut text) && !text.is_empty() && !text.contains(UNUSABLE))
+        .then_some(text)
 }
 
 /// How many bytes the codes beginning with each byte take: what makes a codespace of ranges that
