@@ -776,6 +776,18 @@ impl<'a> Assembly<'a> {
         }
     }
 
+    /// What [`Assembly::place`] filled a reserved slot with, in the output's numbering.
+    ///
+    /// `None` for a slot still empty, and for a copied object, whose bytes are its source's.
+    #[must_use]
+    pub fn placed(&self, id: ObjectId) -> Option<&Object> {
+        let index = usize::try_from(id.number).ok()?.checked_sub(1)?;
+        match self.slots.get(index)? {
+            Slot::Synthesised(object) => object.as_ref(),
+            Slot::Copied { .. } => None,
+        }
+    }
+
     /// Names the output's catalog. §7.5.5's Table 15 requires one.
     pub fn set_root(&mut self, id: ObjectId) {
         self.root = Some(id);

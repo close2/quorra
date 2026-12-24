@@ -15,10 +15,13 @@
 
 use pdf_model::aform::Trigger;
 use pdf_model::view::{
-    Alignment, BorderStyle, Display, FieldState, FieldType, Property, ScriptEdit, ScriptSite,
-    TextFlag, WidgetState,
+    Alignment, AnnotationChange, AnnotationReach, AnnotationState, BorderStyle, Display,
+    DocumentState, FieldState, FieldType, Layer, Property, ScriptEdit, ScriptSite, TextFlag,
+    WidgetState,
 };
-use pdf_script::{Budget, Ending, Event, Exceeded, Outcome, Realm, RefusalKind, Request};
+use pdf_script::{
+    Answer, Asker, Budget, Ending, Event, Exceeded, Outcome, Question, Realm, RefusalKind, Request,
+};
 
 /// A text field's state.
 fn field(name: &str, kind: FieldType, flags: u32, char_limit: Option<u32>) -> FieldState {
@@ -90,14 +93,14 @@ fn run(script: &str) -> Outcome {
 /// [`run`] with the wall out of the way, for a script that loops: how long its thousands of turns
 /// take is the machine's load, which is not what the test asks.
 fn run_unhurried(script: &str) -> Outcome {
-    run_within(
-        script,
-        Budget {
-            wall: std::time::Duration::from_secs(60),
-            ..Budget::FIELD_EVENT
-        },
-    )
+    run_within(script, UNHURRIED)
 }
+
+/// [`Budget::FIELD_EVENT`] with the wall out of the way.
+const UNHURRIED: Budget = Budget {
+    wall: std::time::Duration::from_secs(60),
+    ..Budget::FIELD_EVENT
+};
 
 fn run_within(script: &str, budget: Budget) -> Outcome {
     let mut realm = Realm::new(budget).expect("a realm");
@@ -295,6 +298,189 @@ fn a_field_written_in_a_loop_is_handed_back_as_it_was_left() {
     );
 }
 
+/// Finding 3266-C03: the largest form the census holds has 1 418 fields (ADR 1590), and a script
+/// that sets three properties of each asks for 4 254 different changes with no write repeated.
+/// Every one of them is made.
+#[test]
+fn three_properties_of_every_field_of_the_largest_form_are_set() {
+    let fields = (0..1418)
+        .map(|index| field(&format!("f{index}"), FieldType::Text, 0, None))
+        .collect();
+    let mut realm = Realm::new(UNHURRIED).expect("a realm");
+    let ran = realm.run(&request(
+        "for (var i = 0; i < 1418; i++) { var f = this.getField('f' + i); \
+         f.required = true; f.readonly = true; f.display = display.hidden; }",
+        fields,
+    ));
+    assert_eq!(ran.ending, Ending::Finished, "{:?}", ran.sentences());
+    assert_eq!(ran.edits.len(), 4254);
+}
+
+/// Finding 3266-C03: a group switched, or an annotation hidden and shown, in a loop is one change of
+/// each kind: a hidden flag has one, and a layer two, since switching it on may have switched others
+/// off (ISO 32000-2 §8.11.4.3, Table 99's `/RBGroups`).
+#[test]
+fn a_layer_or_an_annotation_written_in_a_loop_is_one_change() {
+    let mut realm = Realm::new(UNHURRIED).expect("a realm");
+    let mut asks = request(
+        "var g = this.getOCGs()[0]; var a = this.getAnnots()[0]; \
+         for (var i = 0; i < 40000; i++) { g.state = i % 2 == 0; a.hidden = i % 2 == 1; }",
+        Vec::new(),
+    );
+    asks.document = Some(DocumentState {
+        layers: vec![Layer {
+            number: 4,
+            generation: 0,
+            name: "Plan".to_owned(),
+            on: true,
+            initially_on: true,
+            locked: false,
+            intent: vec!["View".to_owned()],
+        }],
+        annotations: vec![AnnotationState {
+            number: 9,
+            generation: 0,
+            page: 0,
+            kind: "Square".to_owned(),
+            rect: [10.0, 20.0, 110.0, 70.0],
+            name: None,
+            contents: String::new(),
+            author: None,
+            modified: None,
+            hidden: false,
+            read_only: false,
+            reach: AnnotationReach {
+                printed: true,
+                viewed: true,
+                interactive: true,
+            },
+            popup_open: None,
+        }],
+        ..DocumentState::default()
+    });
+    let ran = realm.run(&asks);
+    assert_eq!(ran.ending, Ending::Finished, "{:?}", ran.sentences());
+    assert_eq!(
+        ran.edits,
+        [
+            ScriptEdit::Annotation {
+                number: 9,
+                generation: 0,
+                change: AnnotationChange::Hidden(true),
+            },
+            ScriptEdit::Layer {
+                number: 4,
+                generation: 0,
+                on: true,
+            },
+            ScriptEdit::Layer {
+                number: 4,
+                generation: 0,
+                on: false,
+            },
+        ]
+    );
+}
+
+/// Finding 3270-C09: Table 99's `/RBGroups` holds collections in which no more than one group is on
+/// at a time, so switching a layer on switches others off, and the switches a run hands back are in
+/// an order that leaves the layers as the script's own order does.
+#[test]
+fn a_layer_s_last_switch_stands_after_the_switches_of_the_others() {
+    let layer = |number: u32| Layer {
+        number,
+        generation: 0,
+        name: format!("Plan {number}"),
+        on: false,
+        initially_on: false,
+        locked: false,
+        intent: vec!["View".to_owned()],
+    };
+    let switch = |number: u32, on: bool| ScriptEdit::Layer {
+        number,
+        generation: 0,
+        on,
+    };
+    for (script, left) in [
+        (
+            "a.state = true; b.state = true; a.state = true;",
+            vec![switch(5, true), switch(4, true)],
+        ),
+        // Switching `a` off does not switch `b` on again, so that it was on is not forgotten.
+        (
+            "b.state = true; a.state = true; a.state = false; a.state = true; a.state = false;",
+            vec![switch(5, true), switch(4, true), switch(4, false)],
+        ),
+    ] {
+        let mut realm = Realm::new(UNHURRIED).expect("a realm");
+        let mut asks = request(
+            &format!("var a = this.getOCGs()[0]; var b = this.getOCGs()[1]; {script}"),
+            Vec::new(),
+        );
+        asks.document = Some(DocumentState {
+            layers: vec![layer(4), layer(5)],
+            ..DocumentState::default()
+        });
+        let ran = realm.run(&asks);
+        assert_eq!(ran.ending, Ending::Finished, "{:?}", ran.sentences());
+        assert_eq!(ran.edits, left, "{script}");
+    }
+}
+
+/// An asker that counts what it was asked and answers as a closed dialogue does.
+#[derive(Debug, Default)]
+struct Counting(std::cell::Cell<u32>);
+
+impl Asker for Counting {
+    fn ask(&self, _: &Question) -> Answer {
+        self.0.set(self.0.get().saturating_add(1));
+        Answer::Unanswerable
+    }
+}
+
+/// Finding 3266-C03: a run past its budget of changes is over, so the person is not asked a
+/// question whose answer would change nothing, whatever the script catches.
+#[test]
+fn a_run_past_its_budget_of_changes_asks_the_person_nothing() {
+    let asker = std::rc::Rc::new(Counting::default());
+    let mut realm = Realm::with_asker(UNHURRIED, asker.clone()).expect("a realm");
+    let ran = realm.run(&request(
+        "var a = this.getField('Code'); \
+         try { for (var i = 0; i < 20000; i++) { a.value = i; a.required = i % 2 == 1; } } \
+         catch (e) {} app.alert('Save?');",
+        vec![field("Code", FieldType::Text, 0, None)],
+    ));
+    assert_eq!(asker.0.get(), 0, "{:?}", ran.sentences());
+    assert_eq!(ran.ending, Ending::Exceeded(Exceeded::Edits(1 << 15)));
+}
+
+/// The text a run's changes hold is bounded as their number is: 129 fields of 64
+/// kibibytes each are past the eight mebibytes a run may hand back, and one field written as often
+/// is one change of 64 kibibytes.
+#[test]
+fn a_run_whose_changes_hold_too_much_is_stopped_and_says_so() {
+    let long = "var s = 'x'.repeat(1 << 16); for (var i = 0; i < 129; i++) ";
+    let mut realm = Realm::new(UNHURRIED).expect("a realm");
+    let fields = (0..129)
+        .map(|index| field(&format!("f{index}"), FieldType::Text, 0, None))
+        .collect();
+    let stopped = realm.run(&request(
+        &format!("{long} this.getField('f' + i).value = s;"),
+        fields,
+    ));
+    assert_eq!(
+        stopped.ending,
+        Ending::Exceeded(Exceeded::EditBytes(8 << 20))
+    );
+    assert_eq!(stopped.edits, []);
+    let kept = realm.run(&request(
+        &format!("{long} this.getField('f0').value = i + s;"),
+        Vec::new(),
+    ));
+    assert_eq!(kept.ending, Ending::Finished, "{:?}", kept.sentences());
+    assert_eq!(kept.edits.len(), 1);
+}
+
 /// A reset reads and writes every field, so a write after it never takes the place of one before
 /// it: applied in order, the field is reset and then holds what was written last.
 #[test]
@@ -316,24 +502,23 @@ fn a_write_after_a_reset_stays_after_it() {
 }
 
 /// Audit 3174-H07: a script that asks for more changes than one run hands back is stopped by that
-/// budget and says so, and none of its changes is made — before, the first 4096 were made and the
-/// rest dropped with nothing said.
+/// budget and says so, and none of its changes is made.
 #[test]
 fn a_script_past_the_budget_of_changes_is_stopped_and_says_so() {
     let ran = run_unhurried(
         "var a = this.getField('Code'); \
-         for (var i = 0; i < 3000; i++) { a.value = i; a.required = i % 2 == 1; }",
+         for (var i = 0; i < 20000; i++) { a.value = i; a.required = i % 2 == 1; }",
     );
     assert_eq!(
         ran.ending,
-        Ending::Exceeded(Exceeded::Edits(4096)),
+        Ending::Exceeded(Exceeded::Edits(1 << 15)),
         "{ran:?}"
     );
     assert!(ran.edits.is_empty(), "{} edits", ran.edits.len());
     assert!(
         ran.sentences()
             .iter()
-            .any(|sentence| sentence.contains("more than its budget of 4096 changes")),
+            .any(|sentence| sentence.contains("more than its budget of 32768 changes")),
         "{ran:?}"
     );
 }

@@ -82,7 +82,8 @@ use crate::x509::{self, Certificate, Instant};
 /// with [`crate::trust::MAX_STEPS`] is what keeps a document stuffed with trust points finite.
 pub const MAX_TRUST_POINTS: usize = 16;
 
-/// The most time-stamp trust conditions searched for one signature.
+/// The most time-stamp trust conditions searched for one signature, and the most sets of trust points
+/// its signing-certificate rules may state between them ([`Signers`]).
 ///
 /// TS 119 172-2 clause 4.25 lets a policy state one condition per set of time evidences, and every
 /// one asks about the same token; four is room for a policy distinguishing its evidences, and the
@@ -115,6 +116,58 @@ impl Authorities {
         }
         self.searched.set(searched.saturating_add(1));
         search_authority(trees, cms, facts)
+    }
+}
+
+/// The searches for the signer's path, one for each distinct set of trust points the policy's
+/// signing-certificate rules state, bounded at [`MAX_AUTHORITY_SEARCHES`]: two rules that name
+/// different trust points are two conditions, and a path to one's says nothing of the other's.
+#[derive(Debug, Default)]
+pub struct Signers<'t> {
+    searched: Vec<(&'t TrustTrees<'t>, Search)>,
+}
+
+impl<'t> Signers<'t> {
+    /// The searches for each of `rules`' trust points, in the order stated.
+    #[must_use]
+    pub fn search(
+        rules: impl Iterator<Item = &'t TrustTrees<'t>>,
+        cms: &SignedData<'_>,
+        facts: &SignerFacts<'_>,
+    ) -> Self {
+        let mut searched: Vec<(&TrustTrees<'_>, Search)> = Vec::new();
+        for trees in rules {
+            if searched.len() >= MAX_AUTHORITY_SEARCHES {
+                break;
+            }
+            if !searched.iter().any(|(held, _)| *held == trees) {
+                searched.push((trees, search(trees, cms, facts)));
+            }
+        }
+        Self { searched }
+    }
+
+    /// The search of the first rule, whose path the constraints along the path are judged on: an
+    /// algorithm list and a signer attribute's authority name no trust points of their own.
+    #[must_use]
+    pub fn first(&self) -> Option<&Search> {
+        self.searched.first().map(|(_, search)| search)
+    }
+
+    /// The search for `trees`, or [`Found::PastSearchBound`] where the bound left it out.
+    #[must_use]
+    pub fn of(&self, trees: &TrustTrees<'_>) -> Search {
+        self.searched
+            .iter()
+            .find(|(held, _)| *held == trees)
+            .map_or_else(
+                || Search {
+                    found: Found::PastSearchBound,
+                    unexamined: trees.points.len().saturating_add(trees.listed.len()),
+                    path: None,
+                },
+                |(_, search)| search.clone(),
+            )
     }
 }
 
@@ -316,16 +369,32 @@ impl Path {
         })
     }
 
+    /// Whether the signature carries every certificate of the path below the trust point. A trust
+    /// point that mandates a path (TS 119 172-2 clause 4.22.5.1 item 5) has the search build it over
+    /// the policy's certificates, so a path found is not of itself one the signature holds.
+    #[must_use]
+    pub fn carried_by(&self, cms: &SignedData<'_>) -> bool {
+        self.below_the_trust_point().iter().all(|certificate| {
+            cms.certificates
+                .iter()
+                .any(|carried| carried.encoding() == certificate.encoding)
+        })
+    }
+
+    /// The certificates of the path, without the trust point's.
+    fn below_the_trust_point(&self) -> &[PathCertificate] {
+        self.certificates
+            .get(..self.certificates.len().saturating_sub(1))
+            .unwrap_or(&[])
+    }
+
     /// TR 102 272 clause 6.5.1's `fullPath` certificate reference: whether one signing-certificate
     /// attribute carries a hash of every certificate of the path below the trust point. RFC 5035
     /// section 5.4 evaluates the two attributes independently, so either one may meet it. `None`
     /// where neither attribute that is present can be read.
     #[must_use]
     pub fn referenced_by(&self, cms: &SignedData<'_>) -> Option<bool> {
-        let below = self
-            .certificates
-            .get(..self.certificates.len().saturating_sub(1))
-            .unwrap_or(&[]);
+        let below = self.below_the_trust_point();
         let covers = |hashes: &[CertificateHash<'_>]| {
             below.iter().all(|certificate| {
                 hashes.iter().any(|reference| {
@@ -437,7 +506,7 @@ fn evaluated(inputs: &PathInputs) -> Vec<&'static str> {
     named
 }
 
-/// The instant a policy's path is validated at: the one a host gave, else the instant a covering
+/// The instant a policy's path is validated at: the one a host gave, else the instant an established
 /// signature timestamp states, which is the instant the signing period is judged at too.
 pub(super) fn instant(facts: &SignerFacts<'_>) -> Option<Instant> {
     facts.path_at.or_else(|| {
@@ -1083,7 +1152,7 @@ pub(super) fn path_words(
         )?,
         Found::PastSearchBound => write!(
             f,
-            "the policy states more time-stamp trust conditions than the {MAX_AUTHORITY_SEARCHES} this program searches for one signature, and this one is past them"
+            "the policy states more trust conditions of this kind than the {MAX_AUTHORITY_SEARCHES} this program searches for one signature, and this one is past them"
         )?,
         Found::TimestampAboutAnotherSignature => f.write_str(
             "the imprint of the signature's time-stamp token is not the digest of this signature (ETSI EN 319 122-1 clause 5.3), so its authority is not this signature's",

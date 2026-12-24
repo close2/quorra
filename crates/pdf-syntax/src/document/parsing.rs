@@ -48,6 +48,7 @@ impl Document {
                             crate::parser::KeywordPadding {
                                 keyword_end: padding.keyword_end.saturating_add(at),
                                 bytes: padding.bytes,
+                                comment: padding.comment,
                             }
                         });
                         (found, object, data_at, padding)
@@ -145,43 +146,52 @@ impl Document {
         let Some(start) = data_at else {
             return (object, padding);
         };
-        // An indirect `/Length` that is no non-negative integer leaves the extent `endstream`
-        // gave, which `parse_plain_at` logs as `STREAM_EXTENT_FROM_ENDSTREAM`.
-        let Some(stated) = self
-            .get_key(&stream.dict, "Length")
-            .as_integer()
-            .and_then(|value| usize::try_from(value).ok())
-        else {
-            return (object, padding);
-        };
-        if stated > self.limits.max_stream_len {
-            return (object, padding);
-        }
-        if stated == stream.data.len() {
-            return (object, padding);
-        }
-        if let Some(data) = self.stated_extent(start, stated) {
-            let stream = Object::Stream(Arc::new(Stream {
+        let with = |data: SharedBytes| {
+            Object::Stream(Arc::new(Stream {
                 dict: stream.dict.clone(),
                 data,
                 decryption_failed: stream.decryption_failed,
-            }));
-            return (stream, padding);
-        }
-        let Some(unpadded) = padding else {
-            return (object, padding);
+            }))
         };
-        match self.stated_extent(unpadded.keyword_end, stated) {
-            Some(data) => (
-                Object::Stream(Arc::new(Stream {
-                    dict: stream.dict.clone(),
-                    data,
-                    decryption_failed: stream.decryption_failed,
-                })),
-                None,
-            ),
-            None => (object, padding),
+        // An indirect `/Length` that is no non-negative integer leaves the extent `endstream`
+        // gave, which `parse_plain_at` logs as `STREAM_EXTENT_FROM_ENDSTREAM`.
+        let stated = self
+            .get_key(&stream.dict, "Length")
+            .as_integer()
+            .and_then(|value| usize::try_from(value).ok())
+            .filter(|&stated| stated <= self.limits.max_stream_len);
+        if let Some(stated) = stated {
+            if stated == stream.data.len() {
+                return (object, padding);
+            }
+            if let Some(data) = self.stated_extent(start, stated) {
+                return (with(data), padding);
+            }
+            if let Some(unpadded) = padding
+                && let Some(data) = self.stated_extent(unpadded.keyword_end, stated)
+            {
+                return (with(data), None);
+            }
         }
+        // No length fits behind the comment, so nothing says it was one: a font program's first
+        // line begins with a PERCENT SIGN too, and the data is read from the keyword's end, as
+        // the parser reads it where the length is not indirect.
+        if let Some(unpadded) = padding
+            && unpadded.comment
+            && let Some(end) = start.checked_add(stream.data.len())
+            && end.saturating_sub(unpadded.keyword_end) <= self.limits.max_stream_len
+        {
+            let extent = unpadded.keyword_end..end;
+            let length = extent.len();
+            let data = self.bytes.shared_from(unpadded.keyword_end).map_or_else(
+                || SharedBytes::from(self.bytes.read(extent).into_owned()),
+                |from| from.slice(0..length),
+            );
+            if data.len() == length {
+                return (with(data), None);
+            }
+        }
+        (object, padding)
     }
 
     /// The `stated` bytes from `start`, where `endstream` follows them in the file — the check

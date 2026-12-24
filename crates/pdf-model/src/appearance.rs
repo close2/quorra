@@ -1052,9 +1052,7 @@ pub(crate) fn regenerate(
         return Some(regenerated_whole(document, annotation, bbox, view, fonts));
     }
     let data = document.decoded_stream_data(stored)?;
-    let characteristics = document.get_key(annotation, "MK").as_dict().cloned();
-    // not a repair: which dictionary the entries are read from, not a value the file states.
-    let source = characteristics.as_ref().unwrap_or(annotation);
+    let source = &widget_characteristics(document, annotation);
     let width = Border::read(document, annotation, source, "BC")
         .map_or_default(|border| border.thickness());
 
@@ -2200,7 +2198,12 @@ fn caption_entry(property: &crate::view::Property) -> (&'static str, String) {
     }
 }
 
-/// A widget's own `/MK`, copied, or an empty one: what a script's property is written into.
+/// A widget's own `/MK`, copied, or an empty one: what a construction reads Table 192's entries out
+/// of, and what a script's property is written into.
+///
+/// Never the annotation itself where there is none. Table 192's `/BG`, `/BC`, `/R` and `/CA` are
+/// entries of the appearance characteristics dictionary, and the annotation has a `/CA` of its own
+/// that is an opacity; a widget that states a `/BG` beside no `/MK` states nothing (ADR 9970).
 fn widget_characteristics(document: &Document, annotation: &Dictionary) -> Dictionary {
     dictionary_entry(
         document,
@@ -3934,9 +3937,7 @@ fn widget(
 ) -> Outcome {
     let value = view.value;
     let rect = rectangle(document, annotation)?;
-    let characteristics = document.get_key(annotation, "MK").as_dict().cloned();
-    // not a repair: which dictionary the entries are read from, not a value the file states.
-    let source = characteristics.as_ref().unwrap_or(annotation);
+    let source = &widget_characteristics(document, annotation);
     let background = colour(document, source, "BG")?;
     let border = Border::read(document, annotation, source, "BC")?;
 
@@ -5424,9 +5425,7 @@ fn frame(
     {
         return None;
     }
-    let characteristics = document.get_key(annotation, "MK").as_dict().cloned();
-    // not a repair: which dictionary the entries are read from, not a value the file states.
-    let source = characteristics.as_ref().unwrap_or(annotation);
+    let source = &widget_characteristics(document, annotation);
     let width = Border::read(document, annotation, source, "BC")
         .map_or_default(|border| border.thickness());
     if let Some((bbox, placement)) = crate::annotation::stored_frame(document, annotation, view) {
@@ -5513,9 +5512,7 @@ fn laid_out_in(
             .ok()
             .flatten();
     }
-    let characteristics = document.get_key(annotation, "MK").as_dict().cloned();
-    // not a repair: which dictionary the entries are read from, not a value the file states.
-    let source = characteristics.as_ref().unwrap_or(annotation);
+    let source = &widget_characteristics(document, annotation);
     field_text(
         document,
         annotation,
@@ -5689,9 +5686,7 @@ pub(crate) fn accepted_prefix(
         ..crate::view::AnnotationView::default()
     };
     let (box_, _) = frame(document, annotation, view)?;
-    let characteristics = document.get_key(annotation, "MK").as_dict().cloned();
-    // not a repair: which dictionary the entries are read from, not a value the file states.
-    let source = characteristics.as_ref().unwrap_or(annotation);
+    let source = &widget_characteristics(document, annotation);
     // Every prefix the search below tries is set in the same face.
     let fonts = LayoutFonts::new(document);
     let fits = |prefix: &str| {

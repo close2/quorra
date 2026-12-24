@@ -1061,6 +1061,10 @@ fn put_exceeded(out: &mut Vec<u8>, exceeded: Exceeded) {
             put_u8(out, 9);
             put_u32(out, limit);
         }
+        Exceeded::EditBytes(limit) => {
+            put_u8(out, 10);
+            put_u64(out, limit);
+        }
     }
 }
 
@@ -1748,6 +1752,7 @@ impl<'a> Reader<'a> {
                 ceiling: self.u64()?,
             },
             9 => Exceeded::Edits(self.u32()?),
+            10 => Exceeded::EditBytes(self.u64()?),
             _ => return Err(WireError::Invalid("budget")),
         })
     }

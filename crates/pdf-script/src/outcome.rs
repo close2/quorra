@@ -174,6 +174,8 @@ pub enum Exceeded {
     },
     /// The script asked for more changes than one run hands back (ADR 9885).
     Edits(u32),
+    /// The changes the script asked for hold more than this many bytes together (ADR 9954).
+    EditBytes(u64),
 }
 
 impl Exceeded {
@@ -217,6 +219,10 @@ impl Exceeded {
             Self::Edits(limit) => format!(
                 "it asked for more than its budget of {limit} changes in one run, and none of \
                  them was made"
+            ),
+            Self::EditBytes(limit) => format!(
+                "the changes it asked for in one run hold more than its budget of {limit} bytes, \
+                 and none of them was made"
             ),
         }
     }

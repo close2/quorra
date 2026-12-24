@@ -11498,3 +11498,224 @@ fn elements_an_array_of_their_own_holds_end_and_are_refused() {
         assert!(refused.to_string().contains("structure tree"), "{refused}");
     }
 }
+
+/// A page 200 units square whose `/Page` states `entries`, redacted over `region`, and the
+/// annotation `annotation` as object 6, after which `more` objects follow. The page draws nothing,
+/// and lists both annotations unless `entries` states an `/Annots` of its own.
+fn annotated(
+    entries: &str,
+    region: &str,
+    annotation: &str,
+    catalog: &str,
+    more: &[&str],
+) -> Vec<u8> {
+    let annots = if entries.contains("/Annots") {
+        ""
+    } else {
+        "/Annots [5 0 R 6 0 R]"
+    };
+    let mut objects = vec![
+        format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>"),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] {entries} /Contents 4 0 R \
+             {annots} >>"
+        ),
+        "<< /Length 1 >>\nstream\n\nendstream".to_owned(),
+        format!("<< /Type /Annot /Subtype /Redact /Rect [{region}] >>"),
+        annotation.to_owned(),
+    ];
+    objects.extend(more.iter().map(|object| (*object).to_owned()));
+    assemble(&objects)
+}
+
+/// How many annotations page one of the output lists.
+fn listed(out: &[u8]) -> usize {
+    let document = Document::open_with_limits(out.to_vec(), Limits::DEFAULT).expect("it opens");
+    let page = pdf_model::Pages::new(&document).get(0).expect("page one");
+    document
+        .get_key(&page.dict, "Annots")
+        .as_array()
+        .map_or(0, <[Object]>::len)
+}
+
+/// ISO 32000-2 §12.5.3's Table 167 keeps "\[t]he upper-left corner of the annotation rectangle" in
+/// place and does not turn the annotation with the page, and §12.5.6.4 has every note behave so.
+/// Under `/Rotate 90` a note at `[100 100 120 120]` is drawn over `[100 120 120 140]`: what a
+/// region there removes is the note, which its `/Rect` does not say. The other subtypes state
+/// their marks in default user space, whatever their `/Rect`.
+#[test]
+fn an_annotation_goes_where_it_is_drawn_in_the_region() {
+    let note = "<< /Type /Annot /Subtype /Text /Rect [100 100 120 120] /Contents (SECRETX) >>";
+    let ink = "<< /Type /Annot /Subtype /Ink /Rect [10 10 30 30] /C [0] \
+               /InkList [[20 20 150 150]] /Contents (SECRETX) >>";
+    let line = "<< /Type /Annot /Subtype /Line /Rect [10 10 30 30] /C [0] /L [20 130 180 130] \
+                /Contents (SECRETX) >>";
+    let marked = "<< /Type /Annot /Subtype /Highlight /Rect [10 10 30 30] /C [1 1 0] \
+                  /QuadPoints [100 140 120 140 100 120 120 120] /Contents (SECRETX) >>";
+    let over = "102 122 118 138";
+    for (entries, annotation, goes) in [
+        ("/Rotate 90", note, true),
+        ("", note, false),
+        ("", ink, true),
+        ("", line, true),
+        ("", marked, true),
+        // The region it is drawn clear of, and its rectangle too.
+        (
+            "",
+            "<< /Type /Annot /Subtype /Line /Rect [10 10 30 30] /C [0] /L [20 20 180 20] \
+              /Contents (SECRETX) >>",
+            false,
+        ),
+    ] {
+        let (report, out) = redact(&annotated(entries, over, annotation, "", &[]));
+        assert!(report.refused.is_empty(), "{:?}", report.refused);
+        assert_eq!(listed(&out), usize::from(!goes), "{entries} {annotation}");
+    }
+    // Written directly in `/Annots`, which Table 31 does not allow, it is judged as any other is.
+    let direct = annotated(
+        &format!("/Rotate 90 /Annots [5 0 R {note}]"),
+        over,
+        "null",
+        "",
+        &[],
+    );
+    let (report, out) = redact(&direct);
+    assert!(report.refused.is_empty(), "{:?}", report.refused);
+    assert_eq!(listed(&out), 0, "the direct note stays");
+}
+
+/// **An annotation nobody is shown is in the file all the same** (§12.5.6.23, "all content that can
+/// exist in a PDF document"). Its layer is off (§8.11.3.3), or a flag hides it (Table 167), and
+/// whoever turns either sees the marks in the region again.
+#[test]
+fn an_annotation_that_is_hidden_goes_as_a_shown_one_does() {
+    let layers = "/OCProperties << /OCGs [7 0 R] /D << /OFF [7 0 R] >> >>";
+    let group = "<< /Type /OCG /Name (Draft) >>";
+    for hides in ["/OC 7 0 R", "/F 2", "/F 36", "/OC 7 0 R /F 34"] {
+        for (y, goes) in [(130, true), (20, false)] {
+            let line = format!(
+                "<< /Type /Annot /Subtype /Line /Rect [10 10 30 30] /C [0] /L [20 {y} 180 {y}] \
+                 {hides} /Contents (SECRETX) >>"
+            );
+            let (report, out) = redact(&annotated("", "102 122 118 138", &line, layers, &[group]));
+            assert!(report.refused.is_empty(), "{:?}", report.refused);
+            assert_eq!(listed(&out), usize::from(!goes), "{hides} at {y}");
+        }
+    }
+    // Its own appearance draws in the layer, which its `/OC` does not name.
+    let stamp = "<< /Type /Annot /Subtype /Stamp /Rect [100 120 120 140] /AP << /N 8 0 R >> >>";
+    let drawn = "<< /Type /XObject /Subtype /Form /BBox [0 0 9 9] /OC 7 0 R /Length 11 >>\nstream\n\
+                 0 0 9 9 re f\nendstream";
+    let (_, out) = redact(&annotated(
+        "",
+        "102 122 118 138",
+        stamp,
+        layers,
+        &[group, drawn],
+    ));
+    assert_eq!(listed(&out), 0, "a stamp whose drawing is in a layer");
+}
+
+/// §12.5.6.23's "all traces": what the removal writes again with an entry less is read for the
+/// removed words as what it copies is. A list box keeps its `/Opt`, a field its `/TU`.
+#[test]
+fn what_a_restated_object_still_states_is_named() {
+    let named = |report: &pdf_transform::Report, entry: &str| {
+        report.warnings.iter().any(|warning| {
+            warning.detail.contains(&format!("the {entry} of object 6"))
+                && warning.detail.contains("/AcroForm")
+        })
+    };
+    for (field, entry) in [
+        (
+            "/FT /Ch /Opt [(SECRETX) (other)] /V (SECRETX) /I [0]",
+            "/Opt",
+        ),
+        ("/FT /Tx /TU (Not SECRETX) /V (SECRETX)", "/TU"),
+        // The page showed the option's text, and `/V` holds its export value.
+        (
+            "/FT /Ch /Opt [[(x9) (SECRETX)] [(y) (other)]] /V (x9)",
+            "/Opt",
+        ),
+    ] {
+        let (report, _) = redact(&field_fixture(field, ""));
+        assert!(report.refused.is_empty(), "{:?}", report.refused);
+        assert!(named(&report, entry), "{field}: {:#?}", report.warnings);
+    }
+    let (report, _) = redact(&field_fixture("/FT /Tx /TU (Name) /V (SECRETX)", ""));
+    assert!(!named(&report, "/TU"), "{:#?}", report.warnings);
+}
+
+/// The words of an annotation the removal took are looked for elsewhere as the page's own are.
+#[test]
+fn the_words_of_a_removed_annotation_are_looked_for() {
+    let outline = "/Outlines 7 0 R";
+    let items = [
+        "<< /Type /Outlines /First 8 0 R /Last 8 0 R /Count 1 >>",
+        "<< /Title (See SECRETX) /Parent 7 0 R /Dest [3 0 R /Fit] >>",
+    ];
+    for annotation in [
+        "<< /Type /Annot /Subtype /FreeText /Rect [100 100 180 120] /DA (/Helv 12 Tf 0 g) \
+         /Contents (SECRETX) >>",
+        "<< /Type /Annot /Subtype /Square /Rect [100 100 180 120] /Contents (other) \
+         /RC (<body><p>SECRE&#84;X</p></body>) >>",
+    ] {
+        let source = annotated("", "90 90 190 130", annotation, outline, &items);
+        let (report, _) = redact(&source);
+        assert!(report.refused.is_empty(), "{:?}", report.refused);
+        assert!(
+            report
+                .warnings
+                .iter()
+                .any(|warning| warning.detail.contains("object 8")),
+            "{annotation}: {:#?}",
+            report.warnings
+        );
+    }
+}
+
+/// ISO 32000-2 §8.7.4.5.5 has `/Decode` state a pair for each colour value and the colour space say
+/// how many there are. The reader counts by the colour space, so a mesh whose `/Decode` is longer
+/// is refused rather than cut at vertices the page does not have.
+#[test]
+fn a_mesh_whose_decode_disagrees_with_its_colour_space_is_refused() {
+    for (space, decode, is_refused) in [
+        ("/DeviceRGB", "0 1 0 1 0 1", false),
+        ("/DeviceRGB", "0 1 0 1 0 1 0 1", true),
+        ("/DeviceGray", "0 1 0 1 0 1", true),
+        (
+            "/DeviceRGB /Function << /FunctionType 2 /Domain [0 1] /N 1 /C0 [0 0 0] /C1 [1 1 1] >>",
+            "0 1 0 1 0 1",
+            true,
+        ),
+    ] {
+        let stated = gouraud_mesh();
+        let split = stated
+            .windows(6)
+            .position(|held| held == b"stream")
+            .expect("a stream");
+        let header = String::from_utf8(stated[..split].to_vec()).expect("text");
+        let header = header
+            .replace("/DeviceRGB", space)
+            .replace("0 200 0 200 0 1 0 1 0 1", &format!("0 200 0 200 {decode}"));
+        let mut object = header.into_bytes();
+        object.extend_from_slice(&stated[split..]);
+        let source = page_with(
+            "<< /Shading << /Sh0 6 0 R >> >>",
+            "/Sh0 sh",
+            [80.0, 80.0, 120.0, 120.0],
+            &[object],
+        );
+        let (report, _) = redact(&source);
+        assert_eq!(
+            report
+                .refused
+                .iter()
+                .any(|refused| refused.detail.contains("/Decode")),
+            is_refused,
+            "{space} {decode}: {:?}",
+            report.refused
+        );
+    }
+}

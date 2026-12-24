@@ -10,8 +10,6 @@
 //! which the view state's appearance, a host's control and a save each read as the entry it writes
 //! (ADR 1737).
 
-use std::collections::HashMap;
-
 use boa_engine::object::builtins::JsArray;
 use boa_engine::{Context, JsNativeError, JsObject, JsResult, JsString, JsValue, NativeFunction};
 use pdf_model::form::Choice;
@@ -324,44 +322,27 @@ fn rewrite(
         let Some(rewritten) = options(&held.options, &held.selected) else {
             continue;
         };
-        let selected_labels: Vec<&str> = held
+        let selected = held
             .selected
             .iter()
-            .filter_map(|index| usize::try_from(*index).ok())
-            .filter_map(|index| held.options.get(index))
-            .map(|option| option.label.as_str())
-            .collect();
-        // Each label's first place in the new list, found once: a search of the list per selected
-        // label was the options squared inside one call (ADR 9129).
-        let mut first_place: HashMap<&str, usize> = HashMap::with_capacity(rewritten.len());
-        for (index, option) in rewritten.iter().enumerate() {
-            first_place.entry(option.label.as_str()).or_insert(index);
-        }
-        let still: Vec<u32> = selected_labels
-            .iter()
-            .filter_map(|label| first_place.get(label).copied())
-            .filter_map(|index| u32::try_from(index).ok())
-            .collect();
-        drop(first_place);
-        let lost = still.len() < selected_labels.len();
+            .filter(|index| usize::try_from(**index).is_ok_and(|index| index < held.options.len()))
+            .count();
         let edit = ScriptEdit::Property {
             field: field.clone(),
             widget: None,
-            property: Property::Options(rewritten.clone()),
+            property: Property::Options(rewritten),
         };
-        State::edit(context, &field, edit, move |state| {
-            state.options = rewritten;
-            state.selected = still;
-        });
-        if lost {
+        State::edit(context, &field, edit);
+        let still = State::table(context, |table| {
+            table.fields.get(&field).map(|held| held.selected.len())
+        })
+        .flatten();
+        if still.is_some_and(|still| still < selected) {
             let clear = ScriptEdit::Choose {
                 field: field.clone(),
                 indices: Vec::new(),
             };
-            State::edit(context, &field, clear, |state| {
-                state.selected.clear();
-                state.value.clear();
-            });
+            State::edit(context, &field, clear);
         }
     }
     Ok(JsValue::undefined())
@@ -559,20 +540,11 @@ fn write_indices(
         if held.flags & MULTI_SELECT == 0 {
             chosen.truncate(1);
         }
-        let labels: Vec<String> = chosen
-            .iter()
-            .filter_map(|index| usize::try_from(*index).ok())
-            .filter_map(|index| held.options.get(index))
-            .map(|option| option.label.clone())
-            .collect();
         let edit = ScriptEdit::Choose {
             field: field.clone(),
-            indices: chosen.clone(),
+            indices: chosen,
         };
-        State::edit(context, &field, edit, move |state| {
-            state.selected = chosen;
-            state.value = labels.first().cloned().unwrap_or_default();
-        });
+        State::edit(context, &field, edit);
     }
     Ok(JsValue::undefined())
 }

@@ -38,6 +38,7 @@ use super::bridge::{accessor, data, function, integral};
 use super::members::named;
 use super::{State, index_of, refuse};
 use crate::RefusalKind;
+use crate::told::change_annotation;
 
 /// The reference's sort methods for `getAnnots`, in its order: each one's place is its number.
 const SORTS: [&str; 5] = [
@@ -402,12 +403,7 @@ fn write(
             .get(&id)
             .copied()?;
         let before = first.then(|| annotations.clone());
-        let held = annotations.get_mut(at)?;
-        match &change {
-            AnnotationChange::Hidden(hidden) => held.hidden = *hidden,
-            AnnotationChange::PopupOpen(open) => held.popup_open = Some(*open),
-            AnnotationChange::Contents(text) => held.contents.clone_from(text),
-        }
+        change_annotation(annotations.get_mut(at)?, &change);
         Some(before)
     })
     .flatten();

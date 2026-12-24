@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use pdf_syntax::{Dictionary, Document, Object, ObjectId};
 
-use super::{same_value, steps};
+use super::{MAX_FIELD_ANCESTRY, field_type, same_value, steps};
 
 /// How many fields and widgets of one revision's interactive form are walked.
 ///
@@ -56,6 +56,17 @@ pub(super) struct Field {
     direct: Option<Dictionary>,
 }
 
+impl Field {
+    /// The field's dictionary, as `document` states it.
+    pub(super) fn dictionary(&self, document: &Document) -> Option<Dictionary> {
+        match (&self.direct, self.under.first()) {
+            (Some(direct), _) => Some(direct.clone()),
+            (None, Some(&number)) => document.get(document.defined_id(number)).as_dict().cloned(),
+            (None, None) => None,
+        }
+    }
+}
+
 /// The fields of both states of a document, and the changed objects that belong to them.
 #[derive(Debug, Default)]
 pub(super) struct Form {
@@ -75,17 +86,19 @@ pub(super) struct Form {
 }
 
 impl Form {
-    /// The form of `signed` and of `current`, `changed` being the objects to be placed in it and
-    /// `unplaced` the annotations a page of the signed revision named and no longer does.
+    /// The form of `signed` and of `current`, `changed` being the objects to be placed in it,
+    /// `unplaced` the annotations a page of the signed revision named and no longer does, and
+    /// `shown` the annotations of either state that may be widgets of it.
     pub(super) fn of(
         signed: &Document,
         current: &Document,
         changed: &BTreeSet<u32>,
         unplaced: &BTreeSet<u32>,
+        shown: &Shown<'_>,
     ) -> Self {
         let mut form = Self::default();
-        let now = form.walk(current);
-        let then = form.walk(signed);
+        let mut now = form.walk(current);
+        let mut then = form.walk(signed);
         let first_signed = form.fields.len().saturating_sub(then.fields);
         for index in first_signed..form.fields.len() {
             let Some(field) = form.fields.get(index) else {
@@ -113,13 +126,89 @@ impl Form {
                 form.lost.entry(number).or_default().insert(index);
             }
         }
+        for (document, walked) in [(current, &mut now), (signed, &mut then)] {
+            for &number in changed {
+                if !walked.numbers.contains(&number) {
+                    form.beside_the_form(document, number, walked);
+                }
+            }
+        }
+        // What is left is no field itself, and may be a part of one: of a widget the walk did not
+        // come to and the update did not touch, as well as of a field.
         if changed.iter().any(|number| !form.of.contains_key(number)) {
+            for (document, walked) in [(current, &mut now), (signed, &mut then)] {
+                for &number in shown.objects {
+                    steps::step();
+                    if !walked.numbers.contains(&number) {
+                        form.beside_the_form(document, number, walked);
+                    }
+                }
+            }
+            form.cut |= shown.written_in_a_page;
             form.parts = vec![
                 Parts::of(current, now.numbers),
                 Parts::of(signed, then.numbers),
             ];
         }
         form
+    }
+
+    /// Adds object `number` of `document`, changed or shown by a page, where it is a field, or a
+    /// widget of one, that the walk down from `/Fields` did not come to.
+    ///
+    /// Table 191 has a widget name its field in `/Parent`, and a page shows the widgets its
+    /// `/Annots` names whether or not that field's `/Kids` name them back. So one is followed up
+    /// instead, and it is the field a lock names, as what it shows is that field's (ADR 9952). A
+    /// chain past the bound has no name here, which leaves the change undecided.
+    fn beside_the_form(&mut self, document: &Document, number: u32, walked: &mut Walked) {
+        let Object::Dictionary(dict) = document.get(document.defined_id(number)) else {
+            return;
+        };
+        if field_type(document, &dict).is_none() {
+            return;
+        }
+        if walked.fields >= MAX_FORM_FIELDS || self.named > MAX_NAMES {
+            self.cut = true;
+            return;
+        }
+        let mut under = vec![number];
+        let mut partial = Vec::new();
+        let mut here = dict;
+        let mut whole = false;
+        for _ in 0..MAX_FIELD_ANCESTRY {
+            steps::step();
+            if let Object::String(bytes) = document.get_key(&here, "T") {
+                partial.push(pdf_syntax::text_string(&bytes));
+            }
+            let Some(parent) = document.get_key(&here, "Parent").as_dict().cloned() else {
+                whole = true;
+                break;
+            };
+            under.extend(
+                here.get("Parent")
+                    .and_then(Object::as_reference)
+                    .map(|id| id.number),
+            );
+            here = parent;
+        }
+        partial.reverse();
+        let name = (whole && !partial.is_empty()).then(|| partial.join("."));
+        self.named = self
+            .named
+            .saturating_add(name.as_ref().map_or(0, String::len));
+        if self.named > MAX_NAMES {
+            self.cut = true;
+            return;
+        }
+        let index = self.fields.len();
+        self.of.entry(number).or_default().insert(index);
+        walked.numbers.insert(number);
+        walked.fields = walked.fields.saturating_add(1);
+        self.fields.push(Field {
+            name,
+            under,
+            direct: None,
+        });
     }
 
     /// For each object that is, or belongs to, a field `wanted` holds of, the first such field.
@@ -186,6 +275,11 @@ impl Form {
             }
         }
         first
+    }
+
+    /// Every field walked, the current state's first.
+    pub(super) fn fields(&self) -> &[Field] {
+        &self.fields
     }
 
     /// Whether `number` is a field in either state of the form.
@@ -315,6 +409,14 @@ impl Form {
             );
         }
     }
+}
+
+/// The annotations the pages of either state show, as far as a form may be theirs.
+pub(super) struct Shown<'a> {
+    /// Those that are objects of their own.
+    pub(super) objects: &'a BTreeSet<u32>,
+    /// Whether a page writes one in its own array, so that nothing here names it.
+    pub(super) written_in_a_page: bool,
 }
 
 /// What the fields of one state lead to.

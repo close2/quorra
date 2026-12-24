@@ -1,0 +1,643 @@
+//! An object whose entry did not move, and which an update made to read otherwise (ISO 32000-2
+//! §12.8.2.2.2, §7.5.4, §7.5.7, §7.5.8, §7.3.8.2), with the same storage used honestly beside it.
+
+use super::what_a_change_was::{
+    LEVELS, compared, permitted, refused, refused_or_not_ranked, signed_with_page, total_locked,
+};
+use super::*;
+
+/// A page drawing object 6.
+const PAGE: &str = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Contents 6 0 R >>";
+/// That content.
+const CONTENT: &str = "<< /Length 9 >>\nstream\n1 1 11 11\nendstream";
+/// The catalog with a store, object 90, and a form of objects 5 and 6.
+const STORED: &str = "<< /Type /Catalog /Pages 2 0 R /Perms << /DocMDP 4 0 R >> \
+                      /AcroForm << /Fields [5 0 R] /SigFlags 3 >> /DSS 90 0 R >>";
+/// A store of one certificate, object 91.
+const STORE: &str = "<< /Type /DSS /Certs [91 0 R] >>";
+
+/// Where `needle` first stands in `bytes`.
+fn place(bytes: &[u8], needle: &str) -> usize {
+    std::str::from_utf8(bytes)
+        .expect("ascii")
+        .find(needle)
+        .expect("the fixture holds it")
+}
+
+/// Where the newest section of `bytes` stands.
+fn newest(bytes: &[u8]) -> usize {
+    let text = std::str::from_utf8(bytes).expect("ascii");
+    text.rfind("startxref\n")
+        .and_then(|at| text[at..].lines().nth(1))
+        .and_then(|line| line.trim().parse().ok())
+        .expect("the previous section")
+}
+
+/// Appends `objects`, whole as the file states them, under a cross-reference stream, object 99,
+/// with a record for each of them and `records` beside those: number, type and both fields.
+pub(super) fn under_a_table_stream(
+    bytes: &mut Vec<u8>,
+    objects: &[(u32, &str)],
+    records: &[(u32, u8, usize, u32)],
+    entries: &str,
+) {
+    let previous = newest(bytes);
+    let mut out = String::new();
+    let mut all = records.to_vec();
+    for (number, body) in objects {
+        all.push((*number, 1, bytes.len().saturating_add(out.len()), 0));
+        let _ = write!(out, "{number} 0 obj\n{body}\nendobj\n");
+    }
+    let table = bytes.len().saturating_add(out.len());
+    all.push((99, 1, table, 0));
+    let (mut index, mut data) = (String::new(), String::new());
+    for (number, kind, second, third) in all {
+        let _ = write!(index, "{number} 1 ");
+        let _ = write!(data, "{kind:02x}{second:08x}{third:08x}");
+    }
+    let _ = write!(
+        out,
+        "99 0 obj\n<< /Type /XRef /Size 100 /Root 1 0 R /Prev {previous} /W [1 4 4] \
+         /Index [{index}] /Filter /ASCIIHexDecode /Length {} {entries} >>\nstream\n{data}>\n\
+         endstream\nendobj\nstartxref\n{table}\n%%EOF\n",
+        data.len().saturating_add(1),
+    );
+    bytes.extend_from_slice(out.as_bytes());
+}
+
+/// The body of an object stream holding `members`.
+fn packed(members: &[(u32, &str)], entries: &str) -> String {
+    let (mut heads, mut bodies) = (String::new(), String::new());
+    for (number, body) in members {
+        let _ = write!(heads, "{number} {} ", bodies.len());
+        let _ = write!(bodies, "{body} ");
+    }
+    format!(
+        "<< /Type /ObjStm /N {} /First {} /Length {} {entries} >>\nstream\n{heads}{bodies}\n\
+         endstream",
+        members.len(),
+        heads.len(),
+        heads.len().saturating_add(bodies.len()),
+    )
+}
+
+/// A signed file whose objects 1 to 5 are the fixture's, `plain` beside them, and `carried` in
+/// object stream 50 with the body `stream`, all under a cross-reference stream, object 60.
+pub(super) fn signed_with_a_stream(
+    page: &str,
+    plain: &[(u32, &str)],
+    carried: &[u32],
+    stream: &str,
+) -> Vec<u8> {
+    let mut objects = vec![
+        (1, CATALOG),
+        (2, "<< /Type /Pages /Count 1 /Kids [3 0 R] >>"),
+        (3, page),
+        (4, SIGNATURE),
+        (
+            5,
+            "<< /FT /Sig /T (Signature1) /V 4 0 R /Subtype /Widget >>",
+        ),
+    ];
+    objects.retain(|(number, _)| !carried.contains(number));
+    objects.extend_from_slice(plain);
+    objects.push((50, stream));
+    let mut out = String::from("%PDF-1.7\n");
+    let (mut index, mut data) = (String::new(), String::new());
+    for (number, body) in objects {
+        let _ = write!(index, "{number} 1 ");
+        let _ = write!(data, "01{:08x}00000000", out.len());
+        let _ = write!(out, "{number} 0 obj\n{body}\nendobj\n");
+    }
+    for (at, number) in carried.iter().enumerate() {
+        let _ = write!(index, "{number} 1 ");
+        let _ = write!(data, "0200000032{at:08x}");
+    }
+    let table = out.len();
+    let _ = write!(index, "60 1");
+    let _ = write!(data, "01{table:08x}00000000");
+    let _ = write!(
+        out,
+        "60 0 obj\n<< /Type /XRef /Size 90 /Root 1 0 R /W [1 4 4] /Index [{index}] \
+         /Filter /ASCIIHexDecode /Length {} >>\nstream\n{data}>\nendstream\nendobj\n\
+         startxref\n{table}\n%%EOF\n",
+        data.len().saturating_add(1),
+    );
+    let mut bytes = out.into_bytes();
+    fill_in_the_range(&mut bytes);
+    bytes
+}
+
+/// Asserts that no level permits what changed in `bytes`.
+fn refused_at_every_level(bytes: &[u8]) {
+    let comparison = compared(bytes.to_vec());
+    for level in LEVELS {
+        refused_or_not_ranked(&comparison, level);
+    }
+}
+
+/// **An entry of an update may name the place of a signed object as an object stream's.**
+/// §7.5.8.3's type 2 entry gives "the object number of the object stream in which this object is
+/// stored", and nothing keeps that stream from being filed where another object stands: the header
+/// there disproves the entry and the reader finds the stream by its own. The object then has the
+/// key of its signed place and the content of the update.
+#[test]
+fn an_object_filed_in_a_stream_at_its_own_signed_place_is_changed() {
+    let catalog = CATALOG.replace("[5 0 R]", "[5 0 R 6 0 R]");
+    let field = "<< /FT /Tx /T (Total) /V (100) >>";
+    let mut bytes = signed_file_under(&catalog, &[field]);
+    let at = place(&bytes, "6 0 obj");
+    let stream = packed(&[(6, "<< /FT /Tx /T (Total) /V (900) >>")], "");
+    let appended = bytes.len();
+    bytes.extend_from_slice(format!("80 0 obj\n{stream}\nendobj\n").as_bytes());
+    let records = [(6, 2, 80, u32::MAX), (80, 1, at, 0)];
+    under_a_table_stream(&mut bytes, &[], &records, "");
+    assert!(appended > at);
+    let document = Document::open(bytes.clone()).expect("a valid file");
+    let read = document.get(document.defined_id(6));
+    let value = read.as_dict().and_then(|dict| dict.get("V")).cloned();
+    assert_eq!(value, Some(pdf_syntax::Object::String(b"900"[..].into())));
+
+    let comparison = compared(bytes);
+    assert_eq!(comparison.changes().redefined.named(), [6]);
+    refused(&comparison, Modification::None);
+    // Filling in is what it is, and level 2 permits that; a lock on the field does not.
+    permitted(&comparison, Modification::FormFilling);
+    assert!(matches!(
+        comparison.against_transform(&transform(FieldSelection::Include(vec![
+            "Total".to_owned()
+        ]))),
+        Ok(FieldJudgement::CoveredFieldChanged { .. })
+    ));
+}
+
+/// The same with a page's content in a signed object stream's dictionary's place: the update's
+/// stream is filed where the signed one is, and holds the page under the index it had.
+#[test]
+fn a_member_filed_in_another_stream_at_the_signed_streams_place_is_changed() {
+    let stream = packed(&[(3, PAGE)], "");
+    let plain = [
+        (6, CONTENT),
+        (7, "<< /Length 9 >>\nstream\n9 9 99 99\nendstream"),
+    ];
+    let mut bytes = signed_with_a_stream(PAGE, &plain, &[3], &stream);
+    let at = place(&bytes, "50 0 obj");
+    let other = packed(&[(3, &PAGE.replace("6 0 R", "7 0 R"))], "");
+    bytes.extend_from_slice(format!("80 0 obj\n{other}\nendobj\n").as_bytes());
+    let records = [(3, 2, 80, 0), (80, 1, at, 0)];
+    under_a_table_stream(&mut bytes, &[], &records, "");
+    refused_at_every_level(&bytes);
+}
+
+/// **An object the signed table misplaces is the last one in the file that bears its number**, so
+/// an update need not list what it replaces such an object with. The store beside it, alone, is
+/// permitted: the file read as damaged before and reads the same after.
+#[test]
+fn an_object_found_by_its_header_is_compared_as_it_is_found() {
+    let mut signed = signed_with_page(CATALOG, PAGE, &[CONTENT]);
+    let at = place(&signed, "6 0 obj");
+    let (right, wrong) = (format!("{at:010} 00000 n"), format!("{:010} 00000 n", 12));
+    let entry = place(&signed, &right);
+    signed.splice(entry..entry.saturating_add(right.len()), wrong.into_bytes());
+    let store = [
+        (1, STORED),
+        (90, STORE),
+        (91, "<< /Length 4 >>\nstream\ncert\nendstream"),
+    ];
+    let mut honest = signed.clone();
+    update(&mut honest, &store, &[], 1);
+    permitted(&compared(honest), Modification::None);
+
+    let mut bytes = signed;
+    bytes.extend_from_slice(b"6 0 obj\n<< /Length 9 >>\nstream\n2 2 22 22\nendstream\nendobj\n");
+    update(&mut bytes, &store, &[], 1);
+    refused_at_every_level(&bytes);
+}
+
+/// The same where the table declared the object's entry and does not hold it: neither table then
+/// describes the number, and the file's headers do.
+#[test]
+fn an_object_whose_entry_was_declared_and_not_read_is_compared_as_it_is_found() {
+    let mut bytes = signed_with_a_stream(PAGE, &[(6, CONTENT)], &[], &packed(&[], ""));
+    // The last subsection says two entries, 60 and 61, where the data ends after one.
+    let index = place(&bytes, " 60 1] ");
+    bytes.splice(index..index.saturating_add(7), b" 60 2] ".to_vec());
+    let page = place(&bytes, "/Contents 6 0 R >>");
+    bytes.splice(
+        page..page.saturating_add(18),
+        b"/Contents 61 0 R>>".to_vec(),
+    );
+    let mut honest = bytes.clone();
+    let store = [
+        (1, STORED),
+        (90, STORE),
+        (91, "<< /Length 4 >>\nstream\ncert\nendstream"),
+    ];
+    under_a_table_stream(&mut honest, &store, &[], "");
+    permitted(&compared(honest), Modification::None);
+
+    bytes.extend_from_slice(b"61 0 obj\n<< /Length 9 >>\nstream\n2 2 22 22\nendstream\nendobj\n");
+    under_a_table_stream(&mut bytes, &store, &[], "");
+    refused_at_every_level(&bytes);
+}
+
+/// **A stream's stated length is confirmed by the `endstream` that stands there** (§7.3.8.2), and
+/// one that reaches past the signed revision is confirmed by what an update writes. The stream
+/// then holds the update's marks although its own bytes are the ones that were signed.
+#[test]
+fn a_stream_whose_length_reaches_into_the_update_is_changed() {
+    let content = "<< /Length 2000 >>\nstream\n1 1 11 11\nendstream";
+    let signed = signed_with_page(CATALOG, PAGE, &[content]);
+    let data = place(&signed, "1 1 11 11");
+    let ends = data.saturating_add(2000);
+    let head = "91 0 obj\n<< /Length 3000 >>\nstream\n";
+    let mut bytes = signed.clone();
+    let marks = ends.saturating_sub(bytes.len().saturating_add(head.len()));
+    let mut stream = format!(
+        "<< /Length 3000 >>\nstream\n{:marks$}\nendstream\n",
+        " 2 2 22 22 re f"
+    );
+    let from = "<< /Length 3000 >>\nstream\n".len();
+    while stream.len() < from.saturating_add(3000) {
+        stream.push('%');
+    }
+    stream.push_str("\nendstream");
+    let store = [(91, stream.as_str()), (90, STORE), (1, STORED)];
+    update(&mut bytes, &store, &[], 1);
+    let document = Document::open(bytes.clone()).expect("a valid file");
+    let read = document.get(document.defined_id(6));
+    let length = read.as_stream().map(|stream| stream.data.len());
+    assert_eq!(length, Some(2000), "the update's bytes are the page's");
+    refused_at_every_level(&bytes);
+
+    let mut honest = signed;
+    let certificate = "<< /Length 4 >>\nstream\ncert\nendstream";
+    update(
+        &mut honest,
+        &[(91, certificate), (90, STORE), (1, STORED)],
+        &[],
+        1,
+    );
+    permitted(&compared(honest), Modification::None);
+}
+
+/// An indirect `/Length` of a signed stream, written again by an update that also uses it for a
+/// certificate's: the object is the store's, and the page's content is one byte shorter.
+#[test]
+fn a_stream_whose_indirect_length_an_update_moved_is_changed() {
+    let content = "<< /Length 7 0 R >>\nstream\n1 1 endstream 11\nendstream";
+    let signed = signed_with_page(CATALOG, PAGE, &[content, "16"]);
+    let mut bytes = signed;
+    let store = [
+        (7, "4"),
+        (1, STORED),
+        (90, STORE),
+        (91, "<< /Length 7 0 R >>\nstream\ncert\nendstream"),
+    ];
+    update(&mut bytes, &store, &[], 1);
+    refused_at_every_level(&bytes);
+}
+
+/// **What a signed object stream's dictionary refers to decides how its members are read**
+/// (§7.5.7, Table 16), and nothing names an object stream. An update writes `/First`'s object
+/// again as a certificate's `/Length`, and the page's content is another object's.
+#[test]
+fn a_member_is_changed_where_the_streams_own_parameters_are() {
+    // The header is `3 0 `; `/First` 4 reads the first page, and past it the second.
+    let other = PAGE.replace("6 0 R", "7 0 R");
+    let first = 4_usize;
+    let second = first.saturating_add(PAGE.len()).saturating_add(1);
+    let data = format!("3 0 {PAGE} {other} ");
+    let stream = format!(
+        "<< /Type /ObjStm /N 1 /First 70 0 R /Length {} >>\nstream\n{data}\nendstream",
+        data.len()
+    );
+    let plain = [
+        (6, CONTENT),
+        (7, "<< /Length 9 >>\nstream\n9 9 99 99\nendstream"),
+        (70, "4"),
+    ];
+    let signed = signed_with_a_stream(PAGE, &plain, &[3], &stream);
+    let parameter = second.to_string();
+    let certificate = format!(
+        "<< /Length 70 0 R >>\nstream\n{:second$}\nendstream",
+        "cert"
+    );
+    let mut bytes = signed;
+    let store = [
+        (70, parameter.as_str()),
+        (1, STORED),
+        (90, STORE),
+        (91, certificate.as_str()),
+    ];
+    under_a_table_stream(&mut bytes, &store, &[], "");
+    let document = Document::open(bytes.clone()).expect("a valid file");
+    let page = document.get(document.defined_id(3));
+    let draws = page
+        .as_dict()
+        .and_then(|page| page.get("Contents"))
+        .cloned();
+    assert!(matches!(draws, Some(pdf_syntax::Object::Reference(id)) if id.number == 7));
+    refused_at_every_level(&bytes);
+}
+
+/// The honest update of a file that keeps its objects in object streams, `/Extends` naming the
+/// signed one (Table 16), with an indirect `/Length` nobody touched: a store and nothing else.
+#[test]
+fn a_store_added_to_a_file_of_object_streams_leaves_every_object_as_it_was() {
+    let stream = packed(&[(3, PAGE), (1, CATALOG)], "/DL 70 0 R");
+    let plain = [
+        (6, "<< /Length 71 0 R >>\nstream\n1 1 11 11\nendstream"),
+        (70, "4"),
+        (71, "9"),
+    ];
+    let mut bytes = signed_with_a_stream(PAGE, &plain, &[3, 1], &stream);
+    let added = packed(&[(1, STORED), (90, STORE)], "/Extends 50 0 R");
+    under_a_table_stream(
+        &mut bytes,
+        &[
+            (80, added.as_str()),
+            (91, "<< /Length 4 >>\nstream\ncert\nendstream"),
+        ],
+        &[(1, 2, 80, 0), (90, 2, 80, 1)],
+        "",
+    );
+    let comparison = compared(bytes);
+    assert_eq!(comparison.changes().redefined.named(), [1]);
+    permitted(&comparison, Modification::None);
+}
+
+/// A hybrid-reference update (§7.5.8.4): the entries that hide in `/XRefStm` are read as any other,
+/// so a store there is a store and a page's content there is a changed page.
+#[test]
+fn an_update_hidden_in_a_hybrid_section_is_read() {
+    for (content, honest) in [("1 1 11 11", true), ("2 2 22 22", false)] {
+        let mut bytes = signed_with_page(CATALOG, PAGE, &[CONTENT]);
+        let previous = newest(&bytes);
+        let mut out = String::new();
+        let mut placed = Vec::new();
+        let content = format!("<< /Length 9 >>\nstream\n{content}\nendstream");
+        for (number, body) in [
+            (1, STORED),
+            (90, STORE),
+            (91, "<< /Length 4 >>\nstream\ncert\nendstream"),
+            (6, content.as_str()),
+        ] {
+            placed.push((number, bytes.len().saturating_add(out.len())));
+            let _ = write!(out, "{number} 0 obj\n{body}\nendobj\n");
+        }
+        let stream = bytes.len().saturating_add(out.len());
+        let mut data = String::new();
+        for (_, at) in &placed {
+            let _ = write!(data, "01{at:08x}00");
+        }
+        let _ = write!(
+            out,
+            "99 0 obj\n<< /Type /XRef /Size 100 /W [1 4 1] /Index [1 1 90 1 91 1 6 1] \
+             /Filter /ASCIIHexDecode /Length {} >>\nstream\n{data}>\nendstream\nendobj\n",
+            data.len().saturating_add(1),
+        );
+        let table = bytes.len().saturating_add(out.len());
+        let _ = write!(
+            out,
+            "xref\n99 1\n{stream:010} 00000 n \ntrailer\n<< /Size 100 /Root 1 0 R \
+             /Prev {previous} /XRefStm {stream} >>\nstartxref\n{table}\n%%EOF\n",
+        );
+        bytes.extend_from_slice(out.as_bytes());
+        if honest {
+            permitted(&compared(bytes), Modification::None);
+        } else {
+            refused_at_every_level(&bytes);
+        }
+    }
+}
+
+/// An update whose section skips the signed one in its `/Prev` chain, and one that frees an
+/// object, both take from the document what was signed.
+#[test]
+fn an_object_the_chain_no_longer_reaches_or_the_update_freed_is_gone() {
+    let mut freed = signed_with_page(CATALOG, PAGE, &[CONTENT]);
+    update(&mut freed, &[], &[6], 1);
+    refused_at_every_level(&freed);
+
+    // Two signed sections, the update naming the older one.
+    let mut signed = signed_with_page(
+        CATALOG,
+        PAGE,
+        &["<< /Length 9 >>\nstream\n0 0 00 00\nendstream"],
+    );
+    let oldest = newest(&signed);
+    update(&mut signed, &[(6, CONTENT)], &[], 1);
+    fill_again(&mut signed);
+    let newer = newest(&signed);
+    let mut bytes = signed;
+    update(&mut bytes, &[(91, "null")], &[], 1);
+    let from = std::str::from_utf8(&bytes)
+        .expect("ascii")
+        .rfind(&format!("/Prev {newer}"))
+        .expect("the last /Prev");
+    let to = format!("/Prev {newer}").len();
+    bytes.splice(
+        from..from.saturating_add(to),
+        format!("/Prev {oldest:0width$}", width = newer.to_string().len()).into_bytes(),
+    );
+    refused_at_every_level(&bytes);
+}
+
+/// Points the signature's range at the whole of `bytes` again, once an update has been added.
+fn fill_again(bytes: &mut Vec<u8>) {
+    let at = place(bytes, "/ByteRange [");
+    let from = at.saturating_add("/ByteRange [".len());
+    let zero = "0000000000 0000000000 0000000000 0000000000";
+    bytes.splice(from..from.saturating_add(zero.len()), zero.bytes());
+    fill_in_the_range(bytes);
+}
+
+/// Junk ahead of the header moves the place offsets are counted from, in both states alike.
+#[test]
+fn bytes_ahead_of_the_header_leave_the_comparison_as_it_is() {
+    let junk = |mut bytes: Vec<u8>| {
+        // Inserted after the update was built, so every stated offset counts from the header.
+        bytes.splice(0..0, *b"junk\n");
+        fill_again_with(&mut bytes);
+        bytes
+    };
+    let store = [
+        (1, STORED),
+        (90, STORE),
+        (91, "<< /Length 4 >>\nstream\ncert\nendstream"),
+    ];
+    let mut honest = signed_with_page(CATALOG, PAGE, &[CONTENT]);
+    update(&mut honest, &store, &[], 1);
+    permitted(&compared(junk(honest)), Modification::None);
+    let mut changed = signed_with_page(CATALOG, PAGE, &[CONTENT]);
+    let content = "<< /Length 9 >>\nstream\n2 2 22 22\nendstream";
+    update(&mut changed, &[(6, content)], &[], 1);
+    refused_at_every_level(&junk(changed));
+}
+
+/// Points the range at the first revision of `bytes`, whose bytes moved.
+fn fill_again_with(bytes: &mut Vec<u8>) {
+    let text = String::from_utf8(bytes.clone()).expect("ascii");
+    let first = text.find("%%EOF\n").expect("a revision").saturating_add(6);
+    let update = bytes.split_off(first);
+    fill_again(bytes);
+    bytes.extend_from_slice(&update);
+}
+
+/// **A file whose page tree leads to no page has its pages found by a scan of the whole file**,
+/// which reads what an update appended whether or not a table lists it. The two states are then
+/// not two tables' word, and are not put beside each other.
+#[test]
+fn a_signed_file_with_no_page_in_its_tree_is_not_compared_with_an_updated_one() {
+    let mut bytes = signed_file_over(
+        CATALOG,
+        "<< /Type /Pages /Count 1 /Kids [] >>",
+        SIGNATURE,
+        &[],
+    );
+    let read = |bytes: &[u8]| {
+        let document = Document::open(bytes.to_vec()).expect("a valid file");
+        Comparison::of(&only_signature(&document), &document).err()
+    };
+    assert_eq!(read(&bytes).map(|_| ()), None);
+    bytes.extend_from_slice(
+        b"70 0 obj\n<< /Type /Page /Parent 2 0 R /Contents 6 0 R /Bad ] >>\nendobj\n",
+    );
+    update(&mut bytes, &[(91, "null")], &[], 1);
+    assert!(matches!(
+        read(&bytes),
+        Some(NotComparable::RecoveredByScan { which: "signed" })
+    ));
+}
+
+/// Nothing was appended, so nothing is read again, and a lock has nothing to report.
+#[test]
+fn a_file_nothing_was_appended_to_is_one_state() {
+    let content = "<< /Length 2000 >>\nstream\n1 1 11 11\nendstream";
+    let comparison = compared(signed_with_page(CATALOG, PAGE, &[content]));
+    assert!(comparison.changes().is_empty());
+    assert!(matches!(
+        total_locked(signed_with_page(CATALOG, PAGE, &[CONTENT]), &[]),
+        FieldJudgement::NoChangeToRank
+    ));
+}
+
+/// Whether the first signature of `bytes` was compared with the whole of it, and what `None` said.
+fn read_one_way(bytes: &[u8]) -> Result<Comparison, NotComparable> {
+    let document = Document::open(bytes.to_vec()).expect("a valid file");
+    Comparison::of(&only_signature(&document), &document)
+}
+
+/// `data` as a zlib stream of one stored block (RFC 1950, RFC 1951 section 3.2.4), in hexadecimal.
+fn stored(data: &[u8]) -> String {
+    let (mut low, mut high) = (1_u32, 0_u32);
+    for byte in data {
+        low = low.wrapping_add(u32::from(*byte)) % 65_521;
+        high = high.wrapping_add(low) % 65_521;
+    }
+    let length = u16::try_from(data.len()).expect("one stored block");
+    let mut bytes = vec![0x78, 0x01, 0x01];
+    bytes.extend(length.to_le_bytes());
+    bytes.extend((!length).to_le_bytes());
+    bytes.extend(data);
+    bytes.extend(((high << 16) | low).to_be_bytes());
+    bytes.iter().fold(String::new(), |mut out, byte| {
+        let _ = write!(out, "{byte:02x}");
+        out
+    })
+}
+
+/// **An object stream that holds its own parameters is not compared.** Object 30 is a member of
+/// stream 50 and that stream's `/DecodeParms`. Reached through itself it is a cycle and null
+/// (§7.3.10), so what the members read as depends on which was asked for first, and a page asks in
+/// another order than a comparison does (ADR 9959). The update writes the parameters again as a
+/// certificate's, which is where nothing but the store names them.
+#[test]
+fn an_object_stream_that_holds_its_own_parameters_is_not_compared() {
+    let page = PAGE.replace("6 0 R", "31 0 R");
+    // PNG's predictor has a tag byte before the row. Read without it, every member begins one byte
+    // earlier: 30 is a dictionary either way, and 31 is `6 0 R` or `16 0 R`.
+    let parameters = " << /Predictor 12 /Columns 80 >>";
+    let bodies = format!("{parameters} 16 0 R ");
+    let second = parameters.len() + 2;
+    let heads = format!("30 0 31 {second} ");
+    let row = format!("{heads}{bodies}");
+    let row = format!("\0{row:<80}");
+    let packed = stored(row.as_bytes());
+    let stream = format!(
+        "<< /Type /ObjStm /N 2 /First {} /Filter [/ASCIIHexDecode /FlateDecode] \
+         /DecodeParms [null 30 0 R] /Length {} >>\nstream\n{packed}>\nendstream",
+        heads.len(),
+        packed.len().saturating_add(1),
+    );
+    let plain = [
+        (6, CONTENT),
+        (16, "<< /Length 9 >>\nstream\n9 9 99 99\nendstream"),
+    ];
+    let mut bytes = signed_with_a_stream(&page, &plain, &[30, 31], &stream);
+    let asked = |first: &[u32]| {
+        let document = Document::open(bytes.clone()).expect("a valid file");
+        for number in first {
+            let _ = document.get(pdf_syntax::ObjectId::new(*number, 0));
+        }
+        document.get(pdf_syntax::ObjectId::new(31, 0))
+    };
+    assert_ne!(asked(&[]), asked(&[30]), "the premise: the order decides");
+    let store = [
+        (30, "<< /Predictor 1 >>"),
+        (1, STORED),
+        (90, STORE),
+        (
+            91,
+            "<< /Length 4 /DecodeParms 30 0 R >>\nstream\ncert\nendstream",
+        ),
+    ];
+    under_a_table_stream(&mut bytes, &store, &[], "");
+    let read = read_one_way(&bytes);
+    assert!(
+        matches!(read, Err(NotComparable::NotReadOneWay)),
+        "{read:?}"
+    );
+}
+
+/// **A tree whose one node states no `/Kids` leads to no page** (§7.7.3.2, Table 30), whatever it
+/// counts: the reader finds the pages by a scan, and an appended one no table lists is among them.
+#[test]
+fn a_node_without_kids_is_no_page() {
+    for (root, is_compared) in [
+        ("<< /Type /Pages /Count 1 >>", false),
+        ("<< /Type /Pages /Count 1 /Kids [3 0 R] >>", true),
+    ] {
+        let mut bytes = signed_file_over(CATALOG, root, SIGNATURE, &[]);
+        bytes.extend_from_slice(b"70 0 obj\n<< /Type /Page /Contents 6 0 R /Bad ] >>\nendobj\n");
+        update(&mut bytes, &[(91, "null")], &[], 1);
+        assert_eq!(read_one_way(&bytes).is_ok(), is_compared, "{root}");
+    }
+}
+
+/// **A Type 3 font's glyphs are drawn from the last damaged header of their object**, listed or
+/// not (§9.6.4, Table 110): `Document::get` answers null for it before and after, and the appended
+/// one shows each glyph as the other.
+#[test]
+fn a_damaged_object_stated_again_is_a_change_no_table_lists() {
+    let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Contents 6 0 R \
+                /Resources << /Font << /F 7 0 R >> >> >>";
+    let signed = signed_with_page(
+        CATALOG,
+        page,
+        &[
+            "<< /Length 30 >>\nstream\nBT /F 9 Tf (ab) Tj ET         \nendstream",
+            "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1 1] /FontMatrix [1 0 0 1 0 0] \
+             /FirstChar 97 /LastChar 98 /Widths [1 1] /CharProcs 8 0 R \
+             /Encoding << /Differences [97 /a /b] >> >>",
+            "<< /a 9 0 R /b 10 0 R /Bad ] >>",
+            "<< /Length 19 >>\nstream\n1 0 d0 0 0 1 1 re f\nendstream",
+            "<< /Length 19 >>\nstream\n1 0 d0 0 0 1 2 re f\nendstream",
+        ],
+    );
+    assert!(compared(signed.clone()).changes().is_empty());
+    let mut bytes = signed;
+    bytes.extend_from_slice(b"8 0 obj\n<< /a 10 0 R /b 9 0 R /Bad ] >>\nendobj\n");
+    refused_at_every_level(&bytes);
+}

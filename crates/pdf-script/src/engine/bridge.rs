@@ -862,7 +862,7 @@ fn write_page_num(
     State::with(context, |record| {
         if let Some(earlier) = record
             .edits
-            .iter_mut()
+            .values_mut()
             .find(|edit| matches!(edit, ScriptEdit::GoTo { .. }))
         {
             *earlier = ScriptEdit::GoTo { page };
@@ -1476,10 +1476,7 @@ fn write_property(
             widget,
             property: change.clone(),
         };
-        let applied = change.clone();
-        State::edit(context, &field, edit, move |state| {
-            state.apply(widget, &applied);
-        });
+        State::edit(context, &field, edit);
     }
     Ok(())
 }
@@ -1611,13 +1608,12 @@ fn write_flag(name: &str, flag: TextFlag, on: bool, context: &mut Context) -> Js
             set.push(TextFlag::DoNotScroll);
         }
         for flag in set {
-            let property = Property::TextFlag(flag, on);
             let edit = ScriptEdit::Property {
                 field: field.clone(),
                 widget: None,
-                property: property.clone(),
+                property: Property::TextFlag(flag, on),
             };
-            State::edit(context, &field, edit, |state| state.apply(None, &property));
+            State::edit(context, &field, edit);
         }
     }
     Ok(())
@@ -1681,8 +1677,7 @@ pub(super) fn write_value(name: &str, value: &JsValue, context: &mut Context) ->
             field: field.clone(),
             value: text.clone(),
         };
-        let written = text.clone();
-        State::edit(context, &field, edit, move |state| state.value = written);
+        State::edit(context, &field, edit);
     }
     Ok(())
 }

@@ -48,6 +48,12 @@ fn references(first: u32, count: u32) -> String {
     out
 }
 
+/// The catalog after an update that added `count` fields from `first` on to the form.
+fn with_fields(first: u32, count: u32) -> (u32, String) {
+    let fields = format!("[5 0 R {}]", references(first, count));
+    (1, CATALOG.replace("[5 0 R]", &fields))
+}
+
 /// Entries `/S0`, `/S1` and on, naming `count` objects from `first` on.
 fn named(first: u32, count: u32) -> String {
     let mut out = String::new();
@@ -72,7 +78,7 @@ fn grows_with_the_file(what: &str, of_size: impl Fn(u32) -> Vec<u8>) {
 /// of paths and nine objects.
 #[test]
 fn kids_named_thirty_times_over_are_each_entered_once() {
-    let mut objects = Vec::new();
+    let mut objects = vec![with_fields(10, 1)];
     for number in 10..18_u32 {
         let field = if number == 10 { "/FT /Sig /T (a)" } else { "" };
         let kids = format!("{} 0 R ", number + 1).repeat(30);
@@ -92,7 +98,10 @@ fn kids_named_thirty_times_over_are_each_entered_once() {
 #[test]
 fn a_kids_array_many_added_fields_share_is_read_once() {
     grows_with_the_file("added fields sharing their kids", |count| {
-        let mut objects = vec![(6, format!("[{}]", references(7, count)))];
+        let mut objects = vec![
+            with_fields(7 + count, count),
+            (6, format!("[{}]", references(7, count))),
+        ];
         objects.extend((7..7 + count).map(|number| (number, "<< /T (kid) >>".to_owned())));
         objects.extend((7 + count..7 + 2 * count).map(|number| {
             let field = "<< /FT /Sig /T (a) /Kids 6 0 R >>";
@@ -206,6 +215,7 @@ fn an_appearance_dictionary_many_annotations_share_is_read_once() {
 fn an_appearance_dictionary_many_timestamps_share_is_read_once() {
     grows_with_the_file("timestamp fields sharing an appearance", |count| {
         let mut objects = vec![
+            with_fields(8 + count, count),
             (
                 6,
                 "<< /Type /DocTimeStamp /ByteRange [0 1 2 3] /Contents <0badcafe> >>".to_owned(),
@@ -220,6 +230,59 @@ fn an_appearance_dictionary_many_timestamps_share_is_read_once() {
         let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>";
         updated(signed(CATALOG, page, &[]), &objects)
     });
+}
+
+/// The same of signature fields the signed file left empty, whose appearance is held against what
+/// it was: the answer for the dictionary they share is found once.
+#[test]
+fn an_appearance_dictionary_many_filled_signature_fields_share_is_read_once() {
+    grows_with_the_file("empty fields given one timestamp", |count| {
+        let mut extra = vec![format!("<< {} >>", named(7, count))];
+        extra.extend((0..count).map(|_| APPEARANCE.to_owned()));
+        let field = |value: &str| {
+            format!("<< /FT /Sig /T (t) /Rect [0 0 9 9] {value} /AP << /N 6 0 R >> >>")
+        };
+        extra.extend((0..count).map(|_| field("")));
+        let stamp = 7 + 2 * count;
+        let mut objects = vec![(
+            stamp,
+            "<< /Type /DocTimeStamp /ByteRange [0 1 2 3] /Contents <0badcafe> >>".to_owned(),
+        )];
+        objects
+            .extend((7 + count..stamp).map(|number| (number, field(&format!("/V {stamp} 0 R")))));
+        let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>";
+        updated(signed(CATALOG, page, &extra), &objects)
+    });
+}
+
+/// **An array of certificates that every signature of a store names is read once** (Table 262's
+/// `/Cert`), as is one entry that many of them share.
+#[test]
+fn an_array_many_entries_of_a_store_share_is_read_once() {
+    for shared in ["<< /Cert 8 0 R >>", "7 0 R"] {
+        grows_with_the_file("a store whose entries share an array", |count| {
+            let mut entries = String::new();
+            for index in 0..count {
+                let _ = write!(entries, "/K{index} {shared} ");
+            }
+            let catalog = CATALOG.replace("/AcroForm", "/DSS 6 0 R /AcroForm");
+            let certificate = "<< /Length 0 >>\nstream\n\nendstream";
+            let mut objects = vec![
+                (1, catalog),
+                (6, format!("<< /VRI << {entries} >> >>")),
+                (8, format!("[{}]", references(9, count))),
+            ];
+            objects.extend((9..9 + count).map(|number| (number, certificate.to_owned())));
+            if shared == "7 0 R" {
+                objects.push((7, "<< /Cert 8 0 R >>".to_owned()));
+            }
+            let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>";
+            let bytes = updated(signed(CATALOG, page, &[]), &objects);
+            let judgement = counted(bytes.clone()).1.against(Modification::None);
+            assert!(matches!(judgement, Judgement::WithinWhatIsPermitted { .. }));
+            bytes
+        });
+    }
 }
 
 /// **Arrays many changed pages share are read as far as the comparison's allowance, and what is
@@ -312,4 +375,92 @@ fn names_that_repeat_a_long_one_are_a_cut() {
     };
     assert!(!of(100));
     assert!(of(10_000));
+}
+
+/// **Streams that lie inside one another each hold the rest of the file**, and past the file's own
+/// size what they hold is not read out (ADR 9959). Each states its `/Length` as an object of its
+/// own, so none is known unchanged by its place.
+#[test]
+fn streams_that_lie_inside_one_another_are_not_read_out_each() {
+    let nested = |count: usize| {
+        let mut out = String::from("%PDF-1.7\n");
+        let mut table = String::from("0 1\n0000000000 65535 f \n");
+        let mut write_one = |out: &mut String, number: usize, body: &str| {
+            let _ = write!(table, "{number} 1\n{:010} 00000 n \n", out.len());
+            let _ = write!(out, "{number:05} 0 obj\n{body}");
+        };
+        for (number, body) in [
+            (1, CATALOG),
+            (2, "<< /Type /Pages /Count 1 /Kids [3 0 R] >>"),
+            (3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>"),
+            (4, SIGNATURE),
+            (
+                5,
+                "<< /FT /Sig /T (Signature1) /V 4 0 R /Subtype /Widget >>",
+            ),
+        ] {
+            write_one(&mut out, number, &format!("{body}\nendobj\n"));
+        }
+        let header = |at: usize| format!("<< /Length {:05} 0 R >>\nstream\n", 20_000 + at);
+        let width = "00000 0 obj\n".len() + header(0).len();
+        for at in 0..count {
+            write_one(&mut out, 100 + at, &header(at));
+        }
+        out.push_str("data\nendstream\nendobj\n");
+        for at in 0..count {
+            let length = (count - 1 - at) * width + "data".len();
+            write_one(&mut out, 20_000 + at, &format!("{length}\nendobj\n"));
+        }
+        let at = out.len();
+        let _ = write!(
+            out,
+            "xref\n{table}trailer\n<< /Size 40000 /Root 1 0 R >>\nstartxref\n{at}\n%%EOF\n"
+        );
+        let mut bytes = out.into_bytes();
+        fill_in_the_range(&mut bytes);
+        update(&mut bytes, &[(90, "null")], &[], 1);
+        let document = Document::open(bytes).expect("a valid file");
+        let signature = signatures(&document).remove(0);
+        steps::taken();
+        steps::opened();
+        let answer = Comparison::of(&signature, &document).map(|_| ());
+        assert!(steps::opened() < 5, "the file's own size ends it");
+        (steps::taken(), answer)
+    };
+    let (_, alone) = nested(1);
+    assert!(alone.is_ok(), "one stream lies in no other: {alone:?}");
+    let ((once, _), (twice, answer)) = (nested(400), nested(800));
+    assert!(matches!(answer, Err(NotComparable::NotReadOneWay)));
+    assert!(
+        twice <= once.saturating_mul(3),
+        "{once} for 400, {twice} for 800"
+    );
+}
+
+/// **What a reader holds of a file is its object streams too**: their members are no streams, and
+/// what they were decoded to is kept with them (§7.5.7). A stream that comes to more than one pair
+/// of readers may hold is held by one pair and not by the next.
+#[test]
+fn an_object_stream_expanded_counts_as_held() {
+    for (padding, pairs) in [(10, 1), (80_000, 3)] {
+        let data = format!("30 0 31 4 (a) (b) {}", " ".repeat(padding));
+        let stream = format!(
+            "<< /Type /ObjStm /N 2 /First 70 0 R /Length {} >>\nstream\n{data}\nendstream",
+            data.len()
+        );
+        let mut bytes = what_reads_otherwise::signed_with_a_stream(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>",
+            &[
+                (70, "10"),
+                (71, "<< /Length 70 0 R >>\nstream\n0123456789\nendstream"),
+            ],
+            &[30, 31],
+            &stream,
+        );
+        what_reads_otherwise::under_a_table_stream(&mut bytes, &[(90, "null")], &[], "");
+        steps::opened();
+        let (_, comparison) = counted(bytes);
+        assert_eq!(comparison.changes().redefined.count, 0);
+        assert_eq!(steps::opened(), pairs, "{padding} bytes of padding");
+    }
 }

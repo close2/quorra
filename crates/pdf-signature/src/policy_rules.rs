@@ -1359,8 +1359,13 @@ pub struct SigningTime {
 /// Where a [`SigningTime`] came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TimeSource {
-    /// The `genTime` of a signature timestamp whose imprint covers this signature.
+    /// The `genTime` of a signature timestamp whose imprint covers this signature and whose token a
+    /// host established ([`SignerFacts::stamped`]).
     SignatureTimestamp,
+    /// The same, of a token nobody established: its signature may not verify, or its authority is
+    /// nobody's. The attribute is unsigned, so this is a time a stranger may have written, and no
+    /// constraint is judged at it (ADR 9963).
+    UnestablishedTimestamp,
     /// A time the signer stated, which proves nothing about when the signature existed.
     Claimed,
 }
@@ -1392,7 +1397,8 @@ pub struct SignerFacts<'m> {
 
 impl<'m> SignerFacts<'m> {
     /// The facts a `SignedData` states, with the signing time its signature timestamp claims
-    /// where that timestamp's imprint covers this signature, and the revocation material its
+    /// where that timestamp's imprint covers this signature — unestablished until
+    /// [`Self::stamped`] says otherwise — and the revocation material its
     /// signer's `adbe-revocationInfoArchival` attribute carries.
     #[must_use]
     pub fn of(cms: &SignedData<'m>) -> Self {
@@ -1403,7 +1409,7 @@ impl<'m> SignerFacts<'m> {
             Some(Ok(stamp)) if stamp.covers_the_signature => Some(SigningTime {
                 instant: stamp.claim.gen_time,
                 spelled: stamp.claim.stated.clone(),
-                source: TimeSource::SignatureTimestamp,
+                source: TimeSource::UnestablishedTimestamp,
             }),
             _ => None,
         };
@@ -1431,6 +1437,20 @@ impl<'m> SignerFacts<'m> {
     #[must_use]
     pub fn with_material(mut self, material: &Material<'m>) -> Self {
         self.material.absorb(material.clone());
+        self
+    }
+
+    /// These facts with what a host established of the signature's timestamp:
+    /// [`crate::timestamp::signature_timestamp_established`]'s instant, or `None` where the token's
+    /// signature or its authority did not stand.
+    #[must_use]
+    pub fn stamped(mut self, established: Option<Instant>) -> Self {
+        if let Some(time) = &mut self.signing_time
+            && time.source == TimeSource::UnestablishedTimestamp
+            && established == Some(time.instant)
+        {
+            time.source = TimeSource::SignatureTimestamp;
+        }
         self
     }
 
@@ -1616,6 +1636,8 @@ pub struct Finding {
 pub enum NotEnforced {
     /// The file carries no copy of the policy document.
     NoStoredDocument,
+    /// The store that would hold the copy could not be read.
+    StoreUnreadable(crate::policy::PolicyError),
     /// The stored copy is not bound to the signature: the binding said so, in its own words.
     NotBound(Binding),
     /// The copy fetched from the URL ETSI EN 319 122-1 clause 5.2.9.2's qualifier names is not
@@ -1681,8 +1703,12 @@ pub fn enforce(
     cms: &SignedData<'_>,
     facts: &SignerFacts<'_>,
 ) -> Enforcement {
-    let Some(Store::Document { octets, .. }) = &policy.store else {
-        return Enforcement::NotEnforced(NotEnforced::NoStoredDocument);
+    let octets = match &policy.store {
+        Ok(Some(Store::Document { octets, .. })) => octets,
+        Ok(Some(Store::LocalUri { .. }) | None) => {
+            return Enforcement::NotEnforced(NotEnforced::NoStoredDocument);
+        }
+        Err(why) => return Enforcement::NotEnforced(NotEnforced::StoreUnreadable(why.clone())),
     };
     let by_octets = match policy.binding() {
         Binding::Matches { .. } => Ok(()),
@@ -1884,7 +1910,11 @@ fn signing_period(
     not_after: Option<&Stated>,
 ) -> Finding {
     let verdict = match &facts.signing_time {
-        None => Verdict::NotEvaluated,
+        None
+        | Some(SigningTime {
+            source: TimeSource::UnestablishedTimestamp,
+            ..
+        }) => Verdict::NotEvaluated,
         Some(at) => {
             let before = at.instant < not_before.instant;
             let after = not_after.is_some_and(|end| at.instant > end.instant);
@@ -1902,6 +1932,23 @@ fn signing_period(
             not_before: not_before.clone(),
             not_after: not_after.cloned(),
         },
+    }
+}
+
+/// Whether a policy that requires an attribute, or prohibits it where `required` is false, is met by
+/// a signature on which it was found or not. Not found among attributes read only in part
+/// ([`SignedData::attributes_truncated`]) is no answer.
+pub(super) const fn attribute_verdict(
+    cms: &SignedData<'_>,
+    found: bool,
+    required: bool,
+) -> Verdict {
+    if !found && cms.attributes_truncated {
+        Verdict::NotEvaluated
+    } else if found == required {
+        Verdict::Met
+    } else {
+        Verdict::Broken
     }
 }
 
@@ -1930,10 +1977,11 @@ pub fn findings(
     let rule = document.commitment_rule(stated);
     if rule.is_err() || !document.commitment_rules.is_empty() {
         out.push(Finding {
-            verdict: if rule.is_ok() {
-                Verdict::Met
-            } else {
-                Verdict::Broken
+            verdict: match rule {
+                Ok(_) => Verdict::Met,
+                // The commitment may be among the attributes that were not read.
+                Err(()) if stated.is_none() => attribute_verdict(cms, false, true),
+                Err(()) => Verdict::Broken,
             },
             constraint: Constraint::CommitmentType {
                 stated: stated.map(name),
@@ -2012,20 +2060,22 @@ fn judge(
         }
         for oid in &signer.mandated_signed {
             out.push(Finding {
-                verdict: verdict(cms.has_signed_attribute(oid)),
+                verdict: attribute_verdict(cms, cms.has_signed_attribute(oid), true),
                 constraint: Constraint::SignedAttribute(name(oid)),
             });
         }
         for oid in &signer.mandated_unsigned {
             out.push(Finding {
-                verdict: verdict(cms.has_unsigned_attribute(oid)),
+                verdict: attribute_verdict(cms, cms.has_unsigned_attribute(oid), true),
                 constraint: Constraint::UnsignedAttribute(name(oid)),
             });
         }
         let reference = match signer.certificate_reference {
-            CertificateReference::SignerOnly => {
-                verdict(cms.signing_certificate.is_some() || cms.signing_certificate_v2.is_some())
-            }
+            CertificateReference::SignerOnly => attribute_verdict(
+                cms,
+                cms.signing_certificate.is_some() || cms.signing_certificate_v2.is_some(),
+                true,
+            ),
             CertificateReference::FullPath => match path.map(|path| path.referenced_by(cms)) {
                 Some(Some(held)) => verdict(held),
                 _ => Verdict::NotEvaluated,
@@ -2038,13 +2088,9 @@ fn judge(
         let info = match signer.certificate_info {
             CertificateInfo::None => None,
             CertificateInfo::SignerOnly => Some(verdict(facts.carries_signer_certificate)),
-            // The path is built over the certificates the `SignedData` carries and nothing
-            // else, so a path that validated is one the signature carries whole.
-            CertificateInfo::FullPath => Some(if path.is_some() {
-                Verdict::Met
-            } else {
-                Verdict::NotEvaluated
-            }),
+            CertificateInfo::FullPath => {
+                Some(path.map_or(Verdict::NotEvaluated, |path| verdict(path.carried_by(cms))))
+            }
         };
         if let Some(info) = info {
             out.push(Finding {
@@ -2191,7 +2237,8 @@ pub(super) fn authority_name_finding(
     }
 }
 
-/// The generation time of a signature timestamp that covers the signature, where one does: ETSI EN
+/// The generation time of an established signature timestamp that covers the signature, where one
+/// does: ETSI EN
 /// 319 102-1 clause 5.5.4's best-signature time.
 pub(super) fn stamped_at(facts: &SignerFacts<'_>) -> Option<Instant> {
     facts
@@ -2939,6 +2986,9 @@ fn period_sentence(
             at.spelled,
             match at.source {
                 TimeSource::SignatureTimestamp => "its signature timestamp states",
+                TimeSource::UnestablishedTimestamp => {
+                    "a signature timestamp states that this program could not establish"
+                }
                 TimeSource::Claimed => "its signer claims",
             }
         ),

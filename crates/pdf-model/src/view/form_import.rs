@@ -12,7 +12,7 @@ use pdf_syntax::{Document, ObjectId};
 
 use crate::forms_data::{Import, Matched, Matching};
 
-use super::fields::{field_name_of, named_field};
+use super::fields::{field_name_of, has_no_value, named_field};
 use super::{FieldTable, Imported};
 
 /// Where one inheritable entry a widget shows was stated, in partial names above the widget's own
@@ -152,15 +152,37 @@ impl<'t> FormImport<'t> {
     /// `before` answers where the entries stood when the import began, and is asked once a widget.
     /// In the order of the file: a later statement as near as an earlier one, or nearer, replaces
     /// it, and one from further above does not.
+    ///
+    /// A value stated of a field that has none of its own to give is left out, whether it is a text
+    /// or the null that would remove the entry, and `outcome` says which field kept what it holds
+    /// ([`has_no_value`]).
     pub(super) fn taken(
         &mut self,
         document: &Document,
         matched: Vec<(ObjectId, Import)>,
+        outcome: &mut Imported,
         before: impl Fn(ObjectId) -> Standing,
     ) -> Vec<Taken> {
         let inherits = crate::forms_data::inherits;
         let mut taken = Vec::with_capacity(matched.len());
         for (widget, mut import) in matched {
+            if import.value.is_some()
+                && let Some(why) = has_no_value(document, widget)
+            {
+                import.value = None;
+                import.rich_value = None;
+                let sentence = format!(
+                    "{} keeps what it holds, and the value the file states for it is not \
+                     imported: {why}",
+                    field_name_of(document, widget)
+                );
+                if !outcome.refused.contains(&sentence) {
+                    outcome.refused.push(sentence);
+                }
+                if Import::written_alike(Some(&import), None, false) {
+                    continue;
+                }
+            }
             let above = import.above;
             let offered = above.value > 0 || above.flags > 0;
             let stands = self

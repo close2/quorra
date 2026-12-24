@@ -283,7 +283,7 @@ impl ViewState {
                     ));
                     return false;
                 }
-                self.revert(before);
+                self.revert(document, before);
                 self.report(format!(
                     "{name}: its script refused the value once its question was answered, so the \
                      field shows what it showed before"

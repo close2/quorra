@@ -43,7 +43,7 @@ impl ViewState {
             return false;
         };
         let table = crate::view::widgets_by_field_name(document);
-        self.revert(before);
+        self.revert(document, before);
         self.refresh_formatted(document, &table);
         true
     }
@@ -234,7 +234,7 @@ impl ViewState {
         before: Vec<(ObjectId, Before)>,
         sentence: String,
     ) -> Committed {
-        self.revert(before);
+        self.revert(document, before);
         self.recalculate_scripts(document, table, "");
         self.refresh_formatted(document, table);
         Committed::Refused(sentence)
@@ -276,8 +276,15 @@ impl ViewState {
             .collect()
     }
 
-    /// Puts back what each widget showed before typing began.
-    pub(in crate::view::scripts) fn revert(&mut self, before: Vec<(ObjectId, Before)>) {
+    /// Puts back what each widget showed before typing began, without the file a person chose
+    /// since: the pathname put back is not that file's.
+    pub(in crate::view::scripts) fn revert(
+        &mut self,
+        document: &Document,
+        before: Vec<(ObjectId, Before)>,
+    ) {
+        let widgets: Vec<ObjectId> = before.iter().map(|(widget, _)| *widget).collect();
+        self.forget_chosen_file(document, &widgets);
         for (widget, was) in before {
             match was.edited {
                 Some(entry) => self.edited.insert(widget, entry),

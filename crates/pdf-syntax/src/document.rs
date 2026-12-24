@@ -31,6 +31,7 @@ use crate::xref::XrefTable;
 mod cache;
 mod decoding;
 mod encryption;
+mod extents;
 mod images;
 mod object_streams;
 mod objects;
@@ -208,6 +209,11 @@ pub struct Document {
     damaged: RwLock<Option<Arc<BTreeMap<u32, crate::parser::DamagedDictionary>>>>,
     /// A scan the process could not hold the file for, recorded once. See [`Self::scan_refused`].
     scan_refused: OnceLock<NoRoom>,
+    /// See [`Self::bytes_expanded`].
+    bytes_expanded: std::sync::atomic::AtomicUsize,
+    /// How far the reading of each object reaches, once something has asked. See
+    /// [`Self::is_read_within`].
+    extents: OnceLock<BTreeMap<u32, usize>>,
     /// Which object numbers were found by their own header rather than through the table.
     ///
     /// Counted rather than merely handled, because a document that needed this is a document
@@ -447,6 +453,8 @@ impl Document {
             headers: RwLock::new(None),
             damaged: RwLock::new(None),
             scan_refused: OnceLock::new(),
+            bytes_expanded: std::sync::atomic::AtomicUsize::new(0),
+            extents: OnceLock::new(),
             misfiled: RwLock::new(BTreeSet::new()),
             padded: RwLock::new(BTreeMap::new()),
             lost_to_damage: RwLock::new(LostToDamage::default()),

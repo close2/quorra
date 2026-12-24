@@ -243,6 +243,9 @@ pub enum Binding {
     },
     /// No store, or a store holding a URI rather than the document.
     NoStoredDocument,
+    /// A store that is not the structure ETSI EN 319 122-1 clause 5.2.10 defines. The attribute is
+    /// unsigned, so what the signer signed about the policy stands without it.
+    StoreUnreadable(PolicyError),
 }
 
 /// What a signer committed to about the policy document's digest, owned so that it can travel.
@@ -391,25 +394,33 @@ pub struct SignaturePolicy<'a> {
     pub hash: PolicyHash<'a>,
     /// Clause 5.2.9.2's qualifiers, in the order the file states them.
     pub qualifiers: Vec<Qualifier>,
-    /// Clause 5.2.10's store, where the file carries one.
-    pub store: Option<Store<'a>>,
+    /// Clause 5.2.10's store, where the file carries one, or why it could not be read: held apart
+    /// from the rest, which the signer signed, because anybody may add the store.
+    pub store: Result<Option<Store<'a>>, PolicyError>,
 }
 
 impl<'a> SignaturePolicy<'a> {
-    /// The policy a signer committed to, read out of a `SignedData`'s attributes.
+    /// The policy a signer committed to, read out of a `SignedData`'s signed attributes.
     ///
-    /// `Ok(None)` where the file states no policy identifier at all, which is §12.8.3.4.4's basic
-    /// profile and not a fault. The store is read alongside it because the two are one question:
-    /// clause 5.2.10's attribute is meaningless without the identifier's digest to check it
-    /// against, which is the rule
+    /// `Ok(None)` where the signer signed no policy identifier, which is §12.8.3.4.4's basic
+    /// profile and not a fault. **One among the unsigned attributes is no policy of the signer's**:
+    /// anybody can add it, with a notice to show and a URL to fetch, and the signature verifies as
+    /// it did. [`crate::signature::PadesDeparture::SignaturePolicyIdentifierIsUnsigned`] reports it.
+    ///
+    /// The store is read alongside it because the two are one question: clause 5.2.10's attribute is
+    /// meaningless without the identifier's digest to check it against, which is the rule
     /// [`crate::signature::PadesDeparture::PolicyStoreWithoutPolicyDigest`] already reports.
     ///
     /// # Errors
     ///
-    /// [`PolicyError`], each variant of which a caller reports rather than treating as an absent
+    /// [`PolicyError`] where the signed identifier cannot be read, each variant of which a caller reports rather than treating as an absent
     /// policy; see the module documentation.
     pub fn read(cms: &SignedData<'a>) -> Result<Option<Self>, PolicyError> {
-        let Some(attribute) = cms.attribute(ID_AA_ETS_SIG_POLICY_ID) else {
+        let Some(attribute) = cms
+            .attributes
+            .iter()
+            .find(|attribute| attribute.signed && attribute.kind == ID_AA_ETS_SIG_POLICY_ID)
+        else {
             return Ok(None);
         };
         let Some(value) = attribute.first else {
@@ -441,7 +452,7 @@ impl<'a> SignaturePolicy<'a> {
             identifier: name_of(identifier.contents),
             hash,
             qualifiers,
-            store: store(cms)?,
+            store: store(cms),
         }))
     }
 
@@ -454,11 +465,12 @@ impl<'a> SignaturePolicy<'a> {
     #[must_use]
     pub fn binding(&self) -> Binding {
         let (specification, octets) = match &self.store {
-            Some(Store::Document {
+            Ok(Some(Store::Document {
                 specification,
                 octets,
-            }) => (specification, *octets),
-            Some(Store::LocalUri { .. }) | None => return Binding::NoStoredDocument,
+            })) => (specification, *octets),
+            Ok(Some(Store::LocalUri { .. }) | None) => return Binding::NoStoredDocument,
+            Err(why) => return Binding::StoreUnreadable(why.clone()),
         };
         match &self.hash {
             PolicyHash::NotKnown => Binding::PolicyHashNotKnown,
@@ -528,24 +540,25 @@ impl<'a> SignaturePolicy<'a> {
 
     /// The technical specification the signer named for the policy document's syntax.
     ///
-    /// The store's is preferred over the identifier's qualifier because clause 5.2.10 makes the
-    /// store state the specification of the document it actually holds; where neither is present,
-    /// clause 5.2.9.1 leaves the specification to the context, and a reader outside that context
+    /// The identifier's qualifier first, since the signer signed it; the store is an unsigned
+    /// attribute, and what it states is the specification of the document it holds, which
+    /// [`Self::binding`] reads of it. Where neither is present, clause 5.2.9.1 leaves the specification to the context, and a reader outside that context
     /// has nothing — which is what `None` says.
     #[must_use]
     pub fn specification(&self) -> Option<&Specification> {
-        match &self.store {
-            Some(Store::Document { specification, .. } | Store::LocalUri { specification, .. }) => {
-                Some(specification)
-            }
-            None => self
-                .qualifiers
-                .iter()
-                .find_map(|qualifier| match qualifier {
-                    Qualifier::DocumentSpecification(specification) => Some(specification),
-                    _ => None,
-                }),
-        }
+        let signed = self
+            .qualifiers
+            .iter()
+            .find_map(|qualifier| match qualifier {
+                Qualifier::DocumentSpecification(specification) => Some(specification),
+                _ => None,
+            });
+        signed.or(match &self.store {
+            Ok(Some(
+                Store::Document { specification, .. } | Store::LocalUri { specification, .. },
+            )) => Some(specification),
+            Ok(None) | Err(_) => None,
+        })
     }
 }
 
@@ -906,8 +919,10 @@ mod tests {
         );
         assert_eq!(
             policy.specification(),
-            Some(&Specification::ObjectIdentifier("1.2.3.6".to_owned())),
-            "the store names the specification of the document it actually holds"
+            Some(&Specification::Uri(
+                "https://example.invalid/syntax".to_owned()
+            )),
+            "the signer's own qualifier, and not what the unsigned store names"
         );
     }
 
@@ -923,7 +938,7 @@ mod tests {
         let policy = SignaturePolicy::read(&cms)
             .expect("the fixture reads")
             .expect("and states a policy");
-        assert!(matches!(policy.store, Some(Store::Document { .. })));
+        assert!(matches!(policy.store, Ok(Some(Store::Document { .. }))));
         assert_eq!(
             policy.binding(),
             Binding::Matches {
@@ -1050,5 +1065,40 @@ mod tests {
         let bytes = fixtures::detached(&[0x11; 32]);
         let cms = signed_data(&bytes).expect("the fixture is a SignedData");
         assert_eq!(SignaturePolicy::read(&cms), Ok(None));
+    }
+
+    /// §12.8.3.4.4 asks for the identifier "as a signed attribute". One that anybody may have added
+    /// after the signing says nothing about what the signer committed to.
+    #[test]
+    fn a_policy_identifier_nobody_signed_is_not_the_signers() {
+        let bytes = fixtures::pades_referring(
+            &[0x11; 32],
+            &[0xAA; 32],
+            fixtures::Referring::PolicyUnsigned,
+        );
+        let cms = signed_data(&bytes).expect("the fixture is a SignedData");
+        assert!(cms.has_unsigned_attribute(crate::cms::ID_AA_ETS_SIG_POLICY_ID));
+        assert_eq!(SignaturePolicy::read(&cms), Ok(None));
+    }
+
+    /// ETSI EN 319 122-1 clause 5.2.10's store is an unsigned attribute, so anybody may add one: a
+    /// store nobody can read takes away nothing the signer signed.
+    #[test]
+    fn a_store_nobody_can_read_leaves_what_the_signer_signed() {
+        let bytes = fixtures::pades_under_a_policy_beside(
+            &[0x11; 32],
+            b"the policy document",
+            vec![super::NULL, 0x00],
+        );
+        let cms = signed_data(&bytes).expect("the fixture is a SignedData");
+        let policy = SignaturePolicy::read(&cms)
+            .expect("the signed identifier reads")
+            .expect("and states a policy");
+        assert_eq!(policy.identifier, "1.2.3.5");
+        assert_eq!(policy.notices().len(), 1);
+        assert_eq!(
+            policy.binding(),
+            Binding::StoreUnreadable(super::PolicyError::Malformed)
+        );
     }
 }

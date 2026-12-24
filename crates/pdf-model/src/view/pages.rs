@@ -405,7 +405,7 @@ impl ViewState {
         let mut copies = FormImport::new(&table, form.held());
         let mut matching = Imported::default();
         let matched = copies.match_list(fields, &mut matching);
-        let matched = copies.taken(document, matched, |_| Standing::default());
+        let matched = copies.taken(document, matched, &mut matching, |_| Standing::default());
         outcome.refused.append(&mut matching.refused);
         for field in matching.unmatched {
             outcome.refused.push(format!(

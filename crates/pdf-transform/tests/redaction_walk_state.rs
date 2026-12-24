@@ -900,6 +900,51 @@ fn a_shading_cut_whole_leaves_its_other_placement_as_it_was() {
     }
 }
 
+/// §12.5.6.23 removes the content the region identifies and no other. The page's square loses what
+/// lies under the region, and what a tile shows there is not the square's: the pattern's cell
+/// paints with the same shading at another place, one tile of it under the region and one clear of
+/// it, so the cell is kept (§8.7.3.1) and with it the producer's shading, which the page's copy
+/// may not take the place of; the same where no tile meets the region and no cell is walked.
+#[test]
+fn a_shading_a_kept_cell_paints_too_is_cut_where_the_page_paints_it() {
+    let function = dark_samples();
+    let shading = "<< /Type /Pattern /PatternType 2 /Matrix [60 0 0 60 20 60] /Shading 9 0 R >>";
+    let cell = stream(
+        "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 100 100] \
+         /XStep 100 /YStep 100 /Matrix [1 0 0 1 -20 0] \
+         /Resources << /Pattern << /Sh1 7 0 R >> >>",
+        "/Pattern cs /Sh1 scn 20 60 60 60 re f",
+    );
+    let square = "/Pattern cs /Sh1 scn 20 60 60 60 re f";
+    let tiles = "/Pattern cs /P1 scn 20 75 10 5 re 110 70 60 20 re f";
+    let clear = "/Pattern cs /P1 scn 110 70 40 20 re f";
+    for content in [
+        format!("{square} {tiles}"),
+        format!("{tiles} {square}"),
+        format!("{square} {clear}"),
+    ] {
+        let source = page(
+            &content,
+            "/Pattern << /Sh1 7 0 R /P1 8 0 R >>",
+            "15 55 60 125",
+            &[&function, shading, &cell, SQUARE],
+        );
+        let (report, out) = redacted(&source);
+        // The producer's shading is still in the file, and part of it nothing shows any more.
+        assert!(
+            report.warnings.iter().any(|warning| warning
+                .detail
+                .contains("the shading or pattern object 7 was cleared")),
+            "{:?}",
+            report.warnings
+        );
+        assert!(blank_at(&out, 40, 80), "the covered part is gone");
+        assert!(!blank_at(&out, 70, 90), "the rest of the square stands");
+        assert!(!blank_at(&out, 130, 80), "the other tile stands");
+        unchanged_outside(&source, &out, [15, 55, 60, 125]);
+    }
+}
+
 /// §7.8.3 has a form that states no `/Resources` resolve its names in the page's. The form paints
 /// the page's shading outside the region while the page's own `sh` is cut, whole or in part.
 #[test]
@@ -1048,4 +1093,483 @@ fn a_translucent_fill_and_stroke_in_a_pattern_are_refused_by_name() {
     let opaque = page(content, &resources("1"), "20 20 60 60", &[]);
     let (_, out) = redacted(&opaque);
     unchanged_outside(&opaque, &out, [20, 20, 60, 60]);
+}
+
+/// The fixture of the tests below: a tiling pattern of a square cell `side` points wide that draws a
+/// square of 20 in its lower left, and `content` painting with it over a region on that square.
+fn tiled_over(content: &str, side: u32, more: &str) -> Vec<u8> {
+    let cell = stream(
+        &format!(
+            "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 {side} {side}] \
+             /XStep {side} /YStep {side} /Resources << >>"
+        ),
+        "10 10 20 20 re f",
+    );
+    page(
+        &format!("/Pattern cs /P1 scn /Pattern CS /P1 SCN {content}"),
+        &format!("/Pattern << /P1 6 0 R >> {more}"),
+        "5 5 35 35",
+        &[&cell, "<< /Type /ExtGState /ca 0 >>"],
+    )
+}
+
+/// **A covered mark stays in a cell only where another tile shows it** (ISO 32000-2 §8.7.3.1,
+/// §12.5.6.23). A box that touches a second tile shows nothing of its drawing, nor does a path that
+/// is no rectangle, a clip, the page's edge or a form's box that leaves it out, or an area another
+/// subpath takes away: the page is refused by name.
+#[test]
+fn a_cell_is_kept_only_where_a_clear_tile_shows_what_the_region_covers() {
+    for content in [
+        "0 0 100.01 100 re f",
+        "0 0 100 100 re f",
+        "0 0 105 100 re f",
+        // The rectangle's outline: a band ten wide, half of it past the tile.
+        "10 w 5 5 90 90 re S",
+        // An L that covers the first tile and passes below the drawing in the second.
+        "0 0 m 200 0 l 200 5 l 100 5 l 100 100 l 0 100 l h f",
+        "0 0 m 200 0 l 0 100 l h f",
+        "q 0 0 105 200 re W n 0 0 200 100 re f Q",
+        "q 0 0 m 200 0 l 0 200 l h W n 0 0 200 100 re f Q",
+        "0 0 200 100 re 105 5 40 40 re f*",
+    ] {
+        let (report, out) = redact(&tiled_over(content, 100, ""));
+        assert!(
+            out.is_none(),
+            "{content}: the covered drawing is in the cell"
+        );
+        assert!(
+            report.refused[0].detail.contains("does not rewrite a cell"),
+            "{content}: {:?}",
+            report.refused
+        );
+    }
+    // What a clear tile shows whole is the pattern itself, and stays: in full, in the part the
+    // region covers, past a joint of two rectangles, and in a band of a stroke.
+    for content in [
+        "0 0 200 100 re f",
+        "0 0 135 100 re f",
+        "0 0 100 100 re 100 0 100 100 re f",
+        "q 0 0 200 100 re W n 0 0 200 200 re f Q",
+        "80 w 0 40 m 200 40 l S",
+    ] {
+        let source = tiled_over(content, 100, "");
+        let (_, out) = redacted(&source);
+        assert!(blank_at(&out, 20, 20), "{content}: the region is clear");
+        assert!(!blank_at(&out, 120, 20), "{content}: the other tile stands");
+        unchanged_outside(&source, &out, [5, 5, 35, 35]);
+    }
+}
+
+/// The same past the page's edge, inside a form's box and under an alpha of 0: a tile nobody sees
+/// shows nothing.
+#[test]
+fn a_tile_nobody_sees_shows_nothing_of_a_cell() {
+    let (_, out) = redact(&tiled_over("0 0 400 200 re f", 200, ""));
+    assert!(out.is_none(), "the second tile is past the page");
+
+    let (_, out) = redact(&tiled_over(
+        "/G1 gs 0 0 200 100 re f",
+        100,
+        "/ExtGState << /G1 7 0 R >>",
+    ));
+    assert!(out.is_none(), "the fill is transparent");
+
+    for (bounds, is_seen) in [("[0 0 105 100]", false), ("[0 0 200 100]", true)] {
+        let cell = stream(
+            "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 100 100] \
+             /XStep 100 /YStep 100 /Resources << >>",
+            "10 10 20 20 re f",
+        );
+        let form = stream(
+            &format!(
+                "/Type /XObject /Subtype /Form /BBox {bounds} \
+                 /Resources << /Pattern << /P1 7 0 R >> >>"
+            ),
+            "/Pattern cs /P1 scn 0 0 200 100 re f",
+        );
+        let (_, out) = redact(&page(
+            "/X Do",
+            "/XObject << /X 6 0 R >>",
+            "5 5 35 35",
+            &[&form, &cell],
+        ));
+        assert_eq!(out.is_some(), is_seen, "{bounds}");
+    }
+}
+
+/// An image in a cell drawn once is cleared in place, and marks that show the cell at another tile
+/// would lose the samples there, before the cut or after it: the page is refused. Marks that show
+/// the same tile lose nothing they showed outside the region.
+#[test]
+fn an_image_a_second_path_shows_through_the_pattern_is_not_cleared_there() {
+    let cell = stream(
+        "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 100 100] \
+         /XStep 100 /YStep 100 /Resources << /XObject << /Im 7 0 R >> >>",
+        "q 80 0 0 80 10 10 cm /Im Do Q",
+    );
+    for (paths, is_written) in [
+        ("0 0 100 100 re f 100 0 100 100 re f", false),
+        ("100 0 100 100 re f 0 0 100 100 re f", false),
+        ("0 0 100 100 re f 80 80 15 15 re f", true),
+    ] {
+        let (report, out) = redact(&page(
+            &format!("/Pattern cs /P1 scn {paths}"),
+            "/Pattern << /P1 6 0 R >>",
+            "20 20 60 60",
+            &[&cell, &picture()],
+        ));
+        assert_eq!(out.is_some(), is_written, "{paths}: {:?}", report.refused);
+        if !is_written {
+            assert!(
+                report.refused[0].detail.contains("at another tile"),
+                "{paths}: {:?}",
+                report.refused
+            );
+        }
+    }
+}
+
+/// A form the region misses at one placement keeps its object, and where that placement does not
+/// show all of it the reader is told what is left in the file (§12.5.6.23, ADR 3964).
+#[test]
+fn a_form_kept_for_a_placement_that_hides_part_of_it_is_named() {
+    let form = stream(
+        "/Type /XObject /Subtype /Form /BBox [0 0 50 50] /Resources << >>",
+        "10 10 20 20 re f",
+    );
+    for (second, is_named) in [
+        ("1 0 0 1 100 100 cm /X Do", false),
+        ("1 0 0 1 180 180 cm /X Do", true),
+        ("100 100 5 5 re W n 1 0 0 1 100 100 cm /X Do", true),
+    ] {
+        let source = page(
+            &format!("q /X Do Q q {second} Q"),
+            "/XObject << /X 6 0 R >>",
+            "5 5 25 35",
+            &[&form],
+        );
+        let (report, _) = redacted(&source);
+        let named = report
+            .warnings
+            .iter()
+            .any(|warning| warning.detail.contains("the form object 6 was cleared"));
+        assert_eq!(named, is_named, "{second}: {:?}", report.warnings);
+    }
+}
+
+/// Every decoded stream of the file whose dictionary states `key` as the name `value`.
+fn streams_with(bytes: &[u8], key: &str, value: &str) -> Vec<Vec<u8>> {
+    let document = open(bytes);
+    (1..64)
+        .filter_map(|number| {
+            let object = document.get(pdf_syntax::object::ObjectId::new(number, 0));
+            let stream = object.as_stream()?;
+            let named = document.get_key(&stream.dict, key);
+            (named.as_name()?.as_bytes() == value.as_bytes()).then(|| {
+                document
+                    .decoded_stream_data(stream)
+                    .map(|data| data.to_vec())
+            })?
+        })
+        .collect()
+}
+
+/// A tiling pattern of one image 80 points square and eight samples a side, at (110, 0) of a cell
+/// that repeats every 400 points; and the image, as the object after it.
+fn one_image_cell(number: usize) -> [String; 2] {
+    let cell = stream(
+        &format!(
+            "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 200 200] \
+             /XStep 400 /YStep 400 /Resources << /XObject << /Im {} 0 R >> >>",
+            number + 1
+        ),
+        "q 80 0 0 80 110 0 cm /Im Do Q",
+    );
+    let image = stream(
+        "/Type /XObject /Subtype /Image /Width 8 /Height 8 /BitsPerComponent 8 \
+         /ColorSpace /DeviceGray",
+        &"P".repeat(64),
+    );
+    [cell, image]
+}
+
+/// Asserts that the one image of a [`one_image_cell`] lost what the region `120 20 160 60` covers
+/// and kept what stands clear of it.
+fn the_cells_image_is_cleared_there(out: &[u8], case: &str) {
+    let images = streams_with(out, "Subtype", "Image");
+    let grey: Vec<_> = images.iter().filter(|data| data.len() == 64).collect();
+    assert_eq!(
+        grey.len(),
+        1,
+        "{case}: the producer's image is left beside it"
+    );
+    // The region covers the columns 1 to 4 and, from the top, the rows 2 to 5.
+    for (row, column, is_kept) in [(2, 1, false), (5, 4, false), (3, 6, true), (7, 2, true)] {
+        assert_eq!(
+            grey[0][row * 8 + column] == b'P',
+            is_kept,
+            "{case}: sample {column} of row {row}"
+        );
+    }
+}
+
+/// A stencil mask is painted in the current colour (ISO 32000-2 §8.9.6.2), so in a pattern it shows
+/// the pattern's own marks, and §12.5.6.23 removes those under the region: "clipping or image masks
+/// shall not be used to hide that data".
+#[test]
+fn a_stencil_painted_in_a_pattern_shows_the_pattern() {
+    let [cell, image] = one_image_cell(6);
+    let mask = stream(
+        "/Type /XObject /Subtype /Image /ImageMask true /Width 1 /Height 1 /BitsPerComponent 1 \
+         /Filter /ASCIIHexDecode",
+        "00>",
+    );
+    for paints in [
+        "q 200 0 0 200 0 0 cm /M Do Q",
+        "q 200 0 0 200 0 0 cm BI /W 1 /H 1 /IM true /BPC 1 /F /AHx ID 00> EI Q",
+    ] {
+        let (_, out) = redacted(&page(
+            &format!("/Pattern cs /P1 scn {paints}"),
+            "/Pattern << /P1 6 0 R >> /XObject << /M 8 0 R >>",
+            "120 20 160 60",
+            &[&cell, &image, &mask],
+        ));
+        the_cells_image_is_cleared_there(&out, paints);
+    }
+
+    // A shading pattern's located data goes the same way.
+    let pattern = "<< /Type /Pattern /PatternType 2 /Matrix [200 0 0 200 0 0] /Shading \
+                   << /ShadingType 1 /ColorSpace /DeviceGray /Function 7 0 R >> >>";
+    let (_, out) = redacted(&page(
+        "/Pattern cs /P1 scn q 200 0 0 200 0 0 cm /M Do Q",
+        "/Pattern << /P1 6 0 R >> /XObject << /M 8 0 R >>",
+        "20 20 120 120",
+        &[pattern, &fine_samples(), &mask],
+    ));
+    assert!(!holds_the_samples(&out), "the producer's samples are left");
+
+    // Clear of every region, a stencil shows a tile whose image may not be cleared for the other.
+    let [cell, image] = one_image_cell(6);
+    let cell = cell
+        .replace("/XStep 400", "/XStep 100")
+        .replace("[0 0 200 200]", "[110 0 190 80]");
+    let (report, out) = redact(&page(
+        "/Pattern cs /P1 scn 110 0 80 80 re f q 80 0 0 80 10 0 cm /M Do Q",
+        "/Pattern << /P1 6 0 R >> /XObject << /M 8 0 R >>",
+        "120 20 160 60",
+        &[&cell, &image, &mask],
+    ));
+    assert!(out.is_none(), "{:?}", report.warnings);
+    assert!(
+        report.refused[0].detail.contains("at another tile"),
+        "{:?}",
+        report.refused
+    );
+}
+
+/// A function of two inputs sampled ten times each way, so that over the 200 points of a page the
+/// cells of several samples lie wholly inside a region of 60.
+fn fine_samples() -> String {
+    stream(
+        "/FunctionType 0 /Domain [0 1 0 1] /Range [0 1] /Size [10 10] /BitsPerSample 8",
+        &"P".repeat(100),
+    )
+}
+
+/// Whether a stream of the file still states [`fine_samples`] whole.
+fn holds_the_samples(bytes: &[u8]) -> bool {
+    let document = open(bytes);
+    (1..64).any(|number| {
+        let object = document.get(pdf_syntax::object::ObjectId::new(number, 0));
+        object
+            .as_stream()
+            .and_then(|stream| document.decoded_stream_data(stream))
+            .is_some_and(|data| data.trim_ascii_end() == "P".repeat(100).as_bytes())
+    })
+}
+
+/// `scn` names a pattern in its own stream's resources and §8.7.3.1 places it against that stream;
+/// a form inherits the colour (§8.10.1) and neither renames nor moves it.
+#[test]
+fn a_pattern_a_form_inherits_is_the_one_its_page_selected() {
+    let [cell, image] = one_image_cell(6);
+    // The form's own `/P1` draws nothing under the region.
+    let other = stream(
+        "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 5 5] /XStep 400 \
+         /YStep 400 /Resources << >>",
+        "0 0 1 1 re f",
+    );
+    for resources in ["", "/Resources << /Pattern << /P1 9 0 R >> >>"] {
+        let form = stream(
+            &format!("/Type /XObject /Subtype /Form /BBox [0 0 100 100] {resources}"),
+            "0 0 100 100 re f",
+        );
+        let (_, out) = redacted(&page(
+            "/Pattern cs /P1 scn 1 0 0 1 100 0 cm /X Do",
+            "/Pattern << /P1 6 0 R >> /XObject << /X 8 0 R >>",
+            "120 20 160 60",
+            &[&cell, &image, &form, &other],
+        ));
+        the_cells_image_is_cleared_there(&out, resources);
+    }
+}
+
+/// The same of a shading pattern, whose located data is destroyed in the stream that names it: the
+/// page draws what it drew outside the region and holds no whole copy of the samples.
+#[test]
+fn a_shading_pattern_a_form_inherits_is_cut_where_its_page_names_it() {
+    let pattern = "<< /Type /Pattern /PatternType 2 /Matrix [200 0 0 200 0 0] /Shading \
+                   << /ShadingType 1 /ColorSpace /DeviceGray /Function 7 0 R >> >>";
+    let form = stream(
+        "/Type /XObject /Subtype /Form /BBox [0 0 100 200] /Resources << >>",
+        "0 0 100 200 re f",
+    );
+    for entry in ["6 0 R", pattern] {
+        let source = page(
+            "/Pattern cs /P1 scn q 1 0 0 1 100 0 cm /X Do Q",
+            &format!("/Pattern << /P1 {entry} >> /XObject << /X 8 0 R >>"),
+            "120 20 180 80",
+            &[pattern, &fine_samples(), &form],
+        );
+        let (_, out) = redacted(&source);
+        assert!(!holds_the_samples(&out), "{entry}: the samples are left");
+        assert!(blank_at(&out, 140, 40), "{entry}: the covered part is gone");
+        unchanged_outside(&source, &out, [120, 20, 180, 80]);
+    }
+}
+
+/// A stroke cut in a form is written back as a fill, whose colour is restated in the form's own
+/// names: one the page selected by a name of its own is refused rather than restated as another.
+#[test]
+fn a_stroke_in_a_colour_the_page_named_is_not_restated_by_a_forms_name() {
+    let form = stream(
+        "/Type /XObject /Subtype /Form /BBox [0 0 100 100] /Resources << >>",
+        "40 w 0 40 m 100 40 l S",
+    );
+    for (colour, resources) in [
+        (
+            "/Pattern CS /P1 SCN",
+            "/Pattern << /P1 << /PatternType 2 /Shading << /ShadingType 2 /ColorSpace \
+             /DeviceGray /Coords [0 0 200 0] /Function << /FunctionType 2 /Domain [0 1] /N 1 \
+             /C0 [0] /C1 [0.5] >> >> >> >>",
+        ),
+        (
+            "/C1 CS 0.2 SC",
+            "/ColorSpace << /C1 [/CalGray << /WhitePoint [0.95 1 1.09] >>] >>",
+        ),
+        // A device colour is the page's default space where it names one (§8.6.5.6).
+        (
+            "0.2 G",
+            "/ColorSpace << /DefaultGray [/CalGray << /Whit\
+             ePoint [0.95 1 1.09] /Gamma 3 >>] >>",
+        ),
+        (
+            "/DeviceGray CS 0.2 SC",
+            "/ColorSpace << /DefaultGray [/CalGray << /Whit\
+             ePoint [0.95 1 1.09] /Gamma 3 >>] >>",
+        ),
+    ] {
+        let (report, out) = redact(&page(
+            &format!("{colour} 1 0 0 1 100 0 cm /X Do"),
+            &format!("{resources} /XObject << /X 6 0 R >>"),
+            "120 20 160 60",
+            &[&form],
+        ));
+        assert!(out.is_none(), "{colour}");
+        assert!(
+            report.refused[0].detail.contains("cannot restate"),
+            "{colour}: {:?}",
+            report.refused
+        );
+    }
+}
+
+/// `W` takes effect once the path has been painted (ISO 32000-2 §8.5.4), so the stroke that sets a
+/// clip is painted, pattern and all, under the clip in force before it.
+#[test]
+fn a_stroke_that_sets_the_clip_is_painted_outside_it() {
+    let [cell, image] = one_image_cell(6);
+    for painted in ["80 w 0 40 m 200 40 l W S", "40 w 170 0 100 200 re W S"] {
+        let region = "120 20 160 60";
+        let source = page(
+            &format!("/Pattern CS /P1 SCN {painted}"),
+            "/Pattern << /P1 6 0 R >>",
+            region,
+            &[&cell, &image],
+        );
+        let (report, out) = redact(&source);
+        match out {
+            Some(out) => the_cells_image_is_cleared_there(&out, painted),
+            None => assert!(
+                report.refused[0].detail.contains("8.7.3"),
+                "{painted}: {:?}",
+                report.refused
+            ),
+        }
+    }
+}
+
+/// Table 75 allows any step but zero and §7.9.5 any two opposite corners of a rectangle: tiles past
+/// what this removal can place, or of a box stated from its far corner, are refused or found, never
+/// passed over.
+#[test]
+fn a_tile_that_cannot_be_placed_refuses_the_page() {
+    let far = one_image_cell(6);
+    let far = [
+        far[0].replace("/XStep 400", "/XStep 1.5 /Matrix [1 0 0 1 -3000000 0]"),
+        far[1].clone(),
+    ];
+    let content = "/Pattern cs /P1 scn 0 0 200 200 re f";
+    let (report, out) = redact(&page(
+        content,
+        "/Pattern << /P1 6 0 R >>",
+        "120 20 160 60",
+        &[&far[0], &far[1]],
+    ));
+    assert!(out.is_none(), "{:?}", report.warnings);
+
+    // Tiles 1 to 4 lay their marks on the region from the right; the range read from the box as it
+    // is written ends at 0.
+    let turned = stream(
+        "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [100 100 0 0] /XStep 10 \
+         /YStep 400 /Resources << /XObject << /Im 7 0 R >> >>",
+        "q 5 0 0 80 0 0 cm /Im Do Q",
+    );
+    let (report, out) = redact(&page(
+        "/Pattern cs /P1 scn 0 0 50 50 re f",
+        "/Pattern << /P1 6 0 R >>",
+        "30 5 36 45",
+        &[&turned, &far[1]],
+    ));
+    assert!(out.is_none(), "{:?}", report.warnings);
+}
+
+/// **A Type 3 glyph is painted as its own description says**, whatever the text rendering mode
+/// (§9.3.6: "the text shall be rendered using the glyph descriptions in the Type 3 font"), so one
+/// that fills shows the fill pattern under `1 Tr`, and one that strokes the stroking pattern under
+/// `0 Tr`. The image in the cell was seen through the glyph and goes with it.
+#[test]
+fn a_type_3_glyph_shows_the_pattern_its_description_paints_in() {
+    let [cell, image] = one_image_cell(6);
+    let font = "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] \
+                /FontMatrix [0.001 0 0 0.001 0 0] /FirstChar 97 /LastChar 97 /Widths [1000] \
+                /CharProcs << /a 9 0 R >> /Encoding << /Differences [97 /a] >> >>";
+    let fills = "1000 0 0 0 1000 1000 d1 0 0 1000 1000 re f";
+    let strokes = "1000 0 0 0 1000 1000 d1 900 w 0 500 m 1000 500 l S";
+    for (glyph, colour, mode) in [
+        (fills, "/Pattern cs /P1 scn", 0),
+        (fills, "/Pattern cs /P1 scn", 1),
+        (strokes, "/Pattern CS /P1 SCN", 0),
+        (strokes, "/Pattern CS /P1 SCN", 1),
+    ] {
+        let bytes = page(
+            &format!("{colour} BT {mode} Tr /F1 80 Tf 110 0 Td (a) Tj ET"),
+            "/Pattern << /P1 6 0 R >> /Font << /F1 8 0 R >>",
+            "120 20 160 60",
+            &[&cell, &image, font, &stream("", glyph)],
+        );
+        let (report, out) = redacted(&bytes);
+        assert!(report.refused.is_empty(), "{:?}", report.refused);
+        the_cells_image_is_cleared_there(&out, &format!("{mode} Tr, {glyph}"));
+    }
 }

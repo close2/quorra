@@ -244,6 +244,13 @@ impl XrefTable {
             })
     }
 
+    /// Whether some section declared more entries than this reader read, so that
+    /// [`Self::declared_and_unread`] may answer `true` for a number.
+    #[must_use]
+    pub fn left_entries_unread(&self) -> bool {
+        !self.unread.is_empty()
+    }
+
     /// Whether a `/Prev` named a section this reader could not read.
     ///
     /// ISO 32000-2 Table 15 makes `/Prev` the byte offset from the beginning of the file to the

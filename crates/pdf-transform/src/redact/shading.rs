@@ -19,6 +19,7 @@ use pdf_render::geom::Point;
 use pdf_syntax::object::{Name, Object};
 
 use super::located::Category;
+use super::selected::Selected;
 use super::{Operand, Walk, cut_to_complement, holds, mapping, overlaps, paths};
 
 impl Walk<'_> {
@@ -40,6 +41,7 @@ impl Walk<'_> {
             ],
             None => bounds,
         });
+        self.graphics.narrow_certain_clip(path);
     }
 
     /// `sh` (§8.7.4.2): left alone where its marks cannot reach the region, painted through the
@@ -220,32 +222,30 @@ impl Walk<'_> {
     /// The cut removes the path's marks in the region, and the pattern goes on being named by the
     /// marks that survive, so what the pattern carries past the cut is its shading with the
     /// region's own data gone. A §8.7.3 tiling pattern's cell is entered at the tiles the region
-    /// meets ([`super::tiling`], ADR 3946); `painted` is the path's box in the display list's space.
+    /// meets ([`super::tiling`], ADR 3946); `painted` is the path's box in the display list's space,
+    /// and `certain` the rectangles in it that are painted for certain ([`super::certain`]).
     pub(super) fn pattern_admits_a_cut(
         &mut self,
-        name: &[u8],
+        selected: &Selected,
         painted: [f32; 4],
+        certain: &[[f32; 4]],
     ) -> Result<(), String> {
-        let shown = String::from_utf8_lossy(name);
-        let patterns = self.document.get_key(&self.resources, "Pattern");
-        let entry = patterns
-            .as_dict()
-            .and_then(|dict| dict.get_by_name(&Name::new(name)))
-            .cloned();
-        let pattern = entry.as_ref().map(|entry| self.document.resolve(entry));
+        let shown = String::from_utf8_lossy(&selected.name);
+        let entry = selected.entry.as_ref();
+        let pattern = entry.map(|entry| self.document.resolve(entry));
         let (Some(entry), Some(pattern)) = (entry, pattern.as_ref().and_then(Object::as_dict))
         else {
             return Err(format!(
-                "§8.7.2: a path painted in the pattern /{shown} meets the region, and \
+                "§8.7.2: marks painted in the pattern /{shown} meet the region, and \
                  /Resources /Pattern does not define it; the page is refused"
             ));
         };
         match self.document.integer_key(pattern, "PatternType") {
-            Some(2) => self.request_pattern(name, &entry, &pattern.clone()),
-            Some(1) => self.enter_tiling_cell(name, &entry, painted)?,
+            Some(2) => self.ask_of_pattern(selected, entry),
+            Some(1) => self.enter_tiling_cell(selected, entry, (painted, certain))?,
             kind => {
                 return Err(format!(
-                    "§8.7: a path painted in the pattern /{shown} meets the region, and its \
+                    "§8.7: marks painted in the pattern /{shown} meet the region, and its \
                      /PatternType {} is none Table 74 or Table 75 states, so what it holds under \
                      the region cannot be found; the page is refused",
                     kind.map_or_else(|| "absent".to_owned(), |kind| kind.to_string())

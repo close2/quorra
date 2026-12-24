@@ -209,7 +209,20 @@ impl Walk<'_> {
             return Ok(());
         };
         path.finish();
+        self.cut_path(&path, keyword, keyword_start)?;
+        // §8.5.4: "[a]fter the path has been painted, the clipping path in the graphics state shall
+        // be set to the intersection", so the marks are asked about under the clip in force before.
         self.narrow_clip(&path);
+        Ok(())
+    }
+
+    /// The marks of one painting operator, cut where they meet a region ([`Self::paint_path`]).
+    fn cut_path(
+        &mut self,
+        path: &PathObject,
+        keyword: &[u8],
+        keyword_start: usize,
+    ) -> Result<(), String> {
         let Some(bbox) = path.bbox else {
             return Ok(());
         };
@@ -244,42 +257,42 @@ impl Walk<'_> {
             clippy::cast_possible_truncation,
             reason = "a line width carried into device space is a page coordinate, inside f32"
         )]
-        let widened = {
-            let reach = if stroked {
-                (self.graphics.stroke_reach() * mapping(path.ctm).norm()) as f32
-            } else {
-                0.0
-            };
-            [
-                bbox[0] - reach,
-                bbox[1] - reach,
-                bbox[2] + reach,
-                bbox[3] + reach,
-            ]
+        let reach = if stroked {
+            (self.graphics.stroke_reach() * mapping(path.ctm).norm()) as f32
+        } else {
+            0.0
         };
+        let widened = [
+            bbox[0] - reach,
+            bbox[1] - reach,
+            bbox[2] + reach,
+            bbox[3] + reach,
+        ];
         if !self.regions.iter().any(|region| overlaps(*region, widened)) {
             // The path is nowhere near a redaction: its bytes cross the output untouched, and a
             // pattern it paints in is drawn as the producer wrote it.
             if fill.is_some()
-                && let Some(name) = self.graphics.fill_pattern.clone()
+                && let Some(selected) = self.graphics.fill_pattern.clone()
             {
-                self.drawn_unasked(Category::Pattern, &name);
+                self.pattern_drawn_unasked(&selected, widened);
             }
-            if stroked && let Some(name) = self.graphics.stroke_pattern.clone() {
-                self.drawn_unasked(Category::Pattern, &name);
+            if stroked && let Some(selected) = self.graphics.stroke_pattern.clone() {
+                self.pattern_drawn_unasked(&selected, widened);
             }
             return Ok(());
         }
-        admits_a_cut(&path)?;
+        admits_a_cut(path)?;
         if fill.is_some()
-            && let Some(name) = self.graphics.fill_pattern.clone()
+            && let Some(selected) = self.graphics.fill_pattern.clone()
         {
-            self.pattern_admits_a_cut(&name, widened)?;
+            let certain = self.certainly_filled(path, reach);
+            self.pattern_admits_a_cut(&selected, widened, &certain)?;
         }
-        if stroked && let Some(name) = self.graphics.stroke_pattern.clone() {
-            self.pattern_admits_a_cut(&name, widened)?;
+        if stroked && let Some(selected) = self.graphics.stroke_pattern.clone() {
+            let certain = self.certainly_stroked(path);
+            self.pattern_admits_a_cut(&selected, widened, &certain)?;
         }
-        let mut replacement = self.cut_marks(&path, fill, stroked.then_some(closes))?;
+        let mut replacement = self.cut_marks(path, fill, stroked.then_some(closes))?;
         self.took_whole(replacement.is_empty());
         // §8.5.4's boundary, re-stated after the marks it used to accompany. The producer's own
         // bytes for the whole path object, then `n`: the marks above were painted under the clip
@@ -342,6 +355,14 @@ impl Walk<'_> {
             let outline = self.stroke_outline(path, closes);
             let cut = cut_to_complement(&outline, &regions, to_display)?;
             if !cut.is_empty() {
+                if !self.stroking_colour_is_nameable() {
+                    return Err(
+                        "§8.10.1: a stroke meets the region in a colour an enclosing content \
+                         stream selected by a name of its own resources, which the stream the \
+                         stroke stands in cannot restate; the page is refused"
+                            .to_owned(),
+                    );
+                }
                 marked = union(marked, bounds(&cut));
                 let colour = self.graphics.non_stroking_colour();
                 let restated = self.restate_stroke();

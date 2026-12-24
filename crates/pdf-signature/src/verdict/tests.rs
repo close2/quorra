@@ -335,7 +335,7 @@ fn a_fetched_policy_copy_is_enforced_as_a_stored_one_is_and_a_changed_one_is_not
             value: &signed,
         },
         qualifiers: Vec::new(),
-        store: None,
+        store: Ok(None),
     };
     let der = hex(fixtures::SIGNATURE);
     let cms = crate::cms::signed_data(&der).expect("the fixture value is a SignedData");
@@ -419,10 +419,10 @@ fn an_xml_policy_bound_by_its_canonical_digest_is_enforced_and_a_changed_one_is_
                 value,
             },
             qualifiers: Vec::new(),
-            store: Some(Store::Document {
+            store: Ok(Some(Store::Document {
                 specification: Specification::Uri("urn:test".to_owned()),
                 octets: octets.as_bytes(),
-            }),
+            })),
         }
     }
     let served = |root: &str, apex: &str, body: &str| {

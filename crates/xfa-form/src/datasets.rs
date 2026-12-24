@@ -466,6 +466,16 @@ impl Datasets {
         if binding == Binding::Nothing {
             return Ok(());
         }
+        let long_format = container.class == Class::ExclGroup
+            && matches!(content, Content::Text(_))
+            && merged.is_some_and(|merged| binds_a_group(merged.0, merged.1, target));
+        // Before any data node is made: a value the bind picture cannot write makes none.
+        let content = if long_format {
+            content
+        } else {
+            through_picture(template, locales, target, &written_as, entered, content)?
+        };
+        writable(&content)?;
         let through_merge =
             merged.and_then(|merged| self.through_merge(merged, nodes, target, &binding));
         let no_record = "the XFA datasets packet holds no data group for the form";
@@ -506,15 +516,10 @@ impl Datasets {
                 }
             }
         };
-        if container.class == Class::ExclGroup
-            && let (Some(merged), Content::Text(on)) = (merged, &content)
-            && binds_a_group(merged.0, merged.1, target)
-        {
+        if long_format && let (Some(merged), Content::Text(on)) = (merged, &content) {
             let group = (template, locales, config, container);
             return self.keep_long_format(group, merged, nodes, on);
         }
-        let content = through_picture(template, locales, target, &written_as, entered, content)?;
-        writable(&content)?;
         let node = match node {
             Target::Node(node) => node,
             Target::Attribute { node, value } => {
@@ -1103,7 +1108,8 @@ fn instances(form: &FormDom) -> HashMap<usize, Option<usize>> {
 /// Chapter 4 adds a data node for a field that matched none (page 195 under `matchTemplate`,
 /// page 210's re-normalisation under `consumeData`), appended after the group's existing
 /// children; this does the same, and only where the missing node is the next of its name, so an
-/// index past a gap is said rather than filled with nodes nobody's template asked for.
+/// index past a gap is said rather than filled with nodes nobody's template asked for. The last
+/// step is the field's own data value, and the ones before it are groups.
 fn descend(
     nodes: &mut Vec<Node>,
     from: usize,
@@ -1111,7 +1117,7 @@ fn descend(
     create: bool,
 ) -> Result<usize, String> {
     let mut at = from;
-    for (name, index) in steps {
+    for (depth, (name, index)) in steps.iter().enumerate() {
         let parent = nodes.get(at).ok_or("the data node vanished")?;
         let same: Vec<usize> = parent
             .children
@@ -1132,7 +1138,7 @@ fn descend(
                     children: Vec::new(),
                     content: None,
                     attributes: Vec::new(),
-                    group: true,
+                    group: depth.saturating_add(1) < steps.len(),
                 });
                 if let Some(parent) = nodes.get_mut(at) {
                     parent.children.push(added);
@@ -2242,6 +2248,31 @@ mod tests {
             .filter_map(|n| n.value.as_deref())
             .collect();
         assert_eq!(values, ["1234.50"]);
+    }
+
+    /// A choice its field's bind picture cannot write is named and leaves no element behind, in a
+    /// form whose fields are followed by the template's own path (a `mergeMode` page 847 does not
+    /// list): the packet written for the field beside it holds nothing of it, and no data value is
+    /// written as a data group.
+    #[test]
+    fn a_choice_its_picture_cannot_write_leaves_no_group_behind() {
+        let t = template(
+            "<template><subform name=\"r\" mergeMode=\"neither\"><field name=\"plain\">\
+             <ui><textEdit/></ui></field><subform name=\"s\"><field name=\"f\"><ui><choiceList/></ui>\
+             <bind><picture>num.nowhere{}</picture></bind></field></subform></subform></template>",
+        );
+        let kept = packet("<r><held>1</held></r>").keep(
+            &t,
+            (&american(), &Config::default()),
+            &[
+                ("r[0].s[0].f[0]".to_owned(), Change::Text("12".to_owned())),
+                ("r[0].plain[0]".to_owned(), Change::Text("x".to_owned())),
+            ],
+        );
+        assert_eq!(kept.unkept.len(), 1, "{:?}", kept.unkept);
+        let text = kept.text.expect("the plain field is kept");
+        assert!(text.contains("<plain>x</plain>"), "{text}");
+        assert!(!text.contains("<f") && !text.contains("<s"), "{text}");
     }
 
     /// Page 176's "reverse direction", for a value the form lists as for one a person types: a

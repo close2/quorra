@@ -54,6 +54,7 @@
 //! the type is the producer's.
 
 use kurbo::{BezPath, PathEl, Point, Shape};
+use pdf_model::colour::ColourSpace;
 use pdf_syntax::Document;
 use pdf_syntax::object::{Dictionary, Name, Object, Stream};
 
@@ -110,8 +111,13 @@ pub(super) struct Placement {
     pub(super) regions: Vec<[f64; 4]>,
 }
 
-/// Reads a mesh shading's stream, or the refusal by name.
-pub(super) fn read(document: &Document, stream: &Stream) -> Result<Mesh, String> {
+/// Reads a mesh shading's stream, or the refusal by name. `resources` are what a colour space the
+/// shading names is looked up in.
+pub(super) fn read(
+    document: &Document,
+    stream: &Stream,
+    resources: &Dictionary,
+) -> Result<Mesh, String> {
     let dict = &stream.dict;
     let refused = |why: &str| {
         format!(
@@ -152,9 +158,22 @@ pub(super) fn read(document: &Document, stream: &Stream) -> Result<Mesh, String>
         .iter()
         .map(|pair| (pair[0], pair[1]))
         .collect();
-    if decode.len() < 3 {
+    // How many values a vertex states decides where the next one begins. Tables 81 and 82 give
+    // `/Decode` a pair for each: "[o]nly one pair of c values shall be specified if a Function
+    // entry is present", and one per component of the colour space otherwise. A reader takes the
+    // count from the colour space, so a `/Decode` of another length would be read here at other
+    // places than the page shows.
+    let components = if matches!(document.get_key(dict, "Function"), Object::Null) {
+        let space = document.get_key(dict, "ColorSpace");
+        ColourSpace::parse(document, &space, resources)
+            .map(|space| space.components())
+            .ok_or_else(|| refused("its /ColorSpace is not one this reader has"))?
+    } else {
+        1
+    };
+    if decode.len() != components.saturating_add(2) {
         return Err(refused(
-            "its /Decode does not state a pair for x, y and a colour",
+            "its /Decode does not state a pair for x, for y and for each colour value, and no other",
         ));
     }
     let data = document

@@ -481,6 +481,7 @@ fn every_budget_comes_back_as_it_went() {
             ceiling: 4,
         },
         Exceeded::Edits(4096),
+        Exceeded::EditBytes(8 << 20),
     ] {
         let sent = Outcome {
             ending: Ending::Exceeded(exceeded),

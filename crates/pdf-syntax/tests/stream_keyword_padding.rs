@@ -225,8 +225,14 @@ fn a_comment_before_the_marker_is_skipped_where_the_length_fits() {
 #[test]
 fn a_percent_sign_no_length_speaks_for_is_data() {
     let program: &[u8] = b"%!PS-AdobeFont-1.0\n/FontName /A def";
-    for dictionary in ["<< /Length 999 >>", "<< >>", "<< /Length 35 >>"] {
-        let (data, padded) = read(file(dictionary, b"", program, 0));
+    for dictionary in [
+        "<< /Length 999 >>",
+        "<< >>",
+        "<< /Length 35 >>",
+        "<< /Length 2 0 R >>",
+        "<< /Length 9 0 R >>",
+    ] {
+        let (data, padded) = read(file(dictionary, b"", program, 999));
         assert_eq!(data, program, "{dictionary}");
         assert!(padded.is_empty(), "{dictionary}: {padded:?}");
     }

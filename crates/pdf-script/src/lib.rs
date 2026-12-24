@@ -65,6 +65,7 @@ mod outcome;
 mod question;
 mod request;
 pub mod surface;
+pub mod told;
 pub mod viewer;
 pub mod wire;
 

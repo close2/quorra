@@ -2140,7 +2140,7 @@ mod tests {
             "<< /S /ResetForm /Fields [8 0 R] >>",
             "<< /T (PersonalData) /Kids [8 0 R] >>",
             "<< /T (ZipCode) /Parent 7 0 R /FT /Tx /Subtype /Widget >>",
-            "<< /T (Signature) /FT /Sig /Subtype /Widget >>",
+            "<< /T (Remarks) /FT /Tx /Subtype /Widget >>",
         ]);
 
         let all = |action: u32| {
@@ -2195,7 +2195,7 @@ mod tests {
             "<< /T (PersonalData) /Kids [8 0 R 9 0 R] >>",
             "<< /T (ZipCode) /Parent 7 0 R /FT /Tx /Subtype /Widget >>",
             "<< /T (City) /Parent 7 0 R /FT /Tx /Subtype /Widget >>",
-            "<< /T (Signature) /FT /Sig /Kids [11 0 R] >>",
+            "<< /T (Remarks) /FT /Tx /Kids [11 0 R] >>",
             "<< /Parent 10 0 R /Subtype /Widget >>",
         ]);
 

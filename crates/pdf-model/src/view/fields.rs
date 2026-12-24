@@ -128,7 +128,9 @@ impl ViewState {
         outcome: &mut Imported,
         awaiting: &mut Vec<super::AwaitedPage>,
     ) {
-        let matched = form.taken(document, matched, |widget| self.standing(document, widget));
+        let matched = form.taken(document, matched, outcome, |widget| {
+            self.standing(document, widget)
+        });
         if matched.is_empty() {
             return;
         }
@@ -459,6 +461,10 @@ impl ViewState {
                     is_read_only(document, *widget, self.imported_flags(*widget))
                 })
             })
+            // Fields of one name share their value (§12.7.4.2), and one of them that holds none is
+            // asked for itself: a text field listed first does not take its value into the
+            // signature of a field that bears its name (ADR 9960).
+            .filter(|widget| has_no_value(document, *widget).is_none())
             .collect();
         // A selected button is its on-state name, with the widget kept beside it, and a value of a
         // shape the field's type cannot hold is no edit of it (ADR 3311).
@@ -974,6 +980,24 @@ pub(super) fn named_field(document: &Document, widget: ObjectId) -> ObjectId {
     widget
 }
 
+/// Why nobody but its own maker gives this field a value, where that is so: asked once for a person,
+/// a script, an import and a reset alike (ADR 9973).
+///
+/// §12.7.5.5 makes a signature field a form field "that contains a digital signature", whose `/V` is the
+/// signature dictionary: any other value written over it, or its removal, would take the signature off
+/// a signed document, and only signing puts one there. §12.7.5.2.2 says of a push button that "it shall
+/// not use the V and DV entries in the field dictionary".
+pub(super) fn has_no_value(document: &Document, widget: ObjectId) -> Option<&'static str> {
+    use crate::appearance::{Field, FieldKind};
+
+    let object = document.get(widget);
+    match Field::read(document, object.as_dict()?, FieldValue::Stored).kind? {
+        FieldKind::Signature => Some("a signature field's value is its signature (§12.7.5.5)"),
+        FieldKind::Button { toggling: false } => Some("a push button has no value (§12.7.5.2.2)"),
+        FieldKind::Button { .. } | FieldKind::Text | FieldKind::Choice { .. } => None,
+    }
+}
+
 /// What §12.7.6.3's reset did to a field's `/V`.
 enum Reset {
     /// Nothing: the document's value is the default already.
@@ -1003,10 +1027,10 @@ fn reset_value(document: &Document, widget: ObjectId) -> Reset {
 
 /// Whether a field of `widget`'s type can take `value` from a person at all.
 ///
-/// Two of §12.7.5's types refuse what [`Entered`] can carry:
+/// Three of §12.7.5's types refuse what [`Entered`] can carry:
 ///
-/// - §12.7.5.2.2's push-button "retains no permanent value, it shall not use the V and DV
-///   entries in the field dictionary", so it takes nothing, a clear included;
+/// - §12.7.5.2.2's push-button and §12.7.5.5's signature field take nothing, a clear included
+///   ([`has_no_value`]);
 /// - §12.7.5.4's list box, and its combo box whose Table 233 bit 19 Edit is clear ("if clear, it
 ///   shall include only a drop-down list"), hold one or more of their own options, so typed
 ///   characters are a value of theirs only where they are one of the options' labels.
@@ -1028,6 +1052,9 @@ fn takes(
     value: &Entered,
 ) -> bool {
     use crate::appearance::{FLAG_EDIT, FLAG_NO_TOGGLE_TO_OFF, FLAG_RADIO, Field, FieldKind};
+    if has_no_value(document, widget).is_some() {
+        return false;
+    }
     let object = document.get(widget);
     let Some(stored) = object.as_dict() else {
         return true;
@@ -1035,7 +1062,6 @@ fn takes(
     let annotation = crate::appearance::with_rewritten_options(document, stored, scripted);
     let field = Field::read(document, &annotation, FieldValue::Stored);
     match (field.kind, value) {
-        (Some(FieldKind::Button { toggling: false }), _) => false,
         (Some(FieldKind::Button { toggling: true }), Entered::Text(_) | Entered::Cleared)
             if field.flags & FLAG_RADIO != 0 && field.flags & FLAG_NO_TOGGLE_TO_OFF != 0 =>
         {

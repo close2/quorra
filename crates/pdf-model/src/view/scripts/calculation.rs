@@ -440,6 +440,20 @@ impl ViewState {
         widgets: &[ObjectId],
         text: &str,
     ) {
+        let refusing = widgets.iter().find_map(|widget| {
+            Some((
+                *widget,
+                crate::view::fields::has_no_value(document, *widget)?,
+            ))
+        });
+        if let Some((widget, why)) = refusing {
+            let name = crate::view::fields::field_name_of(document, widget);
+            self.report(format!(
+                "{name}: a script set the value of a field that takes no text, so it keeps what it \
+                 holds: {why}"
+            ));
+            return;
+        }
         let written = Some(Object::String(
             pdf_syntax::text_string::encode_text_string(text).into(),
         ));
@@ -456,10 +470,35 @@ impl ViewState {
             indices: None,
             on: None,
         };
+        if widgets
+            .iter()
+            .any(|widget| self.text_of(document, *widget).as_deref() != Some(text))
+        {
+            self.forget_chosen_file(document, widgets);
+        }
         for widget in widgets {
             self.reset.remove(widget);
             self.imported.remove(widget);
             self.edited.insert(*widget, entry.clone());
         }
+    }
+
+    /// Forgets the file a person chose for the field of these widgets, whose value is about to be
+    /// another: §12.7.5.3's file goes with the pathname that names it, or the page would show one
+    /// name and the submission carry another file.
+    pub(in crate::view::scripts) fn forget_chosen_file(
+        &mut self,
+        document: &Document,
+        widgets: &[ObjectId],
+    ) {
+        if self.chosen.is_empty() {
+            return;
+        }
+        let table = crate::view::widgets_by_field_name(document);
+        self.chosen.retain(|name, _| {
+            !table
+                .widgets_of(name)
+                .is_some_and(|held| held.iter().any(|widget| widgets.contains(widget)))
+        });
     }
 }

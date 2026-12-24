@@ -686,11 +686,7 @@ impl<'a> Parser<'a> {
         );
         self.lexer
             .note_examined(keyword_end.saturating_add(padding).saturating_add(1));
-        let mut skipped = if padding > 0 && padded_marker {
-            padding
-        } else {
-            0
-        };
+        let mut skipped = if padded_marker { padding } else { 0 };
         let mut start = past_end_of_line(input, keyword_end.saturating_add(skipped));
 
         // A `/Length` that is no non-negative integer states no extent, and the data is then cut
@@ -728,6 +724,7 @@ impl<'a> Parser<'a> {
         self.stream_keyword_padding = (skipped > 0).then_some(KeywordPadding {
             keyword_end,
             bytes: skipped,
+            comment: comment > 0,
         });
         // §7.3.8.1: the keyword "shall be followed by an end-of-line marker consisting of either a
         // CARRIAGE RETURN and a LINE FEED or just a LINE FEED, and not by a CARRIAGE RETURN
@@ -998,15 +995,18 @@ pub(crate) fn endstream_examined(input: &[u8], offset: usize) -> (bool, usize) {
     )
 }
 
-/// Spaces and tabs a stream wrote between its `stream` keyword and the end-of-line marker,
-/// ISO 32000-2 §7.3.8.1, skipped by [`Parser::parse_stream_data`]'s recovery.
+/// Spaces and tabs, and a comment, a stream wrote between its `stream` keyword and the end-of-line
+/// marker, ISO 32000-2 §7.3.8.1, skipped by [`Parser::parse_stream_data`]'s recovery.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct KeywordPadding {
     /// Where the keyword ends and the padding begins: where the data would begin were the
     /// padding the data's, which is the reading the guard falls back to.
     pub(crate) keyword_end: usize,
-    /// How many spaces and tabs were skipped.
+    /// How many bytes were skipped.
     pub(crate) bytes: usize,
+    /// Whether they end in a comment (§7.2.4), which is padding only where a stated length fits
+    /// behind it: data may begin with a PERCENT SIGN too.
+    pub(crate) comment: bool,
 }
 
 /// The offset past one end-of-line marker at `at`: CR LF, LF, or the CR alone §7.3.8.1 forbids

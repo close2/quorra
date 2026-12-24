@@ -81,13 +81,34 @@ fn keep_access(hidden: &Path, name: &Path) -> std::io::Result<()> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error),
     };
-    let mut mode = held.permissions().mode() & 0o777;
-    if std::fs::metadata(hidden)?.gid() != held.gid()
-        && std::os::unix::fs::chown(hidden, None, Some(held.gid())).is_err()
-    {
-        mode = (mode & 0o707) | ((mode & 0o007) << 3);
+    let made = std::fs::metadata(hidden)?;
+    let one_group = made.gid() == held.gid()
+        || std::os::unix::fs::chown(hidden, None, Some(held.gid())).is_ok();
+    match mode_to_set(
+        held.permissions().mode(),
+        made.permissions().mode(),
+        one_group,
+    ) {
+        Some(bits) => std::fs::set_permissions(hidden, std::fs::Permissions::from_mode(bits)),
+        None => Ok(()),
     }
-    std::fs::set_permissions(hidden, std::fs::Permissions::from_mode(mode))
+}
+
+/// The mode to give a file made with the mode `made` in place of one with the mode `held`, or
+/// `None` where it has that mode already.
+///
+/// chmod(2) is the owner's to call, and on a mount whose files all belong to one fixed user the
+/// process that made the file may not be its owner; a file that is right as it stands is not
+/// asked about. `one_group` is whether both files have the one group.
+#[cfg(unix)]
+fn mode_to_set(held: u32, made: u32, one_group: bool) -> Option<u32> {
+    let held = held & 0o777;
+    let wanted = if one_group {
+        held
+    } else {
+        (held & 0o707) | ((held & 0o007) << 3)
+    };
+    (made & 0o777 != wanted).then_some(wanted)
 }
 
 /// A platform without modes: the directory the file is made in gives it its access.
@@ -674,6 +695,19 @@ mod tests {
         let _ = std::fs::remove_dir_all(&at);
     }
 
+    /// The mode is set only where it is another, and the group's bits are everybody's where the
+    /// group could not be given.
+    #[cfg(unix)]
+    #[test]
+    fn a_mode_that_is_right_already_is_not_set() {
+        assert_eq!(mode_to_set(0o100_600, 0o100_600, true), None);
+        assert_eq!(mode_to_set(0o100_777, 0o100_777, false), None);
+        assert_eq!(mode_to_set(0o100_600, 0o100_644, true), Some(0o600));
+        assert_eq!(mode_to_set(0o100_664, 0o100_600, true), Some(0o664));
+        assert_eq!(mode_to_set(0o100_664, 0o100_600, false), Some(0o644));
+        assert_eq!(mode_to_set(0o100_660, 0o100_600, false), None);
+    }
+
     /// A file written over another has that file's mode, and is its owner's alone until then; a
     /// name that held nothing gets the process's default.
     #[cfg(unix)]
@@ -711,6 +745,44 @@ mod tests {
             sinks.commit().expect("it is put in place");
             assert_eq!(std::fs::read(&name).expect("it reads"), b"%PDF-2.0");
             assert_eq!(mode(&name), expected, "{had:?}");
+        }
+        let _ = std::fs::remove_dir_all(&at);
+    }
+
+    /// A file written over another has that file's group as well as its mode: a mode that names a
+    /// group is about the group the person gave the file.
+    ///
+    /// An account in one group alone has no second group to give a file, and asks nothing here.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_replaced_file_keeps_its_group() {
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+        let at = directory("group");
+        let name = at.join("shared.pdf");
+        std::fs::write(&name, b"the file the person had").expect("the earlier file");
+        let own = std::fs::metadata(&name).expect("a file").gid();
+        let status = std::fs::read_to_string("/proc/self/status").expect("the process's status");
+        let groups = status
+            .lines()
+            .find_map(|line| line.strip_prefix("Groups:"))
+            .unwrap_or_default();
+        let other = groups
+            .split_whitespace()
+            .filter_map(|group| group.parse::<u32>().ok())
+            .find(|group| *group != own);
+        if let Some(other) = other {
+            std::os::unix::fs::chown(&name, None, Some(other)).expect("its group");
+            std::fs::set_permissions(&name, std::fs::Permissions::from_mode(0o640))
+                .expect("its mode");
+            let sinks = FileSinks::default();
+            let mut writer = sinks.open(&name.to_string_lossy()).expect("it opens");
+            writer.write_all(b"%PDF-2.0").expect("it is written");
+            drop(writer);
+            sinks.commit().expect("it is put in place");
+            let held = std::fs::metadata(&name).expect("a file");
+            assert_eq!(std::fs::read(&name).expect("it reads"), b"%PDF-2.0");
+            assert_eq!(held.gid(), other);
+            assert_eq!(held.permissions().mode() & 0o777, 0o640);
         }
         let _ = std::fs::remove_dir_all(&at);
     }

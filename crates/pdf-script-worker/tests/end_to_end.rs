@@ -24,7 +24,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use pdf_model::aform::Trigger;
-use pdf_model::view::{Entered, FieldState, ScriptEvent, ScriptRunner, ScriptSite, ViewState};
+use pdf_model::view::{
+    AnnotationReach, AnnotationState, DocumentState, Entered, FieldState, Layer, ScriptEvent,
+    ScriptRunner, ScriptSite, ViewState,
+};
 use pdf_script_worker::{
     ANSWER_WAIT, Cause, DEADLINE, HeldClock, LocalOffset, MAX_DEATHS, ScriptWorker,
 };
@@ -898,6 +901,294 @@ fn a_script_behind_a_question_reads_what_the_answer_changed() {
     );
 }
 
+/// A choice field told of with `labels`, the one at `selected` chosen.
+fn choice(name: &str, labels: &[&str], selected: u32) -> FieldState {
+    let options: Vec<pdf_model::form::Choice> = labels
+        .iter()
+        .map(|label| pdf_model::form::Choice {
+            export: None,
+            label: (*label).to_owned(),
+        })
+        .collect();
+    FieldState {
+        name: name.to_owned(),
+        kind: pdf_model::view::FieldType::ComboBox,
+        value: labels
+            .get(usize::try_from(selected).expect("a small index"))
+            .map(|label| (*label).to_owned())
+            .expect("the selected label"),
+        flags: 0,
+        char_limit: None,
+        page: Some(0),
+        widgets: Vec::new(),
+        options,
+        selected: vec![selected],
+    }
+}
+
+/// A text field told of with `value`.
+fn told_text(name: &str, value: &str) -> FieldState {
+    FieldState {
+        kind: pdf_model::view::FieldType::Text,
+        value: value.to_owned(),
+        options: Vec::new(),
+        selected: Vec::new(),
+        ..choice(name, &[""], 0)
+    }
+}
+
+/// Finding 3266-C02: what an answered script chose, and where a list it rewrote left the
+/// selection, reach the script queued behind it as the realm made them, though the queued script
+/// is told of the same fields as the person had left them.
+#[test]
+fn a_script_behind_a_question_reads_what_the_answer_chose() {
+    let told = [
+        choice("chosen", &["One", "Two"], 0),
+        choice("listed", &["One", "Two"], 1),
+    ];
+    let worker = ScriptWorker::with_program(WORKER);
+    let mut asks = format_event(
+        "app.response('Name?'); this.getField('chosen').currentValueIndices = 1; \
+         this.getField('listed').insertItemAt('Zero', 'Zero', 0);",
+    );
+    asks.fields = &told;
+    worker.run(&asks);
+    let mut reads = format_event(
+        "event.value = [this.getField('chosen').value, \
+         this.getField('listed').currentValueIndices, this.getField('listed').value].join();",
+    );
+    reads.fields = &told;
+    worker.run(&reads);
+    assert!(worker.take_question().is_some());
+    worker.answer(pdf_script::Answer::Typed(Some("x".to_owned())));
+    worker.take_resumed().expect("the held run finished");
+    let second = worker.take_resumed().expect("the queued run ran");
+    assert_eq!(
+        second.result.value.as_deref(),
+        Some("Two,2,Two"),
+        "{second:?}"
+    );
+}
+
+/// Finding 3266-C02: an annotation an answered script hid, and a layer it switched off, stay so for
+/// a script queued behind it that is told of the document as the host still has it.
+#[test]
+fn a_script_behind_a_question_reads_the_annotations_and_layers_the_answer_left() {
+    let document = DocumentState {
+        layers: vec![Layer {
+            number: 4,
+            generation: 0,
+            name: "Plan".to_owned(),
+            on: true,
+            initially_on: true,
+            locked: false,
+            intent: vec!["View".to_owned()],
+        }],
+        annotations: vec![AnnotationState {
+            number: 9,
+            generation: 0,
+            page: 0,
+            kind: "Square".to_owned(),
+            rect: [10.0, 20.0, 110.0, 70.0],
+            name: None,
+            contents: String::new(),
+            author: None,
+            modified: None,
+            hidden: false,
+            read_only: false,
+            reach: AnnotationReach {
+                printed: true,
+                viewed: true,
+                interactive: true,
+            },
+            popup_open: None,
+        }],
+        ..DocumentState::default()
+    };
+    let worker = ScriptWorker::with_program(WORKER);
+    let mut asks = format_event(
+        "app.response('Name?'); this.getAnnots()[0].hidden = true; \
+         this.getOCGs()[0].state = false;",
+    );
+    asks.document = Some(&document);
+    worker.run(&asks);
+    let mut reads =
+        format_event("event.value = [this.getAnnots()[0].hidden, this.getOCGs()[0].state].join();");
+    reads.document = Some(&document);
+    worker.run(&reads);
+    assert!(worker.take_question().is_some());
+    worker.answer(pdf_script::Answer::Typed(Some("x".to_owned())));
+    worker.take_resumed().expect("the held run finished");
+    let second = worker.take_resumed().expect("the queued run ran");
+    assert_eq!(
+        second.result.value.as_deref(),
+        Some("true,false"),
+        "{second:?}"
+    );
+}
+
+/// A calculation queued behind one that asked a question reads what that one calculated, as it
+/// does where nothing asks: Table 224's `/CO` walks the fields in order so that one may rest on
+/// the one before it.
+#[test]
+fn a_calculation_behind_a_question_reads_what_the_answered_one_calculated() {
+    let told = [told_text("Total", "1"), told_text("Tax", "0")];
+    let worker = ScriptWorker::with_program(WORKER);
+    let mut total = format_event("event.value = app.response('How much?');");
+    total.site = ScriptSite::Field(Trigger::Calculate);
+    total.field = "Total";
+    total.fields = &told;
+    worker.run(&total);
+    let mut tax = format_event("event.value = this.getField('Total').value;");
+    tax.site = ScriptSite::Field(Trigger::Calculate);
+    tax.field = "Tax";
+    worker.run(&tax);
+    assert!(worker.take_question().is_some());
+    worker.answer(pdf_script::Answer::Typed(Some("200".to_owned())));
+    worker.take_resumed().expect("the held run finished");
+    let second = worker.take_resumed().expect("the queued run ran");
+    assert_eq!(second.result.value.as_deref(), Some("200"), "{second:?}");
+}
+
+/// Finding 3266-C04: the host tells of a changed field once. A run refused because the queue is
+/// full, and one refused because its script is too long, hand what they carried to the next run.
+#[test]
+fn what_a_refused_run_told_of_is_told_with_the_next() {
+    let worker = ScriptWorker::with_program(WORKER);
+    let reads = "event.value = [this.getField('f').value, (this.getOCGs() || []).length].join();";
+    let long = format!("//{}", "x".repeat(1 << 20));
+    let old = [told_text("f", "old")];
+    let mut first = format_event(reads);
+    first.fields = &old;
+    worker.run(&first);
+
+    let new = [told_text("f", "new")];
+    let mut refused = format_event(&long);
+    refused.fields = &new;
+    let said = worker.run(&refused).report;
+    assert!(
+        said.iter().any(|line| line.contains("is not run")),
+        "{said:?}"
+    );
+    let next = worker.run(&format_event(reads));
+    assert_eq!(next.value.as_deref(), Some("new,0"), "{next:?}");
+
+    worker.run(&format_event("app.response('Name?');"));
+    let mut said = Vec::new();
+    for _ in 0..256 {
+        said.extend(worker.run(&format_event("")).report);
+    }
+    assert!(
+        !said.iter().any(|line| line.contains("is not run")),
+        "{said:?}"
+    );
+    let newer = [told_text("f", "newer")];
+    let document = DocumentState {
+        layers: vec![Layer {
+            number: 4,
+            generation: 0,
+            name: "Plan".to_owned(),
+            on: true,
+            initially_on: true,
+            locked: false,
+            intent: vec!["View".to_owned()],
+        }],
+        ..DocumentState::default()
+    };
+    let mut refused = format_event(reads);
+    refused.fields = &newer;
+    refused.document = Some(&document);
+    let said = worker.run(&refused).report;
+    assert!(
+        said.iter().any(|line| line.contains("already wait")),
+        "{said:?}"
+    );
+    assert!(worker.take_question().is_some());
+    worker.answer(pdf_script::Answer::Typed(Some("x".to_owned())));
+    while !worker.holds_nothing() {
+        worker.take_question();
+        while worker.take_resumed().is_some() {}
+    }
+    let next = worker.run(&format_event(reads));
+    assert_eq!(next.value.as_deref(), Some("newer,1"), "{next:?}");
+}
+
+/// Finding 3270-C07: a trigger already queued was told only what changed after the one before it, so
+/// where that one is refused it is handed what the refused one carried: it reads the new value, or
+/// where no message holds that value is refused by name too, and never reads the old one.
+#[test]
+fn what_a_refused_queued_run_told_of_is_told_with_the_one_behind_it() {
+    let layered = |name: String| DocumentState {
+        layers: vec![Layer {
+            number: 4,
+            generation: 0,
+            name,
+            on: true,
+            initially_on: true,
+            locked: false,
+            intent: vec!["View".to_owned()],
+        }],
+        ..DocumentState::default()
+    };
+    let past_a_message = "x".repeat(4 << 20);
+    for (value, document, read) in [
+        ("new", Some(layered(past_a_message.clone())), Some("3")),
+        (past_a_message.as_str(), None, None),
+    ] {
+        let worker = ScriptWorker::with_program(WORKER);
+        let old = [told_text("f", "before")];
+        let mut asks = format_event("app.response('Name?');");
+        asks.fields = &old;
+        worker.run(&asks);
+        let new = [told_text("f", value)];
+        let mut refused = format_event("event.value = 'ran';");
+        refused.fields = &new;
+        refused.document = document.as_ref();
+        worker.run(&refused);
+        worker.run(&format_event(
+            "event.value = String(this.getField('f').value.length);",
+        ));
+        assert!(worker.take_question().is_some());
+        worker.answer(pdf_script::Answer::Typed(Some("x".to_owned())));
+        worker.take_resumed().expect("the held run finished");
+        let first = worker.take_resumed().expect("the first queued run");
+        assert_eq!(first.result.value, None, "{:?}", first.result.report);
+        let second = worker.take_resumed().expect("the second queued run");
+        assert_eq!(
+            second.result.value.as_deref(),
+            read,
+            "{:?}",
+            second.result.report
+        );
+    }
+}
+
+/// Finding 3270-C08: the document's library runs again in a worker that replaces a lost one, and what
+/// it writes at the open does not stand over what the person changed since.
+#[test]
+fn a_library_run_again_does_not_write_over_what_the_person_typed() {
+    let worker = ScriptWorker::with_program(WORKER);
+    let old = [told_text("f", "old")];
+    let mut library = format_event("this.getField('f').value = ''; function lib() { return 1; }");
+    library.site = ScriptSite::Library;
+    library.label = "open";
+    library.field = "";
+    library.fields = &old;
+    worker.run(&library);
+    let typed = [told_text("f", "typed")];
+    let mut lost = format_event(
+        "var a = new Array(100000).fill(0); \
+         a.map(function () { for (var i = 0; i < 99999; i++) {} return 0; });",
+    );
+    lost.fields = &typed;
+    worker.run(&lost);
+    assert_eq!(worker.deaths().len(), 1, "the worker is lost");
+    let next = worker.run(&format_event(
+        "event.value = this.getField('f').value + lib();",
+    ));
+    assert_eq!(next.value.as_deref(), Some("typed1"), "{next:?}");
+}
+
 /// The text a response question asks.
 fn asked(question: &pdf_script::Question) -> &str {
     match question {
@@ -1022,4 +1313,44 @@ fn a_worker_whose_input_ends_exits_zero() {
     }
     assert!(!greeting.is_empty(), "it greeted before it read");
     assert!(status.success(), "{status:?}: {stderr}");
+}
+
+/// A run that fills the budget of changes to the last kibibyte ends in its answer, beside as much
+/// text of the form as a run is told of, and one past the budget is stopped by name: the worker's
+/// 96 MiB hold both, whatever the text costs the engine a character (ADR 9954).
+#[test]
+fn a_run_that_fills_the_budget_of_changes_keeps_its_worker() {
+    const BUDGET: usize = 8 << 20;
+    const FIELDS: usize = 32;
+    let told: Vec<FieldState> = (0..FIELDS)
+        .map(|index| told_text(&format!("f{index}"), &"é".repeat(40_000)))
+        .collect();
+    let worker = ScriptWorker::with_program(WORKER)
+        .with_deadline(OUT_OF_THE_WAY)
+        .with_wall(OUT_OF_THE_WAY);
+    let filled_with = |character: &str, each: usize| {
+        let script = format!(
+            "for (var i = 0; i < {FIELDS}; i++) this.getField('f' + i).value = \
+             '{character}'.repeat(100).repeat({});",
+            each / character.len() / 100,
+        );
+        let mut event = format_event(&script);
+        event.fields = &told;
+        worker.run(&event)
+    };
+    // A byte, one of the engine's 16-bit units and two of them a character.
+    for character in ["x", "é", "€", "😀"] {
+        let ran = filled_with(character, BUDGET / FIELDS - 1024);
+        assert_eq!(ran.edits.len(), FIELDS, "{character}: {:?}", ran.report);
+        let past = filled_with(character, BUDGET / FIELDS + 1024);
+        assert!(past.edits.is_empty(), "{character}");
+        assert!(
+            past.report
+                .iter()
+                .any(|said| said.contains("budget of 8388608 bytes")),
+            "{character}: {:?}",
+            past.report
+        );
+    }
+    assert!(worker.deaths().is_empty(), "{:?}", worker.deaths());
 }

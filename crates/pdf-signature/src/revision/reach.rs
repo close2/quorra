@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use pdf_syntax::{Dictionary, Document, Object, ObjectId};
 
-use super::steps;
+use super::{all_named, is_annotation, name, steps};
 
 /// The bytes of stream data one reader of the walk may hold before the next takes over.
 ///
@@ -35,6 +35,10 @@ pub(super) struct Ways {
     /// As the catalog, a page tree node, a page, or what a page's `/Contents` and `/Resources`
     /// lead to: what the document draws, or the tree that says so.
     pub(super) drawn: bool,
+    /// As a node of the page tree, or a page of it.
+    pub(super) in_the_tree: bool,
+    /// From a page's content or resources, or from an appearance's: something is drawn with it.
+    pub(super) drawn_with: bool,
     /// Through the catalog's `/DSS` (§12.8.4.3).
     pub(super) store: bool,
     /// Through anything that is none of the other ways.
@@ -47,12 +51,15 @@ pub(super) struct Ways {
     /// As a member of a page's `/Annots` or of a form's `/Fields`, or as a kid of one: a place
     /// where an annotation or a field stands and nothing else does.
     pub(super) listed: bool,
-    /// As the `/V` of such a member: a field's value.
+    /// As the `/V` of an annotation or a field: a field's value.
     pub(super) value: bool,
     /// As the value of a page's `/Annots` (Table 31).
     pub(super) annots: bool,
     /// As the value of a form's `/Fields` (Table 224).
     pub(super) fields: bool,
+    /// As the page an annotation or a structure element says it is on, where the revision defines
+    /// no such object ([`names_its_page`]).
+    pub(super) no_page: bool,
 }
 
 impl Ways {
@@ -63,7 +70,35 @@ impl Ways {
 
     /// Whether nothing but the document security store reaches the object.
     pub(super) fn only_the_store(&self) -> bool {
-        !self.drawn && !self.elsewhere && !self.appearance && !self.listed && !self.value
+        !self.drawn
+            && !self.elsewhere
+            && !self.otherwise
+            && !self.appearance
+            && !self.listed
+            && !self.value
+    }
+
+    /// Whether every entry that reaches the object is one that reaches an annotation or a field:
+    /// a place where one stands, or an entry the standard has one named by.
+    pub(super) fn only_an_annotation_or_a_field(&self) -> bool {
+        !self.annots && !self.fields && self.only_listed()
+    }
+
+    /// Whether nothing reaches the object but the page and form arrays that list annotations and
+    /// fields, as a member of one or as the array itself, and the entries that name a member.
+    pub(super) fn only_listed(&self) -> bool {
+        !self.drawn && !self.store && !self.otherwise && !self.appearance && !self.value
+    }
+
+    /// Whether nothing draws with the object, so that its entries are what the standard gives a
+    /// page, a form or a catalog, and none is a name a resource dictionary chose.
+    pub(super) fn is_no_resource(&self) -> bool {
+        !self.drawn_with && !self.appearance && !self.store
+    }
+
+    /// Whether nothing but a field's `/V` reaches the object.
+    pub(super) fn only_a_value(&self) -> bool {
+        !self.store && !self.listed && !self.otherwise && !self.for_another_use()
     }
 
     /// Whether the revision names the object for anything but the place of an annotation or a
@@ -94,8 +129,16 @@ struct Appearances {
 pub(super) struct Reached {
     /// The ways each watched object is reached; one that is not has no entry.
     pub(super) ways: BTreeMap<u32, Ways>,
+    /// Every object the revision's trailer leads to.
+    entered: BTreeSet<u32>,
     /// What its annotations show.
     appearances: Appearances,
+    /// The objects standing in a place for an annotation or a field that state a field's `/FT` or
+    /// the `/Parent` a widget has.
+    pub(super) of_the_form: BTreeSet<u32>,
+    /// Whether a page writes such a dictionary in its `/Annots` array itself, where Table 31 asks
+    /// for references: one with no number to follow a change back from.
+    pub(super) written_in_a_page: bool,
 }
 
 impl Reached {
@@ -135,34 +178,64 @@ enum Through {
     Shown,
     /// A page's `/Annots`, a form's `/Fields` and a field's `/Kids`: annotations and fields.
     Listed,
+    /// The interactive form dictionary, the catalog's `/AcroForm`.
+    Form,
     /// An entry that names an annotation or a field and is no place for one, and what stands there.
     Beside,
     /// Everything else.
     Elsewhere,
 }
 
-/// Whether an entry `key` outside the page tree is one by which the standard has an annotation or
-/// a field named, by reference, beside the place it stands in.
+/// Whether the entry `key` of `dict`, a dictionary outside the page tree, is one by which the
+/// standard has an annotation or a field named, by reference, beside the place it stands in.
 ///
-/// ISO 32000-2: an annotation's `/Popup` and `/IRT` (Table 172), an object reference's `/Obj`
-/// (Table 358), a movie action's `/Annotation` (Table 213), a hide action's `/T` (Table 214), a
-/// rendition action's `/AN` (Table 218), the `/TA` of a go-to-3D-view and of a rich-media-execute
-/// action (Tables 220 and 222), the interactive form's `/CO` (Table 224), a signature reference's
-/// `/Data` (Table 256), and the `/Annots` of a page something outside the page tree names.
-fn names_an_annotation(key: &[u8]) -> bool {
-    matches!(
-        key,
-        b"Popup"
-            | b"IRT"
-            | b"Obj"
-            | b"AN"
-            | b"Annotation"
-            | b"T"
-            | b"TA"
-            | b"CO"
-            | b"Data"
-            | b"Annots"
-    )
+/// ISO 32000-2: an annotation's `/Popup` and `/IRT` (Table 172), a marked-content reference's
+/// `/StmOwn` (Table 357), an object reference's `/Obj` (Table 358), a movie action's `/Annotation`
+/// (Table 213), a hide action's `/T` (Table 214), a rendition action's `/AN` (Table 218), the
+/// `/TA` of a go-to-3D-view and of a rich-media-execute action (Tables 220 and 222), the
+/// interactive form's `/CO` (Table 224), a signature reference's `/Data` (Table 256), the
+/// `/Fields` of the actions that send and reset fields (Tables 239 and 241), the `/3DA` of a
+/// comment on a 3D view (Table 324), the `/S` of a 3D measurement (§13.6.7.4), and the `/Annots`
+/// of a page something outside the page tree names.
+///
+/// Where the standard spells another table's entry with the same key, the dictionary decides: a
+/// target dictionary's `/T` (Table 205) is another target and a bead's (Table 163) is its thread,
+/// a 3D stream's `/AN` is an animation style and a 3D annotation's `/3DA` an activation (ADR 9949).
+fn names_an_annotation(dict: &Dictionary, key: &[u8]) -> bool {
+    let states = |entry: &str, value: &str| name(dict, entry).as_deref() == Some(value);
+    match key {
+        b"Popup" | b"IRT" | b"StmOwn" | b"Obj" | b"Annotation" | b"TA" | b"CO" | b"Data"
+        | b"Annots" | b"Fields" => true,
+        // Table 205 requires `/R` of a target dictionary and Table 163 `/R`, `/N` and `/V` of a
+        // bead; Table 214 states none of them.
+        b"T" => {
+            states("S", "Hide")
+                && ["R", "N", "V"]
+                    .iter()
+                    .all(|other| dict.get(other).is_none())
+        }
+        b"AN" => states("S", "Rendition"),
+        b"3DA" => states("Subtype", "Markup3D"),
+        b"S" => ["LD3", "PD3", "AD3", "RD3", "3DC"]
+            .iter()
+            .any(|measured| states("Subtype", measured)),
+        _ => false,
+    }
+}
+
+/// Whether the entry `key` of `dict` says which page `dict` is on: an annotation's `/P`
+/// (ISO 32000-2 §12.5.2, Table 166), and the `/Pg` of a structure element, a marked-content reference and
+/// an object reference (§14.7, Tables 355, 357 and 358).
+///
+/// Each of them is stated to be a page object, so one that names an object that is no page says
+/// what one that names nothing says. A producer that takes pages out leaves such references, and
+/// the next signer's program gives their numbers to its field and its signature (ADR 9957).
+fn names_its_page(dict: &Dictionary, key: &[u8]) -> bool {
+    match key {
+        b"P" => is_annotation(dict),
+        b"Pg" => true,
+        _ => false,
+    }
 }
 
 /// How `signed` reaches each object of `watched`; one it does not reach has no entry.
@@ -199,6 +272,7 @@ pub(super) fn ways(signed: &Document, watched: &BTreeMap<u32, Option<u16>>) -> R
             match key.as_bytes() {
                 b"Pages" => walk.object(signed, value, Through::PageTree, root),
                 b"DSS" => walk.object(signed, value, Through::Store, root),
+                b"AcroForm" => walk.object(signed, value, Through::Form, root),
                 _ => walk.object(signed, value, Through::Elsewhere, root),
             }
         }
@@ -219,9 +293,67 @@ pub(super) fn ways(signed: &Document, watched: &BTreeMap<u32, Option<u16>>) -> R
         if let Object::Stream(stream) = &object {
             held = held.saturating_add(stream.data.len());
         }
+        if through == Through::Listed
+            && let Object::Dictionary(dict) = &object
+            && is_of_a_form(dict)
+        {
+            walk.found.of_the_form.insert(number);
+        }
         walk.object(document, &object, through, number);
     }
+    walk.found.entered = walk.entered.iter().map(|&(number, _)| number).collect();
+    walk.found.entered.insert(root.number);
     walk.found
+}
+
+/// The objects among those an update changed that the current state's trailer leads to, `reached`
+/// being what the signed revision's leads to. `besides` are entered as those are: the objects an
+/// update wrote over one of the signed revision's, and the streams it is written in.
+///
+/// ISO 32000-2 §7.7.1: "A PDF document can be regarded as a hierarchy of objects contained in the
+/// body section of a PDF file." An object outside it is in the file and not in the document, and
+/// so is what it names. The commonest is the store of an update that a later one replaced.
+///
+/// What the signed revision reached is taken to be reached still, whether or not the update left
+/// it so: such an object was the document's, and its change is judged as one. An object the update
+/// left alone is entered only where the signed revision did not reach it, so the walk costs what
+/// was changed.
+pub(super) fn still_reached(
+    current: &Document,
+    reached: &Reached,
+    changed: impl Fn(u32) -> bool,
+    besides: impl Iterator<Item = u32>,
+) -> BTreeSet<u32> {
+    let mut found: BTreeSet<u32> = reached.ways.keys().copied().collect();
+    let mut entered = BTreeSet::new();
+    let mut waiting: Vec<u32> = found.iter().copied().chain(besides).collect();
+    let mut named = Vec::new();
+    for (_, value) in current.trailer().iter() {
+        all_named(value, &mut named);
+    }
+    loop {
+        for number in named.drain(..) {
+            steps::step();
+            let is_new = if changed(number) {
+                found.insert(number)
+            } else {
+                !reached.entered.contains(&number) && entered.insert(number)
+            };
+            if is_new {
+                waiting.push(number);
+            }
+        }
+        let Some(number) = waiting.pop() else {
+            return found;
+        };
+        all_named(&current.get(current.defined_id(number)), &mut named);
+    }
+}
+
+/// Whether an annotation's or a field's dictionary says it is part of a form: a field's `/FT`, or
+/// the `/Parent` a widget names its field in (Tables 191 and 226).
+fn is_of_a_form(dict: &Dictionary) -> bool {
+    ["FT", "Parent"].iter().any(|key| dict.get(key).is_some())
 }
 
 /// What the walk has found and has still to enter.
@@ -246,6 +378,21 @@ impl Walk<'_> {
             .then(|| self.found.ways.entry(id.number).or_default())
     }
 
+    /// Whether `value`, the page an object says it is on, names an object only an update defines.
+    /// It is recorded, since the object may turn out to be a page.
+    fn names_nothing(&mut self, value: &Object) -> bool {
+        let Object::Reference(id) = value else {
+            return false;
+        };
+        if !matches!(self.watched.get(&id.number), Some(Some(_))) {
+            return false;
+        }
+        if let Some(ways) = self.ways_of(*id) {
+            ways.no_page = true;
+        }
+        true
+    }
+
     /// Puts `number` among what is still to be entered, once per `through`.
     fn enter(&mut self, number: u32, through: Through) {
         if self.entered.insert((number, through)) {
@@ -259,13 +406,21 @@ impl Walk<'_> {
             Object::Reference(id) => {
                 if let Some(ways) = self.ways_of(*id) {
                     match through {
-                        Through::PageTree | Through::Content => ways.drawn = true,
+                        Through::PageTree => {
+                            ways.drawn = true;
+                            ways.in_the_tree = true;
+                        }
+                        Through::Content => {
+                            ways.drawn = true;
+                            ways.drawn_with = true;
+                        }
                         Through::Store => ways.store = true,
                         Through::Listed => ways.listed = true,
                         Through::Beside => ways.elsewhere = true,
-                        Through::Shown | Through::Elsewhere => {
+                        Through::Shown | Through::Form | Through::Elsewhere => {
                             ways.elsewhere = true;
                             ways.otherwise = true;
+                            ways.drawn_with |= through == Through::Shown;
                         }
                     }
                 }
@@ -279,7 +434,9 @@ impl Walk<'_> {
             Object::Dictionary(dict) => self.dictionary(document, dict, through, holder),
             Object::Stream(stream) => {
                 let through = match through {
-                    Through::Elsewhere | Through::Beside | Through::Listed => Through::Shown,
+                    Through::Elsewhere | Through::Form | Through::Beside | Through::Listed => {
+                        Through::Shown
+                    }
                     through => through,
                 };
                 self.dictionary(document, &stream.dict, through, holder);
@@ -296,45 +453,68 @@ impl Walk<'_> {
         through: Through,
         holder: u32,
     ) {
+        if through == Through::PageTree
+            && let Some(annotations) = document.get_key(dict, "Annots").as_array()
+        {
+            self.found.written_in_a_page |= annotations
+                .iter()
+                .any(|member| matches!(member, Object::Dictionary(dict) if is_of_a_form(dict)));
+        }
         for (key, value) in dict.iter() {
             let key = key.as_bytes();
+            if matches!(
+                through,
+                Through::Elsewhere | Through::Form | Through::Beside | Through::Listed
+            ) && names_its_page(dict, key)
+                && self.names_nothing(value)
+            {
+                continue;
+            }
             let next = match (through, key) {
-                // Back to the page or the field above, which the walk came from — unless nothing
-                // is there: what an update puts there gives the page or field below it entries.
+                // A page takes the entries it does not state from the node above it (Table 31),
+                // whether or not that node's `/Kids` lead back to it.
+                (Through::PageTree, b"Kids" | b"Parent") => Through::PageTree,
+                // The field above, or the annotation a pop-up belongs to (Table 186); and the
+                // fields and widgets below one reached so.
+                (Through::Beside | Through::Listed, b"Parent") | (Through::Beside, b"Kids") => {
+                    Through::Beside
+                }
+                // Table 357's `/Stm` says which stream a marked-content identifier is counted in.
+                // It shows nothing of the stream, and its target is no annotation and no field.
                 (
-                    Through::PageTree | Through::Elsewhere | Through::Beside | Through::Listed,
-                    b"Parent",
+                    Through::Elsewhere | Through::Form | Through::Beside | Through::Listed,
+                    b"Stm",
                 ) => {
                     if let Object::Reference(id) = value
-                        && self.watched.get(&id.number).is_some_and(Option::is_some)
                         && let Some(ways) = self.ways_of(*id)
                     {
-                        ways.elsewhere = true;
+                        ways.otherwise = true;
                     }
                     continue;
                 }
-                // The annotation's page; and Table 357's `/Stm`, which says which stream a
-                // marked-content identifier is counted in.
-                (Through::Elsewhere | Through::Beside | Through::Listed, b"P" | b"Stm") => continue,
-                (Through::Elsewhere | Through::Beside | Through::Listed, b"AP") => {
+                (Through::Elsewhere | Through::Form | Through::Beside | Through::Listed, b"AP") => {
                     self.appearance(document, value, holder);
                     continue;
                 }
-                (Through::Elsewhere | Through::Beside | Through::Listed, b"Resources" | b"DR") => {
-                    Through::Shown
-                }
-                (Through::PageTree, b"Kids") => Through::PageTree,
+                (
+                    Through::Elsewhere | Through::Form | Through::Beside | Through::Listed,
+                    b"Resources" | b"DR",
+                ) => Through::Shown,
+                // The form, wherever the catalog is entered from: a signature's `/Data` names
+                // the catalog or the form itself (Table 256).
+                (Through::Elsewhere | Through::Beside, b"AcroForm") => Through::Form,
                 (Through::PageTree, b"Contents" | b"Resources") => Through::Content,
                 (Through::PageTree, b"Annots")
-                | (Through::Elsewhere | Through::Beside, b"Fields")
+                | (Through::Form | Through::Beside, b"Fields")
                 | (Through::Listed, b"Kids") => Through::Listed,
-                (Through::Beside, b"Kids") => Through::Beside,
-                (Through::Elsewhere | Through::Beside | Through::Listed, key)
-                    if names_an_annotation(key) =>
+                (Through::Elsewhere | Through::Form | Through::Beside | Through::Listed, key)
+                    if names_an_annotation(dict, key) =>
                 {
                     Through::Beside
                 }
-                (Through::PageTree | Through::Beside | Through::Listed, _) => Through::Elsewhere,
+                (Through::PageTree | Through::Form | Through::Beside | Through::Listed, _) => {
+                    Through::Elsewhere
+                }
                 (through, _) => through,
             };
             if let Object::Reference(id) = value
@@ -342,8 +522,8 @@ impl Walk<'_> {
             {
                 match (through, key) {
                     (Through::PageTree, b"Annots") => ways.annots = true,
-                    (Through::Elsewhere | Through::Beside, b"Fields") => ways.fields = true,
-                    (Through::Listed, b"V") => {
+                    (Through::Form | Through::Beside, b"Fields") => ways.fields = true,
+                    (Through::Listed | Through::Beside, b"V") => {
                         ways.value = true;
                         self.enter(id.number, Through::Elsewhere);
                         continue;

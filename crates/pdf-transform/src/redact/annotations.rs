@@ -1,0 +1,269 @@
+//! The annotations a region takes with it, ISO 32000-2 §12.5.6.23, judged by where they are drawn.
+//!
+//! An annotation's `/Rect` is not where every one of them is drawn. Table 167's `NoRotate` turns
+//! one about its rectangle's upper-left corner on a rotated page, and §12.5.6.4 makes every note
+//! behave so; a line, an ink stroke, a polygon, a text markup and a callout state their marks "in
+//! default user space" whatever `/Rect` says; a note's icon has a size of its own. So beside the
+//! rectangle this asks the reader itself: the annotation is interpreted alone on its page, and the
+//! boxes of what was drawn are held against the region (ADR 9975). An annotation goes where either
+//! meets it: the marks are the content, and the rectangle is where it answers the pointer and
+//! where another reader may draw it.
+//!
+//! Whether it is shown is not asked. A layer that is off and a flag that hides are a reader's
+//! settings, and what they keep from view is in the file for whoever turns them, so an annotation
+//! is interpreted as it is when it is seen as well as when it is not (ADR 9960, ADR 9423).
+//!
+//! What goes with an annotation is also what is looked for elsewhere in the file: the words it was
+//! drawn in, its `/Contents` and `/RC`, and the text a choice field showed for its value.
+
+use std::collections::HashSet;
+
+use pdf_model::Page;
+use pdf_model::content::{FontCache, Interpretation, base_transform, interpret_with_fonts};
+use pdf_model::view::ViewState;
+use pdf_render::geom::Rect;
+use pdf_render::{Command, DisplayList, Transform, marked_bounds};
+use pdf_syntax::Document;
+use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
+
+use super::{MAX_DEPTH, map_box, overlaps, traces};
+
+/// The annotations of a page a region takes, the `/Redact` ones and the popups aside.
+#[derive(Default)]
+pub(super) struct Taken {
+    /// Those written as Table 31 asks, by reference.
+    pub(super) by_reference: Vec<ObjectId>,
+    /// The places in `/Annots` of those written directly in it.
+    pub(super) direct: HashSet<usize>,
+    /// The words they were drawn in or state, a trimmed line each.
+    pub(super) words: Vec<String>,
+    /// How many that stay the reader could not draw, so that only their `/Rect` was judged.
+    pub(super) undrawn: usize,
+}
+
+/// Every annotation of `page` that `/Rect` or its drawing puts in one of `boxes`, which are in
+/// default user space.
+pub(super) fn taken(
+    document: &Document,
+    page: &Page,
+    boxes: &[[f32; 4]],
+    form_entries: Option<u64>,
+) -> Taken {
+    let mut taken = Taken::default();
+    let annots = document.get_key(&page.dict, "Annots");
+    let Some(items) = annots.as_array() else {
+        return taken;
+    };
+    let base = base_transform(page);
+    let regions: Vec<[f32; 4]> = boxes.iter().map(|user| map_box(base, *user)).collect();
+    let mut state = ViewState::of(document);
+    state.set_form_entry_allowance(form_entries);
+    let mut every_layer = ViewState::of(document);
+    every_layer.set_form_entry_allowance(form_entries);
+    let layers = layers(document);
+    for layer in &layers {
+        every_layer.set_group_past_lock(*layer, true);
+    }
+    let has_layers = !layers.is_empty();
+    // One for all of them: a page of fields shows many in one font (ADR 9960).
+    let fonts = FontCache::new();
+    for (index, item) in items.iter().enumerate() {
+        let resolved = document.resolve(item);
+        let Some(annotation) = resolved.as_dict() else {
+            continue;
+        };
+        let subtype = document.get_key(annotation, "Subtype");
+        let subtype = subtype.as_name().map(Name::as_bytes);
+        if subtype == Some(b"Redact".as_slice()) {
+            continue;
+        }
+        if subtype == Some(b"Popup".as_slice()) && !traces::meets(document, annotation, boxes) {
+            continue;
+        }
+        let mut drawn = vec![interpret_with_fonts(
+            document,
+            &only(page, item),
+            &state,
+            &fonts,
+        )];
+        // Beside the reader's own view rather than in its place: a membership may show what it
+        // names where a layer is off.
+        let unhidden = unhidden(document, annotation);
+        if unhidden.is_some() || has_layers {
+            let item = unhidden.map_or_else(|| item.clone(), Object::Dictionary);
+            drawn.push(interpret_with_fonts(
+                document,
+                &only(page, &item),
+                &every_layer,
+                &fonts,
+            ));
+        }
+        let is_taken = traces::meets(document, annotation, boxes)
+            || drawn.iter().any(|drawn| {
+                let list = &drawn.display_list;
+                marks_meet(list, list.commands(), &regions)
+            });
+        if !is_taken {
+            let is_undrawn = drawn.iter().all(|drawn| {
+                drawn.display_list.commands().is_empty() && !drawn.unsupported.is_empty()
+            });
+            taken.undrawn = taken.undrawn.saturating_add(usize::from(is_undrawn));
+            continue;
+        }
+        match item.as_reference() {
+            Some(id) => taken.by_reference.push(id),
+            None => {
+                taken.direct.insert(index);
+            }
+        }
+        for drawn in &drawn {
+            taken.words.extend(words(document, annotation, drawn));
+        }
+    }
+    taken.words.sort();
+    taken.words.dedup();
+    taken
+}
+
+/// Every optional content group the document states (§8.11.4.2, Table 98's `/OCGs`).
+fn layers(document: &Document) -> Vec<ObjectId> {
+    let Ok(catalog) = document.catalog() else {
+        return Vec::new();
+    };
+    let properties = document.get_key(&catalog, "OCProperties");
+    let groups = properties
+        .as_dict()
+        .map_or(Object::Null, |stated| document.get_key(stated, "OCGs"));
+    groups
+        .as_array()
+        .unwrap_or_default()
+        .iter()
+        .filter_map(Object::as_reference)
+        .collect()
+}
+
+/// `annotation` without what hides it: its `/OC` (§8.11.3.3) and those of Table 167's flags that
+/// keep it from the screen. `None` where it states neither.
+fn unhidden(document: &Document, annotation: &Dictionary) -> Option<Dictionary> {
+    /// Table 167's Invisible, Hidden, `NoView` and `ToggleNoView`, bits 1, 2, 6 and 9.
+    const HIDING: i64 = 1 | 1 << 1 | 1 << 5 | 1 << 8;
+    let flags = document.get_key(annotation, "F").as_integer().unwrap_or(0);
+    if flags & HIDING == 0 && annotation.get("OC").is_none() {
+        return None;
+    }
+    let mut seen = annotation.clone();
+    seen.remove("OC");
+    seen.insert(Name::new(&b"F"[..]), Object::Integer(flags & !HIDING));
+    Some(seen)
+}
+
+/// `page` with nothing on it but the annotation `item`.
+fn only(page: &Page, item: &Object) -> Page {
+    let mut page = page.clone();
+    page.dict.remove("Contents");
+    page.dict.insert(
+        Name::new(&b"Annots"[..]),
+        Object::Array(vec![item.clone()].into()),
+    );
+    page
+}
+
+/// Whether a mark of `commands`, inside its clip, lies in one of `regions`, all in the display
+/// list's space. A mark whose extent cannot be said may lie anywhere, so it does.
+fn marks_meet(list: &DisplayList, commands: &[Command], regions: &[[f32; 4]]) -> bool {
+    let corners = |rect: Rect| [rect.min.x, rect.min.y, rect.max.x, rect.max.y];
+    commands.iter().any(|command| {
+        let clip = command.clip().map(|id| list.clip_bounds(id));
+        // A clip that admits nothing leaves no mark.
+        if matches!(clip, Some(None)) {
+            return false;
+        }
+        if let Command::Group { commands, .. } = command {
+            return marks_meet(list, commands, regions);
+        }
+        let extent = match (marked_bounds(command, Transform::IDENTITY), clip.flatten()) {
+            (Some(own), Some(clip)) => match own.intersection(clip) {
+                Some(seen) => Some(seen),
+                None => return false,
+            },
+            (own, clip) => own.or(clip),
+        };
+        extent.is_none_or(|extent| {
+            regions
+                .iter()
+                .any(|region| overlaps(*region, corners(extent)))
+        })
+    })
+}
+
+/// The words of an annotation the region takes: what the reader drew of it, Table 166's
+/// `/Contents`, Table 172's `/RC`, and the text a choice field shows for its value.
+fn words(document: &Document, annotation: &Dictionary, drawn: &Interpretation) -> Vec<String> {
+    let mut texts = vec![drawn.text.clone()];
+    texts.extend(traces::value_text(
+        document,
+        &document.get_key(annotation, "Contents"),
+    ));
+    texts.extend(
+        traces::value_text(document, &document.get_key(annotation, "RC"))
+            .map(|rich| traces::unmarked(&rich)),
+    );
+    texts.extend(shown_options(document, annotation));
+    texts
+        .iter()
+        .flat_map(|text| text.lines())
+        .map(|line| line.trim().to_owned())
+        .filter(|line| line.chars().any(char::is_alphanumeric))
+        .collect()
+}
+
+/// The text a choice field shows for the value it holds: §12.7.5.4's Table 234 lets an element of
+/// `/Opt` be a pair, "the option's export value and the text that shall be displayed as the name
+/// of the option", so where `/V`, `/DV` or `/I` names the first the page showed the second.
+fn shown_options(document: &Document, widget: &Dictionary) -> Vec<String> {
+    let mut values: Vec<String> = Vec::new();
+    let mut indices: Vec<usize> = Vec::new();
+    let mut options: Vec<Object> = Vec::new();
+    let mut at = Some(widget.clone());
+    let mut depth = 0usize;
+    while let Some(field) = at.take()
+        && depth < MAX_DEPTH
+    {
+        depth = depth.saturating_add(1);
+        for key in ["V", "DV", "I"] {
+            let stated = document.get_key(&field, key);
+            let items = match &stated {
+                Object::Array(items) => items.to_vec(),
+                other => vec![other.clone()],
+            };
+            for item in items {
+                let item = document.resolve(&item);
+                values.extend(traces::value_text(document, &item));
+                indices.extend(
+                    item.as_integer()
+                        .and_then(|index| usize::try_from(index).ok()),
+                );
+            }
+        }
+        if options.is_empty()
+            && let Some(items) = document.get_key(&field, "Opt").as_array()
+        {
+            options = items.to_vec();
+        }
+        at = document.get_key(&field, "Parent").as_dict().cloned();
+    }
+    options
+        .iter()
+        .enumerate()
+        .filter_map(|(index, option)| {
+            let option = document.resolve(option);
+            let text = |object: &Object| traces::value_text(document, &document.resolve(object));
+            let (export, shown) = match option.as_array() {
+                Some([export, shown, ..]) => (text(export), text(shown)),
+                _ => (text(&option), text(&option)),
+            };
+            let is_named = export.is_some_and(|export| values.contains(&export));
+            (is_named || indices.contains(&index)).then_some(shown)?
+        })
+        .collect()
+}

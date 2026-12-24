@@ -22,7 +22,8 @@
 //! where either is spent. The sizes an argument can ask a built-in to allocate are checked before
 //! the built-in runs (`guard`), and how deep a script's text nests before the parser is handed it
 //! (`crate::depth`, ADR 1626) — its own text, and any string `eval` or `Function` compiles while it
-//! runs. Boa's AST optimizer is off, for ADR 1626's figures. The jobs a script enqueues — a
+//! runs. A native that finds the run past a budget tells the poll loop (`Pace`), which ends it with its
+//! slice whatever the script catches (ADR 9954). Boa's AST optimizer is off, for ADR 1626's figures. The jobs a script enqueues — a
 //! promise's reactions, an `async` function's continuations — run after it returns, under the same
 //! wall budget checked between jobs (`jobs`, ADR 4517). What none of these bounds — work inside one native call that
 //! calls back into script, growth through an operator, and a realm's heap across its lifetime — is
@@ -60,11 +61,13 @@ use boa_engine::module::IdleModuleLoader;
 use boa_engine::optimizer::OptimizerOptions;
 use boa_engine::realm::Realm as BoaRealm;
 use boa_engine::{Context, JsError, JsNativeError, JsResult, JsString, JsValue, Script, Source};
+use pdf_model::form::Choice;
 use pdf_model::view::{
-    DocumentState, FieldState, ScriptEdit, ScriptEvent, ScriptResult, ScriptRunner, ScriptSite,
-    WindowView,
+    AnnotationChange, DocumentState, FieldState, Property, ScriptEdit, ScriptEvent, ScriptResult,
+    ScriptRunner, ScriptSite, WindowView,
 };
 
+use crate::told::change_field;
 use crate::{Asker, Budget, Ending, Exceeded, Nobody, Outcome, Refusal, RefusalKind, Request};
 
 /// The engine cost units one execution slice spends before the poll loop looks at the clock.
@@ -92,11 +95,23 @@ const MAX_REJECTIONS: usize = MAX_NOTES;
 /// Longest logged line, and longest thrown value's text, kept, in characters.
 const MAX_LOG_CHARACTERS: usize = 1024;
 
-/// Most edits one run hands back: a script setting every field of the census's largest form once
-/// is under it, and one setting a field in a loop replaces its own edit ([`Record::push_edit`]).
-/// A script past it is stopped as one past any other budget is, and none of its edits is made: a
-/// part of them would leave the form in a state the script never stated (ADR 9885).
-const MAX_EDITS: u32 = 4096;
+/// Most edits one run hands back: every property a script can set, on every field of the largest
+/// form the census holds — 1 418 fields (ADR 1590), and the reference's twenty or so members that
+/// are written ([`Property::member`]). One thing written again and again replaces its own edit
+/// ([`Record::push_edit`]). A script past it is stopped as one past any other budget is, and none
+/// of its edits is made: a part of them would leave the form in a state the script never stated
+/// (ADRs 9885, 9954).
+///
+/// Half the items the wire reads of one list, so a run inside it always crosses.
+const MAX_EDITS: u32 = 1 << 15;
+
+/// Most bytes the edits of one run hold together, counted as [`held_bytes`] counts them.
+///
+/// The realm's table holds a second copy of what each edit wrote and the reply a third, in a
+/// worker confined to 96 MiB of address space with the engine inside it. Past this a run would end
+/// by losing its worker, which names no cause; a value of eight mebibytes is already past what a
+/// run can tell a worker of (ADR 9954).
+const MAX_EDIT_BYTES: usize = 8 << 20;
 
 /// The stack a realm's thread runs on.
 ///
@@ -135,8 +150,8 @@ pub struct Realm {
     utc_offset_seconds: Rc<Cell<i32>>,
     /// The budget every run is held to.
     budget: Budget,
-    /// How long the current run's question waited on its answer.
-    waited: Rc<Cell<Duration>>,
+    /// What the natives of the current run tell the loop that polls it.
+    pace: Rc<Pace>,
     /// The jobs the context has enqueued, run after each script (ADR 4517).
     jobs: Rc<jobs::Jobs>,
 }
@@ -186,8 +201,8 @@ impl Realm {
         // instructions, it is a second recursive walk over what a hostile script nests, and what it
         // buys — folding a chain of constants — is a case no form's script is.
         context.set_optimizer_options(OptimizerOptions::empty());
-        let waited = Rc::new(Cell::new(Duration::ZERO));
-        context.insert_data(State::new(budget, asker, Rc::clone(&waited)));
+        let pace = Rc::new(Pace::default());
+        context.insert_data(State::new(budget, asker, Rc::clone(&pace)));
         bridge::install(&mut context)
             .map_err(|error| format!("the host object model could not be installed: {error}"))?;
         Ok(Self {
@@ -195,7 +210,7 @@ impl Realm {
             clock,
             utc_offset_seconds,
             budget,
-            waited,
+            pace,
             jobs,
         })
     }
@@ -227,14 +242,14 @@ impl Realm {
             Ok(script) => script,
             Err(error) => return Outcome::unchanged(Ending::Unparsed(error.to_string())),
         };
-        self.waited.set(Duration::ZERO);
+        self.pace.begin();
         self.jobs.clear();
         let started = Instant::now();
         let mut ending = evaluate(
             &script,
             &mut self.context,
             &self.budget,
-            &self.waited,
+            &self.pace,
             started,
         );
         // ECMA-262 section 8.4: what the script enqueued is performed once no execution context
@@ -246,7 +261,7 @@ impl Realm {
                 &mut self.context,
                 &self.budget,
                 started,
-                &self.waited,
+                &self.pace,
             );
             State::with(&self.context, |record| {
                 for note in &notes {
@@ -282,7 +297,11 @@ impl Realm {
             refusals: recorded.refusals,
             log: recorded.log,
             notes,
-            edits: if kept { recorded.edits } else { Vec::new() },
+            edits: if kept {
+                recorded.edits.into_values().collect()
+            } else {
+                Vec::new()
+            },
             ..Outcome::unchanged(Ending::Finished)
         };
         if kept {
@@ -334,7 +353,7 @@ fn evaluate(
     script: &Script,
     context: &mut Context,
     budget: &Budget,
-    waited: &Cell<Duration>,
+    pace: &Pace,
     started: Instant,
 ) -> Ending {
     let mut spent = 0_u64;
@@ -345,12 +364,15 @@ fn evaluate(
             Poll::Ready(Ok(_)) => return Ending::Finished,
             Poll::Ready(Err(error)) => return ending_of(&error, budget),
             Poll::Pending => {
+                if let Some(exceeded) = pace.over() {
+                    return Ending::Exceeded(exceeded);
+                }
                 spent = spent.saturating_add(u64::from(SLICE));
                 if spent > budget.steps {
                     return Ending::Exceeded(Exceeded::Steps(budget.steps));
                 }
                 // The time a question waited on a person is not the script's (ADR 1627).
-                if started.elapsed().saturating_sub(waited.get()) > budget.wall {
+                if started.elapsed().saturating_sub(pace.waited()) > budget.wall {
                     return Ending::Exceeded(Exceeded::Wall(budget.wall));
                 }
             }
@@ -386,6 +408,35 @@ fn thrown(text: &str) -> String {
     text.chars().take(MAX_LOG_CHARACTERS).collect()
 }
 
+/// What the loop that polls a run's evaluation is told by the natives the run calls: the loop's
+/// evaluation holds the context, so it cannot read the record itself.
+#[derive(Debug, Default)]
+struct Pace {
+    /// How long the run's question waited on its answer.
+    waited: Cell<Duration>,
+    /// The budget a native found the run past. The run ends with its slice: the script reads
+    /// nothing of it, so a `catch` cannot take it for an exception of its own.
+    over: Cell<Option<Exceeded>>,
+}
+
+impl Pace {
+    /// A run begins: nothing waited, no budget passed.
+    fn begin(&self) {
+        self.waited.set(Duration::ZERO);
+        self.over.set(None);
+    }
+
+    /// How long the run's question waited.
+    fn waited(&self) -> Duration {
+        self.waited.get()
+    }
+
+    /// The budget the run is past, where it is past one.
+    fn over(&self) -> Option<Exceeded> {
+        self.over.get()
+    }
+}
+
 /// What a realm keeps in its context's host data: the fields as it was last told of them, and
 /// what the current run records.
 #[derive(Debug)]
@@ -397,9 +448,8 @@ pub(crate) struct State {
     record: RefCell<Record>,
     /// Where the realm's questions are put.
     asker: Rc<dyn Asker>,
-    /// How long the current run's question waited on its answer, read by the poll loop that holds
-    /// the context while the script runs.
-    waited: Rc<Cell<Duration>>,
+    /// What the poll loop reads while the script runs.
+    pace: Rc<Pace>,
 }
 
 /// The document as a realm knows it.
@@ -449,18 +499,103 @@ pub(crate) fn index_of<T>(
     places
 }
 
-/// The field `edit` changes and nothing else, where it is one field's own change.
-fn changed_field(edit: &ScriptEdit) -> Option<&str> {
-    match edit {
-        ScriptEdit::Value { field, .. }
-        | ScriptEdit::Property { field, .. }
-        | ScriptEdit::Choose { field, .. } => Some(field),
-        _ => None,
+/// The one thing an edit changes.
+#[derive(Debug, PartialEq, Eq, Hash)]
+enum Changed {
+    /// A field, by its name.
+    Field(String),
+    /// An optional content group switched on or off, by its object number and generation: the two
+    /// are not one change, since switching it on switches off the others of its radio-button
+    /// collection (ISO 32000-2 §8.11.4.3, Table 99's `/RBGroups`) and switching it off does not
+    /// switch them on again.
+    Layer(u32, u16, bool),
+    /// An annotation, likewise.
+    Annotation(u32, u16),
+}
+
+impl Changed {
+    /// What `edit` changes, where it changes one thing and nothing else.
+    fn by(edit: &ScriptEdit) -> Option<Self> {
+        match edit {
+            ScriptEdit::Value { field, .. }
+            | ScriptEdit::Property { field, .. }
+            | ScriptEdit::Choose { field, .. } => Some(Self::Field(field.clone())),
+            ScriptEdit::Layer {
+                number,
+                generation,
+                on,
+            } => Some(Self::Layer(*number, *generation, *on)),
+            ScriptEdit::Annotation {
+                number, generation, ..
+            } => Some(Self::Annotation(*number, *generation)),
+            _ => None,
+        }
     }
 }
 
-/// Whether `edit`, made straight after `earlier` on one field, leaves nothing of it: the same
-/// value, selection or property of the same widgets written again.
+/// The bytes an edit holds: its own size, and the text and lists it owns.
+fn held_bytes(edit: &ScriptEdit) -> usize {
+    let property = |property: &Property| match property {
+        Property::Caption(_, caption) => caption.len(),
+        Property::TextFont(font) => font.base.len(),
+        Property::Options(options) => options.iter().fold(0_usize, |held, option| {
+            held.saturating_add(size_of::<Choice>())
+                .saturating_add(option.label.len())
+                .saturating_add(option.export.as_ref().map_or(0, String::len))
+        }),
+        _ => 0,
+    };
+    let names = |names: &[String]| {
+        names.iter().fold(0_usize, |held, name| {
+            held.saturating_add(size_of::<String>())
+                .saturating_add(name.len())
+        })
+    };
+    let owned = match edit {
+        ScriptEdit::Value { field, value } => field.len().saturating_add(value.len()),
+        ScriptEdit::Property {
+            field,
+            property: set,
+            ..
+        } => field.len().saturating_add(property(set)),
+        ScriptEdit::Choose { field, indices } => {
+            field.len().saturating_add(size_of_val(indices.as_slice()))
+        }
+        ScriptEdit::Annotation {
+            change: AnnotationChange::Contents(text),
+            ..
+        } => text.len(),
+        ScriptEdit::Reset { fields } => names(fields),
+        ScriptEdit::Focus { field, .. } => field.len(),
+        ScriptEdit::Timer { script, .. } => script.len(),
+        ScriptEdit::Destination { name } => name.len(),
+        ScriptEdit::Launch { url } => url.len(),
+        ScriptEdit::Submit {
+            url,
+            fields,
+            charset,
+            ..
+        } => url
+            .len()
+            .saturating_add(fields.as_deref().map_or(0, names))
+            .saturating_add(charset.as_ref().map_or(0, String::len)),
+        ScriptEdit::Annotation { .. }
+        | ScriptEdit::Layer { .. }
+        | ScriptEdit::Calculate
+        | ScriptEdit::GoTo { .. }
+        | ScriptEdit::ClearTimer { .. }
+        | ScriptEdit::Beep { .. }
+        | ScriptEdit::Calculation { .. }
+        | ScriptEdit::View { .. }
+        | ScriptEdit::Console(_)
+        | ScriptEdit::Bookmark { .. } => 0,
+    };
+    size_of::<ScriptEdit>().saturating_add(owned)
+}
+
+/// Whether `edit`, made straight after `earlier` on one thing, leaves nothing of it: the same
+/// value, selection or property of the same widgets, or the same property of an annotation written
+/// again. A layer's switch is [`Record::forget_switches`]'s.
 fn rewrites(edit: &ScriptEdit, earlier: &ScriptEdit) -> bool {
     match (edit, earlier) {
         (ScriptEdit::Value { .. }, ScriptEdit::Value { .. })
@@ -475,6 +610,12 @@ fn rewrites(edit: &ScriptEdit, earlier: &ScriptEdit) -> bool {
                 ..
             },
         ) => widget == earlier_widget && property.replaces(earlier),
+        (
+            ScriptEdit::Annotation { change, .. },
+            ScriptEdit::Annotation {
+                change: earlier, ..
+            },
+        ) => std::mem::discriminant(change) == std::mem::discriminant(earlier),
         _ => false,
     }
 }
@@ -492,11 +633,16 @@ pub(crate) struct Record {
     pub(crate) refusals: Vec<Refusal>,
     /// `console.println`'s lines, and the library's messages.
     pub(crate) log: Vec<String>,
-    /// Every change the script made to a field, in order.
-    pub(crate) edits: Vec<ScriptEdit>,
-    /// The place in [`Self::edits`] of each field's last change since the last edit that is no
-    /// field's own, so that a repeated write replaces it where it stands.
-    latest: HashMap<String, usize>,
+    /// Every change the script made, by its place in their order. A place a later switch of the
+    /// same layer took away stays empty.
+    pub(crate) edits: BTreeMap<usize, ScriptEdit>,
+    /// The place the next change takes.
+    next_place: usize,
+    /// What [`Self::edits`] hold, by [`held_bytes`].
+    edit_bytes: usize,
+    /// The place in [`Self::edits`] of each thing's last change since the last edit that is no one
+    /// thing's own, so that a repeated write replaces it where it stands.
+    latest: HashMap<Changed, usize>,
     /// The fields' states before the run's first edit of each, so that a run a budget stops leaves
     /// the realm's table as it found it.
     touched: BTreeMap<String, FieldState>,
@@ -527,7 +673,7 @@ pub(crate) struct Record {
 
 impl State {
     /// An empty table and record, and the realm's asker.
-    fn new(budget: Budget, asker: Rc<dyn Asker>, waited: Rc<Cell<Duration>>) -> Self {
+    fn new(budget: Budget, asker: Rc<dyn Asker>, pace: Rc<Pace>) -> Self {
         Self {
             table: RefCell::new(Table::default()),
             record: RefCell::new(Record {
@@ -535,14 +681,15 @@ impl State {
                 ..Record::default()
             }),
             asker,
-            waited,
+            pace,
         }
     }
 
     /// Adds to the time the current run's question waited.
     pub(crate) fn waited(context: &Context, waited: Duration) {
         if let Some(state) = context.get_data::<Self>() {
-            state.waited.set(state.waited.get().saturating_add(waited));
+            let already = state.pace.waited.get();
+            state.pace.waited.set(already.saturating_add(waited));
         }
     }
 
@@ -630,11 +777,14 @@ impl State {
         }
     }
 
-    /// Runs `with` on the record, if the context holds one.
+    /// Runs `with` on the record, if the context holds one, and tells the poll loop where the
+    /// record then says the run is past a budget.
     pub(crate) fn with<T>(context: &Context, with: impl FnOnce(&mut Record) -> T) -> Option<T> {
         let state = context.get_data::<Self>()?;
         let mut record = state.record.try_borrow_mut().ok()?;
-        Some(with(&mut record))
+        let answer = with(&mut record);
+        state.pace.over.set(record.exceeded);
+        Some(answer)
     }
 
     /// Runs `with` on the table, if the context holds one.
@@ -644,34 +794,31 @@ impl State {
         Some(with(&mut table))
     }
 
-    /// Changes one field in the table through `change` and records the edit — the state before the
-    /// run's first change of it kept, so that a run a budget stops can be undone.
-    ///
-    /// `false` where the realm knows no such field.
-    pub(crate) fn edit(
-        context: &Context,
-        name: &str,
-        edit: ScriptEdit,
-        change: impl FnOnce(&mut FieldState),
-    ) -> bool {
+    /// Makes `edit` in one field of the table ([`change_field`]) and records it — the state before
+    /// the run's first change of it kept, so that a run a budget stops can be undone. A field the
+    /// realm does not know, and a run already past a budget, are left alone.
+    pub(crate) fn edit(context: &Context, name: &str, edit: ScriptEdit) {
         let Some(state) = context.get_data::<Self>() else {
-            return false;
+            return;
         };
         let (Ok(mut record), Ok(mut table)) =
             (state.record.try_borrow_mut(), state.table.try_borrow_mut())
         else {
-            return false;
+            return;
         };
+        if record.exceeded.is_some() {
+            return;
+        }
         let Some(field) = table.fields.get_mut(name) else {
-            return false;
+            return;
         };
         record
             .touched
             .entry(name.to_owned())
             .or_insert_with(|| field.clone());
-        change(field);
+        change_field(field, &edit);
         record.push_edit(edit);
-        true
+        state.pace.over.set(record.exceeded);
     }
 
     /// Records an edit that changes no field the table holds — a reset, a recalculation.
@@ -727,32 +874,78 @@ impl Record {
         self.log.clear();
     }
 
-    /// Records an edit, or stops the run on [`Exceeded::Edits`] where it holds [`MAX_EDITS`].
+    /// Records an edit, or stops the run on [`Exceeded::Edits`] where it holds [`MAX_EDITS`] and
+    /// on [`Exceeded::EditBytes`] where its edits would hold more than [`MAX_EDIT_BYTES`].
     ///
-    /// A write of the value or the property a field's own last edit wrote replaces that edit:
-    /// nothing between them read it but the script, whose table holds what each write left. An
-    /// edit that is no field's own — a reset, a submission — may read every field, so no write
-    /// after it replaces one before it.
+    /// A write of what the last edit of the same field or annotation wrote replaces that edit, and
+    /// a switch of a layer the earlier ones it undoes ([`Self::forget_switches`]): nothing between them read it but the script, whose table holds what each write left.
+    /// An edit that is no one thing's own — a reset, a submission — may read every field, so no
+    /// write after it replaces one before it.
     pub(crate) fn push_edit(&mut self, edit: ScriptEdit) {
-        let place = self.edits.len();
-        match changed_field(&edit) {
-            Some(field) => {
+        if self.exceeded.is_some() {
+            return;
+        }
+        let bytes = held_bytes(&edit);
+        let place = self.next_place;
+        self.forget_switches(&edit);
+        match Changed::by(&edit) {
+            Some(changed) => {
                 let last = self
                     .latest
-                    .get(field)
-                    .and_then(|at| self.edits.get_mut(*at));
+                    .get(&changed)
+                    .and_then(|at| self.edits.get_mut(at));
                 if let Some(last) = last.filter(|last| rewrites(&edit, last)) {
+                    self.edit_bytes = self
+                        .edit_bytes
+                        .saturating_sub(held_bytes(last))
+                        .saturating_add(bytes);
                     *last = edit;
+                    self.hold_the_bytes();
                     return;
                 }
-                self.latest.insert(field.to_owned(), place);
+                self.latest.insert(changed, place);
             }
             None => self.latest.clear(),
         }
-        if u32::try_from(place).is_ok_and(|held| held < MAX_EDITS) {
-            self.edits.push(edit);
+        if u32::try_from(self.edits.len()).is_ok_and(|held| held < MAX_EDITS) {
+            self.edits.insert(place, edit);
+            self.next_place = place.saturating_add(1);
+            self.edit_bytes = self.edit_bytes.saturating_add(bytes);
+            self.hold_the_bytes();
         } else {
-            self.exceeded.get_or_insert(Exceeded::Edits(MAX_EDITS));
+            self.exceeded = Some(Exceeded::Edits(MAX_EDITS));
+        }
+    }
+
+    /// Takes away the earlier switches of a layer that `edit`, a switch of it, leaves nothing of: a
+    /// layer switched on writes every state an earlier switch of it wrote, its radio-button
+    /// collection's included, and one switched off writes only its own. The new switch takes a place
+    /// of its own at the end, after the switches of other layers it follows.
+    fn forget_switches(&mut self, edit: &ScriptEdit) {
+        let ScriptEdit::Layer {
+            number,
+            generation,
+            on,
+        } = edit
+        else {
+            return;
+        };
+        let undone: &[bool] = if *on { &[true, false] } else { &[false] };
+        for was in undone {
+            let earlier = self
+                .latest
+                .remove(&Changed::Layer(*number, *generation, *was));
+            if let Some(gone) = earlier.and_then(|place| self.edits.remove(&place)) {
+                self.edit_bytes = self.edit_bytes.saturating_sub(held_bytes(&gone));
+            }
+        }
+    }
+
+    /// Stops the run where its edits hold more than [`MAX_EDIT_BYTES`].
+    fn hold_the_bytes(&mut self) {
+        if self.edit_bytes > MAX_EDIT_BYTES {
+            let limit = u64::try_from(MAX_EDIT_BYTES).unwrap_or(u64::MAX);
+            self.exceeded = Some(Exceeded::EditBytes(limit));
         }
     }
 

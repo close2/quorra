@@ -1081,3 +1081,24 @@ fn a_shared_class_is_named_once_an_element_and_a_long_list_is_counted() {
         );
     }
 }
+
+/// Table 384's `/Short` "\[c]ontains a short form of the content of a TH structure element's
+/// content", which describes what the region took as `/Summary` does.
+#[test]
+fn the_short_form_of_a_header_cell_is_taken() {
+    let mut objects = fixture_objects("name");
+    objects[23] = objects[23].replace("/Summary (doc-summary", "/Short (doc-short");
+    let (report, out) = redact(assemble(&objects, "/Info 27 0 R"));
+    assert!(
+        !out.windows(9).any(|held| held == b"doc-short"),
+        "the output holds the short form"
+    );
+    assert!(
+        report
+            .departures
+            .iter()
+            .any(|departure| departure.detail.contains("/A /Short")),
+        "{:#?}",
+        report.departures
+    );
+}

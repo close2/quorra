@@ -329,6 +329,52 @@ fn located(page: &AppliedPage) -> impl Iterator<Item = ObjectId> + '_ {
         })
 }
 
+/// The shadings and patterns `page` destroyed located data of in a copy, whose originals no page
+/// replaced in their own place: each keeps what lies under the region, and is named for the
+/// warning that says so (ADR 9956).
+///
+/// An original this page restates with its own resources goes with them, and is not one.
+pub(super) fn kept(
+    document: &Document,
+    applied: &[AppliedPage],
+    page: &AppliedPage,
+    counts: &HashMap<u32, usize>,
+) -> Vec<String> {
+    let mut named: Vec<String> = page
+        .names
+        .located
+        .iter()
+        .filter(|(_, built)| matches!(built, Built::New(_)))
+        .filter_map(|(key, _)| match key {
+            Key::Object(id) => {
+                let replaced = applied
+                    .iter()
+                    .any(|page| page.located_in_place.contains(id));
+                (!replaced).then(|| format!("the shading or pattern object {}", id.number))
+            }
+            Key::Direct { name, .. } => {
+                let is_kept = page.names.still_shown.contains(key)
+                    || direct_entry(document, page, key, counts).is_some_and(|found| {
+                        !applied.iter().any(|page| {
+                            page.direct_in_place.iter().any(|replaced| {
+                                replaced.holder == found.holder && replaced.path == found.path
+                            })
+                        })
+                    });
+                is_kept.then(|| {
+                    format!(
+                        "the shading or pattern named /{}",
+                        String::from_utf8_lossy(name)
+                    )
+                })
+            }
+            Key::Group(_) => None,
+        })
+        .collect();
+    named.sort_unstable();
+    named
+}
+
 /// Which of `candidates` and of `directs` something the output still draws reaches; every one of
 /// them where the search passed its bound.
 fn drawn(
@@ -495,7 +541,18 @@ impl Search<'_> {
                 self.mark_direct(value, copies);
                 self.reach_entries(dict, copies, next, seen);
             }
-            Object::Stream(stream) => self.reach_entries(&stream.dict, copies, next, seen),
+            Object::Stream(stream) => {
+                // No removal rewrites a tiling pattern's cell (§8.7.3.1; [`super::tiling`]), so it
+                // draws the producer's objects on a page that names copies of them too.
+                let tiling = self
+                    .document
+                    .get_key(&stream.dict, "PatternType")
+                    .as_integer()
+                    == Some(1);
+                let none = Own::default();
+                let copies = if tiling { &none } else { copies };
+                self.reach_entries(&stream.dict, copies, next, seen);
+            }
             _ => {}
         }
     }

@@ -1002,8 +1002,11 @@ impl<H: Host> Evaluator<'_, H> {
             ));
         };
         let value = match argument {
-            // Page 1068: an `[*]` accessor is a set, which a function not named on page 1067 takes
-            // as an error exception however many occurrences it has; `Self::value` raises it.
+            // An `[*]` accessor is a set. Page 1068 has most functions but page 1067's take one as
+            // an error exception, where the description of the argument "stipulates that it must
+            // be a single value"; page 1117 stipulates nothing of this function's. That it is an
+            // error here too, however many occurrences there are, is this reader's choice, and
+            // `Self::value` raises it.
             Expr::Accessor(accessor)
                 if accessor.steps.iter().any(|step| step.index == Index::Every) =>
             {

@@ -13,7 +13,6 @@ use pdf_syntax::ObjectId;
 use pdf_syntax::object::{Dictionary, Name, Object};
 use std::sync::Arc;
 
-use super::located::Category;
 use super::{
     ArrayElement, Codes, CompositeCodes, Operand, Type3Marks, Walk, bbox_of_points, linear,
     mapping, narrow, numbers, overlaps, plain_numbers, split_codes, write_number, write_pdf_string,
@@ -33,8 +32,10 @@ pub(super) enum FontKey {
 /// §9.3.6 Table 104's modes that fill the glyphs, and those that stroke them.
 const FILLING_MODES: [f64; 4] = [0.0, 2.0, 4.0, 6.0];
 const STROKING_MODES: [f64; 4] = [1.0, 2.0, 5.0, 6.0];
+/// §9.3.6's modes in which a Type 3 font's glyph descriptions are not rendered.
+const UNSEEN_MODES: [f64; 2] = [3.0, 7.0];
 /// §9.3.6 Table 104's modes that add the glyphs to the path for clipping.
-const CLIPPING_MODES: [f64; 4] = [4.0, 5.0, 6.0, 7.0];
+pub(super) const CLIPPING_MODES: [f64; 4] = [4.0, 5.0, 6.0, 7.0];
 
 impl Walk<'_> {
     /// `Tf`: reads the font and settles how many bytes one of its codes is (§9.6, §9.7.5).
@@ -65,20 +66,34 @@ impl Walk<'_> {
         Ok(())
     }
 
+    /// Whether the glyphs of the current font show the fill colour, and whether the stroking one.
+    ///
+    /// Table 104's mode says so of an outline. §9.3.6 has a Type 3 font's text "rendered using the
+    /// glyph descriptions in the Type 3 font" in every mode but 3 and 7, and a description fills
+    /// and strokes as its own operators say, so there both are shown (ADR 9960).
+    fn glyphs_show(&self) -> (bool, bool) {
+        if matches!(self.codes, Some(Codes::Type3(_))) {
+            let is_seen = !UNSEEN_MODES.contains(&self.text_mode);
+            return (is_seen, is_seen);
+        }
+        (
+            FILLING_MODES.contains(&self.text_mode),
+            STROKING_MODES.contains(&self.text_mode),
+        )
+    }
+
     /// Removed glyphs drawn in a pattern colour showed the pattern's marks under the region, so
     /// the pattern is answered as a painted path's is (ADR 3963): a tiling pattern's cell is
     /// entered at the tiles the glyphs meet, or the page refused by name (ADR 3946), and a
     /// shading pattern's located data is destroyed (ADR 1363). `marks` is the removed glyphs'
-    /// box in the display list's space, widened by the line's reach where §9.3.6's mode strokes.
+    /// box in the display list's space, widened by the line's reach where §9.3.6's mode strokes; no
+    /// rectangle of it is certain to be painted, since a glyph is not one.
     fn removed_glyphs_painted(&mut self, marks: [f32; 4]) -> Result<(), String> {
-        if FILLING_MODES.contains(&self.text_mode)
-            && let Some(name) = self.graphics.fill_pattern.clone()
-        {
-            self.pattern_admits_a_cut(&name, marks)?;
+        let (fills, strokes) = self.glyphs_show();
+        if fills && let Some(selected) = self.graphics.fill_pattern.clone() {
+            self.pattern_admits_a_cut(&selected, marks, &[])?;
         }
-        if STROKING_MODES.contains(&self.text_mode)
-            && let Some(name) = self.graphics.stroke_pattern.clone()
-        {
+        if strokes && let Some(selected) = self.graphics.stroke_pattern.clone() {
             #[expect(
                 clippy::cast_possible_truncation,
                 reason = "a line width carried into device space is a page coordinate, inside f32"
@@ -90,26 +105,23 @@ impl Walk<'_> {
                 marks[2] + reach,
                 marks[3] + reach,
             ];
-            self.pattern_admits_a_cut(&name, widened)?;
+            self.pattern_admits_a_cut(&selected, widened, &[])?;
         }
         Ok(())
     }
 
     /// Records that a code was shown in the current font, inside a region or outside every one,
-    /// so that a font only the region used is known (2324-D11, ADR 3962).
-    fn shown_in_font(&mut self, inside: bool) {
+    /// so that a font only the region used is known (2324-D11, ADR 3962). `marks` is the code's box.
+    fn shown_in_font(&mut self, inside: bool, marks: [f32; 4]) {
         // A code kept outside every region shows the pattern its glyphs are painted in as the
         // producer wrote it (2391-Y05).
         if !inside {
-            if FILLING_MODES.contains(&self.text_mode)
-                && let Some(name) = self.graphics.fill_pattern.clone()
-            {
-                self.drawn_unasked(Category::Pattern, &name);
+            let (fills, strokes) = self.glyphs_show();
+            if fills && let Some(selected) = self.graphics.fill_pattern.clone() {
+                self.pattern_drawn_unasked(&selected, marks);
             }
-            if STROKING_MODES.contains(&self.text_mode)
-                && let Some(name) = self.graphics.stroke_pattern.clone()
-            {
-                self.drawn_unasked(Category::Pattern, &name);
+            if strokes && let Some(selected) = self.graphics.stroke_pattern.clone() {
+                self.pattern_drawn_unasked(&selected, marks);
             }
         }
         if let Some(font) = self.font {
@@ -440,7 +452,7 @@ impl Walk<'_> {
             let meets = self.regions.iter().any(|region| overlaps(*region, marks));
             let placed = self.code_index;
             self.code_index = self.code_index.saturating_add(1);
-            self.shown_in_font(meets);
+            self.shown_in_font(meets, marks);
             if meets {
                 removed_marks = Some(removed_marks.map_or(marks, |union| {
                     [
@@ -556,7 +568,7 @@ impl Walk<'_> {
                 .unwrap_or_default();
             let marks = self.code_box(&quad, codes, code)?;
             let meets = self.regions.iter().any(|region| overlaps(*region, marks));
-            self.shown_in_font(meets);
+            self.shown_in_font(meets, marks);
             met |= meets;
         }
         Ok(met)

@@ -65,6 +65,7 @@ mod script_unreachable;
 mod script_unread;
 mod sequence_budget;
 mod signature_field_lock_spec_audit;
+mod signature_field_value;
 mod signature_fields_spec_audit;
 mod signed_field_lock_shapes;
 mod submission;

@@ -789,15 +789,12 @@ fn set_caption(this: &JsValue, arguments: &[JsValue], context: &mut Context) -> 
                 context,
             ));
         }
-        let property = Property::Caption(face, caption.clone());
         let edit = ScriptEdit::Property {
             field: field.clone(),
             widget,
-            property: property.clone(),
+            property: Property::Caption(face, caption.clone()),
         };
-        State::edit(context, &field, edit, move |state| {
-            state.apply(widget, &property);
-        });
+        State::edit(context, &field, edit);
     }
     Ok(JsValue::undefined())
 }
@@ -1013,6 +1010,11 @@ fn response(_this: &JsValue, arguments: &[JsValue], context: &mut Context) -> Js
 /// dialogue answers and counts it (RFC 0008 section 6.8); either way the run says what was asked
 /// and what came back.
 fn put(question: &Question, context: &mut Context) -> Answer {
+    // A run past a budget is over but for the end of its slice, and none of its changes is made:
+    // the person's answer would change nothing, so they are not asked (ADR 9954).
+    if State::with(context, |record| record.exceeded.is_some()).unwrap_or(false) {
+        return question.dismissed();
+    }
     let first = State::with(context, |record| {
         if record.asked_once {
             record.unasked = record.unasked.saturating_add(1);

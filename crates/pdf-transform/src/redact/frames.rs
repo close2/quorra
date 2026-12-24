@@ -60,6 +60,7 @@ impl Walk<'_> {
                 // the square's box destroys every sample: the picture the image showed is gone,
                 // and what is drawn in its place is the redaction's mark (`marked`, ADR 4429).
                 self.took_whole(self.regions.iter().any(|region| holds(*region, placed)));
+                self.stencil_painted(dict, placed)?;
                 if !self.regions.iter().any(|region| overlaps(*region, placed)) {
                     // The image is nowhere near a redaction: it crosses the output untouched.
                     return Ok(());
@@ -159,7 +160,13 @@ impl Walk<'_> {
                     .as_name()
                     .is_some_and(|name| name.as_bytes() == b"Transparency")
             });
-        let saved = self.enter_frame(resources, matrix.then(self.ctm), Some(entered), group);
+        let placed = matrix.then(self.ctm);
+        // Table 93: the form is clipped to its `/BBox`.
+        let bounds = super::numbers(self.document, &stream.dict, "BBox")
+            .and_then(|bounds| <[f32; 4]>::try_from(bounds).ok());
+        let is_shown_whole = self.is_shown_whole(bounds, placed);
+        let saved = self.enter_frame(resources, placed, Some(entered), group);
+        self.enter_bounds(bounds, placed);
         // A mask's group is reached through an `/ExtGState` table, a graphics state dictionary and
         // a soft-mask dictionary, any of which another page may share, so what the group draws is
         // copied for this page as the group itself is.
@@ -193,6 +200,7 @@ impl Walk<'_> {
             // for byte, and so does the `Do` that draws it.
             return match form_id {
                 Some(id) if self.split.contains_key(&id) => {
+                    *self.missed_forms.entry(id).or_insert(false) |= is_shown_whole;
                     self.place_split(id, None, (entered, reached_from))
                 }
                 _ => Ok(()),
@@ -310,6 +318,7 @@ impl Walk<'_> {
         self.saved = saved.saved;
         self.current_state = saved.current_state;
         self.restore(saved.state);
+        self.answer_deferred();
         (edits, states, (named, overrides, masks), resources)
     }
 

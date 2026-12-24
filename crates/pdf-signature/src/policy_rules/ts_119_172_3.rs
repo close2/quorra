@@ -56,7 +56,7 @@ use std::collections::BTreeSet;
 
 use std::borrow::Cow;
 
-use super::certification_path::{self, ListedTrustPoint, Path, Search, TrustPoint, TrustTrees};
+use super::certification_path::{self, ListedTrustPoint, Path, TrustPoint, TrustTrees};
 use super::duration::Duration;
 use super::revocation_checks::{self, Freshness};
 use super::signer_attributes::{self, Accepted, Mandated, SetConstraints};
@@ -1760,10 +1760,10 @@ pub(super) fn judge_rules(
     out: &mut Vec<Finding>,
 ) {
     let stated = stated_commitment_type(cms);
-    // The signing-certificate rule that applies is searched once, and every path-dependent
-    // constraint — its own full-path requirement and clause 4.29's usages along the path — reads
-    // that one path (ADR 2714).
-    let search = rules
+    // Each signing-certificate rule that applies is judged on a path to its own trust points; where
+    // they name the same ones, that is one search. Clause 4.29's usages along the path read the
+    // first rule's (ADR 2714).
+    let trusted = rules
         .iter()
         .filter(|scoped| !matches!(scoped.scope, Some(Scope::Generation | Scope::Augmentation)))
         .flat_map(|scoped| match &scoped.rule {
@@ -1774,15 +1774,14 @@ pub(super) fn judge_rules(
                 .flat_map(|rule| &rule.rules)
                 .collect(),
         })
-        .find_map(|rule| match rule {
-            BasicRule::SigningCertificate { trust, .. } => Some(trust),
+        .filter_map(|rule| match rule {
+            BasicRule::SigningCertificate { trust, .. } => Some(&trust.trees),
             _ => None,
-        })
-        .map(|trust| certification_path::search(&trust.trees, cms, facts));
-    let search = search.as_ref();
+        });
+    let signers = certification_path::Signers::search(trusted, cms, facts);
     let authorities = certification_path::Authorities::default();
     let paths = Paths {
-        signer: search,
+        signers: &signers,
         authorities: &authorities,
     };
     for scoped in rules {
@@ -1799,6 +1798,13 @@ pub(super) fn judge_rules(
         }
         match &scoped.rule {
             PolicyRule::Basic(rule) => judge(rule, cms, facts, paths, out),
+            // Which of the rules applies is not known where the attributes were read only in part.
+            PolicyRule::Commitments(_) if stated.is_none() && cms.attributes_truncated => {
+                out.push(Finding {
+                    verdict: Verdict::NotEvaluated,
+                    constraint: super::Constraint::CommitmentType { stated: None },
+                });
+            }
             PolicyRule::Commitments(rules) => {
                 for rule in rules.iter().filter(|rule| rule.applies(stated)) {
                     for basic in &rule.rules {
@@ -1825,10 +1831,10 @@ fn owned(list: &[&str]) -> Vec<String> {
     list.iter().map(|entry| (*entry).to_owned()).collect()
 }
 
-/// The signer's path, searched once, and the bounded searches for time-stamping authorities' paths.
+/// The bounded searches for the signer's path, and the bounded searches for time-stamping authorities' paths.
 #[derive(Debug, Clone, Copy)]
 struct Paths<'s> {
-    signer: Option<&'s Search>,
+    signers: &'s certification_path::Signers<'s>,
     authorities: &'s certification_path::Authorities,
 }
 
@@ -1840,8 +1846,10 @@ fn judge(
     paths: Paths<'_>,
     out: &mut Vec<Finding>,
 ) {
-    let search = paths.signer;
-    let path = search.and_then(|search| search.path.as_ref());
+    let path = paths
+        .signers
+        .first()
+        .and_then(|search| search.path.as_ref());
     match rule {
         BasicRule::DataToBeSigned(rules) => {
             // §12.8.1: the byte range a signature digests is a range of the PDF file, so the one
@@ -1883,7 +1891,7 @@ fn judge(
             out.push(component(Verdict::NotEvaluated, Constraint::Augmentation));
         }
         BasicRule::SigningCertificate { trust, info } => {
-            judge_signing_certificate(trust, *info, cms, facts, search, out);
+            judge_signing_certificate(trust, *info, cms, facts, paths.signers, out);
         }
         BasicRule::TimeEvidences(rules) => {
             for rule in rules {
@@ -1895,11 +1903,14 @@ fn judge(
                 let carried = [cms::ID_AA_ETS_SIGNER_ATTR_V2, cms::ID_AA_ETS_SIGNER_ATTR]
                     .iter()
                     .any(|oid| cms.has_signed_attribute(oid));
-                out.push(component(verdict(!carried), Constraint::NoSignerAttributes));
+                out.push(component(
+                    super::attribute_verdict(cms, carried, false),
+                    Constraint::NoSignerAttributes,
+                ));
             }
             let context = signer_attributes::Context {
                 facts,
-                signer_path: paths.signer,
+                signer_path: paths.signers.first(),
                 signer_trees: None,
                 timing: timing(facts),
             };
@@ -1929,21 +1940,17 @@ fn judge(
     }
 }
 
-/// Clause 4.24 over the path the applicable signing-certificate rule's search found: its trust
+/// Clause 4.24 over the path the search for this rule's own trust points found: its trust
 /// conditions, its revocation trust, and `mandatedSigningCertInfo`.
 fn judge_signing_certificate(
     trust: &SignerTrust<'_>,
     info: Option<CertificateInfo>,
     cms: &SignedData<'_>,
     facts: &SignerFacts<'_>,
-    search: Option<&Search>,
+    signers: &certification_path::Signers<'_>,
     out: &mut Vec<Finding>,
 ) {
-    // The rule that applies was searched; a second signing-certificate rule in another
-    // place is said with that one's search, the trees being clause 4.24's one condition.
-    let searched = search
-        .cloned()
-        .unwrap_or_else(|| certification_path::search(&trust.trees, cms, facts));
+    let searched = signers.of(&trust.trees);
     super::trust_path_findings(
         SIGNING_CERT_TRUST,
         Some(&searched),
@@ -1955,9 +1962,10 @@ fn judge_signing_certificate(
     if let Some(info) = info {
         out.push(Finding {
             verdict: match info {
-                // A path is built over the certificates the signature carries alone.
-                CertificateInfo::FullPath if searched.path.is_some() => Verdict::Met,
-                CertificateInfo::FullPath => Verdict::NotEvaluated,
+                CertificateInfo::FullPath => searched
+                    .path
+                    .as_ref()
+                    .map_or(Verdict::NotEvaluated, |path| verdict(path.carried_by(cms))),
                 _ => verdict(facts.carries_signer_certificate),
             },
             constraint: super::Constraint::CertificateInfo(info),

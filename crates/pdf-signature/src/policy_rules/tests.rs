@@ -232,6 +232,26 @@ fn default_cms() -> SignedData<'static> {
     )
 }
 
+/// **The time a signature's timestamp states is nobody's until a host established the token**
+/// (finding 3270-C10; ADR 9963). The token is built by hand over this very signature, so its imprint
+/// covers it and no authority stands behind it: the attribute that carries it is unsigned, and
+/// whoever holds the file could have added it.
+#[test]
+fn a_covering_timestamp_nobody_established_is_no_signing_time() {
+    let token = cms::fixtures::timestamp_token(&Digest::Sha256.compute(&[&[0xDE, 0xAD][..]]));
+    let bytes = cms::fixtures::detached_with_signature_timestamp(&[0x00; 32], &token);
+    let cms = cms::signed_data(&bytes).expect("a SignedData");
+    let read = SignerFacts::of(&cms);
+    let time = read.signing_time.clone().expect("the token states a time");
+    assert_eq!(time.source, TimeSource::UnestablishedTimestamp);
+    assert_eq!(certification_path::instant(&read), None);
+    let told = read.stamped(Some(time.instant));
+    assert_eq!(
+        told.signing_time.map(|time| time.source),
+        Some(TimeSource::SignatureTimestamp)
+    );
+}
+
 #[test]
 fn a_policy_whose_signing_period_ended_before_the_signing_time_is_broken() {
     let octets = Fixture {
@@ -249,6 +269,26 @@ fn a_policy_whose_signing_period_ended_before_the_signing_time_is_broken() {
     assert_eq!(period(&early), [Verdict::Broken]);
     let unknown = findings(&document, &cms, &facts(None));
     assert_eq!(period(&unknown), [Verdict::NotEvaluated]);
+    // Finding 3270-C10: a token nobody established is a time anybody may have written, whichever
+    // side of the period it falls on.
+    for stated in ["20260301000000Z", "20260701000000Z"] {
+        let mut stranger = facts(Some(stated));
+        let time = stranger.signing_time.as_mut().expect("a stated time");
+        time.source = TimeSource::UnestablishedTimestamp;
+        let instant = time.instant;
+        assert_eq!(certification_path::instant(&stranger), None);
+        assert_eq!(
+            period(&findings(&document, &cms, &stranger)),
+            [Verdict::NotEvaluated]
+        );
+        let other = Instant::from_unix_seconds(instant.unix_seconds().saturating_add(1));
+        for not_this in [None, Some(other)] {
+            let judged = findings(&document, &cms, &stranger.clone().stamped(not_this));
+            assert_eq!(period(&judged), [Verdict::NotEvaluated]);
+        }
+        let judged = findings(&document, &cms, &stranger.stamped(Some(instant)));
+        assert_ne!(period(&judged), [Verdict::NotEvaluated]);
+    }
     let sentence = late[0].to_string();
     assert!(
         sentence.contains("20260601000000Z") && sentence.contains("broken"),
@@ -273,6 +313,17 @@ fn a_mandated_attribute_the_signer_left_out_is_broken_and_one_provided_is_met() 
     assert_eq!(
         verdict_of(&found, |c| matches!(c, Constraint::UnsignedAttribute(_))),
         [Verdict::Broken]
+    );
+    // Finding 3270-C14: the ones not found may be past the bound the attributes were read to.
+    let mut in_part = without;
+    in_part.attributes_truncated = true;
+    let found = findings(&document, &in_part, &facts(None));
+    assert_eq!(
+        verdict_of(&found, |c| matches!(
+            c,
+            Constraint::SignedAttribute(_) | Constraint::UnsignedAttribute(_)
+        )),
+        [Verdict::Met, Verdict::NotEvaluated, Verdict::NotEvaluated]
     );
     let with = signed_data(
         vec![cms::ID_CONTENT_TYPE, cms::ID_MESSAGE_DIGEST],
@@ -560,10 +611,10 @@ pub(super) fn policy<'a>(
             value,
         },
         qualifiers: Vec::new(),
-        store: Some(Store::Document {
+        store: Ok(Some(Store::Document {
             specification: Specification::Uri("urn:test".to_owned()),
             octets,
-        }),
+        })),
     }
 }
 

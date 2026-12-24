@@ -295,7 +295,7 @@ fn go_forward(_this: &JsValue, _arguments: &[JsValue], context: &mut Context) ->
 /// them all, at the place in the run's edits where the first was asked for.
 fn retrace(context: &Context, step: i32) {
     State::with(context, |record| {
-        if let Some(steps) = record.edits.iter_mut().find_map(|edit| match edit {
+        if let Some(steps) = record.edits.values_mut().find_map(|edit| match edit {
             ScriptEdit::View {
                 change: ViewChange::History(steps),
             } => Some(steps),
@@ -315,7 +315,7 @@ fn retrace(context: &Context, step: i32) {
 fn ask(context: &Context, change: ViewChange) {
     State::with(context, |record| {
         let kind = std::mem::discriminant(&change);
-        if let Some(earlier) = record.edits.iter_mut().find(|edit| {
+        if let Some(earlier) = record.edits.values_mut().find(|edit| {
             matches!(edit, ScriptEdit::View { change: held } if std::mem::discriminant(held) == kind)
         }) {
             *earlier = ScriptEdit::View { change };

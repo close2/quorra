@@ -50,10 +50,13 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use confined_transport::{Canceller, Host, TransportError};
+use pdf_model::aform::Trigger;
 use pdf_model::view::{
-    FieldState, Resumed, ScriptEdit, ScriptEvent, ScriptResult, ScriptRunner, ScriptSite,
+    DocumentState, FieldState, Resumed, ScriptEdit, ScriptEvent, ScriptResult, ScriptRunner,
+    ScriptSite,
 };
 use pdf_model::xfa::{FormAnswers, FormError, FormLanguage, Occurrence, Ran, Scalar, Step};
+use pdf_script::told::{change_document, change_field};
 use pdf_script::wire::encode_answer;
 use pdf_script::{Answer, Ending, Outcome, Question, Request};
 
@@ -272,11 +275,17 @@ struct State {
     /// The bytes [`Self::held_bytes`] counts for [`TIMER_SLOT`], which leave it with the next
     /// expression to cross.
     timer_bytes: usize,
-    /// Every field this runner has been told of, as last told, by name: what a new worker's realm
-    /// is told before its first run.
+    /// Every field this runner has been told of, by name, as last told and as the scripts held on
+    /// a person have left them since: what a new worker's realm is told before its first run, and
+    /// what a refused run's successor carries in its place (ADR 9953).
     fields: BTreeMap<String, FieldState>,
-    /// Whether the running worker has been told every field in [`Self::fields`].
+    /// Whether every field in [`Self::fields`] has been told to the running worker, or is in a run
+    /// already queued for it.
     told: bool,
+    /// The document as a whole, kept as [`Self::fields`] are.
+    document: Option<DocumentState>,
+    /// Whether [`Self::document`] has been told to the running worker, likewise.
+    document_told: DocumentTold,
     /// Whether the running worker replaced a lost one for a form run, which has no document-level
     /// script to restore it from: the next JavaScript trigger tells it what it holds
     /// ([`ScriptWorker::restore`]).
@@ -304,6 +313,72 @@ struct State {
     /// Set when the wait of a question a host took ran out and the runner answered it; taken by
     /// [`ScriptWorker::question_withdrawn`].
     withdrawn: bool,
+}
+
+/// What the running worker knows of the document as a whole.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum DocumentTold {
+    /// The next run is to carry it.
+    #[default]
+    Owed,
+    /// It has crossed, or is in a run already queued.
+    Told,
+    /// It is what took a run past [`MAX_RUN_BYTES`]. The runs after that one go without it until
+    /// the host tells of it again, since one that no message holds would stop every script of the
+    /// document (ADR 9953).
+    TooLong,
+}
+
+impl State {
+    /// `request` with what the worker is owed of the document added to it: the fields `changed`
+    /// names, or every field where the worker was never told or a run that carried some was
+    /// refused; and the document as a whole where that is owed.
+    fn tell(&mut self, request: &mut Request, changed: &[FieldState]) {
+        request.fields = if self.told {
+            // As they stand here, which is ahead of what the host told where a script held on a
+            // person finished since.
+            changed
+                .iter()
+                .filter_map(|field| self.fields.get(&field.name))
+                .cloned()
+                .collect()
+        } else {
+            self.told = true;
+            self.fields.values().cloned().collect()
+        };
+        if self.document_told == DocumentTold::Owed {
+            request.document.clone_from(&self.document);
+            self.document_told = DocumentTold::Told;
+        }
+    }
+
+    /// Records that a run which carried `fields` fields, and the document where `document`, did
+    /// not reach the realm: the next run carries both again.
+    fn owe(&mut self, fields: usize, document: bool) {
+        if fields > 0 {
+            self.told = false;
+        }
+        if document && self.document_told == DocumentTold::Told {
+            self.document_told = DocumentTold::Owed;
+        }
+    }
+
+    /// Hands what a run that did not reach the realm carried to the next one there is: the trigger
+    /// at the front of the queue, or, where none waits, whichever comes ([`Self::owe`]). A trigger
+    /// already queued was told only what changed after the refused one, so it would otherwise
+    /// calculate with what the refused one replaced (ADR 9953).
+    fn hand_on(&mut self, fields: usize, document: bool) {
+        let Some(next) = self.queued.front_mut() else {
+            self.owe(fields, document);
+            return;
+        };
+        if fields > 0 {
+            next.request.fields = self.fields.values().cloned().collect();
+        }
+        if document && next.request.document.is_none() && self.document_told == DocumentTold::Told {
+            next.request.document.clone_from(&self.document);
+        }
+    }
 }
 
 /// A script held in its worker on a person's answer.
@@ -416,14 +491,20 @@ impl ScriptWorker {
         self
     }
 
-    /// The request a run at this moment asks for, with the host's local offset at that moment.
+    /// The request a run at this moment asks for, with the host's local offset at that moment, and
+    /// nothing yet of the document's fields or state ([`State::tell`]).
     fn request_now(&self, event: &ScriptEvent<'_>) -> Request {
         let moment = now();
         let offset = self
             .local_offset
             .as_ref()
             .map_or(0, |offset| offset.at(moment));
-        Request::of(event, moment, offset)
+        let bare = ScriptEvent {
+            fields: &[],
+            document: None,
+            ..*event
+        };
+        Request::of(&bare, moment, offset)
     }
 
     /// The moment a question's wait is measured at.
@@ -490,6 +571,10 @@ impl ScriptWorker {
         for field in event.fields {
             state.fields.insert(field.name.clone(), field.clone());
         }
+        if let Some(document) = event.document {
+            state.document = Some(document.clone());
+            state.document_told = DocumentTold::Owed;
+        }
         if event.site == ScriptSite::Library
             && state.library.len() < MAX_LIBRARY
             && !state
@@ -505,6 +590,7 @@ impl ScriptWorker {
             return Err(vec![stopped.clone()]);
         }
         if event.script.len() > MAX_SCRIPT_BYTES {
+            state.owe(event.fields.len(), false);
             return Err(vec![format!(
                 "{subject} is not run: it is {} bytes, past the {MAX_SCRIPT_BYTES} a script \
                  worker is handed",
@@ -528,9 +614,7 @@ impl ScriptWorker {
         }
 
         let mut request = self.request_now(event);
-        if !state.told {
-            request.fields = state.fields.values().cloned().collect();
-        }
+        state.tell(&mut request, event.fields);
         match self.exchange(&mut state, event.site, &subject, request, &mut report) {
             Ok(Exchanged::Finished(mut outcome)) => {
                 if !report.is_empty() {
@@ -594,6 +678,9 @@ impl ScriptWorker {
                 state.timer = None;
                 state.timer_bytes = 0;
                 state.told = false;
+                if state.document_told == DocumentTold::Told {
+                    state.document_told = DocumentTold::Owed;
+                }
                 state.spawns = state.spawns.saturating_add(1);
                 Ok(state.spawns > 1)
             }
@@ -668,7 +755,7 @@ impl ScriptWorker {
                 Err(sentences) => return refused(sentences.join("; ")),
             }
         }
-        let site = ScriptSite::Field(pdf_model::aform::Trigger::Calculate);
+        let site = ScriptSite::Field(Trigger::Calculate);
         let run = FormRun {
             node: here,
             language,
@@ -752,18 +839,14 @@ impl ScriptWorker {
         subject: String,
     ) -> Result<Outcome, Vec<String>> {
         if state.queued.len() >= MAX_QUEUED {
+            state.owe(event.fields.len(), false);
             return Err(vec![format!(
                 "{subject} is not run: a script of this document waits on the person's answer \
                  and {MAX_QUEUED} triggers already wait behind it"
             )]);
         }
-        // The fields the host changed since it last told this runner of them, and no other: the
-        // realm's table is ahead of the host's in what the waiting script writes once answered, and
-        // a field sent again would put back what stood before it (ADR 9886).
         let mut request = self.request_now(event);
-        if !state.told {
-            request.fields = state.fields.values().cloned().collect();
-        }
+        state.tell(&mut request, event.fields);
         state.holding = true;
         let mut outcome = Outcome::unchanged(Ending::Finished);
         outcome.notes.push(format!(
@@ -926,7 +1009,7 @@ impl ScriptWorker {
         if let Some(note) = note {
             result.report.insert(0, note);
         }
-        carry(&mut state.queued, &result.edits);
+        carry(state, waiting.site, &waiting.field, &result);
         result.report.extend(report);
         state.resumed.push_back(Resumed {
             site: waiting.site,
@@ -976,7 +1059,7 @@ impl ScriptWorker {
             Ok(Exchanged::Finished(outcome)) => {
                 let mut result = outcome.result();
                 result.report.extend(report);
-                carry(&mut state.queued, &result.edits);
+                carry(state, site, &field, &result);
                 state.resumed.push_back(Resumed {
                     site,
                     field,
@@ -998,7 +1081,8 @@ impl ScriptWorker {
     }
 
     /// Tells a worker started after a loss what its realm held: every field, and every
-    /// document-level script run so far, each run again with its edits set aside.
+    /// document-level script run so far, each run again with its edits set aside; the trigger that
+    /// comes next tells every field and the document once more, over what those scripts wrote.
     fn restore(&self, state: &mut State, event: &ScriptEvent<'_>, report: &mut Vec<String>) {
         let library = state.library.clone();
         for (label, text) in library {
@@ -1025,11 +1109,7 @@ impl ScriptWorker {
                 key_down: false,
                 rich_value: String::new(),
             };
-            request.fields = if state.told {
-                Vec::new()
-            } else {
-                state.fields.values().cloned().collect()
-            };
+            state.tell(&mut request, &[]);
             let subject = format!("the document-level script {label}");
             let exchanged =
                 match self.exchange(state, ScriptSite::Library, &subject, request, report) {
@@ -1065,12 +1145,34 @@ impl ScriptWorker {
                 Err(()) => return,
             }
         }
+        // What a library writes when it runs, the realm makes in its own table over what it was
+        // told, and the person's changes since the first time it ran are the later ones.
+        state.owe(1, true);
+    }
+
+    /// [`Self::attempt`], and what a run that did not reach the realm carried handed to the next
+    /// ([`State::hand_on`]): the host counts each field as told once it has handed it over, and
+    /// does not tell it again (ADR 9953).
+    fn exchange(
+        &self,
+        state: &mut State,
+        site: ScriptSite,
+        subject: &str,
+        request: Request,
+        report: &mut Vec<String>,
+    ) -> Result<Exchanged, ()> {
+        let (fields, document) = (request.fields.len(), request.document.is_some());
+        let exchanged = self.attempt(state, site, subject, request, report);
+        if exchanged.is_err() {
+            state.hand_on(fields, document);
+        }
+        exchanged
     }
 
     /// Sends one request to the running worker under the deadline, the script crossing first where
     /// the worker does not hold it, and reads the outcome back; or records the loss and answers
     /// `Err` with the sentences in `report`.
-    fn exchange(
+    fn attempt(
         &self,
         state: &mut State,
         site: ScriptSite,
@@ -1106,8 +1208,7 @@ impl ScriptWorker {
             }
             (Some((index, text)), index)
         };
-        let told = !request.fields.is_empty() || state.fields.is_empty();
-        let run = Run {
+        let mut run = Run {
             new_script,
             script: index,
             request,
@@ -1120,6 +1221,14 @@ impl ScriptWorker {
                  worker reads",
                 bytes.len()
             ));
+            if run.request.document.take().is_some() && encode_run(&run).len() <= MAX_RUN_BYTES {
+                state.document_told = DocumentTold::TooLong;
+                report.push(
+                    "the document's annotations, layers and pages are too much for one run to \
+                     carry: until they are less, its scripts read them as they were last told"
+                        .to_owned(),
+                );
+            }
             return Err(());
         }
 
@@ -1138,9 +1247,6 @@ impl ScriptWorker {
                 state.held.insert(text, index);
                 state.next_index = state.next_index.saturating_add(1);
             }
-        }
-        if told {
-            state.told = true;
         }
         if let Some(spawn) = state.pending_spawn.take() {
             state.open_cost = Some(OpenCost {
@@ -1533,14 +1639,54 @@ impl ScriptRunner for ScriptWorker {
     }
 }
 
-/// Writes what a finished run changed over the fields the triggers queued behind it carry: each was
-/// told its fields before that run ended, and the run's write is the later one (ADR 9886).
+/// Writes what a finished run changed over the fields and the document the triggers queued behind
+/// it carry: each was told them before that run ended, and the run's write is the later one (ADR
+/// 9886). The runner's own record of both takes the same changes, since it is what a refused or a
+/// lost run's successor carries. Each change is made as the realm made it (`pdf_script::told`).
+///
+/// A calculation's answer is a change too, the host's to make of `event.value` once it takes the
+/// run: a calculation queued behind reads it, as it does where nothing asks a question. The realm
+/// does not hold it, so the next run tells it.
 ///
 /// A reset is not carried, since what it leaves is the document's default, which this side does not
 /// hold; the host tells of the reset fields with its next trigger.
-fn carry(queued: &mut VecDeque<Queued>, edits: &[ScriptEdit]) {
-    if queued.is_empty() {
+fn carry(state: &mut State, site: ScriptSite, field: &str, result: &ScriptResult) {
+    write_over(state, &result.edits);
+    let Some(value) = result
+        .value
+        .as_ref()
+        .filter(|_| result.rc && site == ScriptSite::Field(Trigger::Calculate))
+    else {
         return;
+    };
+    let answer = ScriptEdit::Value {
+        field: field.to_owned(),
+        value: value.clone(),
+    };
+    write_over(state, std::slice::from_ref(&answer));
+    match (state.queued.front_mut(), state.fields.get(field)) {
+        (Some(next), Some(calculated)) => {
+            let told = &mut next.request.fields;
+            if !told.iter().any(|held| held.name == field) {
+                told.push(calculated.clone());
+            }
+        }
+        (None, Some(_)) => state.told = false,
+        (_, None) => {}
+    }
+}
+
+/// Makes `edits` in every queued trigger's fields and document, and in the runner's record.
+fn write_over(state: &mut State, edits: &[ScriptEdit]) {
+    if edits.is_empty() {
+        return;
+    }
+    let documents = state
+        .queued
+        .iter_mut()
+        .filter_map(|queued| queued.request.document.as_mut());
+    for document in documents.chain(&mut state.document) {
+        change_document(document, edits);
     }
     let mut of_field: HashMap<&str, Vec<&ScriptEdit>> = HashMap::new();
     for edit in edits {
@@ -1551,20 +1697,14 @@ fn carry(queued: &mut VecDeque<Queued>, edits: &[ScriptEdit]) {
             of_field.entry(field).or_default().push(edit);
         }
     }
-    let fields = queued
+    let fields = state
+        .queued
         .iter_mut()
         .flat_map(|queued| &mut queued.request.fields);
-    for state in fields {
-        let made = of_field.get(state.name.as_str());
+    for field in fields.chain(state.fields.values_mut()) {
+        let made = of_field.get(field.name.as_str());
         for edit in made.into_iter().flatten() {
-            match edit {
-                ScriptEdit::Value { value, .. } => state.value.clone_from(value),
-                ScriptEdit::Property {
-                    widget, property, ..
-                } => state.apply(*widget, property),
-                ScriptEdit::Choose { indices, .. } => state.selected.clone_from(indices),
-                _ => {}
-            }
+            change_field(field, edit);
         }
     }
 }

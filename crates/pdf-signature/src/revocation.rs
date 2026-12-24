@@ -1984,10 +1984,30 @@ fn answer(
     // ADR 3939).
     let mut answers: Vec<(Instant, Revocation)> = Vec::new();
     for response in responses {
-        match from_response(subject, response, material, at, issuance) {
-            Ok(Some(answer)) => answers.push(answer),
-            Ok(None) => {}
-            Err(why) => note(why),
+        let mut about = response
+            .responses
+            .iter()
+            .filter(|single| names(single, subject))
+            .peekable();
+        if about.peek().is_none() {
+            continue;
+        }
+        // RFC 6960 section 4.2.2.2, criteria 2 and 3: the response must have been signed by the CA
+        // that issued the certificate in question, or by a certificate that CA issued which asserts
+        // `id-kp-OCSPSigning`. Criterion 1 — "a local configuration of OCSP signing authority" — is
+        // a host's input this program has no route for, the same shape as a trust anchor (ADR 1039).
+        // The signature is the response's, so it is verified once however many statuses it states.
+        if let Err(why) = authorised(subject, response, material) {
+            note(why);
+            continue;
+        }
+        // One response may state two statuses of one certificate, each with its own `thisUpdate`:
+        // each is an instance of its own.
+        for single in about {
+            match from_status(subject, response, single, at, issuance) {
+                Ok(answer) => answers.push(answer),
+                Err(why) => note(why),
+            }
         }
     }
     let mut coverage = Coverage::default();
@@ -2456,28 +2476,17 @@ fn issued_after_expiry(subject: &Subject<'_>, issued: Instant, kept_from: Option
     kept_from.is_none_or(|kept| kept.unix_seconds() > not_after.unix_seconds())
 }
 
-/// What one OCSP response says about one certificate, or `Ok(None)` where it says nothing.
-fn from_response(
+/// What `single`, one status of an authorised OCSP response that names the certificate, says of it,
+/// and when that was so.
+fn from_status(
     subject: &Subject<'_>,
     response: &BasicResponse<'_>,
-    material: &Material<'_>,
+    single: &SingleResponse<'_>,
     at: Instant,
     issuance: Issuance,
-) -> Result<Option<(Instant, Revocation)>, Undetermined> {
-    let Some(single) = response
-        .responses
-        .iter()
-        .find(|single| names(single, subject))
-    else {
-        return Ok(None);
-    };
-    // RFC 6960 section 4.2.2.2, criteria 2 and 3: the response must have been signed by the CA
-    // that issued the certificate in question, or by a certificate that CA issued which asserts
-    // `id-kp-OCSPSigning`. Criterion 1 — "a local configuration of OCSP signing authority" — is a
-    // host's input this program has no route for, the same shape as a trust anchor (ADR 1039).
-    authorised(subject, response, material)?;
+) -> Result<(Instant, Revocation), Undetermined> {
     match single.status {
-        CertStatus::Revoked { at: when, reason } => Ok(Some((
+        CertStatus::Revoked { at: when, reason } => Ok((
             single.this_update,
             Revocation::Revoked {
                 at: when,
@@ -2486,7 +2495,7 @@ fn from_response(
                 from: Evidence::OcspResponse,
                 position: subject.position,
             },
-        ))),
+        )),
         // Section 2.2: "unknown" indicates "that the responder doesn't know about the certificate
         // being requested", which is not a statement that it is good.
         CertStatus::Unknown => Err(Undetermined::NotCovered),
@@ -2529,13 +2538,13 @@ fn from_response(
                     }
                 }
             }
-            Ok(Some((
+            Ok((
                 single.this_update,
                 Revocation::Good {
                     from: Evidence::OcspResponse,
                     covered: 1,
                 },
-            )))
+            ))
         }
     }
 }
@@ -2572,10 +2581,12 @@ pub fn stated_retention(
     let mut stated = Vec::new();
     let mut why = Undetermined::NotCovered;
     for response in &material.responses {
+        // The latest of its statuses of the certificate, as the status itself is decided.
         let Some(single) = response
             .responses
             .iter()
-            .find(|single| names(single, subject))
+            .filter(|single| names(single, subject))
+            .max_by_key(|single| single.this_update.unix_seconds())
         else {
             continue;
         };

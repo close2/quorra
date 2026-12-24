@@ -59,6 +59,23 @@ impl Document {
         Some((found.generation, object))
     }
 
+    /// The object numbers this reader finds by the file's own headers because the table declared an
+    /// entry for them that was not read ([`XrefTable::declared_and_unread`]).
+    ///
+    /// No entry places them, so [`XrefTable::object_numbers`] does not yield them, and
+    /// [`Self::get`] answers them all the same. The file is scanned only where its table left an
+    /// entry unread.
+    #[must_use]
+    pub fn objects_without_an_entry(&self) -> Vec<u32> {
+        if !self.xref.left_entries_unread() {
+            return Vec::new();
+        }
+        self.object_headers()
+            .object_numbers()
+            .filter(|&number| self.xref.declared_and_unread(number))
+            .collect()
+    }
+
     /// The file's own object headers, scanned once and remembered.
     pub(super) fn object_headers(&self) -> Arc<XrefTable> {
         if let Some(headers) = read(&self.headers).as_ref() {

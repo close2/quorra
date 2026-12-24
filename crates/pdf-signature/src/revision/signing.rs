@@ -25,7 +25,7 @@ pub(super) struct Held {
     /// What it is.
     pub(super) value: Rc<Value>,
     /// The object its dictionary is, where it is one.
-    number: Option<u32>,
+    pub(super) number: Option<u32>,
 }
 
 /// What the dictionary that is an object of a state holds, `None` where it is no signature.

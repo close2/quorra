@@ -293,6 +293,12 @@ impl ViewState {
             //   widget, no value is substituted.
             .filter_map(|index| usize::try_from(*index).ok())
             .collect();
+        // A signature that bears the choice field's name takes no choice (§12.7.5.5, ADR 9960).
+        let widgets: Vec<ObjectId> = widgets
+            .iter()
+            .copied()
+            .filter(|widget| crate::view::fields::has_no_value(document, *widget).is_none())
+            .collect();
         let scripted = widgets
             .first()
             .map_or(&[][..], |widget| self.scripted(*widget));
@@ -305,7 +311,7 @@ impl ViewState {
             ));
             return false;
         };
-        for widget in widgets {
+        for widget in &widgets {
             self.reset.remove(widget);
             self.imported.remove(widget);
             self.edited.insert(*widget, entry.clone());

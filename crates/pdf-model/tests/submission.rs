@@ -1336,6 +1336,142 @@ fn only_a_file_select_control_takes_a_chosen_file() {
     assert!(view.chosen_file("name").is_none());
 }
 
+/// A runner whose one script, the document's open action, writes a value into the field it names.
+#[derive(Debug)]
+struct WritesOver(&'static str);
+
+impl pdf_model::view::ScriptRunner for WritesOver {
+    fn run(&self, event: &pdf_model::view::ScriptEvent<'_>) -> pdf_model::view::ScriptResult {
+        let edits = if event.site == pdf_model::view::ScriptSite::OpenAction {
+            vec![pdf_model::view::ScriptEdit::Value {
+                field: self.0.to_owned(),
+                value: "holiday.jpg".to_owned(),
+            }]
+        } else {
+            Vec::new()
+        };
+        pdf_model::view::ScriptResult {
+            rc: true,
+            value: None,
+            change: None,
+            edits,
+            report: Vec::new(),
+        }
+    }
+}
+
+/// The fixture with a script as its open action and each of `changes` made, its table written for
+/// the bytes that come of it.
+fn with_an_open_script(changes: &[(&str, &str)]) -> Document {
+    let whole = String::from_utf8_lossy(&form()).into_owned();
+    let body = whole
+        .strip_prefix("%PDF-1.7\n")
+        .and_then(|rest| rest.split_once("xref\n0 "))
+        .map(|(body, _)| body)
+        .expect("the fixture is a header, its objects and a table");
+    let action = (
+        "/Type /Catalog",
+        "/Type /Catalog /OpenAction << /S /JavaScript /JS (write) >>",
+    );
+    let mut body = body.to_owned();
+    for (from, to) in std::iter::once(&action).chain(changes) {
+        assert!(body.contains(from), "the fixture holds {from}");
+        body = body.replacen(from, to, 1);
+    }
+    Document::open(pdf_syntax::FileBytes::from(assembled(&body))).expect("the fixture parses")
+}
+
+/// §12.7.5.3: "the field's text represents the pathname of a file whose contents shall be submitted".
+/// Where a script writes over that text the file a person chose is no longer the one it names, so the
+/// file goes with it: the page would otherwise show one name and the submission carry another file.
+#[test]
+fn a_script_writing_over_a_chosen_files_pathname_forgets_the_file() {
+    let document = with_an_open_script(&[]);
+    let mut view = ViewState::of(&document);
+    view.choose_file(
+        &document,
+        "upload",
+        pdf_model::view::ChosenFile {
+            pathname: "/home/a/reader/passport.pdf".to_owned(),
+            media_type: None,
+            bytes: b"one,two\n".to_vec(),
+        },
+    );
+    let _ = view.commit_field(&document, "upload");
+    assert!(view.chosen_file("upload").is_some());
+    view.run_scripts_with(Some(std::sync::Arc::new(WritesOver("upload"))));
+    view.run_open_scripts(&document, 0);
+    assert!(view.chosen_file("upload").is_none());
+}
+
+/// Escape puts back the pathname the field showed before the file was chosen, so the file goes: the
+/// submission would otherwise carry a file the person took back.
+#[test]
+fn abandoning_a_chosen_file_forgets_the_file() {
+    let document = document();
+    let mut view = ViewState::of(&document);
+    view.choose_file(
+        &document,
+        "upload",
+        pdf_model::view::ChosenFile {
+            pathname: "/home/a/reader/passport.pdf".to_owned(),
+            media_type: None,
+            bytes: b"one,two\n".to_vec(),
+        },
+    );
+    assert!(view.abandon_typing(&document, "upload"));
+    assert!(view.chosen_file("upload").is_none());
+}
+
+/// A commit that leaves the pathname as it was leaves the file with it.
+#[test]
+fn committing_a_chosen_file_keeps_it() {
+    let document = document();
+    let mut view = ViewState::of(&document);
+    view.choose_file(
+        &document,
+        "upload",
+        pdf_model::view::ChosenFile {
+            pathname: "/home/a/reader/passport.pdf".to_owned(),
+            media_type: None,
+            bytes: b"one,two\n".to_vec(),
+        },
+    );
+    let _ = view.commit_field(&document, "upload");
+    assert!(view.chosen_file("upload").is_some());
+}
+
+/// §12.7.5.5 has a signature field's `/V` be the signature, and §12.7.5.2.2 says of a push button that
+/// "it shall not use the V and DV entries in the field dictionary". A script's text is written into
+/// neither: over a signature it would leave the saved file without one, and nothing would say so.
+#[test]
+fn a_script_s_text_is_written_over_no_signature_and_into_no_push_button() {
+    let document = with_an_open_script(&[
+        ("8 0 obj\n<< >>", "8 0 obj\n<< /Type /Sig /Filter /Any >>"),
+        (
+            "/FT /Tx /T (mapped) /TM (short) /V (m)",
+            "/FT /Sig /T (mapped) /V 8 0 R",
+        ),
+    ]);
+    for field in ["mapped", "send"] {
+        let mut view = ViewState::of(&document);
+        view.run_scripts_with(Some(std::sync::Arc::new(WritesOver(field))));
+        view.run_open_scripts(&document, 0);
+        assert!(
+            view.script_reports()
+                .iter()
+                .any(|line| line.starts_with(field) && line.contains("takes no text")),
+            "{field}: {:?}",
+            view.script_reports()
+        );
+        let saved = view.save(&document).expect("the update is written");
+        assert!(
+            !String::from_utf8_lossy(&saved.bytes).contains("holiday"),
+            "{field}"
+        );
+    }
+}
+
 /// Setting the value any other way takes the contents with it.
 ///
 /// One field has one value, and §12.7.5.3 makes it a pathname *and* the file behind it — so a

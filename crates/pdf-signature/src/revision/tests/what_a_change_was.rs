@@ -12,11 +12,11 @@ const CONTENT: &str = "<< /Length 9 >>\nstream\n1 1 11 11\nendstream";
 const FORM: &str = "<< /Type /Catalog /Pages 2 0 R /Perms << /DocMDP 4 0 R >> \
                     /AcroForm << /Fields [5 0 R 7 0 R] /SigFlags 3 >> >>";
 /// A second signature value: another range and other octets than the fixture's own.
-const SECOND_VALUE: &str = "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached \
+pub(super) const SECOND_VALUE: &str = "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached \
                             /ByteRange [0 1 2 3] /Contents <0badcafe> >>";
 
 /// A signed file whose object 3 is `page`, with `extra` after the five fixture objects.
-fn signed_with_page(catalog: &str, page: &str, extra: &[&str]) -> Vec<u8> {
+pub(super) fn signed_with_page(catalog: &str, page: &str, extra: &[&str]) -> Vec<u8> {
     let mut objects = vec![
         catalog,
         "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
@@ -29,7 +29,7 @@ fn signed_with_page(catalog: &str, page: &str, extra: &[&str]) -> Vec<u8> {
 }
 
 /// The comparison of `bytes` with what its first signature signed.
-fn compared(bytes: Vec<u8>) -> Comparison {
+pub(super) fn compared(bytes: Vec<u8>) -> Comparison {
     let document = Document::open(bytes).expect("a valid file");
     assert!(!document.was_recovered(), "read through its own table");
     let found = signatures(&document);
@@ -38,20 +38,20 @@ fn compared(bytes: Vec<u8>) -> Comparison {
 }
 
 /// `bytes` after one update writing `objects`, compared.
-fn after(mut bytes: Vec<u8>, objects: &[(u32, &str)]) -> Comparison {
+pub(super) fn after(mut bytes: Vec<u8>, objects: &[(u32, &str)]) -> Comparison {
     update(&mut bytes, objects, &[], 1);
     compared(bytes)
 }
 
 /// The three levels Table 257 states.
-const LEVELS: [Modification; 3] = [
+pub(super) const LEVELS: [Modification; 3] = [
     Modification::None,
     Modification::FormFilling,
     Modification::FormFillingAndAnnotation,
 ];
 
 /// Asserts that `level` does not permit what changed.
-fn refused(comparison: &Comparison, level: Modification) {
+pub(super) fn refused(comparison: &Comparison, level: Modification) {
     let judgement = comparison.against(level);
     assert!(
         matches!(judgement, Judgement::NotPermitted { .. }),
@@ -61,7 +61,7 @@ fn refused(comparison: &Comparison, level: Modification) {
 }
 
 /// Asserts that `level` permits everything that changed.
-fn permitted(comparison: &Comparison, level: Modification) {
+pub(super) fn permitted(comparison: &Comparison, level: Modification) {
     let judgement = comparison.against(level);
     assert!(
         matches!(judgement, Judgement::WithinWhatIsPermitted { .. }),
@@ -461,7 +461,7 @@ fn a_trailer_that_names_another_information_dictionary_is_a_change() {
 }
 
 /// The `FieldMDP` ranking of `bytes` after one update, for a transform including `Total`.
-fn total_locked(bytes: Vec<u8>, objects: &[(u32, &str)]) -> FieldJudgement {
+pub(super) fn total_locked(bytes: Vec<u8>, objects: &[(u32, &str)]) -> FieldJudgement {
     after(bytes, objects)
         .against_transform(&transform(FieldSelection::Include(vec![
             "Total".to_owned(),
@@ -691,7 +691,10 @@ fn a_new_field_that_names_a_signature_the_walk_did_not_come_to_signs_nothing() {
     let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>";
     let comparison = after(
         signed_with_page(FORM, page, &extra),
-        &[(49, "<< /FT /Sig /T (b) /V 7 0 R >>")],
+        &[
+            (1, &FORM.replace("7 0 R]", "7 0 R 49 0 R]")),
+            (49, "<< /FT /Sig /T (b) /V 7 0 R >>"),
+        ],
     );
     refused(&comparison, Modification::FormFilling);
 }
@@ -743,7 +746,9 @@ fn an_object_the_signed_catalog_was_left_waiting_for_is_not_what_the_update_call
         &format!("/Type /DocTimeStamp {layers}"),
     );
     let field = "<< /FT /Sig /T (t) /V 50 0 R >>";
-    let judgement = after(signed(), &[(50, &value), (60, field)]).against(Modification::None);
+    let listed = waiting.replace("[5 0 R]", "[5 0 R 60 0 R]");
+    let judgement =
+        after(signed(), &[(1, &listed), (50, &value), (60, field)]).against(Modification::None);
     assert!(
         matches!(judgement, Judgement::NotClassified { .. }),
         "{judgement:?}"
@@ -938,12 +943,14 @@ fn a_store_whose_values_are_objects_of_their_own_is_not_a_change_to_the_document
     }
 }
 
-/// The carve-out is Table 257's "only the data necessary": an object the store does not name, an
-/// object it names that is not there, an array the signed page draws and an entry of the catalog
+/// The carve-out is Table 257's "only the data necessary": an object the catalog names beside the
+/// store, an object the store names that is not there, an array the signed page draws and an entry of the catalog
 /// other than `/DSS` stay what they are.
 #[test]
 fn what_the_store_does_not_hold_is_not_carved_out_with_it() {
-    let beside = with_a_store(&[(6, "<< /Certs 7 0 R >>"), (7, "[]"), (8, "[1 2]")]);
+    let named_beside = CATALOG.replace("/AcroForm", "/DSS 6 0 R /Beside 8 0 R /AcroForm");
+    let store = [(1, &*named_beside), (6, "<< /Certs [] >>"), (8, "[1 2]")];
+    let beside = after(signed_file(&[]), &store);
     let nothing = with_a_store(&[(6, "<< /Certs 7 0 R >>"), (7, "null")]);
     let catalog = CATALOG.replace("/AcroForm", "/DSS 7 0 R /AcroForm");
     let drawn = after(
@@ -1003,4 +1010,390 @@ fn a_check_box_filled_in_through_an_indirect_dictionary_of_states_is_a_filled_fi
         &[(6, &filled), (8, "<< /On 9 0 R >>"), (9, APPEARANCE)],
     );
     permitted(&comparison, Modification::FormFilling);
+}
+
+/// A layer that is off where the usage of its group is consulted (ISO 32000-2 Tables 99 and 100).
+const HIDDEN_LAYER: &str =
+    "<< /Type /OCG /Name (Terms) /Usage << /View << /ViewState /OFF >> >> >>";
+/// The auto state array that has it consulted when the document opens.
+const CONSULTED: &str = "/AS [<< /Event /View /Category [/View] /OCGs [7 0 R] >>]";
+/// A document timestamp's dictionary, as far as anybody can write one without a timestamp.
+pub(super) const TIMESTAMP: &str =
+    "<< /Type /DocTimeStamp /ByteRange [0 1 2 3] /Contents <0badcafe> >>";
+
+/// **What an object is, the signed file's uses of it say, and no entry it carries.** The layers'
+/// default configuration with a field's `/FT` is still the layers' (§8.11.4.3), so an update that
+/// gives it an auto state array changes what every page shows. The object is prepared by whoever
+/// wrote the file before it was signed.
+#[test]
+fn a_layer_configuration_signed_with_a_fields_entries_is_no_field() {
+    let catalog = CATALOG.replace(
+        "/AcroForm",
+        "/OCProperties << /OCGs [7 0 R] /D 6 0 R >> /AcroForm",
+    );
+    let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Annots [6 0 R] >>";
+    for listed in [page.replace("6 0 R", ""), page.to_owned()] {
+        for entries in [
+            "/FT /Tx /T (n)",
+            "/FT /Tx /T (n) /Type /Annot /Subtype /Widget /Rect [0 0 0 0]",
+            "/FT /Sig /T (n)",
+            "/Type /Annot /Subtype /Text /Rect [0 0 0 0]",
+        ] {
+            let signed = || {
+                signed_with_page(
+                    &catalog,
+                    &listed,
+                    &[&format!("<< {entries} >>"), HIDDEN_LAYER],
+                )
+            };
+            let switched = format!("<< {entries} {CONSULTED} >>");
+            let stamped = format!("<< {entries} {CONSULTED} /V 60 0 R >>");
+            for objects in [
+                vec![(6, switched.as_str())],
+                vec![(6, stamped.as_str()), (60, TIMESTAMP)],
+                vec![(6, stamped.as_str()), (60, SECOND_VALUE)],
+            ] {
+                let comparison = after(signed(), &objects);
+                for level in LEVELS {
+                    refused_or_not_ranked(&comparison, level);
+                }
+            }
+            let mut removed = signed();
+            update(&mut removed, &[], &[6], 1);
+            refused(&compared(removed), Modification::FormFillingAndAnnotation);
+        }
+    }
+}
+
+/// Asserts that `level` does not read what changed as permitted, whether it says so of the change
+/// or of the whole update.
+pub(super) fn refused_or_not_ranked(comparison: &Comparison, level: Modification) {
+    let judgement = comparison.against(level);
+    assert!(
+        matches!(
+            judgement,
+            Judgement::NotPermitted { .. } | Judgement::NotClassified { .. }
+        ),
+        "{level:?}: {judgement:?}, {:?}",
+        detail(comparison, level)
+    );
+}
+
+/// The same of every other place a prepared object may stand: whatever the signed revision uses
+/// it for, `/FT`, `/Subtype /Widget` and `/Type /Annot` in it do not make a change to it a field
+/// filled in, a signature or an annotation modified.
+#[test]
+fn an_object_the_signed_file_uses_is_what_it_is_used_for_whatever_it_carries() {
+    let uses = [
+        // The page, what it draws with, and the node above it that no `/Kids` names.
+        ("", "/Contents 6 0 R"),
+        ("", "/Resources 6 0 R"),
+        ("", "/Resources << /ExtGState << /G0 6 0 R >> >>"),
+        ("", "/Group 6 0 R"),
+        ("", "/AA << /O 6 0 R >>"),
+        // The catalog's entries, each an object of its own or an entry of one.
+        ("/OpenAction 6 0 R", ""),
+        ("/OpenAction << /S /GoToE /D [0 /Fit] /T 6 0 R >>", ""),
+        (
+            "/OpenAction << /S /GoToE /T << /R /C /N (a) /S /Hide /T 6 0 R >> >>",
+            "",
+        ),
+        (
+            "/OpenAction << /S /Rendition /OP 0 /R << /S /MR /P 6 0 R >> >>",
+            "",
+        ),
+        ("/Names << /EmbeddedFiles 6 0 R >>", ""),
+        ("/Names << /AP 6 0 R >>", ""),
+        ("/Names << /JavaScript << /Names [(a) 6 0 R] >> >>", ""),
+        ("/ViewerPreferences 6 0 R", ""),
+        ("/StructTreeRoot << /K 6 0 R >>", ""),
+        ("/Metadata 6 0 R", ""),
+        ("/Threads [6 0 R]", ""),
+        ("/DSS 6 0 R", ""),
+    ];
+    let carried = [
+        "/FT /Tx /T (n)",
+        "/FT /Tx /T (n) /Type /Annot /Subtype /Widget /Rect [0 0 0 0]",
+        "/FT /Sig /T (n) /Subtype /Widget /Rect [0 0 0 0]",
+        "/Type /Annot /Subtype /Text /Rect [0 0 0 0]",
+    ];
+    for (of_the_catalog, of_the_page) in uses {
+        let catalog = CATALOG.replace("/AcroForm", &format!("{of_the_catalog} /AcroForm"));
+        let page = format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Annots [6 0 R] {of_the_page} >>"
+        );
+        for entries in carried {
+            let signed = signed_with_page(&catalog, &page, &[&format!("<< {entries} >>")]);
+            for (more, value) in [
+                ("/AP << /N null >> /M (b)", None),
+                ("/V 60 0 R", Some(TIMESTAMP)),
+                ("/V 60 0 R", Some(SECOND_VALUE)),
+            ] {
+                let changed = format!("<< {entries} {more} >>");
+                let mut objects = vec![(6, changed.as_str())];
+                objects.extend(value.map(|value| (60, value)));
+                let comparison = after(signed.clone(), &objects);
+                for level in LEVELS {
+                    refused_or_not_ranked(&comparison, level);
+                }
+            }
+        }
+    }
+}
+
+/// A page takes what it does not state from the node its `/Parent` names (Table 31), and that
+/// node is the page's though no `/Kids` leads to it.
+#[test]
+fn a_node_only_a_page_names_is_the_pages() {
+    let node = "/Type /Annot /Subtype /Text /Rect [0 0 0 0]";
+    let comparison = after(
+        signed_with_page(
+            CATALOG,
+            "<< /Type /Page /Parent 6 0 R /MediaBox [0 0 10 10] >>",
+            &[&format!("<< {node} >>")],
+        ),
+        &[(6, &format!("<< {node} /Rotate 90 >>"))],
+    );
+    refused(&comparison, Modification::FormFillingAndAnnotation);
+}
+
+/// **The controls: a field or an annotation is one, however many entries the standard has name
+/// it.** Table 357's `/StmOwn` names the annotation that owns an appearance stream, Table 358's
+/// `/Obj` the annotation itself, Table 324's `/3DA` the annotation a comment is about and a 3D
+/// measurement's `/S` the one that shows it (§13.6.7.4).
+#[test]
+fn a_field_or_an_annotation_named_by_the_standards_entries_is_still_one() {
+    let shown =
+        "<< /Type /XObject /Subtype /Form /BBox [0 0 9 9] /Length 0 >>\nstream\n\nendstream";
+    let names = [
+        "/StructTreeRoot << /K << /Type /StructElem /S /Form /P 3 0 R /K << /Type /MCR \
+         /Pg 3 0 R /Stm 7 0 R /StmOwn 6 0 R /MCID 0 >> >> >>",
+        "/StructTreeRoot << /K [<< /Type /OBJR /Obj 6 0 R /Pg 3 0 R >>] >>",
+        "/OpenAction << /S /Hide /T [6 0 R] /Next << /S /Rendition /OP 0 /AN 6 0 R >> >>",
+        "/OpenAction << /S /GoTo3DView /TA 6 0 R >>",
+        "/OpenAction << /S /ResetForm /Fields [6 0 R] >>",
+        "/Measures [<< /Type /3DMeasure /Subtype /3DC /S 6 0 R >>]",
+        "/Comment << /Type /ExData /Subtype /Markup3D /3DA 6 0 R >>",
+    ];
+    let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Annots [5 0 R 6 0 R] >>";
+    let field = "/Type /Annot /Subtype /Widget /Rect [0 0 9 9] /P 3 0 R /AP << /N 7 0 R >>";
+    let rewritten =
+        "<< /Type /XObject /Subtype /Form /BBox [0 0 9 9] /Length 2 >>\nstream\nq \nendstream";
+    for named in names {
+        let catalog = CATALOG
+            .replace("/AcroForm", &format!("{named} /AcroForm"))
+            .replace("[5 0 R]", "[5 0 R 6 0 R]");
+        let with = |six: &str| signed_with_page(&catalog, page, &[six, shown]);
+
+        let text = format!("<< /FT /Tx /T (n) {field} >>");
+        let filled = format!("<< /FT /Tx /T (n) /V (Ada) /M (D:2026) {field} >>");
+        permitted(
+            &after(with(&text), &[(6, &filled), (7, rewritten)]),
+            Modification::FormFilling,
+        );
+
+        let empty = format!("<< /FT /Sig /T (n) {field} >>");
+        let applied = format!("<< /FT /Sig /T (n) /V 60 0 R {field} >>");
+        permitted(
+            &after(with(&empty), &[(6, &applied), (60, SECOND_VALUE)]),
+            Modification::FormFilling,
+        );
+
+        let note = field.replace("/Widget", "/Text");
+        let said = format!("<< {note} /Contents (said later) >>");
+        let comparison = after(with(&format!("<< {note} >>")), &[(6, &said)]);
+        permitted(&comparison, Modification::FormFillingAndAnnotation);
+        refused(&comparison, Modification::FormFilling);
+    }
+}
+
+/// **A stamp with a field's `/FT` is a stamp** (§12.5.6.19 merges a field with a widget and with
+/// nothing else): another appearance for it is an annotation modified, and one placed with a
+/// signature in it is not signing.
+#[test]
+fn an_annotation_that_is_no_widget_is_neither_filled_in_nor_signed() {
+    let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Annots [6 0 R] >>";
+    let stamp = |more: &str| {
+        format!("<< /Type /Annot /Subtype /Stamp /Rect [0 0 9 9] /FT /Tx /T (n) {more} >>")
+    };
+    let comparison = after(
+        signed_with_page(CATALOG, page, &[&stamp("")]),
+        &[(6, &stamp("/AP << /N 7 0 R >>")), (7, APPEARANCE)],
+    );
+    refused(&comparison, Modification::FormFilling);
+    permitted(&comparison, Modification::FormFillingAndAnnotation);
+}
+
+/// The objects of an update that places `field` on the page and in the form, `value` its value.
+fn placing<'a>(field: &'a str, value: &'a str, annots: &'a str) -> [(u32, &'a str); 4] {
+    [
+        (
+            1,
+            "<< /Type /Catalog /Pages 2 0 R /Perms << /DocMDP 4 0 R >> \
+             /AcroForm << /Fields [5 0 R 60 0 R] /SigFlags 3 >> >>",
+        ),
+        (3, annots),
+        (60, field),
+        (61, value),
+    ]
+}
+
+/// **Nothing a page shows is carved out with a timestamp nobody checked.** Table 257 disregards
+/// an update "which include[s] only the data necessary to add DSS's … and/or document timestamps",
+/// and anybody can write a dictionary that says `/DocTimeStamp`. What is placed with it has to show
+/// nothing and do nothing: the control is the invisible field that a timestamp needs.
+#[test]
+fn a_timestamp_field_that_shows_or_does_something_is_not_disregarded() {
+    let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Annots [60 0 R] >>";
+    let with = |field: &str, more: &[(u32, &str)]| {
+        let mut objects = placing(field, TIMESTAMP, page).to_vec();
+        objects.extend_from_slice(more);
+        after(signed_file(&[]), &objects)
+    };
+    let widget = "/FT /Sig /T (t) /V 61 0 R /Type /Annot /P 3 0 R /F 132";
+    let field = |more: &str| format!("<< {widget} {more} >>");
+    let plain = with(&field("/Subtype /Widget /Rect [0 0 0 0]"), &[]);
+    for level in LEVELS {
+        permitted(&plain, level);
+    }
+    for more in [
+        // Annotations a viewer draws from their own entries (§12.5.6).
+        "/Subtype /Square /Rect [0 0 10 10] /IC [1 1 1]",
+        "/Subtype /FreeText /Rect [0 0 10 10] /DA (/F0 9 Tf) /Contents (Paid)",
+        "/Subtype /Widget /Rect [0 0 10 10] /MK << /BG [1 1 1] >>",
+        "/Subtype /Widget /Rect [0 0 10 10] /AA << /PO << /S /URI /URI (x) >> >>",
+        "/Subtype /Widget /Rect [0 0 10 10] /A << /S /URI /URI (x) >>",
+    ] {
+        refused_or_not_ranked(&with(&field(more), &[]), Modification::None);
+    }
+
+    // An appearance is not data of the store because the same update files it as a certificate.
+    let shown = field("/Subtype /Widget /Rect [0 0 10 10] /AP << /N 70 0 R >>");
+    let store = placing("", "", "")[0]
+        .1
+        .replace("/AcroForm", "/DSS << /Certs [70 0 R] >> /AcroForm");
+    let comparison = after(
+        signed_file(&[]),
+        &[
+            (1, &store),
+            (3, page),
+            (60, &shown),
+            (61, TIMESTAMP),
+            (70, APPEARANCE),
+        ],
+    );
+    refused_or_not_ranked(&comparison, Modification::None);
+}
+
+/// A signature's dictionary is a field's value. One that is also a square, and that the update
+/// lists among the page's annotations, is an annotation placed.
+#[test]
+fn a_signature_dictionary_listed_among_the_annotations_is_not_part_of_signing() {
+    let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Annots [60 0 R 61 0 R] >>";
+    let field = "<< /FT /Sig /T (t) /V 61 0 R /Subtype /Widget /Rect [0 0 0 0] >>";
+    let square = "/Subtype /Square /Rect [0 0 10 10] /IC [1 1 1] /Contents";
+    let stamped = TIMESTAMP.replace("/Contents", square);
+    let comparison = after(signed_file(&[]), &placing(field, &stamped, page));
+    refused_or_not_ranked(&comparison, Modification::None);
+    let applied = SECOND_VALUE.replace("/Contents", square);
+    let comparison = after(signed_file(&[]), &placing(field, &applied, page));
+    refused(&comparison, Modification::FormFilling);
+}
+
+/// **An object is identified by its number and its generation** (§7.3.10), so a page that keeps an
+/// annotation's number at another generation has lost it.
+#[test]
+fn an_annotation_named_at_another_generation_is_gone_from_the_page() {
+    let page = |note: &str| {
+        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Annots [{note}] >>")
+    };
+    let note = "<< /Type /Annot /Subtype /FreeText /Rect [0 0 5 5] /Contents (Not agreed) >>";
+    let field = "<< /FT /Sig /T (t) /V 61 0 R /Subtype /Widget /Rect [0 0 0 0] >>";
+    for (named, is_gone) in [("6 0 R 60 0 R", false), ("6 1 R 60 0 R", true)] {
+        let signed = || signed_with_page(CATALOG, &page("6 0 R"), &[note]);
+        let changed = page(named);
+        let stamped = after(signed(), &placing(field, TIMESTAMP, &changed));
+        let applied = after(signed(), &placing(field, SECOND_VALUE, &changed));
+        if is_gone {
+            refused_or_not_ranked(&stamped, Modification::None);
+            refused(&applied, Modification::FormFilling);
+        } else {
+            permitted(&stamped, Modification::None);
+            permitted(&applied, Modification::FormFilling);
+        }
+    }
+}
+
+/// The same of the object itself: one written again word for word at the next generation is an
+/// object no reference of the signed revision names, and what it was has gone from the page.
+#[test]
+fn an_object_repeated_at_another_generation_is_not_restated() {
+    for (number, repeated) in [(6, CONTENT), (7, EMPTY_FIELD)] {
+        for (generation, is_restated) in [(0, true), (1, false)] {
+            let mut bytes = signed_with_page(FORM, DRAWN_PAGE, &[CONTENT, EMPTY_FIELD]);
+            update(&mut bytes, &[(number, repeated)], &[], 1);
+            let text = String::from_utf8(bytes).expect("ascii");
+            let at = text.rfind(&format!("{number} 0 obj\n")).expect("the copy");
+            let entry = text.rfind(" 00000 n ").expect("its entry");
+            let mut text = text;
+            text.replace_range(entry..entry + 9, &format!(" 0000{generation} n "));
+            text.replace_range(at..at + 7, &format!("{number} {generation} obj"));
+            let comparison = compared(text.into_bytes());
+            for level in LEVELS {
+                if is_restated {
+                    permitted(&comparison, level);
+                } else {
+                    refused(&comparison, level);
+                }
+            }
+        }
+    }
+}
+
+/// An array that lists a page's annotations and is also something else is that too: here the
+/// layers the document opens with turned off.
+#[test]
+fn an_array_of_annotations_that_is_also_a_list_of_layers_is_not_only_theirs() {
+    let layer = "<< /Type /OCG /Name (Terms) /Subtype /Text /Rect [0 0 0 0] >>";
+    let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Annots 6 0 R >>";
+    let used = CATALOG.replace(
+        "/AcroForm",
+        "/OCProperties << /OCGs [7 0 R] /D << /OFF 6 0 R >> >> /AcroForm",
+    );
+    let tagged = CATALOG.replace(
+        "/AcroForm",
+        "/StructTreeRoot << /K << /S /P /Pg 3 0 R >> >> /AcroForm",
+    );
+    let with = |catalog: &str| {
+        after(
+            signed_with_page(catalog, page, &["[7 0 R]", layer]),
+            &[(6, "[]")],
+        )
+    };
+    refused(&with(&used), Modification::FormFillingAndAnnotation);
+    for catalog in [CATALOG, &tagged] {
+        permitted(&with(catalog), Modification::FormFillingAndAnnotation);
+    }
+}
+
+/// **A widget is its field's, though that field's `/Kids` does not name it back** (Table 191's
+/// `/Parent`): a page shows it as the locked field, so a change to it is a change to that field.
+#[test]
+fn a_widget_that_names_a_locked_field_from_beside_the_form_is_that_field() {
+    let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Annots [8 0 R 9 0 R] >>";
+    let widget = "<< /Type /Annot /Subtype /Widget /Rect [0 0 9 9] /Parent 7 0 R >>";
+    let shown = "<< /Type /Annot /Subtype /Widget /Rect [0 0 9 9] /Parent 7 0 R \
+                 /AP << /N 10 0 R >> >>";
+    for (name, covered) in [("Total", true), ("Other", false)] {
+        let field = format!("<< /FT /Tx /T ({name}) /V (1) >>");
+        let signed = || signed_with_page(FORM, page, &[CONTENT, &field, widget]);
+        for number in [8, 9] {
+            let judgement = total_locked(signed(), &[(number, shown), (10, APPEARANCE)]);
+            assert_eq!(
+                matches!(judgement, FieldJudgement::CoveredFieldChanged { .. }),
+                covered,
+                "{name}, object {number}: {judgement:?}"
+            );
+        }
+    }
 }

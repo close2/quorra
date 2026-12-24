@@ -82,6 +82,17 @@ pub(super) enum ExpansionFailure {
 pub(super) type Expansion = Result<Arc<BTreeMap<u32, Object>>, ExpansionFailure>;
 
 impl Document {
+    /// The bytes this document's object streams came to when they were decoded for their members,
+    /// each counted when it is.
+    ///
+    /// The members are kept for as long as the document is, so this is what says that reading many
+    /// objects of a file held decoded has come to more than a caller means to hold.
+    #[must_use]
+    pub fn bytes_expanded(&self) -> usize {
+        self.bytes_expanded
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// Expands an object stream into its contained objects.
     ///
     /// `None` where the stream holds no object any entry can reach; a failure past the table's
@@ -100,6 +111,13 @@ impl Document {
         objects
     }
 
+    /// `data`, counted among [`Self::bytes_expanded`].
+    fn counted_expanded<T: std::ops::Deref<Target = [u8]>>(&self, data: T) -> T {
+        self.bytes_expanded
+            .fetch_add(data.len(), std::sync::atomic::Ordering::Relaxed);
+        data
+    }
+
     /// [`Self::expand_object_stream`]'s reading of object stream `number`.
     fn expansion_of(&self, number: u32) -> Expansion {
         let (stream_id, object) = self
@@ -111,7 +129,7 @@ impl Document {
         let decoded = self
             .decoded_stream_data_reported(stream)
             .map_err(|_| ExpansionFailure::Undecodable)?;
-        let data = decoded.data;
+        let data = self.counted_expanded(decoded.data);
 
         let header_repair = || {
             self.record_repair(&repair::OBJECT_STREAM_HEADER, Site::Object(stream_id));

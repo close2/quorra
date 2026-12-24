@@ -1202,6 +1202,23 @@ impl Signature {
             )
     }
 
+    /// Whether `/Contents` is §12.8.3.2's PKCS #1 value, whose certificate `/Cert` states.
+    ///
+    /// The `/SubFilter` says so of a signature and never of a document timestamp: what a
+    /// `/DocTimeStamp` holds is an RFC 3161 token by its `/Type` (Table 255), and the
+    /// `/SubFilter` it states is a name anybody may have written. Verifying a token under the
+    /// certificate `/Cert` names would vouch for one instant with another's key (ADR 9955).
+    fn is_a_pkcs1_value(&self) -> bool {
+        !self.timestamp && self.sub_filter.as_deref() == Some("adbe.x509.rsa_sha1")
+    }
+
+    /// Whether `/Contents` encapsulates the document's own digest, as §12.8.3.3.1's
+    /// `adbe.pkcs7.sha1` does; never of a document timestamp, for [`Self::is_a_pkcs1_value`]'s
+    /// reason.
+    fn is_an_encapsulated_sha1(&self) -> bool {
+        !self.timestamp && self.sub_filter.as_deref() == Some("adbe.pkcs7.sha1")
+    }
+
     /// Whether the file marks its signature reference dictionary critical to validating this
     /// signature — Table 255's `/V 1`, and the entry's own condition (§12.8.1).
     ///
@@ -1742,7 +1759,7 @@ impl Signature {
         // `/Cert` and never from a `SignedData` the value does not contain. §12.8.3.4.2 forbids
         // the entry for a PAdES signature, which is why the two routes cannot be tried in turn:
         // the sub-filter decides which one a file meant.
-        if self.sub_filter.as_deref() == Some("adbe.x509.rsa_sha1") {
+        if self.is_a_pkcs1_value() {
             return self.chain_trust(stored, anchors, material, at, purpose, inputs);
         }
         let Ok(cms) = self.signed_data() else {
@@ -1756,7 +1773,7 @@ impl Signature {
     /// a path from. `None` where neither is there to read.
     #[must_use]
     pub fn signer_certificate(&self) -> Option<Vec<u8>> {
-        if self.sub_filter.as_deref() == Some("adbe.x509.rsa_sha1") {
+        if self.is_a_pkcs1_value() {
             return self.chain.first().cloned();
         }
         let cms = self.signed_data().ok()?;
@@ -1767,7 +1784,7 @@ impl Signature {
     /// and the CMS object's `certificates` otherwise — the pool [`Self::trust`] builds paths over.
     #[must_use]
     pub fn carried_certificates(&self) -> Vec<Vec<u8>> {
-        if self.sub_filter.as_deref() == Some("adbe.x509.rsa_sha1") {
+        if self.is_a_pkcs1_value() {
             return self.chain.clone();
         }
         self.signed_data().map_or_default(|cms| {
@@ -1844,7 +1861,7 @@ impl Signature {
         // DER-encoded CMS SignedData binary data object" — and a PKCS #1 object is the signature
         // itself, with the digest inside it. There is nothing to compare without the public key,
         // and saying so is more use than "not a CMS object".
-        if self.sub_filter.as_deref() == Some("adbe.x509.rsa_sha1") {
+        if self.is_a_pkcs1_value() {
             return Integrity::UnderTheSignersKey;
         }
         if self.contents.is_empty() {
@@ -1859,7 +1876,7 @@ impl Signature {
         // encapsulated content *is* the document's digest and the `message-digest` attribute is a
         // digest of that — so a reader that fell back to the attribute when it could not read the
         // content would compare the wrong two values and report a modified document.
-        let (digest, recorded) = if self.sub_filter.as_deref() == Some("adbe.pkcs7.sha1") {
+        let (digest, recorded) = if self.is_an_encapsulated_sha1() {
             // §12.8.3.3.1: "The SHA-1 digest of the document's byte range shall be encapsulated in
             // the CMS SignedData field with ContentInfo of type Data." The clause names the
             // algorithm, so `digestAlgorithm` — which describes the digest *of* that content — is
@@ -1951,7 +1968,7 @@ impl Signature {
         // be used is adbe.x509.rsa_sha1 … The certificate chain of the signer shall be stored in
         // the Cert entry." So there is no CMS object to read: `/Contents` is the signature and
         // `/Cert` is the key.
-        if self.sub_filter.as_deref() == Some("adbe.x509.rsa_sha1") {
+        if self.is_a_pkcs1_value() {
             return self.pkcs1_authenticity(file);
         }
         let cms = match self.signed_data() {

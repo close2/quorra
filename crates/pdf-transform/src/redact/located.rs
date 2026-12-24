@@ -238,8 +238,11 @@ impl Walk<'_> {
     ///
     /// §8.7.3.1: a pattern's `/Matrix` "maps pattern space to the default coordinate space of
     /// the pattern's parent content stream", which is the space the stream running now began in.
-    pub(super) fn request_pattern(&mut self, name: &[u8], entry: &Object, pattern: &Dictionary) {
-        let matrix = super::stated_matrix(self.document, pattern);
+    pub(super) fn request_pattern(&mut self, name: &[u8], entry: &Object) {
+        let pattern = self.document.resolve(entry);
+        let matrix = pattern.as_dict().map_or(Transform::IDENTITY, |pattern| {
+            super::stated_matrix(self.document, pattern)
+        });
         self.request(
             Category::Pattern,
             name,
@@ -1095,7 +1098,7 @@ impl Walk<'_> {
                     .to_owned(),
             );
         };
-        let mut read = mesh::read(self.document, stream)?;
+        let mut read = mesh::read(self.document, stream, &self.resources)?;
         let used = Intervals::of(read.parameter_spans());
         let regions = self.region_bounds();
         let mut changed = false;

@@ -34,6 +34,9 @@ impl Walk<'_> {
         );
         lexer.seek(scan.resume);
         let bbox = self.unit_square();
+        if let Ok(image) = &scan.image {
+            self.stencil_painted(&image.dict, bbox)?;
+        }
         if !self.regions.iter().any(|region| overlaps(*region, bbox)) {
             // The image is nowhere near a redaction: its run crosses the output byte for byte.
             return Ok(());

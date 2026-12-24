@@ -302,6 +302,40 @@ fn a_token_that_chains_to_a_supplied_anchor_states_its_instant() {
     );
 }
 
+/// A document timestamp's value is an RFC 3161 token whatever its `/SubFilter` says, so the key it
+/// is verified under is the token's own signer's and never a certificate the dictionary states
+/// beside it (Table 255; ADR 9955).
+#[test]
+fn a_tokens_key_is_its_own_whatever_the_dictionary_calls_the_value() {
+    let root = hex(fixtures::ROOT);
+    let root = parse(&root).expect("the fixture root parses");
+    let anchors = TrustAnchors::of(std::slice::from_ref(&root));
+    let file = pdf_syntax::FileBytes::from(Vec::new());
+    for sub_filter in ["adbe.x509.rsa_sha1", "adbe.pkcs7.sha1"] {
+        let timestamp = Signature {
+            sub_filter: Some(sub_filter.to_owned()),
+            chain: vec![hex(crate::x509_fixtures::CERTIFICATE)],
+            ..document_timestamp(hex(fixtures::TOKEN))
+        };
+        assert!(
+            timestamp.signer_certificate() != Some(hex(crate::x509_fixtures::CERTIFICATE)),
+            "{sub_filter}: the certificate beside the token is nobody's word for it"
+        );
+        let time = established(
+            &timestamp,
+            &file,
+            &anchors,
+            &[],
+            &Material::none(),
+            AskedAt::TheCallersInstant(AFTER_THE_TOKEN),
+        );
+        assert!(
+            matches!(time, Time::Established { at, .. } if at == GEN_TIME),
+            "{sub_filter}: {time:?}"
+        );
+    }
+}
+
 /// **§12.8.3.4.8's own instant: the token inside a signature timestamp attribute, established.**
 ///
 /// The clause's first sentence asks for a signature to be verified "at the UTC time in the past

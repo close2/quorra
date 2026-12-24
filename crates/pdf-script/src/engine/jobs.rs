@@ -24,7 +24,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::task::{Context as TaskContext, Poll, Waker};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use boa_engine::builtins::promise::PromiseState;
 use boa_engine::job::{GenericJob, Job, JobExecutor, NativeAsyncJob, PromiseJob};
@@ -33,7 +33,7 @@ use boa_engine::{Context, JsError, JsNativeError, JsResult, JsValue};
 
 use crate::{Budget, Ending, Exceeded};
 
-use super::{State, ending_of};
+use super::{Pace, State, ending_of};
 
 /// The jobs a realm's context has enqueued and not yet run.
 #[derive(Debug, Default)]
@@ -115,8 +115,8 @@ type Pending<'a> = Pin<Box<dyn Future<Output = JsResult<JsValue>> + 'a>>;
 /// an engine error.
 ///
 /// `started` is when the run began, so that the script and its jobs share one wall-time budget;
-/// `waited` is the time a question spent waiting on a person, which is not the script's (ADR
-/// 1627). Answers [`Ending::Finished`] where every job ran; a job that throws an ordinary error
+/// `pace` holds the time a question spent waiting on a person, which is not the script's (ADR
+/// 1627), and the budget a job ran past. Answers [`Ending::Finished`] where every job ran; a job that throws an ordinary error
 /// has already rejected the promise it belongs to, as section 25.6.2.1's `NewPromiseReactionJob`
 /// has it — section 8.4 requires a job to complete normally — so only an engine
 /// error — a runtime limit — reaches here, and it ends the run as the script's own would.
@@ -125,14 +125,17 @@ pub(super) fn settle(
     context: &mut Context,
     budget: &Budget,
     started: Instant,
-    waited: &Cell<Duration>,
+    pace: &Pace,
 ) -> (Ending, Vec<String>) {
     let mut notes = Vec::new();
     let cell = RefCell::new(context);
     let mut pending: Vec<Pending<'_>> = Vec::new();
     let mut waker = TaskContext::from_waker(Waker::noop());
     let ending = loop {
-        if started.elapsed().saturating_sub(waited.get()) > budget.wall {
+        if let Some(exceeded) = pace.over() {
+            break Ending::Exceeded(exceeded);
+        }
+        if started.elapsed().saturating_sub(pace.waited()) > budget.wall {
             break Ending::Exceeded(Exceeded::Wall(budget.wall));
         }
         let ran = match jobs.next() {

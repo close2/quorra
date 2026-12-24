@@ -23,9 +23,11 @@
 //! - a cell drawn **more than once** whose images the region meets refuses the page: one image
 //!   object cannot be destroyed under the region and kept in the tiles outside it. A cell holding
 //!   only paths is the pattern itself, repeated at every tile the area shows, and is kept as it
-//!   is where some tile lies clear of every region: what lies under the region is the same marks
-//!   that tile shows. Where every tile meets the region, no tile shows them elsewhere, and a cell
-//!   whose own marks meet the region refuses the page as a cell drawn once does;
+//!   is where some tile shows, clear of every region, the part of the cell the regions cover: what
+//!   lies under them is the same marks that tile shows. The tile counts only where that part of it
+//!   is certain to be painted ([`super::certain`], ADR 9964), since a box that merely touches a
+//!   tile says nothing about what it shows. Where no tile does, a cell whose own marks meet the
+//!   region refuses the page as a cell drawn once does;
 //! - a cell that shows **text**, an **inline image**, a **shading** or a **form** under the region
 //!   refuses the page: the walk is held to the interpreter's placed codes, which a cell's text is
 //!   not among, and the rest would need the cell rewritten.
@@ -33,8 +35,10 @@
 use pdf_render::Transform;
 use pdf_render::geom::Point;
 use pdf_syntax::lexer::{Lexer, Token};
-use pdf_syntax::object::{Name, Object, Stream};
+use pdf_syntax::object::{Name, Object, ObjectId, Stream};
 
+use super::certain::{shared, shows};
+use super::selected::Selected;
 use super::{MAX_DEPTH, Walk, bbox_of_points, overlaps, stated_matrix};
 
 /// The most tiles of one cell the walk enters for one painted path. A region covering more is
@@ -45,17 +49,22 @@ const MAX_TILES: usize = 64;
 /// far above what a page shows and only stops a step too small to be a pattern's.
 const MAX_EXAMINED: usize = 1 << 16;
 
+/// The furthest tile from a pattern's origin whose place is read: up to it an index is exact in
+/// `f32` with a margin for the tiles beside it, and past it the page is refused.
+const MAX_INDEX: f32 = 1.0e6;
+
 impl Walk<'_> {
     /// A path or a removed glyph painted in the tiling pattern `/name` meets the region over
-    /// `painted`, its box in the display list's space: the cell is entered at each tile the region
-    /// meets (see the module comment), or the page is refused by name.
+    /// `painted`, its box in the display list's space, of which the `certain` rectangles are painted
+    /// whole: the cell is entered at each tile the region meets (see the module comment), or the
+    /// page is refused by name.
     pub(super) fn enter_tiling_cell(
         &mut self,
-        name: &[u8],
+        selected: &Selected,
         entry: &Object,
-        painted: [f32; 4],
+        (painted, certain): ([f32; 4], &[[f32; 4]]),
     ) -> Result<(), String> {
-        let shown = String::from_utf8_lossy(name);
+        let shown = String::from_utf8_lossy(&selected.name);
         let refuse = |why: &str| {
             format!(
                 "§8.7.3: marks painted in the tiling pattern /{shown} meets the region, and {why}; \
@@ -66,52 +75,20 @@ impl Walk<'_> {
         let Some(stream) = object.as_stream() else {
             return Err(refuse("the pattern is not a stream"));
         };
-        let number = |key: &str| self.document.get_key(&stream.dict, key).as_number();
-        let bbox: Vec<f64> = self
-            .document
-            .get_key(&stream.dict, "BBox")
-            .as_array()
-            .map_or_default(|items| {
-                items
-                    .iter()
-                    .filter_map(|item| self.document.resolve(item).as_number())
-                    .collect()
-            });
-        let (Some(x_step), Some(y_step), [x0, y0, x1, y1]) =
-            (number("XStep"), number("YStep"), bbox.as_slice())
-        else {
-            return Err(refuse("its /BBox, /XStep or /YStep is not stated"));
-        };
-        if x_step == 0.0 || y_step == 0.0 {
-            return Err(refuse("Table 75 forbids a zero /XStep or /YStep"));
+        let tiling = self.tiling_of(stream, selected.base).map_err(refuse)?;
+        let cell = tiling.cell;
+        let area = self.within_the_clip(painted);
+        if let Some(id) = entry.as_reference() {
+            self.shows_tiles(id, tiling, area);
         }
-        let to_display = stated_matrix(self.document, &stream.dict).then(self.stream_base);
-        let area = match self.graphics.clip {
-            Some(clip) => [
-                painted[0].max(clip[0]),
-                painted[1].max(clip[1]),
-                painted[2].min(clip[2]),
-                painted[3].min(clip[3]),
-            ],
-            None => painted,
-        };
-        let cell = [*x0, *y0, *x1, *y1].map(narrow);
-        let tiling = Tiling {
-            to_display,
-            cell,
-            steps: [x_step, y_step].map(narrow),
-        };
         let mut under: Vec<Transform> = Vec::new();
+        // The part of the cell the regions cover at some tile, in pattern space.
+        let mut covered: Option<[f32; 4]> = None;
         let mut every = true;
         for region in &self.regions {
             // What the area paints in this region, which is all of the tiles there is to read.
-            let shared = [
-                area[0].max(region[0]),
-                area[1].max(region[1]),
-                area[2].min(region[2]),
-                area[3].min(region[3]),
-            ];
-            let Some(found) = tiling.meeting(shared) else {
+            let inside = shared(area, *region);
+            let Some(found) = tiling.meeting(inside) else {
                 return Err(refuse("its pattern matrix cannot be inverted"));
             };
             for tile in found {
@@ -121,6 +98,10 @@ impl Walk<'_> {
                 };
                 if !under.contains(&tile) {
                     under.push(tile);
+                }
+                if let Some(inverse) = tile.invert() {
+                    let part = box_under(inverse, shared(inside, box_under(tile, cell)));
+                    covered = Some(covered.map_or(part, |covered| enclosing(covered, part)));
                 }
                 if under.len() > MAX_TILES {
                     every = false;
@@ -137,14 +118,17 @@ impl Walk<'_> {
         // Read once for what it draws, whether or not it is walked at a tile afterwards.
         self.charge(&data)?;
         let holds_an_image = self.cell_draws(stream, &data).map_err(refuse)?;
-        // A cell's paths are the pattern itself only where some tile clear of every region shows
-        // all of them; a cell whose every tile meets the region shows its marks nowhere else
-        // (2387-Y16).
+        // A cell's paths are the pattern itself only where some tile shows, clear of every region,
+        // all of them that the regions cover; a cell no tile of which does shows them nowhere else
+        // (2387-Y16, 3270-C05). Where the tiles are more than were read, that is the whole cell.
+        let covered = covered.filter(|_| every).unwrap_or(cell);
         let shown = || tiling.meeting(area).into_iter().flatten().flatten();
-        let elsewhere = shown().any(|tile| {
-            let placed = cell_box(tile, cell);
-            !self.regions.iter().any(|region| overlaps(*region, placed))
-        });
+        let elsewhere = !certain.is_empty()
+            && shown().any(|tile| {
+                let there = box_under(tile, covered);
+                !self.regions.iter().any(|region| overlaps(*region, there))
+                    && certain.iter().any(|painted| shows(*painted, there))
+            });
         if !every {
             // Every tile holds the same marks, so a cell of paths that some tile outside every
             // region shows is kept however many tiles the region covers; anything else would have
@@ -161,6 +145,95 @@ impl Walk<'_> {
             Some(why) => Err(refuse(why)),
             None => Ok(()),
         }
+    }
+
+    /// Where §8.7.3.1 places the cell `stream` in the display list's space, or why it cannot be
+    /// said.
+    fn tiling_of(&self, stream: &Stream, base: Transform) -> Result<Tiling, &'static str> {
+        let number = |key: &str| self.document.get_key(&stream.dict, key).as_number();
+        let bbox: Vec<f64> = self
+            .document
+            .get_key(&stream.dict, "BBox")
+            .as_array()
+            .map_or_default(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| self.document.resolve(item).as_number())
+                    .collect()
+            });
+        let (Some(x_step), Some(y_step), [x0, y0, x1, y1]) =
+            (number("XStep"), number("YStep"), bbox.as_slice())
+        else {
+            return Err("its /BBox, /XStep or /YStep is not stated");
+        };
+        if x_step == 0.0 || y_step == 0.0 {
+            return Err("Table 75 forbids a zero /XStep or /YStep");
+        }
+        Ok(Tiling {
+            to_display: stated_matrix(self.document, &stream.dict).then(base),
+            // §7.9.5: any two diagonally opposite corners state a rectangle.
+            cell: [x0.min(*x1), y0.min(*y1), x0.max(*x1), y0.max(*y1)].map(narrow),
+            steps: [x_step, y_step].map(narrow),
+        })
+    }
+
+    /// The part of the box `painted` the clip leaves.
+    fn within_the_clip(&self, painted: [f32; 4]) -> [f32; 4] {
+        self.graphics
+            .clip
+            .map_or(painted, |clip| shared(painted, clip))
+    }
+
+    /// Marks painted in the pattern `selected` clear of every region show the cell too, at the tiles
+    /// their box `painted` meets.
+    pub(super) fn tiles_shown_clear(&mut self, selected: &Selected, painted: [f32; 4]) {
+        let Some(entry) = &selected.entry else {
+            return;
+        };
+        let Some(id) = entry.as_reference() else {
+            return;
+        };
+        let object = self.document.resolve(entry);
+        let Some(stream) = object.as_stream() else {
+            return;
+        };
+        // A pattern whose tiles cannot be placed is refused where a region meets it, and is entered
+        // nowhere.
+        if let Ok(tiling) = self.tiling_of(stream, selected.base) {
+            self.shows_tiles(id, tiling, self.within_the_clip(painted));
+        }
+    }
+
+    /// Notes at which tiles an area painted in the pattern `id` shows its cell.
+    fn shows_tiles(&mut self, id: ObjectId, tiling: Tiling, area: [f32; 4]) {
+        // Two tiles say all there is to say, so no more are read.
+        for tile in tiling.meeting(area).into_iter().flatten().take(2) {
+            let now = match (self.cells_shown.get(&id), tile) {
+                (None, Some(tile)) => CellShown::At(tile),
+                (Some(CellShown::At(before)), Some(tile)) if *before == tile => continue,
+                _ => CellShown::AtSeveral,
+            };
+            self.cells_shown.insert(id, now);
+        }
+    }
+
+    /// Refuses the page where a cell whose image was cleared in place is shown at another tile by
+    /// other marks of the page: §12.5.6.23 removes the content of the region, and those marks are
+    /// not in it (ADR 9964). Asked when the page is read, since the other marks may come first or
+    /// last.
+    pub(super) fn cleared_cells_show_once(&self) -> Result<(), String> {
+        let several = self
+            .cells_cleared
+            .iter()
+            .find(|id| matches!(self.cells_shown.get(id), Some(CellShown::AtSeveral)));
+        several.map_or(Ok(()), |id| {
+            Err(format!(
+                "§8.7.3: the cell of the tiling pattern object {} draws an image under the region, \
+                 and other marks of the page show the cell at another tile; one image cannot be \
+                 destroyed under the region and kept there; the page is refused",
+                id.number
+            ))
+        })
     }
 
     /// Walks the cell at each tile under the region. Returns `Ok(None)` where what the walk asked
@@ -185,12 +258,19 @@ impl Walk<'_> {
         let resources = self.resources_of(&stream.dict);
         let shared = !pattern_id.is_some_and(|id| self.owns(id, "Pattern"));
         let clears_before = self.clears.len();
-        let located_before = self.located.len();
+        // A list of the cell's own: what a cell asks of a shading the page asked about too would
+        // otherwise join the page's request, and the page's replacement lose what lies under a
+        // tile.
+        let located_before = std::mem::take(&mut self.located);
         let groups_before = self.groups.len();
         let paths_before = self.paths_cut;
+        let deferred_before = self.deferred.len();
         let mut rewritten = false;
         for tile in under {
             let saved = self.enter_frame(resources.clone(), *tile, None, false);
+            let bounds = super::numbers(self.document, &stream.dict, "BBox")
+                .and_then(|bounds| <[f32; 4]>::try_from(bounds).ok());
+            self.enter_bounds(bounds, *tile);
             if let Some(id) = pattern_id {
                 self.forms_open.push(id);
             }
@@ -200,6 +280,7 @@ impl Walk<'_> {
             let outer = std::mem::replace(&mut self.in_cell, true);
             let walked = self.run_stream(data);
             self.in_cell = outer;
+            rewritten |= self.forget_asked(deferred_before);
             if shared {
                 self.inside_shared = self.inside_shared.saturating_sub(1);
             }
@@ -217,8 +298,8 @@ impl Walk<'_> {
         // The cell's paths are not cut by this walk, and a shading a cell paints is not
         // destroyed in it: what the walk asked of them only says whether they meet the region.
         self.paths_cut = paths_before;
-        rewritten |= self.located.len() > located_before;
-        self.located.truncate(located_before);
+        rewritten |= !self.located.is_empty();
+        self.located = located_before;
         self.groups.truncate(groups_before);
         let cleared = self.clears.len() > clears_before;
         let why = if repeated && cleared {
@@ -239,6 +320,8 @@ impl Walk<'_> {
         };
         if why.is_some() {
             self.clears.truncate(clears_before);
+        } else if cleared && let Some(id) = pattern_id {
+            self.cells_cleared.insert(id);
         }
         Ok(why)
     }
@@ -300,21 +383,41 @@ impl Walk<'_> {
     }
 }
 
-/// The display-space box of the cell's `/BBox` under one tile's placement.
-fn cell_box(tile: Transform, cell: [f32; 4]) -> [f32; 4] {
-    let corners = [
-        (cell[0], cell[1]),
-        (cell[2], cell[1]),
-        (cell[2], cell[3]),
-        (cell[0], cell[3]),
+/// The box around both of two.
+fn enclosing(one: [f32; 4], other: [f32; 4]) -> [f32; 4] {
+    [
+        one[0].min(other[0]),
+        one[1].min(other[1]),
+        one[2].max(other[2]),
+        one[3].max(other[3]),
     ]
-    .map(|(x, y)| tile.apply(Point::new(x, y)));
+}
+
+/// The box around what `transform` makes of the box `area`: a tile's placement of the cell's
+/// `/BBox` in display space, or the way back.
+fn box_under(transform: Transform, area: [f32; 4]) -> [f32; 4] {
+    let corners = [
+        (area[0], area[1]),
+        (area[2], area[1]),
+        (area[2], area[3]),
+        (area[0], area[3]),
+    ]
+    .map(|(x, y)| transform.apply(Point::new(x, y)));
     bbox_of_points(
         &corners
             .iter()
             .flat_map(|p| [p.x, p.y])
             .collect::<Vec<f32>>(),
     )
+}
+
+/// The tiles at which a page's marks show one pattern's cell.
+#[derive(Clone, Copy)]
+pub(super) enum CellShown {
+    /// At this placement alone.
+    At(Transform),
+    /// At more than one, or at some that were not read.
+    AtSeveral,
 }
 
 /// Where Table 75 places a pattern's cell: `cell` is its `/BBox`, translated by whole multiples of
@@ -328,7 +431,7 @@ struct Tiling {
 
 impl Tiling {
     /// Every tile placement whose `/BBox` meets `area`, a last item of `None` standing for the ones
-    /// past [`MAX_EXAMINED`]. `None` in place of the walk where the matrix cannot be inverted.
+    /// past [`MAX_EXAMINED`] or [`MAX_INDEX`]. `None` in place of the walk where the matrix cannot be inverted.
     fn meeting(self, area: [f32; 4]) -> Option<impl Iterator<Item = Option<Transform>>> {
         let inverse = self.to_display.invert()?;
         let corners = [
@@ -350,16 +453,19 @@ impl Tiling {
         let span = |lo: f32, hi: f32, cell_lo: f32, cell_hi: f32, step: f32| {
             let a = (lo - cell_hi) / step;
             let b = (hi - cell_lo) / step;
-            whole(a.min(b).floor())..=whole(a.max(b).ceil())
+            Some(whole(a.min(b).floor())?..=whole(a.max(b).ceil())?)
         };
         let (cell, steps) = (self.cell, self.steps);
         // An area with no extent is met by no tile.
         let empty = area[0] >= area[2] || area[1] >= area[3];
         let across = span(reach[0], reach[2], cell[0], cell[2], steps[0]);
         let up = span(reach[1], reach[3], cell[1], cell[3], steps[1]);
+        let unplaced = !empty && (across.is_none() || up.is_none());
         let indices = across
+            .zip(up)
             .filter(move |_| !empty)
-            .flat_map(move |i| up.clone().map(move |j| (i, j)));
+            .into_iter()
+            .flat_map(|(across, up)| across.flat_map(move |i| up.clone().map(move |j| (i, j))));
         Some(
             indices
                 .enumerate()
@@ -379,9 +485,10 @@ impl Tiling {
                     }
                 })
                 .filter_map(move |tile| match tile {
-                    Ok(tile) => overlaps(cell_box(tile, cell), area).then_some(Some(tile)),
+                    Ok(tile) => overlaps(box_under(tile, cell), area).then_some(Some(tile)),
                     Err(()) => Some(None),
-                }),
+                })
+                .chain(unplaced.then_some(None)),
         )
     }
 }
@@ -394,12 +501,13 @@ fn narrow(value: f64) -> f32 {
     value as f32
 }
 
+/// A tile's index, or `None` where it is past [`MAX_INDEX`] and says no tile's place.
 #[expect(
     clippy::cast_possible_truncation,
-    reason = "a tile index is clamped to a range far inside i64 before the cast"
+    reason = "a tile index is held to a range far inside i64 before the cast"
 )]
-fn whole(value: f32) -> i64 {
-    value.clamp(-1.0e6, 1.0e6) as i64
+fn whole(value: f32) -> Option<i64> {
+    (value.abs() <= MAX_INDEX).then_some(value as i64)
 }
 
 #[expect(

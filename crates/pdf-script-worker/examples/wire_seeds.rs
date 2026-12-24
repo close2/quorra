@@ -318,6 +318,8 @@ fn replies() -> Vec<(String, Vec<u8>)> {
                 ceiling: 1 << 24,
             }),
         ),
+        ("edits", Ending::Exceeded(Exceeded::Edits(1 << 15))),
+        ("edit_bytes", Ending::Exceeded(Exceeded::EditBytes(8 << 20))),
         ("threw", Ending::Threw("TypeError: null".to_owned())),
         ("unparsed", Ending::Unparsed("unexpected token".to_owned())),
         ("declined", Ending::Declined("not run".to_owned())),

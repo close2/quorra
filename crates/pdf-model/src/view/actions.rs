@@ -6,9 +6,10 @@ use std::collections::BTreeSet;
 use pdf_syntax::{Document, ObjectId};
 
 use crate::action::{Action, Hide, HideTarget, ResetForm, ResetTarget};
+use crate::appearance::Field;
 
 use super::field_tree::{of_every_field, widgets_by_field_name, widgets_under};
-use super::{QualifiedName, Request, ViewState};
+use super::{FieldValue, QualifiedName, Request, ViewState};
 
 impl ViewState {
     /// Performs one action, and answers what it asks of the viewer.
@@ -128,9 +129,31 @@ impl ViewState {
     /// **The reset is the latest statement about each field it reaches**, so what a person typed
     /// and what an import replaced go with it: the clause sets `/V` to `/DV` whatever `/V` was,
     /// and [`ViewState::annotation`] reads a person's edit first (ADR 1796).
+    ///
+    /// **A signature is not reset.** "For fields that can have no value (such as pushbuttons), the
+    /// action has no effect", and the clause says of the others that a `/V` with no `/DV` is removed;
+    /// read on a signed field, a button of the document would take a signature off it. Leaving
+    /// it is this reader's choice, and the reports name the field (ADR 9973).
     pub(super) fn reset_form(&mut self, document: &Document, action: &ResetForm) {
         of_every_field(document, |table| {
-            let reached = Self::reached_by_reset(document, table, action);
+            let mut reached = Self::reached_by_reset(document, table, action);
+            reached.retain(|widget| {
+                let Some(why) = super::fields::has_no_value(document, *widget) else {
+                    return true;
+                };
+                let holds = document.get(*widget).as_dict().is_some_and(|dict| {
+                    Field::read(document, dict, FieldValue::Stored)
+                        .value
+                        .is_some()
+                });
+                if holds {
+                    self.report(format!(
+                        "{} keeps what it holds, and the reset of the form leaves it out: {why}",
+                        super::fields::field_name_of(document, *widget)
+                    ));
+                }
+                false
+            });
             self.forget_statements(table, &reached);
             self.reset.extend(reached);
         });

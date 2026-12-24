@@ -1020,13 +1020,14 @@ fn signatures(
         if let Some(at) = established_over(&chain, index) {
             when = when.proven_at(at, Proof::ADocumentTimestamp);
         }
-        if let Some(at) = signature_timestamps_instant(
+        let stamped = signature_timestamps_instant(
             signature,
             &reading.anchors,
             lists,
             &material,
             trust.anchors.at(),
-        ) {
+        );
+        if let Some(at) = stamped {
             when = when.proven_at(at, Proof::ThisSignaturesTimestampAttribute);
         }
         let asked = Asked {
@@ -1034,6 +1035,7 @@ fn signatures(
             material: &material,
             stored: &stored,
             when,
+            stamped,
             acceptance: trust.acceptance,
             rules: trust.lists.rules(),
             suites: trust.suites,
@@ -1232,6 +1234,9 @@ struct Asked<'a> {
     /// proved an earlier moment. It carries which token did, because a reader told a path was
     /// validated is owed *as of when* and *on whose word*.
     when: BestSignatureTime,
+    /// What this program established of the signature's own timestamp attribute
+    /// ([`signature_timestamps_instant`]), which is what a policy's signing period is judged at.
+    stamped: Option<pdf_signature::x509::Instant>,
     /// What the host will accept where the material answers nothing.
     acceptance: pdf_signature::verdict::Acceptance,
     /// The applicability rules an EU qualified level is decided under (ETSI TS 119 172-4 clause
@@ -2301,6 +2306,10 @@ fn signature_policy(
         Binding::NoStoredDocument => "this file carries no copy of that policy's document, so what \
              its rules say is not in the file"
             .to_owned(),
+        Binding::StoreUnreadable(why) => format!(
+            "the store this file carries for that policy's document, an attribute nobody signed, \
+             was not read: {why}"
+        ),
     });
     // Clause 5.2.9.2's notice is addressed to whoever validates, so a reader gets it whatever the
     // rest of the policy came to. The signer may write the words out, or name an organisation and
@@ -2338,6 +2347,7 @@ fn signature_policy(
         asked.copies,
         PolicyAsked {
             path_at: path_instant(asked),
+            stamped: asked.stamped,
             material: asked.material,
             lists: asked.supplied,
         },
@@ -2359,6 +2369,8 @@ fn path_instant(asked: &Asked<'_>) -> Option<pdf_signature::x509::Instant> {
 #[derive(Clone, Copy)]
 struct PolicyAsked<'a> {
     path_at: Option<pdf_signature::x509::Instant>,
+    /// [`Asked::stamped`].
+    stamped: Option<pdf_signature::x509::Instant>,
     material: &'a pdf_signature::revocation::Material<'a>,
     lists: pdf_signature::trusted_list::anchors::Supplied<'a>,
 }
@@ -2388,6 +2400,7 @@ fn policy_constraints(
     // from the signer's own archival attribute (ADR 2720), and a trust point's anchors given by
     // reference to a trusted list from the host's lists (ADR 2874).
     let facts = SignerFacts::of(cms)
+        .stamped(asked.stamped)
         .with_material(asked.material)
         .with_lists(asked.lists);
     let facts = match asked.path_at {
@@ -2533,6 +2546,7 @@ fn not_enforced(why: &pdf_signature::policy_rules::NotEnforced, copy: &str) -> S
     use pdf_signature::policy_rules::NotEnforced;
     match why {
         NotEnforced::NoStoredDocument => "this file carries no copy of them".to_owned(),
+        NotEnforced::StoreUnreadable(why) => format!("{copy} was not read: {why}"),
         NotEnforced::NotBound(_) => {
             format!("{copy} is not bound to the signature, so its rules are nobody's agreement")
         }
@@ -2585,7 +2599,10 @@ fn not_enforced(why: &pdf_signature::policy_rules::NotEnforced, copy: &str) -> S
 fn policy_findings(
     signature: &pdf_signature::signature::Signature,
     copies: &[FetchedCopy],
-    at: pdf_signature::x509::Instant,
+    (at, stamped): (
+        pdf_signature::x509::Instant,
+        Option<pdf_signature::x509::Instant>,
+    ),
     material: &pdf_signature::revocation::Material<'_>,
     lists: pdf_signature::trusted_list::anchors::Supplied<'_>,
 ) -> Vec<pdf_signature::policy_rules::Finding> {
@@ -2598,6 +2615,7 @@ fn policy_findings(
         return Vec::new();
     };
     let facts = SignerFacts::of(&cms)
+        .stamped(stamped)
         .validated_at(at)
         .with_material(material)
         .with_lists(lists);
@@ -3379,6 +3397,8 @@ fn what_changed(kind: pdf_signature::revision::Kind) -> &'static str {
     match kind {
         Kind::RestatedUnchanged => "written again saying exactly what they said",
         Kind::CrossReferenceStream => "an update's own cross-reference stream (§7.5.8)",
+        Kind::ObjectStream => "an object stream an update wrote its objects in (§7.5.7)",
+        Kind::OutsideTheDocument => "objects nothing in the document leads to (§7.7.1)",
         Kind::FieldFilledIn => "a form field filled in",
         Kind::Signing => "a signature applied",
         Kind::SignatureUndone => "a signature taken away or changed",
@@ -3474,7 +3494,7 @@ fn verdicts(
     let verdict = verdict.under_policy(&policy_findings(
         signature,
         asked.copies,
-        asked.when.at(),
+        (asked.when.at(), asked.stamped),
         asked.material,
         asked.supplied,
     ));
@@ -5267,6 +5287,12 @@ mod tests {
         bytes.extend_from_slice(out.as_bytes());
     }
 
+    /// The page of [`signed_document`] after an update that put [`ANNOTATION`], object 6, on it.
+    const ANNOTATED_PAGE: &str =
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Annots [6 0 R] >>";
+    /// The annotation.
+    const ANNOTATION: &str = "<< /Type /Annot /Subtype /Text /Rect [1 1 6 6] >>";
+
     /// §12.8.2.2.2's second step reaches a person, and Table 257's level is what decides it.
     ///
     /// **The calibration is the same file twice** (trap 13): one update, one annotation created,
@@ -5289,37 +5315,31 @@ mod tests {
                        /AcroForm << /Fields [5 0 R] /SigFlags 3 >> >>";
 
         let mut bytes = signed_document(catalog, &certification(2));
-        append(
-            &mut bytes,
-            &[(6, "<< /Type /Annot /Subtype /Text /Rect [1 1 6 6] >>")],
-        );
+        append(&mut bytes, &[(3, ANNOTATED_PAGE), (6, ANNOTATION)]);
         let document = Document::open(bytes).expect("a valid file");
         let said = about(&document, &crate::TrustPolicy::default())
             .notes
             .join("\n");
         assert!(
-            said.contains("1 object(s) changed after that signature, in 1 incremental update(s)"),
+            said.contains("2 object(s) changed after that signature, in 1 incremental update(s)"),
             "{said}"
         );
         assert!(
-            said.contains("1 an annotation created, deleted or modified"),
+            said.contains("2 an annotation created, deleted or modified"),
             "{said}"
         );
         // Table 257's level 2 permits "filling in forms, instantiating page templates, and
         // signing" and this is none of the three, so the sentence has to be the table's own
         // consequence and has to name the object.
         assert!(
-            said.contains("1 of those changes are ones §12.8.2.2's /P 2 does not permit"),
+            said.contains("2 of those changes are ones §12.8.2.2's /P 2 does not permit"),
             "{said}"
         );
-        assert!(said.contains("object(s) 6"), "{said}");
+        assert!(said.contains("object(s) 3, 6"), "{said}");
 
         // The same file at level 3, which adds "annotation creation, deletion, and modification".
         let mut bytes = signed_document(catalog, &certification(3));
-        append(
-            &mut bytes,
-            &[(6, "<< /Type /Annot /Subtype /Text /Rect [1 1 6 6] >>")],
-        );
+        append(&mut bytes, &[(3, ANNOTATED_PAGE), (6, ANNOTATION)]);
         let document = Document::open(bytes).expect("a valid file");
         let said = about(&document, &crate::TrustPolicy::default())
             .notes
@@ -5354,10 +5374,7 @@ mod tests {
         let catalog = "<< /Type /Catalog /Pages 2 0 R /Perms << /UR3 4 0 R >> \
                        /AcroForm << /Fields [5 0 R] /SigFlags 3 >> >>";
         let mut bytes = signed_document(catalog, signature);
-        append(
-            &mut bytes,
-            &[(6, "<< /Type /Annot /Subtype /Text /Rect [1 1 6 6] >>")],
-        );
+        append(&mut bytes, &[(3, ANNOTATED_PAGE), (6, ANNOTATION)]);
         let document = Document::open(bytes).expect("a valid file");
         let said = about(&document, &crate::TrustPolicy::default())
             .notes
@@ -5380,16 +5397,13 @@ mod tests {
         // that names `Delete` alone is outside the rights rather than inside them.
         let refusing = signature.replace("/Annots [/Create]", "/Annots [/Delete]");
         let mut bytes = signed_document(catalog, &refusing);
-        append(
-            &mut bytes,
-            &[(6, "<< /Type /Annot /Subtype /Text /Rect [1 1 6 6] >>")],
-        );
+        append(&mut bytes, &[(3, ANNOTATED_PAGE), (6, ANNOTATION)]);
         let document = Document::open(bytes).expect("a valid file");
         let said = about(&document, &crate::TrustPolicy::default())
             .notes
             .join("\n");
         assert!(
-            said.contains("1 of those changes are modifications Table 258's rights do not permit"),
+            said.contains("2 of those changes are modifications Table 258's rights do not permit"),
             "{said}"
         );
     }
@@ -5622,6 +5636,67 @@ mod tests {
             !quiet.contains("none of those timestamps tells this program"),
             "{quiet}"
         );
+    }
+
+    /// **A time signed by another key is no instant, whatever the dictionary calls the value.**
+    ///
+    /// What a document timestamp holds is a token (§12.8.5, Table 255), so its own signer's
+    /// certificate is the one asked for and never one the dictionary states beside it (ADR 9955).
+    /// The control is the authority's own token under the same reader's anchor.
+    #[test]
+    fn a_time_signed_by_another_key_is_no_instant() {
+        use std::fmt::Write as _;
+        const FORGED: &[u8] = include_bytes!("../tests/fixtures/forged_timestamp/token.der");
+        const FORGER: &[u8] = include_bytes!("../tests/fixtures/forged_timestamp/forger.der");
+        const GENUINE: &[u8] =
+            include_bytes!("../tests/fixtures/signature_timestamp_revocation/token.der");
+        const ROOT: &[u8] =
+            include_bytes!("../tests/fixtures/signature_timestamp_revocation/root.der");
+        let digits = |octets: &[u8]| {
+            octets.iter().fold(String::new(), |mut out, octet| {
+                let _ = write!(out, "{octet:02x}");
+                out
+            })
+        };
+        let trust = crate::TrustPolicy {
+            anchors: pdf_signature::trust::Supply::of(
+                vec![("root.der".to_owned(), ROOT.to_vec())],
+                "the directory a test named".to_owned(),
+                // 2027-06-01, after either token's time and inside every certificate's period.
+                pdf_signature::x509::Instant::from_unix_seconds(1_811_808_000),
+            ),
+            ..crate::TrustPolicy::default()
+        };
+        let said = |sub_filter: &str, token: &[u8]| {
+            let timestamp = format!(
+                "<< /Type /DocTimeStamp /Filter /Adobe.PPKLite /SubFilter /{sub_filter} \
+                 /Cert <{}> /ByteRange [0 0 0 0] /Contents <{}> >>",
+                digits(FORGER),
+                digits(token)
+            );
+            let stamped = document(&[
+                "<< /Type /Catalog /Pages 2 0 R /AcroForm << /SigFlags 3 /Fields [3 0 R] >> >>",
+                "<< /Type /Pages /Count 0 /Kids [] >>",
+                "<< /FT /Sig /T (a timestamp) /V 4 0 R >>",
+                &timestamp,
+            ]);
+            about(&stamped, &trust).notes.join("\n")
+        };
+        for (sub_filter, token, is_genuine) in [
+            ("ETSI.RFC3161", FORGED, false),
+            ("adbe.x509.rsa_sha1", FORGED, false),
+            ("adbe.pkcs7.sha1", FORGED, false),
+            ("ETSI.RFC3161", GENUINE, true),
+            ("adbe.x509.rsa_sha1", GENUINE, true),
+        ] {
+            let notes = said(sub_filter, token);
+            assert!(notes.contains("states genTime"), "{sub_filter}: {notes}");
+            assert_eq!(
+                notes.contains("the outermost of those timestamps establishes an instant"),
+                is_genuine,
+                "{sub_filter}: {notes}"
+            );
+        }
     }
 
     /// Table 261's VRI key is a digest of one signature, and the report names the signature it

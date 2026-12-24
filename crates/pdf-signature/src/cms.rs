@@ -1787,6 +1787,24 @@ pub(crate) mod fixtures {
         document: &[u8],
         signed_over: &[u8],
     ) -> Vec<u8> {
+        // `SignaturePolicyStore ::= SEQUENCE { spDocSpec, spDocument }`, its specification an
+        // object identifier and its document the octets as they stand.
+        let store = tagged(
+            0x30,
+            &[
+                primitive(0x06, &[0x2A, 0x03, 0x06]),
+                primitive(0x04, document),
+            ],
+        );
+        pades_under_a_policy_beside(digest, signed_over, store)
+    }
+
+    /// [`pades_under_a_policy`] with `store` as the value of the unsigned policy store.
+    pub(crate) fn pades_under_a_policy_beside(
+        digest: &[u8],
+        signed_over: &[u8],
+        store: Vec<u8>,
+    ) -> Vec<u8> {
         // `SPUserNotice ::= SEQUENCE { noticeRef OPTIONAL, explicitText OPTIONAL }` with both
         // members stated, the reference naming an organisation and one statement of it.
         let notice = tagged(
@@ -1836,15 +1854,6 @@ pub(crate) mod fixtures {
                     ],
                 ),
                 qualifiers,
-            ],
-        );
-        // `SignaturePolicyStore ::= SEQUENCE { spDocSpec, spDocument }`, its specification an
-        // object identifier and its document the octets as they stand.
-        let store = tagged(
-            0x30,
-            &[
-                primitive(0x06, &[0x2A, 0x03, 0x06]),
-                primitive(0x04, document),
             ],
         );
         content_info(

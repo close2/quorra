@@ -651,7 +651,9 @@ or when a broken constraint stops withholding the verdict of stage 5.
    in the signed revision and by every way that revision reaches it
    (`crates/pdf-signature/src/revision/reach.rs`), never by what the update calls it. An object that
    revision names and does not define was null there (§7.3.10), so one an update supplies under its
-   number is ranked by what it was named for (ADR 9830). A later update that
+   number is ranked by what it was named for (ADR 9830), a `/P` or `/Pg` that only names a page
+   excepted. An object the update adds that nothing in the document leads to is no change (ADR 9957),
+   and two states whose reading has no one answer are not compared (ADR 9959). A later update that
    dropped `/Perms` or loosened `/P` therefore weakens nothing, and what it changed is said beside the ranking (ADRs
    4058, 4063) — then question 2, then what the document's material said about revocation, then the host's
    `Acceptance` where that material decided nothing, then the document timestamps. A revocation that

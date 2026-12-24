@@ -259,6 +259,8 @@
 //! `traces` finds what else in the file describes the region, and `verify` reads the written file
 //! back before anything is reported (ADR 3945).
 
+mod annotations;
+mod certain;
 mod deep;
 mod forms;
 mod frames;
@@ -274,6 +276,7 @@ mod parent_tree;
 mod paths;
 mod paths_again;
 mod regions;
+mod selected;
 mod shading;
 mod text;
 mod tiling;
@@ -283,7 +286,7 @@ mod undrawn;
 mod verify;
 mod xfa;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::sync::Arc;
@@ -542,7 +545,24 @@ pub(crate) fn run(
                         .chain(raw_codestream_images(&images))
                         .map(|why| (index.saturating_add(1), why)),
                 );
-                let removed = removed_with(document, &page.dict, &regions, index, &mut removals);
+                let removed = removed_with(
+                    document,
+                    (&page, ceilings.form_entries),
+                    &regions,
+                    index,
+                    &mut removals,
+                );
+                if removed.undrawn > 0 {
+                    report.warnings.push(Warning {
+                        source: plan.source,
+                        page: Some(index.saturating_add(1)),
+                        detail: format!(
+                            "§12.5.6.23: {} annotation(s) clear of every region by their /Rect \
+                             could not be drawn, so whether their marks lie in one was not judged",
+                            removed.undrawn
+                        ),
+                    });
+                }
                 let stripped = fonts_only_the_region_used(
                     document,
                     &page.dict,
@@ -665,13 +685,13 @@ pub(crate) fn run(
     undrawn::adopt(document, &mut applied, &counts);
     // 2324-D16: a copy that could not take its original's place leaves the original, the region's
     // content in it, for whatever else draws it, and that is said (ADR 1196, ADR 3964).
-    for (page, kept) in shared_originals(&applied) {
+    for (page, kept, by) in shared_originals(document, &applied, &counts) {
         report.warnings.push(Warning {
             source: plan.source,
             page: Some(page),
             detail: format!(
                 "§12.5.6.23: {kept} was cleared on this page as a copy of its own, and its \
-                 original, which another page or appearance also draws, is written as the \
+                 original, which {by} also draws, is written as the \
                  producer wrote it, the content under this page's region included"
             ),
         });
@@ -834,7 +854,7 @@ fn report_traces(
 /// of them added to `removals`.
 fn removed_with(
     document: &Document,
-    page: &Dictionary,
+    (page, form_entries): (&Page, Option<u64>),
     regions: &[Redaction],
     index: usize,
     removals: &mut Vec<(Option<usize>, String)>,
@@ -843,14 +863,15 @@ fn removed_with(
         .iter()
         .flat_map(|region| region.boxes.iter().copied())
         .collect();
-    let mut removed_annotations = traces::redactions(document, page);
+    let mut removed_annotations = traces::redactions(document, &page.dict);
     let redact_count = removed_annotations.len();
-    for id in traces::in_region(document, page, &boxes) {
+    let taken = annotations::taken(document, page, &boxes, form_entries);
+    for id in taken.by_reference {
         if !removed_annotations.contains(&id) {
             removed_annotations.push(id);
         }
     }
-    traces::with_popups(document, page, &mut removed_annotations);
+    traces::with_popups(document, &page.dict, &mut removed_annotations);
     let at = index.saturating_add(1);
     if let Some(others) = removed_annotations.get(redact_count..)
         && !others.is_empty()
@@ -858,8 +879,10 @@ fn removed_with(
         removals.push((Some(at), traces::removed_phrase(document, others)));
     }
     Removed {
-        boxes,
         annotations: removed_annotations,
+        direct: taken.direct,
+        words: taken.words,
+        undrawn: taken.undrawn,
     }
 }
 
@@ -1066,23 +1089,47 @@ fn descriptor_without_program(
     Ok(Object::Reference(added))
 }
 
-/// Each page's images and forms the removal cleared in a copy of the page's own whose original
-/// the output still writes, because something else draws it: the page number and a phrase naming
-/// the object. A form drawn twice on one page whose placements differ is left out, because its
-/// original draws the same marks at the page's other placement, where the reader sees them.
-fn shared_originals(applied: &[AppliedPage]) -> Vec<(usize, String)> {
+/// Each page's images, forms, shadings and patterns the removal cleared in a copy of the page's own
+/// whose original the output still writes, because something else draws it: the page number, a phrase
+/// naming the object, and one naming what draws it.
+///
+/// A form drawn twice on one page whose placements differ is left out where the placement the region
+/// missed is certain to show all of it: its original then holds no mark the reader does not see.
+fn shared_originals(
+    document: &Document,
+    applied: &[AppliedPage],
+    counts: &HashMap<u32, usize>,
+) -> Vec<(usize, String, &'static str)> {
+    const ELSEWHERE: &str = "another page or appearance";
     let mut out = Vec::new();
     for page in applied {
         let at = page.number;
         for image in page.images.iter().filter(|image| image.private) {
-            out.push((at, format!("the image object {}", image.id.number)));
+            let named = format!("the image object {}", image.id.number);
+            out.push((at, named, ELSEWHERE));
         }
         for form in page
             .forms
             .iter()
             .filter(|form| form.private && !form.placement_copy)
         {
-            out.push((at, format!("the form object {}", form.id.number)));
+            let named = format!("the form object {}", form.id.number);
+            out.push((at, named, ELSEWHERE));
+        }
+        let mut missed: Vec<ObjectId> = page
+            .names
+            .missed_forms
+            .iter()
+            .filter(|(_, is_shown_whole)| !**is_shown_whole)
+            .map(|(id, _)| *id)
+            .collect();
+        missed.sort_unstable_by_key(|id| id.number);
+        for id in missed {
+            let named = format!("the form object {}", id.number);
+            out.push((at, named, "another placement on it"));
+        }
+        for named in undrawn::kept(document, applied, page, counts) {
+            out.push((at, named, "something else in the document"));
         }
     }
     out
@@ -1453,11 +1500,15 @@ struct AppliedPage {
 
 /// A redacted page's region, and the annotations removed with it.
 struct Removed {
-    /// The region, as boxes in default user space.
-    boxes: Vec<[f32; 4]>,
-    /// The `/Redact` annotations, those whose rectangle meets the region, and the popup of each
+    /// The `/Redact` annotations, those the region takes ([`annotations`]), and the popup of each
     /// (`traces`).
     annotations: Vec<ObjectId>,
+    /// The places in `/Annots` of the annotations written directly in it that the region takes.
+    direct: HashSet<usize>,
+    /// The words the annotations taken were drawn in or state, which are looked for elsewhere.
+    words: Vec<String>,
+    /// How many annotations stay that this reader could not draw ([`annotations`]).
+    undrawn: usize,
 }
 
 /// One `/Redact` annotation's region and what it states is drawn over the region afterwards.
@@ -1651,6 +1702,9 @@ struct Names {
     located: HashMap<located::Key, located::Built>,
     /// The entries the page also draws as the producer wrote them, whose objects therefore stay.
     still_shown: HashSet<located::Key>,
+    /// Each form the region met at one placement and missed at another, whose object therefore stays,
+    /// and whether some placement it missed is certain to show all of it.
+    missed_forms: HashMap<ObjectId, bool>,
     /// Graphics states the page content names that establish a soft mask on a group's copy.
     masks: AddedMasks,
 }
@@ -2420,9 +2474,12 @@ struct GraphicsState {
     /// Whether a soft mask is in force (§11.6.4.3).
     soft_masked: bool,
     /// The pattern the non-stroking colour names, where `scn` named one (§8.7.2).
-    fill_pattern: Option<Vec<u8>>,
+    fill_pattern: Option<selected::Selected>,
     /// The pattern the stroking colour names, where `SCN` named one.
-    stroke_pattern: Option<Vec<u8>>,
+    stroke_pattern: Option<selected::Selected>,
+    /// The `/ColorSpace` resource the stroking colour rests on ([`selected::space_asked`]), and
+    /// what the resources in force where it was set hold under that name.
+    stroke_space: Option<(Vec<u8>, Option<Object>)>,
     /// A box in the display list's space enclosing §8.5.4's current clipping path, or `None`
     /// while nothing has clipped the page.
     ///
@@ -2430,6 +2487,10 @@ struct GraphicsState {
     /// contains that path, so the box only ever over-states the clip — the direction that tests
     /// more marks against the region, never fewer. What `sh` paints is bounded by it (ADR 1351).
     clip: Option<[f32; 4]>,
+    /// A box in the same space that the clip is certain to let through whole, [`Self::clip`]'s
+    /// opposite: `None` while nothing has clipped the page, and a box of no extent where a clip is
+    /// no rectangle ([`certain`]).
+    certain_clip: Option<[f32; 4]>,
 }
 
 impl Default for GraphicsState {
@@ -2452,7 +2513,9 @@ impl Default for GraphicsState {
             soft_masked: false,
             fill_pattern: None,
             stroke_pattern: None,
+            stroke_space: None,
             clip: None,
+            certain_clip: None,
         }
     }
 }
@@ -2860,6 +2923,12 @@ struct Walk<'a> {
     /// The entries some stream of the page still names as the producer wrote them, a draw outside
     /// every region showing them.
     still_shown: HashSet<located::Key>,
+    /// [`Names::missed_forms`].
+    missed_forms: HashMap<ObjectId, bool>,
+    /// At which tiles the page's marks show each tiling pattern's cell ([`tiling`]).
+    cells_shown: HashMap<ObjectId, tiling::CellShown>,
+    /// The patterns whose cell had an image cleared in place.
+    cells_cleared: BTreeSet<ObjectId>,
     /// The transparency groups the edits draw, each once ([`located::Key::Group`]).
     groups: Vec<located::Built>,
     /// Graphics states naming a copy of a soft mask's group, which this stream's resources gain.
@@ -2906,6 +2975,9 @@ struct Walk<'a> {
     scope: u64,
     /// How many frames this walk has entered, the source of [`Self::scope`]'s numbers.
     scopes_entered: u64,
+    /// What marks asked of patterns selected in a stream the walk is not back in yet
+    /// ([`selected`]).
+    deferred: Vec<selected::Deferred>,
 }
 
 /// What one walk of one page may interpret, in content bytes, each stream it enters charged its
@@ -2987,6 +3059,9 @@ impl<'a> Walk<'a> {
             page_names_outside: HashMap::new(),
             shading_operands: Vec::new(),
             still_shown: HashSet::new(),
+            missed_forms: HashMap::new(),
+            cells_shown: HashMap::new(),
+            cells_cleared: BTreeSet::new(),
             groups: Vec::new(),
             added_masks: Vec::new(),
             current_state: None,
@@ -3005,6 +3080,7 @@ impl<'a> Walk<'a> {
             font_readings: 0,
             scope: 0,
             scopes_entered: 0,
+            deferred: Vec::new(),
         }
     }
 
@@ -3025,6 +3101,7 @@ impl<'a> Walk<'a> {
                 self.quads.len()
             ));
         }
+        self.cleared_cells_show_once()?;
         self.settle_page_shadings();
         let located = self.finish_located()?;
         self.override_fallen_back();
@@ -3054,6 +3131,7 @@ impl<'a> Walk<'a> {
                     overrides: self.added_overrides,
                     located,
                     still_shown: self.still_shown,
+                    missed_forms: self.missed_forms,
                     masks: self.added_masks,
                 },
             },
@@ -3231,15 +3309,28 @@ impl<'a> Walk<'a> {
             }
             // §8.6.8's colour operators, as far as whether the colour is a pattern: a pattern is
             // named by the operand of `scn` or `SCN`, and every other colour operator replaces it.
-            b"scn" => self.graphics.fill_pattern = pattern_name(operands),
+            b"scn" => self.graphics.fill_pattern = self.select_pattern(operands),
             b"cs" | b"sc" | b"g" | b"rg" | b"k" => self.graphics.fill_pattern = None,
-            b"SCN" => self.graphics.stroke_pattern = pattern_name(operands),
-            b"CS" | b"SC" | b"G" | b"RG" | b"K" => self.graphics.stroke_pattern = None,
+            b"SCN" => self.graphics.stroke_pattern = self.select_pattern(operands),
+            b"SC" => self.graphics.stroke_pattern = None,
+            b"CS" | b"G" | b"RG" | b"K" => {
+                self.graphics.stroke_pattern = None;
+                self.graphics.stroke_space = selected::space_asked(keyword, operands)
+                    .map(|name| (name.clone(), self.named_entry("ColorSpace", &name)));
+            }
             b"Tc" => self.char_spacing = first(&plain_numbers(operands)),
             b"Tw" => self.word_spacing = first(&plain_numbers(operands)),
-            b"Tj" | b"'" => self.show_one(operands, keyword, keyword_start)?,
-            b"\"" => self.show_quote(operands)?,
-            b"TJ" => self.show_array(operands, keyword_start)?,
+            b"Tj" | b"'" | b"\"" | b"TJ" => {
+                // §9.3.6: from the next `ET` the glyphs are the clip, and no rectangle.
+                if text::CLIPPING_MODES.contains(&self.text_mode) {
+                    self.graphics.certain_clip_to(None);
+                }
+                match keyword {
+                    b"\"" => self.show_quote(operands)?,
+                    b"TJ" => self.show_array(operands, keyword_start)?,
+                    _ => self.show_one(operands, keyword, keyword_start)?,
+                }
+            }
             b"w" | b"J" | b"j" | b"M" => {
                 if let Some(value) = plain_numbers(operands).first() {
                     self.graphics.set_line_parameter(keyword, *value);
@@ -3260,7 +3351,8 @@ impl<'a> Walk<'a> {
                 self.paint_path(keyword, keyword_start)?;
             }
             b"n" => {
-                if let Some(path) = self.path.take() {
+                if let Some(mut path) = self.path.take() {
+                    path.finish();
                     self.narrow_clip(&path);
                 }
             }
@@ -4701,11 +4793,12 @@ fn write_document(
     })
 }
 
-/// Diligence (§12.5.6.23) as the duty to look: every object the output carries unchanged is read
-/// for the text the removal took, and each place that holds it is answered (`traces`).
+/// Diligence (§12.5.6.23) as the duty to look: every object the output carries, unchanged or
+/// restated, is read for the text the removal took, and each place that holds it is answered
+/// (`traces`).
 ///
-/// The text is each page's removed runs and the values of the fields whose widgets the removal
-/// took (2324-D10).
+/// The text is each page's removed runs, the words of the annotations the removal took and the
+/// values of the fields whose widgets it took (2324-D10).
 fn look_outside(
     assembly: &Assembly<'_>,
     document: &Document,
@@ -4713,12 +4806,22 @@ fn look_outside(
     (applied, values): (&[AppliedPage], &[String]),
     replaced: &HashSet<ObjectId>,
 ) -> Vec<String> {
-    let mut runs: Vec<String> = applied.iter().flat_map(|page| page.runs.clone()).collect();
+    let mut runs: Vec<String> = applied
+        .iter()
+        .flat_map(|page| page.runs.iter().chain(&page.removed.words).cloned())
+        .collect();
     runs.extend(values.iter().cloned());
     runs.sort();
     runs.dedup();
-    let unchanged = |id: ObjectId| assembly.copied(0, id).is_some() && !replaced.contains(&id);
-    traces::survivors(document, root, &unchanged, &runs)
+    let crossed = |id: ObjectId| match assembly.copied(0, id) {
+        None => traces::Crossed::Not,
+        Some(slot) if replaced.contains(&id) => assembly
+            .placed(slot)
+            .cloned()
+            .map_or(traces::Crossed::Not, traces::Crossed::Restated),
+        Some(_) => traces::Crossed::Unchanged,
+    };
+    traces::survivors(document, root, &crossed, &runs)
 }
 
 /// Writes each field and structure element [`cut_traces`] reserved a slot for, its remaining
@@ -6403,7 +6506,7 @@ fn surviving_annotations(
         return Ok(None);
     };
     let mut kept = Vec::new();
-    for item in &items {
+    for (index, item) in items.iter().enumerate() {
         let resolved = document.resolve(item);
         let is_redact = resolved
             .as_dict()
@@ -6413,9 +6516,7 @@ fn surviving_annotations(
             Some(id) => applied.removed.annotations.contains(&id),
             // Table 30 requires indirect references here; a direct annotation is read by the
             // same rule as an indirect one.
-            None => resolved
-                .as_dict()
-                .is_some_and(|dict| traces::meets(document, dict, &applied.removed.boxes)),
+            None => applied.removed.direct.contains(&index),
         };
         if !is_redact && !removed {
             kept.push(carry(assembly, document, item, 0)?);

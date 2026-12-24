@@ -68,12 +68,14 @@ const ELEMENT_DESCRIBING: [&[u8]; 4] = [b"ActualText", b"Alt", b"E", b"Phoneme"]
 /// (`/O`) whose attribute objects may not define it: §14.8.5.7's Table 384 `/Summary`, "\[a]
 /// summary of the table's purpose and structure", which that clause allows in attribute objects
 /// whose owner is `Table` or any other owner but `Layout`, `List`, `PrintField` and `Artifact`,
+/// the same table's `/Short`, "a short form of the content" of a header cell,
 /// and §14.8.5.6's Table 383 `/Desc`,
 /// the field's alternate name, allowed under `PrintField` or any owner but `Layout`, `List`,
 /// `Table` and `Artifact`. An element that loses its [`ELEMENT_DESCRIBING`] entries loses these
 /// with them (2324-D13).
-const ATTRIBUTE_DESCRIBING: [(&str, [&[u8]; 4]); 2] = [
+const ATTRIBUTE_DESCRIBING: [(&str, [&[u8]; 4]); 3] = [
     ("Summary", [b"Layout", b"List", b"PrintField", b"Artifact"]),
+    ("Short", [b"Layout", b"List", b"PrintField", b"Artifact"]),
     ("Desc", [b"Layout", b"List", b"Table", b"Artifact"]),
 ];
 
@@ -118,26 +120,6 @@ pub(super) fn meets(document: &Document, annotation: &Dictionary, boxes: &[[f32;
     boxes.iter().any(|region| overlaps(*region, rect))
 }
 
-/// The annotations of `page` whose `/Rect` meets one of `boxes` (default user space).
-pub(super) fn in_region(
-    document: &Document,
-    page: &Dictionary,
-    boxes: &[[f32; 4]],
-) -> Vec<ObjectId> {
-    let annots = document.get_key(page, "Annots");
-    let Some(items) = annots.as_array() else {
-        return Vec::new();
-    };
-    items
-        .iter()
-        .filter_map(|item| {
-            let id = item.as_reference()?;
-            let resolved = document.resolve(item);
-            meets(document, resolved.as_dict()?, boxes).then_some(id)
-        })
-        .collect()
-}
-
 /// The report's phrase for the annotations removed with the region beside the `/Redact` ones.
 pub(super) fn removed_phrase(document: &Document, removed: &[ObjectId]) -> String {
     let numbers: Vec<String> = removed.iter().map(|id| id.number.to_string()).collect();
@@ -162,7 +144,7 @@ pub(super) fn removed_phrase(document: &Document, removed: &[ObjectId]) -> Strin
         )
     };
     format!(
-        "annotation(s) {} drew in the region, or were the popup of one that did or of a /Redact \
+        "annotation(s) {} stood or drew in the region, or were the popup of one that did or of a /Redact \
          annotation, and were removed with it{fields}",
         numbers.join(", ")
     )
@@ -295,7 +277,7 @@ fn undescribe(
 }
 
 /// Takes [`ATTRIBUTE_DESCRIBING`]'s entries out of the attribute objects `element`'s `/A` holds,
-/// answering each one taken as `/A /Summary` or `/A /Desc`.
+/// answering each one taken as `/A /Summary`, `/A /Short` or `/A /Desc`.
 ///
 /// Table 355's `/A` is one attribute object or an array of them, each optionally followed by a
 /// revision number, and the array and each object may be indirect. An object holding a describing
@@ -1002,7 +984,7 @@ pub(super) fn removed_values(document: &Document, removed: &HashSet<ObjectId>) -
 
 /// A field value as text: Table 226's text string, or the text stream §12.7.5.3 lets a text field's
 /// value be. `None` for a value that is neither, and for a stream that does not decode.
-fn value_text(document: &Document, value: &Object) -> Option<String> {
+pub(super) fn value_text(document: &Document, value: &Object) -> Option<String> {
     match value {
         Object::String(bytes) => Some(pdf_syntax::text_string(bytes)),
         Object::Stream(stream) => Some(pdf_syntax::text_string(
@@ -1014,7 +996,7 @@ fn value_text(document: &Document, value: &Object) -> Option<String> {
 
 /// The words of a rich text value (§12.7.4.3's `/RV`, an XHTML body): the markup taken out, a line
 /// ended at each paragraph and break, and XML's character references read.
-fn unmarked(rich: &str) -> String {
+pub(super) fn unmarked(rich: &str) -> String {
     let mut out = String::new();
     let mut rest = rich;
     while let Some((text, tagged)) = rest.split_once('<') {
@@ -1033,15 +1015,23 @@ fn unmarked(rich: &str) -> String {
 /// `text` with XML's character references read (XML 1.0 section 4.1): the five named ones and a
 /// character's number, decimal or hexadecimal. Anything else after an AMPERSAND stays as written.
 fn referred(text: &str) -> String {
-    /// `#x10FFFF`, the longest reference there is.
+    /// `#x10FFFF`, the longest reference there is but for the zeros its number may begin with.
     const LONGEST: usize = 8;
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some((before, after)) = rest.split_once('&') {
         out.push_str(before);
+        // `CharRef` is `'&#' [0-9]+ ';'` or `'&#x' [0-9a-fA-F]+ ';'`, so any number of zeros leads.
+        // No AMPERSAND stands among them, so no run of zeros is read twice.
+        let zeros = after
+            .strip_prefix("#x")
+            .or_else(|| after.strip_prefix('#'))
+            .map_or(0, |digits| {
+                digits.bytes().take_while(|digit| *digit == b'0').count()
+            });
         let named = after
             .bytes()
-            .take(LONGEST.saturating_add(1))
+            .take(LONGEST.saturating_add(1).saturating_add(zeros))
             .position(|byte| byte == b';')
             .and_then(|end| after.split_at_checked(end));
         let character = named.and_then(|(name, _)| match name {
@@ -2470,8 +2460,38 @@ fn shown(text: String) -> String {
     format!("\u{2026}{}", text.get(start..).unwrap_or_default())
 }
 
-/// Each place, outside the region, of the objects the output carries unchanged that still holds
-/// one of `runs`: one phrase each, naming the object and its path from the catalog.
+/// How an object of the source stands in the output.
+pub(super) enum Crossed {
+    /// As the producer wrote it.
+    Unchanged,
+    /// As the removal wrote it: this object, in the output's numbering.
+    Restated(Object),
+    /// Not at all.
+    Not,
+}
+
+/// The entries of `object`'s dictionary that hold one of `runs`, each by its key.
+fn entries_that_hold<'a>(
+    object: &'a Object,
+    runs: &'a [String],
+) -> impl Iterator<Item = String> + 'a {
+    let dict = match object {
+        Object::Dictionary(dict) => Some(dict),
+        Object::Stream(stream) => Some(&stream.dict),
+        _ => None,
+    };
+    dict.into_iter()
+        .flat_map(Dictionary::iter)
+        .filter(|(_, value)| strings_hold(value, runs, 0))
+        .map(|(key, _)| format!("/{}", String::from_utf8_lossy(key.as_bytes())))
+}
+
+/// Each place, outside the region, that still holds one of `runs`, of the objects the output
+/// carries unchanged and of those the removal wrote again with an entry less: one phrase each,
+/// naming the object and its path from the catalog, and the entry where the object was restated.
+///
+/// A restated object is read as it is written. A field that lost its value keeps its `/Opt` and
+/// its `/TU`, a section its `/T`, and each may state the words the value or the content was.
 ///
 /// Every object the catalog or `/Info` reaches is read once, however long the chain to it: an
 /// outline is a `/Next` chain as long as the document has items (§12.3.3), so a bound on the
@@ -2482,7 +2502,7 @@ fn shown(text: String) -> String {
 pub(super) fn survivors(
     document: &Document,
     root: ObjectId,
-    written: &dyn Fn(ObjectId) -> bool,
+    written: &dyn Fn(ObjectId) -> Crossed,
     runs: &[String],
 ) -> Vec<String> {
     if runs.is_empty() {
@@ -2521,12 +2541,19 @@ pub(super) fn survivors(
                     continue;
                 }
                 let resolved = document.get(id);
-                if written(id) {
-                    let place = if path.text.is_empty() {
-                        "the catalog"
-                    } else {
-                        &path.text
-                    };
+                let place = if path.text.is_empty() {
+                    "the catalog"
+                } else {
+                    &path.text
+                };
+                let crossed = written(id);
+                if let Crossed::Restated(object) = &crossed {
+                    out.extend(
+                        entries_that_hold(object, runs)
+                            .map(|entry| format!("the {entry} of object {} at {place}", id.number)),
+                    );
+                }
+                if matches!(crossed, Crossed::Unchanged) {
                     if strings_hold(&resolved, runs, 0) {
                         out.push(format!("object {} at {place}", id.number));
                     } else if let Some(stream) = resolved.as_stream()
@@ -2565,4 +2592,28 @@ pub(super) fn survivors(
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::referred;
+
+    /// XML 1.0 section 4.1's `CharRef` takes any number of digits, so a number may be written with
+    /// zeros before it; what ends in no SEMICOLON is no reference, and stays as it is written.
+    #[test]
+    fn a_character_s_number_may_begin_with_zeros() {
+        let zeros = "0".repeat(5000);
+        for (written, read) in [
+            ("&#65;", "A"),
+            ("&#x10FFFF;", "\u{10FFFF}"),
+            ("&#0000000065;B", "AB"),
+            ("&#x000000041;&amp;", "A&"),
+            (&format!("&#{zeros}65;"), "A"),
+            ("a &#0000000065 b", "a &#0000000065 b"),
+            ("&#x0000000110000;", "&#x0000000110000;"),
+            ("&#00000000x41;", "&#00000000x41;"),
+        ] {
+            assert_eq!(referred(written), read);
+        }
+    }
 }

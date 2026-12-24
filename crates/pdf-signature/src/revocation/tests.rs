@@ -517,6 +517,27 @@ fn an_ocsp_response_the_issuer_signed_is_read_and_believed() {
     );
 }
 
+/// Finding 3270-C15: one response may state two statuses of one certificate, and the later issued
+/// decides wherever it stands (ETSI EN 319 102-1 clause 5.2.6.4 step 4)), as between two responses.
+/// The older status is put in as read, beside the one the fixture's signature is over.
+#[test]
+fn of_two_statuses_in_one_response_the_later_issued_decides() {
+    let (ca, leaf) = (hex(fixtures::CA), hex(fixtures::REVOKED_LEAF));
+    let (ca, leaf) = (certificate(&ca), certificate(&leaf));
+    let response = hex(fixtures::OCSP_REVOKED_BY_CA);
+    let mut material = Material::read(&[], &[&response]);
+    let newer = material.responses[0].responses[0];
+    let mut older = newer;
+    older.status = CertStatus::Good;
+    older.this_update =
+        Instant::from_unix_seconds(older.this_update.unix_seconds().saturating_sub(86_400));
+    for stated in [[older, newer], [newer, older]] {
+        material.responses[0].responses = stated.to_vec();
+        let answer = status(&subject(&leaf, &ca), &material, AT);
+        assert!(matches!(answer, Revocation::Revoked { .. }), "{answer:?}");
+    }
+}
+
 /// RFC 6960 section 4.2.2.2 criterion 3: a responder the CA delegated to, with the delegation
 /// certificate inside the response.
 #[test]

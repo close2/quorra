@@ -50,7 +50,7 @@ use std::future::Future;
 use std::pin::pin;
 use std::rc::Rc;
 use std::task::{Context as TaskContext, Poll, Waker};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use boa_engine::module::IdleModuleLoader;
 use boa_engine::object::builtins::JsProxy;
@@ -62,7 +62,7 @@ use boa_engine::{
 };
 use pdf_model::xfa::{Occurrence, Scalar, Step};
 
-use super::{Hooks, SLICE, State, ending_of, jobs, too_deep};
+use super::{Hooks, Pace, SLICE, State, ending_of, jobs, too_deep};
 use crate::{Budget, Ending, Nobody};
 
 /// The most steps a SOM expression in a string may have, as a `FormCalc` path may (ADR 2524).
@@ -125,9 +125,9 @@ pub struct FormRealm {
     this: JsObject,
     /// The budget every run is held to.
     budget: Budget,
-    /// How long a run waited on a person, which is always nothing here: a form's script asks no
-    /// question.
-    waited: Rc<Cell<Duration>>,
+    /// What the poll loop is told of a run: that it is past a budget, and never that it waited on
+    /// a person, since a form's script asks no question.
+    pace: Rc<Pace>,
     /// The jobs the context has enqueued, run after each script (ADR 4517).
     jobs: Rc<jobs::Jobs>,
 }
@@ -188,8 +188,8 @@ impl FormRealm {
         limits.set_recursion_limit(usize::try_from(budget.recursion).unwrap_or(usize::MAX));
         limits.set_stack_size_limit(usize::try_from(budget.stack).unwrap_or(usize::MAX));
         context.set_optimizer_options(OptimizerOptions::empty());
-        let waited = Rc::new(Cell::new(Duration::ZERO));
-        context.insert_data(State::new(budget, Rc::new(Nobody), Rc::clone(&waited)));
+        let pace = Rc::new(Pace::default());
+        context.insert_data(State::new(budget, Rc::new(Nobody), Rc::clone(&pace)));
         let installed = install(&mut context);
         installed
             .map_err(|error| format!("the form's object model could not be installed: {error}"))?;
@@ -213,7 +213,7 @@ impl FormRealm {
             context,
             this,
             budget,
-            waited,
+            pace,
             jobs,
         })
     }
@@ -298,7 +298,7 @@ impl FormRealm {
             steps: self.budget.steps.min(steps_left),
             ..self.budget
         };
-        self.waited.set(Duration::ZERO);
+        self.pace.begin();
         let started = Instant::now();
         // Every poll is charged a whole slice, the last as well as those before it: the engine
         // says only that a slice ran out, never how much of the last one a script used, so the
@@ -354,13 +354,8 @@ impl FormRealm {
         // ECMA-262 section 8.4: what the script enqueued is performed once no execution context
         // is running, which is so once it has returned, normally or by a throw; the realm performs
         // it then, under the same wall budget (ADR 4517).
-        let (settled, notes) = jobs::settle(
-            &self.jobs,
-            &mut self.context,
-            &budget,
-            started,
-            &self.waited,
-        );
+        let (settled, notes) =
+            jobs::settle(&self.jobs, &mut self.context, &budget, started, &self.pace);
         match settled {
             Ending::Finished => {}
             Ending::Exceeded(exceeded) => {

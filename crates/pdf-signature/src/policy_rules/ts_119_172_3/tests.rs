@@ -335,8 +335,18 @@ fn a_signer_attribute_the_policy_prohibits_is_broken() {
         [Verdict::Broken]
     );
     assert_eq!(
-        component_verdicts(&judged(&[rule], &default_cms(), &facts(None)), none),
+        component_verdicts(
+            &judged(std::slice::from_ref(&rule), &default_cms(), &facts(None)),
+            none
+        ),
         [Verdict::Met]
+    );
+    // Finding 3270-C14: one not found among attributes read only in part may be past the bound.
+    let mut in_part = default_cms();
+    in_part.attributes_truncated = true;
+    assert_eq!(
+        component_verdicts(&judged(&[rule], &in_part, &facts(None)), none),
+        [Verdict::NotEvaluated]
     );
 }
 
@@ -823,8 +833,48 @@ fn a_trust_points_mandated_path_is_the_one_validated() {
         &facts,
     );
     assert_eq!(verdict_of(&mandated, trust), [Verdict::Met]);
+    // Finding 3270-C12: the rule asks for the full path in the signature, which holds one
+    // certificate of it; the policy held the other.
+    let full = |c: &policy_rules::Constraint| {
+        matches!(
+            c,
+            policy_rules::Constraint::CertificateInfo(CertificateInfo::FullPath)
+        )
+    };
+    assert_eq!(verdict_of(&mandated, full), [Verdict::Broken]);
     let unmandated = judged(&[rule(vec![])], &alone, &facts);
     assert_eq!(verdict_of(&unmandated, trust), [Verdict::NotEvaluated]);
+}
+
+/// Finding 3270-C11: two signing-certificate rules that name different trust points are two
+/// conditions, and a path to the first one's root does not meet the second (TS 119 172-2 clause
+/// 4.24).
+#[test]
+fn a_second_signing_certificate_rule_is_judged_on_its_own_trust_points() {
+    use crate::policy_rules::certification_path::tests::{WITHIN, cms, hierarchy};
+    let held = hierarchy();
+    let signed = cms(&held.signer, &held.intermediate);
+    let no_check = seq(&[seq(&[enumeration(4), enumeration(4)])]);
+    let trusting = |certificate: &Vec<u8>| {
+        let point = seq(&[seq(&[seq(std::slice::from_ref(certificate))])]);
+        basic(
+            6,
+            &seq(&[seq(&[seq(&[point]), no_check.clone()]), enumeration(1)]),
+            None,
+        )
+    };
+    let verdicts = |rules: &[Vec<u8>]| {
+        verdict_of(
+            &judged(rules, &signed, &facts(None).validated_at(WITHIN)),
+            |c| matches!(c, policy_rules::Constraint::TrustPath { .. }),
+        )
+    };
+    let stranger = certification_path::tests::hex(crate::x509_fixtures::EC_CERTIFICATE);
+    let (root, other) = (trusting(&held.root), trusting(&stranger));
+    let alone = verdicts(std::slice::from_ref(&other));
+    assert_ne!(alone, [Verdict::Met]);
+    assert_eq!(verdicts(&[root.clone(), other]), [Verdict::Met, alone[0]]);
+    assert_eq!(verdicts(&[root.clone(), root]), [Verdict::Met; 2]);
 }
 
 /// Clause 4.22.3's name constraints and 4.22.4's policy constraints of a trust point, and clause
