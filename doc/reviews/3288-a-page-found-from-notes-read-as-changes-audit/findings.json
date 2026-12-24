@@ -1,0 +1,62 @@
+[
+ {
+  "id": "3288-C01",
+  "kind": "wrong page, silently, after two lookups at once",
+  "severity": "high",
+  "principle": "ISO 32000-2 §7.7.3 (the page tree gives each page one place); ADR 9985: an entry's note does not depend on which lookup passed it; CLAUDE.md principle 1",
+  "summary": "`find_among` asks how many entries are noted once, at its start, and `run` then goes as far as the notes reach when it is called. Where another thread has noted more in between, the lookup jumps past `noted`, so the first step it reads itself stands at a later entry; `note` is still told that the steps begin at `noted`. It skips as many as it believes are known and files the rest one or more entries too early. The notes last as long as the document, so later lookups in any thread answer another page and nothing says so. A flat tree of single pages is not harmed, since every step is the same; a tree whose subtrees hold unequal numbers of pages is.",
+  "code": "crates/pdf-model/src/page.rs:2017-2049 (`noted` read once; `run`; `note(place, noted, &fresh)`); crates/pdf-model/src/page/passed.rs:173-217 (`run` bounded by `through.len()` now), :223-252 (`note`)",
+  "source": "New in f627f358b (round 3275). Reached by crates/pdf-transform/src/render.rs:639-742, where `own_threads::map` asks one `Pages` for a page on every thread. By reading only: the interleaving was worked by hand, not run. Example: root /Kids are page P and nodes A(2) B(3) C(4) D(5) E(6) pages, then page F. Notes are [P]. Thread X looks for index 15 and reads noted = 1. Thread Y looks for index 3 and notes A. X's run passes P and A, reads B, C and D itself, and files them from 1: B is taken as known, C is stored at B's place and D at C's. The sums are 1, 3, 7, 12 where they should be 1, 3, 6, 10. Index 7 is then answered with C's first page, which is index 6.",
+  "failing_test": "In crates/pdf-model/src/page/passed.rs's tests: note [P]; ask `noted` (1); note A as a second lookup does; `run` from 0; then note B, C, D as `find_among` does, and compare the sums with 1, 3, 6, 10. In tests/page_lookup.rs: the tree above, many threads over one `Pages` in different orders, repeated over fresh documents, then every index compared with a fresh single-threaded document.",
+  "change": "File `fresh` from the entry its first step stood at, or hold `run` to the `noted` the caller read. Either makes the two agree without a longer lock.",
+  "fix_group": "G1-page-notes (crates/pdf-model/src/page.rs, page/passed.rs, tests/page_lookup.rs)"
+ },
+ {
+  "id": "3288-C02",
+  "kind": "the current file shown as the signed one",
+  "severity": "high",
+  "principle": "ISO 32000-2 §12.8.1 (a signature covers its byte range); ADRs 3992, 8183 and 10041: a signed revision's view is the signed bytes, read-only",
+  "summary": "For a signed document that needs a user password, 'open as signed' loses what it is. The prefix is opened without the key the current document was opened with, so the core asks for a password, and that arm of `open_as` drops the signed mark. The native windows then answer the password with a plain `Command::Open` on the bytes they kept, which are the whole current file. The tab named '… as … signed it (read-only)' shows the document with every later change, with no read-only mark, with scripts and editing allowed. A person comparing what was signed with what is there sees the same thing twice. In the winit window the retry looks for a file by the tab's invented name and the view cannot be opened at all.",
+  "code": "crates/viewer-core/src/viewer/opening.rs:107, 135-138, 202-213; crates/viewer-core/src/viewer/signed_revision.rs:97-115 (password `None`); crates/viewer-host/src/native_window.rs:821-850 (keeps `showing.bytes`), :3580-3607 (`open_arriving` sends `Command::Open` and never asks `arriving.signed()`); crates/viewer-ui/src/arrivals.rs:154, dispatch.rs:638-643",
+  "source": "Older than the draft, which mends the same loss at the §12.11.6 question (3206-W11, ADR 10041) and leaves this one. By reading only.",
+  "failing_test": "crates/viewer-core/tests/signed_revision_read_only.rs: `two_revisions` encrypted with a non-empty user password, opened with it, then `OpenSignedRevision`: the view opens, says it is read-only, and shows the signed value rather than the updated one. In viewer-host: an arrival with `signed()` answered with a password never sends `Command::Open` with the current file's bytes.",
+  "change": "Open the prefix with the key or password `of` is open by. Where the core must still ask, hold the signed view with the arrival and have the retry name `OpenSignedRevision`.",
+  "fix_group": "G2-documents-taken-in (viewer-core viewer/opening.rs, viewer/signed_revision.rs, viewer/outcomes.rs, interact.rs, tests; viewer-host native_window.rs, documents.rs; viewer-ui arrivals.rs, dispatch.rs)"
+ },
+ {
+  "id": "3288-C03",
+  "kind": "a bound nobody is told of; an ADR that says more than the code",
+  "severity": "low",
+  "principle": "ISO 14289-2 section 8.2.5.26: 'the Headers attribute shall be present for all cells to which a header applies', by ISO 32000-2 §14.8.4.8.3's search; ADR 10037 item 4: 'so the bound does not reach it'",
+  "summary": "`cells_with_a_header`, which the PDF/UA-2 check asks, throws away `Nearest::cut`. Past 4 194 304 steps every remaining cell is answered as having no header, so a table whose /Headers are incomplete passes and nothing is said. ADR 10037 is right about the bound on names and wrong about this one. A table inside every other limit reaches it, because a row-spanning cell costs one grid entry a column and is stepped over once for each row below. No ordinary table does. In `headers` the same cut is said, but a cell whose column search was cut can still be given its row headers alone, where item 2 says a list that is given is whole.",
+  "code": "crates/pdf-model/src/structure.rs:1723-1737 (`cells_with_a_header`), :1748-1786 (`nearest`), :1379; crates/pdf-model/src/pdfua/headers.rs:210-217",
+  "source": "New in a5d89a94e. The draft's notes hold it as a doubt; this gives the table that reaches it.",
+  "failing_test": "structure/tests.rs: a first row of one header with /Scope /Row and 4094 data cells, each with /RowSpan 1101, then 1100 rows of one data cell each. The row search from each steps over 4095 cells, so the bound falls near row 1024 and the last rows are answered as having no header. `cells_with_a_header` must hold them or say it was cut. For the check itself, the rows before the bound state /Headers and the last ones do not.",
+  "change": "Answer the cut beside the cells and have the check say that it did not finish, as its other bounds do; correct ADR 10037's claim in the fixing round's own record. In `headers`, give no list to a cell either of whose searches was cut.",
+  "fix_group": "G3-table-headers (crates/pdf-model/src/structure.rs, structure/tests.rs, pdfua/headers.rs)"
+ },
+ {
+  "id": "3288-C04",
+  "kind": "a false sentence in the print report",
+  "severity": "medium",
+  "principle": "ISO 32000-2 §12.2, Table 147: None 'indicates no page scaling', and /Enforce names settings 'that shall not be overridden by subsequent selections in the application user interface'",
+  "summary": "With two or four pages to a sheet, actual size is now the cell's size wherever the page is larger (ADR 10039). `quorra-print` still reports 'scale: actual', and where the document enforces its scaling and the reader's level obeys, adds that 'the pages print at actual'. The windows' note says that 'the print keeps it'. All three are untrue on such a sheet: two Letter pages on a Letter sheet print at 65 per cent at the most. A scale drawing measured off that paper is wrong, and the report is where a person would look. Shrinking is a fair choice, as the ADR argues, where the scaling is the reader's own; where the document enforces None, the ADR does not say that the entry is then not kept.",
+  "code": "crates/print-windows/src/job/arrange.rs:43-54; crates/print-windows/src/job/steps.rs:361-373; crates/viewer-host/src/printing.rs `Defaults::held_note`; crates/print-job/src/sheet.rs `placement`",
+  "source": "New in a5d89a94e; the pages overlapped before (3200-P13), which was worse. The draft's notes say the dialogue is silent; the report and the enforced entry are not in them.",
+  "failing_test": "crates/print-windows/src/job/arrange.rs tests: two Letter pages, `--n-up 2`, Letter paper, /PrintScaling /None with /Enforce held. The report must state the scale the pages are placed at, and must not say that they print at actual.",
+  "change": "Say the scale after the sheets are arranged, from the placements' own `page_scale`, and name the pages a sheet as the reason. Give `held_note` the pages a sheet, or word it so that it stays true.",
+  "fix_group": "G4-print-scale-said (crates/print-windows/src/job/arrange.rs, job/steps.rs; crates/viewer-host/src/printing.rs; crates/print-job/src/sheet.rs)"
+ },
+ {
+  "id": "3288-C05",
+  "kind": "a reader's level passed by",
+  "severity": "medium",
+  "principle": "ISO 32000-2 §12.11.6: 'Document requirements shall be evaluated before execution of any document ECMAScripts. If requirements cannot be met … then the processing of the document shall not continue.'; CLAUDE.md principle 3, restrictions have levels",
+  "summary": "A document that a link, a launch action or an embedded go-to opens is taken in by `apply`, which never asks `Operation::Process`. A reader who set that level to `on` or `ask` is asked when they open the file themselves, and also when the linked file needs a password, but not when a link opens it directly. Its scripts ran before; since ADR 9987 its whole open action is performed too, addresses and further actions included. The requirements note then tells the reader that the document is shown 'because this reader's level for processing a document says so', which is untrue. The default level is off, so only a reader who chose a level is affected.",
+  "code": "crates/viewer-core/src/viewer/outcomes.rs:516-548 (`adopt`, `insert`, `perform_the_open_action`, no verdict); compare crates/viewer-core/src/viewer/opening.rs:141-192; crates/viewer-core/src/notes.rs:358-366",
+  "source": "The missing question is older; f627f358b widens what happens without it.",
+  "failing_test": "crates/viewer-core/tests/remote_go_to.rs: `opening_with(URI_THEN_LAST)` with two unmet requirements of penalty 60 and 55, the level for Process at `on`, reached by a go-to. Expect `Event::Refused`, no `OpenUri`, and the first document still shown. At `ask`, `Event::Asking`, and the open action only after the yes.",
+  "change": "Ask the verdict in `apply` before the replacement is taken in, and hold it as `open_as` holds an arrival, with where it goes and how it was reached.",
+  "fix_group": "G2-documents-taken-in"
+ }
+]
