@@ -287,6 +287,7 @@ pub(super) fn fold(conversion: &mut Conversion, second: Conversion, joined: Join
         .redrawn
         .still_stopped
         .extend(redrawn.still_stopped);
+    or_the_second(&mut conversion.redrawn.ended, redrawn.ended);
     or_the_second(&mut conversion.press_assumed, press_assumed);
     or_the_second(&mut conversion.rejected_destination, rejected_destination);
 

@@ -1,5 +1,13 @@
 # 9901 — A font no rewrite repairs is written from the outlines the window drew
 
+> **Amended by ADR 10001**: point 5's "guesses" include a `StandardEncoding` name nothing states and what a stand-in's program says; the font's naming gap does not tell them from a statement.
+
+> **Amended by ADR 10002**: "a survey that stopped at a bound" is every bound that leaves content unread, not the budget of kept strings alone.
+
+> **Amended by ADR 10004**: the codes a document shows include those of the field appearances the conversion constructs.
+
+> **Amended by ADR 10005**: point 3's proof is made once a font before the trials, and one font that fails it no longer ends the others'.
+
 Status: accepted, 2026-12-23; built in `crates/pdf-archive-convert/src/redrawn.rs`,
 `redrawn/written.rs` and `crates/pdf-font/src/drawn_program.rs`.
 Context: ADRs 0816, 2394, 2516, 2807, 5493, 9870; ADR 9902 (the font's shape), ADR 9903 (the loss),

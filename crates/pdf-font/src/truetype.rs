@@ -688,7 +688,7 @@ fn narrow_glyph(glyph: GlyphId) -> Option<u16> {
 /// standard Latin set, so the encoding built into the font program describes it and a
 /// Latin base encoding does not. Read through [`crate::metrics::flag`], which is what makes a
 /// word §9.8.2 excludes mean the same thing here as it does to the substitution's five bits.
-fn is_symbolic(document: &Document, descriptor: &Dictionary) -> bool {
+pub(crate) fn is_symbolic(document: &Document, descriptor: &Dictionary) -> bool {
     /// Bit 3, counting from one as the specification does.
     const SYMBOLIC: u32 = 1 << 2;
 

@@ -235,6 +235,14 @@ impl Walk<'_> {
         self.cut(bound, at, limit);
     }
 
+    /// [`Self::stop_short`] for a bound that left content unread, where a font may show text the
+    /// walk never met: so no font's strings are all of what the document shows in it
+    /// ([`super::Survey::content_unread`]).
+    pub(super) fn leave_unread(&mut self, bound: &'static BoundClass, at: Site, limit: usize) {
+        self.survey.content_unread = true;
+        self.stop_short(bound, at, limit);
+    }
+
     /// Charges the allowance for the length of the content `reader` has just read, a page's own as
     /// much as a nested stream's: white space and comments are read and hand over no token.
     pub(super) fn charge_length(&mut self, reader: &ContentReader<'_, true>) {

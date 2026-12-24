@@ -1189,7 +1189,9 @@ impl Loss {
                  the page shows draws nothing, at the widths the file states: the page shows \
                  what this viewer's window showed, which is no mark for that text. The front of \
                  the producer's program is gone, and so is the substitute face another reader \
-                 may have drawn the text in; the text stays text, and the report names each font"
+                 may have drawn the text in; the text stays text, and the report names each font. A \
+                 font written from the outlines this viewer drew takes this loss for each glyph \
+                 of its program this viewer could not draw, which the archive does not show either"
             }
             Self::StandInFace => {
                 "an annotation whose /DA names a font the form's /DR does not define is given \

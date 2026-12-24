@@ -129,7 +129,7 @@ pub(super) fn to_unicode(
     }
     let mapping: BTreeMap<u8, String> = (0..=u8::MAX)
         .filter_map(|byte| {
-            let name = font.selected_glyph_name(Code::single_byte(byte))?;
+            let name = font.stated_glyph_name(Code::single_byte(byte))?;
             if name.is_empty() || name == ".notdef" {
                 return None;
             }

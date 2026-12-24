@@ -2566,15 +2566,14 @@ fn selects_the_same_glyphs(
 
 /// The distinct strings one font object drew, and whether that list is all of them.
 ///
-/// A font the survey never reached drew nothing, which is a complete list of no strings: the
-/// rewrite is then free, because no operator in the file passes a code to this font at all.
+/// A font no content stream selected drew nothing, which is a complete list of no strings where
+/// every one was read: the rewrite is then free, because no operator in the file passes a code to
+/// this font at all.
 fn shown_by(shown: &ShownByObject<'_>, font: ObjectId) -> (Vec<Vec<u8>>, bool) {
-    shown.font(font).map_or((Vec::new(), true), |selected| {
-        (
-            selected.shown.keys().cloned().collect(),
-            selected.shown_complete,
-        )
-    })
+    let strings = shown.font(font).map_or_else(Vec::new, |selected| {
+        selected.shown.keys().cloned().collect()
+    });
+    (strings, shown.holds_every_string(font))
 }
 
 /// One font dictionary, loaded as this file states it, for a comparison to be made against.

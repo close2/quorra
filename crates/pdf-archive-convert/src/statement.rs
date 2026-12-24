@@ -679,6 +679,14 @@ pub(super) fn redrawn_entries(
             font.glyphs,
             font.characters,
         );
+        if font.undrawn > 0 {
+            let _ = writeln!(
+                out,
+                "   Not drawn: {} of the glyphs, which this viewer could not draw from the \
+                 producer's program and the archive does not show",
+                font.undrawn
+            );
+        }
         if !font.readings.is_empty() {
             let _ = writeln!(out, "   Beside it: {}", font.readings.words());
         }

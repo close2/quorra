@@ -81,6 +81,9 @@ pub struct RedrawnFont {
     pub glyphs: usize,
     /// How many of those codes state a character.
     pub characters: usize,
+    /// How many of those glyphs this viewer could not draw from the source's program: the archive
+    /// shows no mark, or the program's `.notdef`, where the window did (ADR 10003).
+    pub undrawn: usize,
     /// Whether the outlines are a stand-in's, because the source's own program is absent or could
     /// not be read.
     pub stand_in: bool,
@@ -103,6 +106,9 @@ pub struct Redrawing {
     /// The requirements that still stopped the document with its fonts redrawn, where that did not
     /// carry it.
     pub still_stopped: BTreeSet<&'static str>,
+    /// What else ended the redrawing short of its best answer, as a sentence for the report: the
+    /// bound on conversions, or an answer no better than the first (ADR 10005).
+    pub ended: Option<&'static str>,
 }
 
 /// The source with fonts redrawn, for the conversion that is made of it in the source's place.
@@ -134,13 +140,21 @@ pub(super) fn sentence(fonts: &[RedrawnFont]) -> String {
             } else {
                 ""
             };
+            let undrawn = if font.undrawn == 0 {
+                String::new()
+            } else {
+                format!(
+                    ", {} glyph(s) this viewer could not draw and the archive does not show",
+                    font.undrawn
+                )
+            };
             let beside = if font.readings.is_empty() {
                 String::new()
             } else {
                 format!(", at the further loss(es) {}", font.readings.words())
             };
             format!(
-                "{} ({object}) as {}, {} glyph(s), {} stating a character{of}{beside}",
+                "{} ({object}) as {}, {} glyph(s), {} stating a character{undrawn}{of}{beside}",
                 font.font, font.written, font.glyphs, font.characters
             )
         })
@@ -299,14 +313,20 @@ pub(super) fn answers(row: &str) -> bool {
 /// it: the first conversion's answer then stands, with why each font it needed was not redrawn.
 ///
 /// `first` is that conversion and `input` the verdict it decided over, whose lists may be a prefix of
-/// what it named where `prefix` is set. On `Some` the output is in `sinks` and `report` says so.
+/// what it named where `prefix` is set. `constructed` is the appearances it constructed, whose text
+/// a font redrawn has to hold as well as the pages' (ADR 10004). On `Some` the output is in `sinks` and `report` says so.
 ///
 /// # Errors
 ///
 /// [`Refusal::Sink`] where the output stands and could not be written.
 pub(super) fn instead(
     run: Run<'_>,
-    (document, input, prefix): (&Document, &pdf_archive::Report, bool),
+    (document, input, prefix, constructed): (
+        &Document,
+        &pdf_archive::Report,
+        bool,
+        &BTreeMap<ObjectId, Object>,
+    ),
     first: &mut Conversion,
     asked: &Asked<'_>,
     sinks: &dyn Sinks,
@@ -340,8 +360,8 @@ pub(super) fn instead(
         .collect();
     let of_the_fonts = plan.authorised_at_any(&asked_at);
     let withheld = |losses: Losses| losses.iter().any(|loss| !of_the_fonts.grants(loss));
-    let survey = Survey::of(document);
-    let fonts = named_by(document, (input, prefix), &survey, asked);
+    let survey = Survey::with_appearances(document, constructed);
+    let fonts = named_by(document, (input, prefix), (&survey, constructed), asked);
     if fonts.is_empty() {
         return Ok(None);
     }
@@ -352,12 +372,12 @@ pub(super) fn instead(
     } else {
         draw_each(document, &fonts, &withheld, &mut drawn, &mut declined);
     }
-    first.redrawn.not_redrawn = declined;
-    if drawn.is_empty() {
-        return Ok(None);
-    }
-
     let source = run.documents.get(run.at).unwrap_or(document);
+    let proved = proved((document, source), &mut drawn, &mut declined);
+    first.redrawn.not_redrawn = declined;
+    let Some(proved) = proved else {
+        return Ok(None);
+    };
     let mut trials = Trials {
         run,
         document,
@@ -368,28 +388,39 @@ pub(super) fn instead(
         left: MOST_CONVERSIONS,
         pictured: None,
         stopped: BTreeSet::new(),
+        ended: None,
     };
     let all: Vec<usize> = (0..drawn.len()).collect();
     // One font of a refused document has nothing to be put back, and its conversion is the output's.
-    let chosen = if all.len() == 1 && matches!(asked, Asked::Refused(_)) {
-        all
+    let redrawn = if all.len() == 1 && matches!(asked, Asked::Refused(_)) {
+        proved
     } else {
+        drop(proved);
         if !trials.stands(&all) {
             let stopped = std::mem::take(&mut trials.stopped);
+            first.redrawn.ended = trials.ended;
             first.redrawn.still_stopped = stopped;
             return Ok(None);
         }
-        fewest(all, |redrawn| trials.stands(redrawn))
-    };
-    let Some(redrawn) = redrawn_file((document, source), &drawn, &chosen) else {
-        return Ok(None);
+        let chosen = fewest(all, |redrawn| trials.stands(redrawn));
+        // Only the bound is said of an answer that stands: a set of fonts that does not is what
+        // the search is for.
+        first.redrawn.ended = trials.ended.filter(|ended| *ended == CONVERSIONS_SPENT);
+        let Some(redrawn) = redrawn_file((document, source), &drawn, &chosen) else {
+            first.redrawn.ended = Some(NO_SECOND_FILE);
+            return Ok(None);
+        };
+        redrawn
     };
     let mut second = report.clone();
     let conversion = match over(run, &redrawn, sinks, &mut second) {
         Ok(conversion) => conversion,
         Err(refusal @ Refusal::Sink { .. }) => return Err(refusal),
         // The first conversion's own refusal stands, and it names the document as it is.
-        Err(_) => return Ok(None),
+        Err(_) => {
+            first.redrawn.ended = Some(NOT_CONVERTED);
+            return Ok(None);
+        }
     };
     if second.outputs.len() == report.outputs.len() {
         first.redrawn.still_stopped = stopped_at(&conversion);
@@ -453,6 +484,13 @@ fn draw_each<'a>(
                 return Err(READING_WITHHELD);
             }
             let written = written::written(document, used, &font, (spare, names))?;
+            let readings = if written.undrawn == 0 {
+                readings
+            } else if withheld(Losses::one(Loss::UnreadableProgram)) {
+                return Err(GLYPHS_NOT_DRAWN);
+            } else {
+                readings.with(Loss::UnreadableProgram)
+            };
             Ok(Drawn {
                 used,
                 font,
@@ -506,6 +544,8 @@ struct Trials<'a, 'd> {
     pictured: Option<usize>,
     /// What stopped the conversion tried last.
     stopped: BTreeSet<&'static str>,
+    /// What beside a requirement kept a set of fonts from standing, the bound once it is met.
+    ended: Option<&'static str>,
 }
 
 impl Trials<'_, '_> {
@@ -513,15 +553,18 @@ impl Trials<'_, '_> {
     /// its producer's program. One conversion is kept back for the output.
     fn stands(&mut self, redrawn: &[usize]) -> bool {
         let Some(left) = self.left.checked_sub(1).filter(|left| *left > 0) else {
+            self.ended = Some(CONVERSIONS_SPENT);
             return false;
         };
         self.left = left;
         let Some(redrawn) = redrawn_file((self.document, self.source), self.drawn, redrawn) else {
+            self.ended = Some(NO_SECOND_FILE);
             return false;
         };
         let sinks = MemorySinks::new();
         let mut report = Report::default();
         let Ok(conversion) = over(self.run, &redrawn, &sinks, &mut report) else {
+            self.ended = Some(NOT_CONVERTED);
             return false;
         };
         self.stopped = stopped_at(&conversion);
@@ -532,6 +575,7 @@ impl Trials<'_, '_> {
         if stands && self.pictured.is_none() {
             self.pictured = Some(pictured);
         }
+        self.ended = (!stands && self.stopped.is_empty()).then_some(NO_BETTER);
         stands
     }
 }
@@ -587,7 +631,9 @@ fn carried(first: &Conversion, second: &Conversion, asked: &Asked<'_>) -> bool {
         .fold(Losses::default(), Losses::with);
     second.photographed.len() < pages.len()
         && second.losses().iter().all(|loss| {
-            before.contains(loss) || loss == Loss::ProgramRedrawn || READINGS.contains(&loss)
+            before.contains(loss)
+                || matches!(loss, Loss::ProgramRedrawn | Loss::UnreadableProgram)
+                || READINGS.contains(&loss)
         })
 }
 
@@ -632,6 +678,7 @@ fn reported(first: &Conversion, mut second: Conversion, fonts: Vec<RedrawnFont>)
         not_redrawn: first.redrawn.not_redrawn.clone(),
         withheld: false,
         still_stopped: BTreeSet::new(),
+        ended: first.redrawn.ended,
     };
     second
 }
@@ -644,10 +691,14 @@ fn reported(first: &Conversion, mut second: Conversion, fonts: Vec<RedrawnFont>)
 /// name it was selected by. A photographed page names beside them the fonts the window could not
 /// draw, by `/BaseFont`. Where a row found more places than its verdict keeps, every font of the
 /// document is asked about, and [`fewest`] puts back those that need nothing.
+///
+/// A row only the output fails, and not the source, names no font of the source. What the output
+/// has and the source has not is the text of the appearances `constructed`, so the fonts asked
+/// about are those that text adds to (ADR 10004).
 fn named_by(
     document: &Document,
     (input, prefix): (&pdf_archive::Report, bool),
-    survey: &Survey,
+    (survey, constructed): (&Survey, &BTreeMap<ObjectId, Object>),
     asked: &Asked<'_>,
 ) -> Vec<SelectedFont> {
     let rows = asked.font_rows();
@@ -676,8 +727,33 @@ fn named_by(
             .flat_map(|page| page.fonts.iter().map(String::as_str))
             .collect(),
     };
+    let in_the_output_alone = matches!(asked, Asked::Refused(_))
+        && !constructed.is_empty()
+        && rows
+            .iter()
+            .any(|row| !judgements.iter().any(|judgement| judgement.id == *row));
+    let of_the_pages = in_the_output_alone.then(|| Survey::of(document));
+    let of_the_pages: Option<BTreeMap<ObjectId, &SelectedFont>> =
+        of_the_pages.as_ref().map(|pages| {
+            pages
+                .fonts()
+                .filter_map(|used| Some((used.id?, used)))
+                .collect()
+        });
+    let is_added_to = |used: &SelectedFont| {
+        used.id
+            .zip(of_the_pages.as_ref())
+            .is_some_and(|(id, pages)| {
+                pages.get(&id).is_none_or(|before| {
+                    used.shown
+                        .keys()
+                        .any(|text| !before.shown.contains_key(text))
+                })
+            })
+    };
     let is_named = |used: &SelectedFont| {
         every
+            || is_added_to(used)
             || places.contains(&(Some(used.page), used.name.as_str()))
             || undrawn.contains(base_font(document, &used.dict).as_str())
             || objects_of(document, used)
@@ -735,9 +811,49 @@ fn objects_of(document: &Document, used: &SelectedFont) -> BTreeSet<ObjectId> {
     met
 }
 
-/// The second file with the fonts of `drawn` at `chosen` redrawn, each proved to show what the
-/// source's shows; `None` where one is not, or where no second file can be written — a source
-/// opened by a password is not reopened without it.
+/// The second file with every font of `drawn` redrawn, once each is proved to show what the
+/// source's shows; one that does not goes to `declined` and out of `drawn`, and the others stay.
+/// `None` where none is left, or where no second file can be written, which is why of each.
+///
+/// Once for the document: what [`written::stands`] reads of a font is the objects written for it,
+/// which are the same in every file [`redrawn_file`] writes.
+fn proved(
+    (document, source): (&Document, &Document),
+    drawn: &mut Vec<Drawn<'_>>,
+    declined: &mut Vec<(String, &'static str)>,
+) -> Option<Redrawn> {
+    if drawn.is_empty() {
+        return None;
+    }
+    let mut decline = |one: &Drawn<'_>, why: &'static str| {
+        declined.push((base_font(document, &one.used.dict), why));
+    };
+    let all: Vec<usize> = (0..drawn.len()).collect();
+    let Some(file) = redrawn_file((document, source), drawn, &all) else {
+        for one in drawn.iter() {
+            decline(one, NO_SECOND_FILE);
+        }
+        drawn.clear();
+        return None;
+    };
+    drawn.retain(|one| {
+        let stands = written::stands(&one.font, one.used, &file.document, one.written.font);
+        if !stands {
+            decline(one, NOT_PROVED);
+        }
+        stands
+    });
+    if drawn.len() == all.len() {
+        return Some(file);
+    }
+    let left: Vec<usize> = (0..drawn.len()).collect();
+    (!left.is_empty())
+        .then(|| redrawn_file((document, source), drawn, &left))
+        .flatten()
+}
+
+/// The second file with the fonts of `drawn` at `chosen` redrawn; `None` where no second file can
+/// be written — a source opened by a password is not reopened without it.
 fn redrawn_file(
     (document, source): (&Document, &Document),
     drawn: &[Drawn<'_>],
@@ -766,27 +882,24 @@ fn redrawn_file(
             }
         }
     }
-    let after = super::as_drawn::second_file(document, &at)?;
-    chosen
-        .iter()
-        .all(|one| written::stands(&one.font, one.used, &after, one.written.font))
-        .then(|| Redrawn {
-            document: after,
-            fonts: chosen
-                .iter()
-                .map(|one| RedrawnFont {
-                    // A font the conversion gave a number of its own first (`super::numbered`) is
-                    // named as the source holds it.
-                    object: one.used.id.filter(|id| !source.get(*id).is_null()),
-                    font: base_font(document, &one.used.dict),
-                    written: one.written.name.clone(),
-                    glyphs: one.written.codes,
-                    characters: one.written.characters,
-                    stand_in: one.font.is_substituted(),
-                    readings: one.readings,
-                })
-                .collect(),
-        })
+    Some(Redrawn {
+        document: super::as_drawn::second_file(document, &at)?,
+        fonts: chosen
+            .iter()
+            .map(|one| RedrawnFont {
+                // A font the conversion gave a number of its own first (`super::numbered`) is
+                // named as the source holds it.
+                object: one.used.id.filter(|id| !source.get(*id).is_null()),
+                font: base_font(document, &one.used.dict),
+                written: one.written.name.clone(),
+                glyphs: one.written.codes,
+                characters: one.written.characters,
+                undrawn: one.written.undrawn,
+                stand_in: one.font.is_substituted(),
+                readings: one.readings,
+            })
+            .collect(),
+    })
 }
 
 /// The objects of the source's fonts that nothing names once the fonts of `chosen` are the ones at
@@ -882,6 +995,29 @@ const READING_WITHHELD: &str = "its shapes would be another face's, or its width
 /// Why a font past [`MOST_PROGRAM_BYTES`] is not redrawn.
 const PROGRAMS_TOO_LARGE: &str = "the programs redrawn before it in this document take the 64 MiB \
      this converter writes of them";
+
+/// Why a font holding a glyph this viewer refused is not redrawn where nobody authorised
+/// [`Loss::UnreadableProgram`].
+const GLYPHS_NOT_DRAWN: &str = "this viewer could not draw every glyph the document shows in it, \
+     so the font written would lack a shape the producer's program describes, and that is a loss \
+     of its own that nothing authorised (unreadable-program)";
+/// Why a font is not redrawn in a document no second file can be written of.
+const NO_SECOND_FILE: &str = "no second file could be written of this document to hold it: a file \
+     read by scanning is not written whole where it is encrypted or past the size this converter \
+     writes, and one opened by a password or stating no file identifier is not reopened";
+/// Why a font [`written::stands`] refused is not redrawn.
+const NOT_PROVED: &str = "read back, the font written did not show every character as the source's \
+     does, so it was not used";
+/// What ends the search for producers' programs to put back at [`MOST_CONVERSIONS`].
+const CONVERSIONS_SPENT: &str = "the 18 conversions one document is given were spent before every \
+     font was tried with its own program, so a font written from its outlines may have been able \
+     to keep it";
+/// What is said where the redrawn document converts to no better an answer.
+const NO_BETTER: &str = "with its fonts written from the outlines the document would keep as many \
+     pages as pictures or take a loss it does not take now, so it was left as it was";
+/// What is said where the redrawn document does not convert at all.
+const NOT_CONVERTED: &str = "the document could not be converted again with its fonts written from \
+     the outlines";
 
 #[cfg(test)]
 mod tests {

@@ -26,13 +26,17 @@ use super::fonts::FontsByValue;
 /// The survey keeps one entry for each font object, whatever pages select it, so an object has at
 /// most one.
 #[derive(Debug)]
-pub(super) struct ShownByObject<'a>(BTreeMap<ObjectId, &'a SelectedFont>);
+pub(super) struct ShownByObject<'a> {
+    fonts: BTreeMap<ObjectId, &'a SelectedFont>,
+    /// Whether the survey left content unread, which may show a font it never met.
+    content_unread: bool,
+}
 
 impl<'a> ShownByObject<'a> {
     /// The fonts of `survey`, indexed.
     pub(super) fn of(survey: &'a Survey) -> Self {
-        Self(
-            survey
+        Self {
+            fonts: survey
                 .fonts()
                 .filter_map(|used| {
                     #[cfg(test)]
@@ -40,12 +44,22 @@ impl<'a> ShownByObject<'a> {
                     Some((used.id?, used))
                 })
                 .collect(),
-        )
+            content_unread: survey.content_unread(),
+        }
     }
 
-    /// What the content streams did with the font object `id`; `None` where none selected it.
+    /// What the content streams did with the font object `id`; `None` where none that was read
+    /// selected it, which [`Self::holds_every_string`] tells from none at all.
     pub(super) fn font(&self, id: ObjectId) -> Option<&'a SelectedFont> {
-        self.0.get(&id).copied()
+        self.fonts.get(&id).copied()
+    }
+
+    /// Whether [`Self::font`] answers for everything the document shows in the font object `id`:
+    /// a font no content stream selected shows nothing, but only where every one was read
+    /// (ADR 10002).
+    pub(super) fn holds_every_string(&self, id: ObjectId) -> bool {
+        self.font(id)
+            .map_or(!self.content_unread, |used| used.shown_complete)
     }
 
     /// The font object `id` where a content stream selected it and the survey kept every string it

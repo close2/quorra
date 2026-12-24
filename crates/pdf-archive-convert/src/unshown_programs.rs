@@ -216,7 +216,7 @@ pub(super) fn found(
     }
     let examination = Examination::new(document, target);
     let survey = examination.survey();
-    if survey.stopped_short() {
+    if survey.stopped_short() || survey.content_unread() {
         return Unshown::default();
     }
     let shown: BTreeSet<ObjectId> = survey

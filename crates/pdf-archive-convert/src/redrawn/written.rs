@@ -77,6 +77,9 @@ pub(super) struct Written {
     pub(super) codes: usize,
     /// How many of them state a character.
     pub(super) characters: usize,
+    /// How many of them this viewer could not draw, their descriptions being ones it does not run:
+    /// each is empty here, or the source's `.notdef`, as the window showed it.
+    pub(super) undrawn: usize,
     /// The size of its program, before compression.
     pub(super) bytes: usize,
 }
@@ -87,6 +90,9 @@ struct Shown {
     code: Code,
     /// Its outline and horizontal advance.
     glyph: DrawnGlyph,
+    /// Whether that outline is not the glyph the file describes, because this viewer refused it
+    /// ([`LoadedFont::outline_refusal`]).
+    refused: bool,
     /// Its vertical displacement and position vector, in ems.
     vertical: ([f32; 2], [f32; 2]),
     /// The characters it stands for, where the file or its program says.
@@ -246,6 +252,7 @@ pub(super) fn written(
         name,
         codes: shown.len(),
         characters,
+        undrawn: shown.iter().filter(|shown| shown.refused).count(),
         bytes,
     })
 }
@@ -284,6 +291,7 @@ fn every_code(used: &SelectedFont, font: &LoadedFont) -> Result<Vec<Shown>, &'st
                     outline: font.outline(code),
                     width: font.advance(code),
                 },
+                refused: font.outline_refusal(code).is_some(),
                 vertical,
                 text: characters_of(font, code),
             })
@@ -291,20 +299,15 @@ fn every_code(used: &SelectedFont, font: &LoadedFont) -> Result<Vec<Shown>, &'st
         .collect()
 }
 
-/// The characters `code` stands for, where the file's own statements or its program name them.
+/// The characters the source states `code` stands for, in its dictionary or its program, both of
+/// which go with the font unless what they say is written here.
 ///
-/// §9.10.2's methods, and after them what the program says of the glyph the file selected, which
-/// goes with the program unless it is written here. The reader's last resort, the code read as the
-/// character of its number, is nobody's statement and is not written as one: a reader that wants
-/// it can read the code.
+/// A character this reader chose where the source states none is nobody's statement and is not
+/// written as one ([`LoadedFont::stated_text`], ADR 10001): a reader that wants it can choose it
+/// again from the code.
 fn characters_of(font: &LoadedFont, code: Code) -> Option<String> {
     let mut text = String::new();
-    if !font.text(code, &mut text) || text.is_empty() {
-        return None;
-    }
-    let guessed = font.naming_gap(code).is_some()
-        && char::from_u32(code.value()).is_some_and(|character| text == character.to_string());
-    (!guessed).then_some(text)
+    (font.stated_text(code, &mut text) && !text.is_empty()).then_some(text)
 }
 
 /// How many bytes the codes beginning with each byte take: what makes a codespace of ranges that
@@ -472,6 +475,10 @@ fn descendant_of(name: &str, shown: &[Shown], vertical: bool, descriptor: Object
 /// The descriptor: what the source's states of the face, and Table 120's required entries read
 /// off the outlines where it states none.
 ///
+/// Except the ascent and the descent, which are the pair this viewer lays a field's value out by
+/// where a font states none: the conversion constructs such a value in the font written here, and
+/// it stands where the source's font would have put it (ADR 10004).
+///
 /// A `/StemV` nobody stated is 0, which Table 120 gives as the value for an unknown stem. The font
 /// is marked symbolic because its codes are its own and no standard encoding's (Table 121).
 fn descriptor_of(
@@ -499,8 +506,8 @@ fn descriptor_of(
     }
     let [left, bottom, right, top] = ink;
     for (entry, value) in [
-        ("Ascent", Object::Integer(top)),
-        ("Descent", Object::Integer(bottom.min(0))),
+        ("Ascent", thousandths(pdf_model::DEFAULT_ASCENT)),
+        ("Descent", thousandths(pdf_model::DEFAULT_DESCENT)),
         ("CapHeight", Object::Integer(top)),
         ("ItalicAngle", Object::Integer(0)),
         ("StemV", Object::Integer(0)),
@@ -667,10 +674,8 @@ fn same_code((source, was): (&LoadedFont, Code), (font, is): (&LoadedFont, Code)
             let ([nx, ny], [ux, uy]) = font.vertical_metrics(is);
             near(wx, nx) && near(wy, ny) && near(vx, ux) && near(vy, uy)
         });
-    let text = characters_of(source, was).is_none_or(|stated| {
-        let mut read = String::new();
-        font.text(is, &mut read) && read == stated
-    });
+    // Both ways: a character the source does not state is not in the archive either.
+    let text = characters_of(source, was) == characters_of(font, is);
     metrics && text && same_outline(source.outline(was).as_ref(), font.outline(is).as_ref())
 }
 
@@ -728,9 +733,9 @@ const TYPE3: &str = "it is a Type 3 font, whose glyphs are content streams that 
 /// Why a font nothing was drawn from is not redrawn.
 pub(super) const NOTHING_DRAWN: &str = "this viewer drew no outline from it: its program could \
      not be read and no other face stood for it";
-/// Why a font shown past the survey's bound is not redrawn.
-const NOT_ALL_SHOWN: &str = "the document shows more text in it than this converter reads of one \
-     font, so the glyphs it needs are not all known";
+/// Why a font shown past one of the survey's bounds is not redrawn.
+const NOT_ALL_SHOWN: &str = "the document holds more content, or shows more text in it, than this \
+     converter reads, so the glyphs it needs are not all known";
 /// Why a font no code of which is shown is not redrawn.
 const NOTHING_SHOWN: &str = "no page shows a character in it";
 /// Why a font past [`MOST_CODES`] is not redrawn.

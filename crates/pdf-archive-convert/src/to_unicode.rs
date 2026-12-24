@@ -18,7 +18,7 @@
 //! > Glyph List for New Fonts to obtain the corresponding Unicode value.
 //!
 //! The name comes from `pdf_font`'s own reading of that mapping, which is the same table the
-//! renderer selected the glyph with, and it is turned into characters by the Adobe Glyph List
+//! renderer selected the glyph with less the names that renderer had to assume (ADR 10001), and it is turned into characters by the Adobe Glyph List
 //! Specification's algorithm — so a ligature name and a variant suffix resolve, and a private
 //! name resolves to nothing at all. A font with one code this cannot answer for produces no `CMap`:
 //! a half-written table would say that the codes it omits mean nothing, which is worse than the
@@ -157,7 +157,8 @@ pub(super) fn derive(
         let stream = match derived {
             Ok(stream) => stream,
             Err(why) => {
-                restated(document, *id, used, selected.contains(id), target, as_read).ok_or(why)?
+                let unread = selected.contains(id) || survey.content_unread();
+                restated(document, *id, used, unread, target, as_read).ok_or(why)?
             }
         };
         let at = spare
@@ -177,7 +178,8 @@ pub(super) fn derive(
 /// of every referenced glyph, so a part 2 target takes the restatement only where none of the codes
 /// it unmaps was shown — read off the font's whole set of shown strings, decoded by the font
 /// itself. `None` keeps the reason the derivation gave, which is the one the refusal names.
-/// `selected` is whether any content stream selected the font, read whole or not.
+/// `may_be_shown` is whether a font that is not among those read whole may show text: some content
+/// stream selected it, or was left unread.
 ///
 /// **A map this reader read past entries of is restated from what it read** (ADR 3794): the
 /// placeholders are taken out of the program `super::font_maps` writes as read, so the map the
@@ -189,7 +191,7 @@ fn restated(
     document: &Document,
     id: ObjectId,
     used: Option<&pdf_archive::survey::SelectedFont>,
-    selected: bool,
+    may_be_shown: bool,
     target: Target,
     as_read: bool,
 ) -> Option<Object> {
@@ -204,7 +206,7 @@ fn restated(
     let data = document.decoded_stream_data(&stream)?;
     let restated = without_placeholders_as_read(&data, &read).ok()?;
     if target.part() == Part::Two {
-        // An unshown font references no glyph, and a font shown in part leaves the question open.
+        // An unshown font references no glyph, and one not read whole leaves the question open.
         if let Some(used) = used {
             let font = LoadedFont::load(document, &used.dict, &used.name).ok()?;
             let shown = used
@@ -215,7 +217,7 @@ fn restated(
             if shown {
                 return None;
             }
-        } else if selected {
+        } else if may_be_shown {
             return None;
         }
     }
@@ -391,7 +393,7 @@ impl Naming {
     /// The glyph name this code selects, where the font's encoding gives it one.
     fn name(&self, code: Code) -> Option<&str> {
         match self {
-            Self::Loaded(font) => font.selected_glyph_name(code),
+            Self::Loaded(font) => font.stated_glyph_name(code),
             Self::Differences(names) => names
                 .get(&u8::try_from(code.value()).ok()?)
                 .map(String::as_str),
@@ -507,7 +509,8 @@ pub(super) fn from_stated_encoding(
 /// the entry the clause asks for, and states nothing the source did not. The names are
 /// [`from_stated_encoding`]'s where the encoding names one of the three predefined bases, and
 /// otherwise the ones `font`, the source as this reader loads it, selects its glyphs by — the
-/// base a `/Differences` array without `/BaseEncoding` implies is the reader's to read (§9.6.5.4).
+/// base a `/Differences` array without `/BaseEncoding` implies is the reader's to read (§9.6.5.4) —
+/// where the file or the clause states them (ADR 10001).
 ///
 /// Unlike [`from_stated_encoding`]'s font no operator shows, these codes are referenced, so a map
 /// that left one out would say a shown mark means nothing: a shown code whose name resolves to no
@@ -522,7 +525,7 @@ pub(super) fn from_removed_encoding(
         let font = font?;
         let mapping: BTreeMap<u8, String> = (0..=u8::MAX)
             .filter_map(|code| {
-                let name = font.selected_glyph_name(Code::single_byte(code))?;
+                let name = font.stated_glyph_name(Code::single_byte(code))?;
                 if name.is_empty() || name == ".notdef" {
                     return None;
                 }

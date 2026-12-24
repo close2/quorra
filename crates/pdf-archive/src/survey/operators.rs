@@ -101,7 +101,7 @@ impl Walk<'_> {
         }
         loop {
             if self.budget == 0 {
-                self.stop_short(
+                self.leave_unread(
                     &repairs::SURVEY_TOKENS,
                     Site::Content(origin.object),
                     usize::try_from(TOKEN_BUDGET).unwrap_or(usize::MAX),

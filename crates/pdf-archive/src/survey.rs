@@ -936,6 +936,10 @@ struct Running {
 
 /// What one document's content streams do, as the requirements that read content need it.
 #[derive(Debug, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is a fact of its own about the walk, and any of them may hold beside any other"
+)]
 pub struct Survey {
     /// The fonts the content selected, keyed so that a shared font is one entry.
     fonts: BTreeMap<FontKey, SelectedFont>,
@@ -997,6 +1001,9 @@ pub struct Survey {
     icc_overprint_blended: bool,
     /// Whether one of the walk's bounds stopped it, so that every list here may be a prefix.
     stopped_short: bool,
+    /// Whether a bound, the walk's or a content reader's, left content unread, so that a font may
+    /// show what no list here holds.
+    content_unread: bool,
     /// How far the operands of the content streams reached, in each direction.
     literals: ContentLiterals,
     /// The deepest `q` nesting any one content stream reached.
@@ -1253,6 +1260,19 @@ impl Survey {
     #[must_use]
     pub const fn stopped_short(&self) -> bool {
         self.stopped_short
+    }
+
+    /// Whether a bound left content of the document unread: one of the walk's own on tokens,
+    /// streams and nesting, or a content reader's on one stream. The bounds on how many
+    /// observations are kept are not among them, since they are reached with every stream read
+    /// ([`Self::stopped_short`]).
+    ///
+    /// Text may stand in what was not read. Every font listed here answers for that itself, its
+    /// [`SelectedFont::shown_complete`] being `false`; this is the question for a caller that
+    /// finds a font in no list and would take that for a font nothing shows (ADR 10002).
+    #[must_use]
+    pub const fn content_unread(&self) -> bool {
+        self.content_unread
     }
 
     /// Whether the method finds transparency on this page.
@@ -4117,5 +4137,44 @@ mod tests {
         );
         let flat = page_with("0 0 5 5 re f", "", &[]);
         assert_eq!(Survey::of(&flat).deepest_graphics_state_nesting(), None);
+    }
+
+    /// A page showing `a` in its font and then invoking the first of `depth` forms, each invoking
+    /// the next and the last showing `b` in the same font.
+    fn a_font_shown_again_under_forms(depth: usize) -> Document {
+        let resources = |next: usize| {
+            format!("/Resources << /Font << /F1 5 0 R >> /XObject << /X {next} 0 R >> >>")
+        };
+        let mut objects = vec!["<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned()];
+        for at in 0..depth {
+            let content = if at.saturating_add(1) == depth {
+                "BT /F1 9 Tf (b) Tj ET"
+            } else {
+                "/X Do"
+            };
+            objects.push(format!(
+                "<< /Type /XObject /Subtype /Form /BBox [0 0 10 10] {} /Length {} >> \
+                 stream\n{content}\nendstream",
+                resources(at.saturating_add(7)),
+                content.len()
+            ));
+        }
+        let more: Vec<&str> = objects.iter().map(String::as_str).collect();
+        page_with("BT /F1 9 Tf (a) Tj ET /X Do", &resources(6), &more)
+    }
+
+    /// A stream past the nesting bound is not read, so what it shows in a font is in no list, and
+    /// the font's strings are a prefix wherever they were read: what the walk did not open may
+    /// show any font of the document (ADR 10002).
+    #[test]
+    fn content_left_unread_leaves_no_fonts_strings_complete() {
+        let bound = usize::try_from(super::MAX_FORM_DEPTH).expect("a small bound");
+        for (depth, read) in [(3, true), (bound.saturating_add(2), false)] {
+            let survey = Survey::of(&a_font_shown_again_under_forms(depth));
+            let font = survey.fonts().next().expect("the page selects one font");
+            assert_eq!(font.shown.contains_key(b"b".as_slice()), read, "{depth}");
+            assert_eq!(font.shown_complete, read, "{depth}");
+            assert_eq!(survey.content_unread(), !read, "{depth}");
+        }
     }
 }

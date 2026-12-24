@@ -847,6 +847,23 @@ impl<const KEEPS_LEXING: bool> ContentReader<'_, KEEPS_LEXING> {
             .map(move |(bound, spent, limit)| crate::repair::cut(bound, site, *spent, *limit))
     }
 
+    /// Whether a bound of this reader's has kept something of the stream from the caller so far:
+    /// one of [`Self::cuts`], or an issue not taken yet that [`issue_cut`] says is one.
+    ///
+    /// For a caller that must know whether it met all of a stream, and leaves the logging to
+    /// whoever does that (ADR 10002).
+    #[must_use]
+    pub fn was_cut(&self) -> bool {
+        let issues = match &self.held {
+            Held::Whole { .. } => &[][..],
+            Held::Window(window) => window.issues.as_slice(),
+        };
+        !self.cuts.is_empty()
+            || issues
+                .iter()
+                .any(|issue| issue_cut(issue, Site::WholeFile).is_some())
+    }
+
     /// The classes of repair lexing this stream has needed so far, once each (ADR 3477): a
     /// string with no end, a delimiter that closes nothing, a number the clause does not spell.
     ///

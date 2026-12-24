@@ -14,7 +14,7 @@ use super::{
     document_packet, font_resource, holds, plan_from, stream,
 };
 use pdf_archive_convert::profiles::named;
-use pdf_render::{Raster, Rasterizer, TargetSpec, Transform};
+use pdf_render::{PathCommand, Point, Raster, Rasterizer, TargetSpec, Transform};
 use pdf_syntax::{Document, Limits};
 use pdf_transform::{Budget, MemorySinks, Policy, Source};
 
@@ -592,10 +592,10 @@ fn a_program_filed_under_the_wrong_key_is_redrawn() {
     }
 }
 
-/// An embedded `CMap` that uses another embedded one, which ISO 19005-2 section 6.2.11.3.3 and ISO
-/// 19005-4 section 6.2.10.3.3 admit of a predefined one alone.
-#[test]
-fn a_font_under_a_cmap_the_target_refuses_is_redrawn() {
+/// Objects 12 and 13 of a fixture: a `CMap` sending `<0001>` to `<0003>` to CIDs 1 to 3 that uses
+/// the embedded one after it, which ISO 19005-2 section 6.2.11.3.3 and ISO 19005-4 section
+/// 6.2.10.3.3 admit of a predefined one alone.
+fn a_cmap_using_an_embedded_one() -> [Vec<u8>; 2] {
     let cmap = |name: &str, used: &str, body: &str| {
         let text = format!(
             "/CIDInit /ProcSet findresource begin 12 dict begin begincmap {used} /CIDSystemInfo << \
@@ -616,6 +616,24 @@ fn a_font_under_a_cmap_the_target_refuses_is_redrawn() {
             text.as_bytes(),
         )
     };
+    [
+        cmap(
+            "Over",
+            "/Under usecmap",
+            "1 begincidchar <0003> 3 endcidchar",
+        ),
+        cmap(
+            "Under",
+            "",
+            "1 begincodespacerange <0000> <FFFF> endcodespacerange 1 begincidrange <0001> <0002> 1 \
+             endcidrange",
+        ),
+    ]
+}
+
+/// A font under such a `CMap`, whose program and widths are sound.
+#[test]
+fn a_font_under_a_cmap_the_target_refuses_is_redrawn() {
     for target in [TWO_B, Target::Two(Level::U), FOUR] {
         let mut fixture = the_fixture(
             target,
@@ -625,17 +643,9 @@ fn a_font_under_a_cmap_the_target_refuses_is_redrawn() {
             "3 beginbfchar\n<0001> <0041>\n<0002> <0041>\n<0003> <0042>\nendbfchar",
             "<000100020003>",
         );
-        fixture.binary_objects.push(cmap(
-            "Over",
-            "/Under usecmap",
-            "1 begincidchar <0003> 3 endcidchar",
-        ));
-        fixture.binary_objects.push(cmap(
-            "Under",
-            "",
-            "1 begincodespacerange <0000> <FFFF> endcodespacerange 1 begincidrange <0001> <0002> 1 \
-             endcidrange",
-        ));
+        fixture
+            .binary_objects
+            .extend(a_cmap_using_an_embedded_one());
         only_the_outlines_answer(
             &fixture.build(),
             target,
@@ -850,4 +860,447 @@ fn a_row_answered_stop_keeps_its_refusal() {
     };
     let (_, output) = under(&plan, &source);
     assert!(output.is_none());
+}
+
+/// What the simple `TrueType` fixture's descriptor and dictionary state, and what its program is.
+struct Subset<'a> {
+    /// The descriptor's `/Flags`.
+    flags: i64,
+    /// The font dictionary's `/Encoding` entry, or nothing.
+    encoding: &'a str,
+    /// Whether the font states a `/ToUnicode` that maps no code.
+    empty_map: bool,
+}
+
+/// A page showing codes 0x21 and 0x22 in a subset a producer numbered from 0x21: a (3, 0) `cmap`
+/// sends them to `A` and `B`, a `post` table of format 3 names nothing, and the program breaks its
+/// format where no repair is known ([`a_program_broken_in_its_format_is_redrawn`]).
+fn a_subset_numbered_from_0x21(target: Target, subset: &Subset<'_>) -> Vec<u8> {
+    let mut cmap = Vec::new();
+    // The header and one record: platform 3, encoding 0, at offset 12.
+    for word in [0_u16, 1, 3, 0, 0, 12] {
+        cmap.extend_from_slice(&word.to_be_bytes());
+    }
+    // Format 4, two segments: 0xF021 and 0xF022 to glyphs 36 and 37, and the closing one.
+    for word in [
+        4_u16, 32, 0, 4, 4, 1, 0, 0xF022, 0xFFFF, 0, 0xF021, 0xFFFF, 0x1003, 1, 0, 0,
+    ] {
+        cmap.extend_from_slice(&word.to_be_bytes());
+    }
+    let mut post = vec![0, 3, 0, 0];
+    post.resize(32, 0);
+    let program =
+        pdf_font::embedding::with_tables(LIBERATION_SANS, &[(*b"cmap", cmap), (*b"post", post)])
+            .expect("Liberation Sans is an sfnt");
+    let map = b"/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CMapName /Test \
+                def\n/CMapType 2 def\n1 begincodespacerange\n<00> <FF>\nendcodespacerange\nendcmap\n\
+                CMapName currentdict /CMap defineresource pop\nend\nend\n";
+    let to_unicode = if subset.empty_map {
+        "/ToUnicode 9 0 R"
+    } else {
+        ""
+    };
+    let source = Conforming {
+        resources: "/Font << /F1 6 0 R >> /ColorSpace << /CS0 [/CalGray << /WhitePoint \
+                    [0.9505 1.0 1.089] >>] >>"
+            .to_owned(),
+        contents: Some((
+            String::new(),
+            b"/CS0 cs 0 sc BT /F1 48 Tf 20 120 Td <2122> Tj ET".to_vec(),
+        )),
+        objects: vec![
+            format!(
+                "<< /Type /Font /Subtype /TrueType /BaseFont /ABCDEF+Mystery /FirstChar 33 \
+                 /LastChar 34 /Widths [667 667] /FontDescriptor 7 0 R {} {to_unicode} >>",
+                subset.encoding
+            ),
+            format!(
+                "<< /Type /FontDescriptor /FontName /ABCDEF+Mystery /Flags {} /FontBBox [-543 \
+                 -303 1300 980] /ItalicAngle 0 /Ascent 905 /Descent -212 /CapHeight 716 /StemV \
+                 80 /FontFile2 8 0 R >>",
+                subset.flags
+            ),
+        ],
+        binary_objects: vec![
+            stream(
+                &format!("/Length {} /Length1 {}", program.len(), program.len()),
+                &program,
+            ),
+            stream(&format!("/Length {}", map.len()), map),
+        ],
+        ..match target {
+            Target::Two(_) => Conforming::part_two(),
+            Target::Four(_) => Conforming::default(),
+        }
+    }
+    .build();
+    replacing(&source, &[0x5F, 0x0F, 0x3C, 0xF5], &[0; 4])
+}
+
+/// The characters the archive's one font states for codes 0x21 and 0x22 (§9.10.3).
+fn stated_by_the_archive(output: &[u8]) -> [Option<char>; 2] {
+    let held = Document::open_with_limits(output.to_vec(), Limits::DEFAULT).expect("it opens");
+    let map = pdf_font::to_unicode(&held, &font_resource(&held));
+    [0x21_u32, 0x22].map(|code| map.char_for(code))
+}
+
+/// ISO 32000-2 §9.10.2, where its methods fail: "there is no way to determine what the character
+/// code represents". A reader may then choose a character, and this one shows `!` and `"`; written
+/// into the archive's `/ToUnicode` that choice would read as the producer's statement (ADR 9901),
+/// and a Level U file would state text nobody wrote. ISO 19005-2 section 6.2.11.7.2 asks the
+/// character at level U, so the document has none there.
+#[test]
+fn a_code_this_reader_only_guesses_a_character_for_states_none() {
+    for subset in [
+        // Nothing names the codes but the producer's empty map.
+        Subset {
+            flags: 4,
+            encoding: "",
+            empty_map: true,
+        },
+        // A nonsymbolic font stating no encoding: §9.6.5.4 selects its glyphs by the code, and
+        // the names of the standard encoding are this reader's assumption.
+        Subset {
+            flags: 32,
+            encoding: "",
+            empty_map: true,
+        },
+    ] {
+        let u = Target::Two(Level::U);
+        let source = a_subset_numbered_from_0x21(u, &subset);
+        let (report, output) = convert(&source, u, redrawing());
+        assert!(
+            output.is_none(),
+            "/Flags {}: {:?}\n{}",
+            subset.flags,
+            output.as_deref().map(stated_by_the_archive),
+            report.conversion.render()
+        );
+
+        for target in [TWO_B, FOUR] {
+            let source = a_subset_numbered_from_0x21(target, &subset);
+            let (report, output) = convert(&source, target, redrawing());
+            let output = output.unwrap_or_else(|| panic!("{}", report.conversion.render()));
+            assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+            assert_eq!(
+                report.conversion.redrawn.fonts.len(),
+                1,
+                "the font is redrawn"
+            );
+            assert_eq!(
+                stated_by_the_archive(&output),
+                [None, None],
+                "/Flags {}",
+                subset.flags
+            );
+            the_same_page(&source, &output);
+        }
+    }
+}
+
+/// A name the producer wrote for the code is the producer's statement of its character, and is
+/// carried where the font that held it goes, whichever of §9.6.5.4's routes selected the glyph
+/// (ADR 5038, ADR 10001).
+#[test]
+fn a_character_the_producer_named_is_carried_where_the_encoding_selected_no_glyph() {
+    let u = Target::Two(Level::U);
+    let source = a_subset_numbered_from_0x21(
+        u,
+        &Subset {
+            flags: 4,
+            encoding: "/Encoding << /Type /Encoding /Differences [33 /A /B] >>",
+            empty_map: false,
+        },
+    );
+    let (report, output) = convert(&source, u, redrawing());
+    let output = output.unwrap_or_else(|| panic!("{}", report.conversion.render()));
+    assert_eq!(holds(&output, u).verdict(), Verdict::Conforms);
+    assert_eq!(stated_by_the_archive(&output), [Some('A'), Some('B')]);
+    the_same_page(&source, &output);
+}
+
+/// `fixture` with its page's content replaced by one that runs past the bound on the streams one walk
+/// opens: a form showing `first` in the font `/F1`, then sixteen forms that each invoke the next
+/// under two marked-content identifiers and are begun 131 071 times, and a last form, which shows
+/// `last`. A character first shown there is one the walk never met.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "object numbers and offsets of a fixture this test writes: a few dozen, a few thousand"
+)]
+fn past_the_bound(mut fixture: Conforming, first: &str, last: &str) -> Vec<u8> {
+    let form = |resources: &str, content: &str| {
+        stream(
+            &format!(
+                "/Type /XObject /Subtype /Form /BBox [0 0 200 200] /Resources << {resources} >> \
+                 /Length {}",
+                content.len()
+            ),
+            content.as_bytes(),
+        )
+    };
+    let shows = |code: &str| {
+        form(
+            "/Font << /F1 6 0 R >> /ColorSpace << /CS0 [/CalGray << /WhitePoint [0.9505 1.0 \
+             1.089] >>] >>",
+            &format!("/CS0 cs 0 sc BT /F1 48 Tf 20 120 Td <{code}> Tj ET"),
+        )
+    };
+    let held = 6 + fixture.objects.len() + fixture.binary_objects.len();
+    fixture.binary_objects.push(shows(first));
+    fixture.binary_objects.push(shows(last));
+    let mut next = held;
+    for number in held + 2..held + 18 {
+        fixture.binary_objects.push(form(
+            &format!("/XObject << /Next {next} 0 R >>"),
+            "/P << /MCID 0 >> BDC /Next Do EMC /P << /MCID 1 >> BDC /Next Do EMC",
+        ));
+        next = number;
+    }
+    fixture.resources = format!(
+        "/XObject << /First {held} 0 R /Last {} 0 R /Many {next} 0 R >>",
+        held + 1
+    );
+    fixture.contents = Some((
+        String::new(),
+        b"/P << /MCID 2 >> BDC /First Do EMC /Many Do /Last Do".to_vec(),
+    ));
+    fixture.build()
+}
+
+/// A font of a document past the survey's bound is not redrawn from the characters the survey met.
+#[test]
+fn a_character_first_shown_past_the_surveys_bound_keeps_its_font_from_being_redrawn() {
+    let fixture = the_fixture(
+        TWO_B,
+        Font::Object,
+        "/Identity-H",
+        "/DW 1000 /W [1 [667 900 667]]",
+        "3 beginbfchar\n<0001> <0041>\n<0002> <0041>\n<0003> <0042>\nendbfchar",
+        "",
+    );
+    // `A` at both widths, and `B` past the bound.
+    let source = past_the_bound(fixture, "00010002", "0003");
+    let held = Document::open_with_limits(source.clone(), Limits::DEFAULT).expect("it opens");
+    let survey = pdf_archive::survey::Survey::of(&held);
+    assert!(survey.stopped_short());
+    assert!(
+        survey
+            .fonts()
+            .all(|font| !font.shown.contains_key(&[0, 3][..])),
+        "the last form is past the bound"
+    );
+
+    let (report, output) = convert(&source, TWO_B, redrawing());
+    assert!(output.is_none(), "{}", report.conversion.render());
+    let [(font, why)] = report.conversion.redrawn.not_redrawn.as_slice() else {
+        panic!("{:?}", report.conversion.redrawn);
+    };
+    assert_eq!(font, "LiberationSans");
+    assert!(why.contains("not all known"), "{why}");
+}
+
+/// Nor is the producer's program restated from them: the widths of the codes met are not those of
+/// every code, which ISO 19005-2 section 6.2.11.5 asks about, so the restatement is refused by the
+/// reason that not all of them are known (ADR 10002).
+#[test]
+fn a_character_first_shown_past_the_surveys_bound_keeps_a_program_from_being_restated() {
+    let fixture = Conforming {
+        objects: vec![
+            "<< /Type /Font /Subtype /TrueType /BaseFont /LiberationSans /Encoding \
+             /WinAnsiEncoding /FirstChar 65 /LastChar 66 /Widths [700 700] /FontDescriptor \
+             7 0 R >>"
+                .to_owned(),
+            "<< /Type /FontDescriptor /FontName /LiberationSans /Flags 32 /FontBBox [-543 -303 \
+             1300 980] /ItalicAngle 0 /Ascent 905 /Descent -212 /CapHeight 716 /StemV 80 \
+             /FontFile2 8 0 R >>"
+                .to_owned(),
+        ],
+        binary_objects: vec![stream(
+            &format!("/Length {}", LIBERATION_SANS.len()),
+            LIBERATION_SANS,
+        )],
+        ..Conforming::part_two()
+    };
+    let source = past_the_bound(fixture, "41", "42");
+    let (report, output) = convert(&source, TWO_B, Authorisations::default());
+    assert!(output.is_none(), "{}", report.conversion.render());
+    let refused = decision(&report, WIDTHS);
+    let Decision::Refused(Because::NotBuiltYet(why)) = refused else {
+        panic!("{refused:?}");
+    };
+    assert!(why.contains("holds more content"), "{why}");
+}
+
+/// A CID-keyed compact font of three boxes at 667, 667 and 750 thousandths, the third's charstring
+/// beginning with `callsubr`, which takes the number of a subroutine from the stack (Technical Note
+/// #5177, section 4.7) where nothing has been put on it, so no evaluator runs it.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "object numbers and offsets of a fixture this test writes: a few dozen, a few thousand"
+)]
+fn a_program_whose_third_glyph_does_not_run() -> Vec<u8> {
+    use pdf_font::drawn_program::{DrawnGlyph, cid_keyed_program};
+    let boxed = |width: f32| {
+        let [low, high] = [0.0, 0.7];
+        let mut path = pdf_render::Path::new();
+        path.extend(&[
+            PathCommand::MoveTo(Point::new(0.1, low)),
+            PathCommand::LineTo(Point::new(0.5, low)),
+            PathCommand::LineTo(Point::new(0.5, high)),
+            PathCommand::LineTo(Point::new(0.1, high)),
+            PathCommand::Close,
+        ]);
+        DrawnGlyph {
+            outline: Some(std::sync::Arc::new(path)),
+            width,
+        }
+    };
+    let mut program = cid_keyed_program(
+        b"LiberationSans",
+        &pdf_font::embed::SystemInfo {
+            registry: b"Adobe".to_vec(),
+            ordering: b"Identity".to_vec(),
+            supplement: 0,
+        },
+        &[boxed(0.667), boxed(0.667), boxed(0.75)],
+    )
+    .expect("three boxes");
+    // The width opens the charstring: 750 as Technical Note #5177's Table 1 spells an integer of two
+    // bytes.
+    let width = [0xF9, 0x82];
+    let places: Vec<usize> = (0..program.len() - 1)
+        .filter(|at| program[*at..*at + 2] == width)
+        .collect();
+    let [at] = places.as_slice() else {
+        panic!("the width stands once: {places:?}");
+    };
+    program[*at..*at + 2].fill(10);
+    program
+}
+
+/// A glyph the window could not draw is a shape of the producer's that the archive has not, so it is
+/// a loss beside `program-redrawn` (ADR 10003): withheld, the font is not redrawn; granted, the
+/// report, the history and the statement count the glyph.
+#[test]
+fn a_glyph_the_window_could_not_draw_is_a_loss_of_its_own() {
+    let mut fixture = the_fixture(
+        TWO_B,
+        Font::Object,
+        "12 0 R",
+        "",
+        "3 beginbfchar\n<0001> <0041>\n<0002> <0041>\n<0003> <0042>\nendbfchar",
+        "<000100020003>",
+    );
+    fixture.objects[1] = "<< /Type /Font /Subtype /CIDFontType0 /BaseFont /LiberationSans \
+                          /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 \
+                          >> /FontDescriptor 8 0 R /DW 1000 /W [1 [667 667 750]] >>"
+        .to_owned();
+    fixture.objects[2] = fixture.objects[2].replace("/FontFile2", "/FontFile3");
+    let program = a_program_whose_third_glyph_does_not_run();
+    fixture.binary_objects[1] = stream(
+        &format!("/Subtype /CIDFontType0C /Length {}", program.len()),
+        &program,
+    );
+    fixture
+        .binary_objects
+        .extend(a_cmap_using_an_embedded_one());
+    let source = fixture.build();
+
+    for plan in [
+        ArchivePlan {
+            authorised: redrawing(),
+            ..plan_of("no-data-loss", TWO_B)
+        },
+        plan_of("no-data-loss", TWO_B),
+    ] {
+        let (report, output) = under(&plan, &source);
+        assert!(output.is_none(), "{}", report.conversion.render());
+        assert_eq!(report.conversion.redrawn.fonts, []);
+        let [(_, why)] = report.conversion.redrawn.not_redrawn.as_slice() else {
+            panic!("{:?}", report.conversion.redrawn);
+        };
+        assert!(why.contains("could not draw every glyph"), "{why}");
+    }
+
+    let mut authorised = redrawing();
+    authorised.authorise(Loss::UnreadableProgram);
+    let (report, output) = convert(&source, TWO_B, authorised);
+    let output = output.unwrap_or_else(|| panic!("{}", report.conversion.render()));
+    assert_eq!(holds(&output, TWO_B).verdict(), Verdict::Conforms);
+    let [font] = report.conversion.redrawn.fonts.as_slice() else {
+        panic!("one font: {:?}", report.conversion.redrawn);
+    };
+    assert_eq!((font.glyphs, font.undrawn), (3, 1));
+    assert!(report.conversion.losses().contains(Loss::UnreadableProgram));
+    assert!(
+        String::from_utf8_lossy(&document_packet(&output))
+            .contains("1 glyph(s) this viewer could not draw")
+    );
+    the_same_page(&source, &output);
+}
+
+/// A field's value is laid out in the font its `/DA` names (ISO 32000-2 §12.7.4.3), so where the
+/// conversion constructs its appearance the font redrawn holds the value's characters beside the
+/// page's: the page shows `A` and the value is `AB`.
+#[test]
+fn a_fields_value_is_held_by_the_font_redrawn_for_the_page() {
+    let mut fixture = the_fixture(
+        TWO_B,
+        Font::Object,
+        "/Identity-H",
+        "/DW 1000 /W [1 [667 900 667]]",
+        "3 beginbfchar\n<0001> <0041>\n<0002> <0041>\n<0003> <0042>\nendbfchar",
+        "<00010002>",
+    );
+    // Objects 6 to 11 are the fixture's, so the widget is 12.
+    fixture.binary_objects.push(
+        b"<< /Type /Annot /Subtype /Widget /F 4 /Rect [10 10 190 40] /T (Total) /FT /Tx \
+          /V (AB) /DA (/F1 12 Tf 0 g) >>"
+            .to_vec(),
+    );
+    fixture.catalog.push_str(
+        " /AcroForm << /Fields [12 0 R] /NeedAppearances true /DA (/F1 12 Tf 0 g) \
+         /DR << /Font << /F1 6 0 R >> >> >>",
+    );
+    fixture.page.push_str(" /Annots [12 0 R]");
+    let source = fixture.build();
+    let plan = plan_of("as-shown", TWO_B);
+    let (report, output) = under(&plan, &source);
+    let output = output.unwrap_or_else(|| panic!("{}", report.conversion.render()));
+    assert_eq!(holds(&output, TWO_B).verdict(), Verdict::Conforms);
+    assert!(
+        report.conversion.photographed.is_empty(),
+        "{}",
+        report.conversion.render()
+    );
+    let [font] = report.conversion.redrawn.fonts.as_slice() else {
+        panic!("one font: {:?}", report.conversion.redrawn);
+    };
+    assert_eq!(font.glyphs, 3, "both widths of `A`, and the value's `B`");
+    let text = interpreted(&output).1;
+    assert!(text.contains("AB"), "{text:?}");
+}
+
+/// An encrypted source read by scanning has no table an update could chain to and is not written
+/// whole, so there is no second file to redraw a font in. The report says that of the font.
+#[test]
+fn a_source_no_second_file_can_be_written_of_says_so_of_its_font() {
+    let mut source = super::recovered::encrypted(&one_glyph_at_two_widths(TWO_B, Font::Object));
+    let at = source
+        .windows(9)
+        .rposition(|window| window == b"startxref")
+        .expect("the fixture's own");
+    source.truncate(at);
+    source.extend_from_slice(b"startxref\n7\n%%EOF\n");
+    let mut plan = plan_of("at-least-a-scan", TWO_B);
+    plan.authorised.authorise(Loss::ProgramRedrawn);
+    plan.authorised.authorise(Loss::Encryption);
+    let (report, _) = under(&plan, &source);
+    let redrawn = &report.conversion.redrawn;
+    assert!(redrawn.fonts.is_empty(), "{redrawn:?}");
+    let [(font, why)] = redrawn.not_redrawn.as_slice() else {
+        panic!("{}", report.conversion.render());
+    };
+    assert_eq!(font, "LiberationSans");
+    assert!(why.contains("no second file"), "{why}");
 }

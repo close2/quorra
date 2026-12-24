@@ -2075,10 +2075,10 @@ pub(crate) const LINE_HEIGHT: f32 = 13.0 / 12.0;
 /// this is what stands in. Splitting the em three-to-one puts the baseline where Latin text
 /// normally sits, and being a constant it makes the layout independent of which fonts are
 /// installed — which the substitute glyphs themselves are not, and layout should not be.
-pub(crate) const DEFAULT_DESCENT: f32 = -0.25;
+pub const DEFAULT_DESCENT: f32 = -0.25;
 
 /// The matching ascent for [`DEFAULT_DESCENT`], so that the two span exactly one em.
-pub(crate) const DEFAULT_ASCENT: f32 = 0.75;
+pub const DEFAULT_ASCENT: f32 = 0.75;
 
 /// How many characters of one value are laid out.
 ///

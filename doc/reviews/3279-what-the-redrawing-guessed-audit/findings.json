@@ -1,0 +1,54 @@
+[
+ {
+  "id": "3279-L01",
+  "kind": "a guess written as the file's statement",
+  "severity": "medium",
+  "principle": "ISO 19005-2 section 6.2.11.7.2 exempts a font whose encoding is one of the predefined ones because the encoding says what each character is; ADR 10001: a character this reader assumed is not written as the file's.",
+  "summary": "A nonsymbolic TrueType font that states no /Encoding is given /WinAnsiEncoding or /MacRomanEncoding wherever every shown code reaches the same glyph under it. The glyphs may have been reached by the code itself, through a (3, 0) or (1, 0) subtable, so equal glyphs do not say what the characters are. The encoding written then names characters nobody stated and exempts the font from /ToUnicode at Level U.",
+  "code": [
+   "crates/pdf-archive-convert/src/sites.rs (standard_truetype_encodings)"
+  ],
+  "source": "Older than round 3258. Found while 3277-C02 was fixed.",
+  "failing_test": "In crates/pdf-archive-convert/tests/archive: a subset numbered from 0x21, /Flags 32, no /Encoding, its cmap one (1, 0) subtable, converted at 2u. Assert that the archive does not state '!' for the first code.",
+  "change": "Ask LoadedFont::stated_text of each shown code, and take the encoding only where what it names is what the file states, at the levels that ask for the character.",
+  "fix_group": "crates/pdf-archive-convert/src/sites.rs",
+  "execution": "Not executed: read from the code.",
+  "remaining": "The row that asks for one of the two encodings (ISO 19005-2 section 6.2.11.6) fails without it, so at 2b the encoding stays the answer; which loss names the guess there is a choice."
+ },
+ {
+  "id": "3279-L03",
+  "kind": "a glyph not drawn and not named",
+  "severity": "medium",
+  "principle": "CLAUDE.md principle 1: no silent error swallowing. LoadedFont::outline_refusal: Some where the program was asked and its outline could not be evaluated.",
+  "summary": "skrifa's OutlineGlyphCollection::get answers None for a TrueType glyph whose glyf description it could not read (a composite naming itself, a component outside the font, a truncated entry), as it does for a glyph number past the font's last. build_outline reads both as a glyph that is not there, so outline_refusal says nothing: the window draws nothing and reports nothing, and a font redrawn from the outlines counts no glyph as not drawn (ADR 10003).",
+  "code": [
+   "crates/pdf-font/src/loading/drawing.rs:379 (build_outline, the Sfnt arm)"
+  ],
+  "source": "Older than round 3258. Shown by a run of round 3279: a composite glyph naming itself, given to the test of 3277-C03, was redrawn with nothing said.",
+  "failing_test": "In crates/pdf-font/src/loading: Liberation Sans with glyph 37 a composite whose one component is 37. Assert that outline_refusal answers for a code reaching it. In crates/pdf-archive-convert/tests/archive/redrawn.rs, the same program under the test of ADR 10003.",
+  "change": "Where get answers None for a glyph number below maxp's numGlyphs, answer a refusal.",
+  "fix_group": "crates/pdf-font/src/loading/drawing.rs",
+  "execution": "Run once, as said.",
+  "remaining": "It changes no drawing and adds lines to page reports, so the walks that count reported pages have to be run with it."
+ },
+ {
+  "id": "3279-L02",
+  "kind": "a bound one question sees and another does not",
+  "severity": "low",
+  "principle": "ADR 10002: content is unread where a content reader stopped at a bound of its own too.",
+  "summary": "Survey::stopped_short is set by the walk's own bounds. A content reader's bound (a stream past the bytes one stream decodes to, a token no buffer holds, an array past its elements) leaves content unread as well and sets content_unread alone. The colour, overprint and resource rewrites ask stopped_short, so they take the lists of such a document for whole.",
+  "code": [
+   "crates/pdf-archive/src/survey.rs (stopped_short, content_unread)",
+   "crates/pdf-archive-convert/src/overprint.rs",
+   "crates/pdf-archive-convert/src/default_gray.rs",
+   "crates/pdf-archive-convert/src/reader_resources.rs",
+   "crates/pdf-archive-convert/src/duplicate_profiles.rs"
+  ],
+  "source": "Older than round 3258. Found while 3277-C01 was fixed.",
+  "failing_test": "A page whose content holds an array past the element bound with the only DeviceGray showing inside a stream after it: assert that the rewrite resting on the absence is refused by name.",
+  "change": "Ask both in one question on the survey, once the documents it would newly refuse are counted.",
+  "fix_group": "crates/pdf-archive/src/survey.rs and the callers above",
+  "execution": "Not executed: read from the code.",
+  "remaining": "How many real documents have such a cut is not known, which is why the question was not widened here."
+ }
+]

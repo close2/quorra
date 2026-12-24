@@ -1015,7 +1015,7 @@ fn run_pass(
         )
         && let Some(carried) = redrawn::instead(
             run,
-            (document, &input, in_rounds),
+            (document, &input, in_rounds, &prepared.constructed),
             &mut conversion,
             &asked,
             sinks,
@@ -1134,7 +1134,7 @@ fn run_pass(
                 && let Some(asked) = redrawn::Asked::by_the_output(plan, &conversion)
                 && let Some(carried) = redrawn::instead(
                     run,
-                    (document, &input, in_rounds),
+                    (document, &input, in_rounds, &prepared.constructed),
                     &mut conversion,
                     &asked,
                     sinks,

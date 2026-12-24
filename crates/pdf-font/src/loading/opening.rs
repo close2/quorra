@@ -11,6 +11,7 @@ use super::{
 use crate::cff::CodeToGlyph;
 use crate::composite::{cid_to_glyph, collection_gap, collection_table, composite_cmap};
 use crate::glyph_class::Decision;
+use crate::glyph_names::assumed_names;
 use crate::metrics::{
     NO_STRETCH, SimpleMetrics, Vertical, composite_widths, extent_required, missing_width, narrow,
     simple_advances, vertical_extent,
@@ -83,6 +84,9 @@ impl LoadedFont {
         let mut program_named = CodeSet::default();
         // The names a symbolic sfnt font's ignored `/Encoding` states, for the same route only.
         let mut unselected_names = None;
+        // Empty unless the route below falls back to `StandardEncoding` for a font that states no
+        // encoding, as the two that read a face by character do.
+        let mut assumed = CodeSet::default();
         // Read once: the TrueType route below asks it which character a code stands for, and
         // text extraction keeps it.
         let stated = to_unicode(document, dict);
@@ -93,6 +97,10 @@ impl LoadedFont {
                 let (table, resolved) =
                     substitute_code_table(document, dict, request, encoded, &data, program, name)?;
                 names = Some(resolved);
+                // Annex D documents the built-in encoding of the two symbolic standard fonts.
+                if symbolic_set(request.family).is_none() {
+                    assumed = assumed_names(document, dict, descriptor, name);
+                }
                 CodeMapping::Named(Box::new(table))
             }
             // ISO 32000-2 §9.9.1's first bullet of "[t]he process of finding glyph descriptions
@@ -115,6 +123,7 @@ impl LoadedFont {
                     truetype_code_table(document, dict, descriptor, &data, &stated, name)?;
                 names = Some(resolved);
                 unselected_names = ignored_encoding_names(document, dict, descriptor, name);
+                assumed = assumed_names(document, dict, descriptor, name);
                 reader_chosen = chosen;
                 CodeMapping::Named(Box::new(table))
             }
@@ -192,6 +201,7 @@ impl LoadedFont {
             glyph_names: names.map(|names| SelectedNames {
                 names,
                 program_named,
+                assumed,
             }),
             unselected_names,
             notdef,

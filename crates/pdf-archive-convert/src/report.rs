@@ -2471,6 +2471,9 @@ impl Conversion {
                 "  the font {font} was not written from its outlines: {why}"
             );
         }
+        if let Some(ended) = self.redrawn.ended {
+            let _ = writeln!(out, "  {ended}");
+        }
         if let Some(rejected) = &self.rejected_destination {
             let _ = writeln!(out, "  {rejected}");
         }
@@ -2634,9 +2637,6 @@ fn protection_json(protection: Option<&crate::SourceProtection>) -> Value {
     })
 }
 
-/// What this viewer recovered of a page tree, as `doc/rfc/0002` section 4.5's JSON.
-///
-/// `null` where the source's structure was written as it stood (`doc/adr/2502`).
 /// The fonts redrawn, and those that could not be, as JSON.
 fn redrawn_json(redrawn: &crate::Redrawing) -> Value {
     let count = |value: usize| Value::Integer(i64::try_from(value).unwrap_or(i64::MAX));
@@ -2651,6 +2651,7 @@ fn redrawn_json(redrawn: &crate::Redrawing) -> Value {
             ("written_as".to_owned(), Value::text(&font.written)),
             ("glyphs".to_owned(), count(font.glyphs)),
             ("characters".to_owned(), count(font.characters)),
+            ("not_drawn".to_owned(), count(font.undrawn)),
             ("stand_in".to_owned(), Value::Bool(font.stand_in)),
             (
                 "further_losses".to_owned(),
@@ -2669,6 +2670,10 @@ fn redrawn_json(redrawn: &crate::Redrawing) -> Value {
         ("not_redrawn".to_owned(), Value::Array(not.collect())),
         ("withheld".to_owned(), Value::Bool(redrawn.withheld)),
         (
+            "ended".to_owned(),
+            redrawn.ended.map_or(Value::Null, Value::text),
+        ),
+        (
             "still_stopped".to_owned(),
             Value::Array(
                 redrawn
@@ -2681,6 +2686,9 @@ fn redrawn_json(redrawn: &crate::Redrawing) -> Value {
     ])
 }
 
+/// What this viewer recovered of a page tree, as `doc/rfc/0002` section 4.5's JSON.
+///
+/// `null` where the source's structure was written as it stood (`doc/adr/2502`).
 fn recovered_structure_json(recovered: Option<&crate::RecoveredStructure>) -> Value {
     recovered.map_or(Value::Null, |recovered| {
         Value::Object(vec![

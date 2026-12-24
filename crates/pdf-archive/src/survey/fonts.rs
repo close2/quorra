@@ -26,6 +26,9 @@ impl Walk<'_> {
     /// the walk runs. The tree orders its strings by their bytes whatever order a hash map held
     /// them in, so every reader of the survey sees what it saw when the tree was searched per
     /// string.
+    ///
+    /// Where a bound left content unread, what stands there may show any of these fonts, so none
+    /// of the trees is known to be whole (ADR 10002).
     pub(super) fn settle_shown(&mut self) {
         // Each key was entered beside its font's own entry, at the one place either is made, so
         // every lookup below finds the font.
@@ -37,6 +40,12 @@ impl Walk<'_> {
         for (name, shown) in std::mem::take(&mut self.survey.undefined_index) {
             if let Some(font) = self.survey.undefined_fonts.get_mut(&name) {
                 font.shown = shown.into_iter().collect();
+            }
+        }
+        if self.survey.content_unread {
+            let fonts = self.survey.fonts.values_mut();
+            for font in fonts.chain(self.survey.undefined_fonts.values_mut()) {
+                font.shown_complete = false;
             }
         }
     }

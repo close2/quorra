@@ -159,7 +159,7 @@ impl Walk<'_> {
             return;
         }
         if depth >= MAX_FORM_DEPTH {
-            self.stop_short(
+            self.leave_unread(
                 &repairs::SURVEY_STREAM_DEPTH,
                 Site::Content(id),
                 usize::try_from(MAX_FORM_DEPTH).unwrap_or(usize::MAX),
@@ -167,7 +167,7 @@ impl Walk<'_> {
             return;
         }
         if self.opened >= MAX_STREAMS {
-            self.stop_short(&repairs::SURVEY_STREAMS, Site::Content(id), MAX_STREAMS);
+            self.leave_unread(&repairs::SURVEY_STREAMS, Site::Content(id), MAX_STREAMS);
             return;
         }
         let begun = key.map(|key| (key, TextStart::of(state, &self.marks)));
@@ -177,6 +177,7 @@ impl Walk<'_> {
             Err(refusal) => {
                 if let Some(cut) = refusal_cut(&refusal, Site::Content(id)) {
                     self.document.record_cut(cut);
+                    self.survey.content_unread = true;
                 }
                 return;
             }
@@ -238,6 +239,7 @@ impl Walk<'_> {
         );
         self.walking.pop();
         self.charge_length(&reader);
+        self.survey.content_unread |= reader.was_cut();
         if let Some(visited) = key.and_then(|key| self.visited.get_mut(&key)) {
             visited.shows_text = self.survey.running.shows_text;
         }

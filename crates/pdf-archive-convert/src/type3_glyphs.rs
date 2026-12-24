@@ -137,12 +137,14 @@ pub(super) fn describe(
 /// Every code a content stream rendered in the font `id`, or `None` where the survey kept only
 /// part of its strings.
 fn shown_codes(shown: &ShownByObject<'_>, id: ObjectId) -> Option<BTreeSet<u8>> {
+    if !shown.holds_every_string(id) {
+        return None;
+    }
     let Some(used) = shown.font(id).filter(|used| used.rendered) else {
         return Some(BTreeSet::new());
     };
     // A Type 3 font is a simple font, so each byte a string shows is one code (§9.6.4).
-    used.shown_complete
-        .then(|| used.shown.keys().flatten().copied().collect())
+    Some(used.shown.keys().flatten().copied().collect())
 }
 
 /// The `/Encoding` and `/CharProcs` one font is to state, every shown code it did not describe

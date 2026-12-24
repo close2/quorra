@@ -862,11 +862,13 @@ may still fail, so it goes only to the next round and never to the caller's sink
 **A font no rewrite brought to the target is written anew before a page becomes a picture for it.**
 Where the pass wrote no file for its fonts alone, or took a picture for one, and the profile's head
 says `program-redrawn`, `crates/pdf-archive-convert/src/redrawn.rs::instead` writes each such font from
-the outlines the window drew, one glyph for each code, proves it against the source's font, and runs
-the conversion over the file that holds it. Halves of the redrawn fonts are put back while the output
+the outlines the window drew, one glyph for each code the pages and the constructed appearances show.
+It states the characters the file states and none this viewer assumed, and a glyph this viewer could
+not draw is a loss of its own. A font read back differently from the source's is left out, and the
+conversion runs over the file that holds the others. Halves of the redrawn fonts are put back while the output
 still conforms, so a producer's program that can stay stays, and none is put back at the price of a
 picture. A row whose site says `stop` keeps its refusal, and a document that needs none of this pays
-for no walk (ADR 9901, ADR 9921).
+for no walk (ADR 9901, ADR 9921, ADR 10001, ADR 10003, ADR 10004, ADR 10005).
 
 **A file refused for a row whose site ends in the picture is made once more with it.** A step can
 answer a row in stage 2 and leave it failing in the file, and then it has not answered it. So

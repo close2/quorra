@@ -136,6 +136,10 @@ pub(crate) struct SelectedNames {
     /// `crate::name_keyed::simple_code_table` records because it is knowable only while it layers
     /// the two encodings; every other named code's name is the document's.
     pub(crate) program_named: CodeSet,
+    /// The codes named by nobody but this reader: `StandardEncoding`'s names, taken where neither
+    /// the file nor a clause gives the font that encoding
+    /// (`crate::glyph_names::assumed_names`, ADR 10001).
+    pub(crate) assumed: CodeSet,
 }
 
 /// Which encoding gave a simple font's code the glyph name that selected its glyph.

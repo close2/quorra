@@ -11,7 +11,9 @@ use std::borrow::Cow;
 use pdf_syntax::{Dictionary, Document, Object};
 
 use crate::encoding::{self, BaseEncoding};
-use crate::loading::FontError;
+use crate::loading::{CodeSet, FontError};
+use crate::stated::carries_a_program;
+use crate::truetype::is_symbolic;
 
 /// The glyph name each of a simple font's 256 character codes selects.
 ///
@@ -63,6 +65,45 @@ pub(crate) fn encoding_names(
 
     apply_differences(document, dict, &mut names);
     Ok(names)
+}
+
+/// The codes [`encoding_names`] names from `StandardEncoding` because it was asked to fall back to
+/// it, where neither the file nor the standard makes that the font's encoding.
+///
+/// Two clauses make it one. ISO 32000-2 §9.6.5.1, Table 112, of a font stating no base encoding:
+///
+/// > Otherwise, for a nonsymbolic font, it shall be StandardEncoding , and for a symbolic font, it
+/// > shall be the font's built -in encoding.
+///
+/// — *otherwise* being a font whose program is not embedded, since an embedded one's base is its
+/// program's own encoding. And §9.6.5.4 fills from `StandardEncoding` what a nonsymbolic `TrueType`
+/// font's encoding *dictionary* leaves undefined. Everywhere else the names are this reader's
+/// assumption: good enough to draw a stand-in by, and no statement of the file's about any code. A
+/// code the file's `/Differences` names is never among them.
+pub(crate) fn assumed_names(
+    document: &Document,
+    dict: &Dictionary,
+    descriptor: Option<&Dictionary>,
+    name: &str,
+) -> CodeSet {
+    let mut assumed = CodeSet::default();
+    let symbolic = descriptor.is_some_and(|d| is_symbolic(document, d));
+    let embedded = descriptor.is_some_and(|d| carries_a_program(document, d));
+    let truetype = document
+        .get_key(dict, "Subtype")
+        .as_name()
+        .is_some_and(|subtype| subtype.as_bytes() == b"TrueType");
+    let filled = truetype && document.get_key(dict, "Encoding").as_dict().is_some();
+    let by_the_standard = !symbolic && (!embedded || filled);
+    if by_the_standard || !matches!(base_encoding(document, dict, name), Ok(None)) {
+        return assumed;
+    }
+    let mut stated = no_names();
+    apply_differences(document, dict, &mut stated);
+    for (code, _) in (0..).zip(stated.iter()).filter(|(_, name)| name.is_empty()) {
+        assumed.insert(code);
+    }
+    assumed
 }
 
 /// The names Table 109 permits `/Encoding` to hold, and Table 112 `/BaseEncoding`.

@@ -573,8 +573,9 @@ pub(super) const EMBEDDED_PROGRAMS: &str = "fonts/font-programs-embedded";
 pub(super) const DESCENDANT_ROW: &str = "fonts/descendant-fonts-holds-one-cidfont";
 
 /// Why a program is not cut to the glyphs a font showed where the survey kept only part of that.
-const SHOWN_NOT_ALL_READ: &str = "this document draws more distinct text than this conversion's \
-     survey keeps, and the survey kept only part of what this font showed, so a program cut to the \
+const SHOWN_NOT_ALL_READ: &str = "this document holds more content, or more distinct text, than this \
+     conversion's survey reads and keeps, so the survey may hold only part of what this font \
+     showed, and a program cut to the \
      glyphs it saw would leave out the glyph of a code drawn later and that code would reach no \
      glyph; ISO 19005-2 section 6.2.11.4.1 and ISO 19005-4 section 6.2.10.4.1 require every glyph \
      shown to be embedded";
@@ -594,8 +595,9 @@ fn every_string_read(used: &SelectedFont) -> Result<(), Because> {
 }
 
 /// Why a face or a program is not asked only about the codes the survey kept.
-const SHOWN_NOT_ALL_ASKED: &str = "this document draws more distinct text than this conversion's \
-     survey keeps, and the survey kept only part of what this font showed, so a face or a program \
+const SHOWN_NOT_ALL_ASKED: &str = "this document holds more content, or more distinct text, than this \
+     conversion's survey reads and keeps, so the survey may hold only part of what this font \
+     showed, and a face or a program \
      asked only about the codes it saw could leave a code drawn later reaching no glyph or at a \
      width the program does not state; ISO 19005-2 sections 6.2.11.5 and 6.2.11.8 and ISO 19005-4 \
      sections 6.2.10.5 and 6.2.10.9 ask that of every code shown";

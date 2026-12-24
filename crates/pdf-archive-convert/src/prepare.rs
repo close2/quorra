@@ -336,6 +336,9 @@ impl Cleaned {
 /// does not have its packet read, which is what keeps `doc/adr/0947`'s first rule true of this
 /// slice as well.
 pub(super) struct Prepared {
+    /// The appearances this conversion constructs, by annotation, as the fonts' survey walks them
+    /// (ADR 6629): empty where nothing that reads them was asked.
+    pub(super) constructed: BTreeMap<ObjectId, Object>,
     /// The rows ISO 19005 states of TrueType fonts alone that failed only at fonts the refiling
     /// writes as `Type1`, which the retyping ends (`doc/adr/3089`).
     pub(super) ended_by_retyping: BTreeSet<&'static str>,
@@ -2654,7 +2657,10 @@ impl Prepared {
         // (ADR 6629). A second walk, and only where something will be constructed and a reader
         // of the fonts' survey or of the `ToUnicode` derivation's is asked; the survey every other
         // rewrite reads stays the source's.
-        let constructed = if survey.is_some() || wanted(Rewrite::ToUnicode) {
+        // The redrawing of fonts, which may follow a conversion granted it, reads them too: what a
+        // value shows in a font is held by the font written from its outlines (ADR 10004).
+        let redrawing = plan.authorised.grants(Loss::ProgramRedrawn);
+        let constructed = if survey.is_some() || wanted(Rewrite::ToUnicode) || redrawing {
             constructed_ahead(
                 document,
                 plan.target,
@@ -3493,6 +3499,7 @@ impl Prepared {
             already,
         );
         Self {
+            constructed,
             raised,
             replaced_destination,
             restated_destination,

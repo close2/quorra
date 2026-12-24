@@ -1,5 +1,7 @@
 # 9903 — The loss `program-redrawn`, and the profiles that take it
 
+> **Amended by ADR 10003**: a font holding a glyph this viewer could not draw takes `unreadable-program` beside `program-redrawn`.
+
 Status: accepted, 2026-12-23; built in `crates/pdf-archive-convert/src/decision.rs`, `config.rs`,
 `statement.rs` and `doc/profiles/`.
 Context: ADR 9901; ADRs 2829, 2830, 4942.

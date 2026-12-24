@@ -121,3 +121,4 @@ pub use content::{
     RESIDENT_BYTES, RESIDENT_HEADROOM, ResidentLines, Unsupported, interpret,
 };
 pub use page::{MediaBoxSubstitution, Page, Pages};
+pub use variable_text::{DEFAULT_ASCENT, DEFAULT_DESCENT};

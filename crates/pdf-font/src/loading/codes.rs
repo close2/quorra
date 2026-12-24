@@ -12,6 +12,15 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
+/// Whose answer a code's text may be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Answer {
+    /// The file's, and where it has none a choice of this reader's, as §9.10.2 permits.
+    Chosen,
+    /// The file's alone.
+    Stated,
+}
+
 /// What the embedded program says a glyph is.
 ///
 /// Nearly every glyph of nearly every program is one character, which is held without an
@@ -90,6 +99,31 @@ impl LoadedFont {
     /// Takes the destination by reference because extraction calls this once per character
     /// on the page, and returning a `String` would allocate for every one.
     pub fn text(&self, code: Code, out: &mut String) -> bool {
+        self.text_by(Answer::Chosen, code, out)
+    }
+
+    /// Appends the text the *file* states for a character code, reporting whether it states any.
+    ///
+    /// [`Self::text`] without this reader's own choices, for a caller that writes the answer down
+    /// as the file's: a `/ToUnicode` holding a guess reads as the producer's statement to
+    /// everybody after it (ADR 10001). What answers is
+    ///
+    /// - §9.10.2's three methods, the second only where the file or a clause gives the code its
+    ///   glyph name ([`Self::stated_glyph_name`]);
+    /// - what the program the file embeds says of the glyph the code reached, its name or its
+    ///   Unicode `cmap` — never a stand-in's, which speaks of the glyph this reader picked by the
+    ///   character it assumed;
+    /// - the name a symbolic `TrueType` font's `/Encoding` writes for the code. §9.6.5.4 has it
+    ///   select no glyph, and the producer named the character all the same.
+    ///
+    /// Not the code itself read as a character, which nobody states.
+    pub fn stated_text(&self, code: Code, out: &mut String) -> bool {
+        self.text_by(Answer::Stated, code, out)
+    }
+
+    /// [`Self::text`] and [`Self::stated_text`], one route so that the two cannot disagree about a
+    /// code the file does state.
+    fn text_by(&self, answer: Answer, code: Code, out: &mut String) -> bool {
         if self.to_unicode.append(code, out) {
             return true;
         }
@@ -107,8 +141,12 @@ impl LoadedFont {
         {
             return true;
         }
-        let Some(names) = self.glyph_names.as_ref().map(|selected| &selected.names) else {
-            return self.text_from_program(code, out);
+        let encoding = self
+            .glyph_names
+            .as_ref()
+            .filter(|_| answer == Answer::Chosen || !self.assumes_the_name_of(code));
+        let Some(names) = encoding.map(|selected| &selected.names) else {
+            return self.text_from_program(answer, code, out);
         };
         let cells = self
             .agl_by_code
@@ -119,7 +157,7 @@ impl LoadedFont {
             .ok()
             .and_then(|index| cells.get(index).zip(names.get(index)))
         else {
-            return self.text_from_program(code, out);
+            return self.text_from_program(answer, code, out);
         };
         let resolved = slot.get_or_init(|| {
             Some(Cow::as_ref(name))
@@ -140,10 +178,15 @@ impl LoadedFont {
             out.push_str(text);
             return true;
         }
-        self.text_from_program(code, out)
+        self.text_from_program(answer, code, out)
     }
 
-    /// Which of §9.10.2's methods could have named a code and did not, or `None` where one did.
+    /// Which of §9.10.2's methods could have named a code and did not, or `None` where
+    /// [`Self::text`] gave characters for it.
+    ///
+    /// **`None` does not say the file named the code**: `text` ends in this reader's own choices,
+    /// and a code answered by one of them has no gap to a reader of text. Whether the file states
+    /// the character is [`Self::stated_text`]'s question.
     ///
     /// [`Self::text`] answers *whether* the clause named a code; this answers **why not**, and
     /// it exists because the refusal is a population rather than a case: ADR 0311 counted the
@@ -240,6 +283,24 @@ impl LoadedFont {
             .filter(|name| !name.is_empty())
     }
 
+    /// [`Self::selected_glyph_name`] where the file, or a clause on the file's behalf, gives the
+    /// code that name; `None` where this reader assumed it
+    /// (`crate::glyph_names::assumed_names`).
+    ///
+    /// The one a caller asks who writes the name, or the character it stands for, as the file's.
+    #[must_use]
+    pub fn stated_glyph_name(&self, code: Code) -> Option<&str> {
+        self.selected_glyph_name(code)
+            .filter(|_| !self.assumes_the_name_of(code))
+    }
+
+    /// Whether a code's glyph name is this reader's assumption.
+    fn assumes_the_name_of(&self, code: Code) -> bool {
+        self.glyph_names
+            .as_ref()
+            .is_some_and(|selected| selected.assumed.contains(code.value()))
+    }
+
     /// Which encoding gave [`Self::selected_glyph_name`] its name for a code, where it names one.
     ///
     /// The program's only where a name-keyed program's built-in encoding was the base and the
@@ -313,7 +374,13 @@ impl LoadedFont {
     /// §9.7.4.2's `/CIDToGIDMap` gives the glyph, and the program then names it. Nothing here is
     /// a guess about a code — it is the program's statement about a glyph the file's own tables
     /// selected.
-    fn text_from_program(&self, code: Code, out: &mut String) -> bool {
+    ///
+    /// Under [`Answer::Stated`] a stand-in's program is not asked and the code is not read as its
+    /// character: [`Self::stated_text`] says why.
+    fn text_from_program(&self, answer: Answer, code: Code, out: &mut String) -> bool {
+        if answer == Answer::Stated && self.substituted {
+            return false;
+        }
         let glyph = match &self.mapping {
             CodeMapping::Named(_) => self.glyph_for_selector(code.value()),
             // §9.7.6.3's notdef fallbacks are deliberately not taken here, which is why this
@@ -341,7 +408,8 @@ impl LoadedFont {
             // text the file never stated. See [`Self::metrics_only`] and ADR 8709.
             None if self.is_metrics_only() => false,
             None => {
-                self.text_from_an_unselected_name(code, out) || Self::text_from_the_code(code, out)
+                self.text_from_an_unselected_name(code, out)
+                    || (answer == Answer::Chosen && Self::text_from_the_code(code, out))
             }
         }
     }
@@ -633,17 +701,23 @@ mod tests {
     }
 
     /// A symbolic `TrueType` font of codes 1 and 2 with `encoding` in its dictionary and `program`
-    /// embedded as an `ASCIIHexDecode` stream.
+    /// embedded.
     fn symbolic_font(encoding: &str, program: &[u8]) -> LoadedFont {
+        let entries = format!("/FirstChar 1 /LastChar 2 /Widths [500 500] {encoding}");
+        truetype_font(&entries, "/Flags 4 /FontFile2 2 0 R", program)
+    }
+
+    /// A `TrueType` font with `entries` in its dictionary and `descriptor` in its descriptor,
+    /// beside `program` as object 2, an `ASCIIHexDecode` stream.
+    fn truetype_font(entries: &str, descriptor: &str, program: &[u8]) -> LoadedFont {
         let mut hex = String::new();
         for byte in program {
             let _ = write!(hex, "{byte:02X}");
         }
         let objects = [
             format!(
-                "1 0 obj\n<< /Type /Font /Subtype /TrueType /BaseFont /Fixture /FirstChar 1 \
-                 /LastChar 2 /Widths [500 500] {encoding} \
-                 /FontDescriptor << /Flags 4 /FontFile2 2 0 R >> >>\nendobj\n"
+                "1 0 obj\n<< /Type /Font /Subtype /TrueType /BaseFont /Fixture {entries} \
+                 /FontDescriptor << {descriptor} >> >>\nendobj\n"
             ),
             format!(
                 "2 0 obj\n<< /Filter /ASCIIHexDecode /Length {} >>\nstream\n{hex}>\nendstream\n\
@@ -728,5 +802,64 @@ mod tests {
     fn a_ligatures_post_name_is_every_character_it_joins() {
         let named = program(cmap_of(&[(0, 0xF001)]), Some(post(2, "f_i")));
         assert_eq!(text(&symbolic_font("", &named), 2).as_deref(), Some("fi"));
+    }
+
+    /// What `font` states for `code`: its text, and the glyph name of the code.
+    fn stated(font: &LoadedFont, code: u8) -> (Option<String>, Option<&str>) {
+        let code = Code::single_byte(code);
+        let mut text = String::new();
+        let states = font.stated_text(code, &mut text);
+        (states.then_some(text), font.stated_glyph_name(code))
+    }
+
+    /// ISO 32000-2 §9.6.5.1's Table 112 makes a symbolic font's base encoding its program's own,
+    /// and an embedded program's too, so a font without an `/Encoding` whose program maps codes
+    /// and says no character states none: neither `StandardEncoding`'s name for 0x21 nor the
+    /// code read as its character is the file's, though a reader of text is given both.
+    #[test]
+    fn a_character_this_reader_assumed_is_text_and_no_statement() {
+        let subset = program(cmap_of(&[(0, 0xF021)]), None);
+        for flags in [4, 32] {
+            let descriptor = format!("/Flags {flags} /FontFile2 2 0 R");
+            let font = truetype_font(
+                "/FirstChar 33 /LastChar 34 /Widths [500 500]",
+                &descriptor,
+                &subset,
+            );
+            assert_eq!(text(&font, 0x21).as_deref(), Some("!"), "/Flags {flags}");
+            assert_eq!(stated(&font, 0x21), (None, None), "/Flags {flags}");
+        }
+    }
+
+    /// The name a producer wrote is a statement wherever the clause has it select no glyph, and
+    /// so is the program's own Unicode subtable.
+    #[test]
+    fn a_name_the_file_writes_and_the_programs_unicode_subtable_are_statements() {
+        let named = symbolic_font(
+            "/Encoding << /Differences [1 /h] >>",
+            &program(cmap_of(&[(0, 0xF001)]), None),
+        );
+        assert_eq!(stated(&named, 1).0.as_deref(), Some("h"));
+        assert_eq!(stated(&named, 2).0, None, "the file names code 1 alone");
+
+        let both = symbolic_font("", &program(cmap_of(&[(0, 0xF001), (1, 0x0416)]), None));
+        assert_eq!(stated(&both, 1).0.as_deref(), Some("\u{416}"));
+    }
+
+    /// Of a font whose program is not embedded, Table 112 makes `StandardEncoding` a nonsymbolic
+    /// one's base encoding, which states the character, and a symbolic one's its program's own,
+    /// which nobody has: the face standing in for it speaks of the character this reader assumed.
+    #[test]
+    fn standard_encoding_is_a_statement_of_an_unembedded_nonsymbolic_font_alone() {
+        let entries = "/FirstChar 65 /LastChar 65 /Widths [667]";
+        let nonsymbolic = truetype_font(entries, "/Flags 32", &[]);
+        assert_eq!(
+            stated(&nonsymbolic, b'A'),
+            (Some("A".to_owned()), Some("A"))
+        );
+
+        let symbolic = truetype_font(entries, "/Flags 4", &[]);
+        assert_eq!(text(&symbolic, b'A').as_deref(), Some("A"));
+        assert_eq!(stated(&symbolic, b'A'), (None, None));
     }
 }
