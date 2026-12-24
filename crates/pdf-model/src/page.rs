@@ -25,6 +25,10 @@ use pdf_syntax::{Damage, Dictionary, Document, Object, ObjectId, Site};
 use crate::narrowing::finite;
 use crate::repair;
 
+use passed::{Passed, Place, Step, Way};
+
+mod passed;
+
 /// Deepest page-tree nesting that will be followed.
 ///
 /// A balanced tree over a hundred thousand pages is about six levels, but §7.7.3.1 lets a
@@ -946,6 +950,8 @@ struct PageTreeRead {
     /// How many nodes [`Pages::get`] and [`Pages::every`] have visited, over every [`Pages`] of
     /// the document: one relaxed addition a walk, for the reason [`Pages::searches`] counts.
     visited: AtomicUsize,
+    /// What the lookups have noted of the `/Kids` entries they passed (ADR 9985).
+    passed: Passed,
 }
 
 /// The catalogue's page tree as [`Pages::new`] reads it: [`Pages`]' own fields but the document.
@@ -971,7 +977,7 @@ impl Read {
             .map(|catalog| document.get_key(catalog, "Pages"))
             .and_then(|pages| pages.as_dict().cloned());
         // The catalog's `/Pages` is a reference in every well-formed file, and a tree whose root
-        // is also its only leaf is the case that needs it: `find_leaf` learns a node's identity
+        // is also its only leaf is the case that needs it: `Lookup::find` learns a node's identity
         // from the `/Kids` entry that named it, and the root was named by nobody.
         let root_id = catalog
             .as_ref()
@@ -1194,7 +1200,7 @@ impl Pages<'_> {
             // §7.7.3.4's inheritance runs up `/Parent`, and a page found by scanning may still
             // have a usable chain — the *tree* is what failed, which is a walk downwards from the
             // catalog. So the ancestry is collected upwards here and applied from the top, which
-            // is the same order `find_leaf` applies it in and gives a recovered page its
+            // is the same order `Lookup::find` applies it in and gives a recovered page its
             // `/MediaBox` where its parents state one.
             //
             // §7.7.3.2 makes each node's `/Parent` the node above it, so a `/Parent` the climb has
@@ -1247,27 +1253,34 @@ impl Pages<'_> {
             return Some(page);
         }
         let root = self.root.as_ref()?;
-        let mut remaining = index;
-        let mut walk = Walk::default();
-        let found = find_leaf(
-            self.document,
+        let mut lookup = Lookup {
+            document: self.document,
+            boundaries: self.boundaries,
+            passed: &self.read.passed,
+            remaining: index,
+            walk: Walk::default(),
+            unread: 0,
+        };
+        let descent = lookup.find(
             Node::Direct(root, self.root_id),
+            Way::Root,
             &Inherited::default(),
-            &mut remaining,
-            &mut walk,
             0,
-            self.boundaries,
         );
-        self.read.visited.fetch_add(walk.visited, Ordering::Relaxed);
-        found
+        let visited = lookup.walk.visited.saturating_sub(lookup.unread);
+        self.read.visited.fetch_add(visited, Ordering::Relaxed);
+        match descent {
+            Descent::Found(page) => Some(*page),
+            Descent::APage | Descent::NoPage | Descent::Walked => None,
+        }
     }
 
     /// How many nodes of the tree [`Self::get`] and [`Self::every`] have visited since the
     /// document was opened, whichever [`Pages`] asked.
     ///
     /// What an operation over a document's pages costs, as a number that does not move with the
-    /// machine's load: an operation that asks page after page by index visits a flat tree's nodes
-    /// a quadratic number of times, and this says so.
+    /// machine's load. A node an earlier lookup read and this one stepped over is not visited, so an
+    /// operation that asks page after page by index reads each page of a flat tree twice at most.
     #[must_use]
     pub fn nodes_visited(&self) -> usize {
         self.read.visited.load(Ordering::Relaxed)
@@ -1275,11 +1288,9 @@ impl Pages<'_> {
 
     /// Every page the tree holds, in order, from one walk of the tree instead of one walk per page.
     ///
-    /// [`Self::get`] skips a subtree by its `/Count` and walks a `/Kids` array entry by entry, so
-    /// asking it for every page of a tree whose root holds *n* leaves directly costs *n*²/2 node
-    /// reads. The validator enumerates every page of a document several times, and Isartor's
-    /// `6-1-12-t01-fail-a.pdf` — ten thousand pages in one `/Kids` array — held one report for
-    /// minutes doing exactly that (ADR 1953).
+    /// [`Self::get`] descends from the root for each page it is asked for, and reads again what its
+    /// notes hold no answer for. The validator enumerates every page of a document several times, and
+    /// Isartor's `6-1-12-t01-fail-a.pdf` holds ten thousand pages in one `/Kids` array (ADR 1953).
     ///
     /// **The walk's leaves are the answer, and nothing is sized from `/Count`** (review 2497's
     /// D10, ADR 5847). ISO 32000-2 Table 30 calls `/Count` redundant — the `/Kids` arrays are what
@@ -1709,7 +1720,7 @@ fn locate(
         // A leaf, and not the one asked for, since a match is recognised at the reference in
         // the parent's `/Kids` — the only place a page's object number is written down. A node
         // that states `/Type /Pages` is not a leaf and counts as no page, which is the same
-        // arithmetic `find_leaf` does.
+        // arithmetic `Lookup::find` does.
         if !declares_a_node(document, node) {
             *counted = counted.saturating_add(1);
         }
@@ -1775,7 +1786,7 @@ fn collect(
     let Some(kids) = kids.as_array() else {
         // A leaf. Its own object number is written down in the parent's `/Kids` and not here,
         // which is why the entry is inserted by the parent below and this only counts — and a
-        // node that states `/Type /Pages` is not one, on the same reading as `find_leaf`'s.
+        // node that states `/Type /Pages` is not one, on the same reading as `Lookup::find`'s.
         if !declares_a_node(document, node) {
             *counted = counted.saturating_add(1);
         }
@@ -1875,7 +1886,7 @@ fn stated_count(document: &Document, node: Node<'_>) -> Option<usize> {
 /// circuits, so a tree whose leftmost spine ends in a page costs that spine and nothing else,
 /// while `count_leaves` costs every node of every subtree.
 ///
-/// It reads a node exactly as `count_leaves` and [`find_leaf`] do, and the three agree by
+/// It reads a node exactly as `count_leaves` and [`Lookup::find`] do, and the three agree by
 /// construction: a `/Kids` this reader cannot resolve is no children (Table 30 makes the entry
 /// required, so a node without it has stated none), a `/Kids` that is not an array is a leaf
 /// unless the node's own `/Type` says `Pages`, and both bounds are the same two constants. What
@@ -1917,68 +1928,151 @@ fn reaches_a_page(document: &Document, node: Node<'_>, walk: &mut Walk, depth: u
     false
 }
 
-/// Descends to the leaf at `remaining` pages from here, accumulating inherited attributes.
-///
-/// **Nothing is copied out of the document until the page asked for has been found.** §7.7.3.4's
-/// inheritance is applied to the node the walk descends *into* and to the leaf it stops on, and
-/// not to the leaves it steps over — their overlay was always discarded, and computing it copied
-/// each one's whole `/Resources` dictionary. ADR 0330.
-fn find_leaf(
-    document: &Document,
-    node: Node<'_>,
-    inherited: &Inherited,
-    remaining: &mut usize,
-    walk: &mut Walk,
-    depth: usize,
+/// One search for the page at an index: what it reads by, and what it has spent.
+struct Lookup<'a> {
+    document: &'a Document,
     boundaries: Boundaries,
-) -> Option<Page> {
-    if walk.past_a_bound(document, node, depth) {
-        return None;
+    /// What earlier lookups noted of the entries they passed.
+    passed: &'a Passed,
+    /// The pages still to pass before the one asked for.
+    remaining: usize,
+    walk: Walk,
+    /// How much of `walk.visited` was charged for entries the notes passed, none of them read.
+    unread: usize,
+}
+
+/// What a lookup did with one node.
+enum Descent {
+    /// The page asked for is here.
+    Found(Box<Page>),
+    /// It is a page, before the one asked for.
+    APage,
+    /// It is no page and holds none: no dictionary, or a node without `/Kids`.
+    NoPage,
+    /// It was entered, or a bound kept the walk out, and the page was not found: what it took off the
+    /// countdown may be otherwise for another page.
+    Walked,
+}
+
+impl Lookup<'_> {
+    /// Descends to the leaf at `self.remaining` pages from here, accumulating inherited attributes.
+    ///
+    /// **Nothing is copied out of the document until the page asked for has been found.** §7.7.3.4's
+    /// inheritance is applied to the node the walk descends *into* and to the leaf it stops on, and
+    /// not to the leaves it steps over — their overlay was always discarded, and computing it copied
+    /// each one's whole `/Resources` dictionary. ADR 0330.
+    ///
+    /// `way` is how the node was reached, which says where the notes about its `/Kids` are.
+    fn find(&mut self, node: Node<'_>, way: Way, inherited: &Inherited, depth: usize) -> Descent {
+        let document = self.document;
+        if self.walk.past_a_bound(document, node, depth) {
+            return Descent::Walked;
+        }
+
+        // A `/Kids` entry that is not a dictionary is neither a node nor a page, and consumes none
+        // of `remaining`. Charged before the node is read, so an entry naming no dictionary costs
+        // the budget too (`doc/adr/5679`).
+        self.walk.visited = self.walk.visited.saturating_add(1);
+        let Some(kids) = node.key(document, "Kids") else {
+            return Descent::NoPage;
+        };
+
+        let Some(kids) = kids.as_array() else {
+            // A node whose own `/Type` says it is not a page has no page here to take, and none
+            // beneath it either — so it is stepped over without consuming one of `remaining`.
+            if declares_a_node(document, node) {
+                return Descent::NoPage;
+            }
+            // A leaf. Take it if this is the one asked for.
+            if self.remaining == 0 {
+                let Some(dict) = node.dictionary(document) else {
+                    return Descent::Walked;
+                };
+                let inherited = inherited.overlay(document, node, &mut self.walk);
+                return Descent::Found(Box::new(build_page(
+                    document,
+                    &dict,
+                    &inherited,
+                    self.boundaries,
+                    node.id(),
+                )));
+            }
+            self.remaining = self.remaining.saturating_sub(1);
+            return Descent::APage;
+        };
+
+        let inherited = inherited.overlay(document, node, &mut self.walk);
+        self.find_among(node, self.passed.place(way), kids, &inherited, depth)
     }
 
-    // A `/Kids` entry that is not a dictionary is neither a node nor a page. Stepped over
-    // before the visit is counted, which is where resolving it and finding no dictionary left
-    // it: it consumes none of `remaining` and none of the budget.
-    // Charged before the node is read, so an entry naming no dictionary costs the budget
-    // too (`doc/adr/5679`).
-    walk.visited = walk.visited.saturating_add(1);
-    let kids = node.key(document, "Kids")?;
-
-    let Some(kids) = kids.as_array() else {
-        // A node whose own `/Type` says it is not a page has no page here to take, and none
-        // beneath it either — so it is stepped over without consuming one of `remaining`.
-        if declares_a_node(document, node) {
-            return None;
+    /// [`Self::find`] over a node's children: those already noted passed at once, the others read.
+    fn find_among(
+        &mut self,
+        node: Node<'_>,
+        place: Option<Place>,
+        kids: &[Object],
+        inherited: &Inherited,
+        depth: usize,
+    ) -> Descent {
+        let noted = place.map_or(0, |place| self.passed.noted(place));
+        let mut fresh = Vec::new();
+        let mut at = 0usize;
+        let mut found = Descent::Walked;
+        while at < kids.len() {
+            if at < noted
+                && let Some(place) = place
+            {
+                let allowed = MAX_NODES_VISITED.saturating_sub(self.walk.visited);
+                let run = self.passed.run(place, at, self.remaining, allowed);
+                self.remaining = self.remaining.saturating_sub(run.pages);
+                self.walk.visited = self.walk.visited.saturating_add(run.visits);
+                self.unread = self.unread.saturating_add(run.visits);
+                at = at.saturating_add(run.entries);
+            }
+            let Some(entry) = kids.get(at) else {
+                break;
+            };
+            match self.pass(node, entry, Way::under(place, at), inherited, depth) {
+                Ok(step) if at >= noted => fresh.push(step),
+                Ok(_) => {}
+                Err(page) => {
+                    found = Descent::Found(page);
+                    break;
+                }
+            }
+            at = at.saturating_add(1);
         }
-        // A leaf. Take it if this is the one asked for.
-        if *remaining == 0 {
-            let dict = node.dictionary(document)?;
-            let inherited = inherited.overlay(document, node, walk);
-            return Some(build_page(
-                document,
-                &dict,
-                &inherited,
-                boundaries,
-                node.id(),
-            ));
+        if let Some(place) = place
+            && !fresh.is_empty()
+        {
+            self.passed.note(place, noted, &fresh);
         }
-        *remaining = remaining.saturating_sub(1);
-        return None;
-    };
+        found
+    }
 
-    let inherited = inherited.overlay(document, node, walk);
-    for entry in kids {
+    /// Passes one `/Kids` entry of `node`, or answers with the page asked for where it is there.
+    fn pass(
+        &mut self,
+        node: Node<'_>,
+        entry: &Object,
+        way: Way,
+        inherited: &Inherited,
+        depth: usize,
+    ) -> Result<Step, Box<Page>> {
+        const NO_PAGE: Step = Step::Settled {
+            pages: 0,
+            visits: 1,
+        };
+        let document = self.document;
         // The entry is read before it is resolved, because that is where the child's identity
         // is: §7.7.3.2 makes `/Kids` "an array of indirect references to the immediate
         // children", and a child held by name is a child nothing has copied yet.
-        let Some(kid) = Node::kid(document, node, entry) else {
-            walk.visited = walk.visited.saturating_add(1);
-            continue;
+        let kid = Node::kid(document, node, entry)
+            .filter(|&kid| !self.walk.closes_a_cycle(document, node, kid));
+        let Some(kid) = kid else {
+            self.walk.visited = self.walk.visited.saturating_add(1);
+            return Ok(NO_PAGE);
         };
-        if walk.closes_a_cycle(document, node, kid) {
-            walk.visited = walk.visited.saturating_add(1);
-            continue;
-        }
 
         // Skip whole subtrees using `/Count` where it is trustworthy: for a hundred-thousand
         // page document this is the difference between a lookup costing six node reads and
@@ -1991,7 +2085,7 @@ fn find_leaf(
         //
         // Nor is a count below the number of the node's own children: that subtree is walked, and
         // where it holds the pages its children promise the entry is recorded as wrong. ADR 9801.
-        let before = *remaining;
+        let before = self.remaining;
         let passed = stated_count(document, kid).filter(|&count| count <= before);
         let mut understated = None;
         if let Some(count) = passed
@@ -2002,35 +2096,34 @@ fn find_leaf(
             if states_too_few(count, kids) {
                 understated = Some(count);
             } else {
-                *remaining = before.saturating_sub(count);
-                continue;
+                self.remaining = before.saturating_sub(count);
+                return Ok(Step::Settled {
+                    pages: count,
+                    visits: 0,
+                });
             }
         }
 
-        walk.enter(node);
-        let page = find_leaf(
-            document,
-            kid,
-            &inherited,
-            remaining,
-            walk,
-            depth.saturating_add(1),
-            boundaries,
-        );
-        walk.leave(node);
+        self.walk.enter(node);
+        let descent = self.find(kid, way, inherited, depth.saturating_add(1));
+        self.walk.leave(node);
         // A page found here stands at or past the count, which was no more than `before`; and a
         // subtree walked to its end has as many as it took off the countdown.
-        if understated
-            .is_some_and(|count| page.is_some() || before.saturating_sub(*remaining) > count)
-        {
+        if understated.is_some_and(|count| {
+            matches!(descent, Descent::Found(_)) || before.saturating_sub(self.remaining) > count
+        }) {
             document.record_repair(&repair::PAGE_COUNT_UNUSABLE, site_of(kid.id()));
         }
-        if page.is_some() {
-            return page;
+        match descent {
+            Descent::Found(page) => Err(page),
+            Descent::APage => Ok(Step::Settled {
+                pages: 1,
+                visits: 1,
+            }),
+            Descent::NoPage => Ok(NO_PAGE),
+            Descent::Walked => Ok(Step::Walked),
         }
     }
-
-    None
 }
 
 /// What [`every_leaf`] has gathered, and whether it stopped short of pages a lookup can reach.
@@ -2043,9 +2136,9 @@ struct Every {
     bounded: bool,
 }
 
-/// [`find_leaf`]'s walk taken to the end, building every leaf it reaches; returns how many.
+/// [`Lookup::find`]'s walk taken to the end, building every leaf it reaches; returns how many.
 ///
-/// It reads each node exactly as `find_leaf` does — the same two bounds, the same cycle test, a
+/// It reads each node exactly as `Lookup::find` does — the same two bounds, the same cycle test, a
 /// `/Kids` entry that is no dictionary stepped over, `/Type /Pages` without `/Kids` no page — and
 /// records the two places it stops short of pages a lookup can still reach: the visit bound, which
 /// a lookup that skips subtrees reaches later than this walk does, and a leaf whose dictionary

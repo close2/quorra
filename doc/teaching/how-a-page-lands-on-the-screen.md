@@ -210,7 +210,8 @@ pages, and §7.7.3.4 lets `/Resources`, `/MediaBox`, `/CropBox` and `/Rotate` be
 `Pages::get` finds a page **lazily** — it walks the tree on demand rather than building a list at
 open time, because time-to-first-page is what a person perceives (`CLAUDE.md` principle 2). The walk
 is bounded in depth and in nodes visited, and a node met again beneath itself stands for no pages
-(ADR 1496). Where the tree cannot be walked and a scan of the file found page objects, `Pages::get`
+(ADR 1496). What a walk stepped over on its way is noted beside the document, so the next lookup
+does not read those siblings again (`crates/pdf-model/src/page/passed.rs`, ADR 9985). Where the tree cannot be walked and a scan of the file found page objects, `Pages::get`
 answers with the *n*-th recovered page instead, in ascending object number — a documented choice,
 because a file whose tree is gone has stated no order. A `/CropBox` a node states that encloses no area (`[0 0 0 0]`, as damaged files write it) is read as absent where the node states it, so the ancestor's box applies, or the media box where none does (`stated_crop_box`, ADR 7861). A `Page` carries the inherited values already applied, and its `/Contents` — one
 stream or an array of them, §7.7.3.3's Table 31 — is what stage 3 reads. The interpreter never
@@ -246,9 +247,10 @@ flowchart LR
     PAGE --> CONT
 ```
 
-**Maintenance note.** Depends on: `crates/pdf-model/src/page.rs`, `crates/pdf-model/src/content.rs`,
-`crates/pdf-model/src/content/reader.rs`, `crates/pdf-render/src/backend.rs`, ADR 1496, ADR 0890
-and ADR 1543. Redraw it when the tree walk stops being lazy, when an attribute is
+**Maintenance note.** Depends on: `crates/pdf-model/src/page.rs`, `crates/pdf-model/src/page/passed.rs`,
+`crates/pdf-model/src/content.rs`,
+`crates/pdf-model/src/content/reader.rs`, `crates/pdf-render/src/backend.rs`, ADR 1496, ADR 0890,
+ADR 1543 and ADR 9985. Redraw it when the tree walk stops being lazy, when an attribute is
 inherited somewhere else, or when the page's own transform moves out of `content.rs`.
 
 ## Stage 3 — from a content stream to a display list (`pdf-model`, `pdf-colour`, `pdf-font`)

@@ -1548,6 +1548,60 @@ fn leaving_a_document_finishes_with_every_field_changed_in_it() {
     assert!(paths.commit_all().is_empty(), "each was finished with once");
 }
 
+/// A page that turned under a person typing takes their control with it: the field is finished with
+/// then, once, and a field whose control stands is left to its own commit (ISO 32000-2 §12.7.5.3,
+/// ADR 9986).
+#[test]
+fn a_field_whose_control_went_with_the_page_is_finished_with() {
+    use viewer_core::Command;
+    let entry = ControlKind::Entry {
+        multiline: false,
+        password: false,
+        file_select: false,
+        max_len: None,
+    };
+    let mut paths = viewer_host::TypedPaths::default();
+    for field in ["gone", "here"] {
+        let _ = paths.typed(
+            Some(&entry),
+            field,
+            viewer_core::Entered::Text("Ada".to_owned()),
+        );
+    }
+    let placed = |name: &str| viewer_core::FormField {
+        name: pdf_model::view::FieldName {
+            qualified: name.into(),
+            alternative: None,
+        },
+        control: Control::Text(TextControl::default()),
+        value: None,
+        displayed: None,
+        read_only: false,
+        required: false,
+        no_export: false,
+        widgets: vec![viewer_core::FormWidget {
+            annotation: pdf_syntax::ObjectId::new(7, 0),
+            quad: [0.0; 8],
+            on_state: None,
+            export: None,
+            on: false,
+        }],
+    };
+    let here = [placed("here")];
+    let commits = paths.commit_gone(&here);
+    let [commit] = commits.as_slice() else {
+        panic!("one control went: {commits:?}");
+    };
+    assert!(
+        matches!(commit.commands.as_slice(), [Command::CommitField { field, .. }] if *field == "gone"),
+        "{commit:?}"
+    );
+    assert!(paths.commit_gone(&here).is_empty(), "once");
+    assert!(!paths.is_empty(), "the other is still being typed into");
+    assert_eq!(paths.commit_all().len(), 1);
+    assert!(paths.is_empty());
+}
+
 /// Which controls a window may put a **file chooser** on, asked in one place.
 ///
 /// Table 231 bit 21 is the whole condition — a file-select control's text "represents the

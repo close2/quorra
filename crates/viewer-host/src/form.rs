@@ -402,14 +402,40 @@ impl TypedPaths {
     /// sent after the change would name the other document's field (ADR 9752).
     #[must_use = "the commits are what the window sends, while this document is still in front"]
     pub fn commit_all(&mut self) -> Vec<Commit> {
+        self.commit_gone(&[])
+    }
+
+    /// The controls over the page are now those of `fields`: every field changed and not finished with
+    /// that has none among them is finished with, as [`Self::commit`] finishes with one.
+    ///
+    /// For a window whose page turned under a person typing, by the wheel or a page timer. The
+    /// control goes with the page, and what it says as it loses the keyboard is said by a control
+    /// the window no longer knows, or not at all (ADR 9986).
+    #[must_use = "the commits are what the window sends"]
+    pub fn commit_gone(&mut self, fields: &[viewer_core::FormField]) -> Vec<Commit> {
+        let placed = |name: &QualifiedName| {
+            fields
+                .iter()
+                .any(|field| field.name.qualified == *name && !field.widgets.is_empty())
+        };
         std::mem::take(&mut self.typed)
             .into_iter()
-            .map(|(field, path)| {
+            .filter_map(|(field, path)| {
+                if placed(&field) {
+                    self.typed.insert(field, path);
+                    return None;
+                }
                 // Kept for a file-select control only, so there is no control left to ask.
                 let chosen = path.map_or(Ok(None), |path| chosen_file(field.clone(), &path));
-                finished(field, chosen, viewer_core::Committing::Unstated)
+                Some(finished(field, chosen, viewer_core::Committing::Unstated))
             })
             .collect()
+    }
+
+    /// Whether every field a person changed has been finished with.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.typed.is_empty()
     }
 
     /// Escape: what was typed is abandoned, and with it the path it spelled (ADR 2756).

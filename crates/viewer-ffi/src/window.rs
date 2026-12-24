@@ -1685,6 +1685,13 @@ impl NativeWindow for Window {
                 break;
             }
         }
+        // Nothing typed is the common case, and asks for no fields.
+        if !self.state.showing.typed_paths.is_empty() {
+            let fields = viewer_host::form::fields(&self.state.viewer);
+            if self.leave_the_fields_gone(&fields) {
+                return;
+            }
+        }
         self.owe_the_panels();
         // Idempotent and after every drain, which keeps the window a function of the viewer's
         // state rather than of the order events arrived in (ADR 0244 finding 5).

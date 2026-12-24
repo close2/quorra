@@ -64,6 +64,17 @@ pub(crate) enum Report {
     Said,
 }
 
+/// How a document came to be opened (ADR 9987).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Reached {
+    /// A person or a host opened it.
+    ByAPerson,
+    /// Another document named it and no place in it: a launch action, or a collection's `/D`.
+    ByName,
+    /// Another document's action named a destination in it.
+    AtAPlace,
+}
+
 /// One document, open.
 #[derive(Debug)]
 pub(crate) struct Open {
@@ -325,6 +336,8 @@ pub(crate) struct Open {
     /// parent is the file it came out of — which nothing in the child's own bytes says. So the
     /// parents are kept here, empty for a document a person or a host opened (ADR 2964).
     pub(crate) parents: Vec<Arc<Document>>,
+    /// How the document came to be opened, which says how much of its open action is performed.
+    pub(crate) reached: Reached,
     /// An edit the document restricts, held until the person answers `Event::Asking`.
     ///
     /// The *ask* level's whole state: resolved already, for [`Done`]'s reason — what goes ahead
@@ -1553,6 +1566,7 @@ impl Open {
             awaited: crate::awaited::Awaited::default(),
             fragment_import: None,
             parents: Vec::new(),
+            reached: Reached::ByAPerson,
             asking: None,
             authorizing: Vec::new(),
             signed_view: None,

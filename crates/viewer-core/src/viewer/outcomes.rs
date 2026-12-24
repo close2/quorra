@@ -528,6 +528,9 @@ impl Viewer {
             // document it replaced did: an embedded go-to is an open, and an open draws a page
             // before it digests a signature (ADR 1044).
             self.announce_page(events);
+            // Table 29's `/OpenAction` is performed "when the document is opened", by whatever
+            // opened it, and before page one's events as at `Self::process` (ADR 9987).
+            self.perform_the_open_action(target, events);
             self.page_events(target, None, events);
             return;
         }

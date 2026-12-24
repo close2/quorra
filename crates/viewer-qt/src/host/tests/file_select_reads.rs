@@ -129,6 +129,58 @@ fn a_typed_path_is_read_once_when_the_field_is_committed() {
     );
 }
 
+/// Table 231 bit 21's file is read as its page is left, whatever turned the page: the wheel turns it
+/// with the keyboard still in the control, which goes with the page before Qt says anything of it
+/// (3224-S03, ADR 9986).
+#[test]
+fn a_field_being_typed_in_is_finished_with_as_the_wheel_turns_its_page() {
+    let directory = std::env::temp_dir().join(format!("quorra-qt-wheel-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).expect("a temporary directory");
+    let (form, chosen) = (directory.join("form.pdf"), directory.join("chosen.txt"));
+    // One column of pages, which the wheel moves through, and a second page tall enough to put the
+    // first out of the window.
+    let two_pages = String::from_utf8(file_select_form())
+        .expect("the form is ASCII")
+        .replace("/Catalog", "/Catalog /PageLayout /OneColumn")
+        .replace(
+            "/Kids [3 0 R] /Count 1",
+            "/Kids [3 0 R << /Type /Page /MediaBox [0 0 400 1600] >>] /Count 2",
+        );
+    std::fs::write(&form, two_pages).expect("the form is written");
+    std::fs::write(&chosen, b"typed").expect("the chosen file is written");
+    let mut host = super::opened(&form);
+    let index = host.control_named("upload").expect("the field's control");
+    let _ = host.take_update();
+    host.set_control(index, &chosen.to_string_lossy());
+    let before = viewer_host::chosen_reads();
+    for _ in 0..40 {
+        host.scrolled(0.0, -120.0, false);
+        super::drawn(&mut host);
+        if host.control_named("upload").is_none() {
+            break;
+        }
+    }
+    assert!(
+        host.control_named("upload").is_none(),
+        "the page has turned"
+    );
+    assert_eq!(
+        viewer_host::chosen_reads(),
+        before.saturating_add(1),
+        "the file is read as the field is left"
+    );
+    host.commit_control(index, false);
+    assert_eq!(
+        viewer_host::chosen_reads(),
+        before.saturating_add(1),
+        "once"
+    );
+    host.dispatch(viewer_core::Command::GoTo(viewer_core::PageTarget::First));
+    super::drawn(&mut host);
+    assert_eq!(held(&host), Some(chosen.to_string_lossy().into_owned()));
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
 /// The path the field of the document in front holds.
 fn held(host: &Host) -> Option<String> {
     let Answer::Fields(fields) = host.state.viewer.query(Query::Fields) else {

@@ -165,6 +165,16 @@ impl ConfinedWindow {
 
     fn place_fields_by(&mut self, afresh: bool) {
         let fields = viewer_host::form::fields(&self.heard);
+        // A field typed into whose control goes with the page is finished with, as in the
+        // in-process windows (`NativeWindow::leave_the_fields_gone`, ADR 9986).
+        for commit in self.typed_paths.commit_gone(&fields) {
+            if let Some(refusal) = &commit.refusal {
+                self.say(&refusal.to_string());
+            }
+            for command in commit.commands {
+                self.dispatch(command);
+            }
+        }
         let remade = if afresh {
             Remake::Everything
         } else {

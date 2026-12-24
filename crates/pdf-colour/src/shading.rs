@@ -863,7 +863,8 @@ pub fn bbox_of(document: &Document, object: &Object) -> Option<[f32; 4]> {
     let values: Vec<f32> = array
         .as_array()?
         .iter()
-        .filter_map(|item| document.resolve(item).as_number().map(narrow))
+        // Each value's meaning is its place, so nothing is read past one that is no number.
+        .map_while(|item| document.resolve(item).as_number().map(narrow))
         .collect();
     <[f32; 4]>::try_from(values.as_slice()).ok()
 }
@@ -908,7 +909,8 @@ fn background_of(
     let components: Vec<f32> = array
         .as_array()?
         .iter()
-        .filter_map(|item| document.resolve(item).as_number().map(narrow))
+        // Each value's meaning is its place, so nothing is read past one that is no number.
+        .map_while(|item| document.resolve(item).as_number().map(narrow))
         .collect();
     if components.len() != space.components() {
         return None;
@@ -1238,7 +1240,8 @@ fn function_based(
     let values: Vec<f32> = array.as_array().map_or_default(|items| {
         items
             .iter()
-            .filter_map(|item| document.resolve(item).as_number().map(narrow))
+            // Each value's meaning is its place, so nothing is read past one that is no number.
+            .map_while(|item| document.resolve(item).as_number().map(narrow))
             .collect()
     });
     let rectangle = <[f32; 4]>::try_from(values.as_slice()).unwrap_or([0.0, 1.0, 0.0, 1.0]);
@@ -1967,6 +1970,22 @@ mod tests {
         assert_eq!(shaded.shading, fresh.shading);
         assert!(cache.functions.groups.is_empty());
         assert_eq!(cache.functions.held, 0);
+    }
+
+    /// Table 77's `/BBox` is "[a]n array of four numbers giving the left, bottom, right, and top
+    /// coordinates": each is told by its place, so four numbers behind an element that is none
+    /// state no box, and the shading is not clipped to one.
+    #[test]
+    fn a_box_with_an_element_that_is_no_number_states_none() {
+        let bytes = b"%PDF-1.7\n1 0 obj\n<< /ShadingType 2 /BBox [/x 1 2 3 4] >>\nendobj\n\
+            2 0 obj\n<< /ShadingType 2 /BBox [1 2 3 4] >>\nendobj\n\
+            trailer\n<< /Root 1 0 R >>\n";
+        let document = Document::open(bytes.to_vec()).expect("the fixture opens");
+        assert_eq!(super::bbox_of(&document, &reference(1)), None);
+        assert_eq!(
+            super::bbox_of(&document, &reference(2)),
+            Some([1.0, 2.0, 3.0, 4.0])
+        );
     }
 
     /// Table 79's `/Coords` is "An array of four numbers" and Table 80's "An array of six numbers":

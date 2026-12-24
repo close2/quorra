@@ -244,7 +244,7 @@ fn a_node_that_is_its_own_child_reaches_no_page_and_the_scan_finds_one() {
 /// And an empty-`/Kids` node *inside* a tree does not consume the pages it claims.
 ///
 /// The same erratum one level down, where the price is a page's index rather than a page count:
-/// `find_leaf` skips a whole subtree on its `/Count` to keep a lookup in a hundred-thousand-page
+/// a lookup skips a whole subtree on its `/Count` to keep a lookup in a hundred-thousand-page
 /// document cheap, and a childless node claiming one page took one off the walk's countdown — so
 /// every page after it answered to the number of the page before. Two pages behind such a node
 /// is the smallest tree where that is visible, and the root states no `/Count` so that the walk
@@ -318,7 +318,7 @@ fn a_kids_entry_that_names_no_node_is_not_a_page() {
 /// `examples/kidless_node_census` over `doc/pdf.js` and `doc/corpora` finds exactly one document
 /// whose tree holds a node with an empty `/Kids`, and it writes `/Count 0` beside it — the value
 /// Issue #271's third insertion outlaws in the same breath as the empty array. That zero is why
-/// the file reads correctly today: `find_leaf` skips a subtree only on a positive `/Count`, so
+/// the file reads correctly today: a lookup skips a subtree only on a positive `/Count`, so
 /// the node consumed nothing. The pair with the fixture above is the point — the fixture writes
 /// the count the erratum forbids and the witness writes the one it forbids differently — and
 /// this end of it is what says the change is not an over-correction on a real file.

@@ -762,7 +762,8 @@ fn font_bbox(document: &Document, dict: &Dictionary) -> Option<[f32; 4]> {
         .as_array()?
         .iter()
         .map(|item| document.resolve(item))
-        .filter_map(|item| item.as_number())
+        // Each value's meaning is its place, so nothing is read past one that is no number.
+        .map_while(|item| item.as_number())
         .map(narrow)
         .collect();
     // not a repair: nothing is drawn from the box. It bounds the text layer's quadrilaterals only,

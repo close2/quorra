@@ -370,15 +370,7 @@ impl Viewer {
         // `pending_views` — and the rest of its chain is performed here, before the first page's
         // own events (ADR 2964). A turn the chain makes raises nothing of its own: the page it
         // reaches is the one opened, and its events are the ones raised next.
-        if let Some(outcome) = self
-            .documents
-            .get_mut(&id)
-            .and_then(crate::interact::open_action)
-        {
-            let raising = std::mem::replace(&mut self.raising, true);
-            self.apply(id, outcome, events);
-            self.raising = raising;
-        }
+        self.perform_the_open_action(id, events);
         // §12.3.5.1's initial document, after the open action, which is the container's own and
         // is performed when the container is opened; a chain that already went to another
         // document leaves nothing to present (ADR 3040).
@@ -422,6 +414,20 @@ impl Viewer {
             .and_then(|open| open.fragment_import.take())
         {
             self.ask_for_files(id, vec![crate::awaited::Requested::Import(import)], events);
+        }
+    }
+
+    /// Performs what is left of the open action of `id`, which has just been opened and is in front,
+    /// before page one's own events.
+    pub(super) fn perform_the_open_action(&mut self, id: DocumentId, events: &mut Vec<Event>) {
+        if let Some(outcome) = self
+            .documents
+            .get_mut(&id)
+            .and_then(crate::interact::open_action)
+        {
+            let raising = std::mem::replace(&mut self.raising, true);
+            self.apply(id, outcome, events);
+            self.raising = raising;
         }
     }
 

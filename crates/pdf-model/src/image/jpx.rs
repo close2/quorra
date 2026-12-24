@@ -362,7 +362,8 @@ fn jpx_decode_pairs(
         .map_or_default(|items| {
             items
                 .iter()
-                .filter_map(|item| document.resolve(item).as_number())
+                // Each value's meaning is its place, so nothing is read past one that is no number.
+                .map_while(|item| document.resolve(item).as_number())
                 .map(|value| {
                     #[expect(
                         clippy::cast_possible_truncation,

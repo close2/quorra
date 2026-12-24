@@ -678,7 +678,8 @@ fn visible(document: &Document, widget: &pdf_syntax::Dictionary) -> bool {
     let rect = document.get_key(widget, "Rect");
     let corners: Vec<f64> = rect.as_array().map_or_default(|rect| {
         rect.iter()
-            .filter_map(|n| document.resolve(n).as_number())
+            // Each value's meaning is its place, so nothing is read past one that is no number.
+            .map_while(|n| document.resolve(n).as_number())
             .collect()
     });
     let [x0, y0, x1, y1] = corners.as_slice() else {

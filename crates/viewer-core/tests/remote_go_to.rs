@@ -702,9 +702,13 @@ fn opened(events: &[Event]) -> Vec<DocumentId> {
 }
 
 fn supplied(viewer: &mut Viewer, bytes: Vec<u8>) -> Vec<Event> {
+    supplied_for(viewer, Purpose::RemoteDocument, bytes)
+}
+
+fn supplied_for(viewer: &mut Viewer, purpose: Purpose, bytes: Vec<u8>) -> Vec<Event> {
     viewer
         .handle(Command::Supply {
-            purpose: Purpose::RemoteDocument,
+            purpose,
             bytes: Some(bytes),
         })
         .collect()
@@ -879,4 +883,105 @@ fn a_question_about_another_file_leaves_the_open_document_open() {
         assert_eq!(!opened(&answered).is_empty(), proceed, "{answered:?}");
         assert_eq!(unsaved(&mut viewer), !proceed);
     }
+}
+
+/// Four pages whose catalog states `action` as its `/OpenAction`.
+fn opening_with(action: &str) -> Vec<u8> {
+    let mut objects =
+        vec![format!("<< /Type /Catalog /Pages 2 0 R /OpenAction {action} >>").into_bytes()];
+    objects.push(b"<< /Type /Pages /Count 4 /Kids [3 0 R 4 0 R 5 0 R 6 0 R] >>".to_vec());
+    objects.extend(
+        (0..4).map(|_| b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>".to_vec()),
+    );
+    assembled(&objects)
+}
+
+/// The page shown, counted from nought.
+fn page_shown(viewer: &Viewer) -> Option<usize> {
+    match viewer.query(viewer_core::Query::CurrentPage) {
+        viewer_core::Answer::Page { index, .. } => Some(index),
+        _ => None,
+    }
+}
+
+/// The URIs a document asked a host to resolve.
+fn uris(events: &[Event]) -> Vec<&str> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            Event::OpenUri { uri, .. } => Some(uri.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// An open action that asks for a URI and then for the last page.
+const URI_THEN_LAST: &str =
+    "<< /S /URI /URI (https://example.org/) /Next << /S /Named /N /LastPage >> >>";
+
+/// **A document opened by another's go-to performs its open action** (ISO 32000-2 §7.7.2, Table 29:
+/// "an action that shall be performed when the document is opened"), before its page's own events
+/// and without leaving the place the go-to named, which is Table 203's "destination to jump to"
+/// (3238-S1, ADR 9987). The same through §7.6.4.1's prompt.
+#[test]
+fn a_document_a_go_to_opens_performs_its_open_action_where_the_go_to_left_it() {
+    let (mut viewer, _) = asked(REMOTE);
+    let events = supplied(&mut viewer, opening_with(URI_THEN_LAST));
+    assert_eq!(opened(&events), [DOCUMENT]);
+    assert_eq!(uris(&events), ["https://example.org/"]);
+    assert_eq!(page_shown(&viewer), Some(2), "the page the go-to names");
+
+    let (mut viewer, _) = asked(REMOTE);
+    let locked = encrypted(opening_with(URI_THEN_LAST), "user");
+    supplied(&mut viewer, locked.clone());
+    let events = open_with(&mut viewer, locked, Some("user"));
+    assert_eq!(uris(&events), ["https://example.org/"]);
+    assert_eq!(page_shown(&viewer), Some(2), "the page the go-to names");
+}
+
+/// A launch action names a document and no place in it (Table 207), so the open action's page is the
+/// one shown, as when a person opens the file.
+#[test]
+fn a_document_a_launch_opens_is_shown_where_its_open_action_says() {
+    let (mut viewer, _) =
+        asked("<< /Type /Action /S /Launch /F (chapter2.pdf) /NewWindow false >>");
+    let events = supplied_for(
+        &mut viewer,
+        Purpose::LaunchDocument,
+        opening_with(URI_THEN_LAST),
+    );
+    assert_eq!(uris(&events), ["https://example.org/"]);
+    assert_eq!(page_shown(&viewer), Some(3));
+}
+
+/// Two files whose open actions name each other would replace one another without end, so a document
+/// reached by an action goes on to no other by itself, and says so. Opened by a person it does.
+#[test]
+fn a_document_reached_by_an_action_goes_on_to_no_further_document() {
+    let onward = opening_with(REMOTE);
+    let asks = |events: &[Event]| {
+        events
+            .iter()
+            .any(|event| matches!(event, Event::NeedsFile { .. }))
+    };
+    for (action, purpose) in [
+        (REMOTE, Purpose::RemoteDocument),
+        (
+            "<< /Type /Action /S /Launch /F (chapter2.pdf) /NewWindow false >>",
+            Purpose::LaunchDocument,
+        ),
+    ] {
+        let (mut viewer, _) = asked(action);
+        let events = supplied_for(&mut viewer, purpose, onward.clone());
+        assert_eq!(opened(&events), [DOCUMENT]);
+        assert!(!asks(&events), "{events:?}");
+        assert!(
+            notes(&events)
+                .iter()
+                .any(|note| note.contains("the document's open action declines — GoToR")),
+            "{events:?}"
+        );
+    }
+    let mut viewer = Viewer::new(400, 400, 1.0);
+    assert!(asks(&open_with(&mut viewer, onward, None)));
 }

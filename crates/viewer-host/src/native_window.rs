@@ -1095,7 +1095,27 @@ pub trait NativeWindow {
     /// controls are about to be another's. A print holds the front (ADR 4363) and no commit starts
     /// one, so a caller asks about one before this and not again.
     fn leave_the_fields(&mut self) {
-        for commit in self.state_mut().showing.typed_paths.commit_all() {
+        let commits = self.state_mut().showing.typed_paths.commit_all();
+        self.send_the_commits(commits);
+    }
+
+    /// The page shows `fields` now: every field a person changed and had not finished with whose
+    /// control went with the page before is committed (`crate::TypedPaths::commit_gone`, ADR 9986).
+    ///
+    /// Asked by a window as it places its controls. Answers `true` where something was committed,
+    /// and then the window has shown what it now holds in answer to that, so the caller's `fields`
+    /// are out of date and it places nothing from them.
+    #[must_use = "true says the fields given are out of date"]
+    fn leave_the_fields_gone(&mut self, fields: &[viewer_core::FormField]) -> bool {
+        let commits = self.state_mut().showing.typed_paths.commit_gone(fields);
+        let left = !commits.is_empty();
+        self.send_the_commits(commits);
+        left
+    }
+
+    /// Sends what finishing with some fields asks for, and says each file that could not be read.
+    fn send_the_commits(&mut self, commits: Vec<crate::form::Commit>) {
+        for commit in commits {
             if let Some(refusal) = &commit.refusal {
                 self.say(&refusal.to_string());
             }

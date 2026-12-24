@@ -390,7 +390,8 @@ fn decode_ranges(document: &Document, dict: &Dictionary) -> Option<Vec<(f32, f32
     let items = array.as_array()?;
     let values: Vec<f32> = items
         .iter()
-        .filter_map(|item| document.resolve(item).as_number())
+        // Each value's meaning is its place, so nothing is read past one that is no number.
+        .map_while(|item| document.resolve(item).as_number())
         .map(|value| {
             #[expect(
                 clippy::cast_possible_truncation,

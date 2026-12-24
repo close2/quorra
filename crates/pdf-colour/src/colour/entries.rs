@@ -50,7 +50,8 @@ pub(super) fn numbers<const N: usize>(
     let values: Vec<f32> = array
         .as_array()?
         .iter()
-        .filter_map(|item| document.resolve(item).as_number().map(narrow))
+        // Each value's meaning is its place, so nothing is read past one that is no number.
+        .map_while(|item| document.resolve(item).as_number().map(narrow))
         .collect();
     <[f32; N]>::try_from(values.as_slice()).ok()
 }

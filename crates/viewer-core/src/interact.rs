@@ -22,7 +22,7 @@ use pdf_syntax::{Dictionary, Document, ObjectId};
 
 use crate::awaited::{Requested, purpose_of};
 use crate::command::Purpose;
-use crate::open::Open;
+use crate::open::{Open, Reached};
 
 mod deprecated_media;
 mod rich_media;
@@ -326,6 +326,12 @@ pub(crate) fn activate_object(open: &mut Open, id: ObjectId) -> Outcome {
 /// document on its last page (ADR 2814); Table 197 puts it before the page's and its annotations' open
 /// actions (ADR 2964). `None` where the entry is not an action, or the action
 /// is the go-to already shown and nothing follows it.
+///
+/// **A document another document's action opened performs it too, for what that action left open**
+/// (ADR 9987). Table 203's `/D` is "\[t]he destination to jump to", so where the action named a place
+/// the open action moves nowhere from it. And it goes on to no further document, whether a place was
+/// named or not: two files whose open actions name each other would otherwise replace one another
+/// for as long as the host supplied them.
 pub(crate) fn open_action(open: &mut Open) -> Option<Outcome> {
     let catalog = open.document.catalog().ok()?;
     let entry = catalog.get("OpenAction")?.clone();
@@ -336,18 +342,48 @@ pub(crate) fn open_action(open: &mut Open) -> Option<Outcome> {
     if matches!(actions.first(), Some(Action::GoTo(_))) {
         actions.remove(0);
     }
-    let actions = handed_over(actions, true, open.view.runs_scripts());
-    if actions.is_empty() {
+    let mut actions = handed_over(actions, true, open.view.runs_scripts());
+    let mut held_back = Vec::new();
+    if open.reached != Reached::ByAPerson {
+        actions.retain(|action| {
+            let onward = opens_another(action);
+            held_back.extend(onward.map(|act| {
+                format!(
+                    "the document's open action declines — {act}: this document was opened by \
+                     another one's action, and goes on to no further document by itself"
+                )
+            }));
+            onward.is_none()
+        });
+    }
+    if actions.is_empty() && held_back.is_empty() {
         return None;
     }
-    Some(perform(
+    let mut outcome = perform(
         open,
         &actions,
         None,
         None,
         None,
         "the document's open action",
-    ))
+    );
+    outcome.notes.append(&mut held_back);
+    if open.reached == Reached::AtAPlace {
+        outcome.target = None;
+        outcome.view = None;
+    }
+    Some(outcome)
+}
+
+/// Table 201's name of an action that shows another document in this one's place, or `None` for
+/// any other action.
+fn opens_another(action: &Action) -> Option<&'static str> {
+    match action {
+        Action::GoToR(remote) | Action::Launch(remote) => Some(remote.act.action_name()),
+        Action::GoToE(_) => Some("GoToE"),
+        Action::Thread(thread) if thread.file.is_some() => Some("Thread"),
+        _ => None,
+    }
 }
 
 /// §12.3.5.1's initial document, presented on the first open of a collection.
@@ -481,6 +517,7 @@ fn present_initial(
         ));
     }
     replacement.parents = vec![Arc::clone(container)];
+    replacement.reached = Reached::ByName;
     Ok(format!(
         "presenting {which} first, {} page(s), as §12.3.5.1's /D asks; the collection's panel \
          lists the rest",
@@ -1779,6 +1816,7 @@ pub(crate) fn place_remote(remote: &RemoteGoTo, replacement: &mut Open) -> Resul
     // Table 207 names a document to be opened and no place in it, so it opens where opening it
     // puts it — which `Open::around` has already decided — rather than at a page nobody named.
     if remote.act == RemoteAct::Launch {
+        replacement.reached = Reached::ByName;
         return Ok(format!(
             "opened {name}, {} page(s), as the launch action asked",
             replacement.page_count
@@ -1801,6 +1839,7 @@ pub(crate) fn place_remote(remote: &RemoteGoTo, replacement: &mut Open) -> Resul
     // Table 149's view of it — so the view applied is the one the entry that named the page
     // states, `/SD`'s own where its element decided (§12.3.2.3, ADR 3498).
     drop(pages);
+    replacement.reached = Reached::AtAPlace;
     replacement.page_index = page_index;
     replacement.pending_views = view.into_iter().collect();
     Ok(format!(
@@ -1926,6 +1965,7 @@ pub(crate) fn place_threaded(
              no page of that file"
         ));
     };
+    replacement.reached = Reached::AtAPlace;
     replacement.page_index = page_index;
     // On the *replacement* rather than on the outcome, because a replacement is where the page
     // the jump named now lives: `Viewer::apply` drops an outcome's own page and view when a
@@ -2156,6 +2196,7 @@ fn jump_into(
     }
     let placed = place(&replacement.document, replacement.page_count);
     let page_index = placed.as_ref().map_or(0, |(index, _)| *index);
+    replacement.reached = Reached::AtAPlace;
     replacement.page_index = page_index;
     replacement.pending_views = placed.map(|(_, view)| view).into_iter().collect();
     replacement.parents = lineage;

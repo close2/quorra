@@ -149,7 +149,8 @@ impl Interpreter<'_> {
         let bbox: Vec<f32> = bbox.as_array().map_or_default(|items| {
             items
                 .iter()
-                .filter_map(|item| self.document.resolve(item).as_number().and_then(finite))
+                // Each value's meaning is its place, so nothing is read past one that is no number.
+                .map_while(|item| self.document.resolve(item).as_number().and_then(finite))
                 .collect()
         });
         // **A pattern that states no nonzero spacing is refused, and said** (ADR 3451). The

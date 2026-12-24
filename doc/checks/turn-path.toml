@@ -102,10 +102,12 @@ calibration_document = "doc/PDF20_AN001-BPC.pdf"
 # 0.0 % idle, 95.8 % planted and 0.0 % after, so the threshold stands (ADR 2660).
 device_busy_percent = 20
 # Thousands of instructions one page lookup executes: the last of 4 000 leaves under one page tree node,
-# the page before it found already (`count_the_finding`, ADR 9944). The lookup steps over every leaf
-# before the page, so nearly all of this is that walk. No row's `interpret_kinstructions` has the lookup
-# in it, because both of a row's children make it.
-find_page_kinstructions = 6303 .. 6432
+# the page before it found already (`count_the_finding`, ADR 9944). What the lookup before it passed is
+# noted beside the document (ADR 9985), so this is a search in the notes and the page's own entry; a
+# lookup that read every leaf before the page would be some four hundred times as dear. Six pairs
+# read 16.094 to 16.202. No row's `interpret_kinstructions` has the lookup in it, because both of a
+# row's children make it.
+find_page_kinstructions = 15.93 .. 16.37
 
 # **No form page has a row, on purpose** (ADR 1670). This harness interprets with the widgets drawn and
 # no `viewer-core`, so a row cannot see the field table a form's repaint builds; `opt_demo.pdf` and

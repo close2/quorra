@@ -292,3 +292,36 @@ fn an_embedded_document_opens_beside_the_one_holding_it() {
         notes(&events)
     );
 }
+
+/// The document the walk ends in performs its open action, and is shown where Table 204's `/D` says
+/// (ISO 32000-2 §7.7.2, ADR 9987).
+#[test]
+fn the_document_the_walk_ends_in_performs_its_open_action() {
+    let child = String::from_utf8(plain(4))
+        .expect("the fixture is ASCII")
+        .replace(
+            "/Type /Catalog",
+            "/Type /Catalog /OpenAction << /S /URI /URI (https://example.org/) \
+             /Next << /S /Named /N /LastPage >> >>",
+        );
+    let (mut viewer, _) = asked();
+    let events: Vec<Event> = viewer
+        .handle(Command::Supply {
+            purpose: Purpose::TargetRoot,
+            bytes: Some(embedding("child.pdf", child.as_bytes())),
+        })
+        .collect();
+    assert!(
+        events.iter().any(
+            |event| matches!(event, Event::OpenUri { uri, .. } if uri == "https://example.org/")
+        ),
+        "{events:?}"
+    );
+    assert!(
+        matches!(
+            viewer.query(viewer_core::Query::CurrentPage),
+            viewer_core::Answer::Page { index: 2, .. }
+        ),
+        "the page the action names"
+    );
+}

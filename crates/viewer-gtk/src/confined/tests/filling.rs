@@ -196,6 +196,39 @@ fn a_value_typed_through_the_worker_is_the_field_s_value_as_in_process() {
     let _ = std::fs::remove_file(&path);
 }
 
+/// **A field typed into is finished with as its page is left** (ISO 32000-2 §12.7.5.3, ADR 9986): the
+/// control goes with the page, and the commit is sent once and names the field it was typed into.
+#[gtk4::test]
+fn a_field_being_typed_in_is_finished_with_as_its_page_is_turned() {
+    let form = String::from_utf8(a_form())
+        .expect("the form is ASCII")
+        .replace(
+            "/Count 1 /Kids [4 0 R]",
+            "/Count 2 /Kids [4 0 R << /Type /Page /MediaBox [0 0 300 200] >>]",
+        );
+    let path = written("turned", form.as_bytes());
+    let (window, _viewer) = both_sides(&path);
+    let entry = control::<gtk4::Entry>(&window, "name");
+    settled(&window);
+    entry.set_text("Grace");
+    settled(&window);
+    assert!(!window.borrow().typed_paths.is_empty());
+    window
+        .borrow_mut()
+        .dispatch(Command::GoTo(viewer_core::PageTarget::Last));
+    turn_until(&window, "left the page of the field", |window| {
+        window.placed.is_empty()
+    });
+    assert!(window.borrow().typed_paths.is_empty());
+    settled(&window);
+    window
+        .borrow_mut()
+        .dispatch(Command::GoTo(viewer_core::PageTarget::First));
+    let entry = control::<gtk4::Entry>(&window, "name");
+    assert_eq!(entry.text(), "Grace");
+    let _ = std::fs::remove_file(&path);
+}
+
 /// **A check box ticked and a drop-down's option chosen are the same choices through the worker**
 /// (ADR 5141): each control's own signal sends what the in-process window's sends — the check
 /// box's §12.7.5.2.3 on state, through `viewer_host::toggling`, and the drop-down's position in

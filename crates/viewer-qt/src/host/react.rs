@@ -222,6 +222,10 @@ impl Host {
             Answer::Fields(fields) => fields,
             _ => Vec::new(),
         };
+        // What was committed ran the pump, which showed the page again and finished with the rest.
+        if self.leave_the_fields_gone(&fields) {
+            return false;
+        }
         let placed: Vec<Placement> = fields
             .iter()
             .flat_map(|field| {

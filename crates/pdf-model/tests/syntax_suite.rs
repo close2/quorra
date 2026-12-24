@@ -50,6 +50,7 @@ mod linearized_cut_chain;
 mod named_appearances;
 mod names_are_bytes;
 mod numbers_without_digits;
+mod page_lookup;
 mod page_tree_nodes;
 mod public_key_permissions_spec_audit;
 mod restrictions;

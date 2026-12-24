@@ -1729,7 +1729,8 @@ fn numbers(document: &Document, dict: &Dictionary, key: &str, most: usize) -> Op
     Some(
         items
             .iter()
-            .filter_map(|item| document.resolve(item).as_number().map(narrow))
+            // Each value's meaning is its place, so nothing is read past one that is no number.
+            .map_while(|item| document.resolve(item).as_number().map(narrow))
             .collect(),
     )
 }
@@ -4033,6 +4034,19 @@ mod tests {
         MAX_STITCH_DEPTH, Operator, ProvenError, Value, compile_postscript, evaluate_postscript,
         provable_error,
     };
+
+    /// Table 38's `/Range` is "[a]n array of 2 × n numbers": in one whose first element is no
+    /// number, the two after it are not the first pair, so nothing is clipped to them.
+    #[test]
+    fn a_range_is_read_no_further_than_its_first_element_that_is_no_number() {
+        let bytes =
+            b"%PDF-1.7\n1 0 obj\n<< /FunctionType 2 /Domain [0 1] /Range [/x 0 0.5] /N 1 >>\n\
+            endobj\ntrailer\n<< /Root 1 0 R >>\n";
+        let document = pdf_syntax::Document::open(bytes.to_vec()).expect("the fixture opens");
+        let stated = pdf_syntax::Object::Reference(pdf_syntax::ObjectId::new(1, 0));
+        let function = Function::parse(&document, &stated).expect("a type 2 function");
+        assert_eq!(function.eval(&[1.0]), [1.0]);
+    }
 
     /// Compiles and runs a type 4 program, which needs no document to exist, and reads what it
     /// left behind the way §7.10.5.3 does — as numbers.

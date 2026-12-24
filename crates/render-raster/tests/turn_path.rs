@@ -1427,7 +1427,7 @@ fn turn_of(row: &Row, before: CountedChild, after: CountedChild) -> Result<Turn,
 }
 
 /// What finding one page executes: the last of a document whose page tree is one flat array, where the
-/// lookup steps over every leaf before it and its cost is therefore the largest, and with the page
+/// lookup has every other leaf to step over and its cost can therefore be the largest, and with the page
 /// before it found already, as a turn has it (ADR 9944).
 ///
 /// Both of a row's children have found their page where the first of them stops, so the lookup is in

@@ -247,7 +247,8 @@ what a window holds for a field is kept with the tab: `quorra`'s typing and its 
 (`crates/viewer-ui/src/bin/quorra/app.rs::Showing`), and the native windows' fields changed and not yet committed, a pathname with the ones that take a
 file (`crates/viewer-host/src/native_window.rs::Showing`'s `typed_paths`). A person who brings another
 document to the front has left those fields, so each is committed first, while its document is still
-the one in front (`crates/viewer-host/src/form.rs::commit_all`, ADR 9752). A native
+the one in front (`crates/viewer-host/src/form.rs::commit_all`, ADR 9752). A page that leaves the window under
+the person's typing is left the same way, whatever turned it (`commit_gone` beside it, ADR 9986). A native
 window's placed controls carry the `Sitting` they were built for, and controls of another sitting
 are built again rather than updated, even where every name and object matches (ADR 9603). Within one
 sitting a control stays, so that the keyboard stays in it, until a script changes what it was made

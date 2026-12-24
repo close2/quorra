@@ -174,6 +174,37 @@ fn a_yes_to_another_file_opens_it_in_the_tab_of_the_document_that_named_it() {
     std::fs::remove_dir_all(&root).expect("the fixtures are removed");
 }
 
+/// ISO 32000-2 §12.7.5.3's field is finished with as its page is left, whatever turned the page: the
+/// caller's control goes with it, and names a field the next page does not have (ADR 9986).
+#[test]
+fn a_field_being_typed_in_is_finished_with_as_its_page_is_turned() {
+    let (mut window, root) = two("turned");
+    window.choose_document(1).expect("the second tab");
+    click(&mut window, (200.0, 250.0));
+    let question = asked(&mut window);
+    window
+        .answer_question(question, true)
+        .expect("the file of three pages");
+    window
+        .set_field_text("named", "typed".to_owned())
+        .expect("the first page's field");
+    assert!(!window.state.showing.typed_paths.is_empty());
+    window.go_to_page(1).expect("the second page");
+    assert!(
+        window.state.showing.typed_paths.is_empty(),
+        "the field was finished with as its page was left"
+    );
+    window.go_to_page(0).expect("the first page");
+    // The page's fields are answered once the page is read, which another thread does.
+    let began = std::time::Instant::now();
+    while value(&window).is_none() && began.elapsed() < std::time::Duration::from_mins(2) {
+        std::thread::sleep(viewer_host::drawing::POLL);
+        window.tick();
+    }
+    assert_eq!(value(&window).as_deref(), Some("typed"));
+    std::fs::remove_dir_all(&root).expect("the fixtures are removed");
+}
+
 #[test]
 fn a_yes_after_the_asking_document_closed_reads_nothing_and_says_so() {
     let (mut window, root) = two("closed");

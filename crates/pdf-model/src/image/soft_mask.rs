@@ -310,7 +310,8 @@ fn matte_colour(
     let components: Vec<f32> = items
         .iter()
         .map(|item| document.resolve(item))
-        .filter_map(|item| item.as_number().map(|value| value as f32))
+        // Each value's meaning is its place, so nothing is read past one that is no number.
+        .map_while(|item| item.as_number().map(|value| value as f32))
         .collect();
     let space = match colour_space(document, dict, resources, &Conversion::device()) {
         Ok(space) => space,

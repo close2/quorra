@@ -260,6 +260,9 @@ impl Host {
             }
         }
         let fields = viewer_host::form::fields(&self.state.viewer);
+        if self.leave_the_fields_gone(&fields) {
+            return;
+        }
         self.place_fields(&fields);
         // §12.5.6.14's windows, which have no appearance stream and are therefore nowhere in the
         // pixels above: they are furniture, and this host places real GTK widgets for them.

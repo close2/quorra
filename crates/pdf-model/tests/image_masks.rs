@@ -1068,6 +1068,26 @@ fn a_soft_masks_samples_are_not_remapped_by_a_default_colour_space() {
     );
 }
 
+/// §8.9.5.2: "A Decode array shall contain one pair of numbers for each component in the colour
+/// space". A pair is told by its place, so the two numbers behind an element that is none are not
+/// the first component's, and the mask keeps Table 88's default `[0.0 1.0]`: its 0xC0 stays an
+/// opacity of 192 of 255 and is not turned over into 63.
+#[test]
+fn a_soft_masks_decode_is_read_no_further_than_an_element_that_is_no_number() {
+    let raster = render(page_with_image(
+        "/Width 1 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask 6 0 R",
+        b"\xFF\x00\x00",
+        &[stream_object(
+            6,
+            "/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray \
+             /BitsPerComponent 8 /Decode [/x 1 0]",
+            b"\xC0",
+        )],
+    ));
+    let [_, _, _, alpha] = pixel(&raster, 20, 20);
+    assert!(alpha.abs_diff(192) <= 1, "{alpha}");
+}
+
 /// An `/SMask` that is an image mask is reported rather than read as an opacity.
 ///
 /// Table 143 says `/ImageMask` "[s]hall be false or absent" in a soft-mask image, and the
