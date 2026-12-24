@@ -302,8 +302,8 @@ fn retrace(context: &Context, step: i32) {
             _ => None,
         }) {
             *steps = steps.saturating_add(step);
-        } else if record.edits.len() < super::MAX_EDITS {
-            record.edits.push(ScriptEdit::View {
+        } else {
+            record.push_edit(ScriptEdit::View {
                 change: ViewChange::History(step),
             });
         }
@@ -319,8 +319,8 @@ fn ask(context: &Context, change: ViewChange) {
             matches!(edit, ScriptEdit::View { change: held } if std::mem::discriminant(held) == kind)
         }) {
             *earlier = ScriptEdit::View { change };
-        } else if record.edits.len() < super::MAX_EDITS {
-            record.edits.push(ScriptEdit::View { change });
+        } else {
+            record.push_edit(ScriptEdit::View { change });
         }
     });
 }

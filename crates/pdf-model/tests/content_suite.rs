@@ -31,6 +31,7 @@ mod document_memo;
 mod extgstate_defaults_audit;
 mod extgstate_font_valid_consumer_spec_audit;
 mod extgstate_missing_line_keys_audit;
+mod form_entries_in_place;
 mod form_xobjects_audit;
 mod graphics_stack_paths_audit;
 mod graphics_state_paths_spec_audit;

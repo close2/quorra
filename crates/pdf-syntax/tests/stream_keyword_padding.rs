@@ -206,3 +206,28 @@ fn the_crawled_witness_decodes_every_fax_image() {
         "every stream the file writes pads its keyword with one space: {padded:?}"
     );
 }
+
+/// A comment before the marker is no data either: §7.2.4 ends one at the end-of-line marker, and
+/// §7.3.8.1 starts the data after it. It is skipped where the stated length then fits.
+#[test]
+fn a_comment_before_the_marker_is_skipped_where_the_length_fits() {
+    for (tail, bytes) in [(&b" % c\r\n"[..], 4), (b"%c\n", 2)] {
+        for dictionary in ["<< /Length 15 >>", "<< /Length 2 0 R >>"] {
+            let (data, padded) = read(file(dictionary, tail, DATA, DATA.len()));
+            assert_eq!(data, DATA, "{tail:?} under {dictionary}");
+            assert_eq!(padded, vec![(1, bytes)], "{tail:?} under {dictionary}");
+        }
+    }
+}
+
+/// And its guard: data may begin with a PERCENT SIGN, as a font program does, in a file that
+/// writes no marker. No length then says the first line is a comment, so it is kept.
+#[test]
+fn a_percent_sign_no_length_speaks_for_is_data() {
+    let program: &[u8] = b"%!PS-AdobeFont-1.0\n/FontName /A def";
+    for dictionary in ["<< /Length 999 >>", "<< >>", "<< /Length 35 >>"] {
+        let (data, padded) = read(file(dictionary, b"", program, 0));
+        assert_eq!(data, program, "{dictionary}");
+        assert!(padded.is_empty(), "{dictionary}: {padded:?}");
+    }
+}

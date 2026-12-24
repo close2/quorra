@@ -82,7 +82,9 @@ pub(crate) fn color(c: Color) -> peniko::Color {
 /// function, while the Porter-Duff composite operator stays source-over.
 #[expect(
     clippy::match_same_arms,
-    reason = "the overprinting arm is unreachable — `GpuRasterizer::rasterize` refuses such a               list — and shares Normal's value only because Vello has none of its own. Merging               it into Normal would state that they are the same mode, which is the error"
+    reason = "the overprinting arm is unreachable — `GpuRasterizer::rasterize` refuses such a \
+              list — and shares Normal's value only because Vello has none of its own. Merging \
+              it into Normal would state that they are the same mode, which is the error"
 )]
 fn blend_mode(mode: BlendMode) -> peniko::BlendMode {
     let mix = match mode {
@@ -701,9 +703,9 @@ impl DeviceHairline {
 }
 
 /// [`brush_for`]'s brush for a stroke, and whether the stroke is drawn without it: Table 77's
-/// `/Background` and `/AntiAlias` (ADRs 3074, 3094) and a mesh (ADR 3095) are drawn through the
-/// raster a fill takes, and asking for a brush would refuse the paint, so such a stroke has a
-/// brush it never uses.
+/// `/Background` and `/AntiAlias` (ADRs 3074, 3094), a mesh (ADR 3095) and a cone (ADR 9880) are
+/// drawn through the raster a fill takes, for which asking for a brush would refuse the paint or
+/// state another one, so such a stroke has a brush it never uses.
 fn stroke_brush(
     paint: &Paint,
     page_to_path: Transform,
@@ -717,15 +719,18 @@ fn stroke_brush(
 
 /// Whether a stroke of `shading` is drawn through the raster a fill of it takes rather than with a
 /// brush: where it states Table 77's `/Background` or `/AntiAlias` ([`pdf_render::Shading::is_rastered`])
-/// or is a mesh, which no brush can state.
+/// or is a mesh, which no brush can state, or §8.7.4.5.4's cone, which no gradient can (ADR 9880).
 fn stroked_as_a_raster(shading: &pdf_render::Shading) -> bool {
-    shading.is_rastered() || matches!(shading.kind.as_ref(), pdf_render::ShadingKind::Mesh { .. })
+    shading.is_rastered()
+        || matches!(shading.kind.as_ref(), pdf_render::ShadingKind::Mesh { .. })
+        || crate::shading::cone(shading).is_some()
 }
 
 /// Draws a shading through a stroke as the fill draws it: the raster a washed or filtered shading
-/// takes ([`crate::shading::fill_with_background`], ADRs 3024 and 3094) or a mesh's
-/// ([`crate::shading::fill_mesh`], ADR 3095), inside a layer clipped to each of `regions` at its
-/// alpha, as [`encode_fill`] draws it inside the filled shape (ADR 3074).
+/// takes ([`crate::shading::fill_with_background`], ADRs 3024 and 3094), a mesh's
+/// ([`crate::shading::fill_mesh`], ADR 3095) or a cone's ([`crate::shading::fill_radial`], ADR
+/// 9880), inside a layer clipped to each of `regions` at its alpha, as [`encode_fill`] draws it
+/// inside the filled shape (ADR 3074).
 ///
 /// The regions are the stroke's outline `rest` and its `dots`: their union as one layer, so
 /// §11.6.2 composites the object once, or — where the dots carry part of their `coverage` in their
@@ -768,6 +773,17 @@ fn stroke_filtered(
                 shading.transform.then(spaces.to_device),
                 target,
             )
+        } else if let Some(cone) = crate::shading::cone(shading)
+            && !shading.is_rastered()
+        {
+            // Nothing is drawn only where the region meets no pixel of the target.
+            crate::shading::fill_radial(
+                scene,
+                cone,
+                shading.transform.then(spaces.to_device),
+                device_bounds(&region, spaces.at, target),
+            );
+            Ok(())
         } else {
             crate::shading::fill_with_background(
                 scene,
@@ -994,17 +1010,9 @@ fn encode_fill(
     // §8.7.4.5.4's cone: a point can lie on two blend circles and the clause's "greatest
     // value of s" decides between them, which no two-point conical gradient expresses. The
     // exact evaluation is drawn as an image inside a layer clipped to the shape, exactly as
-    // a mesh is; every other radial keeps Vello's gradient. See `shading::is_a_cone`.
+    // a mesh is; every other radial keeps Vello's gradient. See `shading::cone`.
     if let Paint::Shading(shading) = paint
-        && let pdf_render::ShadingKind::Radial {
-            start,
-            start_radius,
-            end,
-            end_radius,
-            ramp,
-            extend,
-        } = shading.kind.as_ref()
-        && crate::shading::is_a_cone(*start, *start_radius, *end, *end_radius)
+        && let Some(cone) = crate::shading::cone(shading)
     {
         let mode = layer.unwrap_or(peniko::BlendMode::new(
             peniko::Mix::Normal,
@@ -1013,14 +1021,7 @@ fn encode_fill(
         scene.push_layer(rule, mode, 1.0, at, shape);
         let drawn = crate::shading::fill_radial(
             scene,
-            pdf_render::Radial {
-                start: *start,
-                start_radius: *start_radius,
-                end: *end,
-                end_radius: *end_radius,
-                ramp,
-                extend: *extend,
-            },
+            cone,
             shading.transform.then(spaces.to_device),
             device_bounds(shape, at, target),
         );
@@ -1191,88 +1192,21 @@ fn encode(
         // in a layer of its own and the mask's alpha then multiplied into it. Opened before
         // the command and closed after, both inside the clip layers, because a clip and a
         // mask intersect and the order two coverages multiply in does not matter.
+        //
+        // The object's blend mode is that layer's and no longer the object's: §11.3.5 blends a
+        // source with its backdrop, and inside a layer that begins transparent there is none, so
+        // a mode left on the object would blend with nothing (ADR 9879).
         let masked = command.mask();
+        let mut blend = command.blend();
         if masked.is_some() {
-            open_layer(scene, spec.target, peniko::Compose::SrcOver);
+            let mode = if spec.compose == Compose::Over {
+                std::mem::replace(&mut blend, BlendMode::Normal)
+            } else {
+                BlendMode::Normal
+            };
+            push_target_layer(scene, spec.target, blend_mode(mode));
         }
-
-        match command {
-            Command::Fill {
-                path,
-                transform,
-                fill_rule: rule,
-                paint,
-                blend,
-                ..
-            } => {
-                // `None` is §8.3.4 NOTE 3's mark and not this page's: see [`Spaces::new`].
-                if let Some(spaces) = Spaces::new(*transform, to_device) {
-                    encode_fill_command(
-                        scene,
-                        (path, fill_rule(*rule)),
-                        spaces,
-                        transform.then(to_device),
-                        paint,
-                        (spec.compose, *blend),
-                        spec.target,
-                    )?;
-                }
-            }
-            Command::Stroke {
-                path,
-                transform,
-                stroke: s,
-                paint,
-                blend,
-                ..
-            } => {
-                if let Some(spaces) = Spaces::new(*transform, to_device) {
-                    encode_stroke(
-                        scene,
-                        path,
-                        (spaces, spec.target),
-                        s,
-                        transform.then(to_device),
-                        paint,
-                        (spec.compose, *blend),
-                    )?;
-                }
-            }
-            Command::Image {
-                image,
-                transform,
-                alpha,
-                blend,
-                ..
-            } => draw_image(
-                scene,
-                image,
-                transform.then(to_device),
-                *alpha,
-                (spec.compose, *blend),
-            )?,
-            // `alpha_is_shape` is among the fields `..` drops, and deliberately: §8.5.4's
-            // intersection of a group's shape with the clip at its blit would have to be
-            // performed where the layer is composited, and that is Vello's — the clip reaches
-            // this group as a stack of `push_clip_layer` calls already open around it, whose
-            // composition with the layer's own alpha is the library's arithmetic rather than
-            // this backend's. `render-cpu` is the one backend that owns its blit; ADR 0492.
-            Command::Group {
-                commands,
-                alpha,
-                blend,
-                isolated,
-                knockout,
-                blending,
-                ..
-            } => {
-                refuse_untranslatable_group(spec.compose, *isolated, blending.as_deref())?;
-                encode_group(scene, list, commands, (*alpha, *blend), *knockout, spec)?;
-            }
-            other => {
-                return Err(GpuRasterError::UnsupportedCommand(format!("{other:?}")));
-            }
-        }
+        encode_object(scene, list, command, blend, spec)?;
 
         if let Some(id) = masked {
             apply_mask(scene, spec, id)?;
@@ -1285,6 +1219,95 @@ fn encode(
         scene.pop_layer();
     }
 
+    Ok(())
+}
+
+/// Encodes one command's object under `blend`, inside whatever layers its clip and mask opened.
+///
+/// # Errors
+///
+/// As [`encode`].
+fn encode_object(
+    scene: &mut vello::Scene,
+    list: &DisplayList,
+    command: &Command,
+    blend: BlendMode,
+    spec: Spec<'_>,
+) -> Result<(), GpuRasterError> {
+    let to_device = spec.target.transform;
+    match command {
+        Command::Fill {
+            path,
+            transform,
+            fill_rule: rule,
+            paint,
+            ..
+        } => {
+            // `None` is §8.3.4 NOTE 3's mark and not this page's: see [`Spaces::new`].
+            if let Some(spaces) = Spaces::new(*transform, to_device) {
+                encode_fill_command(
+                    scene,
+                    (path, fill_rule(*rule)),
+                    spaces,
+                    transform.then(to_device),
+                    paint,
+                    (spec.compose, blend),
+                    spec.target,
+                )?;
+            }
+        }
+        Command::Stroke {
+            path,
+            transform,
+            stroke: s,
+            paint,
+            ..
+        } => {
+            if let Some(spaces) = Spaces::new(*transform, to_device) {
+                encode_stroke(
+                    scene,
+                    path,
+                    (spaces, spec.target),
+                    s,
+                    transform.then(to_device),
+                    paint,
+                    (spec.compose, blend),
+                )?;
+            }
+        }
+        Command::Image {
+            image,
+            transform,
+            alpha,
+            ..
+        } => draw_image(
+            scene,
+            image,
+            transform.then(to_device),
+            *alpha,
+            (spec.compose, blend),
+        )?,
+        // `alpha_is_shape` is among the fields `..` drops, and deliberately: §8.5.4's
+        // intersection of a group's shape with the clip at its blit would have to be
+        // performed where the layer is composited, and that is Vello's — the clip reaches
+        // this group as a stack of `push_clip_layer` calls already open around it, whose
+        // composition with the layer's own alpha is the library's arithmetic rather than
+        // this backend's. `render-cpu` is the one backend that owns its blit; ADR 0492.
+        Command::Group {
+            commands,
+            alpha,
+            isolated,
+            knockout,
+            blending,
+            ..
+        } => {
+            refuse_untranslatable_group(spec.compose, *isolated, blending.as_deref())?;
+            encode_group(scene, list, commands, (*alpha, blend), *knockout, spec)?;
+        }
+        other => {
+            return Err(GpuRasterError::UnsupportedCommand(format!("{other:?}")));
+        }
+    }
     Ok(())
 }
 
@@ -1340,9 +1363,18 @@ fn encode_shaped(
 /// destination where the source contributes nothing would then be confined to a box, which
 /// is the defect [`knock_out`] records.
 fn open_layer(scene: &mut vello::Scene, target: TargetSpec, compose: peniko::Compose) {
+    push_target_layer(
+        scene,
+        target,
+        peniko::BlendMode::new(peniko::Mix::Normal, compose),
+    );
+}
+
+/// Opens a layer over the whole target under `mode`, for [`open_layer`]'s reason.
+fn push_target_layer(scene: &mut vello::Scene, target: TargetSpec, mode: peniko::BlendMode) {
     scene.push_layer(
         peniko::Fill::NonZero,
-        peniko::BlendMode::new(peniko::Mix::Normal, compose),
+        mode,
         1.0,
         kurbo::Affine::IDENTITY,
         &device_rect(target),
@@ -1600,7 +1632,8 @@ fn reconcile_layers(
             // pixels here (ADR 1231).
             Some(pdf_render::ClipRegion::Union { .. }) => {
                 return Err(GpuRasterError::UnsupportedCommand(
-                    "a clipping path whose region is the union of two fills under two rules                      (ISO 32000-2 §10.7.4, §8.5.4): a clip layer takes one path and one rule"
+                    "a clipping path whose region is the union of two fills under two rules \
+                     (ISO 32000-2 §10.7.4, §8.5.4): a clip layer takes one path and one rule"
                         .to_owned(),
                 ));
             }

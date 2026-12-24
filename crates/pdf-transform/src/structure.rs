@@ -297,6 +297,8 @@ pub(crate) struct Carry {
     /// Structure elements written directly into their parent's `/K`, which this carry does not
     /// write, with their subtrees.
     inline_elements: u64,
+    /// Elements [`MAX_DEPTH`] below the root, which are not carried, with their subtrees.
+    too_deep: u64,
     /// The one `Document` under the root that holds every top-level element, where Annex L or a
     /// part 1 claim needs it ([`Carry::wrap_documents`]).
     wrapper: Option<Wrapper>,
@@ -379,6 +381,7 @@ impl Carry {
             duplicated_pages: 0,
             keyless_pages: 0,
             inline_elements: 0,
+            too_deep: 0,
             wrapper: None,
             languages: BTreeMap::new(),
         };

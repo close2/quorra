@@ -620,34 +620,134 @@ pub(super) fn file_names(document: &Document, stated: &Object) -> String {
     }
 }
 
-/// Each image and form written without its `/AF` whose associated files the output still writes,
-/// because something else names them — the `/EmbeddedFiles` name tree most often (ADR 9665).
-pub(super) fn carried_files(
+/// Something the output no longer has naming its associated files (§14.13).
+pub(super) struct LostFiles {
+    /// What named them, for the report, and why it no longer does.
+    owner: String,
+    /// Its `/AF`, as written.
+    files: Object,
+    /// Whether the report says elsewhere that the owner lost them.
+    said: bool,
+}
+
+/// The files of `owners`, each an image or form written without its `/AF`, and of the annotations
+/// in `gone`, which are not written.
+pub(super) fn lost_files(
     document: &Document,
     owners: &[ObjectId],
-    written: &dyn Fn(ObjectId) -> bool,
-) -> Vec<String> {
-    owners
-        .iter()
-        .filter_map(|owner| {
-            let object = document.get(*owner);
-            let files = object.as_stream()?.dict.get("AF")?;
-            let carried: Vec<String> = reached(document, vec![files.clone()])
-                .into_iter()
-                .filter(|id| written(*id))
-                .map(|id| format!("{} {} R", id.number, id.generation))
-                .collect();
-            (!carried.is_empty()).then(|| {
-                format!(
-                    "{}, which object {} was written without because the removal reached it, is \
-                     still written in {}",
-                    file_names(document, files),
-                    owner.number,
-                    carried.join(", ")
-                )
-            })
+    gone: &HashSet<ObjectId>,
+) -> Vec<LostFiles> {
+    let stated = |id: ObjectId| {
+        let object = document.get(id);
+        let dict = object
+            .as_stream()
+            .map_or_else(|| object.as_dict(), |stream| Some(&stream.dict))?;
+        stated_files(document, dict)
+    };
+    let streams = owners.iter().filter_map(|id| {
+        Some(LostFiles {
+            owner: format!(
+                "object {} was written without because the removal reached it",
+                id.number
+            ),
+            files: stated(*id)?,
+            said: true,
         })
-        .collect()
+    });
+    let mut gone: Vec<ObjectId> = gone.iter().copied().collect();
+    gone.sort_by_key(|id| (id.number, id.generation));
+    let annotations = gone.into_iter().filter_map(|id| {
+        Some(LostFiles {
+            owner: format!("the removed annotation {} named", id.number),
+            files: stated(id)?,
+            said: false,
+        })
+    });
+    streams.chain(annotations).collect()
+}
+
+/// A dictionary's `/AF`, where it names anything.
+fn stated_files(document: &Document, dict: &Dictionary) -> Option<Object> {
+    let files = dict.get("AF")?;
+    let named = match document.resolve(files) {
+        Object::Null => false,
+        Object::Array(items) => !items.is_empty(),
+        _ => true,
+    };
+    named.then(|| files.clone())
+}
+
+/// Each of `lost` whose associated files the output still writes, because something else names
+/// them — the `/EmbeddedFiles` name tree most often (ADR 9665) — and then each whose files went
+/// with what named them and are said nowhere else.
+pub(super) fn carried_files(
+    document: &Document,
+    lost: &[LostFiles],
+    written: &dyn Fn(ObjectId) -> bool,
+) -> (Vec<String>, Vec<String>) {
+    let mut still = Vec::new();
+    let mut went = Vec::new();
+    for LostFiles { owner, files, said } in lost {
+        let carried: Vec<String> = reached(document, vec![files.clone()])
+            .into_iter()
+            .filter(|id| written(*id))
+            .map(|id| format!("{} {} R", id.number, id.generation))
+            .collect();
+        let names = file_names(document, files);
+        if !carried.is_empty() {
+            still.push(format!(
+                "{names}, which {owner}, is still written in {}",
+                carried.join(", ")
+            ));
+        } else if !said {
+            went.push(format!("{names}, which {owner}, went with it"));
+        }
+    }
+    (still, went)
+}
+
+/// The associated files of what holds a redacted page and is kept: the document (§14.13.2) and
+/// each document part above one of `pages` (§14.12.4.1, Table 409's `/AF`; §14.13.8).
+///
+/// Each is the producer's word on the whole, the removed part included, as a page's own `/AF` is.
+pub(super) fn files_of_the_whole(
+    document: &Document,
+    catalog: &Dictionary,
+    pages: &[ObjectId],
+) -> Vec<String> {
+    if pages.is_empty() {
+        return Vec::new();
+    }
+    let say = |owner: &str, files: &Object| {
+        format!(
+            "{owner}, part of whose content the removal took, names {} in its /AF",
+            file_names(document, files)
+        )
+    };
+    let mut out: Vec<String> = stated_files(document, catalog)
+        .map(|files| say("the document", &files))
+        .into_iter()
+        .collect();
+    let mut seen: HashSet<ObjectId> = HashSet::new();
+    for page in pages {
+        let mut part = document
+            .get(*page)
+            .as_dict()
+            .and_then(|dict| dict.get("DPart").and_then(Object::as_reference));
+        // A part already seen leads to parts already seen, so each is read once and a chain
+        // that closes on itself ends.
+        while let Some(id) = part.filter(|id| seen.insert(*id)) {
+            let object = document.get(id);
+            let Some(dict) = object.as_dict() else {
+                break;
+            };
+            if let Some(files) = stated_files(document, dict) {
+                out.push(say(&format!("the document part {}", id.number), &files));
+            }
+            part = dict.get("Parent").and_then(Object::as_reference);
+        }
+    }
+    out
 }
 
 /// The renditions the `Screen` annotation's action `from` plays: §12.6.4.14's `/R` of it and of
@@ -913,7 +1013,7 @@ fn value_text(document: &Document, value: &Object) -> Option<String> {
 }
 
 /// The words of a rich text value (§12.7.4.3's `/RV`, an XHTML body): the markup taken out, a line
-/// ended at each paragraph and break, and XML's five named character references read.
+/// ended at each paragraph and break, and XML's character references read.
 fn unmarked(rich: &str) -> String {
     let mut out = String::new();
     let mut rest = rich;
@@ -927,17 +1027,53 @@ fn unmarked(rich: &str) -> String {
         rest = after;
     }
     out.push_str(rest);
-    [
-        ("&lt;", "<"),
-        ("&gt;", ">"),
-        ("&quot;", "\""),
-        ("&apos;", "'"),
-        ("&amp;", "&"),
-    ]
-    .iter()
-    .fold(out, |text, (named, stands_for)| {
-        text.replace(named, stands_for)
-    })
+    referred(&out)
+}
+
+/// `text` with XML's character references read (XML 1.0 section 4.1): the five named ones and a
+/// character's number, decimal or hexadecimal. Anything else after an AMPERSAND stays as written.
+fn referred(text: &str) -> String {
+    /// `#x10FFFF`, the longest reference there is.
+    const LONGEST: usize = 8;
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once('&') {
+        out.push_str(before);
+        let named = after
+            .bytes()
+            .take(LONGEST.saturating_add(1))
+            .position(|byte| byte == b';')
+            .and_then(|end| after.split_at_checked(end));
+        let character = named.and_then(|(name, _)| match name {
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "quot" => Some('"'),
+            "apos" => Some('\''),
+            "amp" => Some('&'),
+            _ => {
+                let number = name.strip_prefix('#')?;
+                let (digits, radix) = match number.strip_prefix('x') {
+                    Some(digits) => (digits, 16),
+                    None => (number, 10),
+                };
+                // Digits alone: the parser would take a sign before them.
+                if !digits.chars().all(|digit| digit.is_digit(radix)) {
+                    return None;
+                }
+                // not a repair: what is no reference is text, and is kept as it is written.
+                char::from_u32(u32::from_str_radix(digits, radix).ok()?)
+            }
+        });
+        rest = if let (Some(character), Some((_, tail))) = (character, named) {
+            out.push(character);
+            tail.strip_prefix(';').unwrap_or(tail)
+        } else {
+            out.push('&');
+            after
+        };
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Each script the output would carry that spells one of `values`, the values of the fields the
@@ -1503,8 +1639,10 @@ pub(super) struct Elements {
 pub(super) struct Kept {
     /// Each description the class map still gives an element, or a field's other widget still shows.
     pub(super) descriptions: Vec<String>,
-    /// Each element's associated files (§14.13.6).
+    /// Each kept element's associated files (§14.13.6).
     pub(super) files: Vec<String>,
+    /// Those of the elements the removal emptied, which are not written.
+    pub(super) lost: Vec<LostFiles>,
 }
 
 /// One element the walk found, with what it needs once every element has been read.
@@ -1697,18 +1835,29 @@ fn written(
         .filter(|item| item.keys.contains(&&b"Alt"[..]))
         .map(|item| &item.place)
         .collect();
+    let lost = found
+        .iter()
+        .filter(|element| emptied_places.contains(&element.place))
+        .filter_map(|element| {
+            Some(LostFiles {
+                owner: format!(
+                    "{}, whose whole content the removal took, named",
+                    element.place.named()
+                ),
+                files: stated_files(document, &element.dict)?,
+                said: false,
+            })
+        })
+        .collect();
     let files = found
         .iter()
         .filter(|element| undescribing.contains(&element.place))
         .filter_map(|element| {
-            let files = element
-                .dict
-                .get("AF")
-                .filter(|value| **value != Object::Null)?;
+            let files = stated_files(document, &element.dict)?;
             Some(format!(
                 "{}, part of whose content the removal took, names {} in its /AF",
                 element.place.named(),
-                file_names(document, files)
+                file_names(document, &files)
             ))
         })
         .collect();
@@ -1743,6 +1892,7 @@ fn written(
         kept: Kept {
             descriptions,
             files,
+            lost,
         },
     }
 }

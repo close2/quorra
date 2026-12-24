@@ -325,7 +325,6 @@ struct Readback {
 /// An `Arc`'s two reference counts, which sit in front of what it shares.
 const ARC_COUNTS: usize = elements(2, size_of::<usize>());
 
-/// `count` elements of `size` bytes each.
 /// What a run holds outside its list between two checks: a path under construction, and a text
 /// object's clip with one entry per glyph it composited (ADR 5607) — `path` and `clip` in
 /// segments, `composited` in glyphs.
@@ -336,6 +335,7 @@ pub(super) const fn held_bytes(path: usize, clip: usize, composited: usize) -> u
     ))
 }
 
+/// `count` elements of `size` bytes each.
 const fn elements(count: usize, size: usize) -> usize {
     count.saturating_mul(size)
 }

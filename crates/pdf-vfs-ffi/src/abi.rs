@@ -19,8 +19,8 @@
 //!   this side can detect, and detecting it is worth doing precisely because it is the one a C
 //!   caller produces by accident rather than by arithmetic;
 //! - an owning handle is freed exactly once, with its own `_free`, and is not used afterwards.
-//!   There are five: `quorra_vfs_mount`, `quorra_vfs_listing`, `quorra_vfs_file`, `quorra_vfs_commit` and
-//!   `quorra_vfs_refusal`;
+//!   They are `quorra_vfs_mount`, `quorra_vfs_listing`, `quorra_vfs_file`, `quorra_vfs_consultation`,
+//!   `quorra_vfs_commit` and `quorra_vfs_refusal`;
 //! - a buffer given for output is writable for the number of bytes stated beside it;
 //! - a `const char *` argument is NUL-terminated and is UTF-8. A path that is not UTF-8 is
 //!   refused rather than repaired: an invented replacement character in a name is a file the tree

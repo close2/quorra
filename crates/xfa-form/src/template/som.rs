@@ -71,7 +71,7 @@ pub const MAX_VISITS: usize = 1 << 18;
 pub const MAX_SEARCHED: usize = 1 << 28;
 
 /// A node a SOM expression names in the template.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SomNode {
     /// A container, by its index in the template.
     Container(usize),
@@ -418,16 +418,10 @@ impl Tree for InTemplate<'_> {
                 .and_then(|container| container.parent)
                 .map(SomNode::Container),
             // The container whose members hold it, which a `parent` step after it climbs to
-            // (page 103); a template states few, and one is looked for only on such a step.
-            SomNode::Draw(_) | SomNode::ContentArea(_) => (0..)
-                .map_while(|at| self.0.get(at).map(|container| (at, container)))
-                .find(|(_, container)| {
-                    container
-                        .members
-                        .iter()
-                        .any(|&member| node_of(member) == node)
-                })
-                .map(|(at, _)| SomNode::Container(at)),
+            // (page 103).
+            SomNode::Draw(_) | SomNode::ContentArea(_) => {
+                self.0.holders.get(&node).copied().map(SomNode::Container)
+            }
         }
     }
 
@@ -942,6 +936,10 @@ impl<T: Tree> Resolution<'_, T> {
         parent: Option<T::Node>,
         step: &Step<'_>,
     ) -> Result<Vec<T::Node>, Unresolved> {
+        // The list itself costs its length, so none is made for a search already spent.
+        if self.budget.0 == 0 {
+            return Err(Unresolved::Declined(Construct::Bound));
+        }
         let children = self.tree.children(parent);
         let mut found = Vec::new();
         if step.class {

@@ -256,10 +256,78 @@ pub fn count_of(document: &Document, node: ObjectId) -> i64 {
 pub struct Splice<'a> {
     /// The existing page they sit beside.
     pub anchor: ObjectId,
+    /// Which page of the document that is, from 0: it tells the anchor's listings apart where the
+    /// tree holds more than one ([`slot_of`]).
+    pub index: usize,
     /// Whether they go before that page or after it.
     pub before: bool,
     /// The new pages, in order, by the numbers they took in the update.
     pub placed: &'a [ObjectId],
+}
+
+/// Where one page of a document is stated in the node that holds it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Slot {
+    /// Its place in that node's `/Kids`.
+    pub at: usize,
+    /// Whether the node lists the page's object at another place too, so that the object is still a
+    /// page of the document when this place no longer names it.
+    pub elsewhere: bool,
+}
+
+/// The place in `parent`'s `/Kids` that is the document's page `index`, from 0, whose object is
+/// `page` and names `parent` as its `/Parent`.
+///
+/// ISO 32000-2 §7.7.3.3 forbids the file that makes this a question: "A page tree shall not contain
+/// multiple indirect references to the same page object." The reader shows such a page once for each
+/// reference, so an edit of one of them is an edit of that reference and not of the first one
+/// (ADR 9917).
+///
+/// # Errors
+///
+/// [`SpliceError::NotAKid`] where `parent` does not list the page, and [`SpliceError::Shared`]
+/// where another node lists it too, or lists `parent` twice: its one `/Parent` then says of only
+/// some of its references which node's `/Kids` and `/Count` an edit of it changes.
+pub fn slot_of(
+    document: &Document,
+    parent: ObjectId,
+    page: ObjectId,
+    index: usize,
+) -> Result<Slot, SpliceError> {
+    let reference = Object::Reference(page);
+    let slots: Vec<usize> = kids_of(document, parent)
+        .iter()
+        .enumerate()
+        .filter(|(_, kid)| **kid == reference)
+        .map(|(at, _)| at)
+        .collect();
+    let first = slots
+        .first()
+        .copied()
+        .ok_or(SpliceError::NotAKid { parent })?;
+    let listed: Vec<usize> = crate::page::Pages::new(document)
+        .every()
+        .iter()
+        .enumerate()
+        .filter(|(_, shown)| shown.as_ref().is_some_and(|shown| shown.id == Some(page)))
+        .map(|(at, _)| at)
+        .collect();
+    if slots.len() == 1 && listed.len() <= 1 {
+        return Ok(Slot {
+            at: first,
+            elsewhere: false,
+        });
+    }
+    listed
+        .iter()
+        .position(|shown| *shown == index)
+        .filter(|_| listed.len() == slots.len())
+        .and_then(|rank| slots.get(rank))
+        .map(|&at| Slot {
+            at,
+            elsewhere: true,
+        })
+        .ok_or(SpliceError::Shared { parent })
 }
 
 /// Why a [`Splice`] could not be made.
@@ -267,6 +335,12 @@ pub struct Splice<'a> {
 pub enum SpliceError {
     /// The anchor names `parent` as its `/Parent`, and that node's `/Kids` does not hold it.
     NotAKid {
+        /// The node the anchor's `/Parent` names.
+        parent: ObjectId,
+    },
+    /// The anchor is listed at more places than `parent` lists it at, so its `/Parent` does not say
+    /// which node holds the page asked for.
+    Shared {
         /// The node the anchor's `/Parent` names.
         parent: ObjectId,
     },
@@ -278,8 +352,7 @@ pub enum SpliceError {
 ///
 /// # Errors
 ///
-/// [`SpliceError::NotAKid`] where the anchor's parent does not list the anchor among its kids,
-/// which is a tree that does not say where the anchor is.
+/// [`slot_of`]'s, where the tree does not say where the anchor is.
 pub fn splice_into_tree(
     document: &Document,
     chain: &[ObjectId],
@@ -290,10 +363,7 @@ pub fn splice_into_tree(
         return Ok(());
     };
     let mut kids = kids_of(document, parent);
-    let slot = kids
-        .iter()
-        .position(|kid| *kid == Object::Reference(splice.anchor))
-        .ok_or(SpliceError::NotAKid { parent })?;
+    let slot = slot_of(document, parent, splice.anchor, splice.index)?.at;
     let at = if splice.before {
         slot
     } else {

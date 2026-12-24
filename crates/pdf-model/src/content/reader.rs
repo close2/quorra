@@ -2146,6 +2146,27 @@ fn string_end(bytes: &[u8], start: usize, whole: bool) -> Option<usize> {
     }
 }
 
+/// Keeps the classes of the repairs `lexer` made, once each.
+///
+/// One length test per token where the token was well formed, which is every token of every
+/// stream but a damaged one; the rest is out of line.
+#[inline]
+fn keep_repairs(lexer: &Lexer<'_>, into: &mut Vec<&'static RepairClass>) {
+    if !lexer.repairs().is_empty() {
+        keep_each_repair(lexer, into);
+    }
+}
+
+/// The out-of-line half of [`keep_repairs`].
+#[cold]
+fn keep_each_repair(lexer: &Lexer<'_>, into: &mut Vec<&'static RepairClass>) {
+    for repair in lexer.repairs() {
+        if !into.iter().any(|kept| std::ptr::eq(*kept, repair.class)) {
+            into.push(repair.class);
+        }
+    }
+}
+
 /// The next token of a content stream: the lexer's, except where a salvage swallowed an operator.
 ///
 /// `5f` is one token under ISO 32000-2 §7.2.3 — `f` is a regular character and a token ends
@@ -2173,27 +2194,6 @@ fn string_end(bytes: &[u8], start: usize, whole: bool) -> Option<usize> {
 /// The vocabulary is the standard's, not this interpreter's: a run that swallowed an operator
 /// this tree does not implement has still swallowed one, and the report names the run either
 /// way. Under [`Runs::AsWritten`] every salvaged run is handed over whole, whatever its tail.
-/// Keeps the classes of the repairs `lexer` made, once each.
-///
-/// One length test per token where the token was well formed, which is every token of every
-/// stream but a damaged one; the rest is out of line.
-#[inline]
-fn keep_repairs(lexer: &Lexer<'_>, into: &mut Vec<&'static RepairClass>) {
-    if !lexer.repairs().is_empty() {
-        keep_each_repair(lexer, into);
-    }
-}
-
-/// The out-of-line half of [`keep_repairs`].
-#[cold]
-fn keep_each_repair(lexer: &Lexer<'_>, into: &mut Vec<&'static RepairClass>) {
-    for repair in lexer.repairs() {
-        if !into.iter().any(|kept| std::ptr::eq(*kept, repair.class)) {
-            into.push(repair.class);
-        }
-    }
-}
-
 fn next_content_token<'b>(lexer: &mut Lexer<'b>, runs: Runs) -> Option<Token<'b>> {
     let token = lexer.next_token()?;
     Some(unsalvaged(lexer, token, runs))

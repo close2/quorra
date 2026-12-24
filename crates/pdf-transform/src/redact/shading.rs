@@ -19,7 +19,7 @@ use pdf_render::geom::Point;
 use pdf_syntax::object::{Name, Object};
 
 use super::located::Category;
-use super::{Operand, Walk, cut_to_complement, mapping, overlaps, paths};
+use super::{Operand, Walk, cut_to_complement, holds, mapping, overlaps, paths};
 
 impl Walk<'_> {
     /// Narrows the clip bound by a path that §8.5.4's `W` or `W*` made a clipping boundary.
@@ -89,13 +89,20 @@ impl Walk<'_> {
                     .to_owned(),
             );
         }
-        let window = self.painted_window(extent)?;
-        let regions = self.region_bounds();
-        let cut = cut_to_complement(&[window], &regions, mapping(self.ctm))?;
+        // The window reaches past the extent, so an extent one region holds whole is asked first:
+        // cutting the window would leave a frame around marks that are all gone.
+        let whole =
+            extent.is_some_and(|extent| self.regions.iter().any(|region| holds(*region, extent)));
+        let cut = if whole {
+            Vec::new()
+        } else {
+            let window = self.painted_window(extent)?;
+            cut_to_complement(&[window], &self.region_bounds(), mapping(self.ctm))?
+        };
         let end = keyword_start.saturating_add(2);
         let own = content.get(start..end).unwrap_or_default();
         // Balanced inside the replacement (§8.4.2), so the clip every later mark is held to is
-        // the producer's. A window the regions take whole leaves nothing to paint, and the
+        // the producer's. An extent a region takes whole leaves nothing to paint, and the
         // operator goes with its marks.
         let mut bytes = Vec::new();
         if !cut.is_empty() {
@@ -107,7 +114,6 @@ impl Walk<'_> {
                 edit: self.edits.len(),
                 at: bytes.len(),
                 name: name.clone(),
-                placement: self.ctm,
             });
             bytes.extend_from_slice(own);
             bytes.extend_from_slice(b"\nQ\n");

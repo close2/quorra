@@ -941,46 +941,25 @@ impl MaskCache {
     /// intersected with its parent's. Building the chain costs its depth in band-sized fills,
     /// which is less than one page-sized copy.
     ///
-    /// **The reason this comment used to give for that is wrong, and the correction is worth
-    /// keeping because it names a real optimisation nobody has taken.** It said "a parent
-    /// covers a different band from its child, so a parent's mask cannot be reused as a
-    /// starting point" — but the band comes from the running *intersection* of the chain's
-    /// bounds, so a child's band is always contained in its parent's. A parent's rows for the
-    /// child's band would then be the prefix's contribution, and a chain could be one crop plus
-    /// one `intersect_path` instead of a fill plus depth-minus-one intersects.
+    /// A child's band is always contained in its parent's, because the band comes from the
+    /// running intersection of the chain's bounds, so a chain could instead be one crop of its
+    /// parent's mask and one intersection. It is not, for two measured reasons, and
+    /// [`doc/todo/40`](../../../doc/todo/40-mask-chain-crop.md) holds the item:
     ///
-    /// **Three things about that were re-derived (ADR 0236) and all three moved**, which is why
-    /// the item is still open and why it is
-    /// [`doc/todo/40`](../../../doc/todo/40-mask-chain-crop.md) rather than a line here:
+    /// - **Intermediates are barely shared**: 3551 leaf clips on `bug1721218_reduced.pdf` reach
+    ///   through 7066 distinct nodes (ADR 0236).
+    /// - **It is not pixel-exact.** A mask value at a given device row depends on which band
+    ///   holds it, because [`ToDevice`] composes the band's first row into the translation, and
+    ///   shifting a whole number of rows moves `y·sy + ty` by a level or a few on the pixels an
+    ///   edge puts on a sample row (ADR 0219, ADR 1758). This backend is the oracle. Restricted
+    ///   to the prefixes a parent shares a band with, the ones reusable byte for byte, reuse
+    ///   saves 5.6% of that page's scanned mask rows (`pdf-model/examples/clip_chain_census`,
+    ///   ADR 0656).
     ///
-    /// - **It is worth about 17% of the page and not "most of `MaskCache::get`'s 24.3%".**
-    ///   Intermediates are barely shared: 3551 leaf clips on `bug1721218_reduced.pdf` reach
-    ///   through **7066 distinct nodes**, so building each node once replaces 3551 fills and
-    ///   10 702 intersects with 7065 intersects and as many crops — 42% of this function.
-    /// - **It is not blocked on memory.** That was the stated blocker, on a peak of 27.9 MB
-    ///   against [`MASK_BUDGET`]; the peak is **12.31 MB** and the intermediates cost 9.4.
-    /// - **It is not obviously pixel-exact, and the sentence above is where that hides.** A
-    ///   mask value at a given device row *does* depend on which band holds it, because
-    ///   [`ToDevice`] composes the band's first row into the translation and ADR 0219 measures
-    ///   what shifting a whole number of rows does to `y·sy + ty` — a level or a few on the pixels
-    ///   an edge puts on a sample row (ADR 1758), but not nothing. A parent's mask rows are
-    ///   therefore *nearly* the prefix's contribution for the child's band, and this backend is
-    ///   the oracle. Taking the item means either building intermediates in the child's band or
-    ///   proving the difference away.
-    ///
-    /// **A fourth thing is measured, and it is why the `retain_mut` below is here rather than any
-    /// of the three above** (ADR 0656). The exactness
-    /// question has a *price*, and it is nearly the whole item: restricted to the prefixes a
-    /// parent shares a band with — the ones reusable byte for byte, which is half the corpus's
-    /// worst page's nodes — the proposal saves **5.6%** of that page's scanned mask rows where
-    /// taking the departure saves **51.1%** (`pdf-model/examples/clip_chain_census`, which prints
-    /// both arms). So there was never a cheap exact version of *reuse*.
-    ///
-    /// What the same census found instead is that reuse was the wrong question on that page:
-    /// **three chain steps in four state a rectangle that admits every pixel of the band they are
-    /// converted into**, and a step that admits everything can be *declined* rather than reused.
-    /// That costs no departure of any kind — nothing is shifted between bands, so ADR 0219's
-    /// arithmetic never enters — and it is what [`scan::admits_every_pixel`] answers.
+    /// What the same census finds is that three chain steps in four state a rectangle that
+    /// admits every pixel of the band they are converted into. Such a step is *declined* rather
+    /// than reused, which departs from nothing: it is what [`scan::admits_every_pixel`] answers
+    /// and what the `retain_mut` below is for.
     fn build(
         &mut self,
         list: &DisplayList,
@@ -1329,7 +1308,12 @@ pub(crate) enum ChainBounds {
 impl ChainBounds {
     /// These bounds met with one more link, `clip`, whose path converts to `path`, on a page
     /// drawn by `page`.
-    fn meet(self, clip: &pdf_render::Clip, path: &tiny_skia::Path, page: Transform) -> Self {
+    pub(crate) fn meet(
+        self,
+        clip: &pdf_render::Clip,
+        path: &tiny_skia::Path,
+        page: Transform,
+    ) -> Self {
         // A bound that overflows to infinity is left out of the measurement rather than reported.
         // The band is an optimisation over which rows may be marked, so leaving a clip out of it
         // only widens the band; what is drawn is decided by the mask, which is built from the

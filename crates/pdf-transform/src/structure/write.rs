@@ -121,7 +121,7 @@ impl Carry {
                 // numbers as well)". The revision numbers are integers between the names and are
                 // carried untouched; only a renamed class's name changes.
                 b"C" => {
-                    out.insert(key.clone(), self.classes(element.at, value));
+                    out.insert(key.clone(), self.classes(&*host, element.at, value));
                 }
                 b"S" if source.get("NS").is_none() => {
                     let typed = self.structure_type(host, element.at, value);
@@ -158,8 +158,8 @@ impl Carry {
         // catalog `/Lang` the output's catalog does not state has its language moved to the scope
         // §14.9.2.2 gives a structure element, on each of its elements at the top of the output's
         // hierarchy that states none of its own — the producer's value, at a narrower scope.
-        if out.get("Lang").is_none()
-            && self.tops.contains(&(element.at, element.source))
+        if element.parent.is_none()
+            && out.get("Lang").is_none()
             && let Some(language) = self.languages.get(&element.at)
         {
             out.insert(Name::new(&b"Lang"[..]), language.clone());
@@ -400,6 +400,11 @@ impl Carry {
             let Object::Array(headers) = document.get_key(&dict, "Headers") else {
                 return None;
             };
+            // §7.3.10: a string of its own is the identifier it holds.
+            let headers: Vec<Object> = headers
+                .iter()
+                .map(|header| document.resolve(header))
+                .collect();
             (dict, headers)
         };
         let held = |header: &Object| match header {
@@ -441,10 +446,9 @@ impl Carry {
     /// renamed it for source `at` (ADR 7864). Asked only of an element with no `/NS`: one that
     /// states a namespace is read through that namespace's own role map, which no rename touched.
     fn structure_type(&self, host: &mut dyn Host, at: usize, value: &Object) -> Object {
-        let renamed = value.as_name().and_then(|name| {
-            self.role_renames
-                .get(&at)
-                .and_then(|renames| renames.get(name.as_bytes()))
+        let renamed = self.role_renames.get(&at).and_then(|renames| {
+            let stated = host.source(at)?.resolve(value);
+            renames.get(stated.as_name()?.as_bytes())
         });
         renamed.map_or_else(
             || host.carry_value(at, value),
@@ -456,7 +460,14 @@ impl Carry {
 impl Carry {
     /// Table 355's `/C`, each class name §14.7.6.2's class map renamed for source `at` written as
     /// renamed; the revision numbers between the names are carried untouched.
-    fn classes(&self, at: usize, value: &Object) -> Object {
+    ///
+    /// Written out whole: the entry and each of its members may be an object of its own (§7.3.10),
+    /// whose number is the source's.
+    fn classes(&self, host: &dyn Host, at: usize, value: &Object) -> Object {
+        let resolved = |value: &Object| {
+            host.source(at)
+                .map_or(Object::Null, |from| from.resolve(value))
+        };
         let renames = self.class_renames.get(&at);
         let rename = |value: &Object| match (value.as_name(), renames) {
             (Some(name), Some(renames)) => renames
@@ -464,9 +475,11 @@ impl Carry {
                 .map_or_else(|| value.clone(), |to| Object::Name(Name::new(&to[..]))),
             _ => value.clone(),
         };
-        match value {
-            Object::Array(items) => Object::Array(items.iter().map(rename).collect()),
-            other => rename(other),
+        match resolved(value) {
+            Object::Array(items) => {
+                Object::Array(items.iter().map(|item| rename(&resolved(item))).collect())
+            }
+            other => rename(&other),
         }
     }
 }

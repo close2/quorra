@@ -271,6 +271,11 @@ impl BoxModel {
     }
 }
 
+/// The longest `typeface` kept, in bytes. XFA 3.3 states no limit; a face's own name tables hold
+/// far shorter ones, and every run of the text carries its font to the host, so that a name is held
+/// once for each line it sets (principle 3, ADR 9891).
+pub(crate) const MAX_TYPEFACE: usize = 256;
+
 /// The font a `draw` or a `field` sets its text in (pages 741–743), as the template names it:
 /// which face that is, and its metrics, are the host's (A1607).
 ///
@@ -460,12 +465,16 @@ impl Font {
             line_through: line("lineThrough", "lineThroughPeriod"),
             overline: line("overline", "overlinePeriod"),
         };
+        let typeface = match font.attribute("typeface").map(str::trim) {
+            None | Some("") => default.typeface,
+            Some(typeface) if typeface.len() > MAX_TYPEFACE => {
+                note(noted, Noted::AttributeUnusable);
+                default.typeface
+            }
+            Some(typeface) => typeface.to_owned(),
+        };
         Self {
-            typeface: font
-                .attribute("typeface")
-                .map(str::trim)
-                .filter(|typeface| !typeface.is_empty())
-                .map_or(default.typeface, str::to_owned),
+            typeface,
             size,
             bold: font.attribute("weight").map(str::trim) == Some("bold"),
             italic: font.attribute("posture").map(str::trim) == Some("italic"),
@@ -1158,7 +1167,9 @@ fn number_and_unit(text: &str) -> Option<(f64, &str)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Anchor, Font, LetterSpacing, Medium, POINTS_PER_INCH, Strategy, measurement};
+    use super::{
+        Anchor, Font, LetterSpacing, MAX_TYPEFACE, Medium, POINTS_PER_INCH, Strategy, measurement,
+    };
     use crate::template::{Member, Noted, Template};
     use crate::xml::parse;
 
@@ -1220,6 +1231,23 @@ mod tests {
             (draw.font.typeface.as_str(), draw.font.size, draw.font.bold),
             ("Myriad Pro", 9.0, true)
         );
+    }
+
+    /// A `typeface` past the bytes this reader keeps names no face: it is noted, and page 743's
+    /// Courier stands, since every run of the text carries the name (ADR 9891).
+    #[test]
+    fn a_typeface_past_the_bound_is_noted_and_courier_stands() {
+        for (length, notes) in [(MAX_TYPEFACE, 0), (MAX_TYPEFACE + 1, 1)] {
+            let name = "A".repeat(length);
+            let written = format!(
+                "<template><subform><draw><font typeface=\"{name}\"/></draw></subform></template>"
+            );
+            let tree = parse(written.as_bytes()).expect("well formed");
+            let (template, noted) = Template::read_noting(&tree, 0);
+            let expected = if notes == 0 { name.as_str() } else { "Courier" };
+            assert_eq!(template.draw(0).expect("a draw").font.typeface, expected);
+            assert_eq!(noted.len(), notes, "{noted:?}");
+        }
     }
 
     /// Page 734: text with no `fill` is drawn in solid black, a `fill` with no `color` is white,

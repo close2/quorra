@@ -94,14 +94,13 @@ impl Encoder<'_> {
         &mut self,
         shading: &Shading,
     ) -> Result<ShadedPaint, QuorraRasterError> {
-        // A fill carrying Table 77's `/Background` or `/AntiAlias`, and a stroke carrying the
-        // second, took [`Encoder::background_raster`]'s door before reaching here (ADRs 3024,
-        // 3074), so what is left is a stroke washed with a `/Background`, which `pdf_model` drops
-        // and reports. Refused rather than drawn without its wash should one arrive, which keeps
-        // the shortfall a refusal instead of a quiet difference.
+        // A fill and a stroke carrying Table 77's `/Background` or `/AntiAlias` take
+        // [`Encoder::background_raster`]'s door before reaching here (ADRs 3024, 3074, 3094).
+        // Refused rather than drawn without its wash should one arrive, which keeps the shortfall
+        // a refusal instead of a quiet difference.
         if shading.is_rastered() {
             return Err(QuorraRasterError::Unsupported(
-                "a stroking shading pattern's /Background (§8.7.4.3)".to_owned(),
+                "a shading's /Background or /AntiAlias as a swept paint (§8.7.4.3)".to_owned(),
             ));
         }
         let kind = match shading.kind.as_ref() {

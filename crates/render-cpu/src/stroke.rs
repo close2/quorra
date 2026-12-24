@@ -232,7 +232,7 @@ impl CpuRasterizer {
         let site_of_marks = ((transform, page_to_path, to_device), (at, site, placed));
         if marks.rest.is_some()
             && marks.dots.is_some()
-            && !one_object::composites_as_one(paint, blend)
+            && !one_object::composites_as_one(paint, blend, clip)
         {
             self.draw_once(
                 pixmap,
@@ -502,6 +502,25 @@ impl CpuRasterizer {
                         .unwrap_or(tiny_skia::Shader::SolidColor(tiny_skia::Color::TRANSPARENT)),
                 )
             }
+            // §8.7.4.5.4's cone is no gradient either: a point on two blend circles takes the
+            // greater `s`, which a two-point gradient does not decide. So the stroke takes the
+            // raster a fill of it takes (ADR 9880).
+            Paint::Shading(shading) if crate::shading::cone(shading).is_some() => Some(
+                ink()
+                    .and_then(|extent| {
+                        crate::shading::cone_shader(
+                            shading,
+                            extent,
+                            (
+                                to_device.placed(transform),
+                                to_device.placed(shading.transform),
+                            ),
+                            target,
+                            levels,
+                        )
+                    })
+                    .unwrap_or(tiny_skia::Shader::SolidColor(tiny_skia::Color::TRANSPARENT)),
+            ),
             Paint::Shading(shading) => ink().and_then(|extent| {
                 crate::shading::ramp_shader(
                     shading,

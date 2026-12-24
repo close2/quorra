@@ -49,7 +49,9 @@
 //! The geometry is unchanged — Table 58 defines `h` as "a straight line segment from the current
 //! point to the starting point of the subpath" — and what changes is that the subpath now has
 //! two ends, so the stroker caps them instead of joining them. Nothing else about the path moves,
-//! and a subpath the rule does not reach is not copied at all.
+//! and a subpath the rule does not reach is not copied at all. Where a segment follows the `h` with
+//! no `m` before it, the subpath Table 58 has it begin at the closed one's starting point is given
+//! that `m`: an opened subpath ends nothing, and the segment would run on as part of it.
 //!
 //! # What "exactly" can be decided about
 //!
@@ -100,6 +102,11 @@ pub fn opened_where_a_dash_ends_at_the_close(
         match next.peek() {
             Some((at, start)) if *at == index => {
                 out.push(PathCommand::LineTo(*start));
+                if let Some(PathCommand::LineTo(_) | PathCommand::CurveTo(..)) =
+                    path.commands().get(index.saturating_add(1))
+                {
+                    out.push(PathCommand::MoveTo(*start));
+                }
                 next.next();
             }
             _ => out.push(*command),
@@ -234,6 +241,29 @@ mod tests {
             "the close is the straight segment Table 58 defines it as, and the subpath is open"
         );
         assert_eq!(opened.commands().len(), 5, "no command is added or dropped");
+    }
+
+    /// ISO 32000-2 §8.5.2.1's Table 58: `h` terminates the current subpath, and "\[a]ppending
+    /// another segment to the current path shall begin a new subpath, even if the new segment
+    /// begins at the endpoint reached by the h operation". Opening the closed subpath may not run
+    /// that segment into it, where the corner would be joined and the pattern would go on.
+    #[test]
+    fn a_segment_after_an_opened_close_begins_its_own_subpath() {
+        let mut path = rectangle(200.0, 45.0);
+        path.push(PathCommand::LineTo(Point::new(-30.0, 0.0)));
+        let opened = opened_where_a_dash_ends_at_the_close(&path, &[10.0, 10.0], 0.0)
+            .expect("the rectangle's last dash ends at its close");
+        let origin = Point::new(0.0, 0.0);
+        assert_eq!(
+            opened.commands().get(4..),
+            Some(
+                &[
+                    PathCommand::LineTo(origin),
+                    PathCommand::MoveTo(origin),
+                    PathCommand::LineTo(Point::new(-30.0, 0.0)),
+                ][..]
+            )
+        );
     }
 
     /// The same file's right column: perimeter 488, so the close falls two units *into* the last

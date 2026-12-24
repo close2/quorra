@@ -79,6 +79,14 @@ pub(crate) const MAX_COPIED: usize = crate::merge::MAX_FORM_NODES;
 /// that is one makes of ordinary elements, and is memory a machine has (principle 3, ADR 9614).
 pub(crate) const MAX_INHERITED_BYTES: usize = 4 * crate::packet::MAX_PACKET_BYTES;
 
+/// The most elements and bytes of white space looked at to make prototypes ready.
+///
+/// XFA 3.3 states no limit. A prototype is walked once where it resolves; one that every child of
+/// its own names is a loop (page 229), found by a walk that does not finish, and is walked again
+/// for each of them. A form's prototypes are walked once or twice, so that sixty-four times the
+/// largest packet's elements is past any form's (principle 3, ADR 9891).
+pub(crate) const MAX_WALKED: usize = 64 * crate::xml::MAX_ELEMENTS;
+
 /// A prototype reference the template's reading did not follow, and why (pages 226–229).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unfollowed {
@@ -166,6 +174,7 @@ pub(crate) fn resolve(tree: &Tree, root: usize) -> Resolved<'_> {
         copied: 0,
         inherited: 0,
         exhausted: None,
+        walked: 0,
         depth: 0,
     };
     // The template outside its `proto` elements: what a `proto` holds plays no part in the form
@@ -233,6 +242,7 @@ enum Stop {
     Deep,
     Copies,
     Bytes,
+    Walked,
 }
 
 impl Stop {
@@ -246,6 +256,9 @@ impl Stop {
             Self::Copies => "inheriting it would copy more elements than this reader makes",
             Self::Bytes => {
                 "inheriting it would add more bytes to the template than this reader holds"
+            }
+            Self::Walked => {
+                "the template's prototypes ask for more looks at its elements than this reader takes"
             }
         }
     }
@@ -274,6 +287,8 @@ struct Run<'t> {
     /// The bound a copy did not fit, once one did not: nothing is inherited from there on, so
     /// that a prototype past the bound is measured once and not once for each element naming it.
     exhausted: Option<Stop>,
+    /// What of [`MAX_WALKED`] is spent.
+    walked: usize,
     /// How many resolutions are nested inside one another.
     depth: usize,
 }
@@ -281,7 +296,8 @@ struct Run<'t> {
 impl Run<'_> {
     /// Resolves every element of the packet's own subtree under `top`, parents before their
     /// children, past every `proto`; `Err` where it meets an element being resolved, which is a
-    /// loop through `top`.
+    /// loop through `top`, or where the walks have met [`MAX_WALKED`]. The template's own walk
+    /// goes to each element once and counts toward nothing.
     fn walk(&mut self, top: usize) -> Result<(), Stop> {
         let mut pending = vec![top];
         while let Some(at) = pending.pop() {
@@ -300,6 +316,9 @@ impl Run<'_> {
                 .out
                 .get(at)
                 .map_or_default(|element| element.children.clone());
+            if self.depth > 0 {
+                self.look(own.len().saturating_add(1))?;
+            }
             pending.extend(
                 own.into_iter()
                     .rev()
@@ -308,6 +327,15 @@ impl Run<'_> {
         }
         if let Some(done) = self.subtree_done.get_mut(top) {
             *done = true;
+        }
+        Ok(())
+    }
+
+    /// Counts `more` elements or bytes looked at.
+    fn look(&mut self, more: usize) -> Result<(), Stop> {
+        self.walked = self.walked.saturating_add(more);
+        if self.walked > MAX_WALKED {
+            return Err(Stop::Walked);
         }
         Ok(())
     }
@@ -464,6 +492,14 @@ impl Run<'_> {
     /// The attributes of `prototype` that `at` does not state, and its content where `at` holds
     /// none (pages 229–230).
     fn take_content(&mut self, at: usize, prototype: usize) -> Result<(), Stop> {
+        // White space is not taken and so not counted below, and is gone through to see that.
+        let gone_through = self
+            .out
+            .get(prototype)
+            .map(|source| &source.text)
+            .filter(|text| text.starts_with(char::is_whitespace))
+            .map_or(0, String::len);
+        self.look(gone_through)?;
         let (Some(source), Some(element)) = (self.out.get(prototype), self.out.get(at)) else {
             return Ok(());
         };
@@ -814,6 +850,34 @@ mod tests {
             unfollowed.iter().any(|u| u.reason.contains("chain")),
             "{unfollowed:?}"
         );
+    }
+
+    /// Page 229's loop, asked for by every child of the prototype: each walk of it ends where it
+    /// meets the child asking, and the walks together end at their bound; so do the looks at a
+    /// prototype's white space, which overrides nothing (page 230). ADR 9891.
+    #[test]
+    fn prototypes_walked_for_every_reference_are_bounded() {
+        let stopped = |text: &str| {
+            let (_, unfollowed) = resolved(text);
+            unfollowed.iter().any(|u| u.reason.contains("looks"))
+        };
+        let children = |count: usize| "<subform use=\"#P\"/>".repeat(count);
+        let looped = |count: usize| {
+            format!(
+                "<template><subform name=\"r\"><proto><subform id=\"P\">{}</subform></proto>\
+                 <subform use=\"#P\"/></subform></template>",
+                children(count)
+            )
+        };
+        assert!(!stopped(&looped(100)));
+        assert!(stopped(&looped(20_000)));
+        let blank = format!(
+            "<template><subform name=\"r\"><proto><text id=\"T\">{}</text></proto>{}</subform>\
+             </template>",
+            " ".repeat(1 << 20),
+            "<draw><value><text use=\"#T\"/></value></draw>".repeat(100)
+        );
+        assert!(stopped(&blank));
     }
 
     /// A template that refers to no prototype is the packet's own tree, not a copy of it.

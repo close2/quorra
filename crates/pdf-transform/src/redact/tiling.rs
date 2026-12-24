@@ -134,10 +134,9 @@ impl Walk<'_> {
         let Some(data) = self.document.decoded_stream_data(stream) else {
             return Err(refuse("its cell did not decode"));
         };
-        let holds_an_image = match self.cell_draws(stream, &data) {
-            Ok(image) => image,
-            Err(why) => return Err(refuse(why)),
-        };
+        // Read once for what it draws, whether or not it is walked at a tile afterwards.
+        self.charge(&data)?;
+        let holds_an_image = self.cell_draws(stream, &data).map_err(refuse)?;
         // A cell's paths are the pattern itself only where some tile clear of every region shows
         // all of them; a cell whose every tile meets the region shows its marks nowhere else
         // (2387-Y16).
@@ -204,10 +203,10 @@ impl Walk<'_> {
             if shared {
                 self.inside_shared = self.inside_shared.saturating_sub(1);
             }
+            let (edits, states, (named, overrides, masks), _) = self.leave_frame(saved);
             if pattern_id.is_some() {
                 self.forms_open.pop();
             }
-            let (edits, states, (named, overrides, masks), _) = self.leave_frame(saved);
             walked?;
             rewritten |= !edits.is_empty()
                 || !states.is_empty()

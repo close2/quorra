@@ -1454,13 +1454,16 @@ fn security_store(
     // Table 261's key is a digest of one signature, computed here from each signature's
     // `/Contents` (`pdf_signature::signature::vri_key`), so a VRI is attributed to the signature
     // its key names and a key naming none of them is said as such.
+    let keys: Vec<String> = if store.validation_information.is_empty() {
+        Vec::new()
+    } else {
+        signatures
+            .iter()
+            .map(|signature| pdf_signature::signature::vri_key(&signature.contents))
+            .collect()
+    };
     for vri in &store.validation_information {
-        let subject = vri.names(
-            signatures
-                .iter()
-                .map(|signature| signature.contents.as_slice()),
-        );
-        let whose = match subject {
+        let whose = match vri.names(&keys) {
             pdf_signature::signature::VriSubject::Signature(index) => {
                 format!("for {}", signature_named(signatures, index))
             }

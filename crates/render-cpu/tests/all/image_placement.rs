@@ -198,3 +198,47 @@ fn an_image_turns_with_its_transform() {
         assert_close(name, at_page_point(&raster, point, 1.0), wanted);
     }
 }
+
+/// An image wider than sixteen bits count is shown to its last sample (ADR 9881): 70 000 samples
+/// across, black up to the 65 535th and red from it, smoothed into 50 000 pixels, so the last 3 000
+/// pixels lie wholly in the red.
+#[test]
+fn an_image_wider_than_sixteen_bits_count_is_shown_to_its_end() {
+    let (width, height) = (70_000_u32, 2_u32);
+    let mut data = Vec::new();
+    for _ in 0..height {
+        for column in 0..width {
+            data.extend_from_slice(if column < 65_535 {
+                &[0, 0, 0, 255]
+            } else {
+                &RED
+            });
+        }
+    }
+    let mut list = DisplayList::new(Size::new(50_000.0, 2.0));
+    list.push(Command::Image {
+        image: Image {
+            width,
+            height,
+            data: data.into(),
+            interpolate: true,
+            sample_alpha: pdf_render::SampleAlpha::Shape,
+            layout: pdf_render::SampleLayout::Rgba,
+        }
+        .into(),
+        transform: Transform::scale(50_000.0, 2.0),
+        alpha: 1.0,
+        clip: None,
+        mask: None,
+        blend: BlendMode::Normal,
+    });
+    let target = TargetSpec::for_page(&list, 1.0, GENEROUS).expect("valid target");
+    let raster = CpuRasterizer::new()
+        .rasterize(&list, target)
+        .expect("an image is supported");
+    for column in [40_000_usize, 46_700, 47_001, 48_500, 49_999] {
+        let pixel = raster.data[column * 4];
+        let red = column > 46_811;
+        assert_eq!(pixel, if red { 255 } else { 0 }, "column {column}");
+    }
+}

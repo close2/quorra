@@ -72,18 +72,13 @@ impl Interpreter<'_> {
     /// chromatic half and the second into its black half, and `pdf_render::SoftMask::black`
     /// carries the second beside the first.
     ///
-    /// **Two conditions give the pair up**, each with its own report, and in both the group is
-    /// re-run on the device's three components so that what the mask carries and what it says
-    /// about itself agree:
+    /// **One condition gives the pair up**, with a report, and there the group is re-run on the
+    /// device's three components so that what the mask carries and what it says about itself agree:
+    /// a group inside introduced a blending space of its own with something compositing in it
+    /// (`nested_space_departed`), which owes a conversion between two spaces per pixel that no list
+    /// here carries — `group_commands` gives its own pair up on the same condition.
     ///
-    /// - **A group inside introduced a blending space of its own with something compositing in
-    ///   it** (`nested_space_departed`), which owes a conversion between two spaces per pixel
-    ///   that no list here carries — `group_commands` gives its own pair up on the same
-    ///   condition.
-    /// - **§11.7.5.3's black generation was stated**, which the conversion into the space does
-    ///   not read.
-    ///
-    /// A third gives it up after the fact: two interpretations that drew different structures
+    /// Another gives it up after the fact: two interpretations that drew different structures
     /// are not a pair, because the halves are resolved together per pixel. A valid content
     /// stream can do that where a construction rests on a colour comparison each run makes on
     /// its own plane, which is [`super::implicit_knockout::blend_at_the_do`]'s one solid colour; where the runs parted

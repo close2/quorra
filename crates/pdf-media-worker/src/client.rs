@@ -612,7 +612,7 @@ impl MediaWorker {
             }
             next = next.saturating_add(run.len());
             let pcm = match self.exchange(FRAME_UNITS, &encode_units(&run))? {
-                (FRAME_PCM, bytes) => decode_pcm(&bytes, run.len()).map_err(|wrong| {
+                (FRAME_PCM, bytes) => decode_pcm(&bytes, run.len(), next).map_err(|wrong| {
                     self.distrust();
                     MediaError::Refused(wrong.to_string())
                 })?,
@@ -638,7 +638,7 @@ impl MediaWorker {
                 Some(presenting) => presenting,
                 None => presenting.insert(Presenting::new(track, rate, channels, max_samples)?),
             };
-            let (samples, last) = presenting.presented(&pcm.samples)?;
+            let (samples, last) = presenting.presented(pcm.before, &pcm.samples)?;
             let notes = notes.get_or_insert_with(|| {
                 let mut notes = self.shortfall();
                 notes.extend(track.presentation.note.iter().cloned());
@@ -828,6 +828,8 @@ struct Presenting {
     stated: bool,
     /// The samples presented so far, which the bound is reported against.
     presented: usize,
+    /// Samples a frame.
+    channels: u64,
     max_samples: usize,
     /// The most frames the clip presents, where its edit list states its length.
     at_most: Option<u64>,
@@ -877,6 +879,7 @@ impl Presenting {
             keep: stated.unwrap_or(max_samples.saturating_sub(delay)),
             stated: stated.is_some(),
             presented: 0,
+            channels: width,
             max_samples,
             at_most,
         })
@@ -884,26 +887,36 @@ impl Presenting {
 
     /// `decoded`, the next run, presented — with the delay before the first — and whether the
     /// clip's stated length has been reached, so that what follows is the encoder's padding.
+    /// `before` is the frames of silence the run begins with, which are decoded samples like the
+    /// rest: the priming skip counts them, and so does the kept length.
     ///
     /// # Errors
     ///
     /// [`MediaError::TooLarge`] where a clip whose list states no length passes the bound.
-    fn presented(&mut self, decoded: &[i32]) -> Result<(Vec<i32>, bool), MediaError> {
+    fn presented(&mut self, before: u64, decoded: &[i32]) -> Result<(Vec<i32>, bool), MediaError> {
         let mut samples = vec![0; std::mem::take(&mut self.delay)];
+        let silence = usize::try_from(before.saturating_mul(self.channels)).unwrap_or(usize::MAX);
+        let dropped = self.skip.min(silence);
+        self.skip = self.skip.saturating_sub(dropped);
+        let silence = silence.saturating_sub(dropped);
         let skipped = self.skip.min(decoded.len());
         self.skip = self.skip.saturating_sub(skipped);
         let after = decoded.get(skipped..).unwrap_or_default();
-        if !self.stated && after.len() > self.keep {
+        if !self.stated && silence.saturating_add(after.len()) > self.keep {
             return Err(MediaError::TooLarge {
                 samples: u64::try_from(
                     self.presented
                         .saturating_add(samples.len())
+                        .saturating_add(silence)
                         .saturating_add(after.len()),
                 )
                 .unwrap_or(u64::MAX),
                 limit: self.max_samples,
             });
         }
+        let silent = silence.min(self.keep);
+        samples.resize(samples.len().saturating_add(silent), 0);
+        self.keep = self.keep.saturating_sub(silent);
         let taken = after.len().min(self.keep);
         samples.extend_from_slice(after.get(..taken).unwrap_or(after));
         self.keep = self.keep.saturating_sub(taken);

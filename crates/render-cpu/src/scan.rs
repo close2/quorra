@@ -405,6 +405,14 @@ impl<'a> Clip<'a> {
         }
     }
 
+    /// Whether a soft mask's value multiplies the mark (§11.3.7.2), beside a clip or alone.
+    pub(crate) fn carries_a_value(self) -> bool {
+        match self {
+            Clip::Unclipped { .. } | Clip::Region { .. } => false,
+            Clip::Value { .. } | Clip::Both { .. } => true,
+        }
+    }
+
     /// Where a mark's own coverage is built before it meets anything.
     pub(crate) fn scratch(self) -> &'a Scratch {
         match self {
@@ -1654,18 +1662,6 @@ pub(crate) fn stroke(
     Ok(())
 }
 
-/// [`tiny_skia::Mask::fill_path`], with the range applied to `anti_alias`.
-///
-/// `exact` is the device rectangle `pdf_render::device_rectangle` says this path is, where it says
-/// so, and it is the same substitution [`fill_rectangles`] makes for a mark: §10.7.4 says the
-/// clipping region "consists of the set of pixels that would be included by a fill operation", so a
-/// rectangular clip is scan-converted by the rule a rectangular fill is. **The two have to agree or
-/// the identity `S ∩ C = S` breaks**: a mark painted at its exact area under a region measured to a
-/// quarter is drawn at the quarter, which is 26 levels of 255 at a boundary pixel and is what
-/// `render-cpu/tests/all/clip_intersection.rs` measures. ADR 0476.
-///
-/// [`Exact::Shared`] goes to [`mask_shared_rectangles`] instead, because a pixel two portions reach
-/// is covered by their *sum* and taking the larger of the two would understate it.
 /// Whether [`mask_fill`] would write a whole pixel's coverage at **every** pixel of a mask this
 /// size — so that filling it produces [`u8::MAX`] throughout and intersecting it changes nothing.
 ///
@@ -1716,6 +1712,19 @@ pub(crate) fn admits_every_pixel(exact: &Exact, (width, height): (u32, u32)) -> 
     rect.left() <= 0.0 && rect.top() <= 0.0 && rect.right() >= right && rect.bottom() >= bottom
 }
 
+/// [`tiny_skia::Mask::fill_path`], with the range applied to `anti_alias`.
+///
+/// `exact` is the device rectangle `pdf_render::device_rectangle` says this path is, where it says
+/// so, and it is the same substitution [`fill_rectangles`] makes for a mark: §10.7.4 says the
+/// clipping region "consists of the set of pixels that would be included by a fill operation", so a
+/// rectangular clip is scan-converted by the rule a rectangular fill is. **The two have to agree or
+/// the identity `S ∩ C = S` breaks**: a mark painted at its exact area under a region measured to a
+/// quarter is drawn at the quarter, which is 26 levels of 255 at a boundary pixel and is what
+/// `render-cpu/tests/all/clip_intersection.rs` measures. ADR 0476.
+///
+/// [`Exact::Shared`] goes to [`mask_shared_rectangles`] instead, because a pixel two portions reach
+/// is covered by their *sum* and taking the larger of the two would understate it.
+///
 /// A mark's coverage written into `mask`, measured where `place` says: on the grid the surface
 /// lies on, and written at the surface's corner there — a band's, a strip's or a window's — so
 /// that a clip's region is the page's wherever it is drawn (ADRs 2133, 2148).
@@ -2048,44 +2057,6 @@ fn level_of(coverage: f32) -> u8 {
     (coverage.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
-/// Narrows `mask` by a further clip path, taking the **smaller** of the two coverages.
-///
-/// `scratch` must have `mask`'s dimensions; it is cleared here and holds the new clip's own
-/// coverage while the two are composed.
-///
-/// # Why this is not [`tiny_skia::Mask::intersect_path`]
-///
-/// That method multiplies the two coverages, and ISO 32000-2 §10.7.4 states a clip as a set
-/// rather than as a coverage:
-///
-/// > For clipping, the clipping region consists of the set of pixels that would be included by
-/// > a fill operation. Subsequent painting operations shall affect a region that is the
-/// > intersection of the set of pixels defined by the clipping region with the set of pixels
-/// > for the region to be painted.
-///
-/// §8.5.4 says the same thing from the transparent imaging model's side — "\[t]he effective
-/// shape is the intersection of the object's intrinsic shape with the clipping path; the source
-/// shape value shall be 0.0 outside this intersection" — which constrains a clip's effect
-/// *outside* the region and says nothing about lowering anything inside it.
-///
-/// A clipping region taken by the fill rule is 0 or 1 at every pixel, and on such a pair `min`
-/// and a product are the same function, so neither composition is derived from the clause
-/// directly. What decides between them is that this backend **anti-aliases**, which is
-/// departure (1) of §10.7.4's ledger row: a boundary pixel carries a fraction, and two clip
-/// boundaries falling in the same pixel then meet. There the two compositions part:
-///
-/// - a product raises that fraction to a power, so a rectangle stated as a clip *n* times over
-///   is drawn with an edge at `cᶰ`, further from the clause's whole pixel with every restatement
-///   and in the direction the same subclause's "\[t]he area covered by painted pixels shall
-///   always be at least as large as the area of the original shape" forbids;
-/// - `min` is exact where the two boundaries coincide or nest — restating a clip then changes
-///   nothing, which is what a set intersection does — and elsewhere it is never below the
-///   product, so it is never further from the clause than the product is.
-///
-/// Neither is the clause's own answer for two *unrelated* boundaries sharing a pixel: the
-/// exact one there is the area of the intersection of the paths, which needs a conflation-free
-/// rasteriser. `min` is the composition that never moves away from the clause, and the bound on
-/// what it does not reach is [`doc/todo/11`](../../../doc/todo/11-shapes-that-still-disappear.md).
 /// Adds §10.7.4's second fill into a mask the first is already in — ISO 32000-2 §10.7.4.
 ///
 /// A clipping path whose subpaths do not all enclose an area states a region that is the *union*
@@ -2130,6 +2101,44 @@ pub(crate) fn mask_union(
     Ok(())
 }
 
+/// Narrows `mask` by a further clip path, taking the **smaller** of the two coverages.
+///
+/// `scratch` must have `mask`'s dimensions; it is cleared here and holds the new clip's own
+/// coverage while the two are composed.
+///
+/// # Why this is not [`tiny_skia::Mask::intersect_path`]
+///
+/// That method multiplies the two coverages, and ISO 32000-2 §10.7.4 states a clip as a set
+/// rather than as a coverage:
+///
+/// > For clipping, the clipping region consists of the set of pixels that would be included by
+/// > a fill operation. Subsequent painting operations shall affect a region that is the
+/// > intersection of the set of pixels defined by the clipping region with the set of pixels
+/// > for the region to be painted.
+///
+/// §8.5.4 says the same thing from the transparent imaging model's side — "\[t]he effective
+/// shape is the intersection of the object's intrinsic shape with the clipping path; the source
+/// shape value shall be 0.0 outside this intersection" — which constrains a clip's effect
+/// *outside* the region and says nothing about lowering anything inside it.
+///
+/// A clipping region taken by the fill rule is 0 or 1 at every pixel, and on such a pair `min`
+/// and a product are the same function, so neither composition is derived from the clause
+/// directly. What decides between them is that this backend **anti-aliases**, which is
+/// departure (1) of §10.7.4's ledger row: a boundary pixel carries a fraction, and two clip
+/// boundaries falling in the same pixel then meet. There the two compositions part:
+///
+/// - a product raises that fraction to a power, so a rectangle stated as a clip *n* times over
+///   is drawn with an edge at `cᶰ`, further from the clause's whole pixel with every restatement
+///   and in the direction the same subclause's "\[t]he area covered by painted pixels shall
+///   always be at least as large as the area of the original shape" forbids;
+/// - `min` is exact where the two boundaries coincide or nest — restating a clip then changes
+///   nothing, which is what a set intersection does — and elsewhere it is never below the
+///   product, so it is never further from the clause than the product is.
+///
+/// Neither is the clause's own answer for two *unrelated* boundaries sharing a pixel: the
+/// exact one there is the area of the intersection of the paths, which needs a conflation-free
+/// rasteriser. `min` is the composition that never moves away from the clause, and the bound on
+/// what it does not reach is [`doc/todo/11`](../../../doc/todo/11-shapes-that-still-disappear.md).
 pub(crate) fn mask_intersect(
     mask: &mut tiny_skia::Mask,
     (scratch, cells): (&mut tiny_skia::Mask, &mut crate::area::Buffers),

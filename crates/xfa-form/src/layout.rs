@@ -120,8 +120,9 @@ use crate::rich_text::markup::{Embed, EmbedKind};
 use crate::rich_text::style::RuleStyle;
 use crate::template::{
     Border, BoxModel, Caption, Class, Construct, Container, Decoration, Draw, Edge, Figure, Fixed,
-    Font, HAlign, ImageContent, MAX_SEARCHED, Margin, Mark, Member, Para, Placement, Presence, Rgb,
-    RichDefault, Shape, SomNode, Strategy, Template, Unresolved, VAlign, Widget, measurement,
+    Font, HAlign, ImageContent, MAX_SEARCHED, MAX_TYPEFACE, Margin, Mark, Member, Para, Placement,
+    Presence, Rgb, RichDefault, Shape, SomNode, Strategy, Template, Unresolved, VAlign, Widget,
+    measurement,
 };
 
 /// How far, in points, members may reach past a tiled line's width and still be on it: far below
@@ -147,6 +148,38 @@ const ROTATE_UNUSABLE: &str = "is rotated by an angle that is not a multiple of 
 /// bound ([`crate::merge::MAX_FORM_NODES`]) can still ask for its node count times its `draw`s.
 /// Four times the merge's bound is far past every sampled form's page one.
 pub const MAX_LAYOUT_NODES: usize = 1 << 20;
+
+/// How many bytes of text one layout holds for each node of its budget: what it set, each run at
+/// its own cost besides, the markup it read, and what it said of its objects.
+///
+/// XFA 3.3 states no limit. A `draw`'s text is the template's once and the layout's for each
+/// instance of the container it lies in, a rich text may insert one field's value any number of
+/// times (page 1222), and a leader's is laid down on every page, so that neither the packets'
+/// bytes nor [`MAX_LAYOUT_NODES`] bounds it. A node's worth here is a few lines of print, and a
+/// long paragraph takes what the boxes about it leave (principle 3, ADR 9891).
+const TEXT_FOR_EACH_NODE: usize = 256;
+
+/// The most text one layout holds, in bytes, its tables' column widths among it: twice what the
+/// merge's nodes may.
+pub const MAX_LAYOUT_TEXT: usize = MAX_LAYOUT_NODES * TEXT_FOR_EACH_NODE;
+
+/// The most text one object sets, in bytes: some thousand pages of print. A line or a run may be
+/// one character, so that measuring one object's text takes a hundred times the text, before the
+/// layout's own bound is asked (principle 3, ADR 9891).
+const MAX_OBJECT_TEXT: usize = 4 << 20;
+
+/// What an object whose text is past [`MAX_OBJECT_TEXT`] is declined with.
+const TOO_LONG: &str = "holds more than the 4 194 304 bytes of text one object sets, a resource \
+                        bound XFA 3.3 states none of; its text is not laid out";
+
+/// What a run of text, a bar of a barcode or a remark counts for beside its characters.
+const RUN_COST: usize = 64;
+
+/// How deep containers may lie in one another, those of the leaders and trailers laid down in
+/// them included: as deep as a packet's elements may, since the layout goes down the call stack
+/// once for each. A leader's content may name a bookend leader of its own (page 317), so that a
+/// chain of them is as long as the template (principle 3, ADR 9891).
+const MAX_LAID_DEPTH: usize = crate::xml::MAX_DEPTH;
 
 /// How many looks at its nodes and lines pagination takes for each node of its budget.
 ///
@@ -231,6 +264,9 @@ pub enum LayoutError {
     /// The layout would make more than [`MAX_LAYOUT_NODES`] nodes.
     #[error("the layout would make more than {MAX_LAYOUT_NODES} nodes")]
     TooLarge,
+    /// The layout would hold more than [`MAX_LAYOUT_TEXT`] bytes of text and column widths.
+    #[error("the layout would hold more than {MAX_LAYOUT_TEXT} bytes of text and column widths")]
+    TooMuchText,
     /// Cutting the form into pages would take more than [`MAX_LAYOUT_LOOKS`] looks at its nodes.
     #[error(
         "cutting the form into pages would look at its nodes more than {MAX_LAYOUT_LOOKS} times"
@@ -322,7 +358,9 @@ pub struct TextRun {
     pub neighbours: Neighbours,
 }
 
-/// The text a run's line holds before and after it, in stored order (ADR 8351).
+/// The text a run's line holds before and after it, in stored order (ADR 8351), as far as
+/// [`Self::MOST`] characters each way: a line of many runs would otherwise hold itself once for
+/// each of them (ADR 9891).
 ///
 /// The layout names the text and nothing of what it means: which characters join, and across
 /// which faces, is the host's to decide, as the face a run is drawn in is (A1607).
@@ -332,6 +370,12 @@ pub struct Neighbours {
     pub before: String,
     /// The line's text after the run.
     pub after: String,
+}
+
+impl Neighbours {
+    /// The most characters held each way. What is asked of them is the nearest letter, past any
+    /// marks between, and no letter carries this many.
+    pub const MOST: usize = 64;
 }
 
 /// A tab leader's rule (XFA 3.3 pages 63–64): `rule(ruleStyle [ruleThickness])`, "drawn in the
@@ -689,6 +733,12 @@ fn lay_out_counting(
         metrics,
         budget,
         placed: 0,
+        text: 0,
+        weighed: (0, 0),
+        columns: 0,
+        depth: 0,
+        embedded: 0,
+        first_instances: None,
         nodes: Vec::new(),
         reach: Vec::new(),
         flowing: BTreeMap::new(),
@@ -705,17 +755,14 @@ fn lay_out_counting(
     // reference is declined by its text, once, rather than laid out silently (ADR 8447). One that
     // names no element of this template loses nothing the form states: page 229's defaults are
     // what it specifies (ADR 8462).
+    let mut unfollowed_said = BTreeSet::new();
     for unfollowed in template
         .prototypes_unfollowed()
         .iter()
         .filter(|unfollowed| !unfollowed.names_nothing)
     {
-        let declined = &mut run.layout.declined;
-        if !declined
-            .iter()
-            .any(|kept| kept.what == PROTOTYPE_UNFOLLOWED && kept.object == unfollowed.reference)
-        {
-            declined.push(Remark {
+        if unfollowed_said.insert(unfollowed.reference.as_str()) {
+            run.layout.declined.push(Remark {
                 object: unfollowed.reference.clone(),
                 what: PROTOTYPE_UNFOLLOWED,
             });
@@ -914,6 +961,19 @@ struct Run<'a> {
     budget: usize,
     /// How many nodes every page so far holds, the one being built included.
     placed: usize,
+    /// How much text it holds, which [`MAX_LAYOUT_TEXT`] bounds, and how many of its declines and
+    /// of its warnings that counts.
+    text: usize,
+    weighed: (usize, usize),
+    /// How many columns the tables' plans hold, which count against the same bound.
+    columns: usize,
+    /// How many containers the one being laid out lies in, itself included.
+    depth: usize,
+    /// How many bytes the embedded objects of the rich text being read inserted.
+    embedded: usize,
+    /// The first Form DOM node of each template container, made where an embedded object first
+    /// asks for one.
+    first_instances: Option<BTreeMap<usize, usize>>,
     nodes: Vec<Node>,
     /// Beside each node of `nodes`, the right and bottom edges its members' extents reach so far,
     /// in its content region: a member adds its extent as it closes, so a node's content is known
@@ -1125,10 +1185,21 @@ impl Run<'_> {
     /// Lays out the Form DOM node `form`, a container, inside the layout node `parent`: a table,
     /// or a row laid alone against one, twice — at its natural sizes, then aligned (page 329).
     fn lay_container(&mut self, form: usize, parent: usize) -> Result<(), LayoutError> {
-        match self.alignment(form, parent) {
+        if self.depth >= MAX_LAID_DEPTH {
+            self.decline(
+                form,
+                "lies deeper in leaders and trailers that lay down one another than this layout \
+                 follows; it is not laid down",
+            );
+            return Ok(());
+        }
+        self.depth = self.depth.saturating_add(1);
+        let laid = match self.alignment(form, parent) {
             Some(columns) => self.lay_aligned(form, parent, columns),
             None => self.lay_container_once(form, parent),
-        }
+        };
+        self.depth = self.depth.saturating_sub(1);
+        laid
     }
 
     /// Lays out the Form DOM node `form`, a container, inside the layout node `parent`, once.
@@ -1607,7 +1678,9 @@ impl Run<'_> {
             // and its widget's margins, and the widget draws its frame (page 54; ADR 7781). Its
             // name is kept, because the state it displays is the document's (pages 496, 567).
             Some("signature") => {
-                self.layout.signatures.push(label(container));
+                let name = label(container);
+                self.hold(name.len());
+                self.layout.signatures.push(name);
                 return Content::Nothing;
             }
             // Page 805: a password is shown as its `passwordChar`, once for each character of its
@@ -1898,6 +1971,11 @@ impl Run<'_> {
     /// presence keeps it out of layout (page 732).
     fn open(&mut self, object: &Object<'_>, parent: usize) -> Result<Option<usize>, LayoutError> {
         if matches!(object.presence, Presence::Hidden | Presence::Inactive) {
+            // It makes no node, and its text was read all the same.
+            if let Content::Text(text) = &object.content {
+                self.hold(text.len());
+                self.within_text()?;
+            }
             return Ok(None);
         }
         // Page 330: a cell after one that spans every remaining column is not displayed.
@@ -2033,6 +2111,7 @@ impl Run<'_> {
         let own = (object, block, inside);
         let mut text = self.set_all(at, (caption, caption_region), own, (usable, para));
         let barcode = self.barcode(object, inside, &mut text);
+        self.hold_drawn(&text, barcode.as_ref());
         let (turn, filled) = self.turn(object, box_model, extent);
         // Members were placed relative to this node's content region; they move with it in
         // `finish_page`, which adds each parent's content origin to its children.
@@ -2320,6 +2399,34 @@ impl Run<'_> {
         }
     }
 
+    /// Plain `text` that is not simply left to right, measured as rich text of one span is
+    /// ([`Self::measure`]).
+    fn measure_reordered(
+        &mut self,
+        object: &Object<'_>,
+        text: &str,
+        font: &Font,
+        para: &Para,
+        limit: Option<f64>,
+        right_to_left: bool,
+    ) -> Measured {
+        let localised = rich::Localised {
+            radix: self.radix(object),
+            right_to_left,
+        };
+        let mut unread_breaks = false;
+        let block = rich::measure_plain(
+            text,
+            self.metrics,
+            font,
+            para,
+            limit,
+            localised,
+            &mut unread_breaks,
+        );
+        self.measured_rich(object, block, unread_breaks)
+    }
+
     /// `text` measured in `font` and set by `para` (pages 52, 56–61, 278 and 800): its records
     /// broken into lines no wider than `limit` less the paragraph's indents where it has one
     /// (page 56), each line as wide as the host measures it, as tall as the font or the
@@ -2338,28 +2445,20 @@ impl Run<'_> {
         if text.is_empty() {
             return None;
         }
+        if text.len() > MAX_OBJECT_TEXT {
+            self.declined(object, TOO_LONG);
+            return None;
+        }
         self.decline_unset(object, text, font, para);
         // Pages 57 and 282: the direction is the locale's; text that is not simply left to right
         // is measured as rich text of one span is, by one UAX #9 resolution (ADR 8317).
         let right_to_left = direction::right_to_left(&self.locales.prevailing(object.locale));
         if direction::reordered(text, right_to_left) {
-            let localised = rich::Localised {
-                radix: self.radix(object),
-                right_to_left,
-            };
-            let mut unread_breaks = false;
-            let block = rich::measure_plain(
-                text,
-                self.metrics,
-                font,
-                para,
-                limit,
-                localised,
-                &mut unread_breaks,
-            );
-            return Some(self.measured_rich(object, block, unread_breaks));
+            return Some(self.measure_reordered(object, text, font, para, limit, right_to_left));
         }
         let room = limit.map(|limit| limit - para.margin_left - para.margin_right);
+        let repeats = Cell::new(tabs::MOST_REPEATED);
+        let stops = rich::para_stops(para, font, &repeats);
         let mut lines = Vec::new();
         let mut paragraphs = 0.0;
         let (mut unread_breaks, mut wrapped) = (false, false);
@@ -2374,7 +2473,8 @@ impl Run<'_> {
                 // so it has that much less room.
                 let first = lines.len() == start;
                 if record.contains('\t') {
-                    let laid = self.tabbed_record(object, record, font, para, room, first);
+                    let laid =
+                        self.tabbed_record(object, record, (font, para), &stops, room, first);
                     unread_breaks |= laid.len() > 1
                         && text::unread_break_class(&record.replace('\t', "")).is_some();
                     wrapped |= laid.len() > 1;
@@ -2415,6 +2515,9 @@ impl Run<'_> {
         if unread_breaks {
             self.declined(object, UNREAD_BREAKS);
         }
+        if repeats.get() == 0 {
+            self.declined(object, rich::LEADERS_PAST_BOUND);
+        }
         if para.hyphenate && wrapped {
             self.declined(object, AUTO_HYPHENATION);
         }
@@ -2452,18 +2555,17 @@ impl Run<'_> {
         &self,
         object: &Object<'_>,
         record: &str,
-        font: &Font,
-        para: &Para,
+        (font, para): (&Font, &Para),
+        stops: &tabs::Stops<'_>,
         room: Option<f64>,
         first: bool,
     ) -> Vec<Line> {
         let indent = if first { para.text_indent } else { 0.0 };
-        let stops = rich::para_stops(para, font);
         let laid = rich::plain_tabbed(
             record,
             font,
             self.metrics,
-            &stops,
+            stops,
             room,
             indent,
             self.radix(object),
@@ -2692,6 +2794,8 @@ impl Run<'_> {
         if written.trim().is_empty() {
             return Ok(Content::Nothing);
         }
+        self.hold(written.len());
+        self.embedded = 0;
         let read = rich::read(written, font, self.metrics, &mut |embed| {
             self.embedded(embed)
         })?;
@@ -2738,11 +2842,11 @@ impl Run<'_> {
                 );
             }
         };
-        let Some(index) = (0..self.template.container_count()).find(|&index| {
-            self.template
-                .get(index)
-                .is_some_and(|container| container.paging.id.as_deref() == Some(id))
-        }) else {
+        let Some(index) = self
+            .template
+            .container_by_id(id)
+            .filter(|&index| index < self.template.container_count())
+        else {
             return Err(
                 "names an embedded object by an id no container of the template states (xfa:embed, \
                  page 1222), so nothing is inserted",
@@ -2760,7 +2864,15 @@ impl Run<'_> {
                  layout does not insert yet",
             );
         }
-        let Some(node) = self.form.iter().find(|node| node.template == index) else {
+        let form = self.form;
+        let instances = self.first_instances.get_or_insert_with(|| {
+            let mut first = BTreeMap::new();
+            for (at, node) in form.iter().enumerate() {
+                first.entry(node.template).or_insert(at);
+            }
+            first
+        });
+        let Some(node) = instances.get(&index).and_then(|&at| form.get(at)) else {
             return Err(
                 "names an embedded field the merge made no instance of (xfa:embed, page 1222), so \
                  nothing is inserted",
@@ -2780,6 +2892,15 @@ impl Run<'_> {
         else {
             return Ok(String::new());
         };
+        // Each insertion is a copy of the value, and one markup may ask for thousands.
+        self.hold(value.len());
+        self.embedded = self.embedded.saturating_add(value.len());
+        if self.within_text().is_err() || self.embedded > MAX_OBJECT_TEXT {
+            return Err(
+                "names an embedded field (xfa:embed, page 1222) past the text one object sets or one \
+                 layout holds, so nothing is inserted",
+            );
+        }
         let value = value.to_owned();
         let items = node.items.clone();
         Ok(self.displayed(index, container, items.as_ref(), ui, &value))
@@ -3025,6 +3146,58 @@ impl Run<'_> {
         }
         // Below the budget, so it cannot overflow.
         self.placed = self.placed.saturating_add(1);
+        // A remark carries its object's name, which a template states once and each instance is
+        // said by.
+        let (declined, warned) = (&self.layout.declined, &self.layout.warned);
+        let said = declined
+            .iter()
+            .skip(self.weighed.0)
+            .chain(warned.iter().skip(self.weighed.1))
+            .map(|remark| remark.object.len().saturating_add(RUN_COST))
+            .sum();
+        self.weighed = (declined.len(), warned.len());
+        self.hold(said);
+        self.within_text()
+    }
+
+    /// Counts `bytes` more of text held.
+    fn hold(&mut self, bytes: usize) {
+        self.text = self.text.saturating_add(bytes);
+    }
+
+    /// Counts the runs `text` as held.
+    fn hold_runs(&mut self, text: &[TextRun]) {
+        let bytes = text
+            .iter()
+            .map(|run| {
+                let own = run.text.len().saturating_add(run.font.typeface.len());
+                let own = own.saturating_add(RUN_COST);
+                own.saturating_mul(run.page_leader.as_ref().map_or(1, |leader| {
+                    // It becomes a run for each repetition once its page is laid out.
+                    leader.repetitions(run.advance)
+                }))
+            })
+            .fold(0, usize::saturating_add);
+        self.hold(bytes);
+    }
+
+    /// Counts one node's runs `text` and its `barcode` as held.
+    fn hold_drawn(&mut self, text: &[TextRun], barcode: Option<&PlacedBarcode>) {
+        self.hold_runs(text);
+        match barcode.map(|barcode| &barcode.symbol) {
+            Some(Ok(bars)) => self.hold(bars.len().saturating_mul(RUN_COST)),
+            // A refusal names what the template wrote, for each instance.
+            Some(Err(refusal)) => self.hold(refusal.to_string().len()),
+            None => {}
+        }
+    }
+
+    /// Holds the text to its bound, [`TEXT_FOR_EACH_NODE`].
+    fn within_text(&self) -> Result<(), LayoutError> {
+        let columns = self.columns.saturating_mul(size_of::<f64>());
+        if self.text.saturating_add(columns) > self.budget.saturating_mul(TEXT_FOR_EACH_NODE) {
+            return Err(LayoutError::TooMuchText);
+        }
         Ok(())
     }
 
@@ -3268,7 +3441,7 @@ fn shown_image(container: &Container, value: Option<&str>) -> Option<ImageConten
     }
     let data = value.filter(|data| !data.trim().is_empty())?;
     Some(ImageContent {
-        data: data.to_owned(),
+        data: data.into(),
         // not a repair: page 598, an `image` the template states no attribute of takes page
         //   750's defaults.
         ..container.image.clone().unwrap_or_default()
@@ -3481,14 +3654,14 @@ fn copied_value(properties: &[Property]) -> Option<&str> {
 }
 
 /// `font` with step 5's copies into `font.typeface` and `font.size` (page 211) applied, in
-/// document order, and the copies not applied: every other target but `value`, and a size that is
-/// not a positive measurement (page 743).
+/// document order, and the copies not applied: every other target but `value`, a size that is not a
+/// positive measurement (page 743), and a typeface longer than a `font` may state.
 fn copied_font<'p>(font: &Font, properties: &'p [Property]) -> (Font, Vec<&'p Property>) {
     let mut font = font.clone();
     let mut unapplied = Vec::new();
     for property in properties {
         match property.target.as_str() {
-            "font.typeface" if !property.value.trim().is_empty() => {
+            "font.typeface" if (1..=MAX_TYPEFACE).contains(&property.value.trim().len()) => {
                 property.value.trim().clone_into(&mut font.typeface);
             }
             "font.size" => match measurement(property.value.trim()).filter(|&size| size > 0.0) {

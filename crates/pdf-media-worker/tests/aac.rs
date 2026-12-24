@@ -227,6 +227,32 @@ fn without_an_edit_list_every_decoded_frame_plays() {
     assert_eq!(sound.samples.len(), units.len() * 1024);
 }
 
+/// Audit 3185-K11: a clip whose first access units are damaged plays as long as its units say, in
+/// silence until the first that decodes — five units, and more of them than one reply's samples
+/// hold, in mono so that the count is reached with few bytes. The two were refused whole.
+#[test]
+fn a_clip_whose_first_units_are_damaged_plays_behind_their_silence() {
+    let (config, units, _) = encoded(&tone(3_000, 1), 1);
+    for damaged in [5, 2_100] {
+        let mut stream = vec![vec![0u8]; damaged];
+        stream.extend_from_slice(&units);
+        let file = m4a(&config, &stream, 1, &[]);
+        let sound = MediaWorker::with_program(WORKER.into())
+            .decode_mp4(&file, 1 << 23)
+            .expect("decoded");
+        assert_eq!(sound.samples.len(), stream.len() * 1024, "{damaged}");
+        assert!(sound.samples[..damaged * 1024].iter().all(|&s| s == 0));
+        assert!(
+            sound
+                .notes
+                .iter()
+                .any(|note| note.starts_with(&format!("{damaged} of the clip's"))),
+            "{:?}",
+            sound.notes
+        );
+    }
+}
+
 /// A leading empty edit is silence before the media (14496-12, 8.6.6: a media time of −1).
 #[test]
 fn a_leading_empty_edit_is_silence_first() {

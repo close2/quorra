@@ -118,8 +118,9 @@ fn chain(
         return *held;
     }
     // Walked up to the first clip already known, then unwound so that every clip on the way
-    // is recorded. The same bound `MaskCache` walks a chain under: a cycle cannot be built
-    // through the public API, and a bound here costs nothing to state.
+    // is recorded. The bound is this walk's own, and it stands in for a cycle, which the public
+    // API cannot build: a chain deeper than it is measured by its innermost clips alone, which
+    // can only overstate the extent, and an overstated extent only costs a plan its balance.
     let mut ancestry = Vec::new();
     let mut current = Some(leaf);
     let mut extent = None;
@@ -519,10 +520,11 @@ fn clip_segments(
     seen: &mut HashSet<ClipId>,
 ) {
     // Stops at the first clip already walked: marking a chain marks all of its ancestors, so
-    // one clip's segments are counted once however many chains end below it.
+    // one clip's segments are counted once however many chains end below it. That is also what
+    // ends the walk, on a cycle too, so it has no bound of its own: one that stopped short would
+    // leave an ancestor unmarked under a clip every later chain stops at (ADR 9884).
     let mut current = Some(leaf);
-    for _ in 0..crate::MAX_GROUP_DEPTH {
-        let Some(id) = current else { break };
+    while let Some(id) = current {
         if !seen.insert(id) {
             break;
         }
@@ -1819,6 +1821,50 @@ mod tests {
             strip_boundaries_avoiding(&costs, &curved, 4, 1),
             vec![0, 400, 800]
         );
+    }
+
+    /// A row a clip's oblique edge crosses may not be cut whatever depth of the chain the clip
+    /// stands at: each `W` of a content stream adds a link (ISO 32000-2 §8.5.4) and the standard
+    /// bounds their number nowhere.
+    #[test]
+    fn the_outermost_clip_of_a_deep_chain_keeps_its_rows() {
+        let mut list = DisplayList::new(Size::new(100.0, 100.0));
+        let mut parent = list
+            .add_clip(Clip {
+                path: wedge_path(20.0, 40.0, 90.0),
+                transform: Transform::IDENTITY,
+                fill_rule: FillRule::NonZero,
+                parent: None,
+            })
+            .expect("a clip");
+        let alone = {
+            let mut list = list.clone();
+            list.push(clipped_box(parent));
+            unsplittable_rows(&list, target(100, 100))
+        };
+        assert!(alone.iter().any(|row| *row), "the wedge crosses rows");
+        for step in 0..40_u8 {
+            parent = list
+                .add_clip(Clip {
+                    path: box_path(0.0, 0.0, 100.0, 100.0 + f32::from(step)),
+                    transform: Transform::IDENTITY,
+                    fill_rule: FillRule::NonZero,
+                    parent: Some(parent),
+                })
+                .expect("a clip");
+        }
+        list.push(clipped_box(parent));
+        assert_eq!(unsplittable_rows(&list, target(100, 100)), alone);
+    }
+
+    /// A box across the page, drawn through `clip`.
+    fn clipped_box(clip: crate::ClipId) -> Command {
+        let mut command = wedge(0.0, 1.0, 1.0);
+        if let Command::Fill { path, .. } = &mut command {
+            *path = Arc::new(box_path(0.0, 0.0, 100.0, 100.0));
+        }
+        command.set_clip(Some(clip));
+        command
     }
 
     /// A page of `count` marks with every construction the planner reads: oblique fills, straight

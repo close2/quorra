@@ -172,6 +172,8 @@ pub enum Exceeded {
         /// The ceiling.
         ceiling: u64,
     },
+    /// The script asked for more changes than one run hands back (ADR 9885).
+    Edits(u32),
 }
 
 impl Exceeded {
@@ -211,6 +213,10 @@ impl Exceeded {
             Self::StringUnits { asked, ceiling } => format!(
                 "it asked a built-in for a string of {asked} code units, over its memory budget \
                  of {ceiling}"
+            ),
+            Self::Edits(limit) => format!(
+                "it asked for more than its budget of {limit} changes in one run, and none of \
+                 them was made"
             ),
         }
     }

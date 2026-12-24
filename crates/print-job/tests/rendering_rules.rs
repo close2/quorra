@@ -154,6 +154,70 @@ fn a_fill_of_no_area_is_written_as_the_pixels_the_oracle_paints() {
     );
 }
 
+/// ISO 32000-2 §11.6.2: "\[p]ortions of an object shall not be composited with one another". A fill's
+/// area and its §10.7.4 marks, and a line and a round dot on it, are two elements each, so an object
+/// at an opacity of one half states it once around them; an opaque one needs no canvas. The
+/// check inside [`written_and_read`] reads the crossing back at one application.
+#[test]
+fn a_translucent_object_of_two_portions_states_its_opacity_once() {
+    let ink = |a: f32| {
+        Paint::Solid(Color {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            a,
+        })
+    };
+    let square = path(&[
+        PathCommand::MoveTo(at(20.0, 20.0)),
+        PathCommand::LineTo(at(80.0, 20.0)),
+        PathCommand::LineTo(at(80.0, 80.0)),
+        PathCommand::LineTo(at(20.0, 80.0)),
+        PathCommand::Close,
+        PathCommand::MoveTo(at(30.0, 50.0)),
+        PathCommand::LineTo(at(70.0, 50.0)),
+        PathCommand::Close,
+    ]);
+    let line = path(&[
+        PathCommand::MoveTo(at(20.0, 50.0)),
+        PathCommand::LineTo(at(180.0, 50.0)),
+        PathCommand::MoveTo(at(100.0, 50.0)),
+        PathCommand::Close,
+    ]);
+    for alpha in [0.5, 1.0] {
+        let fill = Command::Fill {
+            path: Arc::new(square.clone()),
+            transform: Transform::IDENTITY,
+            fill_rule: FillRule::NonZero,
+            paint: ink(alpha),
+            clip: None,
+            mask: None,
+            blend: BlendMode::Normal,
+        };
+        let mut dotted = stroke(line.clone(), LineCap::Round, LineJoin::Miter, 30.0);
+        if let Command::Stroke { paint, .. } = &mut dotted {
+            *paint = ink(alpha);
+        }
+        for command in [fill, dotted] {
+            let mut list = page();
+            list.push(command);
+            let (_, page) = written_and_read(&list);
+            let inside: Vec<(usize, f32)> = page
+                .commands()
+                .iter()
+                .filter_map(|command| match command {
+                    Command::Group {
+                        commands, alpha, ..
+                    } => Some((commands.len(), *alpha)),
+                    _ => None,
+                })
+                .collect();
+            let expected: &[(usize, f32)] = if alpha < 1.0 { &[(2, 0.5)] } else { &[] };
+            assert_eq!(inside, expected, "{alpha}");
+        }
+    }
+}
+
 /// ADR 4782: §8.5.3.2 paints a subpath of no length as a circle under a round cap and nothing
 /// under a butt or a projecting square cap; section 18.6.8 would draw a closed one as a dot and an
 /// open one's square caps. No stroked figure of the package has no length, and the round cap's

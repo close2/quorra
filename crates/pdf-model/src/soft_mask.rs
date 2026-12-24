@@ -187,15 +187,6 @@ fn read(
     }))
 }
 
-/// Reads everything §11.5.3's derivation needs of a `/Luminosity` mask, once its `/CS` and
-/// its `/TR` are in hand.
-///
-/// Split out of [`read`] because it is the whole of the clause and [`read`] is the whole of
-/// Table 142: the five values it answers with are one decision — which of §11.5.3's two
-/// branches the group's colour space takes, and in which quantity its elements are therefore
-/// painted — taken once and threaded into the compositing, the backdrop, the transfer table
-/// and the report together.
-///
 /// One half of a four-component `/BC` backdrop, in the quantity that half's raster carries.
 ///
 /// §11.6.5.1 gives the entry "n numbers, where n is the number of components in the colour space
@@ -235,6 +226,14 @@ fn retain_refusal<T>(
     })
 }
 
+/// Reads everything §11.5.3's derivation needs of a `/Luminosity` mask, once its `/CS` and
+/// its `/TR` are in hand.
+///
+/// Split out of [`read`] because it is the whole of the clause and [`read`] is the whole of
+/// Table 142: the five values it answers with are one decision — which of §11.5.3's two
+/// branches the group's colour space takes, and in which quantity its elements are therefore
+/// painted — taken once and threaded into the compositing, the backdrop, the transfer table
+/// and the report together.
 fn luminosity(
     document: &Document,
     mask: &Dictionary,
@@ -474,6 +473,18 @@ fn derivation(scale: InkScale, transfer: Option<&Transfer>) -> Option<Transfer> 
     Some(Transfer::from_samples(table))
 }
 
+/// The four-component profile a mask group composites in: an `ICCBased` CMYK `/CS`, or the
+/// intent's own where the `/CS` is `DeviceGray` read as that intent's black.
+fn four_component_profile(space: Option<&ColourSpace>) -> Option<&Arc<crate::icc::Profile>> {
+    match space? {
+        ColourSpace::Icc { profile } if profile.channels() == 4 => Some(profile),
+        black @ ColourSpace::Separation { alternate, .. } if black.is_grey_as_intent_black() => {
+            four_component_profile(Some(alternate))
+        }
+        _ => None,
+    }
+}
+
 /// How much ink a group blending in this space can weigh, or `None` if §11.5.3 sends it to
 /// `DeviceGray` through RGB rather than through §10.4.2.3.
 ///
@@ -511,18 +522,6 @@ fn derivation(scale: InkScale, transfer: Option<&Transfer>) -> Option<Transfer> 
 /// as well as the special colour spaces `Pattern` , `Indexed` , `Separation` , and `DeviceN`",
 /// so the recursion here is about a malformed file rather than a valid one, and it answers
 /// with the scale of the space the file would have had to mean.
-/// The four-component profile a mask group composites in: an `ICCBased` CMYK `/CS`, or the
-/// intent's own where the `/CS` is `DeviceGray` read as that intent's black.
-fn four_component_profile(space: Option<&ColourSpace>) -> Option<&Arc<crate::icc::Profile>> {
-    match space? {
-        ColourSpace::Icc { profile } if profile.channels() == 4 => Some(profile),
-        black @ ColourSpace::Separation { alternate, .. } if black.is_grey_as_intent_black() => {
-            four_component_profile(Some(alternate))
-        }
-        _ => None,
-    }
-}
-
 fn ink_scale(space: &ColourSpace) -> Option<InkScale> {
     match space {
         ColourSpace::Cmyk => Some(InkScale::Double),

@@ -12,13 +12,22 @@ use pdf_render::Paint;
 
 use crate::{CpuRasterError, scan};
 
-/// Whether drawing an object's portions one after another composites them exactly as drawing their
-/// union once would.
+/// Whether drawing an object's portions one after another through `clip` composites them exactly
+/// as drawing their union once would.
 ///
 /// An opaque colour under the normal blend is one case: `(1 − a)(1 − b)` of the backdrop survives
 /// either way. `Source` is the other, for any paint: a portion replaces what is under it, and what
-/// is under it where two overlap is the same paint.
-pub(crate) fn composites_as_one(paint: &Paint, blend: tiny_skia::BlendMode) -> bool {
+/// is under it where two overlap is the same paint. Neither holds through a soft mask, whose value
+/// `m` multiplies each portion's shape (§11.3.7.2) and makes the opaque colour a translucent one:
+/// `(1 − m)²` of the backdrop would survive a pixel two portions cover (ADR 9879).
+pub(crate) fn composites_as_one(
+    paint: &Paint,
+    blend: tiny_skia::BlendMode,
+    clip: scan::Clip<'_>,
+) -> bool {
+    if clip.carries_a_value() {
+        return false;
+    }
     match blend {
         tiny_skia::BlendMode::Source => true,
         tiny_skia::BlendMode::SourceOver => {

@@ -294,19 +294,22 @@ fn hull(path: &Path, stroke: &Stroke, half: f32) -> Option<Rect> {
             PathCommand::Close => {
                 if let (Some(from), Some(to)) = (cursor, start) {
                     add(segment(from, to, half), &mut hull);
+                    // Where the path is back at its start already the closing segment has no
+                    // length and no direction, so the ends meet in one join, between the last
+                    // segment that has a direction and the first, as `crate::mitre` draws it
+                    // (ADR 9691).
+                    let incoming = if from == to { joins_from } else { Some(from) };
                     // Closing makes both ends joins rather than caps. The join *at* the start
                     // point has the closing segment coming in and the subpath's first segment
                     // going out, which is what `leaves_start` was kept for.
-                    add(join_box(Some(from), to, leaves_start), &mut hull);
-                    if let Some(vertex) = joins_at {
+                    add(join_box(incoming, to, leaves_start), &mut hull);
+                    if let Some(vertex) = joins_at.filter(|_| from != to) {
                         add(join_box(joins_from, vertex, Some(to)), &mut hull);
                     }
                     cursor = Some(to);
                 }
-                joins_at = None;
-                joins_from = None;
-                leaves_start = None;
-                start = None;
+                (joins_at, joins_from) = (None, None);
+                (leaves_start, start) = (None, None);
             }
         }
     }
@@ -375,6 +378,34 @@ mod tests {
         let bounds = stroked_bounds(&line(), &stroke, Transform::IDENTITY).expect("bounded");
         assert_eq!(bounds.min, Point::new(10.0, 48.0));
         assert_eq!(bounds.max, Point::new(90.0, 52.0));
+    }
+
+    /// ISO 32000-2 §8.5.2.1 has `h` "[c]lose the current subpath by appending a straight line
+    /// segment from the current point to the starting point": where the path has returned there
+    /// already that segment has no length, so the corner is the join of the two sides that meet in
+    /// it, half a width out along each axis, whether or not the last side was stated.
+    #[test]
+    fn a_rectangle_that_returns_to_its_start_before_closing_is_no_larger() {
+        let corners = [(0.0, 0.0), (100.0, 0.0), (100.0, 50.0), (0.0, 50.0)];
+        let mut commands: Vec<PathCommand> = corners
+            .iter()
+            .map(|&(x, y)| PathCommand::LineTo(Point::new(x, y)))
+            .collect();
+        commands[0] = PathCommand::MoveTo(Point::new(0.0, 0.0));
+        let mut returned = commands.clone();
+        returned.push(PathCommand::LineTo(Point::new(0.0, 0.0)));
+        let stroke = Stroke {
+            width: 2.0,
+            miter_limit: 10.0,
+            ..Stroke::default()
+        };
+        for mut stated in [commands, returned] {
+            stated.push(PathCommand::Close);
+            let bounds =
+                stroked_bounds(&path(&stated), &stroke, Transform::IDENTITY).expect("bounded");
+            assert_eq!(bounds.min, Point::new(-1.0, -1.0), "{stated:?}");
+            assert_eq!(bounds.max, Point::new(101.0, 51.0), "{stated:?}");
+        }
     }
 
     /// A projecting square cap reaches `√2` half-widths, because its far corners do when the

@@ -1849,8 +1849,8 @@ impl RestrictionPolicy {
 pub enum RestrictionScope {
     /// The window's own levels — every document it holds, and every one it opens afterwards.
     ///
-    /// The whole policy, six levels, which is what [`Command::Restrict`] has carried since ADR
-    /// 1144 and what a command line still sets.
+    /// The whole policy, a level for each operation, which is what [`Command::Restrict`] has
+    /// carried since ADR 1144 and what a command line still sets.
     Window(RestrictionPolicy),
     /// What the focused document departs from the window's levels in, until it closes.
     ///
@@ -1863,10 +1863,10 @@ pub enum RestrictionScope {
 ///
 /// **Optional per operation rather than a second whole policy, and that is the decision rather
 /// than a convenience** (ADR 1145). A menu sets one operation at a time, so an override carrying
-/// all six levels would freeze the other five at whatever the window held when the first was
-/// chosen: a reader who asked to be questioned before copying *this* document would have detached
-/// its annotating from the window's as well, and nothing on the screen would say so. Six
-/// [`Option`]s say exactly what was departed from and nothing more.
+/// every level would freeze the others at whatever the window held when the first was chosen: a
+/// reader who asked to be questioned before copying *this* document would have detached its
+/// annotating from the window's as well, and nothing on the screen would say so. An [`Option`] for
+/// each says exactly what was departed from and nothing more.
 ///
 /// `None` is not a fifth level. It is the absence of one — the operation follows the window — and
 /// it is why [`Self::NONE`] is both what a document opens at and what puts one back.

@@ -684,6 +684,18 @@ fn a_signature_below_the_walk_of_the_signed_form_is_not_a_new_one() {
     refused(&comparison, Modification::FormFilling);
 }
 
+/// **Nor is one whose dictionary the update left alone, whatever new field names it.**
+#[test]
+fn a_new_field_that_names_a_signature_the_walk_did_not_come_to_signs_nothing() {
+    let extra = [CONTENT, SECOND_VALUE];
+    let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>";
+    let comparison = after(
+        signed_with_page(FORM, page, &extra),
+        &[(49, "<< /FT /Sig /T (b) /V 7 0 R >>")],
+    );
+    refused(&comparison, Modification::FormFilling);
+}
+
 /// The catalog of the signing tests with an entry naming object 50, which nothing defines.
 fn waiting_in_the_catalog(entry: &str) -> String {
     CATALOG.replace("/AcroForm", &format!("{entry} /AcroForm"))
@@ -736,6 +748,54 @@ fn an_object_the_signed_catalog_was_left_waiting_for_is_not_what_the_update_call
         matches!(judgement, Judgement::NotClassified { .. }),
         "{judgement:?}"
     );
+}
+
+/// **An annotation that is also something else is ranked as that.** The signed file's layers stand
+/// in the page's `/Annots` too, so an update that switches one off writes what looks like an
+/// annotation modified, and Table 257's third level permits that and no change to what is shown.
+/// The control is an annotation named by every entry the standard names one by.
+#[test]
+fn an_annotation_the_signed_revision_uses_for_something_else_is_not_only_an_annotation() {
+    let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Annots [5 0 R 6 0 R 8 0 R] >>";
+    let layers = |off: &str| {
+        format!(
+            "<< /Type /Annot /Subtype /Text /Rect [0 0 0 0] /OCGs [7 0 R] /D << /OFF [{off}] >> >>"
+        )
+    };
+    let layer = "<< /Type /OCG /Name (Terms) >>";
+    let popup = "<< /Type /Annot /Subtype /Popup /Rect [0 0 0 0] /Parent 6 0 R >>";
+    let named = CATALOG.replace("/AcroForm", "/OCProperties 6 0 R /AcroForm");
+    let signed = |catalog: &str, six: &str, more: &[&str]| {
+        let mut extra = vec![six, layer, popup];
+        extra.extend_from_slice(more);
+        signed_with_page(catalog, page, &extra)
+    };
+    refused(
+        &after(signed(&named, &layers(""), &[]), &[(6, &layers("7 0 R"))]),
+        Modification::FormFillingAndAnnotation,
+    );
+    let mut removed = signed(&named, &layers(""), &[]);
+    update(&mut removed, &[], &[6], 1);
+    refused(&compared(removed), Modification::FormFillingAndAnnotation);
+
+    let named = CATALOG.replace(
+        "/AcroForm",
+        "/OpenAction 9 0 R /StructTreeRoot << /K [<< /Type /OBJR /Obj 6 0 R /Pg 3 0 R >>] >> \
+         /AcroForm",
+    );
+    let hide = "<< /S /Hide /T [6 0 R] /Next << /S /Rendition /OP 0 /AN 6 0 R >> >>";
+    let note = |more: &str| {
+        format!("<< /Type /Annot /Subtype /Text /Rect [0 0 0 0] /Popup 8 0 R {more} >>")
+    };
+    let comparison = after(
+        signed(&named, &note(""), &[hide]),
+        &[
+            (6, &note("/Contents (said later)")),
+            (8, &popup.replace("[0 0 0 0]", "[0 0 1 1]")),
+        ],
+    );
+    permitted(&comparison, Modification::FormFillingAndAnnotation);
+    refused(&comparison, Modification::FormFilling);
 }
 
 /// The entries a page takes from the node its `/Parent` names (Table 31) are the page's, and so

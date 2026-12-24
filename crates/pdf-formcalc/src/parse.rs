@@ -234,6 +234,7 @@ impl From<LexError> for ParseError {
 /// [`ParseError`] where the text is not a `FormCalculation`.
 pub fn parse(source: &str) -> Result<Vec<Expr>, ParseError> {
     let mut parser = Parser {
+        source,
         tokens: lex::tokens(source)?,
         at: 0,
         depth: 0,
@@ -257,7 +258,8 @@ fn unexpected(token: &Token) -> ParseError {
     ParseError::Unexpected(shown, token.at)
 }
 
-struct Parser {
+struct Parser<'s> {
+    source: &'s str,
     tokens: Vec<Token>,
     at: usize,
     depth: usize,
@@ -266,7 +268,18 @@ struct Parser {
     height: usize,
 }
 
-impl Parser {
+impl Parser<'_> {
+    /// The word the source spells at `at`, where a keyword's token begins: a keyword is letters
+    /// alone, and the token does not hold their case.
+    fn spelled(&self, at: usize) -> String {
+        self.source
+            .get(at..)
+            .into_iter()
+            .flat_map(str::chars)
+            .take_while(char::is_ascii_alphabetic)
+            .collect()
+    }
+
     fn peek(&self) -> Option<&Kind> {
         self.tokens.get(self.at).map(|t| &t.kind)
     }
@@ -673,9 +686,10 @@ impl Parser {
             let token = self.bump()?;
             let name = match token.kind {
                 Kind::Identifier(name) => name,
-                // A property may share a keyword's spelling (`.#value` never does, but a
-                // container named like an operator keyword is reachable only this way).
-                Kind::Keyword(keyword) => format!("{keyword:?}").to_ascii_lowercase(),
+                // Page 1057 keeps a keyword from being an identifier; a form whose container is
+                // named like one can be reached only here, where no keyword may stand, so the
+                // name is taken as the script spells it: an identifier's case is part of it.
+                Kind::Keyword(_) => self.spelled(token.at),
                 _ => return Err(unexpected(&token)),
             };
             let step = if self.eat_punct(Punct::OpenParen) {

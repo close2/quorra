@@ -1,6 +1,6 @@
 # 9685 — A patch's triangles answer for the colour the surface moves
 
-Session 3207. Status: **proposed** — `doc/questions/Q2708` holds the patch, for `crates/pdf-render/src/shading.rs`. It would supersede
+Session 3207. Status: accepted (`doc/questions/A2708`); the built part is `crates/pdf-render/src/shading.rs`. It supersedes
 section 2 of ADR 1217, whose other sections stand. Context: finding 3198-R01; ISO 32000-2 §8.7.4.5.7, §8.7.4.5.8 and §10.7.3.
 
 ADR 1217 derived a patch's step counts from two bounds: the silhouette's second differences and the cross term of the
@@ -8,7 +8,7 @@ corner colours. A trapezoid with straight, evenly controlled sides has neither, 
 surface is still not affine: the clause colours a device point by the `(u, v)` mapped there, and inside a triangle that is
 another point's colour. A gradient along the parallel sides was wrong by up to 0.38 of its range, on every backend alike.
 
-**Proposed: three terms**, asked by `SurfacePatch::steps`:
+**Three terms**, asked by `SurfacePatch::steps`:
 
 1. **The silhouette**, as before: half a device pixel, from the net's rows and columns.
 2. **The colour's own bend**, as before: a quarter of the corners' cross term over `n_u · n_v`.

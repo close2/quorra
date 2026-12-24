@@ -99,8 +99,13 @@ impl CpuRasterizer {
             height: image.height,
         })?;
 
-        let width = f32::from(u16::try_from(image.width).unwrap_or(u16::MAX));
-        let height = f32::from(u16::try_from(image.height).unwrap_or(u16::MAX));
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "`pdf_model::image` bounds an image to 2^28 samples in all, and a dimension \
+                      past 2^24, where `f32` stops holding every integer, is rounded by a part \
+                      in 2^24 of itself, which is less than a sample's share of any pixel"
+        )]
+        let (width, height) = (image.width as f32, image.height as f32);
         // Image space (pixels, y down) to the unit square (y up) — and no further. The
         // pattern is a paint, so `tiny-skia` reads its transform in the space of the path
         // being filled and applies the drawing transform itself; see

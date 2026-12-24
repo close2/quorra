@@ -4,7 +4,7 @@
 //! `/Group` is handed to [`super::transparency`].
 
 use pdf_render::Transform;
-use pdf_syntax::{Dictionary, Object};
+use pdf_syntax::{Dictionary, Document, Object};
 
 use super::report::{ContentStream, ObjectItem, ObjectSpan, Presence, Unsupported};
 use super::run::name_at;
@@ -424,7 +424,8 @@ impl Interpreter<'_> {
     /// once.
     ///
     /// An absent `/Matrix` is Table 93's "Default value: the identity matrix" and no repair; one
-    /// that is not six numbers is read as far as it goes, and the page says so.
+    /// that is longer is read as its first six, one that does not begin with six numbers is read as
+    /// absent, and the page says so of both.
     pub(super) fn matrix(&mut self, dict: &Dictionary) -> Option<Transform> {
         let entry = self.document.get_key(dict, "Matrix");
         if matches!(entry, Object::Null) {
@@ -434,19 +435,11 @@ impl Interpreter<'_> {
             self.say_repair(&crate::repair::FORM_MATRIX_MALFORMED);
             return None;
         };
-        let values: Vec<f32> = items
-            .iter()
-            .map(|item| self.document.resolve(item))
-            .filter_map(|item| item.as_number().and_then(finite))
-            .collect();
-        if items.len() != 6 || values.len() != 6 {
+        let values = in_place(self.document, items, finite);
+        if items.len() != 6 || values.is_none() {
             self.say_repair(&crate::repair::FORM_MATRIX_MALFORMED);
         }
-        (values.len() >= 6).then(|| {
-            Transform::new(
-                values[0], values[1], values[2], values[3], values[4], values[5],
-            )
-        })
+        values.map(|[a, b, c, d, e, f]| Transform::new(a, b, c, d, e, f))
     }
 
     /// Keeps an image's or a form's own `/Measure` with where its bounds were drawn
@@ -478,8 +471,9 @@ impl Interpreter<'_> {
 
     /// Reads a rectangle entry as four numbers, in the order the file wrote them.
     ///
-    /// Every caller reads a form's `/BBox`, which Table 93 makes required: one absent, or not four
-    /// numbers, is drawn as far as it goes, and the page says so. A corner past `f32`'s range is
+    /// Every caller reads a form's `/BBox`, which Table 93 makes required: one longer is
+    /// read as its first four, one that does not begin with four numbers clips nothing, and the
+    /// page says so of both. A corner past `f32`'s range is
     /// the farthest one that type holds: `[-1e39 -1e39 1e39 1e39]` is how a producer writes a box
     /// that takes nothing off.
     pub(super) fn rectangle(&mut self, dict: &Dictionary, key: &str) -> Option<[f32; 4]> {
@@ -488,16 +482,30 @@ impl Interpreter<'_> {
             self.say_repair(&crate::repair::FORM_BBOX_UNUSABLE);
             return None;
         };
-        let values: Vec<f32> = items
-            .iter()
-            .map(|item| self.document.resolve(item))
-            .filter_map(|item| item.as_number().map(saturated))
-            .collect();
-        if items.len() != 4 || values.len() != 4 {
+        let values = in_place(self.document, items, |value| Some(saturated(value)));
+        if items.len() != 4 || values.is_none() {
             self.say_repair(&crate::repair::FORM_BBOX_UNUSABLE);
         }
-        (values.len() >= 4).then(|| [values[0], values[1], values[2], values[3]])
+        values
     }
+}
+
+/// The first `N` items of an array, each where the file wrote it, or `None` where one of them is
+/// not a number `narrowed` keeps.
+///
+/// ISO 32000-2 Table 93 gives each place of a form's `/BBox` and `/Matrix` its own meaning, so an
+/// item that is no number leaves its place unstated. Passing over it would move every later number
+/// one place on, which is another box and another matrix (ADR 9883).
+fn in_place<const N: usize>(
+    document: &Document,
+    items: &[Object],
+    narrowed: impl Fn(f64) -> Option<f32>,
+) -> Option<[f32; N]> {
+    let mut values = [0.0; N];
+    for (at, value) in values.iter_mut().enumerate() {
+        *value = narrowed(document.resolve(items.get(at)?).as_number()?)?;
+    }
+    Some(values)
 }
 
 /// ISO 32000-2 §8.10.4's imported page, as the content of the groups it is composited in.
@@ -531,7 +539,7 @@ pub(super) struct ImportedPage<'a> {
 /// `Interpreter::checkpoint` gives: a field added here stops the crate compiling until somebody
 /// has decided what an imported page does with it.
 struct ImportedFrame<'a> {
-    document: &'a pdf_syntax::Document,
+    document: &'a Document,
     across: Option<&'a super::FontCache>,
     fonts: std::collections::BTreeMap<super::FontKey, Option<super::Font>>,
     icc_spaces:
@@ -826,7 +834,7 @@ impl<'a> Interpreter<'a> {
     /// See [`ImportedFrame`] for why each of these is a correctness matter and not a cache.
     fn enter_imported(
         &mut self,
-        document: &'a pdf_syntax::Document,
+        document: &'a Document,
         page: &crate::page::Page,
         clip: Option<pdf_render::ClipId>,
     ) -> ImportedFrame<'a> {

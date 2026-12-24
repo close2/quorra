@@ -2,6 +2,9 @@
 //! per route that once ran on for ever or past linear, each from the XFA 3.3 page it names, or
 //! from principle 3 where the standard states no limit.
 
+use std::fmt::Write as _;
+
+use super::super::Neighbours;
 use super::paginated::{area, block, content, name_of, on, page_areas, paged, subform};
 use super::{
     FormDom, Layout, LayoutError, LocaleSet, Pitch, Template, lay_out_counting, lay_out_within,
@@ -435,4 +438,198 @@ fn the_pages_are_held_to_the_budget() {
     let within = |budget| lay_out_within(&template, &form, &LocaleSet::default(), &Pitch, budget);
     assert_eq!(within(30).err(), Some(LayoutError::TooLarge));
     assert!(within(100).is_ok());
+}
+
+/// `n` page areas of one page set, and `n` subforms that each break to the last of them, whose
+/// XML ID is `last`: each break asks for the page area among all the page set holds.
+fn breaks_among_page_areas(n: usize) -> (String, String) {
+    let areas: String = (1..n)
+        .map(|at| area(&format!("P{at}"), "", &content("1in")))
+        .chain([area("Last", "id=\"last\"", &content("1in"))])
+        .collect();
+    let body = "<subform><breakBefore targetType=\"pageArea\" target=\"#last\" startNew=\"1\"/>\
+                </subform>"
+        .repeat(n);
+    (
+        format!("<pageSet relation=\"simplexPaginated\">{areas}</pageSet>"),
+        body,
+    )
+}
+
+/// Principle 3: choosing pages is held to the bound cutting the galley is. A template states as
+/// many page areas as breaks for the price of both, and what its breaks ask among them is the
+/// product (ADR 9890); a form with a page area for each page it lays down is laid out.
+#[test]
+fn page_areas_asked_among_by_every_break_end_the_layout_at_its_bound() {
+    let (set, body) = breaks_among_page_areas(20);
+    let (layout, _) = counted(&set, &body, 2_000).expect("twenty page areas are laid out");
+    assert_eq!(layout.pages.len(), 20);
+    let (set, body) = breaks_among_page_areas(1_000);
+    assert!(matches!(
+        counted(&set, &body, 6_000),
+        Err(LayoutError::TooMuchWork)
+    ));
+}
+
+/// Principle 3: an overflow asks its subform's leaders for the first whose maximum is not spent
+/// (page 322), and a list whose every leader is spent is asked whole at every page (ADR 9890).
+#[test]
+fn a_long_list_of_spent_leaders_ends_the_layout_at_its_bound() {
+    let set = format!("<pageSet>{}</pageSet>", area("P", "", &content("1in")));
+    let form = |n: usize| {
+        let names = "#lead ".repeat(n);
+        let rows = "<draw h=\"1in\" w=\"1in\"/>".repeat(400);
+        format!(
+            "<subform layout=\"tb\"><overflow leader=\"{names}\"/><proto><subform name=\"L\" \
+             id=\"lead\"><occur max=\"0\"/></subform></proto>{rows}</subform>"
+        )
+    };
+    let (layout, _) = counted(&set, &form(1), 4_000).expect("one leader is laid out");
+    assert!(layout.pages.len() >= 400);
+    assert!(matches!(
+        counted(&set, &form(1_000), 4_000),
+        Err(LayoutError::TooMuchWork)
+    ));
+}
+
+/// Principle 3: a `draw`'s text is the template's once and the layout's for each instance of its
+/// container, so the layout holds what it sets to a bound of its own (ADR 9891).
+#[test]
+fn a_long_text_set_for_every_instance_ends_the_layout_at_its_bound() {
+    let set = format!("<pageSet>{}</pageSet>", area("P", "", &content("10in")));
+    let form = |instances: usize| {
+        format!(
+            "<subform layout=\"tb\"><occur initial=\"{instances}\" min=\"{instances}\" \
+             max=\"-1\"/><draw w=\"7in\"><value><text>{}</text></value></draw></subform>",
+            "word ".repeat(2_000)
+        )
+    };
+    assert!(counted(&set, &form(3), 1_000).is_ok());
+    assert!(matches!(
+        counted(&set, &form(100), 1_000),
+        Err(LayoutError::TooMuchText)
+    ));
+}
+
+/// Page 1222 inserts a field's value where a rich text embeds it, any number of times, which the
+/// text's bound holds too (ADR 9891).
+#[test]
+fn a_value_embedded_any_number_of_times_ends_the_layout_at_its_bound() {
+    let set = format!("<pageSet>{}</pageSet>", area("P", "", &content("10in")));
+    let form = |times: usize| {
+        let embed = "<span xmlns:xfa=\"http://www.xfa.org/schema/xfa-data/1.0/\" \
+                     xfa:embedType=\"uri\" xfa:embed=\"#long\"/>"
+            .repeat(times);
+        format!(
+            "<field id=\"long\" name=\"F\" w=\"7in\"><value><text>{}</text></value></field>\
+             <draw w=\"7in\"><value><exData contentType=\"text/html\"><body \
+             xmlns=\"http://www.w3.org/1999/xhtml\"><p>{embed}</p></body></exData></value></draw>\
+             <draw/>",
+            "word ".repeat(2_000)
+        )
+    };
+    assert!(counted(&set, &form(3), 1_000).is_ok());
+    assert!(matches!(
+        counted(&set, &form(100), 1_000),
+        Err(LayoutError::TooMuchText)
+    ));
+}
+
+/// Page 317 lets a leader's content name a bookend leader of its own, and a template may chain as
+/// many as it holds: the layout follows them as deep as it follows elements, names the rest and
+/// lays out what is left (ADR 9891).
+#[test]
+fn a_chain_of_leaders_ends_at_the_depth_the_layout_follows() {
+    let set = format!("<pageSet>{}</pageSet>", area("P", "", &content("10in")));
+    let leaders = (0..5_000).fold(String::new(), |mut all, at: usize| {
+        let _ = write!(
+            all,
+            "<subform id=\"L{at}\" layout=\"tb\"><bookend leader=\"#L{}\"/></subform>",
+            at + 1
+        );
+        all
+    });
+    let body = format!(
+        "<proto>{leaders}</proto><subform layout=\"tb\"><bookend leader=\"#L0\"/>{}</subform>",
+        block("After", "1in")
+    );
+    let (layout, _) = counted(&set, &body, 20_000).expect("laid out");
+    assert!(
+        layout
+            .declined
+            .iter()
+            .any(|remark| remark.what.contains("deeper in leaders and trailers"))
+    );
+    assert_eq!(layout.pages.len(), 1);
+}
+
+/// Page 330 lets one cell span as many columns as a table is given, so a table of one cell for each
+/// instance of its container holds the columns of all of them: they count against the bound the
+/// text does (ADR 9891).
+#[test]
+fn a_table_of_every_column_for_every_instance_ends_the_layout_at_its_bound() {
+    let set = format!("<pageSet>{}</pageSet>", area("P", "", &content("10in")));
+    let form = |instances: usize| {
+        format!(
+            "<subform layout=\"table\"><occur initial=\"{instances}\" min=\"{instances}\" \
+             max=\"-1\"/><subform layout=\"row\"><draw w=\"1in\" h=\"0.1in\" \
+             colSpan=\"65536\"/></subform></subform>"
+        )
+    };
+    assert!(counted(&set, &form(2), 5_000).is_ok());
+    assert!(matches!(
+        counted(&set, &form(20), 5_000),
+        Err(LayoutError::TooMuchText)
+    ));
+}
+
+/// Principle 3: a line of many runs holds what lies beside each to a few characters, where it
+/// once held itself once for each of them, the square of its length (ADR 9891).
+#[test]
+fn a_line_of_many_directions_holds_its_text_a_bounded_number_of_times() {
+    let set = format!("<pageSet>{}</pageSet>", area("P", "", &content("10in")));
+    // A Latin letter and a Hebrew one, by turns: each is a run of its own (page 57).
+    let text = "a\u{5D0}".repeat(1_000);
+    let body = format!("<draw><value><text>{text}</text></value></draw>");
+    let (layout, _) = counted(&set, &body, 10_000).expect("laid out");
+    let runs: Vec<_> = layout
+        .pages
+        .iter()
+        .flat_map(|page| &page.nodes)
+        .flat_map(|node| &node.text)
+        .collect();
+    assert!(runs.len() >= 2_000, "{}", runs.len());
+    let most = Neighbours::MOST;
+    for run in runs {
+        assert!(run.neighbours.before.chars().count() <= most);
+        assert!(run.neighbours.after.chars().count() <= most);
+    }
+}
+
+/// Page 64 repeats a leader across the room before its stop, and an object may hold a tab for
+/// each of its characters: past the bound the leaders are declined by name and the text is laid
+/// out (ADR 9891).
+#[test]
+fn leaders_past_what_one_object_repeats_are_declined_by_name() {
+    let set = format!("<pageSet>{}</pageSet>", area("P", "", &content("10in")));
+    let line = |tabs: usize| "\t".repeat(tabs) + "x\n";
+    let body = |lines: usize| {
+        let stops = (1..=64).fold(String::new(), |mut all, at| {
+            let _ = write!(all, "left leader(dots() none 2pt) {}in ", at * 100);
+            all
+        });
+        format!(
+            "<draw><value><text>{}</text></value><para tabStops=\"{stops}\"/></draw>",
+            line(60).repeat(lines)
+        )
+    };
+    let past = |lines: usize| {
+        let (layout, _) = counted(&set, &body(lines), 1 << 20).expect("laid out");
+        layout
+            .declined
+            .iter()
+            .any(|remark| remark.what.contains("repetitions of their leaders"))
+    };
+    assert!(!past(1));
+    assert!(past(5));
 }

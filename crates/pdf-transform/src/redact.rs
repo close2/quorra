@@ -2852,6 +2852,9 @@ struct Walk<'a> {
     unasked_draws: Vec<(located::Category, Vec<u8>)>,
     /// The shading and pattern entries this stream drew outside every region, with the placement.
     drawn_outside: located::DrawnOutside,
+    /// The same for every stream of the page that resolves its names in the page's resources: the
+    /// page's own content and each form or cell that states no `/Resources` (§7.8.3).
+    page_names_outside: located::DrawnOutside,
     /// Where this stream's edits write back an `sh` whose shading's data were asked destroyed.
     shading_operands: Vec<located::Operand>,
     /// The entries some stream of the page still names as the producer wrote them, a draw outside
@@ -2981,6 +2984,7 @@ impl<'a> Walk<'a> {
             added_overrides: Vec::new(),
             unasked_draws: Vec::new(),
             drawn_outside: HashMap::new(),
+            page_names_outside: HashMap::new(),
             shading_operands: Vec::new(),
             still_shown: HashSet::new(),
             groups: Vec::new(),
@@ -3021,7 +3025,7 @@ impl<'a> Walk<'a> {
                 self.quads.len()
             ));
         }
-        self.settle_shadings();
+        self.settle_page_shadings();
         let located = self.finish_located()?;
         self.override_fallen_back();
         Ok((
@@ -3057,9 +3061,8 @@ impl<'a> Walk<'a> {
         ))
     }
 
-    /// Walks one content stream — the page's, or a form's under [`Walk::run_form`] — leaving its
-    /// edits in `self.edits`.
-    fn run_stream(&mut self, content: &[u8]) -> Result<(), String> {
+    /// Counts one reading of `content` against [`MAX_WALKED`], or refuses the page past it.
+    fn charge(&mut self, content: &[u8]) -> Result<(), String> {
         let charge = u64::try_from(content.len())
             .unwrap_or(u64::MAX)
             .saturating_add(ENTRY_CHARGE);
@@ -3071,6 +3074,13 @@ impl<'a> Walk<'a> {
                  is refused rather than walked for ever"
             ));
         }
+        Ok(())
+    }
+
+    /// Walks one content stream — the page's, or a form's under [`Walk::run_form`] — leaving its
+    /// edits in `self.edits`.
+    fn run_stream(&mut self, content: &[u8]) -> Result<(), String> {
+        self.charge(content)?;
         let floor = std::mem::replace(&mut self.sequence_floor, self.sequences.len());
         let walked = self.run_stream_operators(content);
         let closed = walked.and_then(|()| self.close_every_sequence());
@@ -4268,9 +4278,11 @@ struct Written {
     restated: Vec<String>,
     /// Each place outside the region that still holds text the removal took (`traces`).
     survivors: Vec<String>,
-    /// Each removed annotation's payload the output still carries (`traces::carried_payloads`).
+    /// Each removed annotation's payload the output still carries (`traces::carried_payloads`),
+    /// and the associated files of what the removal took (`traces::carried_files`).
     payloads: Vec<String>,
-    /// Each structure element the removal reached that keeps its associated files (§14.13.6).
+    /// What the removal reached in part that keeps its associated files: a structure element
+    /// (§14.13.6), a document part and the document.
     associated: Vec<String>,
     /// What became of the document's PDF/UA claim.
     settlement: pdfua::Settlement,
@@ -4613,7 +4625,10 @@ fn write_document(
         .collect();
     dropped.sort_by_key(|id| (id.number, id.generation));
     dropped.dedup();
-    payloads.extend(traces::carried_files(document, &dropped, &still_written));
+    let mut lost = traces::lost_files(document, &dropped, &gone);
+    lost.extend(kept.lost);
+    let (carried, went) = traces::carried_files(document, &lost, &still_written);
+    payloads.extend(carried);
 
     let version = document
         .version()
@@ -4678,6 +4693,7 @@ fn write_document(
             .chain(restated_tree.map(|tree| tree.detail))
             .filter(|detail| !detail.is_empty())
             .chain(xfa_details)
+            .chain(went)
             .collect(),
         survivors,
         payloads,
@@ -5061,7 +5077,12 @@ fn cut_traces(
     let (mut restated, descriptions) = traces::field_values(document, &gone_set);
     let mut kept = traces::Kept {
         descriptions,
-        files: Vec::new(),
+        files: traces::files_of_the_whole(
+            document,
+            catalog,
+            &applied.iter().map(|page| page.page_id).collect::<Vec<_>>(),
+        ),
+        lost: Vec::new(),
     };
     let placements: Vec<(ObjectId, usize, ObjectId)> = applied
         .iter()
@@ -5089,6 +5110,7 @@ fn cut_traces(
     )?;
     kept.descriptions.extend(elements.kept.descriptions);
     kept.files.extend(elements.kept.files);
+    kept.lost = elements.kept.lost;
     restated.extend(elements.restated);
     written_null(assembly, &elements.pruned, &mut replaced)?;
     // A described element kept without its description, and an element split for a form's

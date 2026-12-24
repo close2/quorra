@@ -21,8 +21,8 @@ mod gpu_lock_hook;
 use std::sync::Arc;
 
 use pdf_render::{
-    BlendMode, Color, Command, DisplayList, FillRule, Paint, Path, PathCommand, Point, Raster,
-    Rasterizer, Size, TargetSpec, Transform,
+    BlendMode, Color, Command, DisplayList, FillRule, LineCap, Paint, Path, PathCommand, Point,
+    Raster, Rasterizer, Size, SoftMask, SoftMaskKind, Stroke, TargetSpec, Transform,
 };
 use render_raster::QuorraRasterizer;
 
@@ -64,6 +64,65 @@ fn scene(blend: BlendMode) -> DisplayList {
     list
 }
 
+/// An object in opaque black over a white page, under an alpha soft mask of one half: [`scene`]'s
+/// ruled square, or where `stroked` a line across the page with a dot on it.
+///
+/// §11.3.7.2 multiplies the mask's value into the object's shape, so the object is black at one
+/// half and its portions are laid down once (ADR 9879).
+fn masked_scene(stroked: bool) -> DisplayList {
+    let page = || {
+        let mut page = Path::new();
+        re(&mut page, 0.0, 0.0, SIDE, SIDE);
+        page
+    };
+    let mut list = DisplayList::new(Size::new(SIDE, SIDE));
+    let half = Color::rgba(0.0, 0.0, 0.0, 0.5);
+    let mask = list
+        .add_soft_mask(SoftMask {
+            commands: vec![fill(page(), half, BlendMode::Normal)],
+            kind: SoftMaskKind::Alpha,
+            transfer: None,
+            luminance: None,
+            black: None,
+        })
+        .expect("one mask");
+    list.push(fill(page(), Color::WHITE, BlendMode::Normal));
+    let mut path = Path::new();
+    let paint = Paint::Solid(Color::BLACK);
+    list.push(if stroked {
+        path.push(PathCommand::MoveTo(Point::new(10.0, 30.5)));
+        path.push(PathCommand::LineTo(Point::new(70.0, 30.5)));
+        path.push(PathCommand::MoveTo(Point::new(35.5, 30.5)));
+        path.push(PathCommand::LineTo(Point::new(35.5, 30.5)));
+        Command::Stroke {
+            path: Arc::new(path),
+            transform: Transform::IDENTITY,
+            stroke: Stroke {
+                width: 4.0,
+                cap: LineCap::Round,
+                ..Stroke::default()
+            },
+            paint,
+            clip: None,
+            mask: Some(mask),
+            blend: BlendMode::Normal,
+        }
+    } else {
+        re(&mut path, 10.0, 10.0, 40.0, 40.0);
+        re(&mut path, 20.0, 30.25, 50.0, 0.0);
+        Command::Fill {
+            path: Arc::new(path),
+            transform: Transform::IDENTITY,
+            fill_rule: FillRule::NonZero,
+            paint,
+            clip: None,
+            mask: Some(mask),
+            blend: BlendMode::Normal,
+        }
+    });
+    list
+}
+
 /// The red channel at a device pixel.
 fn red(raster: &Raster, column: usize, row: usize) -> u8 {
     raster.data[(row * raster.width as usize + column) * 4]
@@ -94,6 +153,20 @@ fn check(coverage: raster_gpu::Coverage) {
             .rasterize(&list, target)
             .expect("scene is supported");
         once(&raster, &format!("{blend:?}"));
+    }
+    for stroked in [false, true] {
+        let list = masked_scene(stroked);
+        let target = TargetSpec::for_page(&list, 1.0, 1 << 20).expect("bounded target fits");
+        let raster = backend
+            .rasterize(&list, target)
+            .expect("scene is supported");
+        for column in [15, 35, 60] {
+            let got = red(&raster, column, 49);
+            assert!(
+                (127..=128).contains(&got),
+                "masked, stroked {stroked}, column {column}: {got}"
+            );
+        }
     }
 }
 

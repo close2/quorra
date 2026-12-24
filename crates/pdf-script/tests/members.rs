@@ -18,7 +18,7 @@ use pdf_model::view::{
     Alignment, BorderStyle, Display, FieldState, FieldType, Property, ScriptEdit, ScriptSite,
     TextFlag, WidgetState,
 };
-use pdf_script::{Budget, Ending, Event, Outcome, Realm, RefusalKind, Request};
+use pdf_script::{Budget, Ending, Event, Exceeded, Outcome, Realm, RefusalKind, Request};
 
 /// A text field's state.
 fn field(name: &str, kind: FieldType, flags: u32, char_limit: Option<u32>) -> FieldState {
@@ -84,7 +84,23 @@ fn request(script: &str, fields: Vec<FieldState>) -> Request {
 /// Runs `script` in a realm told of a form: `Total`, `Code` (a text field with a `/MaxLen` of 6),
 /// `Lines` (multiline), `Agree` (a check box) and `Group.a`, `Group.b`.
 fn run(script: &str) -> Outcome {
-    let mut realm = Realm::new(Budget::FIELD_EVENT).expect("a realm");
+    run_within(script, Budget::FIELD_EVENT)
+}
+
+/// [`run`] with the wall out of the way, for a script that loops: how long its thousands of turns
+/// take is the machine's load, which is not what the test asks.
+fn run_unhurried(script: &str) -> Outcome {
+    run_within(
+        script,
+        Budget {
+            wall: std::time::Duration::from_secs(60),
+            ..Budget::FIELD_EVENT
+        },
+    )
+}
+
+fn run_within(script: &str, budget: Budget) -> Outcome {
+    let mut realm = Realm::new(budget).expect("a realm");
     realm.run(&request(
         script,
         vec![
@@ -250,4 +266,74 @@ fn comb_is_set_where_table_231_lets_it_be_and_sets_do_not_scroll_beside_it() {
     }
     let ran = run("this.getField('Lines').multiline = false; this.getField('Lines').comb = true;");
     assert_eq!(ran.ending, Ending::Finished, "{ran:?}");
+}
+
+/// Audit 3174-H07: a write a script repeats in a loop is one edit, the last, so the form shows what
+/// the script reads back. Both halves are ECMA-262's: an assignment leaves the value last assigned.
+#[test]
+fn a_field_written_in_a_loop_is_handed_back_as_it_was_left() {
+    let ran = run_unhurried(
+        "var a = this.getField('Code'); var b = this.getField('Lines'); \
+         for (var i = 0; i < 5000; i++) { a.value = i; b.required = i % 2 == 1; } \
+         event.value = a.value;",
+    );
+    assert_eq!(ran.ending, Ending::Finished, "{ran:?}");
+    assert_eq!(ran.value.as_deref(), Some("4999"));
+    assert_eq!(
+        ran.edits,
+        vec![
+            ScriptEdit::Value {
+                field: "Code".to_owned(),
+                value: "4999".to_owned(),
+            },
+            ScriptEdit::Property {
+                field: "Lines".to_owned(),
+                widget: None,
+                property: Property::Required(true),
+            },
+        ]
+    );
+}
+
+/// A reset reads and writes every field, so a write after it never takes the place of one before
+/// it: applied in order, the field is reset and then holds what was written last.
+#[test]
+fn a_write_after_a_reset_stays_after_it() {
+    let ran = run(
+        "var a = this.getField('Code'); a.value = 'x'; this.resetForm(); a.value = 'y'; \
+         a.value = 'z';",
+    );
+    let kinds: Vec<_> = ran
+        .edits
+        .iter()
+        .map(|edit| match edit {
+            ScriptEdit::Value { value, .. } => value.as_str(),
+            ScriptEdit::Reset { .. } => "reset",
+            _ => "another edit",
+        })
+        .collect();
+    assert_eq!(kinds, ["x", "reset", "z"], "{ran:?}");
+}
+
+/// Audit 3174-H07: a script that asks for more changes than one run hands back is stopped by that
+/// budget and says so, and none of its changes is made — before, the first 4096 were made and the
+/// rest dropped with nothing said.
+#[test]
+fn a_script_past_the_budget_of_changes_is_stopped_and_says_so() {
+    let ran = run_unhurried(
+        "var a = this.getField('Code'); \
+         for (var i = 0; i < 3000; i++) { a.value = i; a.required = i % 2 == 1; }",
+    );
+    assert_eq!(
+        ran.ending,
+        Ending::Exceeded(Exceeded::Edits(4096)),
+        "{ran:?}"
+    );
+    assert!(ran.edits.is_empty(), "{} edits", ran.edits.len());
+    assert!(
+        ran.sentences()
+            .iter()
+            .any(|sentence| sentence.contains("more than its budget of 4096 changes")),
+        "{ran:?}"
+    );
 }

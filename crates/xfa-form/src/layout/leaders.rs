@@ -22,7 +22,7 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{Cut, LayoutError, Node, Run, Scope, Source};
-use crate::merge::{FormDom, FormNode, MAX_FORM_NODES};
+use crate::merge::{FormDom, FormNode, MAX_FORM_NODES, MAX_FORM_TEXT};
 use crate::som_declined;
 use crate::template::{Class, Construct, SomNode, Template, Unresolved};
 
@@ -31,6 +31,8 @@ use crate::template::{Class, Construct, SomNode, Template, Unresolved};
 /// template index.
 pub(super) struct Instances {
     pub(super) nodes: Vec<FormNode>,
+    /// The bytes of the default values `nodes` hold, which the merge's [`MAX_FORM_TEXT`] bounds.
+    text: usize,
     pub(super) roots: BTreeMap<usize, usize>,
     /// The leader and trailer subforms the merge's own bound left no room for, in whole or in
     /// part.
@@ -49,6 +51,7 @@ pub(super) fn instances(
 ) -> Instances {
     let mut made = Instances {
         nodes: Vec::new(),
+        text: 0,
         roots: BTreeMap::new(),
         short: BTreeSet::new(),
     };
@@ -56,6 +59,9 @@ pub(super) fn instances(
     let mut by_instance = BTreeSet::new();
     for at in 0..template.every_container() {
         for target in targets(template, at) {
+            if searches.get() == 0 {
+                return made;
+            }
             let scope = Scope {
                 template,
                 dom,
@@ -83,6 +89,9 @@ pub(super) fn instances(
             continue;
         }
         for target in targets(template, at) {
+            if searches.get() == 0 {
+                return made;
+            }
             let scope = Scope {
                 template,
                 dom,
@@ -105,7 +114,7 @@ impl Instances {
             return;
         }
         let first = self.nodes.len();
-        if !build(template, subform, &mut self.nodes, offset) {
+        if !build(template, subform, (&mut self.nodes, &mut self.text), offset) {
             self.short.insert(subform);
         }
         if self.nodes.len() > first {
@@ -153,6 +162,12 @@ fn targets(template: &Template, at: usize) -> impl Iterator<Item = &str> {
 fn named(scope: Scope<'_>, target: &str) -> Result<Option<usize>, Named> {
     let template = scope.template;
     if let Some(id) = target.strip_prefix('#') {
+        // One look, taken from what every target's search shares: a list may name one subform any
+        // number of times, for each instance of what states it.
+        let Some(left) = scope.searches.get().checked_sub(1) else {
+            return Err(Named::Declined(Construct::Bound));
+        };
+        scope.searches.set(left);
         return template.subform_by_id(id).map_err(Named::Class);
     }
     match scope.resolve(target) {
@@ -180,7 +195,12 @@ enum Named {
 
 /// Adds the instance of the subform `subform` and what it holds to `nodes`, numbered from
 /// `offset`; `false` where the merge's own bound left no room for all of it.
-fn build(template: &Template, subform: usize, nodes: &mut Vec<FormNode>, offset: usize) -> bool {
+fn build(
+    template: &Template,
+    subform: usize,
+    (nodes, text): (&mut Vec<FormNode>, &mut usize),
+    offset: usize,
+) -> bool {
     // An explicit stack of (template container, parent's index in `nodes`, instance number, the
     // instances asked for), in document order, so that a deep leader costs a vector and not the
     // call stack. One entry stands for every instance still to be made of its container: a
@@ -194,7 +214,8 @@ fn build(template: &Template, subform: usize, nodes: &mut Vec<FormNode>, offset:
         let Some(container) = template.get(at) else {
             continue;
         };
-        if nodes.len() >= MAX_FORM_NODES {
+        *text = text.saturating_add(container.default.as_ref().map_or(0, String::len));
+        if nodes.len() >= MAX_FORM_NODES || *text > MAX_FORM_TEXT {
             // A resource bound (principle 3), the merge's own: what does not fit is not made,
             // and the caller says so.
             return false;

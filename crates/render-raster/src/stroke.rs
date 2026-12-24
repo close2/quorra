@@ -191,12 +191,10 @@ pub(crate) fn encode(
     // substituted dot carries part of its coverage in its alpha, which a knockout would read as
     // shape; and a stroke that is itself an element of §11.4.6's knockout group cannot be a group,
     // whose shape a layer does not carry (`doc/adr/1295`).
-    let applied_once = !solid.is_empty()
-        && !dots.is_empty()
-        && coverage >= 1.0
-        && body_coverage >= 1.0
-        && !enc.knockout_element()
-        && !composites_as_one(paint, blend);
+    let both_whole =
+        !solid.is_empty() && !dots.is_empty() && coverage >= 1.0 && body_coverage >= 1.0;
+    let once_as_drawn = mask.is_none() && composites_as_one(paint, blend);
+    let applied_once = both_whole && !enc.knockout_element() && !once_as_drawn;
     if applied_once {
         enc.one_object(builder, (clip, mask, blend), |enc, builder| {
             draw_marks(enc, builder, &marks, (None, None, BlendMode::Normal))
@@ -336,7 +334,8 @@ impl MeasuredBodies {
 
 /// Whether drawing a stroke's portions one after another composites them exactly as drawing their
 /// union once would: an opaque colour under the Normal blend, for which `(1 − a)(1 − b)` of the
-/// backdrop survives either way (ADR 3006).
+/// backdrop survives either way (ADR 3006). Asked of a stroke no soft mask is in force over: a
+/// mask's value makes the opaque colour a translucent one (ADR 9879).
 fn composites_as_one(paint: &Paint, blend: BlendMode) -> bool {
     blend == BlendMode::Normal && matches!(paint, Paint::Solid(colour) if colour.a >= 1.0)
 }

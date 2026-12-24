@@ -87,7 +87,11 @@ impl Carry {
         seen: &mut BTreeSet<ObjectId>,
         depth: usize,
     ) -> Result<Reach, Refusal> {
-        if depth >= MAX_DEPTH || !seen.insert(id) {
+        if depth >= MAX_DEPTH {
+            self.too_deep = self.too_deep.saturating_add(1);
+            return Ok(Reach::Nothing);
+        }
+        if !seen.insert(id) {
             return Ok(Reach::Nothing);
         }
         let (children, own_page, stated_page, identifier) = {
@@ -104,8 +108,8 @@ impl Carry {
             let stated = element.get("Pg").and_then(Object::as_reference);
             let own = stated.filter(|page| carried.contains_key(page));
             let children = children_of(document, &element);
-            let identifier = match element.get("ID") {
-                Some(Object::String(bytes)) => Some(Object::String(bytes.clone())),
+            let identifier = match document.get_key(&element, "ID") {
+                Object::String(bytes) => Some(Object::String(bytes)),
                 _ => None,
             };
             (children, own, stated, identifier)

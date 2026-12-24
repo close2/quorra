@@ -251,13 +251,14 @@ pub struct ThinDots {
 /// two draws, the rest first, and ISO 32000-2 §11.6.2 says "\[p]ortions of an object shall not be
 /// composited with one another". An opaque colour survives that — `(1 − a)(1 − b)` of the backdrop
 /// is left either way — and a translucent one is laid down twice, so there the answer is `None`
-/// wherever a dot's pixels meet the bounds of a stroked segment (ADR 9686).
+/// wherever a dot's pixels meet the bounds of a stroked segment (ADR 9686). `masked` says that a
+/// soft mask is in force, whose value makes any colour a translucent one (ADR 9879).
 #[must_use]
 pub fn thin_dots(
     path: &Path,
     stroke: &Stroke,
     paint: &Paint,
-    blend: BlendMode,
+    (blend, masked): (BlendMode, bool),
     to_device: Transform,
 ) -> Option<ThinDots> {
     if stroke.cap != LineCap::Round
@@ -298,7 +299,7 @@ pub fn thin_dots(
     if taken.windows(2).any(|pair| pair[0] == pair[1]) {
         return None;
     }
-    let opaque = matches!(paint, Paint::Solid(colour) if colour.a >= 1.0);
+    let opaque = !masked && matches!(paint, Paint::Solid(colour) if colour.a >= 1.0);
     if !opaque
         && let Some((_, pen)) = dots.first()
         && ink_may_meet(&rest, stroke, (pen.half_x, pen.half_y), to_device, &taken)
@@ -1140,8 +1141,8 @@ mod tests {
         path.push(PathCommand::LineTo(Point::new(5.5, 15.0)));
         path.push(PathCommand::MoveTo(Point::new(12.5, 9.5)));
         path.push(PathCommand::LineTo(Point::new(12.5, 9.5)));
-        let thin =
-            thin_dots(&path, &round, &black(), BlendMode::Normal, at).expect("two lone dots");
+        let thin = thin_dots(&path, &round, &black(), (BlendMode::Normal, false), at)
+            .expect("two lone dots");
         let centres: Vec<Point> = thin.dots.iter().map(|(centre, _)| *centre).collect();
         assert_eq!(centres, vec![Point::new(5.5, 9.5), Point::new(12.5, 9.5)]);
         assert!(thin.dots.iter().all(|(_, dot)| dot.from == dot.to));
@@ -1158,17 +1159,17 @@ mod tests {
         let mut shared = path.clone();
         shared.push(PathCommand::MoveTo(Point::new(12.9, 9.5)));
         shared.push(PathCommand::Close);
-        assert!(thin_dots(&shared, &round, &black(), BlendMode::Normal, at).is_none());
+        assert!(thin_dots(&shared, &round, &black(), (BlendMode::Normal, false), at).is_none());
         // A dot the kernel does not take — under a level everywhere — keeps the whole path out.
         let faint = stroke(0.02, LineCap::Round);
-        assert!(thin_dots(&path, &faint, &black(), BlendMode::Normal, at).is_none());
+        assert!(thin_dots(&path, &faint, &black(), (BlendMode::Normal, false), at).is_none());
         // A path of one subpath is `thin_segment`'s question, and other caps paint no dot at all.
         let mut lone = Path::new();
         lone.push(PathCommand::MoveTo(Point::new(5.5, 9.5)));
         lone.push(PathCommand::Close);
-        assert!(thin_dots(&lone, &round, &black(), BlendMode::Normal, at).is_none());
+        assert!(thin_dots(&lone, &round, &black(), (BlendMode::Normal, false), at).is_none());
         let butt = stroke(0.8, LineCap::Butt);
-        assert!(thin_dots(&path, &butt, &black(), BlendMode::Normal, at).is_none());
+        assert!(thin_dots(&path, &butt, &black(), (BlendMode::Normal, false), at).is_none());
     }
 
     /// ISO 32000-2 §11.6.2: a dot and the line it lies on are portions of one object, so under a
@@ -1188,7 +1189,7 @@ mod tests {
             path
         };
         let taken = |path: &Path, paint: &Paint| {
-            thin_dots(path, &round, paint, BlendMode::Normal, at).is_some()
+            thin_dots(path, &round, paint, (BlendMode::Normal, false), at).is_some()
         };
         assert!(!taken(&with_a_dot_at(30.0, 50.5), &half), "on the line");
         assert!(!taken(&with_a_dot_at(30.0, 51.2), &half), "beside it");

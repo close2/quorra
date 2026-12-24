@@ -108,6 +108,13 @@ use pdf_syntax::{Dictionary, Document, FileBytes, Object, ObjectId};
 /// bound is on a file built to make a reader work rather than on any real workflow.
 const MAX_SIGNATURES: usize = 1024;
 
+/// Most bytes the signatures read from one document hold between them.
+///
+/// Each of a dictionary's strings may be an object of its own that every other one names too, so
+/// [`MAX_SIGNATURES`] alone would let a file ask for a thousand times its size. The first
+/// signature is read whatever it holds, and [`signature_walk_was_cut`] says where one was left.
+const MAX_SIGNATURE_OCTETS: usize = 1 << 28;
+
 /// How deep §12.7.4.1's `/Kids` hierarchy is walked for signature fields.
 ///
 /// A guard on the call stack; [`signature_walk_was_cut`] says where a form is deeper.
@@ -1352,21 +1359,24 @@ impl Signature {
     /// same bytes, however many pairs state them.
     #[must_use]
     pub fn is_the_same_signature_as(&self, other: &Self) -> bool {
-        self.contents == other.contents && self.bytes_covered() == other.bytes_covered()
+        self.contents == other.contents
+            && covered_by(&self.byte_range) == covered_by(&other.byte_range)
     }
 
-    /// `/ByteRange` with pairs that adjoin written as one and empty pairs left out.
-    fn bytes_covered(&self) -> Vec<(u64, u64)> {
-        let mut covered: Vec<(u64, u64)> = Vec::new();
-        for &(start, size) in self.byte_range.iter().filter(|(_, size)| *size > 0) {
-            match covered.last_mut() {
-                Some((from, length)) if from.saturating_add(*length) == start => {
-                    *length = length.saturating_add(size);
-                }
-                _ => covered.push((start, size)),
-            }
-        }
-        covered
+    /// How many bytes of the file's own strings this holds.
+    fn octets(&self) -> usize {
+        let text = [
+            &self.name,
+            &self.signed_at,
+            &self.location,
+            &self.reason,
+            &self.contact,
+        ];
+        text.into_iter()
+            .flatten()
+            .map(String::len)
+            .chain(self.chain.iter().map(Vec::len))
+            .fold(self.contents.len(), usize::saturating_add)
     }
 
     /// Where the bytes this signature signed stop, measured against §12.8.1.
@@ -3482,6 +3492,11 @@ struct Collected {
     signatures: Vec<Signature>,
     /// The fields entered, each once.
     seen: std::collections::BTreeSet<ObjectId>,
+    /// The `/Kids` arrays of their own entered, each once below a signature field and once below
+    /// another: any number of fields may name one.
+    arrays: std::collections::BTreeSet<(ObjectId, bool)>,
+    /// How many bytes the file's own strings take in [`Self::signatures`].
+    octets: usize,
     /// Whether the form holds more than was walked.
     cut: bool,
 }
@@ -3502,7 +3517,7 @@ fn collect(
     {
         return;
     }
-    if found.signatures.len() >= MAX_SIGNATURES || depth > MAX_FIELD_DEPTH {
+    if found.signatures.len() >= MAX_SIGNATURES || found.octets > MAX_SIGNATURE_OCTETS {
         found.cut = true;
         return;
     }
@@ -3524,9 +3539,24 @@ fn collect(
         && let Some(value) = document.get_key(dict, "V").as_dict()
         && let Some(signature) = read(document, value)
     {
+        // Many dictionaries may name one string, and each signature holds its own copy.
+        found.octets = found.octets.saturating_add(signature.octets());
+        if found.octets > MAX_SIGNATURE_OCTETS && !found.signatures.is_empty() {
+            found.cut = true;
+            return;
+        }
         found.signatures.push(signature);
     }
     let kids = document.get_key(dict, "Kids");
+    if depth >= MAX_FIELD_DEPTH {
+        found.cut |= !kids.as_array().unwrap_or_default().is_empty();
+        return;
+    }
+    if let Some(Object::Reference(array)) = dict.get("Kids")
+        && !found.arrays.insert((*array, signs))
+    {
+        return;
+    }
     for kid in kids.as_array().unwrap_or_default() {
         collect(document, kid, signs, found, depth.saturating_add(1));
     }
@@ -3538,7 +3568,7 @@ fn collect(
 /// that has been prepared for a signature and not signed — the common shape in an unsigned form.
 #[must_use]
 pub fn read(document: &Document, dict: &Dictionary) -> Option<Signature> {
-    if dict.get("ByteRange").is_none() && dict.get("Contents").is_none() {
+    if !states_a_signature(dict) {
         return None;
     }
     let text = |key: &str| match document.get_key(dict, key) {
@@ -3573,6 +3603,11 @@ pub fn read(document: &Document, dict: &Dictionary) -> Option<Signature> {
         indirect_values: indirect_values(dict),
         reference_digests: reference_digests(document, dict),
     })
+}
+
+/// Whether [`read`] finds a signature in `dict`, asked without copying its value.
+fn states_a_signature(dict: &Dictionary) -> bool {
+    dict.get("ByteRange").is_some() || dict.get("Contents").is_some()
 }
 
 /// Which form fields an `/Action` and `/Fields` pair names — Table 236's, and Table 259's.
@@ -4018,7 +4053,7 @@ fn dictionary_of_signature(document: &Document, signature: &Signature) -> Option
     {
         return Some(dict);
     }
-    let hole = match signature.bytes_covered().first() {
+    let hole = match covered_by(&signature.byte_range).first() {
         Some(&(start, size)) => usize::try_from(start.saturating_add(size)).ok()?,
         None => return None,
     };
@@ -4066,15 +4101,57 @@ fn named_in_permissions(document: &Document) -> Vec<(Option<u32>, Dictionary)> {
         .collect()
 }
 
-/// Every signature `document` holds, in a field or in §12.8.6's permissions dictionary, with the
-/// object its dictionary is where it is one.
-pub(crate) fn held(document: &Document) -> Vec<(Option<u32>, Signature)> {
-    let mut out = Vec::new();
+/// What makes a signature that signature and no other ([`Signature::is_the_same_signature_as`]):
+/// its octets, and what they were taken over.
+///
+/// The octets are the document's own and are shared with it, so any number of fields and
+/// dictionaries that name one value cost no copy of it.
+#[derive(Debug)]
+pub(crate) struct Value {
+    /// Table 255's `/Contents`, never empty.
+    contents: std::sync::Arc<[u8]>,
+    /// Table 255's `/ByteRange`, as [`covered_by`] writes it.
+    covered: Vec<(u64, u64)>,
+    /// Whether the dictionary's `/Type` is §12.8.5's `DocTimeStamp`.
+    pub(crate) timestamp: bool,
+}
+
+impl Value {
+    /// The value a signature dictionary holds; `None` for one with no octets, which is a field
+    /// prepared for a signature.
+    pub(crate) fn of(document: &Document, dict: &Dictionary) -> Option<Self> {
+        let Object::String(contents) = document.get_key(dict, "Contents") else {
+            return None;
+        };
+        (!contents.is_empty()).then(|| Self {
+            contents,
+            covered: covered_by(&byte_range(document, dict)),
+            timestamp: document
+                .get_key(dict, "Type")
+                .as_name()
+                .is_some_and(|kind| kind.as_bytes() == b"DocTimeStamp"),
+        })
+    }
+
+    /// Whether `other` is this signature.
+    pub(crate) fn is(&self, other: &Self) -> bool {
+        self.covered == other.covered
+            && (std::sync::Arc::ptr_eq(&self.contents, &other.contents)
+                || self.contents == other.contents)
+    }
+}
+
+/// Every signature `document` holds, in a field or in §12.8.6's permissions dictionary, each once,
+/// and the objects their dictionaries are where they are objects.
+pub(crate) fn held(document: &Document) -> (Vec<Value>, std::collections::BTreeSet<u32>) {
+    let mut values: Vec<Value> = Vec::new();
+    let mut objects = std::collections::BTreeSet::new();
     let mut keep = |number: Option<u32>, dict: &Dictionary| {
-        if let Some(signature) = read(document, dict)
-            && !signature.contents.is_empty()
+        if let Some(value) = Value::of(document, dict)
+            && number.is_none_or(|number| objects.insert(number))
+            && !values.iter().any(|held| held.is(&value))
         {
-            out.push((number, signature));
+            values.push(value);
         }
     };
     for_each_signed_field(document, |field, dict| {
@@ -4084,7 +4161,7 @@ pub(crate) fn held(document: &Document) -> Vec<(Option<u32>, Signature)> {
     for (number, dict) in named_in_permissions(document) {
         keep(number, &dict);
     }
-    out
+    (values, objects)
 }
 
 /// Every signature field in this document that **has been signed**, as its field dictionary and
@@ -4126,7 +4203,7 @@ fn walk_signed_fields(
     visited: &mut usize,
     depth: usize,
 ) {
-    if *visited >= MAX_SIGNATURES || depth > MAX_FIELD_DEPTH {
+    if *visited >= MAX_SIGNATURES {
         return;
     }
     if let Some(id) = field.as_reference()
@@ -4139,10 +4216,20 @@ fn walk_signed_fields(
         return;
     };
     if let Some(value) = document.get_key(dict, "V").as_dict()
-        && read(document, value).is_some()
+        && states_a_signature(value)
     {
         *visited = visited.saturating_add(1);
         visit(dict, value);
+    }
+    if depth >= MAX_FIELD_DEPTH {
+        return;
+    }
+    // An array of its own that any number of fields name is entered for the first of them; an
+    // object number names one object, so it is no field entered before.
+    if let Some(&Object::Reference(array)) = dict.get("Kids")
+        && !seen.insert(array)
+    {
+        return;
     }
     if let Some(kids) = document
         .get_key(dict, "Kids")
@@ -4641,6 +4728,20 @@ fn byte_range(document: &Document, dict: &Dictionary) -> Vec<(u64, u64)> {
         .map(|[start, length]| Some((offset(start)?, offset(length)?)))
         .collect::<Option<Vec<_>>>()
         .unwrap_or_default()
+}
+
+/// A `/ByteRange` with pairs that adjoin written as one and empty pairs left out.
+fn covered_by(byte_range: &[(u64, u64)]) -> Vec<(u64, u64)> {
+    let mut covered: Vec<(u64, u64)> = Vec::new();
+    for &(start, size) in byte_range.iter().filter(|(_, size)| *size > 0) {
+        match covered.last_mut() {
+            Some((from, length)) if from.saturating_add(*length) == start => {
+                *length = length.saturating_add(size);
+            }
+            _ => covered.push((start, size)),
+        }
+    }
+    covered
 }
 
 /// Table 255's `/Cert`, "a byte string if the chain has only one entry" or an array of them.

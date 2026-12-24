@@ -724,38 +724,6 @@ pub(crate) struct Group<'a> {
     pub(crate) blending: Option<&'a pdf_render::GroupBlending>,
 }
 
-/// The buffer a transparency group's elements are drawn onto (ISO 32000-2 §11.4.4, §11.4.5).
-///
-/// Transparent for §11.4.5's isolated group, and a **copy of `pixmap`** for a non-isolated
-/// one, whose elements composite onto the group's own backdrop. Copied rather than aliased:
-/// the elements read it while they blend, and [`blend::interpolate`] reads the original
-/// again to put the two together.
-///
-/// A non-isolated group carries three guarantees from `pdf-model` — `Command::Group`'s
-/// `isolated` states them, and each is what makes §11.4.4's backdrop removal cancel against
-/// §11.3.3's re-compositing — and this is where they are checked rather than assumed.
-///
-/// # Only `band`'s rows are copied, and that is exact rather than approximate
-///
-/// The buffer still covers the whole surface, so the elements draw under the very transforms
-/// they draw under on the page — a buffer starting at another row would shift `tiny-skia`'s
-/// `y·sy + ty` into another binade, which is the departure ADR 0219 measured and this backend,
-/// being the oracle, does not take. But only the rows of the group's band — the rows its clip
-/// and mask admit — are copied into it, because no other row of the buffer can reach the page:
-/// every way [`CpuRasterizer::draw_group`] brings the buffer back reads exactly the band's
-/// rows, and every operation an element performs on a buffer pixel writes that pixel and no
-/// other, so a value outside the band cannot travel into it. A nested group repeats the same
-/// argument one level down, over its own band.
-///
-/// **The benchmark that justifies the crop**, per `CLAUDE.md`'s rule: `0423548.pdf`, the
-/// second-slowest document of a 65 944-document crawl of the web, states 132 non-isolated
-/// groups on one 1843 × 5103 page and paid **4.3 GB** of whole-surface copies for **82 MB**
-/// of band — 2.85 s of the 6.6 that remained after ADR 0271. With this crop, and the
-/// soft-mask banding that shipped beside it, `open_one` on that document — open, interpret,
-/// rasterise — went from **149.48 G instructions to 76.48 G**, an A/B of two binaries built
-/// in one sitting (ADR 0328). What it costs in readability is this paragraph and one block
-/// of slice arithmetic below.
-///
 /// The mask a group's blit still owes, after §8.5.4's intersection has been taken over
 /// `buffer`'s band where it could be.
 ///
@@ -991,6 +959,18 @@ fn put_window(
 /// drawn there change it pixel by pixel from what it held, nothing reads it into a pixel that is
 /// read back, and [`CpuRasterizer::draw_group`] composites back only the window. A fresh buffer is
 /// allocated zeroed, so an isolated group's needs nothing more.
+///
+/// Copied rather than aliased, because the elements read the backdrop while they blend and
+/// [`blend::interpolate`] reads the original again to put the two together. Only what is read back
+/// is copied, and that is exact: every operation an element performs on a buffer pixel writes that
+/// pixel and no other, so a value outside cannot travel in, and a nested group repeats the argument
+/// over its own band. The buffer itself still covers the whole surface, so the elements draw under
+/// the transforms they draw under on the page (ADR 0219). ADR 0328 measured the crop: 149.48 G
+/// instructions to 76.48 G to open and draw a page of 132 non-isolated groups.
+///
+/// A non-isolated group carries three guarantees from `pdf-model` — `Command::Group`'s `isolated`
+/// states them, and each is what makes §11.4.4's backdrop removal cancel against §11.3.3's
+/// re-compositing — and this is where they are checked rather than assumed.
 ///
 /// # Errors
 ///

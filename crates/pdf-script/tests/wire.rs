@@ -480,6 +480,7 @@ fn every_budget_comes_back_as_it_went() {
             asked: 5,
             ceiling: 4,
         },
+        Exceeded::Edits(4096),
     ] {
         let sent = Outcome {
             ending: Ending::Exceeded(exceeded),

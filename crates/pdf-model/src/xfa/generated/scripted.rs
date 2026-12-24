@@ -47,6 +47,7 @@
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::rc::Rc;
 
 use xfa_form::merge::FormDom;
@@ -184,8 +185,8 @@ struct ObjectText {
 /// The texts reached from the scripts asked about, each read once, and the calls between them.
 struct Reading<'t> {
     template: &'t Template,
-    /// Every script object, by its name, in the containers' order.
-    named: HashMap<&'t str, Vec<ObjectAt>>,
+    /// Every script object, by its name and its language, in the containers' order.
+    named: HashMap<(&'t str, &'t Language), Vec<ObjectAt>>,
     objects: HashMap<ObjectAt, Rc<ObjectText>>,
     /// The texts, the scripts asked about first, each function following once a call reaches it.
     texts: Vec<Text<'t>>,
@@ -193,15 +194,19 @@ struct Reading<'t> {
     functions: HashMap<(ObjectAt, Option<usize>), usize>,
     /// The bytes that may still be read.
     left: usize,
+    /// Whether a function was found past what may be read: the next is not looked for, since
+    /// finding where one ends is itself a look at the text (ADR 9892).
+    spent: bool,
 }
 
 impl<'t> Reading<'t> {
     fn new(template: &'t Template, left: usize) -> Self {
-        let mut named: HashMap<&str, Vec<ObjectAt>> = HashMap::new();
+        let mut named: HashMap<(&str, &Language), Vec<ObjectAt>> = HashMap::new();
         for at in 0..template.container_count() {
             let objects = template.get(at).map(|container| &container.script_objects);
             for (place, object) in objects.into_iter().flatten().enumerate() {
-                named.entry(&object.name).or_default().push((at, place));
+                let key = (object.name.as_str(), &object.script.language);
+                named.entry(key).or_default().push((at, place));
             }
         }
         Self {
@@ -211,6 +216,7 @@ impl<'t> Reading<'t> {
             texts: Vec::new(),
             functions: HashMap::new(),
             left,
+            spent: false,
         }
     }
 
@@ -270,6 +276,9 @@ impl<'t> Reading<'t> {
                 self.calls_of(&code, holder, &script.language, None)
             }
             Text::Function(object_at, declared) => {
+                if self.spent {
+                    return None;
+                }
                 let object = self.object(object_at)?;
                 let (holder, place) = object_at;
                 let language = &self
@@ -281,11 +290,16 @@ impl<'t> Reading<'t> {
                     .language;
                 // not a repair: an object that declares no function of the name is read whole,
                 //   which errs toward the producer's page (the module says so).
-                let body = declared
+                let whole = 0..object.code.len();
+                let within = declared
                     .and_then(|at| body(&object.code, at, language))
-                    .unwrap_or(&object.code);
-                self.charge(body.len())?;
-                self.calls_of(body, holder, language, Some(object_at))
+                    .unwrap_or(whole);
+                // What was looked at to find the body begins where the function is declared, which
+                // may be far in front of its brace.
+                let from = declared.map_or(within.start, |at| at.min(within.start));
+                self.spent = self.charge(within.end.saturating_sub(from)).is_none();
+                let text = object.code.get(within).filter(|_| !self.spent)?;
+                self.calls_of(text, holder, language, Some(object_at))
             }
         }
     }
@@ -376,13 +390,7 @@ impl<'t> Reading<'t> {
         language: &Language,
         qualified: bool,
     ) -> Option<ObjectAt> {
-        let speaks = |&&(at, place): &&ObjectAt| {
-            self.template
-                .get(at)
-                .and_then(|container| container.script_objects.get(place))
-                .is_some_and(|object| object.script.language == *language)
-        };
-        let named = self.named.get(name)?;
+        let named = self.named.get(&(name, language))?;
         let mut at = Some(from);
         // A parent chain is never longer than the containers the template holds.
         for _ in 0..=self.template.container_count() {
@@ -390,8 +398,7 @@ impl<'t> Reading<'t> {
                 break;
             };
             let first = named.partition_point(|&(holder, _)| holder < here);
-            let held = named.iter().skip(first);
-            if let Some(&found) = held.take_while(|&&(holder, _)| holder == here).find(speaks) {
+            if let Some(&found) = named.get(first).filter(|&&(holder, _)| holder == here) {
                 return Some(found);
             }
             at = self
@@ -399,7 +406,7 @@ impl<'t> Reading<'t> {
                 .get(here)
                 .and_then(|container| container.parent);
         }
-        named.iter().find(speaks).copied().filter(|_| qualified)
+        named.first().copied().filter(|_| qualified)
     }
 }
 
@@ -693,7 +700,8 @@ fn declarations(code: &str, language: &Language) -> HashMap<String, usize> {
 /// The body of the function [`declarations`] found at `declared` in `code`: JavaScript's to its
 /// matching brace, `FormCalc`'s to its `endfunc`. A body whose end is not found runs to the text's
 /// end, and a JavaScript declaration with no brace after it has none.
-fn body<'code>(code: &'code str, declared: usize, language: &Language) -> Option<&'code str> {
+fn body(code: &str, declared: usize, language: &Language) -> Option<Range<usize>> {
+    let of = |from: usize, to: usize| declared.saturating_add(from)..declared.saturating_add(to);
     let rest = code.get(declared..)?;
     match language {
         Language::JavaScript => {
@@ -705,19 +713,19 @@ fn body<'code>(code: &'code str, declared: usize, language: &Language) -> Option
                     b'}' => {
                         depth = depth.saturating_sub(1);
                         if depth == 0 {
-                            return rest.get(open..=offset);
+                            return Some(of(open, offset.saturating_add(1)));
                         }
                     }
                     _ => {}
                 }
             }
-            rest.get(open..)
+            Some(of(open, rest.len()))
         }
         Language::FormCalc => {
             let end = words(rest)
                 .find(|(_, word)| word.eq_ignore_ascii_case("endfunc"))
                 .map_or(rest.len(), |(at, _)| at);
-            rest.get(..end)
+            Some(of(0, end))
         }
         Language::Other(_) => None,
     }
@@ -866,7 +874,7 @@ mod tests {
     fn function_in<'code>(code: &'code str, name: &str, language: &Language) -> Option<&'code str> {
         let declared = declarations(code, language);
         let at = *declared.get(declared_name(name, language).as_ref())?;
-        body(code, at, language)
+        body(code, at, language).and_then(|within| code.get(within))
     }
 
     /// Whether `script`'s text, its comments removed, assigns to a property named `presence`.
@@ -1100,6 +1108,36 @@ mod tests {
         };
         assert_eq!(effects(1 << 10), [Effect::None, Effect::SetsPresence]);
         assert_eq!(effects(35), [Effect::Unread, Effect::SetsPresence]);
+    }
+
+    /// A function past what may be read ends the looking for functions, since each look is over the
+    /// text to where the function ends: twenty thousand declarations before one brace, all called,
+    /// are looked for within the bound (ADR 9892).
+    #[test]
+    fn functions_declared_far_before_their_brace_are_held_to_the_bound() {
+        let names = |write: &dyn Fn(usize) -> String| (0..20_000).map(write).collect::<String>();
+        let document = crate::xfa::generated::tests::form(
+            "",
+            &format!(
+                "<variables><script name=\"util\" contentType=\"application/x-javascript\">\
+                 {} {{ }}</script></variables>",
+                names(&|at| format!("function f{at} "))
+            ),
+        );
+        let (template, _, _) = merged_with_template(&document)
+            .expect("a form")
+            .expect("merged");
+        let calls = javascript(&names(&|at| format!("util.f{at}();")));
+        let mut reading = Reading::new(&template, 1 << 22);
+        let holder = reading
+            .named
+            .values()
+            .flatten()
+            .next()
+            .map(|&(holder, _)| holder)
+            .expect("the subform holding the object");
+        reading.texts.push(Text::Script(holder, &calls));
+        assert_eq!(reading.effects().first(), Some(&Effect::Unread));
     }
 
     /// Comment openings of one kind only are found in one pass over the text: each line of the

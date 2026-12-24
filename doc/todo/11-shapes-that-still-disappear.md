@@ -845,7 +845,8 @@ question was which converter, not how many calls.
   overlapping at a corner under both rules; `render-raster/examples/ink_ladder` reads
   `issue20232.pdf`, `issue6081.pdf` and `multiline.pdf` at their own 8× ink from 1× up. What is left
   is an overlap confined to pixels a path that is not an outline only partly covers, with no whole
-  winding of two in its row — bounded by the overlap's own area inside the pixel. Settling every
+  winding of two in its row — bounded by the overlap's own area inside the pixel under
+  the non-zero rule, and by twice it under even-odd, which owes the overlap no ink at all. Settling every
   mark's rows by ADR 1347's clusters would close it and was measured: ISO 32000-2's page 101
   +114%, `issue14415.pdf` seventeen times over. The walk itself is settled one cluster of a row at
   a time and cut only where strands meet (ADR 1347). Its cost is measured step by step, and the

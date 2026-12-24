@@ -145,8 +145,8 @@ use std::collections::BTreeMap;
 use pdf_model::Pages;
 use pdf_model::page_label::PageLabels;
 use pdf_model::page_tree_edit::{
-    Splice, SpliceError, ancestry, count_of, inheritance, kids_of, node_with, splice_into_tree,
-    state_defaults,
+    Splice, SpliceError, ancestry, count_of, inheritance, kids_of, node_with, slot_of,
+    splice_into_tree, state_defaults,
 };
 use pdf_model::pdfua::{self, Unshown};
 use pdf_model::xmp;
@@ -621,6 +621,46 @@ fn the_document_parts_survive(
     Ok(())
 }
 
+/// The nodes of the page tree rewritten without the entry at `at` of the nearest one's `/Kids`.
+///
+/// The nearest node loses the entry; every node above it loses one leaf. A node emptied by
+/// the removal leaves *its* own parent too, because §7.7.3.2's `/Kids` is "an array of
+/// indirect references to the immediate children of this node" and a node with no children
+/// is not one of them; the root is the one node that may be left holding nothing, and this
+/// verb refuses a document down to its last page before it can be.
+fn take_out(
+    document: &Document,
+    chain: &[ObjectId],
+    victim: ObjectId,
+    at: usize,
+    tree_root: Option<ObjectId>,
+    replacements: &mut BTreeMap<ObjectId, Object>,
+    freed: &mut Vec<ObjectId>,
+) {
+    let mut removing = Some(Object::Reference(victim));
+    for (height, node) in chain.iter().enumerate() {
+        let mut kids = kids_of(document, *node);
+        if let Some(reference) = removing.as_ref() {
+            let position = if height == 0 {
+                Some(at)
+            } else {
+                kids.iter().position(|kid| kid == reference)
+            };
+            if let Some(position) = position.filter(|position| *position < kids.len()) {
+                kids.remove(position);
+            }
+        }
+        let leaves = count_of(document, *node).saturating_sub(1);
+        if kids.is_empty() && Some(*node) != tree_root {
+            freed.push(*node);
+            removing = Some(Object::Reference(*node));
+            continue;
+        }
+        replacements.insert(*node, node_with(document, *node, kids, leaves));
+        removing = None;
+    }
+}
+
 /// One page taken out of §7.7.3.2's tree, as §7.5.6's update.
 fn delete_page(
     document: &Document,
@@ -639,20 +679,26 @@ fn delete_page(
     }
     let victim = page_id(document, at, page)?;
     let chain = ancestry(document, victim);
-    if chain.is_empty() {
-        return Err(Refusal::Assembly(format!(
-            "page {page} states no /Parent, and Table 31 makes it \"( Required; shall be an \
-             indirect reference )\", so this update cannot say which node to take it out of"
-        )));
-    }
     the_catalog_reaches(&catalog, &chain, page)?;
     the_document_parts_survive(document, &catalog, Some(victim), page)?;
+    let slot = match chain.first() {
+        Some(parent) => {
+            slot_of(document, *parent, victim, page.saturating_sub(1)).map_err(unplaced(page))?
+        }
+        None => return Err(unparented(page, "take it out of")),
+    };
 
     let tree_root = catalog.get("Pages").and_then(Object::as_reference);
 
     let mut replacements: BTreeMap<ObjectId, Object> = BTreeMap::new();
-    let graft = graft(document, None, Some(victim), at, report);
-    let grafted = graft.is_some();
+    // A page the tree still lists elsewhere keeps its object, so its structure and everything that
+    // names it stay true (ADR 9917).
+    let graft = if slot.elsewhere {
+        None
+    } else {
+        graft(document, None, Some(victim), at, report)
+    };
+    let grafted = slot.elsewhere || graft.is_some();
     // The carry carries nothing here: it is the numbering the rebuilt parent tree is given.
     let mut carry = Carry::new(document, document.xref().next_object_number());
     if let Some(graft) = graft {
@@ -672,36 +718,20 @@ fn delete_page(
         next = next.saturating_add(1);
         id
     };
-    let mut freed: Vec<ObjectId> = vec![victim];
-
-    // The nearest node loses the entry; every node above it loses one leaf. A node emptied by
-    // the removal leaves *its* own parent too, because §7.7.3.2's `/Kids` is "an array of
-    // indirect references to the immediate children of this node" and a node with no children
-    // is not one of them; the root is the one node that may be left holding nothing, and this
-    // verb refuses a document down to its last page before it can be.
-    let mut removing = Some(Object::Reference(victim));
-    for (height, node) in chain.iter().enumerate() {
-        let mut kids = kids_of(document, *node);
-        if let Some(reference) = removing.as_ref() {
-            if let Some(position) = kids.iter().position(|kid| kid == reference) {
-                kids.remove(position);
-            } else if height == 0 {
-                return Err(Refusal::Assembly(format!(
-                    "page {page} names object {} as its /Parent, and that node's /Kids does \
-                     not hold it",
-                    node.number
-                )));
-            }
-        }
-        let leaves = count_of(document, *node).saturating_sub(1);
-        if kids.is_empty() && Some(*node) != tree_root {
-            freed.push(*node);
-            removing = Some(Object::Reference(*node));
-            continue;
-        }
-        replacements.insert(*node, node_with(document, *node, kids, leaves));
-        removing = None;
+    let mut freed: Vec<ObjectId> = Vec::new();
+    if !slot.elsewhere {
+        freed.push(victim);
     }
+
+    take_out(
+        document,
+        &chain,
+        victim,
+        slot.at,
+        tree_root,
+        &mut replacements,
+        &mut freed,
+    );
     if !chain.iter().any(|node| replacements.contains_key(node)) {
         return Err(Refusal::Assembly(format!(
             "taking page {page} out would leave §7.7.3.2's tree with no node holding a page"
@@ -722,7 +752,11 @@ fn delete_page(
         &mut fresh,
         &mut replacements,
     );
-    answer_the_freed_page(document, victim, at, page, &mut replacements, report);
+    if slot.elsewhere {
+        report.warnings.push(still_listed(at, page, victim));
+    } else {
+        answer_the_freed_page(document, victim, at, page, &mut replacements, report);
+    }
     let because = unshown(
         document,
         None,
@@ -894,12 +928,13 @@ fn insert_pages(
         &chain,
         Splice {
             anchor,
+            index: neighbour.saturating_sub(1),
             before,
             placed: &placed,
         },
         &mut replacements,
     )
-    .map_err(not_a_kid(neighbour))?;
+    .map_err(unplaced(neighbour))?;
 
     let mut order: Vec<Placed> = (0..count).map(Placed::Own).collect();
     let block: Vec<Placed> = (0..carried_count).map(Placed::Carried).collect();
@@ -1013,6 +1048,30 @@ fn answer_the_freed_page(
     report.warnings.extend(referrers.warnings(at, page));
 }
 
+/// The refusal of a page that states no `/Parent`, for an edit that would `edit` a node.
+fn unparented(page: usize, edit: &str) -> Refusal {
+    Refusal::Assembly(format!(
+        "page {page} states no /Parent, and Table 31 makes it \"( Required; shall be an indirect \
+         reference )\", so this update cannot say which node to {edit}"
+    ))
+}
+
+/// The warning where a page taken out is an object the tree lists again: one of the two pages the
+/// file shows of it is gone, and the object stays for the other (ADR 9917).
+fn still_listed(at: usize, page: usize, victim: ObjectId) -> Warning {
+    Warning {
+        source: at,
+        page: Some(page),
+        detail: format!(
+            "this document's page tree lists page {page}'s object, {}, more than once, where \
+             §7.7.3.3 says \"[a] page tree shall not contain multiple indirect references to the \
+             same page object\": the one reference that is this page was taken out, and the object \
+             stays in the document for the others",
+            victim.number
+        ),
+    }
+}
+
 /// The warning a page taken out of the tree is given: §7.5.6 frees the object and keeps its bytes.
 fn left_in_the_file(at: usize, page: usize) -> Warning {
     Warning {
@@ -1072,12 +1131,10 @@ fn replace_page(
     the_document_parts_survive(document, &catalog, None, page)?;
     let chain = ancestry(document, victim);
     let Some(parent) = chain.first().copied() else {
-        return Err(Refusal::Assembly(format!(
-            "page {page} states no /Parent, and Table 31 makes it \"( Required; shall be an \
-             indirect reference )\", so this update cannot say which node to replace it in"
-        )));
+        return Err(unparented(page, "replace it in"));
     };
     the_catalog_reaches(&catalog, &chain, page)?;
+    let slot = slot_of(document, parent, victim, page.saturating_sub(1)).map_err(unplaced(page))?;
 
     let Carried {
         placed,
@@ -1089,7 +1146,8 @@ fn replace_page(
         document,
         (incoming, from),
         (&carried_ids(incoming, &there, from, carried_count)?, parent),
-        Some(victim),
+        // A page the tree still lists elsewhere keeps its structure (ADR 9917).
+        (!slot.elsewhere).then_some(victim),
         (page.saturating_sub(1), document.xref().next_object_number()),
         report,
     )?;
@@ -1103,17 +1161,10 @@ fn replace_page(
     };
 
     let mut kids = kids_of(document, parent);
-    let slot = kids
-        .iter()
-        .position(|kid| *kid == Object::Reference(victim))
-        .ok_or_else(|| {
-            Refusal::Assembly(format!(
-                "page {page} names object {} as its /Parent, and that node's /Kids does not \
-                 hold it",
-                parent.number
-            ))
-        })?;
-    kids.splice(slot..=slot, placed.iter().map(|id| Object::Reference(*id)));
+    kids.splice(
+        slot.at..=slot.at,
+        placed.iter().map(|id| Object::Reference(*id)),
+    );
     let moved = i64::try_from(carried_count)
         .unwrap_or(i64::MAX)
         .saturating_sub(1);
@@ -1154,9 +1205,15 @@ fn replace_page(
 
     report_losses(incoming, from, &stripped, grafted, report);
     report_recovered(incoming, from, carried_count, report);
-    answer_the_freed_page(document, victim, at, page, &mut replacements, report);
-    let because = unshown(document, Some(incoming), grafted, &REPLACED);
-    let (bytes, settlement) = written(document, replacements, because, &[victim], at)?;
+    let (freed, untagged): (&[ObjectId], &[Unshown]) = if slot.elsewhere {
+        report.warnings.push(still_listed(at, page, victim));
+        (&[], &[Unshown::PagesCarriedUntagged])
+    } else {
+        answer_the_freed_page(document, victim, at, page, &mut replacements, report);
+        (&[victim], &REPLACED)
+    };
+    let because = unshown(document, Some(incoming), grafted, untagged);
+    let (bytes, settlement) = written(document, replacements, because, freed, at)?;
     Ok((
         bytes,
         count.saturating_sub(1).saturating_add(carried_count),
@@ -2103,14 +2160,22 @@ pub(crate) fn validate(entry: &InfoEntry) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// The refusal where page `neighbour`, the page carried pages sit beside, is not among its own
-/// parent's `/Kids`.
-fn not_a_kid(neighbour: usize) -> impl FnOnce(SpliceError) -> Refusal {
-    move |SpliceError::NotAKid { parent }| {
-        Refusal::Assembly(format!(
-            "page {neighbour} names object {} as its /Parent, and that node's /Kids does not hold it",
-            parent.number
-        ))
+/// The refusal where the tree does not say where `page`, the page an edit is about or beside, is.
+fn unplaced(page: usize) -> impl FnOnce(SpliceError) -> Refusal {
+    move |error| {
+        Refusal::Assembly(match error {
+            SpliceError::NotAKid { parent } => format!(
+                "page {page} names object {} as its /Parent, and that node's /Kids does not hold it",
+                parent.number
+            ),
+            SpliceError::Shared { parent } => format!(
+                "page {page} is a page object this document's tree lists at more places than its \
+                 /Parent, object {}, does, where §7.7.3.3 says \"[a] page tree shall not contain \
+                 multiple indirect references to the same page object\", so this update cannot say \
+                 which of them to edit",
+                parent.number
+            ),
+        })
     }
 }
 

@@ -19,7 +19,8 @@
 //! ([`XrefTable::object_streams`]); entering their contents needs the filter chain and the
 //! decryption a table being built cannot have, so it is [`crate::Document`]'s second phase.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 
 use crate::error::{SyntaxError, SyntaxResult};
@@ -1297,6 +1298,16 @@ const MAX_XREF_SECTIONS: usize = 1024;
 /// ([`SyntaxError::LimitExceeded`] naming this constant), never read in part (ADR 3257).
 pub(crate) const MAX_XREF_ENTRIES: usize = 1 << 23;
 
+/// How many bytes the cross-reference streams of one chain may decode to between them.
+///
+/// [`MAX_XREF_ENTRIES`] counts entries in use, and a stream of free entries states none of those
+/// while it costs its decoding all the same: a few hundred kilobytes of them inflate to a
+/// gigabyte, and a chain has [`MAX_XREF_SECTIONS`] places to put one. So the bytes are counted
+/// too, and a chain past them is refused as one past the entries is. Every entry the other bound
+/// admits fits here at a hundred and twenty-eight bytes each, where Table 18's three fields are
+/// seven or so (ADR 9899).
+const MAX_XREF_BYTES: usize = 1 << 30;
+
 /// How far into the file a header is looked for.
 ///
 /// §7.5.2 puts it on the first line; files served through mail gateways acquire junk in front of
@@ -1524,8 +1535,10 @@ pub(crate) fn walk_revisions(file: &FileBytes, limits: Limits, mut each: impl Fn
         return;
     };
     let mut next = start.saturating_add(base);
-    let mut chain: Vec<(Section, Option<Section>)> = Vec::new();
-    let mut visited = std::collections::BTreeSet::new();
+    let mut chain: Vec<(Section, Option<Rc<Section>>)> = Vec::new();
+    let mut hybrids: BTreeMap<usize, Option<Rc<Section>>> = BTreeMap::new();
+    let mut decoded = 0_usize;
+    let mut visited = BTreeSet::new();
     // The same budget `read` keeps; a chain past it hands over the revisions before the cut and
     // no table of its own, since `read` has already refused the file by name.
     let mut budget = MAX_XREF_ENTRIES;
@@ -1537,6 +1550,10 @@ pub(crate) fn walk_revisions(file: &FileBytes, limits: Limits, mut each: impl Fn
         let Ok(Some(section)) = read_section(file, next, base, limits, budget, 0) else {
             break;
         };
+        decoded = decoded.saturating_add(section.entries.decoded());
+        if decoded > MAX_XREF_BYTES {
+            break;
+        }
         let section = section.filed();
         budget = budget.saturating_sub(section.entries.in_use_count());
         let hybrid = section
@@ -1547,10 +1564,20 @@ pub(crate) fn walk_revisions(file: &FileBytes, limits: Limits, mut each: impl Fn
             .and_then(Object::as_integer)
             .and_then(|value| usize::try_from(value).ok())
             .and_then(|at| {
-                read_section(file, at.saturating_add(base), base, limits, budget, 0).ok()
-            })
-            .flatten()
-            .map(Section::filed);
+                let at = at.saturating_add(base);
+                // One stream any number of sections name is read once.
+                hybrids
+                    .entry(at)
+                    .or_insert_with(|| {
+                        let read = read_section(file, at, base, limits, budget, 0).ok()??;
+                        decoded = decoded.saturating_add(read.entries.decoded());
+                        Some(Rc::new(read.filed()))
+                    })
+                    .clone()
+            });
+        if decoded > MAX_XREF_BYTES {
+            break;
+        }
         if let Some(hybrid) = &hybrid {
             budget = budget.saturating_sub(hybrid.entries.in_use_count());
         }
@@ -1737,7 +1764,7 @@ fn read_from_startxref(
     if searched {
         table.note(&repair::STARTXREF_SEARCHED, Site::WholeFile);
     }
-    let mut visited = std::collections::BTreeSet::new();
+    let mut visited = BTreeSet::new();
     // Every section goes to `table.sections` in read order — newest first, and a hybrid file's
     // `/XRefStm` between its own section and the older one it precedes — which is §7.5.6's
     // precedence for a lookup and the order `XrefTable::fill` files the chain in (ADR 7485).
@@ -1745,6 +1772,7 @@ fn read_from_startxref(
     let read_at = |at: usize, position: u32| {
         move |left: usize| read_section(file, at, base, limits, left, position)
     };
+    let mut hybrids = BTreeSet::new();
     // The decoded record bytes the sections kept, against `MAX_RETAINED_RECORD_BYTES`.
     let mut retained = 0_usize;
     // Each section's place in that order, which `fill` needs once free entries are runs.
@@ -1776,7 +1804,7 @@ fn read_from_startxref(
         table.note_section(&section, next);
         let trailer_unread = section.trailer_unread();
         read_position = read_position.saturating_add(1);
-        budget.charge(&section.entries);
+        budget.charge(&section.entries)?;
         named_and_unread = false;
         table.newest_section_classic.get_or_insert(section.classic);
         if let Some(record) = record.as_mut() {
@@ -1794,7 +1822,11 @@ fn read_from_startxref(
             .sections
             .push(section.entries.into_stated(&mut retained));
 
-        if let Some(hybrid) = hybrid_pointer(&mut table, &section.trailer, section.classic, next) {
+        // A stream a newer section named already was read there, and the newer statement stands
+        // for every number it gives; so it is read once however many sections name it.
+        if let Some(hybrid) = hybrid_pointer(&mut table, &section.trailer, section.classic, next)
+            .filter(|hybrid| hybrids.insert(*hybrid))
+        {
             let extra = budget.read(
                 &table.sections,
                 read_at(hybrid.saturating_add(base), read_position),
@@ -1808,7 +1840,7 @@ fn read_from_startxref(
             if let Some(extra) = extra {
                 table.note_section(&extra, hybrid.saturating_add(base));
                 read_position = read_position.saturating_add(1);
-                budget.charge(&extra.entries);
+                budget.charge(&extra.entries)?;
                 table.stated_past_size = table.stated_past_size.max(extra.past_size);
                 table.entries_lost = table.entries_lost.saturating_add(extra.lost);
                 table.unread.extend(extra.unread);
@@ -1895,6 +1927,8 @@ struct Budget {
     in_use: usize,
     /// How many sections, in read order, `in_use` covers.
     counted: usize,
+    /// How many bytes the streams read so far decoded to, against [`MAX_XREF_BYTES`].
+    decoded: usize,
 }
 
 impl Default for Budget {
@@ -1904,17 +1938,32 @@ impl Default for Budget {
             exact: true,
             in_use: 0,
             counted: 0,
+            decoded: 0,
         }
     }
 }
 
 impl Budget {
-    fn charge(&mut self, records: &Records) {
+    /// Takes the entries in use of `records` from what is left, and counts what it decoded to.
+    fn charge(&mut self, records: &Records) -> SyntaxResult<()> {
         let bound = records.in_use_bound();
         if matches!(records, Records::Stream(_)) && bound > 0 {
             self.exact = false;
         }
         self.left = self.left.saturating_sub(bound);
+        self.decode(records)
+    }
+
+    /// Counts what `records` decoded to, and refuses the chain that passes [`MAX_XREF_BYTES`].
+    fn decode(&mut self, records: &Records) -> SyntaxResult<()> {
+        self.decoded = self.decoded.saturating_add(records.decoded());
+        if self.decoded > MAX_XREF_BYTES {
+            return Err(SyntaxError::LimitExceeded {
+                at: 0,
+                limit: "MAX_XREF_BYTES",
+            });
+        }
+        Ok(())
     }
 
     /// Makes `left` exact, by counting the sections of `read_so_far` not yet counted.
@@ -2046,6 +2095,14 @@ impl Records {
         match self {
             Self::Classic(statements) => statements.clone(),
             Self::Stream(records) => records.filed(),
+        }
+    }
+
+    /// How many bytes a stream's data decoded to; a table's entries are read where they stand.
+    fn decoded(&self) -> usize {
+        match self {
+            Self::Classic(_) => 0,
+            Self::Stream(records) => records.data.len(),
         }
     }
 
@@ -3587,6 +3644,8 @@ fn scan_over(
     sections: &[usize],
 ) -> (XrefTable, Vec<(usize, usize)>) {
     let endstreams = crate::parser::EndstreamIndex::of(input);
+    let mut sections = sections.to_vec();
+    sections.sort_unstable();
     let mut stretches = Stretches::of(input);
     let mut candidates = Vec::new();
     for start in stretches.starts() {
@@ -3671,9 +3730,9 @@ fn scan_over(
             streams.remove(&candidate.number);
         }
         if let Some((from, end)) = candidate.data
-            && !sections
-                .iter()
-                .any(|&section| from <= section && section < end)
+            && sections
+                .get(sections.partition_point(|&section| section < from))
+                .is_none_or(|&section| section >= end)
         {
             data_until = end;
             stepped_over.push((from, end));
@@ -4069,6 +4128,88 @@ mod tests {
             "every section is within the entry budget, whose free records count for nothing"
         );
         RECORDS_READ.with(std::cell::Cell::get)
+    }
+
+    /// A file of `sections` classic tables chained by `/Prev`, each of whose trailers names the one
+    /// cross-reference stream of `records` free records.
+    fn tables_that_share_a_hybrid_stream(sections: usize, records: usize) -> FileBytes {
+        use std::io::Write as _;
+
+        let mut file = b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n".to_vec();
+        let hybrid = file.len();
+        write!(
+            file,
+            "2 0 obj\n<< /Type /XRef /Size {size} /Index [3 {records}] /W [1 0 0] \
+             /Length {records} >>\nstream\n",
+            size = records.saturating_add(3)
+        )
+        .expect("a Vec takes every write");
+        file.resize(file.len().saturating_add(records), 0);
+        file.extend_from_slice(b"\nendstream\nendobj\n");
+        let mut previous = String::new();
+        let mut at = 0;
+        for _ in 0..sections {
+            at = file.len();
+            write!(
+                file,
+                "xref\n1 1\n0000000009 00000 n \ntrailer\n\
+                 << /Size 2 /Root 1 0 R /XRefStm {hybrid} {previous}>>\n"
+            )
+            .expect("a Vec takes every write");
+            previous = format!("/Prev {at} ");
+        }
+        write!(file, "startxref\n{at}\n%%EOF\n").expect("a Vec takes every write");
+        FileBytes::from(file)
+    }
+
+    /// §7.5.8.4 has the reader look in the stream a hybrid table's `/XRefStm` names, and a chain
+    /// whose every table names one stream has it read once, by the open and by the walk of its
+    /// revisions; the records are free ones, which [`MAX_XREF_ENTRIES`] does not count.
+    #[test]
+    fn a_stream_every_table_of_a_chain_names_is_read_once() {
+        const TABLES: usize = 100;
+        const FREE: usize = 1000;
+        let file = tables_that_share_a_hybrid_stream(TABLES, FREE);
+        let table = read(&file, Limits::default()).expect("the chain is read");
+        assert_eq!(table.sections.len(), TABLES.saturating_add(1));
+
+        RECORDS_READ.with(|read| read.set(0));
+        let mut revisions = 0_usize;
+        walk_revisions(&file, Limits::default(), |_| {
+            revisions = revisions.saturating_add(1);
+        });
+        assert_eq!(revisions, TABLES);
+        let read = RECORDS_READ.with(std::cell::Cell::get);
+        assert!(
+            read <= FREE.saturating_mul(4),
+            "the walk read {read} records of a stream of {FREE}"
+        );
+    }
+
+    /// The decoded bytes of a chain's streams are counted together, and the stream that passes
+    /// [`MAX_XREF_BYTES`] refuses the chain by that name.
+    #[test]
+    fn a_chain_whose_streams_decode_past_the_bound_is_refused() {
+        let file = tables_that_share_a_hybrid_stream(1, 10);
+        let hybrid = b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n".len();
+        let section = read_section(&file, hybrid, 0, Limits::default(), MAX_XREF_ENTRIES, 0)
+            .expect("the stream reads")
+            .expect("it is a section");
+        assert_eq!(section.entries.decoded(), 10);
+        let mut budget = Budget {
+            decoded: MAX_XREF_BYTES.saturating_sub(10),
+            ..Budget::default()
+        };
+        budget
+            .decode(&section.entries)
+            .expect("the bound itself is admitted");
+        assert!(matches!(
+            budget.decode(&section.entries),
+            Err(SyntaxError::LimitExceeded {
+                limit: "MAX_XREF_BYTES",
+                ..
+            })
+        ));
     }
 
     /// Review 3170's C11: once the bound on a stream's records has spent the entry budget, the

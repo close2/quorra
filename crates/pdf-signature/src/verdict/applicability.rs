@@ -1002,6 +1002,7 @@ fn revocation_times<'i>(
     }
     let issuer_name = sequence(certificate.issuer);
     for response in &material.responses {
+        let answered = revocation::answered_about(issuers, response, material);
         for single in response
             .responses
             .iter()
@@ -1010,9 +1011,9 @@ fn revocation_times<'i>(
                 if issuers.is_empty() {
                     revocation::names_issuer(single, &issuer_name)
                 } else {
-                    issuers.iter().any(|subject| {
-                        revocation::answers_about(subject, response, single, material)
-                    })
+                    answered
+                        .iter()
+                        .any(|subject| revocation::names(single, subject))
                 }
             })
         {

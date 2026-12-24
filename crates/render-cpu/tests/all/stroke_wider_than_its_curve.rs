@@ -250,3 +250,44 @@ fn a_ring_the_stroker_draws_adds_to_the_pieces_whichever_way_it_runs() {
         );
     }
 }
+
+/// A folding stroke's pieces add wherever on the page they lie (ADR 9877): a small stretch the
+/// stroker draws beside a tight curve has the same ink nine thousand pixels along a magnified page
+/// as at its corner. §8.5.3.2's set does not know where the origin is, so the two are equal but for
+/// the coordinates' own rounding, which at 9 000 is a thousandth of a pixel.
+#[test]
+fn a_folding_stroke_has_the_same_ink_far_from_the_origin() {
+    let drawn_at = |across: f32, along: f32| {
+        let mut path = Path::new();
+        // Short straight stretches, each turning into a curve tighter than half the line.
+        for step in 0_u8..12 {
+            let (x, y) = (10.0 + 7.0 * f32::from(step), 50.0);
+            path.push(PathCommand::MoveTo(Point::new(across + x, along + y)));
+            path.push(PathCommand::LineTo(Point::new(
+                across + x + 0.6,
+                along + y + 0.3,
+            )));
+            path.push(PathCommand::CurveTo(
+                Point::new(across + x + 0.9, along + y + 0.45),
+                Point::new(across + x + 0.9, along + y + 0.75),
+                Point::new(across + x + 0.6, along + y + 0.9),
+            ));
+        }
+        let mut list = stroked(path, 1.4, (LineCap::Butt, LineJoin::Miter));
+        list.page_size = Size::new(across + PAGE, along + PAGE);
+        let page = TargetSpec::for_page(&list, 1.0, GENEROUS).expect("a valid target");
+        let shown = render_cpu::Shown {
+            left: page.width - 100,
+            top: 0,
+            width: 100,
+            height: 100,
+        };
+        let raster = CpuRasterizer::new()
+            .rasterize_window(&list, page, shown)
+            .expect("a stroke is supported");
+        ink(&raster)
+    };
+    let near = drawn_at(0.0, 0.0);
+    let far = drawn_at(9000.0, 8000.0);
+    assert!((near - far).abs() < 0.5, "{near:.2} near and {far:.2} far");
+}

@@ -224,8 +224,7 @@ pub(crate) fn fill_with_background(
 /// point lie on two blend circles at once. It is repeated rather than shared because a
 /// backend does not depend on its sibling; both are three lines over
 /// [`pdf_render::blend_parameter`]'s own arithmetic, which is where the clause is stated.
-#[must_use]
-pub(crate) fn is_a_cone(
+fn is_a_cone(
     start: pdf_render::Point,
     start_radius: f32,
     end: pdf_render::Point,
@@ -233,6 +232,30 @@ pub(crate) fn is_a_cone(
 ) -> bool {
     let (dx, dy, dr) = (end.x - start.x, end.y - start.y, end_radius - start_radius);
     dr.mul_add(-dr, dx.mul_add(dx, dy * dy)) > 0.0
+}
+
+/// The cone `shading` paints, or `None` where it is another kind or its circles make none
+/// ([`is_a_cone`]). One question for a fill and a stroke, so that both take one colour (ADR 9880).
+pub(crate) fn cone(shading: &Shading) -> Option<pdf_render::Radial<'_>> {
+    let ShadingKind::Radial {
+        start,
+        start_radius,
+        end,
+        end_radius,
+        ramp,
+        extend,
+    } = shading.kind.as_ref()
+    else {
+        return None;
+    };
+    is_a_cone(*start, *start_radius, *end, *end_radius).then_some(pdf_render::Radial {
+        start: *start,
+        start_radius: *start_radius,
+        end: *end,
+        end_radius: *end_radius,
+        ramp,
+        extend: *extend,
+    })
 }
 
 /// Draws a radial cone exactly into the current layer (ISO 32000-2 §8.7.4.5.4).

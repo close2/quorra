@@ -55,8 +55,8 @@ annotation-line-without-appearance.pdf p1	drawn	612x792	8a5fc7c24b45cc77	5ee8d4c
 annotation-line.pdf p1	drawn	596x842	307bd073556ca272	e578dd4f50cb2d8f	4f53cda18c2baa0c
 annotation-link-text-popup.pdf p1	drawn	596x842	25b385985c5ad7b6	c82c2fb2a94b60f6	4f53cda18c2baa0c
 annotation-polyline-polygon-without-appearance.pdf p1	drawn	596x842	07d41924f560d23b	d26cd997edb61d13	4f53cda18c2baa0c
-annotation-polyline-polygon.pdf p1	drawn	596x842	88082420da662f07	6fb14462187d2a70	4f53cda18c2baa0c
-annotation-square-circle-without-appearance.pdf p1	drawn	612x792	e8705be1552401d3	b809ab9a828501f3	4f53cda18c2baa0c
+annotation-polyline-polygon.pdf p1	drawn	596x842	88082420da662f07	6f82b3a094636a79	4f53cda18c2baa0c
+annotation-square-circle-without-appearance.pdf p1	drawn	612x792	e8705be1552401d3	a97f319470093f8d	4f53cda18c2baa0c
 annotation-square-circle.pdf p1	drawn	596x842	0d463afeffa5125b	c7794b668a36b33b	4f53cda18c2baa0c
 annotation-squiggly-without-appearance.pdf p1	drawn	612x792	7028a42b47582b19	5b994841ed140e58	4f53cda18c2baa0c
 annotation-squiggly.pdf p1	drawn	596x842	5eb4299172cad107	e3ca1d634a336555	4f53cda18c2baa0c
@@ -219,11 +219,11 @@ bug1606566.pdf p1	drawn	200x50	85bba7e59f97b49f	66f8453488865f40	4f53cda18c2baa0
 bug1627427_reduced.pdf p1	drawn	450x50	88cf72dd3f4faecb	5d4609b427eb5dff	4f53cda18c2baa0c
 bug1650302_reduced.pdf p1	drawn	143x52	9355e9d8410e74bc	63faa3bb7c30b4dd	4f53cda18c2baa0c
 bug1669097.pdf p1	drawn	371x142	d24c6a3ef28b09e9	f83d435fb9bd7fc7	4f53cda18c2baa0c
-bug1669099.pdf p1	drawn	596x842	683c85b431efe1a3	f2f8382a9daa14be	4f53cda18c2baa0c
+bug1669099.pdf p1	drawn	596x842	683c85b431efe1a3	d2f4fb31fcb067cc	4f53cda18c2baa0c
 bug1671312_ArialNarrow.pdf p1	drawn	200x50	18ef27cc580604c2	396a29b9f099c939	4f53cda18c2baa0c
 bug1671312_reduced.pdf p1	drawn	89x50	149ad6a5db9df7f3	74c28e3b4be040f5	4f53cda18c2baa0c
 bug1675139.pdf p1	drawn	612x792	ba3651a3ea93ea24	426502a3d0845748	4f53cda18c2baa0c
-bug1703683_page2_reduced.pdf p1	drawn	612x792	c01c501809fcdeb0	28c7f88a454893d1	4f53cda18c2baa0c
+bug1703683_page2_reduced.pdf p1	drawn	612x792	312a01d9a4181c06	28c7f88a454893d1	4f53cda18c2baa0c
 bug1708040.pdf p1	drawn	612x792	6cbbce27d8a04a47	39b4fbad182150a1	4f53cda18c2baa0c
 bug1708041.pdf p1	drawn	612x792	936607a35c455480	9ccd3b69b46737b8	4f53cda18c2baa0c
 bug1721218_reduced.pdf p1	drawn	612x792	93868be3c7083884	8c3ec12058126bf7	4f53cda18c2baa0c
@@ -330,7 +330,7 @@ colorspace_cos.pdf p1	drawn	276x276	24e6ea84ac183d1d	0639a76817542c33	4f53cda18c
 colorspace_sin.pdf p1	drawn	276x276	24e6ea84ac183d1d	0639a76817542c33	4f53cda18c2baa0c
 comments.pdf p1	drawn	612x792	ce9956e3dc5c3dc6	5e64df5b75a5aaf2	4f53cda18c2baa0c
 complex_ttf_font.pdf p1	drawn	595x842	38e9a4a7a5aafa54	3a6041d9d5c961e6	4f53cda18c2baa0c
-coons-allflags-withfunction.pdf p1	drawn	612x792	3ad384175e4ebc51	828983df303a7d57	4f53cda18c2baa0c
+coons-allflags-withfunction.pdf p1	drawn	612x792	b6f9c07d5bc6be92	828983df303a7d57	4f53cda18c2baa0c
 copy_paste_ligatures.pdf p1	drawn	143x15	325946b6cf92d15b	08b6d1960415dc9c	4f53cda18c2baa0c
 dates.pdf p1	drawn	612x792	7d8ff72ada6b30aa	67d3edc8391f1886	4f53cda18c2baa0c
 dates_save.pdf p1	drawn	612x792	2688c719e576cedf	37c3434590ba738d	4f53cda18c2baa0c
@@ -363,7 +363,7 @@ fraction-highlight.pdf p1	drawn	595x842	03e75c77e2ec3291	b84aa669c034201f	4f53cd
 franz.pdf p1	drawn	200x50	4d2f89e494b90d0f	3f5ce5cb4c6c8a7e	4f53cda18c2baa0c
 franz_2.pdf p1	drawn	200x50	743c848357944f62	5a2ad0ef7528a944	4f53cda18c2baa0c
 freeculture.pdf p1	drawn	490x735	b9509811337e513b	2e34bc4f4fc98ca7	4f53cda18c2baa0c
-freetext_no_appearance.pdf p1	drawn	612x792	7fe84d9750573c54	7503f49000afde7a	4f53cda18c2baa0c
+freetext_no_appearance.pdf p1	drawn	612x792	8c599fd832c751a5	72160738a026cf4d	4f53cda18c2baa0c
 freetexts.pdf p1	drawn	612x792	198063eccb57d0a8	2ae0bd938afc8583	4f53cda18c2baa0c
 french_diacritics.pdf p1	drawn	596x842	70a52acd2b6acf39	b2bde1e7bcbd2fef	4f53cda18c2baa0c
 function_based_shading.pdf p1	drawn	612x792	4db42f8caab939cf	b46646257e85f73f	4f53cda18c2baa0c
@@ -460,9 +460,9 @@ issue13316_reduced.pdf p1	drawn	200x50	e2ce7238a89a97ff	ec564febf92da314	df43125
 issue13325_reduced.pdf p1	drawn	596x842	8210dcfa10152d15	41e181ffd8eb0c9b	4f53cda18c2baa0c
 issue13343.pdf p1	drawn	200x50	326c603b0132f4d8	4fc5adb6eba9bdfe	4f53cda18c2baa0c
 issue13372.pdf p1	drawn	595x842	393af03727496a33	999e28d8c6a91c79	4f53cda18c2baa0c
-issue13447.pdf p1	drawn	612x792	dcf0db12449b1404	e268a2420d4c6bae	4f53cda18c2baa0c
+issue13447.pdf p1	drawn	612x792	dcf0db12449b1404	250c060db34d60a7	4f53cda18c2baa0c
 issue1350.pdf p1	drawn	612x492	6004dc911e55b0dd	e5c198b490c6bfb8	4f53cda18c2baa0c
-issue13520.pdf p1	drawn	209x90	0c028a384b4df9fb	67e8a7dce8d7c3af	4f53cda18c2baa0c
+issue13520.pdf p1	drawn	209x90	519b3e3f6a565f27	67e8a7dce8d7c3af	4f53cda18c2baa0c
 issue13561_reduced.pdf p1	drawn	596x842	df5e6364c3566620	d764f8564d3c54da	4f53cda18c2baa0c
 issue13916.pdf p1	drawn	596x82	991ced5e6e6d2ca6	8bf1f38987f04105	8f44f3b5709d3c3a
 issue13931.pdf p1	drawn	596x842	d2b9a2a82592ddfa	1d08e57395ae441b	4f53cda18c2baa0c
@@ -478,7 +478,7 @@ issue14267.pdf p1	drawn	612x792	5dff3922f8ab64ac	255c29f222ec54f6	4f53cda18c2baa
 issue14297.pdf p1	drawn	1191x842	caa70bf5214a6568	88dddbde55182d4b	4f53cda18c2baa0c
 issue14307.pdf p1	drawn	612x792	6beeb4aa02548962	ebbc37464c4e8fc4	4f53cda18c2baa0c
 issue14415.pdf p1	drawn	612x792	88ad3bb102d1200a	eb21db830d40e946	4f53cda18c2baa0c
-issue14438.pdf p1	drawn	612x792	64d2c6deb626f865	b55fb4bf93207953	4f53cda18c2baa0c
+issue14438.pdf p1	drawn	612x792	64d2c6deb626f865	878a7db1a20e7cee	4f53cda18c2baa0c
 issue14462_reduced.pdf p1	drawn	200x50	a17ef067c1aab97a	15544f04b7fd4d65	4f53cda18c2baa0c
 issue14497.pdf p1	drawn	3370x2384	8c87e215e6cabe69	bf6827f101844fe0	4f53cda18c2baa0c
 issue14502.pdf p1	drawn	612x792	a246e3088405121f	e20f5915762c6444	4f53cda18c2baa0c
@@ -502,7 +502,7 @@ issue15092.pdf p1	drawn	612x792	8a4abc578224fb4c	a45ce1304eb537a4	4f53cda18c2baa
 issue15096.pdf p1	drawn	612x792	1bb1a7a06733636b	7a43ff02eabae407	4f53cda18c2baa0c
 issue1512r.pdf p1	drawn	200x100	87e030f150dfd8d5	b51932a7a7687f76	4f53cda18c2baa0c
 issue15150.pdf p1	drawn	10x10	92266ced900d446d	3d7ad3e53f7baf66	4f53cda18c2baa0c
-issue15262.pdf p1	drawn	595x842	7c44bdfa5b4380d5	dc7dd1c416d21df6	4f53cda18c2baa0c
+issue15262.pdf p1	drawn	595x842	7c44bdfa5b4380d5	e89de3dd856f90b6	4f53cda18c2baa0c
 issue15340.pdf p1	drawn	596x842	7a53dfa9b8a8a06f	915a73bb4495ffdc	4f53cda18c2baa0c
 issue15367.pdf p1	drawn	596x842	dfba7de922f3d72a	f79e0eb2ea1fafa5	4f53cda18c2baa0c
 issue15372.pdf p1	drawn	596x842	3f85f1e69a831159	8b3c96ffdca2105b	4f53cda18c2baa0c
@@ -550,7 +550,7 @@ issue17069.pdf p1	drawn	612x792	7089ca7e78a51617	b948ae9865a2485c	4f53cda18c2baa
 issue17147.pdf p1	drawn	596x842	dc240bc4c35ccc58	9887cfa54bc26a66	4f53cda18c2baa0c
 issue17215.pdf p1	drawn	595x842	2b98ece2492ce99e	2ba329c72a4cb5a3	4f53cda18c2baa0c
 issue17333.pdf p1	drawn	100x100	e2ce7238a89a97ff	05a0bdd0e8947576	62862e40e2315dcd
-issue17492.pdf p1	drawn	595x842	5360e6a0c2d114fc	8d5884e8065ba3e1	4f53cda18c2baa0c
+issue17492.pdf p1	drawn	595x842	5360e6a0c2d114fc	feb8a96496b27732	4f53cda18c2baa0c
 issue17540.pdf p1	drawn	612x792	881f533eae0e9a66	acbf4d98e966186f	4f53cda18c2baa0c
 issue17554.pdf p1	drawn	612x792	5dff3922f8ab64ac	255c29f222ec54f6	c3521e2533684987
 issue17671.pdf p1	drawn	612x792	d458e5a6f2571b97	59c92cd753e2a10f	4f53cda18c2baa0c
@@ -583,7 +583,7 @@ issue18561.pdf p1	drawn	612x792	853f5c2091fd0738	0d860470c736b376	4f53cda18c2baa
 issue18645.pdf p1	drawn	420x298	59aa8345c9a9ea85	9be0abcf2f4e91c6	4f53cda18c2baa0c
 issue18693.pdf p1	drawn	80x106	39db4d564d6ac95a	4a9bfd734289ee4b	4f53cda18c2baa0c
 issue18694.pdf p1	drawn	596x842	4994382094358f7c	b14772b2d582d17e	4f53cda18c2baa0c
-issue18816.pdf p1	drawn	612x792	f6df8bc5269e7698	b4986de06f824983	4f53cda18c2baa0c
+issue18816.pdf p1	drawn	612x792	d8cd78dc1b81405d	b4986de06f824983	4f53cda18c2baa0c
 issue18823.pdf p1	drawn	223x191	80b766ad08c0c656	e496da53a4a0e7c7	4f53cda18c2baa0c
 issue18894.pdf p1	drawn	612x792	ce7ca8e457eb101c	c4f13799e7ee39a8	4f53cda18c2baa0c
 issue18911.pdf p1	drawn	612x792	1d9d736c6fe504eb	0057db11a3d98586	4f53cda18c2baa0c
@@ -909,7 +909,7 @@ pdfjs_wikipedia.pdf p1	drawn	612x792	79d3c678843c7062	504aef19d7b8388d	4f53cda18
 pdfjsbad1586.pdf p1	drawn	612x792	ea0a3994e43944e8	2a7174a33ebdc499	4f53cda18c2baa0c
 pdfkit_compressed.pdf p1	drawn	612x792	e08d65fb1a7d7921	c2e3dcf55da90927	4f53cda18c2baa0c
 pdkids.pdf p1	drawn	612x792	d25fbcf9f4c7c8dc	b784787a23302352	4f53cda18c2baa0c
-personwithdog.pdf p1	drawn	612x792	66799113f4dd235b	de2a2e3647dc14ef	4f53cda18c2baa0c
+personwithdog.pdf p1	drawn	612x792	d69fbb353909b707	de2a2e3647dc14ef	4f53cda18c2baa0c
 poppler-395-0-fuzzed.pdf p1	drawn	612x792	21768bec11441b6a	d9f1e50bebb765f0	60a434f8af78311e
 poppler-67295-0.pdf p1	drawn	612x792	381bc08e6a181eac	c8a7dc96ca038ad4	4f53cda18c2baa0c
 poppler-742-0-fuzzed.pdf p1	drawn	596x842	462d6fdbd534229c	14a29cde56480e7b	bee1b39a6a703cb4
@@ -926,7 +926,7 @@ pr20043.pdf p1	drawn	792x612	6c0b987c7dc97e06	b8f6aaffa4eef58d	4f53cda18c2baa0c
 pr4922.pdf p1	drawn	400x50	0e06d0d295d4b158	7a0c83b3498c2bd7	4f53cda18c2baa0c
 pr6531_1.pdf p1	drawn	576x390	9db43d1f012604ee	4efd4990cfdcc769	4f53cda18c2baa0c
 pr6531_2.pdf p1	drawn	612x792	8b75cad9bbec2f48	9258f8839b383615	4f53cda18c2baa0c
-pr7352.pdf p1	drawn	450x250	3816b7cef278ef43	856c171f179e6c5a	4f53cda18c2baa0c
+pr7352.pdf p1	drawn	450x250	3816b7cef278ef43	dc22f735c9e76547	4f53cda18c2baa0c
 prefilled_f1040.pdf p1	drawn	612x792	6d3fad6d749997e0	107dda0c1463f7b8	4f53cda18c2baa0c
 print_protection.pdf p1	drawn	612x792	ad6610d9aba1d7f4	e2dff306273a092b	4f53cda18c2baa0c
 quadpoints.pdf p1	drawn	596x842	d860b96cdb5086e0	39da7eb761fed6df	4f53cda18c2baa0c
@@ -957,7 +957,7 @@ stamps.pdf p1	drawn	612x792	ac70020de84bb8ef	d990f6c19f2ff9d5	4f53cda18c2baa0c
 standard_fonts.pdf p1	drawn	596x842	462eb5b15c390a30	b58eb3aafadb691c	4f53cda18c2baa0c
 structure_simple.pdf p1	drawn	612x792	5fc6495452a1e42f	be7d1537bba810fa	4f53cda18c2baa0c
 tagged_stamp.pdf p1	drawn	612x792	092087804c91b398	7ef9cba9d8923a2b	4f53cda18c2baa0c
-tensor-allflags-withfunction.pdf p1	drawn	612x792	8331e7b067455fd4	ca08bc2466cbde05	4f53cda18c2baa0c
+tensor-allflags-withfunction.pdf p1	drawn	612x792	729ba5409ced286e	ca08bc2466cbde05	4f53cda18c2baa0c
 text_clip_cff_cid.pdf p1	drawn	580x200	b6de12226174abc2	df801456e23ee529	4f53cda18c2baa0c
 text_field_own_canvas_calc.pdf p1	drawn	612x792	5dff3922f8ab64ac	8c38ce04cb286406	4f53cda18c2baa0c
 text_rise_eol_bug.pdf p1	drawn	612x792	308bc610b09e8531	1d2d0da2ff4d61fc	4f53cda18c2baa0c

@@ -547,7 +547,6 @@ impl Interpreter<'_> {
         });
     }
 
-    /// Runs one appearance stream, clipped to its `/BBox`.
     /// Draws §12.5.6.19's `/H` mark over a pressed annotation.
     ///
     /// The clause states the effect arithmetically — "colour values shall be transformed by the
@@ -664,6 +663,7 @@ impl Interpreter<'_> {
         blend_mode(name.as_bytes())
     }
 
+    /// Runs one appearance stream, clipped to its `/BBox`.
     fn draw_appearance(
         &mut self,
         appearance: &crate::annotation::Appearance,

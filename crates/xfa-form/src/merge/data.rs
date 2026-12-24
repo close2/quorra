@@ -964,7 +964,7 @@ pub(crate) fn find_records(tree: &Tree, root: usize, rule: &RecordRule) -> (Vec<
 /// Whether a data element loads as a data group rather than a data value: an element holding
 /// elements and no character data, unless `xfa:dataNode` says otherwise (chapter 4 pages 137–
 /// 138 and 150). An empty element and one with mixed content are data values.
-fn element_is_group(tree: &Tree, at: usize) -> bool {
+pub(crate) fn element_is_group(tree: &Tree, at: usize) -> bool {
     let Some(element) = tree.get(at) else {
         return false;
     };

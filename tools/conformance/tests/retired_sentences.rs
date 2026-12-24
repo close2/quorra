@@ -263,7 +263,7 @@ const HELD: [(&str, usize); 148] = [
     ("crates/pdf-vfs-ffi/tests/the_kio_worker.rs", 3),
     ("crates/pdf-vfs/src/inventory.rs", 1),
     ("crates/render-cpu/src/image.rs", 1),
-    ("crates/render-cpu/src/mask_cache.rs", 2),
+    ("crates/render-cpu/src/mask_cache.rs", 1),
     ("crates/render-cpu/src/shading.rs", 1),
     ("crates/render-gpu/tests/headless_gpu.rs", 2),
     ("crates/render-raster/src/cache.rs", 1),

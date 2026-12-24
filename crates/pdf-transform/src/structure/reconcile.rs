@@ -1,7 +1,7 @@
 //! Table 354's root entries and Table 353's mark information, reconciled across the sources
 //! (the module comment of [`super`] gives the three namespaces' rules).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use pdf_syntax::object::{Dictionary, Name, Object};
 
@@ -155,8 +155,8 @@ impl Carry {
     /// map's is: in the default namespace the only things that name a structure type are an
     /// element's `/S` and the role map's own keys and values, so the set of names to rewrite is
     /// closed. A key is renamed where its mapping, read through the renames already made, differs
-    /// from the output's, which is repeated until nothing more changes: a key whose value names a
-    /// renamed type maps to something else now too.
+    /// from the output's, and each rename asks the keys whose value names the renamed type again:
+    /// they map to something else now too.
     fn read_role_map(
         &mut self,
         host: &mut dyn Host,
@@ -177,31 +177,7 @@ impl Carry {
                 .map(|(key, value)| (key.as_bytes().to_vec(), document.resolve(value)))
                 .collect::<Vec<(Vec<u8>, Object)>>()
         };
-        let mut renames: BTreeMap<Vec<u8>, Vec<u8>> = BTreeMap::new();
-        let mut taken: BTreeSet<Vec<u8>> = self.role_map.keys().cloned().collect();
-        taken.extend(pairs.iter().map(|(key, _)| key.clone()));
-        // Each round renames at least one key or ends, so it ends within one round per key.
-        for _ in 0..=pairs.len() {
-            let mut renamed_any = false;
-            for (key, value) in &pairs {
-                if renames.contains_key(key) {
-                    continue;
-                }
-                let differs = self
-                    .role_map
-                    .get(key)
-                    .is_some_and(|held| *held != renamed_value(value, &renames));
-                if differs {
-                    let fresh = crate::merge::free_key(key, &taken);
-                    taken.insert(fresh.clone());
-                    renames.insert(key.clone(), fresh);
-                    renamed_any = true;
-                }
-            }
-            if !renamed_any {
-                break;
-            }
-        }
+        let renames = types_to_rename(&self.role_map, &pairs);
         for (key, value) in pairs {
             let value = renamed_value(&value, &renames);
             let key = renames.get(&key).cloned().unwrap_or(key);
@@ -229,6 +205,43 @@ impl Carry {
             self.role_renames.insert(at, renames);
         }
     }
+}
+
+/// The types of `pairs`, one source's role map, that `held`, the output's, maps to something else,
+/// each with the free name it takes; and every type mapped to one of those, since the output's
+/// type of that name keeps the old one.
+///
+/// A key is asked again only when the type its value names was renamed, so a map costs its length
+/// however long a chain of types it states.
+fn types_to_rename(
+    held: &BTreeMap<Vec<u8>, Object>,
+    pairs: &[(Vec<u8>, Object)],
+) -> BTreeMap<Vec<u8>, Vec<u8>> {
+    let mut renames: BTreeMap<Vec<u8>, Vec<u8>> = BTreeMap::new();
+    let mut taken: BTreeSet<Vec<u8>> = held.keys().cloned().collect();
+    taken.extend(pairs.iter().map(|(key, _)| key.clone()));
+    let mut mapped_to: BTreeMap<&[u8], Vec<usize>> = BTreeMap::new();
+    for (index, (_, value)) in pairs.iter().enumerate() {
+        if let Some(name) = value.as_name() {
+            mapped_to.entry(name.as_bytes()).or_default().push(index);
+        }
+    }
+    let mut asked: VecDeque<usize> = (0..pairs.len()).collect();
+    while let Some((key, value)) = asked.pop_front().and_then(|index| pairs.get(index)) {
+        #[cfg(test)]
+        tests::ASKED.with(|count| count.set(count.get().saturating_add(1)));
+        let differs = !renames.contains_key(key)
+            && held
+                .get(key)
+                .is_some_and(|held| *held != renamed_value(value, &renames));
+        if differs {
+            let fresh = crate::merge::free_key(key, &taken);
+            taken.insert(fresh.clone());
+            renames.insert(key.clone(), fresh);
+            asked.extend(mapped_to.get(key.as_slice()).into_iter().flatten());
+        }
+    }
+    renames
 }
 
 /// A role map value with the renamed types it names rewritten: §14.7.3 makes each value a single
@@ -263,17 +276,25 @@ impl Carry {
                 .map(|(key, value)| (key.as_bytes().to_vec(), document.resolve(value)))
                 .collect::<Vec<(Vec<u8>, Object)>>()
         };
+        let mut taken: BTreeSet<Vec<u8>> = self.class_map.keys().cloned().collect();
+        taken.extend(pairs.iter().map(|(key, _)| key.clone()));
         for (key, value) in pairs {
             // §14.7.6.2 attaches a class's attributes to the element that names it, so a
             // class two sources define differently is renamed rather than merged, and every
-            // carried element's `/C` follows the rename.
-            if self.class_map.get(&key).is_some_and(|held| *held == value) {
+            // carried element's `/C` follows the rename. The two are compared as the output has
+            // them: an attribute may be a reference, and one number names another object in each
+            // source.
+            let carried = host.carry_value(at, &value);
+            if self
+                .class_map
+                .get(&key)
+                .is_some_and(|held| *held == carried)
+            {
                 continue;
             }
-            let carried = host.carry_value(at, &value);
             if self.class_map.contains_key(&key) {
-                let taken: BTreeSet<Vec<u8>> = self.class_map.keys().cloned().collect();
                 let renamed = crate::merge::free_key(&key, &taken);
+                taken.insert(renamed.clone());
                 warnings.push(Warning {
                     source: source_of(at),
                     page: None,
@@ -294,5 +315,53 @@ impl Carry {
                 self.class_map.insert(key, carried);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use pdf_syntax::object::{Name, Object};
+
+    use super::types_to_rename;
+
+    thread_local! {
+        /// How many keys this thread has compared with the output's.
+        pub(super) static ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// §14.7.3 maps each type to the next, and only the last of a chain differs between the two
+    /// maps: every type of the chain is renamed, since each is mapped to one that was, and each is
+    /// asked about twice at most.
+    #[test]
+    fn a_chain_of_types_is_renamed_at_the_cost_of_its_length() {
+        const TYPES: usize = 2_000;
+        let chain = |last: &str| -> Vec<(Vec<u8>, Object)> {
+            (0..TYPES)
+                .map(|at| {
+                    let next = if at + 1 == TYPES {
+                        last.to_owned()
+                    } else {
+                        format!("T{:05}", at + 1)
+                    };
+                    (
+                        format!("T{at:05}").into_bytes(),
+                        Object::Name(Name::new(next.as_bytes())),
+                    )
+                })
+                .collect()
+        };
+        let held: BTreeMap<Vec<u8>, Object> = chain("P").into_iter().collect();
+        assert!(types_to_rename(&held, &chain("P")).is_empty());
+        ASKED.with(|count| count.set(0));
+        let renames = types_to_rename(&held, &chain("H1"));
+        assert_eq!(renames.len(), TYPES);
+        assert_eq!(
+            renames.get(&b"T00000"[..]),
+            Some(&b"T00000 (2)".to_vec()),
+            "the first of the chain is mapped to a renamed type too"
+        );
+        assert!(ASKED.with(std::cell::Cell::get) <= 2 * TYPES);
     }
 }

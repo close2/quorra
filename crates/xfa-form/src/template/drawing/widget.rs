@@ -16,6 +16,8 @@
 //! An omitted property takes its default (page 598), the value page 597 says the grammar
 //! underlines, which each grammar read here lists first.
 
+use std::sync::Arc;
+
 use crate::xml::{Element, Tree};
 
 use super::super::Noted;
@@ -235,13 +237,15 @@ pub struct ImageContent {
     pub aspect: Aspect,
     /// `contentType`, as written: the MIME type of the image data, which page 751 lets the
     /// application override on examining the data.
-    pub content_type: Option<String>,
+    pub content_type: Option<Arc<str>>,
     /// `href`: a reference to an external image, which takes priority over the content (page 750).
-    pub href: Option<String>,
+    pub href: Option<Arc<str>>,
     /// `transferEncoding`.
     pub transfer: Transfer,
-    /// The content: the image data, encoded by [`Self::transfer`]; empty where it holds none.
-    pub data: String,
+    /// The content: the image data, encoded by [`Self::transfer`]; empty where it holds none. It
+    /// and the two strings above are shared, since every instance of the object shows the same
+    /// image (ADR 9891).
+    pub data: Arc<str>,
 }
 
 impl ImageContent {
@@ -260,7 +264,7 @@ impl ImageContent {
                 .attribute(name)
                 .map(str::trim)
                 .filter(|value| !value.is_empty())
-                .map(str::to_owned)
+                .map(Arc::from)
         };
         Self {
             aspect: keyword(
@@ -287,7 +291,7 @@ impl ImageContent {
                 ],
                 noted,
             ),
-            data: image.text.clone(),
+            data: image.text.as_str().into(),
         }
     }
 }

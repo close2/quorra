@@ -6,6 +6,7 @@
 //! are walked first, and the objects each leads to are then followed back to it.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use pdf_syntax::{Dictionary, Document, Object, ObjectId};
 
@@ -25,6 +26,14 @@ const MAX_FORM_FIELDS: usize = 8192;
 /// PDF processor shall not limit the range of inheritance for field dictionaries". A deeper field
 /// is a cut, said as [`MAX_FORM_FIELDS`]'s is.
 const MAX_FORM_DEPTH: usize = 32;
+
+/// How many bytes the names of both states' fields hold between them.
+///
+/// §12.7.4.2 forms a name "by appending the child field's partial name to the parent's fully
+/// qualified name", so every field below one with a long `/T` holds that length again, and a file
+/// could ask for [`MAX_FORM_FIELDS`] times its size. More than this is a cut too: a thousand bytes
+/// for each of the fields that are walked.
+const MAX_NAMES: usize = MAX_FORM_FIELDS << 10;
 
 /// Table 226's inheritable entries, and Table 228's and Table 232's: what a field takes from the
 /// field above it where it states none of its own.
@@ -57,6 +66,8 @@ pub(super) struct Form {
     /// Fields of the signed revision the current one no longer holds, or no longer shows, by
     /// object number; 0 stands for one that was no object.
     pub(super) lost: BTreeMap<u32, BTreeSet<usize>>,
+    /// How many bytes [`Self::fields`]' names hold.
+    named: usize,
     /// Whether either state's form holds more than was walked.
     pub(super) cut: bool,
     /// What the fields of each state lead to, where an object that is no field changed.
@@ -228,7 +239,7 @@ impl Form {
         if id.is_some_and(|id| walked.seen.contains(&id)) {
             return;
         }
-        if depth > MAX_FORM_DEPTH || walked.fields >= MAX_FORM_FIELDS {
+        if walked.fields >= MAX_FORM_FIELDS || self.named > MAX_NAMES {
             self.cut = true;
             return;
         }
@@ -240,6 +251,16 @@ impl Form {
             Object::String(bytes) => Some(pdf_syntax::text_string(&bytes)),
             _ => None,
         };
+        // Counted before the name is made, which for one field is no longer than the file.
+        let lengths = [
+            inherited.map_or(0, str::len),
+            partial.as_ref().map_or(0, String::len),
+        ];
+        self.named = lengths.into_iter().fold(self.named, usize::saturating_add);
+        if self.named > MAX_NAMES {
+            self.cut = true;
+            return;
+        }
         let name = match (inherited, partial) {
             (Some(prefix), Some(partial)) => Some(format!("{prefix}.{partial}")),
             (None, Some(partial)) => Some(partial),
@@ -261,8 +282,29 @@ impl Form {
             under: under.clone(),
             direct: id.is_none().then(|| dict.clone()),
         });
-        let below = document.get_key(dict, "Kids");
+        let array = dict.get("Kids").and_then(Object::as_reference);
+        let below = match array.and_then(|array| walked.arrays.get(&array)) {
+            Some(written_there) => Object::Array(written_there.clone()),
+            None => document.get_key(dict, "Kids"),
+        };
+        if depth >= MAX_FORM_DEPTH {
+            self.cut |= !below.as_array().unwrap_or_default().is_empty();
+            return;
+        }
+        // An array of its own that any number of fields name: the fields it names were entered
+        // for the first of them, and those written inside it belong to each.
+        if let Some(array) = array
+            && let Object::Array(kids) = &below
+        {
+            walked.arrays.entry(array).or_insert_with(|| {
+                kids.iter()
+                    .filter(|kid| kid.as_reference().is_none())
+                    .cloned()
+                    .collect()
+            });
+        }
         for kid in below.as_array().unwrap_or_default() {
+            steps::step();
             self.field(
                 document,
                 kid,
@@ -323,7 +365,9 @@ impl Parts {
 struct Walked {
     /// The field objects entered, so that a tree naming one twice enters it once.
     seen: BTreeSet<ObjectId>,
-    /// Their numbers.
+    /// The `/Kids` arrays of their own entered, each with what it holds that is no reference.
+    arrays: BTreeMap<ObjectId, Arc<[Object]>>,
+    /// The numbers of the field objects entered.
     numbers: BTreeSet<u32>,
     /// How many fields and widgets, direct ones included.
     fields: usize,

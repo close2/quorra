@@ -157,29 +157,6 @@ impl ProcessTints {
     }
 }
 
-/// Whether §11.7.4.3's last paragraph asks for an implicit group around an object whose parts
-/// are painted under `parts`.
-///
-/// > If the current blend mode is any mode other than Normal when invoking this special
-/// > overprinting blend mode, the object being painted shall be implicitly treated as if it
-/// > were defined in a non-isolated, non-knockout transparency group, and painted using the
-/// > this special blend mode. The group's results shall then be painted using the current
-/// > blend mode in the graphics state.
-///
-/// The special mode being *invoked* is what a part carrying it says, and
-/// [`Interpreter::special_overprint`] hands one out only where the group can be built, so a
-/// caller reading this needs no second condition.
-///
-/// `parts` is by value and this is `#[inline]` so that a caller's own test of `state.blend` is
-/// all a page that states no overprint pays. Measured under callgrind on page 101 of ISO 32000-2
-/// interpreted fifty times, against the same build with §11.7.4's decisions and constructions
-/// planted away: taking the pair by **slice**, so that the array is built and the call made once
-/// per path-painting operator before anything is tested, cost **+4 879 021 instructions,
-/// 0.391%** of one interpretation. By value behind the caller's test it is part of the
-/// **+513 947, 0.041%** that everything but the per-glyph wrap point costs — which is ADR 1158's
-/// own order of magnitude for the two `overprint_blend` calls beside it.
-/// `Interpreter::wrap_in_the_implicit_group` carries the other figure and the whole.
-#[inline]
 /// The components of §10.8.3's simulated press a mark painted in `space` with overprinting is
 /// opaque for, on every plane of the device: §11.7.5.2's "\[a]n object is opaque for a given
 /// component only if overprinting yields the source colour (not the backdrop colour) for that
@@ -206,6 +183,29 @@ fn opaque_for(
     )))
 }
 
+/// Whether §11.7.4.3's last paragraph asks for an implicit group around an object whose parts
+/// are painted under `parts`.
+///
+/// > If the current blend mode is any mode other than Normal when invoking this special
+/// > overprinting blend mode, the object being painted shall be implicitly treated as if it
+/// > were defined in a non-isolated, non-knockout transparency group, and painted using the
+/// > this special blend mode. The group's results shall then be painted using the current
+/// > blend mode in the graphics state.
+///
+/// The special mode being *invoked* is what a part carrying it says, and
+/// [`Interpreter::special_overprint`] hands one out only where the group can be built, so a
+/// caller reading this needs no second condition.
+///
+/// `parts` is by value and this is `#[inline]` so that a caller's own test of `state.blend` is
+/// all a page that states no overprint pays. Measured under callgrind on page 101 of ISO 32000-2
+/// interpreted fifty times, against the same build with §11.7.4's decisions and constructions
+/// planted away: taking the pair by **slice**, so that the array is built and the call made once
+/// per path-painting operator before anything is tested, cost **+4 879 021 instructions,
+/// 0.391%** of one interpretation. By value behind the caller's test it is part of the
+/// **+513 947, 0.041%** that everything but the per-glyph wrap point costs — which is ADR 1158's
+/// own order of magnitude for the two `overprint_blend` calls beside it.
+/// `Interpreter::wrap_in_the_implicit_group` carries the other figure and the whole.
+#[inline]
 pub(super) fn implicit_group_owed(state: &GraphicsState, parts: [BlendMode; 2]) -> bool {
     state.blend != BlendMode::Normal
         && parts

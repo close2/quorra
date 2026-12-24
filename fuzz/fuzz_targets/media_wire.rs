@@ -126,7 +126,7 @@ fuzz_target!(|data: &[u8]| {
             }
         }
         5 => {
-            if let Ok(pcm) = decode_pcm(payload, units) {
+            if let Ok(pcm) = decode_pcm(payload, units, units.saturating_mul(4)) {
                 assert!(
                     pcm.concealed as usize <= units,
                     "more units concealed than sent"

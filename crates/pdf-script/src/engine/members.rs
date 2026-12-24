@@ -151,14 +151,12 @@ fn set_timer(arguments: &[JsValue], repeat: bool, context: &mut Context) -> JsRe
         context,
     )?;
     State::with(context, |record| {
-        if record.edits.len() < super::MAX_EDITS {
-            record.edits.push(ScriptEdit::Timer {
-                id,
-                script,
-                period,
-                repeat,
-            });
-        }
+        record.push_edit(ScriptEdit::Timer {
+            id,
+            script,
+            period,
+            repeat,
+        });
     });
     Ok(JsValue::from(object))
 }
@@ -184,9 +182,7 @@ fn clear_timer(_this: &JsValue, arguments: &[JsValue], context: &mut Context) ->
     };
     let id = u32::try_from(integral(id)).unwrap_or(u32::MAX);
     State::with(context, |record| {
-        if record.edits.len() < super::MAX_EDITS {
-            record.edits.push(ScriptEdit::ClearTimer { id });
-        }
+        record.push_edit(ScriptEdit::ClearTimer { id });
     });
     Ok(JsValue::undefined())
 }
@@ -202,9 +198,7 @@ fn beep(_this: &JsValue, arguments: &[JsValue], context: &mut Context) -> JsResu
         context,
     )?;
     State::with(context, |record| {
-        if record.edits.len() < super::MAX_EDITS {
-            record.edits.push(ScriptEdit::Beep { sound });
-        }
+        record.push_edit(ScriptEdit::Beep { sound });
     });
     Ok(JsValue::undefined())
 }

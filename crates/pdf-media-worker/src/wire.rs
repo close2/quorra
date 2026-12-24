@@ -439,15 +439,16 @@ pub fn decode_units(payload: &[u8]) -> Result<Vec<&[u8]>, WireError> {
 }
 
 /// A run reply's bytes: the version, the rate, the channels, the count of concealed units, the
-/// speakers' channel mask, then every sample as four bytes.
+/// speakers' channel mask, the frames of silence in front, then every sample as four bytes.
 #[must_use]
 pub fn encode_pcm(pcm: &crate::aac::Pcm) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(pcm.samples.len().saturating_mul(4).saturating_add(11));
+    let mut bytes = Vec::with_capacity(pcm.samples.len().saturating_mul(4).saturating_add(23));
     bytes.push(VERSION);
     bytes.extend_from_slice(&pcm.rate.to_le_bytes());
     bytes.extend_from_slice(&pcm.channels.to_le_bytes());
     bytes.extend_from_slice(&pcm.concealed.to_le_bytes());
     bytes.extend_from_slice(&pcm.speakers.to_le_bytes());
+    bytes.extend_from_slice(&pcm.before.to_le_bytes());
     for sample in &pcm.samples {
         bytes.extend_from_slice(&sample.to_le_bytes());
     }
@@ -456,19 +457,21 @@ pub fn encode_pcm(pcm: &crate::aac::Pcm) -> Vec<u8> {
 
 /// A run reply read back, checked against the run of `units` access units it answers: whole
 /// frames of 1 to [`crate::aac::MAX_CHANNELS`] channels, at most
-/// [`crate::aac::MAX_FRAMES_PER_UNIT`] a unit, no more units concealed than were sent, and a rate
-/// wherever there are samples.
+/// [`crate::aac::MAX_FRAMES_PER_UNIT`] a unit, no more units concealed than were sent, a rate
+/// wherever there are samples, and no more silence in front of them than the `sent` access units of
+/// the clip so far, this run's among them, could have been.
 ///
 /// # Errors
 ///
 /// [`WireError`], the refusal the host makes of the reply.
-pub fn decode_pcm(payload: &[u8], units: usize) -> Result<crate::aac::Pcm, WireError> {
+pub fn decode_pcm(payload: &[u8], units: usize, sent: usize) -> Result<crate::aac::Pcm, WireError> {
     let wrong = || WireError::WrongLength(format!("a run reply of {} bytes", payload.len()));
     let mut fields = Little(versioned(payload, "run reply")?);
     let rate = fields.u32().ok_or_else(wrong)?;
     let channels = fields.u16().ok_or_else(wrong)?;
     let concealed = fields.u32().ok_or_else(wrong)?;
     let speakers = fields.u32().ok_or_else(wrong)?;
+    let before = fields.u64().ok_or_else(wrong)?;
     let (words, remainder) = fields.0.as_chunks::<4>();
     let frames = words.len().checked_div(usize::from(channels));
     let most = units.saturating_mul(crate::aac::MAX_FRAMES_PER_UNIT);
@@ -482,11 +485,16 @@ pub fn decode_pcm(payload: &[u8], units: usize) -> Result<crate::aac::Pcm, WireE
         && rate <= crate::aac::MAX_RATE
         && (speakers == 0 || speakers.count_ones() == u32::from(channels))
         && (words.is_empty() || (channels != 0 && rate != 0));
-    let counted = usize::try_from(concealed).is_ok_and(|concealed| concealed <= units);
+    let silent = usize::try_from(before)
+        .is_ok_and(|before| before <= sent.saturating_mul(crate::aac::MAX_FRAMES_PER_UNIT));
+    let counted = usize::try_from(concealed).is_ok_and(|concealed| concealed <= units)
+        && silent
+        && (before == 0 || !words.is_empty());
     if !remainder.is_empty() || !(whole || words.is_empty()) || !formatted || !counted {
         return Err(WireError::Inconsistent(format!(
             "a run reply of {} samples in {channels} channel(s) at {rate} Hz with {concealed} \
-             concealed, for a run of {units} access units",
+             concealed and {before} frames of silence in front, for a run of {units} access units \
+             of {sent} sent",
             words.len()
         )));
     }
@@ -495,6 +503,7 @@ pub fn decode_pcm(payload: &[u8], units: usize) -> Result<crate::aac::Pcm, WireE
         channels,
         concealed,
         speakers,
+        before,
         samples: words.iter().map(|word| i32::from_le_bytes(*word)).collect(),
     })
 }
@@ -1527,26 +1536,36 @@ mod tests {
             channels: 2,
             concealed: 0,
             speakers: 0x3,
+            before: 0,
             samples: vec![0; 4_096],
         };
-        assert_eq!(decode_pcm(&encode_pcm(&pcm), 1), Ok(pcm.clone()));
+        assert_eq!(decode_pcm(&encode_pcm(&pcm), 1, 1), Ok(pcm.clone()));
         // Two units' worth of frames for one unit, an odd sample in stereo, and more concealed
         // than sent.
         let doubled = crate::aac::Pcm {
             samples: vec![0; 8_192],
             ..pcm.clone()
         };
-        assert!(decode_pcm(&encode_pcm(&doubled), 1).is_err());
+        assert!(decode_pcm(&encode_pcm(&doubled), 1, 1).is_err());
         let odd = crate::aac::Pcm {
             samples: vec![0; 3],
             ..pcm.clone()
         };
-        assert!(decode_pcm(&encode_pcm(&odd), 1).is_err());
+        assert!(decode_pcm(&encode_pcm(&odd), 1, 1).is_err());
         let concealed = crate::aac::Pcm {
             concealed: 2,
             ..pcm
         };
-        assert!(decode_pcm(&encode_pcm(&concealed), 1).is_err());
+        assert!(decode_pcm(&encode_pcm(&concealed), 1, 1).is_err());
+        // The silence of three units refused in earlier runs, which this run's one unit follows;
+        // and more than every unit sent could have been.
+        let after = crate::aac::Pcm {
+            before: 3 * 1024,
+            concealed: 0,
+            ..concealed
+        };
+        assert_eq!(decode_pcm(&encode_pcm(&after), 1, 4), Ok(after.clone()));
+        assert!(decode_pcm(&encode_pcm(&after), 1, 1).is_err());
     }
 
     /// Review 2385's W10: a rate past what a decoder puts out, and a speaker mask that names other
@@ -1558,24 +1577,25 @@ mod tests {
             channels: 2,
             concealed: 0,
             speakers: 0x3,
+            before: 0,
             samples: vec![0; 4],
         };
         let fast = crate::aac::Pcm {
             rate: 4_000_000_000,
             ..pcm.clone()
         };
-        assert!(decode_pcm(&encode_pcm(&fast), 1).is_err());
+        assert!(decode_pcm(&encode_pcm(&fast), 1, 1).is_err());
         let highest = crate::aac::Pcm {
             rate: crate::aac::MAX_RATE,
             ..pcm.clone()
         };
-        assert!(decode_pcm(&encode_pcm(&highest), 1).is_ok());
+        assert!(decode_pcm(&encode_pcm(&highest), 1, 1).is_ok());
         let three = crate::aac::Pcm {
             speakers: 0x7,
             ..pcm.clone()
         };
-        assert!(decode_pcm(&encode_pcm(&three), 1).is_err());
+        assert!(decode_pcm(&encode_pcm(&three), 1, 1).is_err());
         let unstated = crate::aac::Pcm { speakers: 0, ..pcm };
-        assert!(decode_pcm(&encode_pcm(&unstated), 1).is_ok());
+        assert!(decode_pcm(&encode_pcm(&unstated), 1, 1).is_ok());
     }
 }

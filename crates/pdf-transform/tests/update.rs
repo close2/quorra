@@ -1475,3 +1475,90 @@ fn a_certified_document_s_pages_may_be_put_into_another() {
         assert!(carried.is_ok(), "{edit:?}: {:?}", carried.err());
     }
 }
+
+/// Three pages of which the first two are one object, listed twice in one `/Kids`.
+///
+/// ISO 32000-2 §7.7.3.3 forbids the file ("A page tree shall not contain multiple indirect
+/// references to the same page object."), and the reader shows a page for each reference, so an edit
+/// of the second is an edit of the second reference (ADR 9917).
+fn listed_twice() -> Vec<u8> {
+    file_of(&[
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R 3 0 R 4 0 R] /Count 3 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 5 0 R \
+         /Resources << /Font << /F1 7 0 R >> >> >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 6 0 R \
+         /Resources << /Font << /F1 7 0 R >> >> >>",
+        "<< /Length 40 >>\nstream\nBT /F1 12 Tf 20 100 Td (TWICE) Tj ET     \nendstream",
+        "<< /Length 40 >>\nstream\nBT /F1 12 Tf 20 100 Td (ONCE) Tj ET      \nendstream",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ])
+}
+
+/// Review 3254, C02: an edit of one of two listings of a page leaves the other.
+#[test]
+fn an_edit_of_a_page_listed_twice_is_of_one_listing() {
+    let source = listed_twice();
+    assert_eq!(every_text(&source), ["TWICE", "TWICE", "ONCE"]);
+    for page in [1, 2] {
+        let (updated, warnings) = amend(&source, Edit::DeletePage { page }, None).expect("deleted");
+        appended(&source, &updated);
+        assert_eq!(every_text(&updated), ["TWICE", "ONCE"], "page {page}");
+        assert!(
+            warnings
+                .iter()
+                .any(|detail| detail.contains("more than once")),
+            "{warnings:?}"
+        );
+    }
+    let new = one_page_showing("NEW");
+    for (edit, expected) in [
+        (
+            Edit::InsertPages { from: 1, at: 2 },
+            ["TWICE", "NEW", "TWICE", "ONCE"].as_slice(),
+        ),
+        (
+            Edit::InsertPages { from: 1, at: 1 },
+            &["NEW", "TWICE", "TWICE", "ONCE"],
+        ),
+        (
+            Edit::ReplacePage { from: 1, page: 2 },
+            &["TWICE", "NEW", "ONCE"],
+        ),
+        (
+            Edit::ReplacePage { from: 1, page: 1 },
+            &["NEW", "TWICE", "ONCE"],
+        ),
+    ] {
+        let shown = format!("{edit:?}");
+        let (updated, _) = amend(&source, edit, Some(&new)).expect("edited");
+        assert_eq!(every_text(&updated), expected, "{shown}");
+    }
+}
+
+/// A page object two nodes of the tree hold names one of them as its `/Parent`, which says of one
+/// of the two pages only what an edit of it changes: the edit is refused by name (ADR 9917).
+#[test]
+fn an_edit_of_a_page_two_nodes_list_is_refused() {
+    let source = file_of(&[
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+        "<< /Type /Pages /Parent 2 0 R /Kids [5 0 R] /Count 1 >>",
+        "<< /Type /Pages /Parent 2 0 R /Kids [5 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 3 0 R /MediaBox [0 0 200 200] >>",
+    ]);
+    let new = one_page_showing("NEW");
+    for (edit, also) in [
+        (Edit::DeletePage { page: 2 }, None),
+        (Edit::InsertPages { from: 1, at: 2 }, Some(new.as_slice())),
+        (Edit::ReplacePage { from: 1, page: 2 }, Some(&new)),
+    ] {
+        let shown = format!("{edit:?}");
+        let refused = amend(&source, edit, also);
+        assert!(
+            matches!(&refused, Err(Refusal::Assembly(why)) if why.contains("lists at more places")),
+            "{shown}: {:?}",
+            refused.map(|(written, _)| written.len())
+        );
+    }
+}

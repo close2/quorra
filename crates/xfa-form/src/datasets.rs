@@ -140,6 +140,38 @@ struct Node {
     /// New attribute values: each the range of a value in the packet element's start tag and
     /// its replacement, already escaped.
     attributes: Vec<(Range<usize>, String)>,
+    /// Whether it is a data group, which an element with nothing in it does not say by itself.
+    group: bool,
+}
+
+/// What a start tag states so that an element with nothing in it is loaded as the data group it
+/// is: XFA 3.3 pages 149–150, "By default empty elements are loaded as data values. To prevent
+/// this, the data unloader writes out the author element with an attribute that marks it as a
+/// dataGroup." The namespace is declared with it, as the page's Example 4.31 does, unless `element`
+/// declares the prefix itself; empty where it states a node type already (ADR 9889).
+fn group_mark(element: Option<&xml::Element>) -> String {
+    const NAMESPACE: &str = "http://www.xfa.org/schema/xfa-data/1.0/";
+    let declared = |prefix: &str| {
+        let element = element?;
+        let mut all = element.declarations.iter();
+        all.find(|(own, _)| own == prefix).map(|(_, name)| name)
+    };
+    if element.is_some_and(|element| element.attribute("dataNode").is_some()) {
+        return String::new();
+    }
+    match declared("xfa") {
+        None => format!(" xmlns:xfa=\"{NAMESPACE}\" xfa:dataNode=\"dataGroup\""),
+        Some(name) if name == NAMESPACE => " xfa:dataNode=\"dataGroup\"".to_owned(),
+        // Another namespace has the usual prefix on this very element.
+        Some(_) => format!(" xmlns:xfadata=\"{NAMESPACE}\" xfadata:dataNode=\"dataGroup\""),
+    }
+}
+
+impl Node {
+    /// Whether it is a data group and is written with nothing in it.
+    fn is_an_empty_group(&self) -> bool {
+        self.group && self.children.is_empty() && self.content.as_deref().is_none_or(str::is_empty)
+    }
 }
 
 /// Counts one writer node looked at, in a test build.
@@ -511,6 +543,7 @@ impl Datasets {
             );
         }
         target_node.children.clear();
+        target_node.group = matches!(content, Content::Values(_));
         target_node.content = Some(match content {
             Content::Text(text) => xml::escape(&text),
             Content::Values(values) => values.iter().fold(String::new(), |mut out, value| {
@@ -582,6 +615,7 @@ impl Datasets {
             children: Vec::new(),
             content: None,
             attributes: Vec::new(),
+            group: merge::element_is_group(&self.tree, element),
         });
         let children = self
             .tree
@@ -669,13 +703,24 @@ impl Datasets {
                 None if !added.is_empty() => Some(added),
                 None => None,
             };
+            let mark = if node.is_an_empty_group() {
+                group_mark(Some(element))
+            } else {
+                String::new()
+            };
+            if element.content.is_some() && !mark.is_empty() {
+                edits.push((
+                    element.start_end.start..element.start_end.start,
+                    mark.clone(),
+                ));
+            }
             if let Some(inner) = inner {
                 match (&element.content, &node.content) {
                     (Some(range), Some(_)) => edits.push((range.clone(), inner)),
                     (Some(range), None) => edits.push((range.end..range.end, inner)),
                     (None, _) => edits.push((
                         element.start_end.clone(),
-                        format!(">{inner}</{}>", element.qualified),
+                        format!("{mark}>{inner}</{}>", element.qualified),
                     )),
                 }
             }
@@ -700,7 +745,12 @@ impl Datasets {
                 .map(|&child| self.rendered(nodes, parents, child))
                 .collect(),
         };
-        format!("<{0}>{inner}</{0}>", node.name)
+        let mark = if node.is_an_empty_group() {
+            group_mark(None)
+        } else {
+            String::new()
+        };
+        format!("<{0}{mark}>{inner}</{0}>", node.name)
     }
 
     /// Replays the merge's Data DOM ([`DataDom`]) onto the writer's nodes, in the order the merge
@@ -763,6 +813,7 @@ impl Datasets {
                         children: Vec::new(),
                         content: (!m.group).then(|| xml::escape(&m.text)),
                         attributes: Vec::new(),
+                        group: m.group,
                     });
                     if let Some(slot) = made.get_mut(index) {
                         *slot = Some(added);
@@ -1081,6 +1132,7 @@ fn descend(
                     children: Vec::new(),
                     content: None,
                     attributes: Vec::new(),
+                    group: true,
                 });
                 if let Some(parent) = nodes.get_mut(at) {
                     parent.children.push(added);
@@ -1986,6 +2038,42 @@ mod tests {
         assert_eq!(
             again.value(&t, "registration.street").as_deref(),
             Some("99")
+        );
+    }
+
+    /// Pages 149–150: a data group that comes to hold nothing is marked as one, so that it is read
+    /// back as the group its field binds (page 198) and a selection made after that goes into it.
+    /// Left bare it was read as a data value, and the next save wrote a second element beside it.
+    #[test]
+    fn a_selection_cleared_and_made_again_stays_in_one_element() {
+        let t = template(
+            "<template><subform name=\"r\"><field name=\"some\"><ui>\
+             <choiceList open=\"multiSelect\"/></ui><items><text>a</text><text>b</text></items>\
+             </field></subform></template>",
+        );
+        let mark = "xmlns:xfa=\"http://www.xfa.org/schema/xfa-data/1.0/\" \
+                    xfa:dataNode=\"dataGroup\"";
+        let first =
+            datasets("<datasets><data><r><some><value>a</value></some></r></data></datasets>");
+        let cleared = first.keep(
+            &t,
+            (&LocaleSet::default(), &Config::default()),
+            &[("r.some".to_owned(), Change::Choices(Vec::new()))],
+        );
+        let written = cleared.text.expect("written");
+        assert!(
+            written.contains(&format!("<r><some {mark}></some></r>")),
+            "{written}"
+        );
+        let again = datasets(&written).keep(
+            &t,
+            (&LocaleSet::default(), &Config::default()),
+            &[("r.some".to_owned(), Change::Choices(vec!["b".to_owned()]))],
+        );
+        let written = again.text.expect("written");
+        assert!(
+            written.contains(&format!("<r><some {mark}><value>b</value></some></r>")),
+            "{written}"
         );
     }
 

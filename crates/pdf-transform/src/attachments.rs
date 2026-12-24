@@ -622,7 +622,9 @@ fn attach(
             names_dict,
             tree_entry,
             mut entries,
+            cut,
         } = Tree::read(document, &catalog, &|id| document.get(id));
+        whole_tree(document, cut)?;
         if entries.iter().any(|(existing, _)| *existing == key) {
             return Err(Refusal::AttachmentExists {
                 at,
@@ -678,6 +680,20 @@ fn attach(
     Ok(())
 }
 
+/// Refuses an edit of a tree whose walk was `cut`: the tree is written again whole from the
+/// entries read, so every file filed past the cut would leave the document unsaid (ADR 9894).
+fn whole_tree(document: &Document, cut: Option<pdf_syntax::repair::Cut>) -> Result<(), Refusal> {
+    let Some(cut) = cut else {
+        return Ok(());
+    };
+    document.record_cut(cut);
+    Err(Refusal::Assembly(format!(
+        "§7.9.6: /Names /EmbeddedFiles was read only as far as {} ({} of {}); the edit would write \
+         the tree without the files past that point, and is refused",
+        cut.bound.name, cut.spent, cut.limit
+    )))
+}
+
 /// The entries of §7.7.4's tree, key and value, as `Tree::read` answers them.
 type TreeEntries = [(Vec<u8>, Object)];
 
@@ -718,7 +734,9 @@ fn remove(
         names_dict,
         tree_entry,
         entries,
+        cut,
     } = Tree::read(document, &catalog, &|id| document.get(id));
+    whole_tree(document, cut)?;
     let position = find(&entries)?;
     let mut entries = entries;
     let (_, value) = entries.remove(position);

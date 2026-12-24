@@ -93,8 +93,10 @@ const MAX_REJECTIONS: usize = MAX_NOTES;
 const MAX_LOG_CHARACTERS: usize = 1024;
 
 /// Most edits one run hands back: a script setting every field of the census's largest form once
-/// is under it, and one setting a field in a loop is the same edit many times.
-const MAX_EDITS: usize = 4096;
+/// is under it, and one setting a field in a loop replaces its own edit ([`Record::push_edit`]).
+/// A script past it is stopped as one past any other budget is, and none of its edits is made: a
+/// part of them would leave the form in a state the script never stated (ADR 9885).
+const MAX_EDITS: u32 = 4096;
 
 /// The stack a realm's thread runs on.
 ///
@@ -447,6 +449,36 @@ pub(crate) fn index_of<T>(
     places
 }
 
+/// The field `edit` changes and nothing else, where it is one field's own change.
+fn changed_field(edit: &ScriptEdit) -> Option<&str> {
+    match edit {
+        ScriptEdit::Value { field, .. }
+        | ScriptEdit::Property { field, .. }
+        | ScriptEdit::Choose { field, .. } => Some(field),
+        _ => None,
+    }
+}
+
+/// Whether `edit`, made straight after `earlier` on one field, leaves nothing of it: the same
+/// value, selection or property of the same widgets written again.
+fn rewrites(edit: &ScriptEdit, earlier: &ScriptEdit) -> bool {
+    match (edit, earlier) {
+        (ScriptEdit::Value { .. }, ScriptEdit::Value { .. })
+        | (ScriptEdit::Choose { .. }, ScriptEdit::Choose { .. }) => true,
+        (
+            ScriptEdit::Property {
+                widget, property, ..
+            },
+            ScriptEdit::Property {
+                widget: earlier_widget,
+                property: earlier,
+                ..
+            },
+        ) => widget == earlier_widget && property.replaces(earlier),
+        _ => false,
+    }
+}
+
 /// One run's record.
 #[derive(Debug, Default)]
 pub(crate) struct Record {
@@ -462,6 +494,9 @@ pub(crate) struct Record {
     pub(crate) log: Vec<String>,
     /// Every change the script made to a field, in order.
     pub(crate) edits: Vec<ScriptEdit>,
+    /// The place in [`Self::edits`] of each field's last change since the last edit that is no
+    /// field's own, so that a repeated write replaces it where it stands.
+    latest: HashMap<String, usize>,
     /// The fields' states before the run's first edit of each, so that a run a budget stops leaves
     /// the realm's table as it found it.
     touched: BTreeMap<String, FieldState>,
@@ -635,19 +670,13 @@ impl State {
             .entry(name.to_owned())
             .or_insert_with(|| field.clone());
         change(field);
-        if record.edits.len() < MAX_EDITS {
-            record.edits.push(edit);
-        }
+        record.push_edit(edit);
         true
     }
 
     /// Records an edit that changes no field the table holds — a reset, a recalculation.
     pub(crate) fn note(context: &Context, edit: ScriptEdit) {
-        State::with(context, |record| {
-            if record.edits.len() < MAX_EDITS {
-                record.edits.push(edit);
-            }
-        });
+        State::with(context, |record| record.push_edit(edit));
     }
 }
 
@@ -698,10 +727,32 @@ impl Record {
         self.log.clear();
     }
 
-    /// Records an edit that changes nothing the realm's table holds.
+    /// Records an edit, or stops the run on [`Exceeded::Edits`] where it holds [`MAX_EDITS`].
+    ///
+    /// A write of the value or the property a field's own last edit wrote replaces that edit:
+    /// nothing between them read it but the script, whose table holds what each write left. An
+    /// edit that is no field's own — a reset, a submission — may read every field, so no write
+    /// after it replaces one before it.
     pub(crate) fn push_edit(&mut self, edit: ScriptEdit) {
-        if self.edits.len() < MAX_EDITS {
+        let place = self.edits.len();
+        match changed_field(&edit) {
+            Some(field) => {
+                let last = self
+                    .latest
+                    .get(field)
+                    .and_then(|at| self.edits.get_mut(*at));
+                if let Some(last) = last.filter(|last| rewrites(&edit, last)) {
+                    *last = edit;
+                    return;
+                }
+                self.latest.insert(field.to_owned(), place);
+            }
+            None => self.latest.clear(),
+        }
+        if u32::try_from(place).is_ok_and(|held| held < MAX_EDITS) {
             self.edits.push(edit);
+        } else {
+            self.exceeded.get_or_insert(Exceeded::Edits(MAX_EDITS));
         }
     }
 

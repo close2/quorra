@@ -103,11 +103,10 @@ pub enum UpdateError {
     CannotHold(crate::NoRoom),
     /// An offset the update would state does not fit the field its section gives it.
     ///
-    /// §7.5.4's entry is "exactly 20 bytes" with "a 10-digit number" of offset, and the stream
-    /// this writes gives Table 18's offset four bytes, so a file past 9 999 999 999 bytes (a
-    /// table) or past 4 GiB (a stream) has offsets neither can state. Writing a wider number
-    /// would break the entry and a clipped one would name the wrong byte; the whole-file writer
-    /// refuses the same files by the same reasoning (`SerializeError::OffsetTooLarge`).
+    /// §7.5.4's entry is "exactly 20 bytes" with "a 10-digit number" of offset, so a table cannot
+    /// state one past 9 999 999 999. Writing a wider number would break the entry and a clipped
+    /// one would name the wrong byte. A cross-reference stream takes as many bytes as the offset
+    /// needs.
     #[error(
         "an object at offset {offset} cannot be stated in this update's cross-reference section"
     )]
@@ -1054,30 +1053,10 @@ fn cross_reference_stream(
     entries.sort_unstable_by_key(|entry| entry.number);
 
     let mut index = Vec::new();
-    let mut data = Vec::new();
+    let (offset_width, data) = entry_records(&entries)?;
     for run in runs(&entries) {
         index.push(Object::Integer(as_integer(u64::from(run[0].number))));
         index.push(Object::Integer(as_integer(run.len() as u64)));
-        for entry in run {
-            // `/W [1 4 2]` is the width of the three fields, which is what says how to read
-            // these bytes. Table 18's type 1 is an uncompressed object at an offset; type 0 is
-            // a free object, whose second field is "the object number of the next free object"
-            // and whose third is "the generation number to use if this object number is used
-            // again" — the list `free_list_entries` threads.
-            match entry.state {
-                State::InUse { offset } => {
-                    // A width: an offset past `u32` is the only refusal, and `too_large` names it.
-                    let field = u32::try_from(offset).map_err(|_| too_large(offset))?;
-                    data.push(1);
-                    data.extend_from_slice(&field.to_be_bytes());
-                }
-                State::Free { next } => {
-                    data.push(0);
-                    data.extend_from_slice(&next.to_be_bytes());
-                }
-            }
-            data.extend_from_slice(&entry.generation.to_be_bytes());
-        }
     }
 
     let mut dict = Dictionary::new();
@@ -1091,7 +1070,14 @@ fn cross_reference_stream(
     );
     dict.insert(
         Name::new(&b"W"[..]),
-        Object::Array(vec![Object::Integer(1), Object::Integer(4), Object::Integer(2)].into()),
+        Object::Array(
+            vec![
+                Object::Integer(1),
+                Object::Integer(offset_width),
+                Object::Integer(2),
+            ]
+            .into(),
+        ),
     );
     dict.insert(Name::new(&b"Index"[..]), Object::Array(index.into()));
     dict.insert(Name::new(&b"Root"[..]), section.root.clone());
@@ -1122,6 +1108,41 @@ fn cross_reference_stream(
     let _ = write!(tail, "\nendobj\nstartxref\n{at}\n%%EOF\n");
     out.extend_from_slice(tail.as_bytes());
     Ok(())
+}
+
+/// §7.5.8.3's records of `entries`, and how wide `/W` makes their second field.
+///
+/// Table 17's `/W` is an "array of integers representing the size of the fields in a single
+/// cross-reference entry", and the clause bounds none of them. So the field takes four bytes, and
+/// eight in a file that is longer than four of them count.
+///
+/// Table 18's type 1 is an uncompressed object at an offset; type 0 is a free object, whose second
+/// field is the "object number of the next free object" and whose third is the generation
+/// number to use if that number is used again — the list `free_list_entries` threads.
+fn entry_records(entries: &[Entry]) -> Result<(i64, Vec<u8>), UpdateError> {
+    let mut fields = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let (kind, field) = match entry.state {
+            State::InUse { offset } => (1, u64::try_from(offset).map_err(|_| too_large(offset))?),
+            State::Free { next } => (0, u64::from(next)),
+        };
+        fields.push((kind, field, entry.generation));
+    }
+    let wide = fields
+        .iter()
+        .any(|(_, field, _)| *field > u64::from(u32::MAX));
+    let mut data = Vec::new();
+    for (kind, field, generation) in fields {
+        data.push(kind);
+        let [.., a, b, c, d] = field.to_be_bytes();
+        if wide {
+            data.extend_from_slice(&field.to_be_bytes());
+        } else {
+            data.extend_from_slice(&[a, b, c, d]);
+        }
+        data.extend_from_slice(&generation.to_be_bytes());
+    }
+    Ok((if wide { 8 } else { 4 }, data))
 }
 
 /// [`UpdateError::OffsetTooLarge`] for an offset into memory, which `usize` holds and `u64`
@@ -1272,4 +1293,41 @@ fn startxref(bytes: &crate::FileBytes) -> Option<usize> {
         .copied()
         .collect();
     std::str::from_utf8(&digits).ok()?.parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Entry, State, entry_records};
+
+    fn entries(offset: usize) -> [Entry; 2] {
+        let entry = |number, generation, state| Entry {
+            number,
+            generation,
+            state,
+        };
+        [
+            entry(0, 65_535, State::Free { next: 7 }),
+            entry(9, 1, State::InUse { offset }),
+        ]
+    }
+
+    /// §7.5.8.3's records take four bytes for an offset four bytes state, and eight for one past
+    /// 4 GiB, in every record alike, because Table 17's `/W` is one width for the whole section.
+    #[test]
+    fn an_offset_past_four_gibibytes_widens_the_field() {
+        let (width, data) = entry_records(&entries(0x0102_0304)).expect("records");
+        assert_eq!(width, 4);
+        assert_eq!(data, [0, 0, 0, 0, 7, 255, 255, 1, 1, 2, 3, 4, 0, 1]);
+        #[cfg(target_pointer_width = "64")]
+        {
+            let (width, data) = entry_records(&entries(0x01_0203_0405)).expect("records");
+            assert_eq!(width, 8);
+            assert_eq!(
+                data,
+                [
+                    0, 0, 0, 0, 0, 0, 0, 0, 7, 255, 255, 1, 0, 0, 0, 1, 2, 3, 4, 5, 0, 1
+                ]
+            );
+        }
+    }
 }

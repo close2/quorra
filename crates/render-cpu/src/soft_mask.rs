@@ -11,7 +11,7 @@ use std::sync::Arc;
 use pdf_render::{ClipId, Command, DisplayList, MAX_GROUP_DEPTH, Selection, SoftMaskId, Transform};
 
 use crate::compose::Compose;
-use crate::mask_cache::MaskCache;
+use crate::mask_cache::{ChainBounds, MaskCache};
 use crate::surface::{Band, Surface, marks_extent};
 use crate::{CpuRasterError, CpuRasterizer, convert};
 
@@ -156,11 +156,11 @@ impl CpuRasterizer {
         //
         // **Per pixel rather than through `Pixmap::take_demultiplied`, and only for a pixel
         // the group marked.** The buffer covers the whole target while a mask group covers
-        // its own `/BBox`, so most of it is the transparency it was allocated as — and both
-        // halves of the old line ran over all of it: `take_demultiplied` divides three
-        // channels by the alpha, and `SoftMask::values` derives a luminosity in floating
-        // point. For the transparent pixel both answers are constants: the division gives
-        // back the zero it started from, and the derivation gives [`SoftMask::outside`].
+        // its own `/BBox`, so most of it is the transparency it was allocated as, and the
+        // division of three channels by the alpha and the derivation of a luminosity in floating
+        // point would both run over all of it. For the transparent pixel both answers are
+        // constants: the division gives back the zero it started from, and the derivation gives
+        // [`SoftMask::outside`].
         //
         // This is exact, not an approximation — the branch's two arms call the same function
         // on the same pixel — and it is worth stating what it buys, because `CLAUDE.md`
@@ -422,7 +422,7 @@ fn chain_reach(
     list: &DisplayList,
     id: ClipId,
     page: Transform,
-    known: &mut HashMap<ClipId, MaskReach>,
+    known: &mut HashMap<ClipId, ChainBounds>,
 ) -> MaskReach {
     // The chain, leaf to root, stopping at the first memoised ancestor. Iterative and
     // bounded by a seen-set for `MaskCache::resolve_chain`'s reason: a cyclic chain is
@@ -431,10 +431,10 @@ fn chain_reach(
     let mut walk = Vec::new();
     let mut seen = HashSet::new();
     let mut current = Some(id);
-    let mut reach = MaskReach::Everywhere;
+    let mut bounds = ChainBounds::Unmeasured;
     while let Some(this) = current {
         if let Some(&known) = known.get(&this) {
-            reach = known;
+            bounds = known;
             break;
         }
         if !seen.insert(this) {
@@ -447,41 +447,31 @@ fn chain_reach(
             None => return MaskReach::Everywhere,
         };
     }
-    // Root-first, so each memoised entry is the extent of the chain ending there.
+    // Root-first, so each memoised entry is the bounds of the chain ending there.
     for &this in walk.iter().rev() {
         let Some(clip) = list.clip(this) else {
             return MaskReach::Everywhere;
         };
         if clip.admits_nothing() {
-            reach = MaskReach::Nothing;
-        } else if let Some(own) = convert::path(&clip.path).and_then(|path| {
-            path.bounds()
-                .transform(convert::transform(clip.transform.then(page)))
-        }) {
-            reach = match reach {
-                MaskReach::Nothing => MaskReach::Nothing,
-                MaskReach::Everywhere => MaskReach::Rows {
-                    top: own.top(),
-                    bottom: own.bottom(),
-                },
-                MaskReach::Rows { top, bottom } => {
-                    let (top, bottom) = (top.max(own.top()), bottom.min(own.bottom()));
-                    // `<=`, not `<`: `tiny_skia::Rect::intersect` admits a touching,
-                    // zero-area overlap, and `Band::covering`'s row of outset makes such
-                    // a chain read real rows — so `build` will, and this may not say no.
-                    if top <= bottom {
-                        MaskReach::Rows { top, bottom }
-                    } else {
-                        MaskReach::Nothing
-                    }
-                }
-            };
+            bounds = ChainBounds::Nothing;
+        } else if let Some(path) = convert::path(&clip.path) {
+            // The build's own step, so that a reach is never short of a pixel its mask admits:
+            // the room §10.7.4's marks need is in it, and so is the touching overlap that is
+            // still a row (ADR 9878).
+            bounds = bounds.meet(clip, &path, page);
         }
         // A clip whose path cannot be converted or measured widens nothing and narrows
         // nothing, exactly as `MaskCache::build` treats an unmeasurable bound.
-        known.insert(this, reach);
+        known.insert(this, bounds);
     }
-    reach
+    match bounds {
+        ChainBounds::Unmeasured => MaskReach::Everywhere,
+        ChainBounds::Within(rect) => MaskReach::Rows {
+            top: rect.top(),
+            bottom: rect.bottom(),
+        },
+        ChainBounds::Nothing => MaskReach::Nothing,
+    }
 }
 
 /// Joins each mask-consuming command's clip reach into `reach`, recursively.
@@ -494,7 +484,7 @@ fn note_mask_consumers<'c>(
     list: &DisplayList,
     commands: impl IntoIterator<Item = &'c Command>,
     page: Transform,
-    known: &mut HashMap<ClipId, MaskReach>,
+    known: &mut HashMap<ClipId, ChainBounds>,
     reach: &mut HashMap<SoftMaskId, MaskReach>,
     depth: usize,
 ) -> bool {

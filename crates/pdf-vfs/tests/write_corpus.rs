@@ -39,10 +39,11 @@
 //!   first moves every page up by one, so the comparison is *between different ordinals* — which
 //!   is what makes it a check of RFC 0003 section 5.2's "[o]rdinal names are positions, not
 //!   identities" and not only of the writer.
-//! - **§14.7.5.4's `/StructParents`**, as `pdf_transform::update` states its fate: stripped from
-//!   every carried page, because "the key is an index into *this* document's parent tree and a
-//!   carried page's key would name somebody else's elements" — and *kept*, unchanged, on every
-//!   page of the document being edited.
+//! - **§14.7.5.4's `/StructParents`**: a page's key is the one its entry in the document's
+//!   own parent tree stands under. So the carried page either states a key no page of
+//!   the document had, under which the tree holds for each of its content items the element the
+//!   inserted document held for it (ADR 4601), or, where the two trees cannot be made one, states
+//!   none and the commit warns. Every page of the document being edited keeps its key.
 //! - **Idempotence where it applies.** `meta/info.json` read and written straight back changes
 //!   nothing it states, which is ADR 0855 section 5's argument for answering RFC 0003 section 9's fourth
 //!   open question *yes*; attach followed by detach returns the listing to the set the document
@@ -179,7 +180,9 @@ struct Tally {
     undrawn: usize,
     /// §14.7.5.4's `/StructParents` is not what `update` says it is.
     structure_failed: Vec<(String, String)>,
-    /// Insertions whose carried page had a `/StructParents` for the update to strip.
+    /// Insertions whose carried page came with its structure.
+    structure_carried: usize,
+    /// Insertions whose carried page arrived untagged, which the commit said.
     structure_stripped: usize,
     /// The embedded file did not read back byte for byte, or the listing was not restored.
     attachment_failed: Vec<(String, String)>,
@@ -451,6 +454,30 @@ fn struct_parents(document: &Document, index: usize) -> Option<i64> {
     document.get_key(&page.dict, "StructParents").as_integer()
 }
 
+/// The `/S` of the element §14.7.5.4's parent tree gives each marked-content identifier of one
+/// page, from 0 and as far as [`IDENTIFIERS`]; empty where the page states no key.
+fn elements(document: &Document, index: usize) -> Vec<Option<Vec<u8>>> {
+    let pages = pdf_model::Pages::new(document);
+    let Some(page) = pages.get(index) else {
+        return Vec::new();
+    };
+    if page.dict.get("StructParents").is_none() {
+        return Vec::new();
+    }
+    let parents = pdf_model::structure::ParentTree::for_page(document, &page.dict);
+    (0..IDENTIFIERS)
+        .map(|identifier| {
+            let element = parents.element(document, identifier)?;
+            let kind = document.get_key(&element, "S");
+            kind.as_name().map(|name| name.as_bytes().to_vec())
+        })
+        .collect()
+}
+
+/// How many marked-content identifiers of the carried page are compared, which is more than the
+/// one page this walk inserts states.
+const IDENTIFIERS: i64 = 256;
+
 /// Every name in a listing, sorted, or the error as a sentence.
 fn names(vfs: &Vfs, path: &str) -> Result<Vec<String>, String> {
     let mut out: Vec<String> = vfs
@@ -476,14 +503,15 @@ fn read(vfs: &Vfs, path: &str) -> Result<Vec<u8>, String> {
 ///
 /// Derived rather than committed: page 1 of `doc/PDF20_AN001-BPC.pdf` taken out by the transform
 /// suite's own `split`, which is what `pages/0001.pdf` *is* in this tree. It is a tagged page, so
-/// it carries §14.7.5.4's `/StructParents` and the insertion has something to strip.
+/// it states §14.7.5.4's `/StructParents` and the insertion has a structure to carry.
 struct Inserted {
     /// The single-page document.
     bytes: Vec<u8>,
     /// Its page 1, drawn alone at [`DPI`].
     raster: Option<Vec<u8>>,
-    /// Whether its page states §14.7.5.4's key, so that stripping it is a thing to check for.
-    has_struct_parents: bool,
+    /// The type of the element each content item of its page belongs to, by marked-content
+    /// identifier; empty where the page states no §14.7.5.4 key.
+    elements: Vec<Option<Vec<u8>>>,
 }
 
 impl Inserted {
@@ -517,7 +545,7 @@ impl Inserted {
         }
         Ok(Self {
             raster: draw("piece.pdf", &bytes, 1),
-            has_struct_parents: struct_parents(&document, 0).is_some(),
+            elements: elements(&document, 0),
             bytes,
         })
     }
@@ -773,32 +801,34 @@ fn insert_verb(
         }),
     }
 
-    // §14.7.5.4, as `pdf_transform::update` states its fate: gone from the carried page, and
-    // untouched on every page that was already here.
-    if insert.has_struct_parents {
+    // §14.7.5.4: the carried page comes with its own elements under a key of its own, or untagged
+    // and said to be; and every page that was already here keeps its key.
+    if !insert.elements.is_empty() {
+        let fault = match struct_parents(&read, 0) {
+            Some(key) if structure.contains(&Some(key)) => Some(format!(
+                "insert: the carried page took another page's key, {key}"
+            )),
+            Some(key) if elements(&read, 0) != insert.elements => Some(format!(
+                "insert: key {key} does not lead the carried page to its own elements"
+            )),
+            Some(_) => None,
+            None => (!committed
+                .warnings
+                .iter()
+                .any(|detail| detail.contains("StructParents")))
+            .then(|| String::from("insert: a key was stripped and nothing said so")),
+        };
+        let carried = struct_parents(&read, 0).is_some();
         record(tally, |t| {
-            t.structure_stripped = t.structure_stripped.saturating_add(1);
+            let count = if carried {
+                &mut t.structure_carried
+            } else {
+                &mut t.structure_stripped
+            };
+            *count = count.saturating_add(1);
+            t.structure_failed
+                .extend(fault.map(|fault| (name.to_owned(), fault)));
         });
-        if struct_parents(&read, 0).is_some() {
-            record(tally, |t| {
-                t.structure_failed.push((
-                    name.to_owned(),
-                    String::from("insert: the carried page kept §14.7.5.4's /StructParents"),
-                ));
-            });
-        }
-        if !committed
-            .warnings
-            .iter()
-            .any(|detail| detail.contains("StructParents"))
-        {
-            record(tally, |t| {
-                t.structure_failed.push((
-                    name.to_owned(),
-                    String::from("insert: a key was stripped and nothing said so"),
-                ));
-            });
-        }
     }
     for (index, was) in structure.iter().enumerate() {
         let now = struct_parents(&read, index.saturating_add(1));
@@ -1418,8 +1448,9 @@ fn every_corpus_document_survives_the_six_write_verbs() {
         tally.identical, tally.undrawn
     );
     println!(
-        "vfs-write:   insertions whose carried page had §14.7.5.4's /StructParents to strip: {}",
-        tally.structure_stripped
+        "vfs-write:   insertions whose carried page came with its structure: {}, or untagged and \
+         said to be: {}",
+        tally.structure_carried, tally.structure_stripped
     );
     print_list("§7.5.6's prefix property failed", &tally.prefix_failed);
     print_list("the updated document did not re-open", &tally.reread_failed);

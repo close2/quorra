@@ -239,6 +239,38 @@ fn has_value_is_false_for_a_blank_and_true_for_zero() {
     );
 }
 
+/// Page 1068: a function that is not one of page 1067's takes a set of values as an error
+/// exception, "irrespective of the number of occurrences" as the page says of its own `Abs(Quantity[*])`.
+#[test]
+fn has_value_takes_no_set() {
+    for occurrences in [1, 2] {
+        let amounts = [
+            ("Amount[0]", Value::Number(10.0)),
+            ("Amount[1]", Value::Number(5.0)),
+        ];
+        let mut form = Form::with(&amounts[..occurrences]);
+        let ran = run("HasValue(Amount[*])", &mut form, Budget::CALCULATION);
+        assert!(matches!(ran, Err(Stop::Exception(_))), "{ran:?}");
+    }
+}
+
+/// Page 1057: identifiers are case sensitive, so a container named like a keyword is asked for in
+/// the case the script writes it.
+#[test]
+fn a_container_named_like_a_keyword_keeps_its_case() {
+    let mut form = Form::with(&[
+        ("Detail.Step", Value::Number(3.0)),
+        ("Detail.step", Value::Number(4.0)),
+    ]);
+    for (script, value) in [("Detail.Step", 3.0), ("Detail.step", 4.0)] {
+        assert_eq!(
+            run(script, &mut form, Budget::CALCULATION).unwrap(),
+            Value::Number(value),
+            "{script}"
+        );
+    }
+}
+
 #[test]
 fn concat_joins_and_treats_null_as_empty() {
     // Pages 1122 and 1135 (Examples 25.74 and 25.86).

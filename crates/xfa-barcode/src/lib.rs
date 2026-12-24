@@ -152,9 +152,10 @@ impl fmt::Display for Symbology {
 }
 
 /// The checksum a template asks for: the `checksum` property, XFA 3.3 template reference page 613.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Checksum {
     /// `none`: insert no checksum — the default, always allowed though it may be ignored.
+    #[default]
     None,
     /// `auto`: insert the default checksum of the barcode format.
     Auto,

@@ -245,6 +245,16 @@ impl CpuRasterizer {
         if shading.paints_nothing() {
             return Ok(Raster::Empty);
         }
+        if let Some(radial) = shading::cone(shading) {
+            let samples = shading::cone_samples(
+                path,
+                radial,
+                to_device.placed(shading.transform),
+                at,
+                target,
+            );
+            return Ok(samples.map_or(Raster::No, Raster::Samples));
+        }
         match shading.kind.as_ref() {
             pdf_render::ShadingKind::Mesh {
                 triangles,
@@ -259,30 +269,6 @@ impl CpuRasterizer {
                     target,
                 )?;
                 Ok(samples.map_or(Raster::Empty, Raster::Samples))
-            }
-            pdf_render::ShadingKind::Radial {
-                start,
-                start_radius,
-                end,
-                end_radius,
-                ramp,
-                extend,
-            } if shading::is_a_cone(*start, *start_radius, *end, *end_radius) => {
-                let samples = shading::cone_samples(
-                    path,
-                    pdf_render::Radial {
-                        start: *start,
-                        start_radius: *start_radius,
-                        end: *end,
-                        end_radius: *end_radius,
-                        ramp,
-                        extend: *extend,
-                    },
-                    to_device.placed(shading.transform),
-                    at,
-                    target,
-                );
-                Ok(samples.map_or(Raster::No, Raster::Samples))
             }
             _ => Ok(Raster::No),
         }
@@ -387,7 +373,7 @@ impl CpuRasterizer {
         let overlapping = split
             .as_ref()
             .is_some_and(|split| may_share_a_pixel(split, placed.page));
-        if !overlapping || one_object::composites_as_one(paint, blend) {
+        if !overlapping || one_object::composites_as_one(paint, blend, clip) {
             return portions.draw(pixmap, &brush, placed, clip);
         }
         let shape = one_object::united(pixmap, self.anti_alias, clip, |own, white, unclipped| {

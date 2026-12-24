@@ -648,6 +648,74 @@ fn a_structure_elements_associated_file_is_named() {
     );
 }
 
+/// The file of what the removal took whole — a structure element (§14.13.6) or an annotation
+/// (§14.13.9) — goes with it and is said, and is named as still written where the
+/// `/EmbeddedFiles` tree reaches it too. The document's own (§14.13.2) and a document part's
+/// (§14.13.8) are kept and named, the region having taken part of what each is associated with.
+#[test]
+fn every_associated_file_the_removal_touches_is_said() {
+    let element = "/K 0 /AF [8 0 R]";
+    let write = |catalog: &str, page_adds: &str, element: &str, redact: &str| {
+        String::from_utf8(page(
+            "/P << /MCID 0 >> BDC 62 62 10 10 re f EMC 10 10 20 20 re f",
+            "",
+            "60 60 80 80",
+            &[
+                "<< /Type /StructTreeRoot /K 7 0 R /ParentTree << /Nums [0 [7 0 R]] >> >>",
+                &format!("<< /Type /StructElem /S /P /P 6 0 R /Pg 3 0 R {element} >>"),
+                "<< /Type /Filespec /F (source.csv) /EF << /F 9 0 R >> >>",
+                &stream("/Type /EmbeddedFile", "SECRETDATA"),
+                "<< /Type /DPartRoot /DPartRootNode 11 0 R >>",
+                "<< /Type /DPart /Parent 10 0 R /AF [8 0 R] /Start 3 0 R >>",
+            ],
+        ))
+        .expect("the fixture is ASCII")
+        .replace(
+            "/Type /Catalog",
+            &format!("/Type /Catalog /StructTreeRoot 6 0 R {catalog}"),
+        )
+        .replace(
+            "/Type /Page /Parent",
+            &format!("/Type /Page /StructParents 0 {page_adds} /Parent"),
+        )
+        .replace("/Subtype /Redact", &format!("/Subtype /Redact {redact}"))
+        .into_bytes()
+    };
+    let named = "/Names << /EmbeddedFiles << /Names [(a) 8 0 R] >> >>";
+    let on_annotation = "/AF [8 0 R]";
+    let on_part = "/DPart 11 0 R";
+    for (what, source, stays) in [
+        ("an element", write("", "", element, ""), false),
+        ("an element", write(named, "", element, ""), true),
+        ("an annotation", write("", "", "/K 0", on_annotation), false),
+        (
+            "an annotation",
+            write(named, "", "/K 0", on_annotation),
+            true,
+        ),
+        ("the document", write("/AF [8 0 R]", "", "/K 0", ""), true),
+        (
+            "a part",
+            write("/DPartRoot 10 0 R", on_part, "/K 0", ""),
+            true,
+        ),
+    ] {
+        let (report, out) = redacted(&source);
+        let written = out.windows(10).any(|window| window == b"SECRETDATA");
+        assert_eq!(written, stays, "{what}: {}", said(&report));
+        let warned = report
+            .warnings
+            .iter()
+            .any(|warning| warning.detail.contains("source.csv"));
+        assert_eq!(warned, stays, "{what}: {}", said(&report));
+        assert!(
+            said(&report).contains("source.csv"),
+            "{what}: {}",
+            said(&report)
+        );
+    }
+}
+
 /// §12.7.5.3 lets a text field's value be a text stream, and §12.7.4.3 restates it as rich text in
 /// `/RV`: a script that spells either is found as one that spells a string is.
 #[test]
@@ -699,6 +767,8 @@ fn a_field_value_held_as_a_stream_is_looked_for_in_scripts() {
     assert_eq!(answer("/V 8 0 R"), string, "a stream's value");
     let rich = "/RV (<body><p>SEC<b>RET</b></p></body>)";
     assert_eq!(answer(rich), string, "a rich text value");
+    let numbered = "/RV (<body><p>SE&#67;&#x52;ET</p></body>)";
+    assert_eq!(answer(numbered), string, "a character by its number");
 }
 
 /// Asserts that every pixel of page one a point or more clear of `region` has the colour it had.
@@ -784,6 +854,123 @@ fn a_shading_painted_again_outside_the_region_is_the_producer_s_there() {
             "{entry}: the producer's entry and the replacement"
         );
     }
+}
+
+/// A function-based shading over the unit square, and the function it samples as object 6.
+const SQUARE: &str = "<< /ShadingType 1 /ColorSpace /DeviceGray /Function 6 0 R >>";
+
+fn dark_samples() -> String {
+    stream(
+        "/FunctionType 0 /Domain [0 1 0 1] /Range [0 1] /Size [4 4] /BitsPerSample 8",
+        "PPPPPPPPPPPPPPPP",
+    )
+}
+
+/// The names page one's `/Shading` table holds.
+fn shading_names(bytes: &[u8]) -> Vec<String> {
+    let document = open(bytes);
+    let page = pdf_model::Pages::new(&document).get(0).expect("page one");
+    let table = document.get_key(&page.resources, "Shading");
+    let table = table.as_dict().expect("a table");
+    table.iter().map(|(name, _)| name.to_string()).collect()
+}
+
+/// §12.5.6.23 removes the content the region identifies and no other. The first square is under
+/// the region whole, so nothing of its `sh` is left to name a replacement, and the same shading
+/// painted under another transform is the producer's in every pixel.
+#[test]
+fn a_shading_cut_whole_leaves_its_other_placement_as_it_was() {
+    let function = dark_samples();
+    let content = "q 20 60 60 60 re W n 60 0 0 60 20 60 cm /Sh1 sh Q \
+                   q 120 60 60 60 re W n 60 0 0 60 120 60 cm /Sh1 sh Q";
+    for (entry, more) in [
+        (SQUARE, vec![function.as_str()]),
+        ("7 0 R", vec![function.as_str(), SQUARE]),
+    ] {
+        let resources = format!("/Shading << /Sh1 {entry} >>");
+        let source = page(content, &resources, "15 55 90 125", &more);
+        let (_, out) = redacted(&source);
+        assert!(
+            blank_at(&out, 50, 90),
+            "{entry}: the covered square is gone"
+        );
+        assert!(!blank_at(&out, 150, 90), "{entry}: the other square stands");
+        unchanged_outside(&source, &out, [15, 55, 90, 125]);
+        assert_eq!(shading_names(&out).len(), 1, "{entry}: nothing is added");
+    }
+}
+
+/// §7.8.3 has a form that states no `/Resources` resolve its names in the page's. The form paints
+/// the page's shading outside the region while the page's own `sh` is cut, whole or in part.
+#[test]
+fn a_shading_a_form_paints_by_the_pages_name_is_the_producer_s_there() {
+    let function = dark_samples();
+    let form = stream(
+        "/Type /XObject /Subtype /Form /BBox [0 0 200 200]",
+        "q 120 60 60 60 re W n 60 0 0 60 120 60 cm /Sh1 sh Q",
+    );
+    for content in [
+        "/X Do q 20 60 60 60 re W n 60 0 0 60 20 60 cm /Sh1 sh Q",
+        "q 20 60 60 60 re W n 60 0 0 60 20 60 cm /Sh1 sh Q /X Do",
+    ] {
+        for region in ["15 55 60 125", "15 55 90 125"] {
+            for (entry, more) in [
+                (SQUARE, vec![function.as_str(), form.as_str()]),
+                ("8 0 R", vec![function.as_str(), form.as_str(), SQUARE]),
+            ] {
+                let resources = format!("/Shading << /Sh1 {entry} >> /XObject << /X 7 0 R >>");
+                let source = page(content, &resources, region, &more);
+                let (_, out) = redacted(&source);
+                assert!(blank_at(&out, 40, 90), "{entry}: the covered part is gone");
+                unchanged_outside(&source, &out, [15, 55, 90, 125]);
+            }
+        }
+    }
+}
+
+/// A form's direct entry is the form's own (§7.8.3, Table 93), whatever the page calls one of the
+/// same name. The two pages share one resource dictionary; the form of page one draws its `/Sh1`
+/// outside the region and nothing draws the page's outside it, so the shared table keeps no copy of
+/// what the region covered.
+#[test]
+fn a_forms_own_shading_does_not_keep_the_pages_of_the_same_name() {
+    let samples = |data: &str| {
+        stream(
+            "/FunctionType 0 /Domain [0 1 0 1] /Range [0 1] /Size [4 4] /BitsPerSample 8",
+            data,
+        )
+    };
+    let more = [
+        format!(
+            "<< /Shading << /Sh1 {} >> /XObject << /X 10 0 R >> >>",
+            SQUARE.replace("6 0 R", "9 0 R")
+        ),
+        samples("SECRETSECRETSECR"),
+        stream(
+            &format!(
+                "/Type /XObject /Subtype /Form /BBox [0 0 200 200] /Resources << /Shading << /Sh1 \
+                 {} >> >>",
+                SQUARE.replace("6 0 R", "11 0 R")
+            ),
+            "q 120 60 60 60 re W n 60 0 0 60 120 60 cm /Sh1 sh Q",
+        ),
+        samples("PPPPPPPPPPPPPPPP"),
+    ];
+    let source = two_pages(
+        "",
+        ["/Resources 8 0 R", "/Resources 8 0 R"],
+        [
+            "/X Do q 20 60 60 60 re W n 60 0 0 60 20 60 cm /Sh1 sh Q",
+            "0 0 10 10 re f",
+        ],
+        "15 55 90 125",
+        &more,
+    );
+    let (_, out) = redacted(&source);
+    assert!(
+        !out.windows(12).any(|window| window == b"SECRETSECRET"),
+        "the samples the region covered are still written"
+    );
 }
 
 /// §11.7.4.4: "the combined fill and stroke shall be treated as a single graphics object, as if

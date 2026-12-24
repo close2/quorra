@@ -1,6 +1,6 @@
 # 9691 — Closing a path that is back at its start makes one join
 
-Session 3207. Status: **proposed** — `doc/questions/Q2708` holds the patch, for `pdf-render::outline`. Follows ADR 9153, which did the same for a line of no
+Session 3207. Status: accepted (`doc/questions/A2708`); the built part is `pdf-render::outline`. Follows ADR 9153, which did the same for a line of no
 length; ADRs 0155 and 0165 are what the bound is for.
 Clauses: ISO 32000-2 §8.5.2.1, §8.4.3.5.
 
@@ -10,7 +10,7 @@ two ends were given the largest box the miter limit allows: five line widths pas
 default limit. A tiling cell stroking such a border inside its `/BBox` then kept a clip that cuts nothing, which is the
 ink ADR 0165 gave back.
 
-**Proposed**: such a close adds one join at the start, between the last segment that has a direction and the first, and no
+**Decision**: such a close adds one join at the start, between the last segment that has a direction and the first, and no
 segment. §8.4.3.4 joins segments, and one of no length has no outer edge to extend. The bound equals the one of the same rectangle without its last line.
 
 **Why it waits.** Eight `raster_golden` lines move, in the display list's digest alone: the bound is smaller, so a

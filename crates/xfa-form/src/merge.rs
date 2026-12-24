@@ -114,7 +114,7 @@ mod properties;
 mod renormalise;
 
 use data::{Content, Data, Wanted};
-pub(crate) use data::{DataNode, find_records, global_values};
+pub(crate) use data::{DataNode, element_is_group, find_records, global_values};
 pub use properties::{BoundItems, Property};
 pub(crate) use renormalise::DataDom;
 

@@ -313,7 +313,7 @@ impl<'a> Encoder<'a> {
                 .fill_through_overprint_group(outline, transform, rule, paint, clip, kept, mask);
         }
         let style = self.style_of(compose_mode);
-        if self.draws_a_portion_twice(stored, style, (paint, compose_mode), &to_device) {
+        if self.draws_a_portion_twice(stored, style, (paint, compose_mode, mask), &to_device) {
             return self.fill_as_one_object(
                 outline,
                 transform,
@@ -421,12 +421,14 @@ impl<'a> Encoder<'a> {
         &mut self,
         stored: &crate::resources::StoredOutline,
         style: DrawStyle,
-        (paint, compose_mode): (Paint, Compose),
+        (paint, compose_mode, mask): (Paint, Compose, Option<u32>),
         to_device: &DeviceTransform,
     ) -> bool {
+        // A soft mask's value multiplies each portion's coverage, so through one an opaque
+        // colour is laid down twice like a translucent one (their ADR 9879).
         if stored.marks.is_empty()
             || style == DrawStyle::Knockout
-            || composites_as_one(paint, compose_mode)
+            || (mask.is_none() && composites_as_one(paint, compose_mode))
         {
             return false;
         }

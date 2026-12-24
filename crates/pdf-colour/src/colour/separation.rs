@@ -225,14 +225,6 @@ impl ColourSpace {
         })
     }
 
-    /// Whether a space is "a CMYK colour space" in ISO 32000-2 §8.6.6.5's sense, which is the
-    /// sense §10.8.1's "subtractive colourants" needs too.
-    ///
-    /// It is the space rather than the entry that answers: §8.6.5.6's `/DefaultCMYK` and
-    /// §14.11.5's intent can make `/DeviceCMYK` a four-channel profile, and a process
-    /// dictionary may name that same profile outright. §8.6.5.5's Table 67 admits four ICC
-    /// data colour spaces and `CMYK` is the only one with four components, so the channel
-    /// count tells them apart here (trap 6).
     /// Whether this is one of §8.6.6's special families — `Pattern`, `Indexed`, `Separation` or
     /// `DeviceN` — which ISO 32000-2 §8.6.6.4 denies a `Separation` space as its alternate.
     fn is_special(&self) -> bool {
@@ -247,6 +239,14 @@ impl ColourSpace {
         )
     }
 
+    /// Whether a space is "a CMYK colour space" in ISO 32000-2 §8.6.6.5's sense, which is the
+    /// sense §10.8.1's "subtractive colourants" needs too.
+    ///
+    /// It is the space rather than the entry that answers: §8.6.5.6's `/DefaultCMYK` and
+    /// §14.11.5's intent can make `/DeviceCMYK` a four-channel profile, and a process
+    /// dictionary may name that same profile outright. §8.6.5.5's Table 67 admits four ICC
+    /// data colour spaces and `CMYK` is the only one with four components, so the channel
+    /// count tells them apart here (trap 6).
     fn is_cmyk_process(space: &Self) -> bool {
         match space {
             Self::Cmyk => true,

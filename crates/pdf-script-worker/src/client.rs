@@ -50,7 +50,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use confined_transport::{Canceller, Host, TransportError};
-use pdf_model::view::{FieldState, Resumed, ScriptEvent, ScriptResult, ScriptRunner, ScriptSite};
+use pdf_model::view::{
+    FieldState, Resumed, ScriptEdit, ScriptEvent, ScriptResult, ScriptRunner, ScriptSite,
+};
 use pdf_model::xfa::{FormAnswers, FormError, FormLanguage, Occurrence, Ran, Scalar, Step};
 use pdf_script::wire::encode_answer;
 use pdf_script::{Answer, Ending, Outcome, Question, Request};
@@ -755,8 +757,13 @@ impl ScriptWorker {
                  and {MAX_QUEUED} triggers already wait behind it"
             )]);
         }
+        // The fields the host changed since it last told this runner of them, and no other: the
+        // realm's table is ahead of the host's in what the waiting script writes once answered, and
+        // a field sent again would put back what stood before it (ADR 9886).
         let mut request = self.request_now(event);
-        request.fields = state.fields.values().cloned().collect();
+        if !state.told {
+            request.fields = state.fields.values().cloned().collect();
+        }
         state.holding = true;
         let mut outcome = Outcome::unchanged(Ending::Finished);
         outcome.notes.push(format!(
@@ -919,6 +926,7 @@ impl ScriptWorker {
         if let Some(note) = note {
             result.report.insert(0, note);
         }
+        carry(&mut state.queued, &result.edits);
         result.report.extend(report);
         state.resumed.push_back(Resumed {
             site: waiting.site,
@@ -968,6 +976,7 @@ impl ScriptWorker {
             Ok(Exchanged::Finished(outcome)) => {
                 let mut result = outcome.result();
                 result.report.extend(report);
+                carry(&mut state.queued, &result.edits);
                 state.resumed.push_back(Resumed {
                     site,
                     field,
@@ -1521,6 +1530,42 @@ impl ScriptRunner for ScriptWorker {
         let mut state = self.state();
         self.expire(&mut state);
         state.resumed.pop_front()
+    }
+}
+
+/// Writes what a finished run changed over the fields the triggers queued behind it carry: each was
+/// told its fields before that run ended, and the run's write is the later one (ADR 9886).
+///
+/// A reset is not carried, since what it leaves is the document's default, which this side does not
+/// hold; the host tells of the reset fields with its next trigger.
+fn carry(queued: &mut VecDeque<Queued>, edits: &[ScriptEdit]) {
+    if queued.is_empty() {
+        return;
+    }
+    let mut of_field: HashMap<&str, Vec<&ScriptEdit>> = HashMap::new();
+    for edit in edits {
+        if let ScriptEdit::Value { field, .. }
+        | ScriptEdit::Property { field, .. }
+        | ScriptEdit::Choose { field, .. } = edit
+        {
+            of_field.entry(field).or_default().push(edit);
+        }
+    }
+    let fields = queued
+        .iter_mut()
+        .flat_map(|queued| &mut queued.request.fields);
+    for state in fields {
+        let made = of_field.get(state.name.as_str());
+        for edit in made.into_iter().flatten() {
+            match edit {
+                ScriptEdit::Value { value, .. } => state.value.clone_from(value),
+                ScriptEdit::Property {
+                    widget, property, ..
+                } => state.apply(*widget, property),
+                ScriptEdit::Choose { indices, .. } => state.selected.clone_from(indices),
+                _ => {}
+            }
+        }
     }
 }
 

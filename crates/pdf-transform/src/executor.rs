@@ -353,16 +353,30 @@ impl Workspace {
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
-        // `create_dir` rather than `create_dir_all`: it fails where the directory exists, which is
-        // the property that keeps two runs from sharing one, and this executor wants that failure
-        // rather than somebody else's directory.
-        std::fs::create_dir(&at).map_err(|error| ExecuteError::Workspace {
+        make_private(&at).map_err(|error| ExecuteError::Workspace {
             tool: tool.to_owned(),
             at: at.clone(),
             error,
         })?;
         Ok(Self { path: at })
     }
+}
+
+/// Makes the directory `at`, which nobody but this person may enter: the temporary directory is
+/// shared, and what is written here is a person's document.
+///
+/// It fails where the directory exists, which is the property that keeps two runs from sharing one.
+#[cfg(unix)]
+fn make_private(at: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt as _;
+    std::fs::DirBuilder::new().mode(0o700).create(at)
+}
+
+/// Makes the directory `at`, which takes its access from the temporary directory, a person's own
+/// on Windows. It fails where the directory exists.
+#[cfg(not(unix))]
+fn make_private(at: &Path) -> std::io::Result<()> {
+    std::fs::create_dir(at)
 }
 
 impl Drop for Workspace {
@@ -477,6 +491,20 @@ mod tests {
             "the directory is gone with the invocation: {}",
             workspace.display()
         );
+    }
+
+    /// The document's bytes stand in the shared temporary directory while a tool reads them, so
+    /// the directory is its owner's alone, whatever the process's mode mask.
+    #[cfg(unix)]
+    #[test]
+    fn the_working_directory_is_its_owners_alone() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let workspace = Workspace::make("a tool").expect("a directory");
+        let mode = std::fs::metadata(&workspace.path)
+            .expect("it is there")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o700, "{mode:o}");
     }
 
     #[test]

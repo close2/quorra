@@ -2547,14 +2547,16 @@ impl<'a> PageWriter<'a> {
                 if path.commands().is_empty() {
                     return Ok(());
                 }
+                let figures = self.fill_data(path, *transform, *fill_rule);
+                let object = self.open_object(figures.len(), color.a);
                 let (fill, native) = self.paint_text(command, false);
                 self.note_colour(native);
-                let alpha = color.a;
-                for data in self.fill_data(path, *transform, *fill_rule) {
+                for data in figures {
                     let _ = write!(self.out, "<Path Data=\"{data}\" Fill=\"{fill}\"");
-                    self.opacity_and_transform(alpha, *transform);
+                    self.opacity_and_transform(object.alpha, *transform);
                     self.out.push_str("/>");
                 }
+                self.close_object(object);
             }
             // §8.7.4.5.3 and §8.7.4.5.4 as gradient brushes (ADR 4509); the classification
             // admitted this one, so the brush exists.
@@ -2586,14 +2588,17 @@ impl<'a> PageWriter<'a> {
                         super::gradient::brush(&placed, *transform, self.target.transform)
                             .map_err(|_| WriteError::Inconsistent(self.index))
                     })?;
-                for data in self.fill_data(path, *transform, *fill_rule) {
+                let figures = self.fill_data(path, *transform, *fill_rule);
+                let object = self.open_object(figures.len(), brush.alpha);
+                for data in figures {
                     let _ = write!(self.out, "<Path Data=\"{data}\"");
-                    self.opacity_and_transform(brush.alpha, *transform);
+                    self.opacity_and_transform(object.alpha, *transform);
                     self.out.push_str("><Path.Fill>");
                     self.out.push_str(&brush.markup);
                     self.out.push_str("</Path.Fill></Path>");
                     self.elements = self.elements.saturating_add(brush.elements);
                 }
+                self.close_object(object);
             }
             Command::Stroke {
                 path,
@@ -2680,9 +2685,18 @@ impl<'a> PageWriter<'a> {
         let pen = classify::pen(path, transform, self.target.transform, stroke)
             .ok_or(WriteError::Inconsistent(self.index))?;
         let (pen_path, transform, stroke) = (pen.path.as_ref(), pen.transform, pen.stroke.as_ref());
+        let mitre = classify::mitre(pen_path, stroke);
+        let written = (mitre != Mitre::Mixed)
+            .then(|| figures::stroked(pen_path, stroke.cap, stroke.width))
+            .flatten();
+        let portions = written.as_ref().map_or(1, |written| {
+            usize::from(!written.figures.is_empty())
+                .saturating_add(usize::from(!written.dots.is_empty()))
+        });
+        let object = self.open_object(portions, alpha);
+        let alpha = object.alpha;
         let (fill, native) = self.paint_text(command, false);
         self.note_colour(native);
-        let mitre = classify::mitre(pen_path, stroke);
         if mitre == Mitre::Mixed {
             let outline =
                 figures::mitred_outline(pen_path, stroke, transform.then(self.target.transform))
@@ -2691,6 +2705,7 @@ impl<'a> PageWriter<'a> {
             let _ = write!(self.out, "<Path Data=\"{data}\" Fill=\"{fill}\"");
             self.opacity_and_transform(alpha, transform);
             self.out.push_str("/>");
+            self.close_object(object);
             return Ok(());
         }
         let join = match (stroke.join, mitre) {
@@ -2698,7 +2713,7 @@ impl<'a> PageWriter<'a> {
             (LineJoin::Miter, Mitre::Kept) => "Miter",
             (LineJoin::Round, _) => "Round",
         };
-        let Some(written) = figures::stroked(pen_path, stroke.cap, stroke.width) else {
+        let Some(written) = written else {
             let data = match &pen.path {
                 Cow::Borrowed(_) => self.data(path, FillRule::EvenOdd, None),
                 Cow::Owned(device) => path_data(device, None),
@@ -2707,6 +2722,7 @@ impl<'a> PageWriter<'a> {
             self.pen(stroke, join);
             self.opacity_and_transform(alpha, transform);
             self.out.push_str("/>");
+            self.close_object(object);
             return Ok(());
         };
         if !written.figures.is_empty() {
@@ -2725,7 +2741,36 @@ impl<'a> PageWriter<'a> {
             self.out.push_str("/>");
             self.elements = self.elements.saturating_add(1);
         }
+        self.close_object(object);
         Ok(())
+    }
+
+    /// Opens a canvas under `alpha` around the elements of one object where it is written as more
+    /// than one and is translucent, so that the opacity meets the backdrop once.
+    ///
+    /// ISO 32000-2 §11.6.2: "\[p]ortions of an object shall not be composited with one another". A
+    /// fill's area and its §10.7.4 marks, and a stroke's rest and its §8.5.3.2 dots, are portions
+    /// of one object, and an `Opacity` on each would apply twice where they cross. ECMA-388 section
+    /// 18.5 composes a canvas on a surface of its own first (ADR 9897).
+    fn open_object(&mut self, portions: usize, alpha: f32) -> Object {
+        let own_canvas = portions > 1 && alpha < 1.0;
+        if own_canvas {
+            let _ = write!(self.out, "<Canvas Opacity=\"{alpha}\">");
+            self.elements = self.elements.saturating_add(1);
+            self.composed = self.composed.saturating_add(1);
+        }
+        Object {
+            own_canvas,
+            alpha: if own_canvas { 1.0 } else { alpha },
+        }
+    }
+
+    /// Closes the canvas [`Self::open_object`] opened, where it opened one.
+    fn close_object(&mut self, object: Object) {
+        if object.own_canvas {
+            self.composed = self.composed.saturating_sub(1);
+            self.out.push_str("</Canvas>");
+        }
     }
 
     /// A solid command's colour as markup: section 15.2's `ContextColor` under the document's own
@@ -3114,6 +3159,15 @@ fn band_rows(width: u32, height: u32, budget: Option<NonZeroU64>) -> u32 {
 /// The canvases a tiled glyph's cell is written inside, beyond the page's own clips: the root's,
 /// the visual's and the copy's.
 const BRUSH_CANVASES: usize = 3;
+
+/// One command being written as its portions ([`PageWriter::open_object`]).
+#[derive(Clone, Copy)]
+struct Object {
+    /// Whether the portions stand in a canvas of their own.
+    own_canvas: bool,
+    /// The opacity each portion states.
+    alpha: f32,
+}
 
 /// How far, in device pixels, the cover of a masked tiled stroke reaches past its outline's
 /// bounds on each side ([`PageWriter::masked_tiled_stroke`]): two, so that no pixel the outline

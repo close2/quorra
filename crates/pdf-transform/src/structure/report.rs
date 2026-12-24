@@ -1,9 +1,34 @@
 //! The warnings a carry owes the person who asked for it.
 
-use super::Carry;
+use super::{Carry, MAX_DEPTH, Wrapper};
 use crate::Warning;
 
 impl Carry {
+    /// Why the elements the sources hold at their roots are written inside `wrapper`.
+    fn one_root(&self, wrapper: &Wrapper) -> String {
+        let elements = self
+            .tops
+            .iter()
+            .filter(|key| self.placed.contains_key(key))
+            .count();
+        if wrapper.namespace.is_some() {
+            format!(
+                "Annex L: Table L.2 gives the structure tree root one Document child, so the \
+                     {elements} element(s) the sources hold at their roots, {} of them PDF 2.0 \
+                     Document elements and the rest written beside them by another source, are \
+                     written inside one Document of that namespace, in the order of the sources",
+                wrapper.documents
+            )
+        } else {
+            format!(
+                "ISO 32000-1:2008 14.8.4.2: a source claims ISO 14289-1, whose structure tree \
+                     root has only one child, so the {elements} element(s) the sources hold at \
+                     their roots are written inside one Document in the default namespace, in \
+                     the order of the sources"
+            )
+        }
+    }
+
     /// What the carry wrote and what it lost, by reason, so that a tagged document's reader is
     /// told rather than left to find out.
     pub(super) fn report(&self, warnings: &mut Vec<Warning>) {
@@ -21,27 +46,7 @@ impl Carry {
             self.dropped
         ));
         if let Some(wrapper) = &self.wrapper {
-            let elements = self
-                .tops
-                .iter()
-                .filter(|key| self.placed.contains_key(key))
-                .count();
-            said(if wrapper.namespace.is_some() {
-                format!(
-                    "Annex L: Table L.2 gives the structure tree root one Document child, so the \
-                     {elements} element(s) the sources hold at their roots, {} of them PDF 2.0 \
-                     Document elements and the rest written beside them by another source, are \
-                     written inside one Document of that namespace, in the order of the sources",
-                    wrapper.documents
-                )
-            } else {
-                format!(
-                    "ISO 32000-1:2008 14.8.4.2: a source claims ISO 14289-1, whose structure tree \
-                     root has only one child, so the {elements} element(s) the sources hold at \
-                     their roots are written inside one Document in the default namespace, in \
-                     the order of the sources"
-                )
-            });
+            said(self.one_root(wrapper));
         }
         if self.dangling_headers > 0 {
             said(format!(
@@ -88,6 +93,14 @@ impl Carry {
                  /P \"shall be an indirect reference\", and this carry rebuilds the hierarchy by \
                  reference; their content keeps no structure in the output",
                 self.inline_elements
+            ));
+        }
+        if self.too_deep > 0 {
+            said(format!(
+                "§14.7.2: {} structure element(s) stand {MAX_DEPTH} levels below the root, which \
+                 is as deep as this carry reads, and are not carried, with what they hold; their \
+                 content keeps no structure in the output",
+                self.too_deep
             ));
         }
         if self.keyless_pages > 0 {

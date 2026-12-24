@@ -801,7 +801,7 @@ fn an_image_field_s_value_is_no_text_run() {
         .image
         .as_ref()
         .expect("the value is placed as an image");
-    assert_eq!(image.content.data, data);
+    assert_eq!(&*image.content.data, data);
     assert_eq!(image.content.aspect, Aspect::Width);
     assert!(near(image.region.y, field.content.y + 2.0) && near(image.region.h, IN - 2.0));
 }

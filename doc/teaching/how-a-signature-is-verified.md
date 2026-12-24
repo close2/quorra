@@ -126,8 +126,9 @@ those bytes still hash to what the signature recorded?
    has the signatures it holds (ADR 2814). The flag is a hint a host may use to enable signature
    menus and is not a gate here.
 2. **The walk is bounded before it starts.** `collect` descends `/Fields` and `/Kids` with a set of
-   the objects already seen, a depth limit, and `MAX_SIGNATURES`, so a field tree that loops or
-   nests without end costs a bounded amount, and `signature_walk_was_cut` says where a bound left
+   the objects already seen, a depth limit, `MAX_SIGNATURES`, and `MAX_SIGNATURE_OCTETS` for the
+   strings those signatures copy, so a field tree that loops, nests without end or names one long
+   string a thousand times costs a bounded amount, and `signature_walk_was_cut` says where a bound left
    fields unwalked. A field whose `/FT` is `/Sig`, its own or the one it inherits from the field
    above (Table 226), and whose `/V` is a dictionary is handed to `crates/pdf-signature/src/signature.rs::read`, which makes Table 255's
    `Signature` — and answers `None` for a dictionary with neither `/ByteRange` nor `/Contents`,

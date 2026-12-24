@@ -1706,6 +1706,12 @@ impl Profile {
         xyz
     }
 
+    /// Whether the profile's data colour space is `'Lab '`: ISO 32000-2 §11.6.6's
+    /// "lightness-chromaticity" `ICCBased` space, which is no blending colour space.
+    pub(crate) fn is_lab_data(&self) -> bool {
+        self.lab_data
+    }
+
     /// Whether this profile carries the "from CIE" information §8.6.5.5 asks of a blending
     /// colour space — a `B2A1` or `B2A0` table this crate can evaluate, or the matrix and
     /// tone curves of a three-component display profile, which are their own inverse.
@@ -4478,6 +4484,39 @@ mod tests {
         out.extend_from_slice(&(tag.len() as u32).to_be_bytes());
         out.extend_from_slice(&tag);
         out
+    }
+
+    /// ISO 32000-2 §11.3.4 keeps lightness and chromaticity out of the blending colour spaces, and
+    /// a profile whose data are `L*`, `a*` and `b*` holds nothing else, however capable it is of
+    /// both directions. Its red, green and blue twin of the same tables is a blending space.
+    #[test]
+    fn a_lab_profile_is_no_blending_space() {
+        let mut lab = lab_data_profile();
+        // The one tag again as `B2A1`: a header, a count, two entries of twelve bytes, the table.
+        let table = lab.split_off(144);
+        let length = u32::try_from(table.len())
+            .expect("a short table")
+            .to_be_bytes();
+        lab.truncate(128);
+        lab.extend_from_slice(&2u32.to_be_bytes());
+        for signature in [b"A2B1", b"B2A1"] {
+            lab.extend_from_slice(signature);
+            lab.extend_from_slice(&156u32.to_be_bytes());
+            lab.extend_from_slice(&length);
+        }
+        lab.extend_from_slice(&table);
+        let mut rgb = lab.clone();
+        rgb[16..20].copy_from_slice(b"RGB ");
+
+        let route = |bytes: &[u8]| {
+            let profile = Profile::parse(bytes).expect("the profile parses");
+            assert!(profile.is_bidirectional(), "both tables are read");
+            crate::colour::RgbRoute::of(&crate::colour::ColourSpace::Icc {
+                profile: std::sync::Arc::new(profile),
+            })
+        };
+        assert!(route(&rgb).is_some(), "three device components blend");
+        assert!(route(&lab).is_none(), "L*, a* and b* do not");
     }
 
     /// A `'Lab '` profile is read, and its components at the range ISO 32000-2 §8.6.5.5 states.

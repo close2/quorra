@@ -1557,3 +1557,30 @@ fn another_authoritys_answer_for_the_same_serial_states_no_time() {
     // Its delegate's certificate had ended, so the validation path takes no answer from it.
     assert_eq!(stated(late, &known), 0);
 }
+
+/// The signature RFC 6960 section 4.2.1 puts on a response is over all of its statuses, so who
+/// signed it is asked once, however many of them name the certificate.
+#[test]
+fn who_signed_a_response_is_asked_once_for_all_its_statuses() {
+    let leaf = x509::parse(include_bytes!(
+        "../../../tests/fixtures/path_answers/leaf.der"
+    ))
+    .expect("the signer parses");
+    let ca = x509::parse(include_bytes!(
+        "../../../tests/fixtures/path_answers/ca.der"
+    ))
+    .expect("its authority parses");
+    let anchors = TrustAnchors::of(std::slice::from_ref(&ca));
+    let known = issuers_of(&leaf, &anchors, &[]);
+    let own: &[u8] = include_bytes!("../../../tests/fixtures/path_answers/current.ocsp");
+    let mut material = Material::read(&[], &[own]);
+    let response = material.responses.first_mut().expect("the response reads");
+    let status = *response.responses.first().expect("it states a status");
+    response.responses = vec![status; revocation::MAX_SINGLE_RESPONSES];
+
+    revocation::AUTHORISED.with(|count| count.set(0));
+    let mut times = Vec::new();
+    revocation_times(&leaf, &known, &material, &mut times);
+    assert_eq!(times.len(), revocation::MAX_SINGLE_RESPONSES);
+    assert_eq!(revocation::AUTHORISED.with(std::cell::Cell::get), 1);
+}

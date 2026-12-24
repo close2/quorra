@@ -19,7 +19,7 @@ use super::{ShadingDefinition, ShadingPattern};
 /// isolated parent group" — which for a pattern painted inside a group is *that* group, not
 /// whichever one the `scn` stood in.
 ///
-/// §10.5's transfer function was the second until ADR 1266 and is not one: §11.7.5.3's NOTE says
+/// §10.5's transfer function is not a second (ADR 1266): §11.7.5.3's NOTE says
 /// its values "are used only when all colour compositing has been completed and rasterization is
 /// being performed", so it rides on the mark into §11.7.5.2's channel and never reaches a colour.
 ///
@@ -106,8 +106,7 @@ impl Interpreter<'_> {
     /// The only place a shading pattern's colours are made, so the `scn` and every later mark
     /// cannot read §11.6.7's parameters differently. `shading::Cache` is keyed by the object, the
     /// resolution and the conversion, so the second mark asking for a colouring the first already
-    /// built pays a lookup — the exception being a transfer function in force, which that table
-    /// deliberately does not cache and which no document in either corpus states over a shading.
+    /// built pays a lookup.
     ///
     /// # Errors
     ///
@@ -167,20 +166,17 @@ impl Interpreter<'_> {
     /// > This painting operation is subject to the values of the graphics state parameters in
     /// > effect at the time, just as in painting an object with a constant colour.
     ///
-    /// Two of the parameters in effect at the time reach a shading's colours rather than the
-    /// compositing that follows them — §10.5's transfer function, which §11.7.5.2 places at the
-    /// topmost object painting the point, and §11.7.2's compositing space, which a non-isolated
-    /// group inherits "from the nearest ancestor isolated parent group". Both are
-    /// [`MarkColouring`], and where the mark's differs from the one the `scn` built under the
-    /// colours are made again.
+    /// One thing in effect at the time reaches a shading's colours rather than the compositing
+    /// that follows them: §11.7.2's compositing space, which a non-isolated group inherits "from
+    /// the nearest ancestor isolated parent group". It is [`MarkColouring`], and where the mark's
+    /// differs from the one the `scn` built under the colours are made again.
     ///
-    /// # Why the colours cannot simply be mapped afterwards
+    /// # Why the colours cannot simply be converted afterwards
     ///
-    /// The same reason `shading::kind_of` applies §10.5 inside the sampling (ADR 0479): a `Ramp`
-    /// reaching the display list has been through §10.7.3's simplifier, which drops every stop
-    /// within half an eight-bit level of the line its neighbours draw. A `/FunctionType 2`
-    /// interpolation with `/N 1` is two stops by then, and mapping two stops draws the chord
-    /// where the clause asks for the curve.
+    /// A `Ramp` reaching the display list has been through §10.7.3's simplifier, which drops every
+    /// stop within half an eight-bit level of the line its neighbours draw. A `/FunctionType 2`
+    /// interpolation with `/N 1` is two stops by then, and converting two stops draws the chord
+    /// where another space's components run along a curve.
     ///
     /// A rebuild that fails paints the colours the selection made and says so. The build
     /// succeeded once for this object, so a failure here is a resource the document changed under

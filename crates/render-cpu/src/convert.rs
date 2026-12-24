@@ -190,11 +190,21 @@ pub(crate) fn fill_rule(rule: FillRule) -> tiny_skia::FillRule {
 /// Converts a colour.
 ///
 /// Both sides use straight (non-premultiplied) alpha with components in
-/// `0.0..=1.0`, so this is a direct mapping. Out-of-range components are clamped
-/// by `tiny-skia`; PDF permits values outside the nominal range in some colour
-/// spaces, and clamping matches what other viewers do.
-pub(crate) fn color(c: Color) -> tiny_skia::Color {
-    tiny_skia::Color::from_rgba(c.r, c.g, c.b, c.a).unwrap_or(tiny_skia::Color::BLACK)
+/// `0.0..=1.0`, so this is a direct mapping. A component outside that range is no light a
+/// device can emit and is held to the nearest it can, one component at a time: `tiny-skia`
+/// refuses the whole colour for one of them, and black is not near a red of 1.5. One that is
+/// no number is nought.
+pub(crate) fn color(colour: Color) -> tiny_skia::Color {
+    // `max` first, because `clamp` gives a NaN back.
+    let held = |component: f32| component.max(0.0).clamp(0.0, 1.0);
+    // Every component is in range by the line above, which is the constructor's one condition.
+    tiny_skia::Color::from_rgba(
+        held(colour.r),
+        held(colour.g),
+        held(colour.b),
+        held(colour.a),
+    )
+    .unwrap_or(tiny_skia::Color::BLACK)
 }
 
 /// Converts a blend mode, for the twelve this backend hands to `tiny-skia`.
@@ -282,8 +292,18 @@ pub(crate) fn stroke(s: &Stroke, to_device: Transform) -> tiny_skia::Stroke {
 
 #[cfg(test)]
 mod tests {
-    use super::{solid, transform};
+    use super::{color, solid, transform};
     use pdf_render::{Color, Transform};
+
+    /// A component past the range is the nearest in it, and leaves the other three alone.
+    #[test]
+    fn a_component_out_of_range_is_held_to_it() {
+        let held = color(Color::rgba(1.5, -0.25, f32::NAN, 0.5));
+        assert_eq!(
+            [held.red(), held.green(), held.blue(), held.alpha()],
+            [1.0, 0.0, 0.0, 0.5]
+        );
+    }
 
     /// ADR 2357: an opaque grey composited by source-over leaves `solid` as a colour both of
     /// `tiny-skia`'s conversions write as the level nearest the grey — its `memset`'s

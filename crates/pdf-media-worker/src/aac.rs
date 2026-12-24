@@ -104,6 +104,10 @@ pub struct Pcm {
     /// The speaker of each output channel as a `WAVE_FORMAT_EXTENSIBLE` channel mask, or `0` where
     /// the decoder states no order ([`Session::new`]).
     pub speakers: u32,
+    /// Frames of silence in front of [`Self::samples`]: what the access units refused before the
+    /// first one decoded are played as, counted rather than written out, since they are as many as
+    /// a damaged clip has and may be from any number of earlier runs (ADR 9888).
+    pub before: u64,
     /// The samples, interleaved, each in the most significant bits of an `i32` as `crate::sound`'s.
     pub samples: Vec<i32>,
 }
@@ -117,7 +121,7 @@ pub struct Session {
     last_frames: usize,
     /// Access units refused before the first one decoded, whose silence waits for that unit to
     /// state the format and the length it is to be in.
-    unplaced: usize,
+    unplaced: u64,
     /// The channel mask of the configuration's output order, before it is checked against the
     /// channels a unit decodes to ([`speakers`]).
     layout: u64,
@@ -177,6 +181,7 @@ impl Session {
     pub fn decode(&mut self, units: &[&[u8]], max_samples: usize) -> Result<Pcm, AacError> {
         let mut samples = Vec::new();
         let mut concealed = 0u32;
+        let mut before = 0u64;
         for unit in units {
             let Ok(audio) = self.decoder.decode(unit, None) else {
                 concealed = concealed.saturating_add(1);
@@ -217,12 +222,11 @@ impl Session {
             }
             self.last_frames = frames;
             if self.unplaced > 0 {
-                let silence = self
+                // No sample is held yet, or the format would have been known: the silence is in
+                // front of everything this run hands back.
+                before = self
                     .unplaced
-                    .saturating_mul(frames)
-                    .saturating_mul(usize::from(format.1));
-                bounded(samples.len(), silence, max_samples)?;
-                samples.resize(samples.len().saturating_add(silence), 0);
+                    .saturating_mul(u64::try_from(frames).unwrap_or(u64::MAX));
                 self.unplaced = 0;
             }
             bounded(samples.len(), audio.samples.len(), max_samples)?;
@@ -234,6 +238,7 @@ impl Session {
             channels,
             concealed,
             speakers: speakers(self.layout, channels),
+            before,
             samples,
         })
     }
@@ -353,17 +358,11 @@ mod tests {
             .expect("LC")
             .decode(&whole, 1 << 22)
             .expect("the run");
-        // One unit of silence is 1024 frames of two channels; what follows it is the clip's own
-        // units, whose samples need not equal a clean session's bit for bit, because a refused
-        // unit may leave its mark on the decoder's state.
-        let silence = 1024 * 2;
-        let timeline = |samples: &[i32]| {
-            (
-                samples.len(),
-                samples.iter().take(silence).all(|&sample| sample == 0),
-            )
-        };
-        let expected = (silence + alone.samples.len(), true);
+        // One unit of silence is 1024 frames, stated and not written out (ADR 9888); what follows it
+        // is the clip's own units, whose samples need not equal a clean session's bit for bit,
+        // because a refused unit may leave its mark on the decoder's state.
+        let timeline = |pcm: &Pcm| (pcm.before, pcm.samples.len());
+        let expected = (1024, alone.samples.len());
 
         let mut damaged: Vec<&[u8]> = vec![&[0x00]];
         damaged.extend(&whole);
@@ -373,7 +372,7 @@ mod tests {
             .expect("the run");
         assert_eq!(pcm.concealed, 1);
         assert_eq!(
-            timeline(&pcm.samples),
+            timeline(&pcm),
             expected,
             "one unit of silence, then the clip"
         );
@@ -387,7 +386,7 @@ mod tests {
         );
         let then = session.decode(&whole, 1 << 22).expect("the run after");
         assert_eq!(
-            timeline(&then.samples),
+            timeline(&then),
             expected,
             "the silence waits for the next run's first unit"
         );

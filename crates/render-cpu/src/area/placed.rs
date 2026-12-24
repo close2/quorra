@@ -31,17 +31,23 @@
 //!
 //! # Bounded, and dropped with the band
 //!
-//! The boundaries held are bounded by [`HELD_EDGES`]; past it a mark is settled as every mark was
-//! before, which costs time and nothing else. The holder lives in a band's buffers, which a draw
+//! The boundaries and paths held are bounded by [`HELD_EDGES`], and the marks held under one glance
+//! by [`ALIKE`]; past either a mark is settled as one seen once is, which costs time and nothing
+//! else. The holder lives in a band's buffers, which a draw
 //! makes and drops, so what a page draws never depends on a page drawn before it.
 
 use std::collections::HashMap;
 
 use tiny_skia::{Path, Point, Transform};
 
-/// The most boundary edges a band holds, sixteen bytes each: a bound on memory and not a
-/// condition, since a mark past it is settled as before.
+/// The most boundary edges a band holds, sixteen bytes each, a held path's points counted with
+/// them: a bound on memory and not a condition, since a mark past it is settled as one seen once.
 const HELD_EDGES: usize = 1 << 20;
+
+/// The most marks held under one glance. Marks that begin and end alike and differ between are told
+/// apart by their points, one held mark after another, so without a bound a page that states many
+/// of them pays the square of their number. A tiling's cell is one mark or a few.
+const ALIKE: usize = 8;
 
 /// What a mark is found by before its points are compared: its point count, its first and last
 /// points and the transform's linear part, as bits.
@@ -185,8 +191,11 @@ impl Placed {
             self.marks.insert(glance, Vec::new());
             return;
         };
-        let after = self.held.saturating_add(boundary.len());
-        if after > HELD_EDGES {
+        let after = self
+            .held
+            .saturating_add(boundary.len())
+            .saturating_add(path.points().len());
+        if after > HELD_EDGES || held.len() >= ALIKE {
             return;
         }
         self.held = after;
@@ -320,6 +329,33 @@ mod tests {
                 "pixel {at}: placed {placed}, found {found}"
             );
         }
+    }
+
+    /// Marks that glance alike are held up to [`super::ALIKE`] of them, and one past it is not
+    /// placed: the search among them stays bounded whatever number a page states.
+    #[test]
+    fn marks_that_glance_alike_are_held_to_a_bound() {
+        let at = Transform::identity();
+        let alike = |middle: u8| {
+            let mut builder = PathBuilder::new();
+            builder.move_to(0.0, 0.0);
+            builder.line_to(9.0, f32::from(middle));
+            builder.line_to(0.0, 9.0);
+            builder.finish().expect("a triangle")
+        };
+        let edge = [[Point::from_xy(0.0, 0.0), Point::from_xy(1.0, 1.0)]];
+        let mut placed = Placed::default();
+        let most = u8::try_from(super::ALIKE).expect("a few");
+        // The first sighting of the glance holds nothing.
+        placed.keep(&alike(0), at, &edge);
+        for middle in 0..=most {
+            placed.keep(&alike(middle), at, &edge);
+        }
+        let mut out = Vec::new();
+        for middle in 0..most {
+            assert!(placed.place(&alike(middle), at, &mut out), "{middle}");
+        }
+        assert!(!placed.place(&alike(most), at, &mut out));
     }
 
     /// A mark is placed only for the same points under the same linear part: a copy scaled, or a

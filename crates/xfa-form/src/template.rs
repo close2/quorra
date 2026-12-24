@@ -36,6 +36,7 @@ pub use drawing::{
     Transfer, Widget,
 };
 pub use event::{Content, Execute, Submit};
+pub(crate) use geometry::MAX_TYPEFACE;
 pub use geometry::{
     Anchor, BoxModel, Caption, CheckButton, ContentArea, Decoration, Draw, Fixed, Font, HAlign,
     LetterSpacing, Line, Margin, Medium, Member, Para, Placement, Strategy, VAlign, measurement,
@@ -48,6 +49,8 @@ pub use som::{
     Construct, FormSomNode, Located, MAX_EXPRESSION, MAX_LISTED, MAX_SEARCHED, MAX_STEPS,
     MAX_VISITS, Names, SomNode, StrayEscape, Unresolved, terms,
 };
+
+use std::collections::BTreeMap;
 
 use crate::merge::MergeMode;
 use crate::xml::{Element, Tree};
@@ -425,7 +428,7 @@ impl Digits {
 }
 
 /// The language of a script, by its `contentType` (XFA 3.3 page 412: absent means `FormCalc`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Language {
     /// No `contentType`, or `application/x-formcalc`: chapter 25's language.
     FormCalc,
@@ -826,6 +829,14 @@ pub struct Template {
     draws: Vec<Draw>,
     content_areas: Vec<ContentArea>,
     roots: Vec<usize>,
+    /// The first container of each `id` a container states, the form's before a `proto`'s: a
+    /// form's targets name them once for each object that states one, so that a walk of the
+    /// containers for each would cost their product (ADR 9891).
+    by_id: BTreeMap<String, usize>,
+    /// The container each draw and each content area is a member of, for a SOM expression that
+    /// climbs from one by `parent` (page 103): it may climb at each of its steps, and a packet
+    /// holds any number of expressions (ADR 9891).
+    holders: BTreeMap<SomNode, usize>,
     /// Whether a choice list follows the event model of the versions before XFA 2.4 (pages
     /// 392–393), [`legacy_event_model`]'s answer.
     legacy_events: bool,
@@ -902,6 +913,8 @@ impl Template {
             draws: Vec::new(),
             content_areas: Vec::new(),
             roots: Vec::new(),
+            by_id: BTreeMap::new(),
+            holders: BTreeMap::new(),
             legacy_events: tree.get(root).is_some_and(legacy_event_model),
             unfollowed: resolved.unfollowed,
             unfollowed_shape: resolved.unfollowed_shape,
@@ -916,6 +929,21 @@ impl Template {
         while let Some(&proto) = protos.get(next) {
             next = next.saturating_add(1);
             template.read_elements(tree, &[proto], &mut protos, true, &mut noted);
+        }
+        for (at, container) in template.containers.iter().enumerate() {
+            for member in &container.members {
+                let node = match *member {
+                    Member::Container(_) => continue,
+                    Member::Draw(draw) => SomNode::Draw(draw),
+                    Member::ContentArea(area) => SomNode::ContentArea(area),
+                };
+                template.holders.insert(node, at);
+            }
+            if let Some(id) = &container.paging.id
+                && !template.by_id.contains_key(id)
+            {
+                template.by_id.insert(id.clone(), at);
+            }
         }
         (template, noted)
     }
@@ -1130,17 +1158,18 @@ impl Template {
     ///
     /// The container with that `id` is no subform (page 323).
     pub fn subform_by_id(&self, id: &str) -> Result<Option<usize>, Class> {
-        let Some(at) = self
-            .containers
-            .iter()
-            .position(|c| c.paging.id.as_deref() == Some(id))
-        else {
+        let Some(at) = self.container_by_id(id) else {
             return Ok(None);
         };
         match self.containers.get(at).map(|c| c.class) {
             Some(Class::Subform) | None => Ok(Some(at)),
             Some(class) => Err(class),
         }
+    }
+
+    /// The container whose `id` is `id`, the form's first and then a `proto`'s.
+    pub(crate) fn container_by_id(&self, id: &str) -> Option<usize> {
+        self.by_id.get(id).copied()
     }
 
     /// The container at an index this template handed out.

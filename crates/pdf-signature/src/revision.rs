@@ -49,6 +49,7 @@
 //!
 //! ADRs 1043 and 1049.
 
+mod allowance;
 mod form;
 mod reach;
 mod signing;
@@ -59,12 +60,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use pdf_syntax::xref::{self, Location, XrefTable};
 use pdf_syntax::{Dictionary, Document, Object, ObjectId, SyntaxError};
 
+use allowance::Allowance;
 use form::Form;
 use reach::{Reached, Ways};
-use signing::Signatures;
+use signing::{Signatures, State};
 
 use crate::signature::{
     self, Coverage, Excluded, FieldMdp, Modification, Operation, Signature, SignedEnd, UsageRights,
+    Value,
 };
 
 /// Most object numbers a [`Objects`] names before it stops naming and only counts.
@@ -954,12 +957,15 @@ impl Comparison {
         let updates_after = tables.len();
         let (changes, touched) = compare(&signed, current, end);
         let classified = classify(&signed, current, &touched, &changes, &tables);
-        let subjects = Form::of(
+        let unplaced = no_longer_on_a_page(&signed, current, &touched);
+        let mut subjects = Form::of(
             &signed,
             current,
             &classified.changed,
-            &no_longer_on_a_page(&signed, current, &touched),
+            unplaced.as_ref().unwrap_or(&BTreeSet::new()),
         );
+        // A widget taken off its page is a change to its field, and here some were not looked for.
+        subjects.cut |= unplaced.is_none();
         let mut form = form_objects(current);
         form.extend(form_objects(&signed));
         Ok(Self {
@@ -1477,7 +1483,7 @@ struct Evidence<'a> {
     /// Every changed object, and how.
     buckets: BTreeMap<u32, Bucket>,
     /// The signatures of both states.
-    signatures: Signatures,
+    signatures: Signatures<'a>,
     /// What the current document security store holds.
     material: BTreeSet<u32>,
     /// The fields, widgets and dictionaries of document timestamps the updates added.
@@ -1488,6 +1494,8 @@ struct Evidence<'a> {
     /// anything: a template the update itself added is not one the signer put out of the page
     /// tree's reach, so instantiating "it" would be a page composed after signing.
     templates: Vec<Template>,
+    /// What is left to read of the arrays and contents the changed objects share.
+    allowance: Allowance,
 }
 
 impl<'a> Evidence<'a> {
@@ -1522,6 +1530,7 @@ impl<'a> Evidence<'a> {
             material: validation_material(current),
             timestamps: BTreeSet::new(),
             templates: templates(signed, current),
+            allowance: Allowance::default(),
         };
         evidence.timestamps = evidence.timestamps();
         evidence
@@ -1547,6 +1556,15 @@ impl<'a> Evidence<'a> {
     fn was_awaited(&self, number: u32) -> bool {
         self.buckets.get(&number) == Some(&Bucket::Added)
             && self.ways(number).is_some_and(Ways::for_another_use)
+    }
+
+    /// Whether object `number`, an annotation of the signed revision, is something else there too:
+    /// the catalog's layers, say, of which a page's `/Annots` is a second name.
+    ///
+    /// Table 257's third level permits "annotation creation, deletion, and modification", which is
+    /// what the change is only where an annotation is all the object was (ADR 9893).
+    fn serves_another_use(&self, number: u32) -> bool {
+        self.ways(number).is_some_and(|ways| ways.otherwise)
     }
 
     /// Object `number` as the signed revision states it.
@@ -1633,7 +1651,7 @@ fn classify(
         &mut kinds,
         &mut exercises,
     );
-    extend_instantiations(signed, current, &mut kinds, &mut exercises);
+    extend_instantiations(&evidence, &mut kinds, &mut exercises);
     extend_containers(&evidence, &mut kinds);
 
     if changes.catalog_moved {
@@ -1825,8 +1843,7 @@ fn tally_by<K: Copy + Ord>(classified: &BTreeMap<u32, K>) -> BTreeMap<K, Objects
 /// instantiation — in both vocabularies, since Table 258 gives the operation `/Form`
 /// `SpawnTemplate` and Table 257 permits it at levels 2 and 3.
 fn extend_instantiations(
-    signed: &Document,
-    current: &Document,
+    evidence: &Evidence<'_>,
     kinds: &mut BTreeMap<u32, Kind>,
     exercises: &mut BTreeMap<u32, Exercise>,
 ) {
@@ -1839,7 +1856,7 @@ fn extend_instantiations(
         .iter()
         .filter(|(number, kind)| {
             **kind == Kind::Unclassified
-                && extended_by_instantiation(signed, current, **number, &instantiated)
+                && extended_by_instantiation(evidence, **number, &instantiated)
         })
         .map(|(number, _)| *number)
         .collect();
@@ -1971,7 +1988,7 @@ impl Evidence<'_> {
                 if is_the_pages || self.was_awaited(number) {
                     return REFUSED;
                 }
-                if self.signatures.is_a_new_value(self.current, number, &dict) {
+                if self.signatures.is_a_new_value(number, &dict) {
                     return SIGNED;
                 }
                 // The value of a field the update did not write, and no signature.
@@ -1980,9 +1997,7 @@ impl Evidence<'_> {
                 }
                 let field = field_type(self.current, &dict);
                 let kind = match (field.as_deref(), is_annotation(&dict)) {
-                    (Some("Sig"), _) if self.signatures.gains_one(self.current, number, &dict) => {
-                        Kind::Signing
-                    }
+                    (Some("Sig"), _) if self.signatures.gains_one(number, &dict) => Kind::Signing,
                     (Some("Sig"), _) => Kind::UnsignedSignatureField,
                     (None, true) => Kind::Annotation,
                     // A field of any other type is a form being built rather than filled in,
@@ -2002,8 +2017,13 @@ impl Evidence<'_> {
                     return UNDONE;
                 }
                 let field = field_type(self.signed, &dict);
+                if field.is_none() && self.serves_another_use(number) {
+                    return REFUSED;
+                }
                 let kind = match (field.as_deref(), is_annotation(&dict)) {
-                    (Some("Sig"), _) if signing::value_of(self.signed, &dict).is_some() => {
+                    (Some("Sig"), _)
+                        if self.signatures.value_of(State::Signed, &dict).is_some() =>
+                    {
                         Kind::SignatureUndone
                     }
                     (Some("Sig"), _) => Kind::UnsignedSignatureField,
@@ -2039,14 +2059,7 @@ impl Evidence<'_> {
             return REFUSED;
         };
         let moved = changed_keys(was, dict);
-        if registers_material(
-            self.signed,
-            self.current,
-            was,
-            dict,
-            &moved,
-            &self.timestamps,
-        ) {
+        if registers_material(self, was, dict, &moved) {
             return (Kind::ValidationMaterial, Exercise::Unrecognised);
         }
         if is_the_pages {
@@ -2055,11 +2068,11 @@ impl Evidence<'_> {
         if self.signatures.was_one(number) {
             return UNDONE;
         }
-        if self.signatures.is_a_new_value(self.current, number, dict)
+        if self.signatures.is_a_new_value(number, dict)
             && (self.ways(number).is_none() || name(was, "Type").as_deref() == Some("Sig"))
         {
             // The walk behind `was_one` is bounded; what the signer saw here is not in question.
-            return if signing::read(self.signed, was).is_some() {
+            return if Value::of(self.signed, was).is_some() {
                 UNDONE
             } else {
                 SIGNED
@@ -2069,10 +2082,10 @@ impl Evidence<'_> {
         let filling = moved.iter().all(|key| named_in(&FILLING_WRITES, key));
         if field.is_some() && field == field_type(self.current, dict) {
             if field.as_deref() == Some("Sig") {
-                let held = signing::value_of(self.signed, was);
-                let holds = signing::value_of(self.current, dict);
+                let held = self.signatures.value_of(State::Signed, was);
+                let holds = self.signatures.value_of(State::Current, dict);
                 match (&held, &holds) {
-                    (Some(held), Some(holds)) if held.is_the_same_signature_as(holds) => {}
+                    (Some(held), Some(holds)) if held.value.is(&holds.value) => {}
                     (Some(_), _) => return UNDONE,
                     (None, Some(holds)) if self.signatures.is_new(holds) => {
                         if filling {
@@ -2093,7 +2106,7 @@ impl Evidence<'_> {
         {
             return REFUSED;
         }
-        if is_annotation(was) && is_annotation(dict) {
+        if is_annotation(was) && is_annotation(dict) && !self.serves_another_use(number) {
             (
                 Kind::Annotation,
                 Exercise::Did(Operation::AnnotationModified),
@@ -2127,8 +2140,10 @@ impl Evidence<'_> {
                 continue;
             };
             if field_type(self.current, &dict).as_deref() != Some("Sig")
-                || !signing::value_of(self.current, &dict)
-                    .is_some_and(|value| value.timestamp && self.signatures.is_new(&value))
+                || !self
+                    .signatures
+                    .value_of(State::Current, &dict)
+                    .is_some_and(|held| held.value.timestamp && self.signatures.is_new(&held))
                 || !dict.get("AP").is_none_or(|shown| {
                     every_appearance(self.current, shown, &added, &mut asked, 0)
                 })
@@ -2140,7 +2155,7 @@ impl Evidence<'_> {
                     continue;
                 };
                 if field_type(self.signed, &was).as_deref() != Some("Sig")
-                    || signing::value_of(self.signed, &was).is_some()
+                    || self.signatures.value_of(State::Signed, &was).is_some()
                     || !changed_keys(&was, &dict)
                         .iter()
                         .all(|key| named_in(&FILLING_WRITES, key))
@@ -2205,37 +2220,26 @@ fn added_or_removed(created: bool, is_a_field: bool, is_an_annotation: bool) -> 
 /// Table 225 lists, describes the form's signature fields, so it may move beside `/Fields`.
 /// Anything else that moved is a change (ADR 2996).
 fn registers_material(
-    signed: &Document,
-    current: &Document,
+    evidence: &Evidence<'_>,
     was: &Dictionary,
     now: &Dictionary,
     moved: &BTreeSet<Vec<u8>>,
-    timestamps: &BTreeSet<u32>,
 ) -> bool {
     if moved.is_empty() {
         return false;
     }
+    let (signed, current) = (evidence.signed, evidence.current);
     let only_gains_timestamps = |key: &str, before: &Dictionary, after: &Dictionary| {
-        let members = |document: &Document, dict: &Dictionary| -> Option<Vec<u32>> {
-            match document.get_key(dict, key) {
-                Object::Null => Some(Vec::new()),
-                Object::Array(items) => items
-                    .iter()
-                    .map(|item| match item {
-                        Object::Reference(id) => Some(id.number),
-                        _ => None,
-                    })
-                    .collect(),
-                _ => None,
-            }
-        };
-        let (Some(before), Some(after)) = (members(signed, before), members(current, after)) else {
+        let (Some(before), Some(after)) = (
+            evidence.members(signed, before, key),
+            evidence.members(current, after, key),
+        ) else {
             return false;
         };
         let kept: Vec<u32> = after
             .iter()
             .copied()
-            .filter(|number| !timestamps.contains(number))
+            .filter(|number| !evidence.timestamps.contains(number))
             .collect();
         kept == before && after.len() > before.len()
     };
@@ -2346,32 +2350,36 @@ fn references(object: &Object) -> Vec<u32> {
 }
 
 /// The annotations a changed page of the signed revision named in its `/Annots`, itself or in an
-/// array of its own, and no longer does.
+/// array of its own, and no longer does; `None` where the arrays are more than the comparison
+/// reads.
 fn no_longer_on_a_page(
     signed: &Document,
     current: &Document,
     touched: &[(u32, Bucket)],
-) -> BTreeSet<u32> {
-    let named = |document: &Document, number: u32| -> Vec<u32> {
-        match document.get(document.defined_id(number)) {
-            array @ Object::Array(_) => references(&array),
-            Object::Dictionary(dict) => references(&document.get_key(&dict, "Annots")),
-            _ => Vec::new(),
-        }
+) -> Option<BTreeSet<u32>> {
+    let allowance = Allowance::default();
+    let named = |document: &Document, number: u32| -> Option<Vec<u32>> {
+        let array = match document.get(document.defined_id(number)) {
+            Object::Dictionary(dict) => document.get_key(&dict, "Annots"),
+            object => object,
+        };
+        allowance
+            .members(array.as_array().map_or(0, <[Object]>::len))
+            .then(|| references(&array))
     };
     let mut lost = BTreeSet::new();
     for &(number, bucket) in touched {
         if bucket != Bucket::Redefined {
             continue;
         }
-        let now: BTreeSet<u32> = named(current, number).into_iter().collect();
+        let now: BTreeSet<u32> = named(current, number)?.into_iter().collect();
         lost.extend(
-            named(signed, number)
+            named(signed, number)?
                 .into_iter()
                 .filter(|member| !now.contains(member)),
         );
     }
-    lost
+    Some(lost)
 }
 
 /// The redefined dictionaries an entry of [`form::INHERITED`] moved in.
@@ -2432,6 +2440,7 @@ fn form_objects(document: &Document) -> BTreeSet<u32> {
 /// recorded on `current`, the document a host holds and reads its cuts from (ADR 9535).
 fn templates(document: &Document, current: &Document) -> Vec<Template> {
     let mut out = Vec::new();
+    let allowance = Allowance::default();
     let Ok(catalog) = document.catalog() else {
         return out;
     };
@@ -2454,7 +2463,7 @@ fn templates(document: &Document, current: &Document) -> Vec<Template> {
     for (_, value) in &entries.pairs {
         let page = document.resolve(value);
         if let Some(dict) = dictionary_of(&page)
-            && let Some(content) = page_content(document, &dict)
+            && let Some(content) = page_content(document, &dict, &allowance)
         {
             out.push(Template {
                 content,
@@ -2566,13 +2575,14 @@ fn drawn_under(document: &Document, page: &Dictionary) -> Vec<Object> {
 /// A stream whose data could not be decrypted yields `None` rather than the empty data
 /// [`pdf_syntax::Stream::decryption_failed`] leaves behind, for [`restated`]'s reason: two
 /// empties are not evidence that two pages say the same thing.
-fn page_content(document: &Document, page: &Dictionary) -> Option<Vec<u8>> {
+fn page_content(document: &Document, page: &Dictionary, allowance: &Allowance) -> Option<Vec<u8>> {
     let contents = document.get_key(page, "Contents");
     let mut bytes: Vec<u8> = Vec::new();
     let mut filters: Vec<Object> = Vec::new();
     let mut absorb = |stream: &pdf_syntax::Stream| -> bool {
         if stream.decryption_failed
             || bytes.len().saturating_add(stream.data.len()) > MAX_TEMPLATE_CONTENT
+            || !allowance.bytes(stream.data.len())
         {
             return false;
         }
@@ -2593,6 +2603,9 @@ fn page_content(document: &Document, page: &Dictionary) -> Option<Vec<u8>> {
             }
         }
         Object::Array(items) => {
+            if !allowance.members(items.len()) {
+                return None;
+            }
             for item in items.iter() {
                 let resolved = document.resolve(item);
                 let Object::Stream(stream) = &resolved else {
@@ -2632,7 +2645,7 @@ impl Evidence<'_> {
         {
             return false;
         }
-        let Some(content) = page_content(self.current, page) else {
+        let Some(content) = page_content(self.current, page, &self.allowance) else {
             return false;
         };
         let drawn_under = drawn_under(self.current, page);
@@ -2698,15 +2711,14 @@ impl Evidence<'_> {
 /// moved anything else, lost a kid, or gained one that is not an instantiated page is not part of
 /// this operation and stays [`Kind::Unclassified`] — which is a refusal, not a permission.
 fn extended_by_instantiation(
-    signed: &Document,
-    current: &Document,
+    evidence: &Evidence<'_>,
     number: u32,
     instantiated: &BTreeSet<u32>,
 ) -> bool {
-    let Some(after) = dictionary_of(&current.get(current.defined_id(number))) else {
+    let Some(after) = dictionary_of(&evidence.after(number)) else {
         return false;
     };
-    let Some(before) = dictionary_of(&signed.get(signed.defined_id(number))) else {
+    let Some(before) = dictionary_of(&evidence.before(number)) else {
         return false;
     };
     if name(&after, "Type").as_deref() != Some("Pages") {
@@ -2718,8 +2730,12 @@ fn extended_by_instantiation(
     {
         return false;
     }
-    let was = kids(signed, &before);
-    let now = kids(current, &after);
+    let (Some(was), Some(now)) = (
+        evidence.kids(evidence.signed, &before),
+        evidence.kids(evidence.current, &after),
+    ) else {
+        return false;
+    };
     let held: BTreeSet<ObjectId> = was.iter().copied().collect();
     // The signed kids in their order, each as often as it was, with instantiated pages between
     // them and each of those once: instantiating adds a page and moves or repeats none.
@@ -2758,14 +2774,6 @@ fn content_streams(document: &Document, page: &Dictionary) -> Vec<u32> {
         Some(Object::Array(items)) => numbers(items),
         _ => Vec::new(),
     }
-}
-
-/// The objects Table 30's `/Kids` names, in the order the array states them.
-fn kids(document: &Document, node: &Dictionary) -> Vec<ObjectId> {
-    document
-        .get_key(node, "Kids")
-        .as_array()
-        .map_or_default(|kids| kids.iter().filter_map(Object::as_reference).collect())
 }
 
 /// The object numbers an annotation's `/AP` names, one appearance subdictionary deep.
@@ -2933,22 +2941,38 @@ impl Members {
     }
 }
 
-/// The members of the array `key` of `dict` names, or of no array where it states none; `None`
-/// where the entry is no array, or a member is not an indirect object.
-fn members(document: &Document, dict: &Dictionary, key: &str) -> Option<Vec<u32>> {
-    match document.get_key(dict, key) {
-        Object::Null => Some(Vec::new()),
-        array => all_references(&array),
+impl Evidence<'_> {
+    /// The object numbers the array `key` of `dict` names, or none where the entry is absent;
+    /// `None` where it is no array, where a member is not an indirect object, and where no more
+    /// is left to read.
+    fn members(&self, document: &Document, dict: &Dictionary, key: &str) -> Option<Vec<u32>> {
+        match document.get_key(dict, key) {
+            Object::Null => Some(Vec::new()),
+            array => self.all_references(&array),
+        }
     }
-}
 
-/// The object numbers an array names, where it is one of nothing else.
-fn all_references(object: &Object) -> Option<Vec<u32>> {
-    object
-        .as_array()?
-        .iter()
-        .map(|item| Some(item.as_reference()?.number))
-        .collect()
+    /// The object numbers an array names, where it is one of nothing else.
+    fn all_references(&self, object: &Object) -> Option<Vec<u32>> {
+        let array = object.as_array()?;
+        if !self.allowance.members(array.len()) {
+            return None;
+        }
+        array
+            .iter()
+            .map(|item| Some(item.as_reference()?.number))
+            .collect()
+    }
+
+    /// The objects Table 30's `/Kids` names, in the order the array states them; `None` where no
+    /// more is left to read.
+    fn kids(&self, document: &Document, node: &Dictionary) -> Option<Vec<ObjectId>> {
+        let kids = document.get_key(node, "Kids");
+        let kids = kids.as_array().unwrap_or_default();
+        self.allowance
+            .members(kids.len())
+            .then(|| kids.iter().filter_map(Object::as_reference).collect())
+    }
 }
 
 /// [`extend_containers`]' answer for one object.
@@ -2968,7 +2992,10 @@ fn container_kind(
             (false, true) => &mut fields,
             _ => return None,
         };
-        moved.between(&all_references(&before)?, &all_references(&after)?)?;
+        moved.between(
+            &evidence.all_references(&before)?,
+            &evidence.all_references(&after)?,
+        )?;
     } else {
         let (Object::Dictionary(was), Object::Dictionary(now)) = (&before, &after) else {
             return None;
@@ -2976,12 +3003,12 @@ fn container_kind(
         for key in changed_keys(was, now) {
             match key.as_slice() {
                 b"Annots" => annotations.between(
-                    &members(signed, was, "Annots")?,
-                    &members(current, now, "Annots")?,
+                    &evidence.members(signed, was, "Annots")?,
+                    &evidence.members(current, now, "Annots")?,
                 )?,
                 b"Fields" => fields.between(
-                    &members(signed, was, "Fields")?,
-                    &members(current, now, "Fields")?,
+                    &evidence.members(signed, was, "Fields")?,
+                    &evidence.members(current, now, "Fields")?,
                 )?,
                 b"SigFlags" if now.get("Fields").is_some() => {}
                 // The interactive form dictionary written inside the catalog, held to the same
@@ -2995,8 +3022,8 @@ fn container_kind(
                     for inner in changed_keys(was, now) {
                         match inner.as_slice() {
                             b"Fields" => fields.between(
-                                &members(signed, was, "Fields")?,
-                                &members(current, now, "Fields")?,
+                                &evidence.members(signed, was, "Fields")?,
+                                &evidence.members(current, now, "Fields")?,
                             )?,
                             b"SigFlags" => {}
                             _ => return None,

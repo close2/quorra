@@ -24,7 +24,7 @@ use std::sync::Arc;
 
 use pdf_render::{
     BlendMode, Color, Command, DisplayList, FillRule, LineCap, Paint, Path, PathCommand, Point,
-    Raster, Rasterizer as _, Size, Stroke, TargetSpec, Transform,
+    Raster, Rasterizer as _, Size, SoftMask, SoftMaskKind, Stroke, TargetSpec, Transform,
 };
 use render_cpu::CpuRasterizer;
 
@@ -95,6 +95,11 @@ fn stroke(path: Arc<Path>, width: f32, dash: &[f32], paint: Paint, blend: BlendM
 
 /// The red channel of `command` drawn over white at one pixel a unit, row by row.
 fn reds(command: Command) -> Vec<Vec<u8>> {
+    reds_under(command, None)
+}
+
+/// [`reds`], with `command` drawn under an alpha soft mask of the constant value `masked`.
+fn reds_under(mut command: Command, masked: Option<f32>) -> Vec<Vec<u8>> {
     let side = f32::from(SIDE);
     let mut list = DisplayList::new(Size::new(side, side));
     list.push(fill(
@@ -102,6 +107,25 @@ fn reds(command: Command) -> Vec<Vec<u8>> {
         Paint::Solid(Color::WHITE),
         BlendMode::Normal,
     ));
+    if let Some(value) = masked {
+        let id = list
+            .add_soft_mask(SoftMask {
+                commands: vec![fill(
+                    path(&re(0.0, 0.0, side, side)),
+                    Paint::Solid(Color::rgba(0.0, 0.0, 0.0, value)),
+                    BlendMode::Normal,
+                )],
+                kind: SoftMaskKind::Alpha,
+                transfer: None,
+                luminance: None,
+                black: None,
+            })
+            .expect("one mask");
+        match &mut command {
+            Command::Fill { mask, .. } | Command::Stroke { mask, .. } => *mask = Some(id),
+            _ => unreachable!("a fill or a stroke"),
+        }
+    }
     list.push(command);
     let target = TargetSpec::for_page(&list, 1.0, 1 << 20).expect("a valid target");
     let raster: Raster = CpuRasterizer::new()
@@ -211,4 +235,44 @@ fn a_collapsed_subpath_crossing_its_own_fill_is_drawn_outside_it() {
         "one level from inside the square to the mark's end: {across:?}"
     );
     assert_eq!(rows[row(31.5)][60], 255, "and no row beside the mark");
+}
+
+/// A soft mask's value multiplies the object's shape (§11.3.7.2), so through a mask of one half
+/// opaque black is black at one half, and the object's portions are laid down once like that one's:
+/// 128 wherever the object covers a whole pixel, and not the 64 of two applications.
+///
+/// The fill is a square with a subpath of no height inside it, the stroke a line with a dot on it.
+#[test]
+fn an_opaque_object_under_a_soft_mask_is_composited_once() {
+    let black = Paint::Solid(Color::BLACK);
+    let mut square = re(10.0, 10.0, 40.0, 40.0).to_vec();
+    square.extend(re(20.0, 30.25, 20.0, 0.0));
+    let line = [
+        PathCommand::MoveTo(Point::new(10.0, 30.5)),
+        PathCommand::LineTo(Point::new(50.0, 30.5)),
+        PathCommand::MoveTo(Point::new(30.5, 30.5)),
+        PathCommand::LineTo(Point::new(30.5, 30.5)),
+    ];
+    let cases = [
+        (
+            "fill",
+            fill(path(&square), black.clone(), BlendMode::Normal),
+        ),
+        (
+            "stroke",
+            stroke(path(&line), 4.0, &[], black.clone(), BlendMode::Normal),
+        ),
+        // A dot under a pixel wide, which is taken out of its path and painted by its area.
+        (
+            "thin dot",
+            stroke(path(&line), 1.0, &[], black, BlendMode::Normal),
+        ),
+    ];
+    for (what, command) in cases {
+        let rows = reds_under(command, Some(0.5));
+        for column in [15, 30, 45] {
+            let got = rows[row(30.5)][column];
+            assert!((127..=128).contains(&got), "{what}, column {column}: {got}");
+        }
+    }
 }

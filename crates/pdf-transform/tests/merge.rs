@@ -884,6 +884,137 @@ fn two_sources_stating_one_element_identifier_are_refused_by_name() {
     merge(&[(&first, "1"), (&other, "1")], false).expect("distinct identifiers merge");
 }
 
+/// [`tagged_document`], with its class's `/TextAlign` written as object `number`, which is 2 to 9:
+/// the object that had the number is object 9 instead.
+fn tagged_with_an_indirect_attribute(identifier: &str, align: &str, number: usize) -> Vec<u8> {
+    let whole = String::from_utf8(tagged_document(identifier, "H1", "Start")).expect("ASCII");
+    let body = whole
+        .strip_prefix("%PDF-1.7\n")
+        .and_then(|rest| rest.split_once("xref\n"))
+        .map(|(body, _)| body.replace("/TextAlign /Start", "/TextAlign 9 0 R"))
+        .expect("the fixture's own shape");
+    let mut swapped = format!("{body}9 0 obj\n/{align}\nendobj\n");
+    for keyword in ["R", "obj"] {
+        swapped = swapped
+            .replace(&format!("{number} 0 {keyword}"), &format!("N 0 {keyword}"))
+            .replace(&format!("9 0 {keyword}"), &format!("{number} 0 {keyword}"))
+            .replace(&format!("N 0 {keyword}"), &format!("9 0 {keyword}"));
+    }
+    // One digit begins each object, so the order of the text is the order of the numbers.
+    let mut objects: Vec<&str> = swapped.split_inclusive("endobj\n").collect();
+    objects.sort_unstable();
+    with_cross_reference(&objects.concat())
+}
+
+/// §7.3.10 makes a reference stand for the object it names, and one number names another object in
+/// each source and in the output: two classes that are written alike and differ in what they refer
+/// to are two, whichever number the second source gives its attribute. One of these is the number
+/// the first one's has in the output.
+#[test]
+fn a_class_two_sources_write_alike_over_different_objects_is_renamed() {
+    for number in 2..=9 {
+        let first = tagged_with_an_indirect_attribute("A", "Start", 9);
+        let second = tagged_with_an_indirect_attribute("B", "End", number);
+        let (_, merged) = merge(&[(&first, "1"), (&second, "1")], false).expect("it merges");
+        let read = Document::open_with_limits(merged, Limits::DEFAULT).expect("re-read");
+        let catalog = read.catalog().expect("a catalog");
+        let root = read.get_key(&catalog, "StructTreeRoot");
+        let root = root.as_dict().expect("a structure tree root");
+        let classes = read.get_key(root, "ClassMap");
+        let classes = classes.as_dict().expect("Table 354's /ClassMap");
+        let align = |class: &str| {
+            let class = read.get_key(classes, class);
+            let class = class.as_dict()?;
+            let align = read.get_key(class, "TextAlign");
+            align.as_name().map(|name| name.as_bytes().to_vec())
+        };
+        assert_eq!(align("Pa1"), Some(b"Start".to_vec()), "object {number}");
+        assert_eq!(align("Pa1 (2)"), Some(b"End".to_vec()), "object {number}");
+    }
+}
+
+/// §7.3.10: an element's `/S` and `/C` may each be an object of its own, and a renamed type or class
+/// is followed there as where it is written directly. Object 9 is another object in the output.
+#[test]
+fn a_type_and_a_class_written_as_objects_follow_the_renames() {
+    let first = tagged_document("A", "H1", "Start");
+    let whole = String::from_utf8(tagged_document("B", "H2", "End")).expect("ASCII");
+    let body = whole
+        .strip_prefix("%PDF-1.7\n")
+        .and_then(|rest| rest.split_once("xref\n"))
+        .map(|(body, _)| {
+            body.replace("/S /Title", "/S 10 0 R")
+                .replace("/C /Pa1", "/C 9 0 R")
+        })
+        .expect("the fixture's own shape");
+    let second = with_cross_reference(&format!(
+        "{body}9 0 obj\n[/Pa1 0]\nendobj\n10 0 obj\n/Title\nendobj\n"
+    ));
+    let (_, merged) = merge(&[(&first, "1"), (&second, "1")], false).expect("it merges");
+    let read = Document::open_with_limits(merged, Limits::DEFAULT).expect("re-read");
+    let found = read
+        .xref()
+        .object_numbers()
+        .filter_map(|number| match read.get(ObjectId::new(number, 0)) {
+            Object::Dictionary(dict) => Some(dict),
+            _ => None,
+        })
+        .find(|dict| matches!(dict.get("ID"), Some(Object::String(id)) if id.as_ref() == b"B"))
+        .expect("the second source's element");
+    assert_eq!(
+        read.get_key(&found, "S")
+            .as_name()
+            .map(|name| name.as_bytes().to_vec()),
+        Some(b"Title (2)".to_vec())
+    );
+    let classes = read.get_key(&found, "C");
+    let classes = classes.as_array().expect("the class and its revision");
+    assert_eq!(
+        classes
+            .first()
+            .and_then(Object::as_name)
+            .map(|name| name.as_bytes().to_vec()),
+        Some(b"Pa1 (2)".to_vec())
+    );
+}
+
+/// §14.7.2 puts no bound on the hierarchy's height and this carry does, so what stands below the
+/// bound is lost and is said to be.
+#[test]
+fn an_element_past_the_depth_a_carry_reads_is_said_to_be_lost() {
+    const LEVELS: usize = 300;
+    let whole = String::from_utf8(tagged_document("A", "H1", "Start")).expect("ASCII");
+    let mut body = whole
+        .strip_prefix("%PDF-1.7\n")
+        .and_then(|rest| rest.split_once("xref\n"))
+        .map(|(body, _)| {
+            body.replace("/P 5 0 R /K [7 0 R]", "/P 5 0 R /Pg 3 0 R /K [0 9 0 R]")
+                .replace("/P 6 0 R /Pg", "/P 308 0 R /Pg")
+        })
+        .expect("the fixture's own shape");
+    for number in 9..9 + LEVELS {
+        let (above, below) = (
+            if number == 9 { 6 } else { number - 1 },
+            if number == 8 + LEVELS { 7 } else { number + 1 },
+        );
+        let _ = write!(
+            body,
+            "{number} 0 obj\n<< /Type /StructElem /S /Div /P {above} 0 R /K [{below} 0 R] >>\n\
+             endobj\n"
+        );
+    }
+    let deep = with_cross_reference(&body);
+    let (report, _) = merge(&[(&deep, "1")], false).expect("it merges");
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|warning| warning.detail.contains("levels below the root")),
+        "{:?}",
+        report.warnings
+    );
+}
+
 /// §14.7.6.2 attaches a class's attributes to the element that names it, so a class two sources
 /// define differently is renamed and every carried element's `/C` follows.
 #[test]

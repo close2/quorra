@@ -20,6 +20,8 @@
 //! angle page 732 does not allow, declined where it is placed — is laid unturned and has no
 //! corresponding edge: its leader keeps its paragraph's margin grid and is declined by name.
 
+use std::collections::BTreeSet;
+
 use super::{Layout, Matrix, Node, Rect, Remark, Source, TextMetrics, TextRun, named, tabs};
 use crate::template::{Decoration, Template};
 
@@ -46,9 +48,24 @@ pub(crate) enum PageLeader {
     },
 }
 
+impl PageLeader {
+    /// At most how many times over its room `advance` wide the run is laid once its page is
+    /// placed: the characters of each repetition count with it.
+    pub(super) fn repetitions(&self, advance: f64) -> usize {
+        match self {
+            Self::Rule => 1,
+            Self::Text { pattern, cycle, .. } => tabs::cycles(0.0, advance, *cycle)
+                .len()
+                .saturating_mul(pattern.len())
+                .max(1),
+        }
+    }
+}
+
 /// Lays every page-aligned leader of `layout` on its page's grid, measuring text leaders with
 /// `metrics`; one in rotated content stays on its margin's and is declined by name.
 pub(super) fn align(layout: &mut Layout, template: &Template, metrics: &dyn TextMetrics) {
+    let mut said = BTreeSet::new();
     for page in &mut layout.pages {
         // not a repair: a page whose area states no medium is a sheet of no size, declined where
         //   it is laid out (pages 780–781); its edge is then its origin.
@@ -81,7 +98,7 @@ pub(super) fn align(layout: &mut Layout, template: &Template, metrics: &dyn Text
                     object: named(template, node.source),
                     what: ROTATED,
                 };
-                if !layout.declined.contains(&remark) {
+                if said.insert(remark.object.clone()) {
                     layout.declined.push(remark);
                 }
             }

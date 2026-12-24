@@ -45,17 +45,59 @@ fn staged_here<T>(change: impl FnOnce(&mut Vec<PathBuf>) -> T) -> T {
 /// Creates the hidden file `hidden` and lists it, in one step under [`STAGED_HERE`]: the hook holds
 /// the list from its first removal to the exit, so a file another thread is creating is either
 /// listed and removed or not yet created when the process ends.
-fn create_staged(hidden: &Path) -> std::io::Result<std::fs::File> {
+///
+/// Where `name` holds a file, the hidden one is its owner's alone until [`keep_access`] gives it
+/// that file's mode, so what is written is never open to more than what it replaces.
+fn create_staged(hidden: &Path, name: &Path) -> std::io::Result<std::fs::File> {
+    // `create_new`: a file already at the hidden name is another writer's, never this one's to
+    // truncate.
+    let mut options = std::fs::File::options();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    if name.exists() {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    #[cfg(not(unix))]
+    let _ = name;
     staged_here(|here| {
-        // `create_new`: a file already at the hidden name is another writer's, never this one's
-        // to truncate.
-        let file = std::fs::File::options()
-            .write(true)
-            .create_new(true)
-            .open(hidden)?;
+        let file = options.open(hidden)?;
         here.push(hidden.to_path_buf());
         Ok(file)
     })
+}
+
+/// Gives the hidden file the group and the mode of the file at `name` it is about to replace; a
+/// name that holds nothing leaves it as it was created.
+///
+/// A document its owner keeps to themselves stays so, whatever the process's mode mask (ADR 9895).
+/// Where the group cannot be given, its bits would name another group, which then gets what
+/// everybody gets.
+#[cfg(unix)]
+fn keep_access(hidden: &Path, name: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+    let held = match std::fs::metadata(name) {
+        Ok(held) => held,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    let mut mode = held.permissions().mode() & 0o777;
+    if std::fs::metadata(hidden)?.gid() != held.gid()
+        && std::os::unix::fs::chown(hidden, None, Some(held.gid())).is_err()
+    {
+        mode = (mode & 0o707) | ((mode & 0o007) << 3);
+    }
+    std::fs::set_permissions(hidden, std::fs::Permissions::from_mode(mode))
+}
+
+/// A platform without modes: the directory the file is made in gives it its access.
+#[cfg(not(unix))]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the Unix one can fail, and the caller asks both alike"
+)]
+fn keep_access(_hidden: &Path, _name: &Path) -> std::io::Result<()> {
+    Ok(())
 }
 
 /// Removes every hidden file a pass of this process has staged and ends the process with `code`,
@@ -344,7 +386,7 @@ impl Sinks for FileSinks {
         }
         self.guard.admits(&name)?;
         let hidden = hidden_beside(&name, staged.len());
-        let file = create_staged(&hidden)?;
+        let file = create_staged(&hidden, &name)?;
         staged.push(Staged {
             hidden,
             name,
@@ -497,6 +539,7 @@ impl FileSinks {
                 kept: None,
             });
         }
+        keep_access(&output.hidden, &output.name)?;
         let kept = keep(&output.name, position)?;
         self.note(|| format!("rename {}", output.name.display()));
         if let Err(error) = std::fs::rename(&output.hidden, &output.name) {
@@ -628,6 +671,47 @@ mod tests {
             "a failed pass wrote over the file at its name"
         );
         assert_eq!(listed(&at), ["out.pdf"], "the staged part was left behind");
+        let _ = std::fs::remove_dir_all(&at);
+    }
+
+    /// A file written over another has that file's mode, and is its owner's alone until then; a
+    /// name that held nothing gets the process's default.
+    #[cfg(unix)]
+    #[test]
+    fn a_replaced_file_keeps_its_mode() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = |path: &Path| {
+            let held = std::fs::metadata(path).expect("a file");
+            held.permissions().mode() & 0o777
+        };
+        let at = directory("mode");
+        let fresh = at.join("fresh.pdf");
+        std::fs::write(&fresh, b"a new file").expect("a file");
+        let default = mode(&fresh);
+        for (had, expected) in [
+            (Some(0o600), 0o600),
+            (Some(0o664), 0o664),
+            (Some(0o400), 0o400),
+            (None, default),
+        ] {
+            let name = at.join(format!("{had:?}.pdf"));
+            if let Some(had) = had {
+                std::fs::write(&name, b"the file the person had").expect("the earlier file");
+                std::fs::set_permissions(&name, std::fs::Permissions::from_mode(had))
+                    .expect("its mode");
+            }
+            let sinks = FileSinks::default();
+            let mut writer = sinks.open(&name.to_string_lossy()).expect("it opens");
+            writer.write_all(b"%PDF-2.0").expect("it is written");
+            drop(writer);
+            if had.is_some() {
+                let hidden = hidden_beside(&name, 0);
+                assert_eq!(mode(&hidden), 0o600, "{had:?}: while it is written");
+            }
+            sinks.commit().expect("it is put in place");
+            assert_eq!(std::fs::read(&name).expect("it reads"), b"%PDF-2.0");
+            assert_eq!(mode(&name), expected, "{had:?}");
+        }
         let _ = std::fs::remove_dir_all(&at);
     }
 

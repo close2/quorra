@@ -313,11 +313,7 @@ fn push_wound_positively(
         }
     }
     // A fill closes every contour, so the shoelace over each closed polygon is its signed area.
-    let twice_area: f32 = contours
-        .iter()
-        .flat_map(|(points, _)| points.iter().zip(points.iter().cycle().skip(1)))
-        .map(|(one, next)| one.cross(*next))
-        .sum();
+    let twice_area: f64 = contours.iter().map(|(points, _)| twice_area(points)).sum();
     let backwards = twice_area < 0.0;
     for (mut points, closed) in contours {
         if backwards {
@@ -704,17 +700,16 @@ fn unit_normal(start: tiny_skia::Point, end: tiny_skia::Point) -> tiny_skia::Poi
     }
 }
 
-/// Adds a convex polygon as a closed subpath wound so that its signed area is positive, which is
-/// what makes every piece of one outline add rather than cancel under the non-zero rule.
+/// Twice the signed area of the polygon `corners` closes, by the shoelace.
 ///
-/// The area is taken about the first corner and in `f64`, where each product of two differences
-/// of `f32` coordinates is exact. Taken about the origin in `f32`, each product is a coordinate
-/// squared, rounded to a part in `2^24` of that: at the coordinates a page states, a sixteenth of
-/// a unit and more, which is more than a small join has, so such a piece came out wound the other
-/// way and took its area out of the bands it overlaps (ADR 2269).
-fn push_convex(out: &mut tiny_skia::PathBuilder, corners: &[tiny_skia::Point]) {
+/// Taken about the first corner and in `f64`, where each product of two differences of `f32`
+/// coordinates is exact. Taken about the origin in `f32`, each product is a coordinate squared,
+/// rounded to a part in `2^24` of that: at the coordinates a page states, a sixteenth of a unit
+/// and more, which is more than a small piece has, so its sign would be the rounding's and the
+/// piece would be taken out of the ones it overlaps (ADR 2269, ADR 9877).
+fn twice_area(corners: &[tiny_skia::Point]) -> f64 {
     let Some(&origin) = corners.first() else {
-        return;
+        return 0.0;
     };
     let about = |corner: &tiny_skia::Point| {
         (
@@ -722,14 +717,20 @@ fn push_convex(out: &mut tiny_skia::PathBuilder, corners: &[tiny_skia::Point]) {
             f64::from(corner.y) - f64::from(origin.y),
         )
     };
-    let twice_area: f64 = corners
+    corners
         .iter()
         .zip(corners.iter().cycle().skip(1))
         .map(|(one, next)| {
             let (one, next) = (about(one), about(next));
             one.0 * next.1 - one.1 * next.0
         })
-        .sum();
+        .sum()
+}
+
+/// Adds a convex polygon as a closed subpath wound so that its signed area is positive, which is
+/// what makes every piece of one outline add rather than cancel under the non-zero rule.
+fn push_convex(out: &mut tiny_skia::PathBuilder, corners: &[tiny_skia::Point]) {
+    let twice_area = twice_area(corners);
     if !twice_area.is_finite() || twice_area == 0.0 {
         return;
     }
@@ -1798,6 +1799,36 @@ mod tests {
                 "{corners:?} is wound with area {}",
                 twice / 2.0
             );
+        }
+    }
+
+    /// The same far from the origin, for a stretch smaller than the rounding of its coordinates'
+    /// products (ADR 9877): a triangle a quarter of a unit wide, traced both ways ten thousand units
+    /// along both axes, where each product is a hundred million and an `f32` holds it to eight.
+    #[test]
+    fn a_small_stretch_far_from_the_origin_is_wound_the_same_way() {
+        let corners = [
+            (10_000.25, 10_000.25),
+            (10_000.5, 10_000.25),
+            (10_000.5, 10_000.5),
+        ];
+        for order in [[0, 1, 2], [0, 2, 1]] {
+            let mut builder = tiny_skia::PathBuilder::new();
+            for (place, corner) in order.into_iter().enumerate() {
+                let (x, y) = corners[corner];
+                if place == 0 {
+                    builder.move_to(x, y);
+                } else {
+                    builder.line_to(x, y);
+                }
+            }
+            builder.close();
+            let triangle = builder.finish().expect("a triangle");
+            let mut out = tiny_skia::PathBuilder::new();
+            push_wound_positively(&mut out, &triangle, 1.0 / 64.0);
+            let wound = out.finish().expect("a triangle");
+            let twice = super::twice_area(wound.points());
+            assert!(twice > 0.06, "{order:?} is wound with twice {twice}");
         }
     }
 }

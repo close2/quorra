@@ -150,14 +150,12 @@ fn every_thumbnail_decodes_and_is_compared_with_the_page_it_stands_for() {
         "thumbnails whose colour space is none of the clause's three forms"
     );
 
-    // A ratchet on the *disagreements*, not on the numbers: each of these four has been looked
+    // A ratchet on the *disagreements*, not on the numbers: each of these three has been looked
     // at, and in every case the thumbnail or the instrument is what is wrong, never the page.
     //
     //  - `issue11144_reduced.pdf` — a file pdf.js cut down from a larger one. The miniature is
     //    of the page as it was, and shows tables our render's page no longer has.
-    //  - `issue19326.pdf` — a 1x1 thumbnail, which states one average colour and cannot agree
-    //    with anything.
-    //  - `issue19517.pdf` — the other 1x1 thumbnail, comparable because its page draws (the
+    //  - `issue19517.pdf` — a 1x1 thumbnail, comparable because its page draws (the
     //    reduced-resolution JPEG 2000 decode, ADR 0321), and looked at: the
     //    miniature is the page's own orange (254,39,0) and our render's top pixel matches it at
     //    (255,40,0). What disagrees is the instrument — our render at the thumbnail's scale is
@@ -166,6 +164,9 @@ fn every_thumbnail_decodes_and_is_compared_with_the_page_it_stands_for() {
     //  - `transparency_group.pdf` — the thumbnail draws four petals; the page draws two
     //    overlapping ellipses, and **all five renderers including us draw the ellipses**
     //    (oracle: ambiguous, our worst mean 0.87 against a bound of 1.00). A stale miniature.
+    //
+    // `issue19326.pdf`'s thumbnail is 1x1 too and is not in the list: 132.24 units at that scale are
+    // one pixel exactly, our render is that one pixel (ADR 9877), and the two colours agree.
     //
     // So the finding this list records is about the instrument: where a thumbnail and a render
     // disagree, it has been the thumbnail every time. A *new* name here is the interesting case
@@ -179,7 +180,6 @@ fn every_thumbnail_decodes_and_is_compared_with_the_page_it_stands_for() {
         disagreeing,
         [
             "issue11144_reduced.pdf",
-            "issue19326.pdf",
             "issue19517.pdf",
             "transparency_group.pdf"
         ],

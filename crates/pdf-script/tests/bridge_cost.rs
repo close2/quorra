@@ -30,6 +30,11 @@ use pdf_script::{Budget, Ending, Event, Realm, Request};
 /// As many annotations, and as many layers, as the review's loop walks.
 const MANY: u32 = 20_000;
 
+/// How many of the [`MANY`] the loops below read and write, from the far end: the most edits one
+/// run may make (ADR 9885). What each write costs is a matter of how many the document holds, not
+/// of how many are written.
+const WRITTEN: u32 = 4096;
+
 /// A request for `script` at a field's calculation, telling the realm of `document` and `fields`.
 fn request(script: &str, document: Option<DocumentState>, fields: Vec<FieldState>) -> Request {
     Request {
@@ -101,10 +106,10 @@ fn within_the_control(costly: Duration, control: Duration, what: &str) {
     );
 }
 
-/// Hiding every annotation of a document of [`MANY`] is one run's work, not [`MANY`] copies of
-/// the list.
+/// Hiding [`WRITTEN`] annotations of a document of [`MANY`] is one run's work, not [`WRITTEN`]
+/// copies of the list.
 #[test]
-fn hiding_every_annotation_of_a_large_document_is_one_runs_work() {
+fn hiding_the_annotations_of_a_large_document_is_one_runs_work() {
     let annotations = (1..=MANY)
         .map(|number| AnnotationState {
             number,
@@ -136,18 +141,20 @@ fn hiding_every_annotation_of_a_large_document_is_one_runs_work() {
     timed(&mut realm, "var a = this.getAnnots();");
     let reading = timed(
         &mut realm,
-        "for (var i = 0; i < a.length; i++) { var seen = a[i].hidden; }",
+        &format!(
+            "for (var i = a.length - {WRITTEN}; i < a.length; i++) {{ var seen = a[i].hidden; }}"
+        ),
     );
     let writing = timed(
         &mut realm,
-        "for (var i = 0; i < a.length; i++) { a[i].hidden = true; }",
+        &format!("for (var i = a.length - {WRITTEN}; i < a.length; i++) {{ a[i].hidden = true; }}"),
     );
-    within_the_control(writing, reading, "hiding every annotation");
+    within_the_control(writing, reading, "hiding the annotations");
 }
 
-/// Switching off every layer of a document of [`MANY`] is one run's work.
+/// Switching off [`WRITTEN`] layers of a document of [`MANY`] is one run's work.
 #[test]
-fn switching_every_layer_of_a_large_document_is_one_runs_work() {
+fn switching_the_layers_of_a_large_document_is_one_runs_work() {
     let layers = (1..=MANY)
         .map(|number| Layer {
             number,
@@ -169,13 +176,15 @@ fn switching_every_layer_of_a_large_document_is_one_runs_work() {
     timed(&mut realm, "var g = this.getOCGs();");
     let reading = timed(
         &mut realm,
-        "for (var i = 0; i < g.length; i++) { var seen = g[i].state; }",
+        &format!(
+            "for (var i = g.length - {WRITTEN}; i < g.length; i++) {{ var seen = g[i].state; }}"
+        ),
     );
     let writing = timed(
         &mut realm,
-        "for (var i = 0; i < g.length; i++) { g[i].state = false; }",
+        &format!("for (var i = g.length - {WRITTEN}; i < g.length; i++) {{ g[i].state = false; }}"),
     );
-    within_the_control(writing, reading, "switching every layer");
+    within_the_control(writing, reading, "switching the layers");
 }
 
 /// Rewriting a list of 32 768 options, every one selected, in reverse keeps every selection, and

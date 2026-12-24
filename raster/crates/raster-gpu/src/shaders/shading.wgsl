@@ -105,6 +105,14 @@ fn vs_main(
     return out;
 }
 
+// Whether the blend circle at `s` is one the shading paints (§8.7.4.5.4): its radius is not
+// negative, and `s` lies in 0..=1 or past an end the shading extends.
+fn paints_circle(s: f32, extend_start: bool, extend_end: bool) -> bool {
+    return params.geo1.x + s * (params.geo1.y - params.geo1.x) >= 0.0
+        && (s >= 0.0 || extend_start)
+        && (s <= 1.0 || extend_end);
+}
+
 // The sweep parameter, or -1 when the point is outside an unextended range —
 // §8.7.4.5.2/.3: where extension is off, nothing is painted there at all, which is
 // not the same as painting the end colour.
@@ -132,8 +140,10 @@ fn sweep_t(p_shading: vec2f) -> f32 {
         }
         return t;
     }
-    // §8.7.4.5.3: the largest s with |p − c(s)| = r(s), r(s) >= 0, where centre and
-    // radius interpolate linearly between the two circles.
+    // §8.7.4.5.4: the largest s with |p − c(s)| = r(s) whose circle the shading paints, where
+    // centre and radius interpolate linearly between the two circles. Of two such circles the
+    // later is painted over the earlier, and one an unextended end leaves out is not painted at
+    // all, so the other is what shows (the caller's ADR 9880).
     let cd = params.geo0.zw - params.geo0.xy;
     let rd = params.geo1.y - params.geo1.x;
     let pd = p_shading - params.geo0.xy;
@@ -154,24 +164,15 @@ fn sweep_t(p_shading: vec2f) -> f32 {
         let root = sqrt(disc);
         let s1 = (b + root) / a;
         let s2 = (b - root) / a;
-        // The larger s whose radius is non-negative (§8.7.4.5.3's preference).
         s = max(s1, s2);
-        if params.geo1.x + s * rd < 0.0 {
+        if !paints_circle(s, extend_start, extend_end) {
             s = min(s1, s2);
-            if params.geo1.x + s * rd < 0.0 {
-                return -1.0;
-            }
         }
     }
-    if s < 0.0 {
-        if !extend_start { return -1.0; }
-        s = 0.0;
+    if !paints_circle(s, extend_start, extend_end) {
+        return -1.0;
     }
-    if s > 1.0 {
-        if !extend_end { return -1.0; }
-        s = 1.0;
-    }
-    return s;
+    return clamp(s, 0.0, 1.0);
 }
 
 // Coverage met with the clip at the fragment's cell — the element's *shape* (§11.6.4.2 met with

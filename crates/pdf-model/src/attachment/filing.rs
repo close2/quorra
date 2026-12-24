@@ -42,6 +42,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
+use pdf_syntax::repair::Cut;
 use pdf_syntax::{Date, Dictionary, Document, Name, Object, ObjectId, Stream, tree};
 
 /// The bytes of a file to attach, which print as their length rather than themselves.
@@ -389,6 +390,9 @@ pub struct Tree {
     pub tree_entry: Option<Object>,
     /// Every key and value in the tree, values as the leaves state them.
     pub entries: Vec<(Vec<u8>, Object)>,
+    /// Where the walk of the tree stopped at a bound: `entries` are then the ones before it, and
+    /// a tree written from them would lose the rest, so a writer refuses (ADR 9894).
+    pub cut: Option<Cut>,
 }
 
 impl Tree {
@@ -415,13 +419,16 @@ impl Tree {
         let tree_entry = names_dict
             .as_ref()
             .and_then(|names| names.get("EmbeddedFiles").cloned());
-        let entries = tree_entry
+        let (entries, cut) = tree_entry
             .as_ref()
             .map(resolve)
             .and_then(|object| {
-                object
-                    .as_dict()
-                    .map(|root| tree::name_entries(root, &|object| document.resolve(object)))
+                let collected = tree::name_entries_within(
+                    object.as_dict()?,
+                    &|object| document.resolve(object),
+                    tree::MAX_TREE_PAIRS,
+                );
+                Some((collected.pairs, collected.cut))
             })
             // not a repair: the entries this edit keeps; a `/Names` or `/EmbeddedFiles` that is
             //   no dictionary holds none to keep, the edit writes a tree of its own, and
@@ -432,6 +439,7 @@ impl Tree {
             names_dict,
             tree_entry,
             entries,
+            cut,
         }
     }
 

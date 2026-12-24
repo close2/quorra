@@ -802,14 +802,8 @@ fn a_box_is_checked_where_the_value_names_its_on_state_and_checking_it_sets_that
         field: field.to_owned(),
         value: value.to_owned(),
     };
-    assert_eq!(
-        ran.edits,
-        vec![
-            value("Box", "Yes"),
-            value("Choice", "A"),
-            value("Box", "Off")
-        ]
-    );
+    // The box's second write replaces its first, which nothing but the script read (ADR 9885).
+    assert_eq!(ran.edits, vec![value("Box", "Off"), value("Choice", "A")]);
     let text = calculate(&mut realm, r#"this.getField("Line.1").checkThisBox(0);"#);
     assert!(matches!(text.ending, Ending::Threw(_)), "{text:?}");
     assert_eq!(

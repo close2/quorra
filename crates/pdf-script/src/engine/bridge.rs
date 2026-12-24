@@ -866,8 +866,8 @@ fn write_page_num(
             .find(|edit| matches!(edit, ScriptEdit::GoTo { .. }))
         {
             *earlier = ScriptEdit::GoTo { page };
-        } else if record.edits.len() < super::MAX_EDITS {
-            record.edits.push(ScriptEdit::GoTo { page });
+        } else {
+            record.push_edit(ScriptEdit::GoTo { page });
         }
     });
     Ok(JsValue::undefined())

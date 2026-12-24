@@ -199,6 +199,8 @@ struct Mark {
     declined: usize,
     warned: usize,
     placed: usize,
+    text: usize,
+    weighed: (usize, usize),
     parent_reach: Option<(f64, f64)>,
 }
 
@@ -261,6 +263,10 @@ impl Run<'_> {
         for what in warnings {
             self.decline_as(form, what, what == ONLY_SPANNED);
         }
+        // One cell may span every column a table is given, and a plan outlives the first layout
+        // of every table it lies in, so its columns are counted apart from what that one held.
+        self.columns = self.columns.saturating_add(plan.columns.len());
+        self.within_text()?;
         self.plans.insert(form, plan);
         if matches!(columns, Columns::Of(_)) {
             self.aligning.lone = Some(form);
@@ -408,6 +414,8 @@ impl Run<'_> {
             declined: self.layout.declined.len(),
             warned: self.layout.warned.len(),
             placed: self.placed,
+            text: self.text,
+            weighed: self.weighed,
             parent_reach: self.reach.get(parent).copied(),
         }
     }
@@ -435,6 +443,8 @@ impl Run<'_> {
         self.layout.declined.truncate(mark.declined);
         self.layout.warned.truncate(mark.warned);
         self.placed = mark.placed;
+        self.text = mark.text;
+        self.weighed = mark.weighed;
     }
 
     /// Declines, or where `warn` warns of, the Form DOM node `form`'s `what`, by its name.

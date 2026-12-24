@@ -39,7 +39,7 @@
 
 use pdf_render::{
     BlendMode, Clip, ClipId, Color, Command, DisplayList, FillRule, Paint, Path, PathCommand,
-    Point, Raster, Rasterizer, Size, TargetSpec, Transform,
+    Point, Raster, Rasterizer, Size, SoftMask, SoftMaskKind, TargetSpec, Transform,
 };
 use render_cpu::CpuRasterizer;
 use std::sync::Arc;
@@ -336,4 +336,78 @@ fn a_clip_that_encloses_an_area_and_rules_a_line_admits_the_union_of_both() {
             );
         }
     }
+}
+
+/// A soft mask is built over every row its consumer's clip admits, the row a clip of no height
+/// marks among them (ADR 9878).
+///
+/// The outer clip ends at device row 50.3 and the inner is a line at 50.6: the paths' own bounds do
+/// not meet, and the regions do, in row 50. §10.7.4's line admits that pixel whole and the
+/// rectangle three tenths of it, so black through a mask of one everywhere leaves seven tenths of
+/// the white page, as it does with no mask at all.
+#[test]
+fn a_soft_mask_reaches_the_row_a_line_clip_admits() {
+    let page = [
+        PathCommand::MoveTo(Point::new(0.0, 0.0)),
+        PathCommand::LineTo(Point::new(PAGE, 0.0)),
+        PathCommand::LineTo(Point::new(PAGE, PAGE)),
+        PathCommand::LineTo(Point::new(0.0, PAGE)),
+        PathCommand::Close,
+    ];
+    let fill = |colour: Color, clip, mask| Command::Fill {
+        path: Arc::new(path(&page)),
+        transform: Transform::IDENTITY,
+        fill_rule: FillRule::NonZero,
+        paint: Paint::Solid(colour),
+        clip,
+        mask,
+        blend: BlendMode::Normal,
+    };
+    let row_fifty = |masked: bool| {
+        let mut list = DisplayList::new(Size::new(PAGE, PAGE));
+        let mut clip = |commands: &[PathCommand], parent| {
+            list.add_clip(Clip {
+                path: path(commands),
+                transform: Transform::IDENTITY,
+                fill_rule: FillRule::NonZero,
+                parent,
+            })
+            .expect("a clip")
+        };
+        let outer = clip(
+            &[
+                PathCommand::MoveTo(Point::new(0.0, 49.7)),
+                PathCommand::LineTo(Point::new(PAGE, 49.7)),
+                PathCommand::LineTo(Point::new(PAGE, PAGE)),
+                PathCommand::LineTo(Point::new(0.0, PAGE)),
+                PathCommand::Close,
+            ],
+            None,
+        );
+        let inner = clip(&zero_height_rectangle(49.4), Some(outer));
+        let mask = masked.then(|| {
+            list.add_soft_mask(SoftMask {
+                commands: vec![fill(Color::WHITE, None, None)],
+                kind: SoftMaskKind::Luminosity {
+                    backdrop: Color::BLACK,
+                },
+                transfer: None,
+                luminance: None,
+                black: None,
+            })
+            .expect("a mask")
+        });
+        list.push(fill(Color::BLACK, Some(inner), mask));
+        let target = TargetSpec::for_page(&list, 1.0, GENEROUS).expect("a valid target");
+        let raster = CpuRasterizer::new()
+            .rasterize(&list, target)
+            .expect("the scene is supported");
+        raster.data[(50 * raster.width as usize + 20) * 4]
+    };
+    let unmasked = row_fifty(false);
+    assert!(
+        (176..=181).contains(&unmasked),
+        "the clip alone: {unmasked}"
+    );
+    assert_eq!(row_fifty(true), unmasked, "and under a mask of one");
 }

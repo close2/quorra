@@ -183,18 +183,19 @@ pub enum VriSubject {
 }
 
 impl Vri {
-    /// Which of `contents` — each signature's `/Contents`, in the caller's order — this VRI's key
-    /// is the [`vri_key`] of.
+    /// Which of `keys` — each signature's [`vri_key`], in the caller's order — this VRI's key is.
+    ///
+    /// The caller hashes each signature once for all of a store's VRIs, since both counts are the
+    /// file's to choose and a digest reads the whole of a signature.
     ///
     /// Computed rather than assumed: the key is a claim the file makes, and a key naming no
     /// signature of the file, or one spelled in the wrong case, is a fact about the store a person
     /// is owed rather than a VRI to attribute to whichever signature was nearest.
     #[must_use]
-    pub fn names<'c>(&self, contents: impl IntoIterator<Item = &'c [u8]>) -> VriSubject {
+    pub fn names(&self, keys: &[String]) -> VriSubject {
         let mut lower = None;
-        for (index, bytes) in contents.into_iter().enumerate() {
-            let key = vri_key(bytes);
-            if key == self.signature_digest {
+        for (index, key) in keys.iter().enumerate() {
+            if *key == self.signature_digest {
                 return VriSubject::Signature(index);
             }
             if lower.is_none() && key.eq_ignore_ascii_case(&self.signature_digest) {

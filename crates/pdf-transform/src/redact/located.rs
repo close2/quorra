@@ -118,8 +118,6 @@ pub(super) struct Operand {
     pub(super) at: usize,
     /// The name it states, decoded.
     pub(super) name: Vec<u8>,
-    /// The transform the shading is painted under.
-    pub(super) placement: Transform,
 }
 
 /// One entry some placement asked to have its located data destroyed, with every placement.
@@ -294,13 +292,17 @@ impl Walk<'_> {
             Category::Shading => self.ctm,
             Category::Pattern | Category::Group => self.stream_base,
         };
-        self.drawn_outside
-            .entry((category, name.to_vec()))
-            .and_modify(|(first, several)| *several |= *first != placement)
-            .or_insert((placement, false));
+        let note = |draws: &mut DrawnOutside| {
+            draws
+                .entry((category, name.to_vec()))
+                .and_modify(|(first, several)| *several |= *first != placement)
+                .or_insert((placement, false));
+        };
+        note(&mut self.drawn_outside);
         if !self.resources_held.of_page {
             return;
         }
+        note(&mut self.page_names_outside);
         let table = self.document.get_key(&self.resources, category.key());
         let direct = table
             .as_dict()
@@ -326,6 +328,9 @@ impl Walk<'_> {
     /// shading has no located data and no replacement, so nothing is renamed for it. A pattern's
     /// placement is one for the whole stream, so its replacement serves every draw there.
     ///
+    /// Where no `sh` in the region left a part to paint, no operand names the replacement, and the
+    /// producer's entry stays with nothing beside it.
+    ///
     /// An entry drawn outside a region and not replaced here is noted for the page, so that its
     /// object is not given another stream's replacement ([`super::undrawn`]).
     pub(super) fn settle_shadings(&mut self) {
@@ -343,12 +348,13 @@ impl Walk<'_> {
                 .iter()
                 .position(|(known, named, _)| known == category && named == name);
             if let Some(at) = requested {
-                let one_placement = !several
-                    && operands
-                        .iter()
-                        .filter(|operand| operand.name == *name)
-                        .all(|operand| operand.placement == *first);
+                let one_placement = !several && self.cut_only_at(at, *first);
                 if *category != Category::Shading || one_placement || self.is_axial(name) {
+                    continue;
+                }
+                if !operands.iter().any(|operand| operand.name == *name) {
+                    let (_, _, key) = self.added_overrides.remove(at);
+                    self.still_shown.insert(key);
                     continue;
                 }
                 let fresh = self.free_name("Shading", "RedactShading", |candidate| {
@@ -374,6 +380,24 @@ impl Walk<'_> {
                 bytes.extend_from_slice(b" sh\nQ\n");
             }
         }
+    }
+
+    /// Decides for the page's own stream, once the whole page is walked.
+    ///
+    /// A form that states no `/Resources` resolves its names in the page's (§7.8.3), so its draws
+    /// show whatever the page's entries become, and count here as the page's own do.
+    pub(super) fn settle_page_shadings(&mut self) {
+        self.drawn_outside = std::mem::take(&mut self.page_names_outside);
+        self.settle_shadings();
+    }
+
+    /// Whether every placement the replacement at `at` of [`Walk::added_overrides`] was cut for is
+    /// `placement`, an `sh` the region took whole among them.
+    fn cut_only_at(&self, at: usize, placement: Transform) -> bool {
+        self.added_overrides
+            .get(at)
+            .and_then(|(_, _, key)| self.located.iter().find(|(known, _)| known == key))
+            .is_some_and(|(_, request)| request.placements.iter().all(|cut| *cut == placement))
     }
 
     /// Whether the shading this stream's resources name is §8.7.4.5.3's axial one.

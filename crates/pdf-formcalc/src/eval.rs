@@ -1002,6 +1002,13 @@ impl<H: Host> Evaluator<'_, H> {
             ));
         };
         let value = match argument {
+            // Page 1068: an `[*]` accessor is a set, which a function not named on page 1067 takes
+            // as an error exception however many occurrences it has; `Self::value` raises it.
+            Expr::Accessor(accessor)
+                if accessor.steps.iter().any(|step| step.index == Index::Every) =>
+            {
+                self.value(argument)?
+            }
             Expr::Accessor(accessor)
                 if Self::plain_name(accessor).is_none_or(|name| self.variable(name).is_none()) =>
             {

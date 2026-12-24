@@ -14,6 +14,7 @@
 //! (ADR 9580).
 
 use std::borrow::Cow;
+use std::collections::HashSet;
 
 use crate::xml::{Element, Tree};
 
@@ -41,6 +42,8 @@ pub(super) fn included<'t>(tree: &'t Tree, root: usize, views: &[String]) -> Cow
     if views.is_empty() {
         return tree;
     }
+    // Both lists are the packet's, as long as it likes, and each name of one asks among the other.
+    let views: HashSet<&str> = views.iter().map(String::as_str).collect();
     let mut pending = vec![root];
     while let Some(at) = pending.pop() {
         let Some(element) = tree.get(at) else {
@@ -52,7 +55,7 @@ pub(super) fn included<'t>(tree: &'t Tree, root: usize, views: &[String]) -> Cow
             .copied()
             .filter(|&child| {
                 tree.get(child)
-                    .is_none_or(|child| is_included(child, views))
+                    .is_none_or(|child| is_included(child, &views))
             })
             .collect();
         if kept.len() != element.children.len()
@@ -67,17 +70,16 @@ pub(super) fn included<'t>(tree: &'t Tree, root: usize, views: &[String]) -> Cow
 
 /// Page 69's steps 2 and 3: whether every viewname of the element's `relevant` holds, one with no
 /// sign or a `+` naming a listed view and one with a `-` naming none.
-fn is_included(element: &Element, views: &[String]) -> bool {
+fn is_included(element: &Element, views: &HashSet<&str>) -> bool {
     if !HOLDERS.contains(&element.local.as_str()) {
         return true;
     }
     element.attribute("relevant").is_none_or(|relevant| {
         relevant.split_whitespace().all(|name| {
-            let listed = |name: &str| views.iter().any(|view| view == name);
             match name.strip_prefix('-') {
-                Some(excluded) => !listed(excluded),
+                Some(excluded) => !views.contains(excluded),
                 // not a repair: chapter 17 has a viewname with no sign mean the same as one with `+`.
-                None => listed(name.strip_prefix('+').unwrap_or(name)),
+                None => views.contains(name.strip_prefix('+').unwrap_or(name)),
             }
         })
     })

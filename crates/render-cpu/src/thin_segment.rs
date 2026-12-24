@@ -96,7 +96,7 @@ pub(crate) fn dots(
         path,
         stroke,
         paint,
-        BlendMode::Normal,
+        (BlendMode::Normal, clip.carries_a_value()),
         transform.then(to_device.page),
     )
 }

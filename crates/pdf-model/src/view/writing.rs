@@ -1065,11 +1065,10 @@ impl ViewState {
             return (0, left_out);
         }
         let pages = crate::page::Pages::new(document);
-        let Some(anchor) = pages
+        let Some((last, anchor)) = pages
             .len()
             .checked_sub(1)
-            .and_then(|last| pages.get(last))
-            .and_then(|page| page.id)
+            .and_then(|last| Some((last, pages.get(last)?.id?)))
         else {
             return (0, left_out);
         };
@@ -1121,6 +1120,7 @@ impl ViewState {
         }
         let splice = crate::page_tree_edit::Splice {
             anchor,
+            index: last,
             before: false,
             placed: &placed,
         };

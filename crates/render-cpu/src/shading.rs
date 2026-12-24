@@ -372,6 +372,34 @@ pub(crate) fn mesh_shader<'a>(
     ))
 }
 
+/// The brush a stroke's marks are painted with where the shading is ISO 32000-2 §8.7.4.5.4's
+/// [`cone`] — the raster [`cone_samples`] draws a fill of it through, built over the pixels the
+/// stroke's [`Extent`] can reach, as [`mesh_shader`]'s is (ADR 9880).
+///
+/// `None` where the shading is no cone, where the extent covers no pixel of this surface, or where
+/// the placement has no inverse.
+pub(crate) fn cone_shader<'a>(
+    shading: &Shading,
+    extent: Extent<'_>,
+    (shape, onto_page): (Placed, Placed),
+    target: (u32, u32),
+    scratch: &'a mut Option<tiny_skia::Pixmap>,
+) -> Option<tiny_skia::Shader<'a>> {
+    let radial = cone(shading)?;
+    let grid = OnSurface::page(onto_page);
+    let within = match extent {
+        Extent::Filled(path) => grid.bounds(path, shape, target)?,
+        Extent::Stroked { ink, reach } => grid.bounds_of_ink(ink, reach, target)?,
+    };
+    let raster = pdf_render::RadialRaster::build(radial, grid.matrix, within)?;
+    device_raster_pattern(
+        &raster.image,
+        grid.onto_surface(raster.left, raster.top),
+        shape,
+        scratch,
+    )
+}
+
 /// A raster of one sample per device pixel, its first column and row at `(x, y)` on the surface,
 /// as a pattern in the path space `shape` maps from: nearest sampling, so each mark's pixel takes
 /// the raster's own sample there.
@@ -956,6 +984,28 @@ fn device_bounds(
 pub(crate) fn is_a_cone(start: Point, start_radius: f32, end: Point, end_radius: f32) -> bool {
     let (dx, dy, dr) = (end.x - start.x, end.y - start.y, end_radius - start_radius);
     dr.mul_add(-dr, dx.mul_add(dx, dy * dy)) > 0.0
+}
+
+/// `shading`'s circles where [`is_a_cone`] holds of them, and `None` for every other shading.
+pub(crate) fn cone(shading: &Shading) -> Option<pdf_render::Radial<'_>> {
+    match shading.kind.as_ref() {
+        ShadingKind::Radial {
+            start,
+            start_radius,
+            end,
+            end_radius,
+            ramp,
+            extend,
+        } if is_a_cone(*start, *start_radius, *end, *end_radius) => Some(pdf_render::Radial {
+            start: *start,
+            start_radius: *start_radius,
+            end: *end,
+            end_radius: *end_radius,
+            ramp,
+            extend: *extend,
+        }),
+        _ => None,
+    }
 }
 
 /// A radial shading evaluated exactly, as [`Samples`] over a path (ISO 32000-2 §8.7.4.5.4).

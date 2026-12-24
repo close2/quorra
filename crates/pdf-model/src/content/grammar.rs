@@ -644,7 +644,7 @@ const A_GRAPHICS_STATE_DICTIONARY: &str = "an entry of the dictionary a gs names
      where the interpreter applies it: its type, its range, and whether a function or halftone it \
      names reads are facts about that object, which no token states";
 
-/// Why the classes of a form `XObject`'s dictionary are the interpreter's.
+/// Why the classes of a tiling pattern's dictionary are the interpreter's.
 const A_TILING_PATTERN_DICTIONARY: &str = "an entry of the tiling pattern a scn names (Table 74), \
      read where the interpreter paints with it: its BBox and Resources are facts about that object, \
      which no token states";
@@ -654,6 +654,7 @@ const A_PATTERN_DICTIONARY: &str = "an entry of the pattern a scn names (Tables 
      where the interpreter paints with it: its Matrix is a fact about that object, which no token \
      states";
 
+/// Why the classes of a form `XObject`'s dictionary are the interpreter's.
 const A_FORM_DICTIONARY: &str = "an entry of the form XObject a Do names (Table 93), read where \
      the interpreter invokes it: its Matrix, BBox and Resources are facts about that object, which \
      no token states";

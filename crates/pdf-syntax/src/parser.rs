@@ -149,6 +149,33 @@ pub(crate) struct Delimiting<'a> {
     pub(crate) endstreams: &'a EndstreamIndex,
 }
 
+/// How far a comment between `stream` and its end-of-line marker is followed, so that a file of
+/// streams with no line end in it is not read to its end for each of them.
+const MAX_COMMENT_AT_A_STREAM: usize = 1024;
+
+/// How many bytes of `after`, what follows a `stream` keyword, are spaces and tabs, and how many a
+/// comment behind them holds.
+///
+/// A comment there is no data either (ISO 32000-2 §7.2.4), and it runs to the marker. But data may
+/// begin with a PERCENT SIGN where no marker was written, so the caller takes a comment for one
+/// only where a direct `/Length` then fits, or an indirect one is still to be asked.
+fn before_the_marker(after: &[u8]) -> (usize, usize) {
+    let blanks = after
+        .iter()
+        .take_while(|&&byte| byte == b' ' || byte == b'\t')
+        .count();
+    let comment = match after.get(blanks) {
+        Some(b'%') => after
+            .iter()
+            .skip(blanks)
+            .take(MAX_COMMENT_AT_A_STREAM)
+            .take_while(|&&byte| byte != b'\r' && byte != b'\n')
+            .count(),
+        _ => 0,
+    };
+    (blanks, comment)
+}
+
 impl<'a> Parser<'a> {
     /// The repairs parsing has needed so far, each at its offset into this parser's input —
     /// the lexer's and the parser's own: a repeated key, a missing `endobj`, a stream read to
@@ -650,12 +677,9 @@ impl<'a> Parser<'a> {
         // the keyword's own end, and not from past the marker, wins below: the file's
         // statement of where its data starts is never overruled by this reader's guess.
         // not a repair: `keyword_end` is the lexer's position, inside the input or at its end.
-        let padding = input
-            .get(keyword_end..)
-            .unwrap_or_default()
-            .iter()
-            .take_while(|&&byte| byte == b' ' || byte == b'\t')
-            .count();
+        let after = input.get(keyword_end..).unwrap_or_default();
+        let (blanks, comment) = before_the_marker(after);
+        let padding = blanks.saturating_add(comment);
         let padded_marker = matches!(
             input.get(keyword_end.saturating_add(padding)),
             Some(b'\r' | b'\n')
@@ -695,6 +719,9 @@ impl<'a> Parser<'a> {
             if let Some(end) = confirmed(keyword_end, &mut self.lexer) {
                 start = keyword_end;
                 stated = Some(end);
+                skipped = 0;
+            } else if comment > 0 && !matches!(dict.get("Length"), Some(Object::Reference(_))) {
+                start = keyword_end;
                 skipped = 0;
             }
         }

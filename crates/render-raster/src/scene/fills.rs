@@ -93,12 +93,11 @@ impl Encoder<'_> {
         ),
         shape: &Path,
     ) -> Result<(), QuorraRasterError> {
-        // §8.7.4.5.4's cone, where the clause's "greatest value of s" can be a root the
-        // shading's own `/Extend` refuses and the answer is the other one. No two-point
-        // conical gradient expresses that, so all three backends leave their gradient and
-        // draw `pdf_render::RadialRaster`'s bytes — identical bytes, which is the point.
-        // Only a *fill* takes this door, exactly as in the sibling backends: a stroke's
-        // outline is not the shape raster is handed, and no corpus document strokes a cone.
+        // §8.7.4.5.4's cone, where the greatest `s` through a point can be a root the shading's
+        // own `/Extend` refuses and the answer is the other one. No two-point conical gradient
+        // expresses that, so all three backends draw `pdf_render::RadialRaster`'s bytes —
+        // identical bytes, which is the point. A stroke is swept by raster's own shader, which
+        // asks the same question of each fragment (ADR 9880).
         // ISO 32000-2 §8.7.4.3 Table 77's `/Background`: a colour the shading answers outside
         // its own bounds, which no raster shading kind expresses. §11.6.7 makes the wash and
         // the shading one painting operation — the pattern's implicit group is "filled with the

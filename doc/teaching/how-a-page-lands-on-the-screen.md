@@ -467,7 +467,8 @@ the product of its two overlaps), a general path `area.rs::region` — and
 composites the colour into the surface by coverage (`crates/render-cpu/src/surface.rs`).
 A path may also hold a subpath with no area, which §10.7.4 still gives a mark one pixel wide. Those marks and the area
 are portions of one object, which §11.6.2 forbids compositing with one another, so where they may share a pixel and the
-paint would show it, `crates/render-cpu/src/one_object.rs` unites them first and the paint goes through once (ADR 9686).
+paint would show it — a translucent one, a blend mode, or any at all through a soft mask, whose value multiplies each portion
+(ADR 9879) — `crates/render-cpu/src/one_object.rs` unites them first and the paint goes through once (ADR 9686).
 When the strips are done, one more pass runs over the whole target's pixels — §14.11.2.1's crop, then
 §11.4.7's medium under the marks — in `crates/render-cpu/src/strips.rs::finish_rows`. It is divided
 across the pool by whole rows only where the target holds `PIXEL_PASS_POOL_PIXELS` pixels, a floor

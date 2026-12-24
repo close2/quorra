@@ -302,12 +302,6 @@ pub(crate) struct Prefixed {
     namespace: Option<Name>,
 }
 
-/// Counts one declaration kept or looked at, in a test build.
-fn look_up() {
-    #[cfg(test)]
-    LOOKED_UP.with(|count| count.set(count.get().saturating_add(1)));
-}
-
 impl Tree {
     /// The tree of `elements`, read from the packet `text`.
     fn of(
@@ -683,12 +677,33 @@ fn closed_by(qualified: &Name, prefix: &str, local: &str) -> Result<(), XmlError
     )))
 }
 
+/// A prefix as the key its declarations are kept under.
+///
+/// A type of its own so that a test build counts every comparison of one prefix with another:
+/// what a scan of the declarations in scope would do for each of them, and a map for the one.
+#[derive(Debug, Clone, Eq)]
+struct Prefix<'a>(&'a str);
+
+impl PartialEq for Prefix<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        #[cfg(test)]
+        COMPARED.with(|count| count.set(count.get().saturating_add(1)));
+        self.0 == other.0
+    }
+}
+
+impl std::hash::Hash for Prefix<'_> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.0.hash(state);
+    }
+}
+
 /// The namespace declarations in scope as [`parse`] reads: each prefix with its declarations on
 /// the open elements, the nearest last, so that a prefix is resolved by one lookup whatever the
 /// elements above declare (ADR 9613).
 #[derive(Default)]
 struct Scopes<'text> {
-    by_prefix: HashMap<&'text str, Vec<Name>>,
+    by_prefix: HashMap<Prefix<'text>, Vec<Name>>,
     /// Every declaration in scope, in document order: how many elements were open where it was
     /// made, its own among them, and its prefix.
     made: Vec<(usize, &'text str)>,
@@ -698,10 +713,9 @@ impl<'text> Scopes<'text> {
     /// Adds the declaration of `prefix` as `namespace` that `element`, the innermost of `open`
     /// elements, makes.
     fn declare(&mut self, element: &mut Element, open: usize, prefix: &'text str, namespace: &str) {
-        look_up();
         let declaration = (prefix.to_owned(), namespace.to_owned());
         element.declarations.push(declaration);
-        let names = self.by_prefix.entry(prefix).or_default();
+        let names = self.by_prefix.entry(Prefix(prefix)).or_default();
         names.push(Name(Arc::from(namespace)));
         self.made.push((open, prefix));
     }
@@ -709,7 +723,7 @@ impl<'text> Scopes<'text> {
     /// Forgets the declarations of an element just closed, `open` being left open.
     fn leave(&mut self, open: usize) {
         while let Some((_, prefix)) = self.made.pop_if(|(made, _)| *made > open) {
-            if let Some(names) = self.by_prefix.get_mut(prefix) {
+            if let Some(names) = self.by_prefix.get_mut(&Prefix(prefix)) {
                 names.pop();
             }
         }
@@ -717,8 +731,7 @@ impl<'text> Scopes<'text> {
 
     /// The namespace name `prefix` is bound to.
     fn namespace(&self, prefix: &str) -> Option<Name> {
-        look_up();
-        self.by_prefix.get(prefix)?.last().cloned()
+        self.by_prefix.get(&Prefix(prefix))?.last().cloned()
     }
 }
 
@@ -1030,9 +1043,9 @@ pub(crate) fn is_name(name: &str) -> bool {
 
 #[cfg(test)]
 thread_local! {
-    /// How many namespace declarations [`parse`] has kept or looked at on this thread: what the
-    /// test of a prefix's cost counts.
-    static LOOKED_UP: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many prefixes this thread has compared with another, which is what the test of a
+    /// prefix's cost counts.
+    static COMPARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
@@ -1339,16 +1352,17 @@ mod tests {
         for level in (0..100).rev() {
             let _ = write!(text, "</a{level}>");
         }
-        let before = super::LOOKED_UP.with(std::cell::Cell::get);
+        let before = super::COMPARED.with(std::cell::Cell::get);
         let tree = parse(text.as_bytes()).expect("well formed");
         for element in 100..200 {
             for at in 0..100 {
                 assert_eq!(tree.attribute_namespace(element, at), Some("urn:0:0"));
             }
         }
-        let looked = super::LOOKED_UP.with(std::cell::Cell::get) - before;
-        // One declaration for each of the 10 000 made, and one lookup for each of the 10 000
-        // attributes; a scan is a hundred times the second.
-        assert!(looked <= 30_000, "{looked} declarations looked at");
+        let compared = super::COMPARED.with(std::cell::Cell::get) - before;
+        // One comparison takes back each of the 10 000 declarations and one finds each of the
+        // 10 000 attributes' prefixes; a scan is a hundred times the second. A map compares a few
+        // more where two hashes agree in part.
+        assert!(compared <= 30_000, "{compared} prefixes compared");
     }
 }

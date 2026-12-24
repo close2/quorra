@@ -787,8 +787,8 @@ fn image(aspect: Aspect, data: String) -> PlacedImage {
     PlacedImage {
         content: ImageContent {
             aspect,
-            content_type: Some("image/png".to_owned()),
-            data,
+            content_type: Some("image/png".into()),
+            data: data.into(),
             ..ImageContent::default()
         },
         region: region(),
@@ -838,17 +838,17 @@ fn each_aspect_maps_the_image_as_page_750_says() {
 #[test]
 fn an_external_or_undecoded_image_is_refused_by_name() {
     let mut external = image(Aspect::Fit, png());
-    external.content.href = Some("http://example.com/a.png".to_owned());
+    external.content.href = Some("http://example.com/a.png".into());
     let (list, refused) = field(None, Some(external));
     assert!(refused.is_some_and(|why| why.contains("never fetched")));
     assert_eq!(list.commands().len(), 0);
     let mut unknown = image(Aspect::Fit, encoded(b"\0\0\0\x0cjP  "));
-    unknown.content.content_type = Some("image/jp2".to_owned());
+    unknown.content.content_type = Some("image/jp2".into());
     let (_, refused) = field(None, Some(unknown));
     assert!(refused.is_some_and(|why| why.contains("image/jp2")));
     // A GIF cut inside its screen descriptor is refused in the decoder's words.
     let mut cut = image(Aspect::Fit, "R0lGODlhAQABAAAAACw=".to_owned());
-    cut.content.content_type = Some("image/gif".to_owned());
+    cut.content.content_type = Some("image/gif".into());
     let (_, refused) = field(None, Some(cut));
     assert!(refused.is_some_and(|why| why.contains("a GIF that ends inside a block")));
 }
@@ -968,7 +968,7 @@ fn bmp(offset: u32) -> String {
 fn a_bmp_is_drawn_and_an_offset_of_zero_is_a_repair_said() {
     for (offset, repaired) in [(54, None), (0, Some("model/xfa-bmp-offset-zero"))] {
         let mut content = image(Aspect::Actual, bmp(offset)).content;
-        content.content_type = Some("image/bmp".to_owned());
+        content.content_type = Some("image/bmp".into());
         let decoded = super::picture::decoded(&content, 1 << 28, &mut 0).expect("decoded");
         assert_eq!(decoded.actual, (2.0, 1.0));
         assert_eq!(
@@ -1028,7 +1028,7 @@ fn a_tiff_and_a_gif_are_drawn_through_the_layout() {
         (gif(), "image/gif", [255, 0, 0, 255, 0, 255, 0, 255]),
     ] {
         let mut placed = image(Aspect::Actual, data);
-        placed.content.content_type = Some(content_type.to_owned());
+        placed.content.content_type = Some(content_type.into());
         let decoded = super::picture::decoded(&placed.content, 1 << 28, &mut 0).expect("decoded");
         assert_eq!(decoded.actual, (2.0, 1.0), "{content_type}");
         assert_eq!(*decoded.image.data, expected, "{content_type}");

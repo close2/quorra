@@ -172,6 +172,11 @@ pub(super) const NOT_A_SPECIFICATION: &str = "the file specification this remedy
      attachment is not a dictionary, which §7.11.3 makes it, so the attachment is refused rather \
      than filed under something no reader can follow";
 
+/// Why a name tree longer than one walk reads stops an attachment (ADR 9894).
+pub(super) const TREE_PAST_BOUND: &str = "the document's /EmbeddedFiles name tree (ISO 32000-2 \
+     §7.9.6) holds more than one walk of it reads, and the tree this remedy would write from what \
+     was read would lose the files past that point";
+
 /// Why a name the document already files something under stops an attachment.
 pub(super) const NAME_ALREADY_FILED: &str = "the §7.9.6 name this remedy would file the \
      producer's bytes under is already a key in this document's EmbeddedFiles tree, and a tree \
@@ -342,6 +347,10 @@ pub(super) fn attach(
     // "[i]f the root node has a Names entry, it shall be the only node in the tree" — and ADR
     // 1211 is why this tree has exactly one writer of it.
     let existing = filing::Tree::read(document, catalog, &|id| document.get(id));
+    if let Some(cut) = existing.cut {
+        document.record_cut(cut);
+        return Err(Because::NotBuiltYet(TREE_PAST_BOUND));
+    }
     let modified = modification_date(document);
     // Every kept file is associated with the catalog, so each one's stream needs the date.
     if !keeps.is_empty() && modified.is_none() {

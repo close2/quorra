@@ -176,10 +176,12 @@ impl Walk<'_> {
         if shared {
             self.inside_shared = self.inside_shared.saturating_sub(1);
         }
+        // Left while the form is still the innermost open one, whose direct entries the frame
+        // settles under its own key.
+        let (edits, states, (named, overrides, masks), resources) = self.leave_frame(saved);
         if form_id.is_some() {
             self.forms_open.pop();
         }
-        let (edits, states, (named, overrides, masks), resources) = self.leave_frame(saved);
         walked?;
 
         let edited = (!edits.is_empty()).then(|| apply_edits(&data, edits));

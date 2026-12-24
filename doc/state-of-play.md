@@ -797,7 +797,7 @@ inside it, §11.7.2's redefinition (ADR 2276). §11.7.5.3's row is `departed` on
 fineness a patch needs is a number of device pixels and `pdf-model` has no device: `pdf_render::
 SurfacePatch` carries §8.7.4.5's control net, its corner values and a tolerance, and the backend
 derives the subdivision from the net's second differences against half a device pixel and
-§10.7.3's colour tolerance (ADR 1217). **And a stencil keeps its shape apart from its mask's opacity**: an image that is
+§10.7.3's colour tolerance, the colour the surface's own bend moves included (ADRs 1217, 9685). **And a stencil keeps its shape apart from its mask's opacity**: an image that is
 §8.9.6.2's stencil *and* carries §11.6.5.2's soft mask reaches the display list as a `Command::Shaped`, never as one raster holding their
 product, whose two halves are §11.6.4.2's
 shape and §11.6.4.3's opacity (ADR 1218) — including where the mask is behind an image codec,

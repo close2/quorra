@@ -480,6 +480,51 @@ fn shown_lines(bytes: Vec<u8>) -> Vec<Vec<ShownCode>> {
     lines
 }
 
+/// The left and right edge of what a line shows, the spaces it ends in left out.
+fn seen_edges(line: &[ShownCode]) -> (f32, f32) {
+    let first = line.first().expect("a line shows something");
+    let last = line
+        .iter()
+        .rfind(|(text, _)| text != " ")
+        .expect("a line shows a letter");
+    (first.1[0], last.1[2])
+}
+
+/// Table 228's `/Q` places what a line of a wrapped value shows, not the space it was broken after.
+///
+/// `1` is centred and `2` right-justified, of a text whose line ends are this processor's own
+/// layout (§12.7.4.3 gives it no rule). The space at a break is nothing a person sees, so the
+/// lines of one value reach one right edge, and share one middle, with or without it.
+#[test]
+fn a_wrapped_lines_last_space_is_not_quadded() {
+    let edges = |quadding: u8| -> Vec<(f32, f32)> {
+        let lines = shown_lines(pdf_with(
+            "",
+            &format!(
+                "<< /Type /Annot /Subtype /Widget /Rect [20 10 100 90] /F 4 /FT /Tx /Ff 4096 \
+                 /T (field) /V (alpha beta gamma) /Q {quadding} /DA (/Helv 10 Tf 0 g) >>"
+            ),
+        ));
+        lines.iter().map(|line| seen_edges(line)).collect()
+    };
+    let right = edges(2);
+    let [first, second] = right.as_slice() else {
+        panic!("the value wraps once: {right:?}");
+    };
+    assert!(
+        (first.1 - second.1).abs() < 0.01,
+        "both lines end at one edge: {right:?}"
+    );
+    let centred = edges(1);
+    let [first, second] = centred.as_slice() else {
+        panic!("the value wraps once: {centred:?}");
+    };
+    assert!(
+        ((first.0 + first.1) - (second.0 + second.1)).abs() < 0.02,
+        "both lines have one middle: {centred:?}"
+    );
+}
+
 /// A size this processor chooses fits the lines at the leading the `/DA` states.
 ///
 /// §12.7.4.3 leaves a size of zero to "an implementation dependent function"; the lines it is

@@ -159,7 +159,8 @@ fn an_explicit_or_global_binding_is_not_moved() {
     );
 }
 
-/// An attribute page 202's step 3 bound is its element's, and stays.
+/// An attribute page 202's step 3 bound is its element's, and stays. The group left empty is marked as
+/// one, since page 149 has an empty element loaded as a data value (ADR 9889).
 #[test]
 fn an_attribute_binding_is_not_moved() {
     let template = "<subform name=\"A\"><subform name=\"S\"><field name=\"apt\"/>\
@@ -167,7 +168,8 @@ fn an_attribute_binding_is_not_moved() {
     let data = "<A><street apt=\"2\">Lane</street></A>";
     assert_eq!(
         written(template, data),
-        "<A><street apt=\"2\">Lane</street><S></S></A>"
+        "<A><street apt=\"2\">Lane</street><S \
+         xmlns:xfa=\"http://www.xfa.org/schema/xfa-data/1.0/\" xfa:dataNode=\"dataGroup\"></S></A>"
     );
 }
 

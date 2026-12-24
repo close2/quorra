@@ -1739,8 +1739,9 @@ impl Accumulator<'_> {
     /// Settling every row of every mark this way would close the one residue left — an overlap
     /// confined to pixels a path that is not an outline only partly covers, with no whole winding
     /// of two and no sign against another in its row, where the error is bounded by the overlap's
-    /// own area inside the pixel — and it was measured: ISO 32000-2's page 101 +114%, and
-    /// `issue14415.pdf` seventeen times over for one page-wide fill. ADR 1347.
+    /// own area inside the pixel under the non-zero rule and by twice it under even-odd — and it
+    /// was measured: ISO 32000-2's page 101 +114%, and `issue14415.pdf` seventeen times over for
+    /// one page-wide fill. ADR 1347.
     // Out of line: a suspect mark is the rare one, and inlined into [`fill`] this walk's code
     // costs every mark's call (ADR 1347).
     #[inline(never)]
@@ -2993,8 +2994,10 @@ fn shadow(u: f32, low: f32, high: f32) -> f32 {
 /// condition is the arithmetic's own**: a pixel whose winding takes two adjacent values never
 /// meets it, so nothing that reads exactly is re-measured. What it does not see is an overlap
 /// confined to pixels a path that is not an outline only partly covers, in a mark with no whole
-/// winding of two and no sign against another in any row, where the error is bounded by the
-/// overlap's own area inside the pixel. ADR 1341, ADR 1347.
+/// winding of two and no sign against another in any row. A pixel holding `a` of winding one and
+/// `b` of winding two there reads `a + 2b` under either rule, where the non-zero rule declares
+/// `a + b` inside and even-odd `a`: the error is the overlap's own area under the one and twice it
+/// under the other, always towards ink. ADR 1341, ADR 1347.
 ///
 /// `pdf-model/tests/glyph_clip_direction.rs` is §9.3.6's scene for it — text rendering mode 7
 /// accumulates a glyph's outline into the clipping path, so a word set twice in one place is one
@@ -3631,7 +3634,7 @@ mod tests {
     /// a sign, because no pixel's integral reaches one, so only a mark known to overlap itself —
     /// a stroker's outline — is measured as the set. The union covers 0.6 of the pixel and the
     /// integral 0.8; the second reading is the residue a mark not known to overlap keeps, and it is
-    /// bounded by the overlap's own area.
+    /// bounded by the overlap's own area under this rule.
     #[test]
     fn an_overlap_inside_one_pixel_is_the_set_where_the_mark_is_known_to_overlap() {
         let mut builder = tiny_skia::PathBuilder::new();

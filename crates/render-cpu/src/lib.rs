@@ -546,8 +546,6 @@ impl CpuRasterizer {
         )
     }
 
-    /// [`Rasterizer::rasterize`] of what `whole` shows: the page, or a window of it. `target` below
-    /// is what that is to everything but a mark's geometry — the page's own target, for a page.
     /// §11.4.7's four-component page put back together from its two rasters, with §10.8.3's spot
     /// planes multiplied in where the page is the simulated press's, and §10.5's functions on the
     /// press's planes before either (ADR 3769). `pixmap` is the chromatic raster, premultiplied.
@@ -721,6 +719,8 @@ impl CpuRasterizer {
         Ok((pixmap, pair))
     }
 
+    /// [`Rasterizer::rasterize`] of what `whole` shows: the page, or a window of it. `target` below
+    /// is what that is to everything but a mark's geometry — the page's own target, for a page.
     fn draw_shown(
         &mut self,
         list: &DisplayList,

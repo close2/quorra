@@ -39,6 +39,9 @@ pub(super) struct Ways {
     pub(super) store: bool,
     /// Through anything that is none of the other ways.
     pub(super) elsewhere: bool,
+    /// Through an entry, among those, that is not one the standard has an annotation or a field
+    /// named by ([`names_an_annotation`]): something besides an annotation's place uses it.
+    pub(super) otherwise: bool,
     /// As an appearance, or an appearance dictionary (§12.5.5).
     pub(super) appearance: bool,
     /// As a member of a page's `/Annots` or of a form's `/Fields`, or as a kid of one: a place
@@ -132,8 +135,34 @@ enum Through {
     Shown,
     /// A page's `/Annots`, a form's `/Fields` and a field's `/Kids`: annotations and fields.
     Listed,
+    /// An entry that names an annotation or a field and is no place for one, and what stands there.
+    Beside,
     /// Everything else.
     Elsewhere,
+}
+
+/// Whether an entry `key` outside the page tree is one by which the standard has an annotation or
+/// a field named, by reference, beside the place it stands in.
+///
+/// ISO 32000-2: an annotation's `/Popup` and `/IRT` (Table 172), an object reference's `/Obj`
+/// (Table 358), a movie action's `/Annotation` (Table 213), a hide action's `/T` (Table 214), a
+/// rendition action's `/AN` (Table 218), the `/TA` of a go-to-3D-view and of a rich-media-execute
+/// action (Tables 220 and 222), the interactive form's `/CO` (Table 224), a signature reference's
+/// `/Data` (Table 256), and the `/Annots` of a page something outside the page tree names.
+fn names_an_annotation(key: &[u8]) -> bool {
+    matches!(
+        key,
+        b"Popup"
+            | b"IRT"
+            | b"Obj"
+            | b"AN"
+            | b"Annotation"
+            | b"T"
+            | b"TA"
+            | b"CO"
+            | b"Data"
+            | b"Annots"
+    )
 }
 
 /// How `signed` reaches each object of `watched`; one it does not reach has no entry.
@@ -233,7 +262,11 @@ impl Walk<'_> {
                         Through::PageTree | Through::Content => ways.drawn = true,
                         Through::Store => ways.store = true,
                         Through::Listed => ways.listed = true,
-                        Through::Shown | Through::Elsewhere => ways.elsewhere = true,
+                        Through::Beside => ways.elsewhere = true,
+                        Through::Shown | Through::Elsewhere => {
+                            ways.elsewhere = true;
+                            ways.otherwise = true;
+                        }
                     }
                 }
                 self.enter(id.number, through);
@@ -246,7 +279,7 @@ impl Walk<'_> {
             Object::Dictionary(dict) => self.dictionary(document, dict, through, holder),
             Object::Stream(stream) => {
                 let through = match through {
-                    Through::Elsewhere | Through::Listed => Through::Shown,
+                    Through::Elsewhere | Through::Beside | Through::Listed => Through::Shown,
                     through => through,
                 };
                 self.dictionary(document, &stream.dict, through, holder);
@@ -268,7 +301,10 @@ impl Walk<'_> {
             let next = match (through, key) {
                 // Back to the page or the field above, which the walk came from — unless nothing
                 // is there: what an update puts there gives the page or field below it entries.
-                (Through::PageTree | Through::Elsewhere | Through::Listed, b"Parent") => {
+                (
+                    Through::PageTree | Through::Elsewhere | Through::Beside | Through::Listed,
+                    b"Parent",
+                ) => {
                     if let Object::Reference(id) = value
                         && self.watched.get(&id.number).is_some_and(Option::is_some)
                         && let Some(ways) = self.ways_of(*id)
@@ -279,18 +315,26 @@ impl Walk<'_> {
                 }
                 // The annotation's page; and Table 357's `/Stm`, which says which stream a
                 // marked-content identifier is counted in.
-                (Through::Elsewhere | Through::Listed, b"P" | b"Stm") => continue,
-                (Through::Elsewhere | Through::Listed, b"AP") => {
+                (Through::Elsewhere | Through::Beside | Through::Listed, b"P" | b"Stm") => continue,
+                (Through::Elsewhere | Through::Beside | Through::Listed, b"AP") => {
                     self.appearance(document, value, holder);
                     continue;
                 }
-                (Through::Elsewhere | Through::Listed, b"Resources" | b"DR") => Through::Shown,
+                (Through::Elsewhere | Through::Beside | Through::Listed, b"Resources" | b"DR") => {
+                    Through::Shown
+                }
                 (Through::PageTree, b"Kids") => Through::PageTree,
                 (Through::PageTree, b"Contents" | b"Resources") => Through::Content,
                 (Through::PageTree, b"Annots")
-                | (Through::Elsewhere, b"Fields")
+                | (Through::Elsewhere | Through::Beside, b"Fields")
                 | (Through::Listed, b"Kids") => Through::Listed,
-                (Through::PageTree | Through::Listed, _) => Through::Elsewhere,
+                (Through::Beside, b"Kids") => Through::Beside,
+                (Through::Elsewhere | Through::Beside | Through::Listed, key)
+                    if names_an_annotation(key) =>
+                {
+                    Through::Beside
+                }
+                (Through::PageTree | Through::Beside | Through::Listed, _) => Through::Elsewhere,
                 (through, _) => through,
             };
             if let Object::Reference(id) = value
@@ -298,7 +342,7 @@ impl Walk<'_> {
             {
                 match (through, key) {
                     (Through::PageTree, b"Annots") => ways.annots = true,
-                    (Through::Elsewhere, b"Fields") => ways.fields = true,
+                    (Through::Elsewhere | Through::Beside, b"Fields") => ways.fields = true,
                     (Through::Listed, b"V") => {
                         ways.value = true;
                         self.enter(id.number, Through::Elsewhere);

@@ -172,7 +172,9 @@ impl ColourSpace {
     ///
     /// `Lab` is not one: the clause says it "shall not be used as blending colour spaces
     /// because the compositing computations in such spaces do not give meaningful results
-    /// when applied separately to each component".
+    /// when applied separately to each component". Nor is a profile whose own data colour space is
+    /// `'Lab '`, whose components are the same three: §11.6.6's Table 145 restricts a group's `CS`
+    /// to exclude "Lab and lightness-chromaticity `ICCBased` colour spaces" (ADR 9882).
     #[must_use]
     pub fn rgb_identity(&self) -> Option<RgbIdentity> {
         match self {
@@ -186,7 +188,7 @@ impl ColourSpace {
                 white: white.map(f32::to_bits),
                 matrix: matrix.map(f32::to_bits),
             }),
-            Self::Icc { profile } if profile.channels() == 3 => {
+            Self::Icc { profile } if profile.channels() == 3 && !profile.is_lab_data() => {
                 Some(RgbIdentity::Profile(profile.identity()))
             }
             Self::IccAlternate { alternate, .. } => alternate.rgb_identity(),

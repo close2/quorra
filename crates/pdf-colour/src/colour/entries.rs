@@ -6,17 +6,17 @@ use pdf_syntax::{Dictionary, Document, Name, Object};
 
 use super::cie::D50;
 
+/// The colourant names a space carries, as [`Name`]s shared between its clones.
+pub(super) fn named(names: &[Vec<u8>]) -> Arc<[Name]> {
+    names.iter().map(|name| Name::new(name.clone())).collect()
+}
+
 /// Reads the colourant names of a `Separation` or `DeviceN` space.
 ///
 /// ISO 32000-2 §8.6.6.4 gives a `Separation` one `name` object; §8.6.6.5 gives a `DeviceN`
 /// an array of them, whose length is also how many operands `scn` takes. The returned vector
 /// therefore keeps the array's *arity*: an entry that is not a name becomes empty rather than
 /// disappearing, so a malformed name cannot silently change the number of components.
-/// The colourant names a space carries, as [`Name`]s shared between its clones.
-pub(super) fn named(names: &[Vec<u8>]) -> Arc<[Name]> {
-    names.iter().map(|name| Name::new(name.clone())).collect()
-}
-
 pub(super) fn colourant_names(
     document: &Document,
     object: Option<&Object>,

@@ -331,16 +331,33 @@ impl Transform {
     ///
     /// For a similarity — which is what a page transform is — the two are equal, and their
     /// product is `determinant().abs()` for any transform at all.
+    ///
+    /// It is that product this is read from. The smaller root of [`Self::max_stretch`]'s
+    /// quadratic is a difference of two numbers that are nearly equal wherever the two stretches
+    /// are far apart, so taken as a root it is rounding: a unit square scaled to a rule 1000 by
+    /// 0.1 would answer 0.177 in `f32`, and a longer one nought (ADR 9877).
     #[must_use]
     pub fn min_stretch(self) -> f32 {
-        // The same quadratic [`Self::max_stretch`] derives, taking its smaller root. The
-        // clamps are that function's and for its reasons: rounding can put the discriminant a
-        // hair below zero when the roots coincide, and the root itself a hair below zero when
-        // the transform is singular.
-        let sum = self.a * self.a + self.b * self.b + self.c * self.c + self.d * self.d;
-        let determinant = self.determinant();
+        let [a, b, c, d] = [self.a, self.b, self.c, self.d].map(f64::from);
+        // In `f64` each product of two `f32`s is exact, so a similarity's answer is its scale.
+        let determinant = a * d - b * c;
+        let sum = a * a + b * b + c * c + d * d;
+        // Clamped for `max_stretch`'s reason: rounding can take it below zero where the two
+        // stretches coincide.
         let discriminant = (sum * sum - 4.0 * determinant * determinant).max(0.0);
-        f32::midpoint(sum, -discriminant.sqrt()).max(0.0).sqrt()
+        let largest = f64::midpoint(sum, discriminant.sqrt()).sqrt();
+        // A coefficient that overflowed leaves no stretch to state either, and a NaN compares with
+        // no threshold a caller asks this against.
+        if largest == 0.0 || !largest.is_finite() {
+            return 0.0;
+        }
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "narrowed to the precision every length in this crate is stated in; the \
+                      value is no larger than the largest stretch"
+        )]
+        let smallest = (determinant.abs() / largest) as f32;
+        smallest
     }
 
     /// Returns the transform that undoes this one.
@@ -1231,6 +1248,37 @@ mod invert_tests {
                 "{transform:?}: the bound {bound} is not reached; the worst was {worst}"
             );
         }
+    }
+
+    /// The two stretches multiply to the determinant however far apart they are (ADR 9877): a unit
+    /// square scaled to a rule is as thin as its smaller side, whichever axis that is and however
+    /// it is turned, and a matrix that flattens the plane has a smallest stretch of nought.
+    #[test]
+    fn min_stretch_is_the_rule_s_thickness() {
+        for (long, thin) in [
+            (300.0_f32, 0.05_f32),
+            (1000.0, 0.1),
+            (3000.0, 0.5),
+            (1e6, 1e-3),
+        ] {
+            for transform in [
+                Transform::new(long, 0.0, 0.0, thin, 0.0, 0.0),
+                Transform::new(0.0, thin, -long, 0.0, 7.0, -3.0),
+            ] {
+                let got = transform.min_stretch();
+                assert!(
+                    (got - thin).abs() <= thin * 1e-6,
+                    "{transform:?}: {got} for {thin}"
+                );
+            }
+        }
+        assert_eq!(
+            Transform::new(2.0, 4.0, 1.0, 2.0, 0.0, 0.0).min_stretch(),
+            0.0
+        );
+        assert_eq!(Transform::scale(0.0, 0.0).min_stretch(), 0.0);
+        assert_eq!(Transform::scale(3.7, -3.7).min_stretch(), 3.7);
+        assert_eq!(Transform::scale(f32::INFINITY, 1.0).min_stretch(), 0.0);
     }
 
     /// `min_stretch` is the smallest factor a vector's length is multiplied by.

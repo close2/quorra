@@ -2600,14 +2600,26 @@ pub fn stated_retention(
     Ok(stated)
 }
 
-/// Whether `response` answers about `subject` and one of section 4.2.2.2's responders signed it.
-pub(crate) fn answers_about(
-    subject: &Subject<'_>,
+/// Those of `subjects` for which one of section 4.2.2.2's responders signed `response`, asked only
+/// of a subject one of its statuses [`names`].
+///
+/// The signature is over the whole response and not over one status, so it is verified once for
+/// each subject however many of the [`MAX_SINGLE_RESPONSES`] statuses name it.
+pub(crate) fn answered_about<'s, 'a>(
+    subjects: &'s [Subject<'a>],
     response: &BasicResponse<'_>,
-    single: &SingleResponse<'_>,
     material: &Material<'_>,
-) -> bool {
-    names(single, subject) && authorised(subject, response, material).is_ok()
+) -> Vec<&'s Subject<'a>> {
+    subjects
+        .iter()
+        .filter(|subject| {
+            response
+                .responses
+                .iter()
+                .any(|single| names(single, subject))
+        })
+        .filter(|subject| authorised(subject, response, material).is_ok())
+        .collect()
 }
 
 /// Whether a `SingleResponse`'s `CertID` names an issuer whose encoded `Name` is `issuer_name`.
@@ -2618,7 +2630,7 @@ pub(crate) fn names_issuer(single: &SingleResponse<'_>, issuer_name: &[u8]) -> b
 
 /// Whether a `SingleResponse`'s `CertID` names this certificate — RFC 6960 section 4.1.1's three
 /// fields, all three of them.
-fn names(single: &SingleResponse<'_>, subject: &Subject<'_>) -> bool {
+pub(crate) fn names(single: &SingleResponse<'_>, subject: &Subject<'_>) -> bool {
     if single.serial_number != subject.serial_number {
         return false;
     }
@@ -2662,6 +2674,12 @@ pub fn delegated_responders<'m>(
     delegates
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How often this thread has asked who signed a response, each a signature over all of it.
+    pub(crate) static AUTHORISED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// RFC 6960 section 4.2.2.2's authorisation check, and the signature that goes with it: `None`
 /// where the CA signed the response itself, and the delegation certificate where a delegate did.
 fn authorised<'m>(
@@ -2669,6 +2687,8 @@ fn authorised<'m>(
     response: &BasicResponse<'m>,
     material: &Material<'_>,
 ) -> Result<Option<Certificate<'m>>, Undetermined> {
+    #[cfg(test)]
+    AUTHORISED.with(|count| count.set(count.get().saturating_add(1)));
     // Criterion 2: the CA that issued the certificate in question signed the response itself.
     //
     // **A failure here is not the end of the search**, and the distinction cost this module a

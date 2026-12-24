@@ -1,38 +1,75 @@
 //! Which signatures each state of a document holds, so that applying one, taking one away and
 //! drawing an empty field are told apart (ISO 32000-2 §12.8.2.2.2, Table 257's "signing").
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use pdf_syntax::{Dictionary, Document, Object};
 
 use super::{Bucket, MAX_FIELD_ANCESTRY, field_type, steps};
-use crate::signature::{self, Signature};
+use crate::signature::{self, Value};
+
+/// Which of the two states an object is read in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum State {
+    /// The revision that was signed.
+    Signed,
+    /// The document as the file now states it.
+    Current,
+}
+
+/// The signature a field holds.
+#[derive(Debug, Clone)]
+pub(super) struct Held {
+    /// What it is.
+    pub(super) value: Rc<Value>,
+    /// The object its dictionary is, where it is one.
+    number: Option<u32>,
+}
+
+/// What the dictionary that is an object of a state holds, `None` where it is no signature.
+type ReadSoFar = BTreeMap<(State, u32), Option<Rc<Value>>>;
 
 /// The signatures of the signed revision, and the objects each state keeps them in.
-#[derive(Debug, Default)]
-pub(super) struct Signatures {
+pub(super) struct Signatures<'a> {
+    /// The revision that was signed.
+    signed: &'a Document,
+    /// The document as the file now states it.
+    current: &'a Document,
     /// Every signature the signed revision holds, in a field or in §12.8.6's permissions
     /// dictionary.
-    held: Vec<Signature>,
+    held: Vec<Value>,
     /// The dictionaries of those that are objects of their own.
     then: BTreeSet<u32>,
     /// The dictionaries that are a signature field's value in the current state.
     now: BTreeSet<u32>,
     /// The signature fields the update touched that have a new signature somewhere below them.
     above_a_new_one: BTreeSet<u32>,
+    /// The dictionaries read so far, since any number of fields may name one.
+    read: RefCell<ReadSoFar>,
+    /// Which of the current state's are new, for the same reason.
+    new: RefCell<BTreeMap<u32, bool>>,
 }
 
-impl Signatures {
+impl<'a> Signatures<'a> {
     /// Reads both states, `touched` being what the update changed.
-    pub(super) fn of(signed: &Document, current: &Document, touched: &[(u32, Bucket)]) -> Self {
-        let mut found = Self::default();
-        for (number, signature) in signature::held(signed) {
-            found.then.extend(number);
-            found.held.push(signature);
-        }
-        for (number, _) in signature::held(current) {
-            found.now.extend(number);
-        }
+    pub(super) fn of(
+        signed: &'a Document,
+        current: &'a Document,
+        touched: &[(u32, Bucket)],
+    ) -> Self {
+        let (held, then) = signature::held(signed);
+        let mut found = Self {
+            signed,
+            current,
+            held,
+            then,
+            now: signature::held(current).1,
+            above_a_new_one: BTreeSet::new(),
+            read: RefCell::default(),
+            new: RefCell::default(),
+        };
         let mut fields = Vec::new();
         for &(number, bucket) in touched {
             if bucket != Bucket::Removed
@@ -47,7 +84,7 @@ impl Signatures {
                 }
             }
         }
-        found.above_a_new_one = found.above_new_ones(current, fields);
+        found.above_a_new_one = found.above_new_ones(fields);
         found
     }
 
@@ -58,11 +95,11 @@ impl Signatures {
     /// bound: §12.7.4.1 has none, and a walk that stopped short would have to call a field unsigned
     /// without having looked (ADR 9829). What holds a new signature is then followed back up to
     /// every field it hangs under.
-    fn above_new_ones(&self, current: &Document, fields: Vec<u32>) -> BTreeSet<u32> {
+    fn above_new_ones(&self, fields: Vec<u32>) -> BTreeSet<u32> {
+        let current = self.current;
         let mut entered: BTreeSet<u32> = fields.iter().copied().collect();
         let mut waiting = fields;
         let mut hangs_under: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
-        let mut read_as_new: BTreeMap<u32, bool> = BTreeMap::new();
         let mut above: BTreeSet<u32> = BTreeSet::new();
         while let Some(number) = waiting.pop() {
             // What is written inside the object is part of it: its kids, theirs, and no reference.
@@ -76,7 +113,9 @@ impl Signatures {
                 for member in members {
                     steps::step();
                     if let Object::Dictionary(kid) = current.resolve(&member)
-                        && self.value_is_new(current, &kid, &mut read_as_new)
+                        && self
+                            .stated(State::Current, &kid)
+                            .is_some_and(|held| self.is_new(&held))
                     {
                         above.insert(number);
                     }
@@ -103,33 +142,64 @@ impl Signatures {
         above
     }
 
-    /// Whether the `/V` that `dict` states itself is a new signature, each object asked once.
-    fn value_is_new(
-        &self,
-        current: &Document,
-        dict: &Dictionary,
-        asked: &mut BTreeMap<u32, bool>,
-    ) -> bool {
-        let is_new = || {
-            current
-                .get_key(dict, "V")
-                .as_dict()
-                .and_then(|value| read(current, value))
-                .is_some_and(|signature| self.is_new(&signature))
+    /// The signature that is the `/V` which `dict` states itself.
+    fn stated(&self, state: State, dict: &Dictionary) -> Option<Held> {
+        let document = self.document(state);
+        let entry = dict.get("V")?;
+        let number = entry.as_reference().map(|id| id.number);
+        let read = || {
+            let value = document.resolve(entry);
+            Some(Rc::new(Value::of(document, value.as_dict()?)?))
         };
-        match dict.get("V") {
-            Some(Object::Reference(id)) => *asked.entry(id.number).or_insert_with(is_new),
-            Some(_) => is_new(),
-            None => false,
+        let value = match number {
+            Some(number) => self
+                .read
+                .borrow_mut()
+                .entry((state, number))
+                .or_insert_with(read)
+                .clone(),
+            None => read(),
+        }?;
+        Some(Held { value, number })
+    }
+
+    /// The signature that is the value of the field or widget `dict`, its own or, `/V` being
+    /// inheritable (Table 226), the one above it.
+    pub(super) fn value_of(&self, state: State, dict: &Dictionary) -> Option<Held> {
+        let document = self.document(state);
+        let mut here = dict.clone();
+        for _ in 0..MAX_FIELD_ANCESTRY {
+            if !matches!(document.get_key(&here, "V"), Object::Null) {
+                return self.stated(state, &here);
+            }
+            let parent = document.get_key(&here, "Parent");
+            here = parent.as_dict()?.clone();
+        }
+        None
+    }
+
+    /// Whether `held`, a signature of the current state, is one the signed revision did not hold.
+    pub(super) fn is_new(&self, held: &Held) -> bool {
+        let is_new = || self.is_a_new_signature(held.number, &held.value);
+        match held.number {
+            Some(number) => *self.new.borrow_mut().entry(number).or_insert_with(is_new),
+            None => is_new(),
         }
     }
 
-    /// Whether `signature` is one the signed revision did not hold.
-    pub(super) fn is_new(&self, signature: &Signature) -> bool {
-        !self
-            .held
-            .iter()
-            .any(|held| held.is_the_same_signature_as(signature))
+    /// Whether `value`, of object `number` where it is one, is not among those the signed
+    /// revision held.
+    ///
+    /// The walk that lists those stops at a depth and a number, so the signed revision's own
+    /// object of that number is asked as well: a signature it states there was seen by the
+    /// signer, whatever field an update has name it (ADR 9898).
+    fn is_a_new_signature(&self, number: Option<u32>, value: &Value) -> bool {
+        let stood_there = || {
+            let object = self.signed.get(self.signed.defined_id(number?));
+            Value::of(self.signed, object.as_dict()?)
+        };
+        !self.held.iter().any(|held| held.is(value))
+            && !stood_there().is_some_and(|before| before.is(value))
     }
 
     /// Whether object `number` was a signature's dictionary in the signed revision.
@@ -139,42 +209,26 @@ impl Signatures {
 
     /// Whether the dictionary `dict`, object `number` of the current state, is a signature field's
     /// value and a signature the signed revision did not hold.
-    pub(super) fn is_a_new_value(
-        &self,
-        current: &Document,
-        number: u32,
-        dict: &Dictionary,
-    ) -> bool {
+    pub(super) fn is_a_new_value(&self, number: u32, dict: &Dictionary) -> bool {
         self.now.contains(&number)
-            && read(current, dict).is_some_and(|signature| self.is_new(&signature))
+            && Value::of(self.current, dict)
+                .is_some_and(|value| self.is_a_new_signature(Some(number), &value))
     }
 
     /// Whether the added field `dict`, object `number`, or a field below it, holds a signature the
     /// signed revision did not.
-    pub(super) fn gains_one(&self, current: &Document, number: u32, dict: &Dictionary) -> bool {
-        match value_of(current, dict) {
-            Some(signature) => self.is_new(&signature),
+    pub(super) fn gains_one(&self, number: u32, dict: &Dictionary) -> bool {
+        match self.value_of(State::Current, dict) {
+            Some(held) => self.is_new(&held),
             None => self.above_a_new_one.contains(&number),
         }
     }
-}
 
-/// The signature a dictionary holds; one with no octets of a value is a field prepared for one.
-pub(super) fn read(document: &Document, dict: &Dictionary) -> Option<Signature> {
-    signature::read(document, dict).filter(|signature| !signature.contents.is_empty())
-}
-
-/// The signature that is the value of the field or widget `dict`, its own or, `/V` being
-/// inheritable (Table 226), the one above it.
-pub(super) fn value_of(document: &Document, dict: &Dictionary) -> Option<Signature> {
-    let mut here = dict.clone();
-    for _ in 0..MAX_FIELD_ANCESTRY {
-        let value = document.get_key(&here, "V");
-        if !matches!(value, Object::Null) {
-            return read(document, value.as_dict()?);
+    /// The document as it is in `state`.
+    fn document(&self, state: State) -> &'a Document {
+        match state {
+            State::Signed => self.signed,
+            State::Current => self.current,
         }
-        let parent = document.get_key(&here, "Parent");
-        here = parent.as_dict()?.clone();
     }
-    None
 }

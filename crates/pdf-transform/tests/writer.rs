@@ -73,6 +73,63 @@ fn tree_names(document: &Document) -> Vec<String> {
         .collect()
 }
 
+/// §7.9.6's tree is all its leaves, and an edit writes it again as one node. Where the reader stops
+/// at its bound the files past it are unread, so both edits are refused by name rather than
+/// written without them: here 1 025 keys share one string of 64 KiB, a file in the last.
+#[test]
+fn an_edit_of_a_name_tree_past_the_bound_is_refused() {
+    let mut pairs = "4 0 R null ".repeat(1024);
+    pairs.push_str("4 0 R 5 0 R");
+    let mut bytes = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for (index, body) in [
+        "<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles 3 0 R >> >>".to_owned(),
+        "<< /Type /Pages /Kids [] /Count 0 >>".to_owned(),
+        format!("<< /Names [{pairs}] >>"),
+        format!("({})", "k".repeat(1 << 16)),
+        "<< /Type /Filespec /F (last.txt) /UF (last.txt) /EF << /F 6 0 R >> >>".to_owned(),
+        "<< /Type /EmbeddedFile /Length 4 >>\nstream\nlast\nendstream".to_owned(),
+    ]
+    .iter()
+    .enumerate()
+    {
+        offsets.push(bytes.len());
+        bytes.extend_from_slice(format!("{} 0 obj\n{body}\nendobj\n", index + 1).as_bytes());
+    }
+    let start = bytes.len();
+    let mut tail = "xref\n0 7\n0000000000 65535 f \n".to_owned();
+    for offset in offsets {
+        writeln!(tail, "{offset:010} 00000 n ").expect("a string takes it");
+    }
+    write!(
+        tail,
+        "trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n"
+    )
+    .expect("a string takes it");
+    bytes.extend_from_slice(tail.as_bytes());
+
+    let refused = attach(&bytes, b"new", "new.txt", None, None)
+        .map(|_| ())
+        .expect_err("it is refused");
+    assert!(refused.to_string().contains("§7.9.6"), "{refused}");
+    let refused = apply(
+        &Plan::Attachments(AttachmentsPlan {
+            source: 0,
+            action: Action::Remove {
+                name: "k".repeat(1 << 16),
+                names: "out.pdf".parse().expect("a pattern"),
+            },
+        }),
+        &[Source::new(bytes)],
+        &MemorySinks::new(),
+        &Policy::default(),
+        &Budget::default(),
+    )
+    .map(|_| ())
+    .expect_err("it is refused");
+    assert!(refused.to_string().contains("§7.9.6"), "{refused}");
+}
+
 /// A committed document that states no `/Names` at all: the catalog is the holder that is
 /// rewritten. The source's bytes stay byte for byte under the update, the reader reads the
 /// file back with Table 45's `/Size` and `/CheckSum` agreeing with the bytes, and no date is

@@ -78,6 +78,7 @@ fuzz_target!(|file: &[u8]| {
         "a movie request is answered with a track"
     );
     let track = decode_track(&reply, total).expect("the host accepts an honest track");
+    let mut sent = 0_usize;
     for run in track.units.chunks(MAX_UNITS_PER_RUN).take(MAX_RUNS) {
         let units: Vec<&[u8]> = run
             .iter()
@@ -90,7 +91,8 @@ fuzz_target!(|file: &[u8]| {
             return;
         };
         assert_eq!(kind, FRAME_PCM, "a run is answered with samples");
-        let pcm = decode_pcm(&reply, units.len()).expect("the host accepts an honest run");
+        sent = sent.saturating_add(units.len());
+        let pcm = decode_pcm(&reply, units.len(), sent).expect("the host accepts an honest run");
         assert!(
             pcm.samples.len() <= MAX_SAMPLES_PER_REQUEST,
             "a run within the request's bound"

@@ -263,3 +263,16 @@ fn an_unlisted_value_is_noted_and_the_default_stands() {
     assert_eq!(border.outline.hand, Hand::Even);
     assert_eq!(border.outline.edges, [Edge::default()]);
 }
+
+/// Audit 3173-S17: page 613 lists `checksum`'s keywords, and one it does not list is noted like any
+/// other unusable attribute, so a symbol drawn without its check character says why.
+#[test]
+fn a_checksum_the_page_does_not_list_is_noted() {
+    for (keyword, notes) in [("auto", 0), ("Auto", 1)] {
+        let (_, noted) = read(&format!(
+            "<template><subform><field><ui><barcode type=\"code3Of9\" checksum=\"{keyword}\"/>\
+             </ui></field></subform></template>"
+        ));
+        assert_eq!(noted.len(), notes, "{keyword}: {noted:?}");
+    }
+}

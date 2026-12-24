@@ -1,6 +1,6 @@
 # 9728 — A field's lines are measured by what they show, at the leading they are laid at
 
-Status: accepted for decisions 2 and 3; decision 1 is **proposed**, and is not in the tree (`doc/questions/Q2721`). Session 3220. Review 3211 findings I10 and I16. Clauses: ISO 32000-2 §12.7.4.3, §9.3.5, Table 228's
+Status: accepted, decision 1 by `doc/questions/A2721`. Session 3220. Review 3211 findings I10 and I16. Clauses: ISO 32000-2 §12.7.4.3, §9.3.5, Table 228's
 `/Q`. Where a line of a multiline value ends and what a font size of zero becomes are the processor's by §12.7.4.3, so
 both decisions are choices of this program, made consistent.
 

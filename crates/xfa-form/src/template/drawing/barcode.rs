@@ -18,6 +18,8 @@
 //! or end character to a symbology this program draws, `upsMode` is `upsMaxicode`'s, and
 //! encryption is a submission's (page 426), not a drawing's.
 
+use xfa_barcode::Checksum;
+
 use crate::xml::Element;
 
 use super::super::Noted;
@@ -60,8 +62,8 @@ pub struct Barcode {
     pub char_encoding: Option<String>,
     /// `dataPrep`.
     pub data_prep: DataPrep,
-    /// `checksum`, as written; `none` where absent (page 613).
-    pub checksum: String,
+    /// `checksum`; `none` where absent or not a keyword of page 613, the last of which is noted.
+    pub checksum: Checksum,
     /// `moduleWidth` in points, where stated.
     pub module_width: Option<f64>,
     /// `moduleHeight` in points, where stated.
@@ -163,14 +165,20 @@ impl Barcode {
             4 => TextLocation::Hidden,
             _ => TextLocation::Below,
         };
+        // Page 613 names `none` the default, and a keyword it does not list is noted.
+        let checksum = stated("checksum").map_or(Checksum::None, |keyword| {
+            Checksum::from_keyword(keyword).unwrap_or_else(|| {
+                note(noted, Noted::AttributeUnusable);
+                Checksum::None
+            })
+        });
         Self {
             // not a repair: page 616 makes `type` mandatory; an absent one is carried empty, and
             //   the layout refuses it as a type XFA 3.3 does not define.
             kind: stated("type").unwrap_or_default().to_owned(),
             char_encoding: stated("charEncoding").map(str::to_owned),
             data_prep,
-            // not a repair: page 613 names `none` the default.
-            checksum: stated("checksum").unwrap_or("none").to_owned(),
+            checksum,
             module_width,
             module_height,
             data_length,

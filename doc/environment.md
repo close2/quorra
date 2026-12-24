@@ -116,6 +116,11 @@ names; a round reads this block, and opens the section only where a line bites (
   a pipe). `--tree` is the same idea for a `cargo build`, whose memory is spread over `rustc`
   processes no single limit sees. `systemd-run --user` is not available to this account, which is
   why the bound is an rlimit and not a cgroup; the cgroup is the owner's to set (ADR 0798).
+- **`cargo test -p raster-gpu --lib` under `tools/bounded.sh` takes `--test-threads=1`, or `cargo nextest`.** Each test makes a
+  graphics device, and each device reserves some 0.6 GiB of private memory it does not touch. At 32 threads of one process that is
+  19 GiB against `RLIMIT_DATA`'s 12, and the C and C++ of the driver answers a refused allocation with a `SIGSEGV` or an abort
+  after some seventy tests, on the default adapter and on `lvp` alike. It is the limit and not the program: no process of the
+  viewer that makes a device is given such a limit, and a confined worker makes none.
 - **Every heavy command runs under the agent's task budget, `ulimit -u 8192`, because no memory
   bound sees a process count.** On 2026-10-06 an unbounded `cargo-geiger` forked a task per package
   and never waited; the agent's scope climbed to 52 259 tasks, 50 GB resident and 91 GB of swap, and

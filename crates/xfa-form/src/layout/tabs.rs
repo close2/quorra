@@ -11,6 +11,8 @@
 //! 61: "When this attribute is omitted or empty no default tab stops are set") — which is the
 //! reading a field's appearance takes (ADR 1679).
 
+use std::cell::Cell;
+
 use crate::rich_text::style::{Leader, Linear, TabAlign, TabStop};
 
 /// How far past a position a stop must lie to be beyond it, so that text that ends exactly on a
@@ -20,6 +22,11 @@ const SLACK: f64 = 1e-6;
 /// The most repetitions one leader is drawn in: a page's width over the narrowest glyph is far
 /// below it, and a pattern of a hair's width is not a reason to draw a million runs.
 const MOST_CYCLES: usize = 4096;
+
+/// The most bytes one object's leaders repeat, each run of a leader's at its own cost besides: a
+/// page of dotted leaders is some thousands, and an object may hold a tab for each of its
+/// characters, each reaching a stop with a leader of [`MOST_CYCLES`] (principle 3, ADR 9891).
+pub(super) const MOST_REPEATED: usize = 1 << 24;
 
 /// Which edge of the text after a tab stands at the stop (page 62's table).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,13 +53,21 @@ pub(super) struct Stop<'a> {
 pub(super) struct Stops<'a> {
     stated: Vec<Stop<'a>>,
     interval: Option<f64>,
+    /// What of [`MOST_REPEATED`] the object's leaders may still repeat.
+    repeats: &'a Cell<usize>,
 }
 
 impl<'a> Stops<'a> {
     /// The stops `stated` and the default `interval`, their relative lengths taken against
     /// `size`, the paragraph's font size. A stop left of the margin, and an interval that is not
-    /// positive, sets nothing.
-    pub(super) fn new(stated: &'a [TabStop], interval: Option<Linear>, size: f32) -> Self {
+    /// positive, sets nothing. `repeats` is what the object's leaders may still repeat, shared by
+    /// all its paragraphs.
+    pub(super) fn new(
+        stated: &'a [TabStop],
+        interval: Option<Linear>,
+        size: f32,
+        repeats: &'a Cell<usize>,
+    ) -> Self {
         let mut stated: Vec<Stop<'a>> = stated
             .iter()
             .map(|stop| Stop {
@@ -71,7 +86,21 @@ impl<'a> Stops<'a> {
         let interval = interval
             .map(|interval| f64::from(interval.at(size)))
             .filter(|interval| interval.is_finite() && *interval > 0.0);
-        Self { stated, interval }
+        Self {
+            stated,
+            interval,
+            repeats,
+        }
+    }
+
+    /// Takes `bytes` of what the object's leaders may still repeat; `false`, and nothing left for
+    /// any after, where that is more than they may.
+    pub(super) fn repeat(&self, bytes: usize) -> bool {
+        let left = self.repeats.get().checked_sub(bytes);
+        // not a repair: a leader past the bound ends the drawing of leaders in the object, which
+        //   the measure declines by name.
+        self.repeats.set(left.unwrap_or_default());
+        left.is_some()
     }
 
     /// The nearest stop beyond `from`.

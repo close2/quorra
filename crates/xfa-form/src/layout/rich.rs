@@ -508,6 +508,7 @@ pub(super) fn measure(
     unread_breaks: &mut bool,
 ) -> Block {
     let rich = &read.rich;
+    let repeats = std::cell::Cell::new(tabs::MOST_REPEATED);
     let mut measuring = Measuring::new(metrics, limit, localised, para.hyphenate);
     for (index, paragraph) in rich.paragraphs.iter().enumerate() {
         let strut = font_of(&paragraph.strut, font);
@@ -526,7 +527,7 @@ pub(super) fn measure(
             localised.right_to_left,
         );
         let cut = records(&paragraph.pieces, font);
-        let stops = paragraph_stops(paragraph, para, &strut);
+        let stops = paragraph_stops(paragraph, para, &strut, &repeats);
         measuring.paragraph(index, &cut, &resolved, tag, &stops, &strut);
     }
     // The text is one block in its region, so one alignment places it: the body's, or where it states
@@ -536,6 +537,9 @@ pub(super) fn measure(
         .body
         .valign
         .or_else(|| first.and_then(|first| first.block.valign));
+    if repeats.get() == 0 {
+        measuring.declined.push(LEADERS_PAST_BOUND);
+    }
     let v_align = stated.map(|valign| match valign {
         VerticalAlign::Top => VAlign::Top,
         VerticalAlign::Middle => VAlign::Middle,
@@ -559,7 +563,8 @@ pub(super) fn measure_plain(
     unread_breaks: &mut bool,
 ) -> Block {
     let resolved = Resolved::plain(para, localised.right_to_left);
-    let stops = para_stops(para, font);
+    let repeats = std::cell::Cell::new(tabs::MOST_REPEATED);
+    let stops = para_stops(para, font, &repeats);
     let mut measuring = Measuring::new(metrics, limit, localised, para.hyphenate);
     for (index, paragraph) in text.split('\u{2029}').enumerate() {
         let cut: Vec<Record> = paragraph
@@ -567,6 +572,9 @@ pub(super) fn measure_plain(
             .map(|record| plain_record(record.trim_end_matches('\r'), font))
             .collect();
         measuring.paragraph(index, &cut, &resolved, Vec::new(), &stops, font);
+    }
+    if repeats.get() == 0 {
+        measuring.declined.push(LEADERS_PAST_BOUND);
     }
     measuring.block(None, unread_breaks)
 }
@@ -722,6 +730,7 @@ fn paragraph_stops<'a>(
     paragraph: &'a markup::Paragraph,
     para: &'a Para,
     strut: &Font,
+    repeats: &'a std::cell::Cell<usize>,
 ) -> Stops<'a> {
     let stated: &[TabStop] = if paragraph.block.tab_stops.is_empty() {
         &para.tab_stops
@@ -729,7 +738,7 @@ fn paragraph_stops<'a>(
         &paragraph.block.tab_stops
     };
     let interval = paragraph.block.tab_interval.or(para.tab_default);
-    Stops::new(stated, interval, points(strut.size))
+    Stops::new(stated, interval, points(strut.size), repeats)
 }
 
 /// A paragraph's records resolved by UAX #9 as one text, right to left where `right_to_left`:
@@ -748,6 +757,11 @@ fn resolved_whole(records: &[Record], right_to_left: bool) -> Option<Bidi> {
 /// What joins a paragraph's records for UAX #9: U+2028 LINE SEPARATOR, whose class is white
 /// space, as a `br`'s line break is.
 const LINE_SEPARATOR: &str = "\u{2028}";
+
+/// What an object is declined as whose leaders repeat past [`tabs::MOST_REPEATED`].
+pub(super) const LEADERS_PAST_BOUND: &str = "fills its tabs with more repetitions of their \
+                                             leaders than one object is given, a resource bound XFA \
+                                             3.3 states none of; the leaders past them are not drawn";
 
 /// What a right-to-left paragraph's line that holds a tab is declined as, plain or rich (ADR 8317):
 /// page 61 says of the next tab stop "Depending upon the overall direction of text flow this could
@@ -1051,7 +1065,7 @@ fn tabbed(
                             x,
                             line.indent,
                             &font,
-                            metrics,
+                            (metrics, stops),
                         ));
                     }
                     cursor = x;
@@ -1179,8 +1193,17 @@ fn plain_record(record: &str, font: &Font) -> Record {
 
 /// The stops plain text in `font` reaches by its `para`: `tabStops`, and `tabDefault`'s beyond the
 /// last (page 61), relative lengths taken against the font's size.
-pub(super) fn para_stops<'a>(para: &'a Para, font: &Font) -> Stops<'a> {
-    Stops::new(&para.tab_stops, para.tab_default, points(font.size))
+pub(super) fn para_stops<'a>(
+    para: &'a Para,
+    font: &Font,
+    repeats: &'a std::cell::Cell<usize>,
+) -> Stops<'a> {
+    Stops::new(
+        &para.tab_stops,
+        para.tab_default,
+        points(font.size),
+        repeats,
+    )
 }
 
 /// A leader's runs across `from` to `to`, distances from the margin, as offsets from a line that
@@ -1197,7 +1220,7 @@ fn leader_runs(
     to: f64,
     indent: f64,
     font: &Font,
-    metrics: &dyn TextMetrics,
+    (metrics, stops): (&dyn TextMetrics, &Stops<'_>),
 ) -> Vec<Segment> {
     if to <= from {
         return Vec::new();
@@ -1244,7 +1267,12 @@ fn leader_runs(
         };
         return vec![room(None, Some(page))];
     }
-    tabs::repetitions(pattern, own, cycle, &tabs::cycles(from, to, cycle))
+    let starts = tabs::cycles(from, to, cycle);
+    let each = pattern.len().saturating_add(super::RUN_COST);
+    if !stops.repeat(starts.len().saturating_mul(each)) {
+        return Vec::new();
+    }
+    tabs::repetitions(pattern, own, cycle, &starts)
         .into_iter()
         .map(|(at, text)| Segment {
             advance: metrics.advance(font, &text),
@@ -1548,9 +1576,18 @@ impl Record {
         // not a repair: `start`, `end` and every span bound are character boundaries of the
         //   record's own text, and the clamps keep them ordered inside it.
         let (from, to) = (from.clamp(start, end), to.clamp(start, end));
+        let before = self.text.get(start..from).unwrap_or_default();
+        let after = self.text.get(to..end).unwrap_or_default();
+        // not a repair: a line that holds no more characters before the run is taken whole.
+        let cut = before
+            .char_indices()
+            .rev()
+            .nth(Neighbours::MOST.saturating_sub(1))
+            .map_or(0, |(at, _)| at);
+        // not a repair: `cut` is where one of `before`'s own characters begins.
         Neighbours {
-            before: self.text.get(start..from).unwrap_or_default().to_owned(),
-            after: self.text.get(to..end).unwrap_or_default().to_owned(),
+            before: before.get(cut..).unwrap_or_default().to_owned(),
+            after: after.chars().take(Neighbours::MOST).collect(),
         }
     }
 

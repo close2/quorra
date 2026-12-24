@@ -171,6 +171,12 @@ fn height_as_f32(exact: f64) -> f32 {
 }
 
 /// Rounds a computed pixel extent up to a raster dimension.
+///
+/// The extent is a product of two numbers that were each rounded to `f32` first, the page's
+/// length and the scale, so it carries up to two parts in `2^24` that are nobody's length. At
+/// 96 dpi the scale is four thirds rounded up, and Letter's 612 units come to 816.000024 pixels
+/// where 8.5 inches are 816 exactly. That much is taken off before the ceiling, so that the
+/// rounding buys no column or row that no part of the page covers (ADR 9877).
 #[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
@@ -178,7 +184,7 @@ fn height_as_f32(exact: f64) -> f32 {
               cast, and float-to-int `as` saturates rather than wrapping"
 )]
 fn pixel_extent(value: f64) -> Result<u32, BackendError> {
-    let value = value.ceil();
+    let value = (value - value * f64::from(f32::EPSILON)).ceil();
     if !value.is_finite() || value < 1.0 {
         return Err(BackendError::DegenerateTarget);
     }
@@ -428,6 +434,26 @@ mod tests {
         // `for_page`'s documented choice (ADR 0064), pinned here, not a clause's value.
         let spec = TargetSpec::for_page(&a4(), 150.0 / 72.0, GENEROUS).unwrap();
         assert_eq!(spec.width, 1240);
+    }
+
+    /// A length that is a whole number of pixels takes that many (ADR 9877): 612 by 792 units are
+    /// 8.5 by 11 inches, so 816 by 1056 pixels at 96 dpi, whose scale is no `f32`, and a page a
+    /// hundredth of a pixel longer still takes the row that holds it.
+    #[test]
+    fn a_scale_s_own_rounding_buys_no_pixel() {
+        let letter = DisplayList::new(Size::new(612.0, 792.0));
+        for (dpi, extent) in [
+            (96.0_f32, (816, 1056)),
+            (110.0, (935, 1210)),
+            (192.0, (1632, 2112)),
+            (72.0, (612, 792)),
+        ] {
+            let spec = TargetSpec::for_page(&letter, dpi / 72.0, GENEROUS).unwrap();
+            assert_eq!((spec.width, spec.height), extent, "{dpi} dpi");
+        }
+        let longer = DisplayList::new(Size::new(612.0, 792.01));
+        let spec = TargetSpec::for_page(&longer, 1.0, GENEROUS).unwrap();
+        assert_eq!((spec.width, spec.height), (612, 793));
     }
 
     /// The y-flip is the detail most easily got wrong: PDF's origin is bottom-left,

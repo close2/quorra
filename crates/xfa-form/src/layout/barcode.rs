@@ -222,11 +222,8 @@ fn prepare(barcode: &Barcode, value: &str) -> Result<(Symbology, Data), BarcodeR
         if barcode.data_prep == DataPrep::FlateCompress {
             return Err(BarcodeRefusal::Binary(symbology));
         }
-        // not a repair: page 613 lists the keywords; one it does not list is refused below as
-        //   the symbology's checksum refusal would refuse it, `none` standing for the check.
-        let checksum = Checksum::from_keyword(&barcode.checksum).unwrap_or(Checksum::None);
-        let symbol =
-            xfa_barcode::encode(symbology, checksum, value).map_err(BarcodeRefusal::Symbol)?;
+        let symbol = xfa_barcode::encode(symbology, barcode.checksum, value)
+            .map_err(BarcodeRefusal::Symbol)?;
         return Ok((symbology, Data::Linear(symbol)));
     }
     let bytes = serialised(value, barcode.char_encoding.as_deref())?;
@@ -321,7 +318,7 @@ fn linear(
         // character is six narrow elements, three wide ones and a narrow gap.
         let units = match barcode.data_length {
             Some(length) => {
-                let check = symbology.name() != "logmars" && barcode.checksum == "auto";
+                let check = symbology.name() != "logmars" && barcode.checksum == Checksum::Auto;
                 let characters = f64::from(length) + if check { 3.0 } else { 2.0 };
                 characters * (6.0 + 3.0 * ratio) + (characters - 1.0)
             }

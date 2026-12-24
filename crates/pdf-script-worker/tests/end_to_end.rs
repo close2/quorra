@@ -24,7 +24,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use pdf_model::aform::Trigger;
-use pdf_model::view::{Entered, ScriptEvent, ScriptRunner, ScriptSite, ViewState};
+use pdf_model::view::{Entered, FieldState, ScriptEvent, ScriptRunner, ScriptSite, ViewState};
 use pdf_script_worker::{
     ANSWER_WAIT, Cause, DEADLINE, HeldClock, LocalOffset, MAX_DEATHS, ScriptWorker,
 };
@@ -681,24 +681,45 @@ fn a_script_nested_past_the_parsers_depth_is_contained() {
     assert_eq!(worker.spawns(), 1);
 }
 
+/// The processor time, in clock ticks of a hundredth of a second, that process `pid` has used:
+/// `utime` and `stime`, the twelfth and thirteenth fields after the name in `/proc/<pid>/stat`.
+#[cfg(target_os = "linux")]
+fn ticks_used(pid: &str) -> u64 {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).expect("the worker runs");
+    let (_, after) = stat.rsplit_once(')').expect("the name is in parentheses");
+    after
+        .split_whitespace()
+        .skip(11)
+        .take(2)
+        .map(|ticks| ticks.parse::<u64>().expect("a count of ticks"))
+        .sum()
+}
+
 /// A run the engine's own budgets stop answers inside the deadline, so the deadline kills only what
-/// those budgets cannot see. Ten runs, each stopped by its wall or step budget, the slowest printed
-/// for the record ADR 1609 quotes.
+/// those budgets cannot see. Ten runs, each stopped by its wall or step budget.
 ///
-/// **Inside the deadline is the deadline's own verdict**: a run it ends is a death, and its report
-/// names the deadline rather than the engine's stop. The time this test reads around `run` is not
-/// that verdict — the first run's includes spawning the worker, which no deadline covers, and on a
-/// loaded processor it passed the deadline while no run was killed — so it is printed and not
-/// asserted (ADR 5037).
+/// **What is held to the deadline is the processor time the worker spends on a run**, which is how
+/// long the run takes where the processor is its own (ADR 9887). How long a run takes on a loaded
+/// machine is the machine's: a worker the scheduler sets aside for a quarter of a second is killed
+/// by the deadline, as it should be, and that says nothing of the engine's budgets. So the runs are
+/// given a deadline out of the way, and [`DEADLINE`] is asserted against the clock no other
+/// process moves.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_run_the_engines_budgets_stop_answers_inside_the_deadline() {
-    let worker = ScriptWorker::with_program(WORKER);
+    let worker = ScriptWorker::with_program(WORKER).with_deadline(OUT_OF_THE_WAY);
+    // The worker is this thread's one child: a first run starts it.
+    let first = worker.run(&format_event("event.value = 'started';"));
+    assert_eq!(first.value.as_deref(), Some("started"), "{first:?}");
+    let children = std::fs::read_to_string("/proc/thread-self/children").expect("procfs");
+    let pid = children.trim();
     let spinning = "function f() { for (var i = 0; i < 90000; i++) {} } for (;;) f();";
     let mut slowest = Duration::ZERO;
     for _ in 0..10 {
-        let started = Instant::now();
+        let before = ticks_used(pid);
         let result = worker.run(&format_event(spinning));
-        slowest = slowest.max(started.elapsed());
+        let used = ticks_used(pid).saturating_sub(before);
+        slowest = slowest.max(Duration::from_millis(used.saturating_mul(10)));
         assert!(
             result
                 .report
@@ -708,9 +729,10 @@ fn a_run_the_engines_budgets_stop_answers_inside_the_deadline() {
         );
     }
     println!(
-        "a run the budgets stop: slowest of ten {} ms",
+        "a run the budgets stop: slowest of ten {} ms of the processor",
         slowest.as_millis()
     );
+    assert!(slowest < DEADLINE, "{slowest:?} of the processor");
     assert!(worker.deaths().is_empty(), "{:?}", worker.deaths());
     assert_eq!(worker.spawns(), 1, "no run was killed and respawned for");
 }
@@ -827,6 +849,53 @@ fn triggers_wait_behind_a_question_and_a_question_nobody_answers_is_withdrawn() 
     worker.answer(pdf_script::Answer::Typed(Some("late".to_owned())));
     assert!(worker.take_resumed().is_none());
     assert!(worker.deaths().is_empty(), "{:?}", worker.deaths());
+}
+
+/// Audit 3174-H08: a script queued behind a question reads the form as the answered script left it,
+/// which is the order the two run in; a field the person changed while it waited is told to it, and
+/// a write the answered script then makes to that field stands over what the person typed first.
+#[test]
+fn a_script_behind_a_question_reads_what_the_answer_changed() {
+    let state = |name: &str, value: &str| FieldState {
+        name: name.to_owned(),
+        kind: pdf_model::view::FieldType::Text,
+        value: value.to_owned(),
+        flags: 0,
+        char_limit: None,
+        page: Some(0),
+        widgets: Vec::new(),
+        options: Vec::new(),
+        selected: Vec::new(),
+    };
+    let told = [
+        state("name", "old"),
+        state("both", "old"),
+        state("typed", "old"),
+    ];
+    let changed = [state("both", "person"), state("typed", "person")];
+    let worker = ScriptWorker::with_program(WORKER);
+    let mut asks = format_event(
+        "var said = app.response('Name?'); this.getField('name').value = said; \
+         this.getField('both').value = said;",
+    );
+    asks.fields = &told;
+    worker.run(&asks);
+    let mut reads = format_event(
+        "event.value = ['name', 'both', 'typed'].map(function (each) \
+         { return this.getField(each).value; }, this).join();",
+    );
+    reads.fields = &changed;
+    worker.run(&reads);
+    assert!(worker.take_question().is_some());
+    worker.answer(pdf_script::Answer::Typed(Some("x".to_owned())));
+    let first = worker.take_resumed().expect("the held run finished");
+    assert_eq!(first.result.edits.len(), 2, "{first:?}");
+    let second = worker.take_resumed().expect("the queued run ran");
+    assert_eq!(
+        second.result.value.as_deref(),
+        Some("x,x,person"),
+        "{second:?}"
+    );
 }
 
 /// The text a response question asks.

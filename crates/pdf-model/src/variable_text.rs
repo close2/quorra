@@ -3129,7 +3129,8 @@ fn largest_fit(measure: &Measure, codes: &[Placed], stack: Stack, rows: Option<u
         // the chord is a different length on every line (ADR 1247). The two readings are the same
         // arithmetic wherever the chord does not vary, which is every matrix but that one.
         let held = lines.iter().enumerate().all(|(index, line)| {
-            measure.width(line_codes(codes, line), size) <= stack.at(size, lines.len(), index).1
+            let (seen, _) = line_codes(codes, line).split_at(seen_of(codes, &lines, index));
+            measure.width(seen, size) <= stack.at(size, lines.len(), index).1
         });
         let tall = rows.map_or(lines.len(), |rows| rows.min(lines.len()));
         let height = leading.map_or_else(
@@ -3184,7 +3185,8 @@ fn write_lines(
         let codes = line_codes(written.codes, line);
         let order = Order::of(codes, line, written);
         let shown = order.shown(codes);
-        let advance = measure.width(codes, size);
+        let (seen, hanging) = codes.split_at(seen_of(written.codes, lines, index));
+        let advance = measure.width(seen, size);
         marks.advance = marks.advance.max(advance);
         let baseline = stack.baseline(size, lines.len(), index);
         // Where the box leaves this line room, and how much. A shear slides the start along the
@@ -3199,6 +3201,15 @@ fn write_lines(
             Quadding::Left => start,
             Quadding::Centred => start + (width - advance) * 0.5,
             Quadding::Right => start + width - advance,
+        };
+        // The spaces the line was broken after are shown past the end it reads to, outside the
+        // width it was placed by: at its right, or at its left where the paragraph reads right to
+        // left (UAX #9 rule L1).
+        let last = codes.len().saturating_sub(1);
+        let x = if !seen.is_empty() && !hanging.is_empty() && order.visual.first() == Some(&last) {
+            x - measure.width(hanging, size)
+        } else {
+            x
         };
         // The caret sits on the first line the offset reaches the end of, which decides the one
         // case the offset alone cannot: a soft wrap puts the same position at the end of one line
@@ -3624,6 +3635,32 @@ fn wrap(
     }
     lines.push(start..codes.len());
     lines
+}
+
+/// How many codes of line `index` are placed by `/Q` and measured against the room: all of them,
+/// but for the spaces at the end of a line [`wrap`] broke.
+///
+/// The break stands for those spaces, so a line quadded with them ends short of the edge its
+/// neighbours reach by what nobody can see, and `crate::rich_text`'s layout keeps none at a line's
+/// end either. They stay in the line's codes, which is what the caret and the selection count by.
+/// Spaces before a line break of the value's own, and at the value's end, are what was typed and
+/// are measured.
+fn seen_of(codes: &[Placed], lines: &[std::ops::Range<usize>], index: usize) -> usize {
+    let Some(line) = lines.get(index) else {
+        return 0;
+    };
+    let codes = line_codes(codes, line);
+    // A line break occupies an index of its own, so only a broken line meets the next one.
+    let broken = lines
+        .get(index.saturating_add(1))
+        .is_some_and(|next| next.start == line.end);
+    if !broken {
+        return codes.len();
+    }
+    codes
+        .iter()
+        .rposition(|code| !matches!(code, Placed::Space(_)))
+        .map_or(0, |last| last.saturating_add(1))
 }
 
 /// Breaks a run of codes at its line breaks and nowhere else.

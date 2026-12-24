@@ -221,3 +221,95 @@ fn an_appearance_dictionary_many_timestamps_share_is_read_once() {
         updated(signed(CATALOG, page, &[]), &objects)
     });
 }
+
+/// **Arrays many changed pages share are read as far as the comparison's allowance, and what is
+/// left unread is refused.** Each of the pages drops an annotation from the one array they all
+/// named, and what every page lost is a question of its own.
+#[test]
+fn an_array_many_changed_pages_share_is_read_as_far_as_the_allowance() {
+    let count = 60_u32;
+    let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Annots 6 0 R >>";
+    let note = "<< /Type /Annot /Subtype /Square /Rect [0 0 5 5] >>".to_owned();
+    let size = usize::try_from(count).expect("a small count");
+    let file = || {
+        let mut extra = vec![format!("[{}]", references(7, count))];
+        extra.extend(vec![note.clone(); size]);
+        extra.extend(vec![page.to_owned(); size]);
+        let kids = format!(
+            "<< /Type /Pages /Count {} /Kids [3 0 R {}] >>",
+            count + 1,
+            references(7 + count, count)
+        );
+        let mut objects = vec![
+            CATALOG,
+            kids.as_str(),
+            page,
+            SIGNATURE,
+            "<< /FT /Sig /T (Signature1) /V 4 0 R /Subtype /Widget >>",
+        ];
+        objects.extend(extra.iter().map(String::as_str));
+        let bytes = signed_objects(&objects, "");
+        let changed = page.replace("6 0 R", &format!("[{}]", references(8, count - 1)));
+        let objects: Vec<(u32, String)> = (7 + count..7 + 2 * count)
+            .map(|number| (number, changed.clone()))
+            .collect();
+        updated(bytes, &objects)
+    };
+    let (whole, comparison) = counted(file());
+    assert!(matches!(
+        comparison.against(Modification::FormFillingAndAnnotation),
+        Judgement::WithinWhatIsPermitted { .. }
+    ));
+    let given = |units: u64| super::super::allowance::GIVEN.with(|given| given.replace(units));
+    let before = given(64 * 1_000);
+    let (part, comparison) = counted(file());
+    given(before);
+    assert!(matches!(
+        comparison.against(Modification::FormFillingAndAnnotation),
+        Judgement::NotPermitted { .. }
+    ));
+    assert!(part + 4_000 < whole, "{part} entries read of {whole}");
+}
+
+/// Many fields of the form that name one `/Kids` array of as many kids.
+#[test]
+fn a_kids_array_many_fields_of_the_form_share_is_read_once() {
+    grows_with_the_file("fields of the form sharing their kids", |count| {
+        let catalog = format!(
+            "<< /Type /Catalog /Pages 2 0 R /Perms << /DocMDP 4 0 R >> \
+             /AcroForm << /Fields [5 0 R {}] >> >>",
+            references(7 + count, count)
+        );
+        let mut extra = vec![format!("[{}]", references(7, count))];
+        extra.extend((0..count).map(|_| "<< /T (kid) >>".to_owned()));
+        extra.extend((0..count).map(|_| "<< /FT /Tx /T (a) /Kids 6 0 R >>".to_owned()));
+        let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>";
+        updated(
+            signed(&catalog, page, &extra),
+            &[(7, "<< /T (kid) /V (v) >>".to_owned())],
+        )
+    });
+}
+
+/// **A field's name holds its parent's, so what all of them hold is bounded** (§12.7.4.2). Two
+/// thousand kids below one name of ten thousand bytes would be twenty million.
+#[test]
+fn names_that_repeat_a_long_one_are_a_cut() {
+    let of = |length: usize| {
+        let catalog = "<< /Type /Catalog /Pages 2 0 R /Perms << /DocMDP 4 0 R >> \
+                       /AcroForm << /Fields [5 0 R 6 0 R] >> >>";
+        let kids = "<< /T (k) >> ".repeat(2_000);
+        let extra = vec![format!(
+            "<< /FT /Tx /T ({}) /Kids [{kids}] >>",
+            "n".repeat(length)
+        )];
+        let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>";
+        let file = updated(
+            signed(catalog, page, &extra),
+            &[(7, "(nothing)".to_owned())],
+        );
+        counted(file).1.form_was_cut()
+    };
+    assert!(!of(100));
+    assert!(of(10_000));
+}

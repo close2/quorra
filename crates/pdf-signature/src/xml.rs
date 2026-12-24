@@ -9,6 +9,7 @@
 //!
 //! The tokenizer is `xmlparser`, the one XMP, XFDF and XFA are read with (ADR 0186).
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -221,13 +222,34 @@ fn end_tag(
 /// comparisons (review 2499's G07, ADR 8783).
 struct Declarations {
     /// Each prefix in scope (empty for the default namespace), with its bindings innermost last.
-    bindings: HashMap<String, Vec<Arc<str>>>,
+    bindings: HashMap<Prefix<'static>, Vec<Arc<str>>>,
     /// The prefixes declared, in the order they were, so that an element's closing takes back its
     /// own.
     order: Vec<String>,
     declared: Vec<usize>,
     /// The empty namespace name, which an unprefixed element outside any default declaration has.
     none: Arc<str>,
+}
+
+/// A prefix as the key its declarations are kept under.
+///
+/// A type of its own so that a test build counts every comparison of one prefix with another:
+/// what a scan of the declarations in scope would do for each of them, and a map for the one.
+#[derive(Debug, Clone, Eq)]
+struct Prefix<'a>(Cow<'a, str>);
+
+impl PartialEq for Prefix<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        #[cfg(test)]
+        tests::COMPARED.with(|count| count.set(count.get().saturating_add(1)));
+        self.0 == other.0
+    }
+}
+
+impl std::hash::Hash for Prefix<'_> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.0.hash(state);
+    }
 }
 
 impl Declarations {
@@ -237,7 +259,7 @@ impl Declarations {
         let count = self.declared.last_mut()?;
         *count = count.saturating_add(1);
         self.bindings
-            .entry(prefix.to_owned())
+            .entry(Prefix(Cow::Owned(prefix.to_owned())))
             .or_default()
             .push(uri);
         self.order.push(prefix.to_owned());
@@ -251,6 +273,7 @@ impl Declarations {
             let Some(prefix) = self.order.pop() else {
                 break;
             };
+            let prefix = Prefix(Cow::Owned(prefix));
             if let Some(stack) = self.bindings.get_mut(&prefix) {
                 stack.pop();
                 if stack.is_empty() {
@@ -262,10 +285,12 @@ impl Declarations {
     }
 
     /// The innermost binding of `prefix` in scope.
-    fn lookup(&self, prefix: &str) -> Option<&Arc<str>> {
-        #[cfg(test)]
-        tests::LOOKED_AT.with(|count| count.set(count.get().saturating_add(1)));
-        self.bindings.get(prefix).and_then(|stack| stack.last())
+    fn lookup(&self, prefix: &str) -> Option<Arc<str>> {
+        // A key that borrows, so that a lookup copies nothing.
+        let bindings: &HashMap<Prefix<'_>, _> = &self.bindings;
+        bindings
+            .get(&Prefix(Cow::Borrowed(prefix)))
+            .and_then(|stack| stack.last().cloned())
     }
 }
 
@@ -276,14 +301,14 @@ fn resolve(element: &mut Element, scope: &Declarations) -> Result<(), XmlError> 
     let uri = scope.lookup(&element.prefix);
     let uri = match (uri, element.prefix.as_str()) {
         (Some(uri), _) => uri,
-        (None, "") => &scope.none,
+        (None, "") => Arc::clone(&scope.none),
         (None, prefix) => {
             return Err(XmlError::Unreadable(format!(
                 "the prefix {prefix} is not declared"
             )));
         }
     };
-    element.namespace = Arc::clone(uri);
+    element.namespace = uri;
     Ok(())
 }
 
@@ -419,9 +444,9 @@ mod tests {
     use std::fmt::Write as _;
 
     thread_local! {
-        /// How many bindings this thread's lookups have read: the test's own count of the work a
-        /// prefix lookup does, the calling thread's for ADR 7885's reason.
-        pub(super) static LOOKED_AT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        /// How many prefixes this thread has compared with another: the work a lookup does, the
+        /// calling thread's for ADR 7885's reason.
+        pub(super) static COMPARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
 
     /// Review 2499's G07: a root that declares `x` first and then many other prefixes, with as
@@ -439,18 +464,20 @@ mod tests {
         document.push_str(&"<x:a/>".repeat(CHILDREN));
         document.push_str("</x:root>");
         let mut remaining = usize::MAX;
-        LOOKED_AT.with(|count| count.set(0));
+        COMPARED.with(|count| count.set(0));
         let tree = read_tree(document.as_bytes(), &mut remaining).expect("the document reads");
-        let looked_at = LOOKED_AT.with(std::cell::Cell::get);
+        let compared = COMPARED.with(std::cell::Cell::get);
         assert_eq!(tree.elements.len(), CHILDREN + 1);
         assert!(
             tree.elements
                 .iter()
                 .all(|element| element.namespace() == "urn:x")
         );
+        // One comparison finds each child's binding, and two take back each declaration; a map
+        // compares a few more where two hashes agree in part.
         assert!(
-            looked_at <= CHILDREN + 1,
-            "{looked_at} bindings read for {} elements",
+            compared <= 2 * (CHILDREN + 2 * OTHERS),
+            "{compared} prefixes compared for {} elements",
             CHILDREN + 1
         );
     }

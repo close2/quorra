@@ -2,6 +2,8 @@
 
 ## Status
 
+> **Superseded in part by ADR 9685**: decision 2's two answers are three, the third being the colour the surface's own bend moves.
+
 Accepted. Supersedes the residue ADR 0919 recorded for §8.7.4.5.7 and §8.7.4.5.8 — "a
 tessellation derived from §10.7.3" — and amends ADR 1058, whose colour half stands unchanged.
 

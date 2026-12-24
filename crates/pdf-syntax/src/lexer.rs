@@ -1014,15 +1014,9 @@ impl<'a> Lexer<'a> {
             dropped: raw.get(read..).unwrap_or_default(),
         });
         self.note(&repair::NUMBER_SALVAGED, run_at);
-        if value.fract() == 0.0 && value.abs() < 9.0e15 {
-            #[expect(
-                clippy::cast_possible_truncation,
-                reason = "guarded to values with no fractional part and well inside \
-                          i64's exact range"
-            )]
-            Token::Integer(value as i64)
-        } else {
-            Token::Real(value)
+        match value {
+            Fixed::Integer(value) => Token::Integer(value),
+            Fixed::Real(value) => Token::Real(value),
         }
     }
 }
@@ -1219,7 +1213,7 @@ fn fixed_format_number(raw: &[u8]) -> Option<(Fixed, usize)> {
 // *malformed* path only — a run the grammar cannot read whole, which no conforming file holds — so
 // the trade is a few instructions on the salvage against a few on every number.
 #[inline(never)]
-fn salvage_number(text: &[u8]) -> Option<(f64, usize)> {
+fn salvage_number(text: &[u8]) -> Option<(Fixed, usize)> {
     let mut read = usize::from(matches!(text.first(), Some(b'-' | b'+')));
     let mut digits = 0usize;
     let mut point = false;
@@ -1241,10 +1235,15 @@ fn salvage_number(text: &[u8]) -> Option<(f64, usize)> {
     // not a repair: a Result of parsing text this function has just checked, not a value the file
     // states.
     let prefix = std::str::from_utf8(text.get(..read)?).ok()?;
-    prefix
-        .parse::<f64>()
-        .ok()
-        .map(|value| (within_the_representation(value), read))
+    // The prefix's own form is its type: a PERIOD makes it the clause's real, whatever its value,
+    // and digits alone an integer, unless they state more than an integer here holds.
+    if !point && let Ok(value) = prefix.parse::<i64>() {
+        return Some((Fixed::Integer(value), read));
+    }
+    // not a repair: a sign, digits and one PERIOD at most are a number `f64` reads, and text with
+    // no digit was no number above.
+    let value = prefix.parse::<f64>().ok()?;
+    Some((Fixed::Real(within_the_representation(value)), read))
 }
 
 /// Brings a magnitude the file states, and a double cannot hold, inside the representation.
@@ -1354,6 +1353,19 @@ mod tests {
         assert_eq!(tokens(b"12pt"), vec![Token::Integer(12)]);
         assert_eq!(tokens(b"-.5x"), vec![Token::Real(-0.5)]);
         assert_eq!(tokens(b"+7."), vec![Token::Real(7.0)]);
+    }
+
+    /// The part that is read keeps the form §7.3.3 gives it: with a PERIOD "leading, trailing, or
+    /// embedded" it is a real, and digits alone are an integer however many they are.
+    #[test]
+    fn a_salvaged_prefix_keeps_the_form_it_is_written_in() {
+        assert_eq!(tokens(b"7.x"), vec![Token::Real(7.0)]);
+        assert_eq!(tokens(b"5.0.0"), vec![Token::Real(5.0)]);
+        assert_eq!(
+            tokens(b"12345678901234567pt"),
+            vec![Token::Integer(12_345_678_901_234_567)]
+        );
+        assert_eq!(tokens(b"-9pt"), vec![Token::Integer(-9)]);
     }
 
     /// **A run the grammar reads nothing of is the keyword it lexically is, digit or no digit.**
