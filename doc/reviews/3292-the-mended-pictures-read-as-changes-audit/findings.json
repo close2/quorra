@@ -1,0 +1,79 @@
+[
+ {
+  "id": "3292-C01",
+  "kind": "text nobody stated",
+  "severity": "medium",
+  "principle": "ISO 32000-2 14.9.4 (\"The ActualText value shall be used as a replacement\"); ADR 10061; CLAUDE.md principle 1",
+  "summary": "On a page composited in its own colour space, characters of the page's own text can be written under the picture a second time, cut at the wrong place. `interpret_ledgered` hands one ledger to every run of the page: a page group in DeviceCMYK is interpreted once for three components and once for black, and one in its own space may be run again for the device. Nothing empties `replaced` between them. The first run ends in `settle_word_gaps`, which moves its ranges back by the provisional spaces it removed. The second records the same sections at the unsettled places, and `replaced_by` takes back only entries that start at or after the new one, so the first run's earliest entry stays, and is moved back once more as the second run settles. Its range then matches no piece, `drawing` makes one of whatever text now lies there, and lays it over the marks of the replacement. The archive holds a few stray characters that the page's text does not have there, and no report says so.",
+  "code": "crates/pdf-model/src/content/ledger.rs:236-248 (`replaced_by`), :251-255 (`each_range`); content.rs:1052 (`in_planes`, one ledger for both planes), :934-1040 (own space, then device), :2886 (`settle_word_gaps` in `finished`); crates/pdf-archive-convert/src/fonts/photographed/pieces.rs:121-132",
+  "source": "Read at the lines given. Tried to refute: `rewind` is called for soft masks and groups inside one run and never at the start of a run; a DeviceCMYK page group needs no profile and no output intent to be run in planes (`page_press`, `press_for_entry`); the entry is dropped only where the section starts as far on as the removed spaces, or where its stale range happens to equal a glyph's. It needs a provisional space taken back before the first replaced section, which kerning between a quarter and half a space gives.",
+  "failing_test": "pdf-model: a page with `/Group << /S /Transparency /CS /DeviceCMYK >>` and Helvetica showing `[(ab) -100 (cd)] TJ`, the number chosen so that the gap leaves a provisional space that is taken back, then `/Span << /ActualText (word) >> BDC (x) Tj EMC`. Through `interpret_ledgered`, assert that `ledger.replaced()` has one entry and that the text at its span is `word`. Control: the same page without the group.",
+  "fix_group": "G1-one-ledger-for-each-run: crates/pdf-model/src/content.rs, content/ledger.rs, one test file of pdf-model"
+ },
+ {
+  "id": "3292-C02",
+  "kind": "a bound that is missing",
+  "severity": "medium",
+  "principle": "CLAUDE.md principle 3 (explicit memory and time budgets against pathological content)",
+  "summary": "`of_page` compares every replaced section with every piece: `pieces.iter().any(..)` and `unseen.retain(..)` stand inside the loop over `ledger.replaced()`. Both counts are the document's to choose, and a content stream of repeated `/Span<</ActualText(a)>>BDC(x)Tj EMC` compresses to little. A page with some hundred thousand sections and as many glyphs asks for tens of billions of comparisons, and each decision that pictures the page asks again. On the base this step was linear in the glyphs.",
+  "code": "crates/pdf-archive-convert/src/fonts/photographed/pieces.rs:121-132",
+  "source": "Tried to refute: the interpreter's bounds on operators and text do not bring the product down to a harmless size, and the decision count of 96 multiplies it. The `spans` set built beside it holds the keys already; the pieces are pushed in the order of the text, and so are the sections. No time was measured, because the round builds nothing.",
+  "failing_test": "pieces_tests.rs: `of_page` over an interpretation of a page with 200 000 replaced sections of one glyph each, with a counter of comparisons (a clock would not judge it), asserted to be linear in the sections.",
+  "fix_group": "G2-the-pieces-under-the-picture: crates/pdf-archive-convert/src/fonts/photographed/pieces.rs, pieces_tests.rs, crates/pdf-archive-convert/src/fonts/photographed.rs, tests/archive/the_picture_is_always_had.rs"
+ },
+ {
+  "id": "3292-C03",
+  "kind": "the wrong place",
+  "severity": "medium",
+  "principle": "ADR 10061 point 3; ISO 32000-2 9.7.4.3 (a vertical glyph's displacement runs down the column)",
+  "summary": "A replacement over several glyphs of vertical writing is laid as text as large as the whole run. `down_one_column` gives the piece a box one em wide and as tall as its n glyphs. `down_the_page` then takes the height of that box for the em, and uses it as the width too. The text becomes n ems large in a square n ems wide, over the columns to either side. A selection or a search hit marks those columns, and `next` is measured by the wrong em as well.",
+  "code": "crates/pdf-archive-convert/src/fonts/photographed/pieces.rs:328-345 (`down_one_column`), :236-267 (`down_the_page`)",
+  "source": "Tried to refute: the horizontal case is sound, because `over_one_line` lengthens the baseline and leaves the em. Neither vertical test has a replacement over more than one glyph: pieces_tests.rs gives each piece one glyph's box, and the archive test shows no /ActualText.",
+  "failing_test": "pieces_tests.rs: one piece `Stands::Down` made by `down_one_column` of three glyphs 10 by 10 at y 100, 90 and 80, through `joined`. Assert a box 30 long down the page and 10 across.",
+  "fix_group": "G2-the-pieces-under-the-picture: crates/pdf-archive-convert/src/fonts/photographed/pieces.rs, pieces_tests.rs, crates/pdf-archive-convert/src/fonts/photographed.rs, tests/archive/the_picture_is_always_had.rs"
+ },
+ {
+  "id": "3292-C04",
+  "kind": "the wrong place",
+  "severity": "medium",
+  "principle": "ADR 10061 point 2 and its Cost (\"A drawn letter three lines tall is found on its first line only\"); ISO 32000-2 14.9.4 NOTE 1 (\"inline graphics corresponding to letters in an illuminated manuscript\")",
+  "summary": "A drawn initial is joined to its word only where it is the first text of the page. No separator is inferred before a drawing, so the last glyph of the text before it, a heading for instance, always counts as the one the text goes on from without a break. `beside` takes `before.or(next)`: where the line of `before` does not meet the drawing it returns the drawing's own box, and never tries `next`, on whose line the letter does stand. The initial keeps a box several lines tall and is parted from its word, which is the fault 3290-C04 was mended for.",
+  "code": "crates/pdf-archive-convert/src/fonts/photographed/pieces.rs:171-197 (`joined`), :269-303 (`beside`)",
+  "source": "Tried to refute: the archive test `a_letter_that_is_a_drawing_is_read_back_where_the_file_says_which_letter_it_is` shows the letter with nothing before it, and the piece test has all three on one line. In the page's own reading the break stands between the initial and its word too (`separate_text` measures from the glyph before the drawing), so the text's order is as before; the box is what ADR 10061 promised and does not give.",
+  "failing_test": "pieces_tests.rs: `[glyph on a line at y 100, span 0..1; drawn \"W\" 30 tall at y 0..30, span 1..2; glyph on the line at y 20, span 2..3]`. Assert that the drawing lies on the line of the third. In the archive test: put `BT /F1 12 Tf 10 150 Td (Title) Tj ET` before the drawing.",
+  "fix_group": "G2-the-pieces-under-the-picture: crates/pdf-archive-convert/src/fonts/photographed/pieces.rs, pieces_tests.rs, crates/pdf-archive-convert/src/fonts/photographed.rs, tests/archive/the_picture_is_always_had.rs"
+ },
+ {
+  "id": "3292-C05",
+  "kind": "a reason that is not so",
+  "severity": "low",
+  "principle": "converter-principles.md (every loss is named as what it is); CLAUDE.md principle 1",
+  "summary": "A replaced section that made no mark is counted among the characters that \"lie off it or are clipped away\". `Replaced::drawn` is `None` also for an image this reader refused, for content of a hidden layer and for a section with nothing in it. The report and the history then give a reason that is not so. For the refused image it is worse: the page is pictured for that image, the picture lacks it, and the text that says what it was is left out, although it is all that is left of it. The sentence also begins \"its text lies invisible under the picture\" where every character of the page is among those left out.",
+  "code": "crates/pdf-archive-convert/src/fonts/photographed/pieces.rs:126-131; crates/pdf-archive-convert/src/fonts/photographed.rs:325-345 (`text_layer_named`); crates/pdf-model/src/content/run/marked_ops.rs:356-363",
+  "source": "Tried to refute: hidden glyphs are skipped before they are counted, so hidden drawings differ from them; `Closed::enclosed_a_refusal` is at hand where the entry is made and is not carried.",
+  "failing_test": "the_picture_is_always_had.rs: `/Span << /ActualText (seal) >> BDC` around an inline image under a filter nobody knows, `EMC`, at-least-a-scan, 2b. Assert that the report does not say `clipped away`. Second page: the same around a path in a layer that is off; assert `unseen_characters` is 0.",
+  "fix_group": "G2-the-pieces-under-the-picture: crates/pdf-archive-convert/src/fonts/photographed/pieces.rs, pieces_tests.rs, crates/pdf-archive-convert/src/fonts/photographed.rs, tests/archive/the_picture_is_always_had.rs"
+ },
+ {
+  "id": "3292-C06",
+  "kind": "a reason that is not so",
+  "severity": "low",
+  "principle": "ISO 32000-2 12.7.5.2.3 and Table 166 (/AS \"Required if the appearance dictionary AP contains one or more subdictionaries\"); ADR 10063; ADR 9798",
+  "summary": "`Unshown::of` reads the state shown from /AS alone. Where a button leaves /AS out, this reader shows the state its field's /V names (ADR 9798), and that state is in the picture. Here it counts as one the page does not show. If it holds the fault, the report, the history and the statement page say its marks \"are in no picture\", which is not so. If it is sound and another state holds the fault, it keeps its stream, and the annotation paints over the picture what the picture already holds.",
+  "code": "crates/pdf-archive-convert/src/fenced/staying.rs:135-139",
+  "source": "Tried to refute: `pdf_model::annotation::shown_appearance` (annotation.rs:1998-2013) says in its comment that a reader of /AS alone takes such a button for showing nothing, and is there for a caller that writes what a page shows. A missing /AS is a malformed file, hence low.",
+  "failing_test": "The check box of `a_page_with_a_check_box` with /AS taken out, /V /Yes and the fault in /Yes. Assert that the report has no `draw nothing any more: /Yes`, and that the state in the output is empty. Then the fault in /Off: assert that /Yes is empty and the page is drawn as before.",
+  "fix_group": "G3-the-state-that-is-shown: crates/pdf-archive-convert/src/fenced/staying.rs, one test file of its own"
+ },
+ {
+  "id": "3292-C07",
+  "kind": "an ADR that promises more than the code",
+  "severity": "low",
+  "principle": "ADR 10062 points 2 and 3 and its Cost; CLAUDE.md principle 3",
+  "summary": "An embedded PDF is converted once only while the files kept come to 64 MiB. The first ones are kept and never given up, so a file past that is converted again on every pass over the document. Each time it begins with a new count of its own, but out of the same 96 and 352. The passes that try fonts come first and the one that writes the file comes last, so the last finds the count spent and has one decision for the file, no picture and no row weighed. The document can then be refused in the pass that writes it, after the same set of fonts stood in a trial. That one decision is taken whatever the count says, so 448 is no bound either.",
+  "code": "crates/pdf-archive-convert/src/decisions.rs:112-140 (`take`, `allow`), :144-165 (`converted_once`); crates/pdf-archive-convert/src/redrawn.rs:566-600 (trials), :395-440 (the conversion after them)",
+  "source": "Tried to refute: embedded files are converted in `Pass::Once`, so they try no fonts of their own; a document whose converted attachments stay under 64 MiB is served as the ADR says. It takes more than 64 MiB of converted attachments and a font to redraw together, hence low. The ADR states the 64 MiB and not what follows from it.",
+  "failing_test": "decisions.rs: convert a file of more than `MOST_BYTES_KEPT` through `converted_once` until the shared count is spent under `for_a_trial`; then assert that the whole count still allows the same file its `KEPT_FOR_EACH`.",
+  "fix_group": "G4-the-count-of-the-embedded: crates/pdf-archive-convert/src/decisions.rs"
+ }
+]
