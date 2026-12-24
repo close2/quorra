@@ -18,16 +18,18 @@ use std::sync::Arc;
 
 use pdf_model::aform::Trigger;
 use pdf_model::view::{
-    CommentState, Entered, Markup, QualifiedName, ScriptEvent, ScriptResult, ScriptRunner,
-    ScriptSite,
+    CommentState, Entered, Markup, QualifiedName, ScriptEdit, ScriptEvent, ScriptResult,
+    ScriptRunner, ScriptSite, ViewChange,
 };
+use pdf_model::viewer_preferences::PageLayout;
 use pdf_syntax::ObjectId;
 use viewer_core::{
     Answer, AttachHome, Command, Committing, DocumentId, Edit, Event, FocusMove, PageTarget,
     PointerAction, Query, RestrictionLevel, RestrictionOverride, RestrictionPolicy,
     RestrictionScope, ScriptRunners, Scripting, Selection, Viewer,
 };
-use viewer_host::kept_edits::{KeptEdits, RESTORED, together};
+use viewer_host::kept_edits::{KeptEdits, RESTORED, Shown, together};
+use viewer_host::report::{Due, owed};
 
 const DOCUMENT: DocumentId = DocumentId(1);
 /// The text annotation the file states.
@@ -124,6 +126,42 @@ fn a_restricted_document() -> Vec<u8> {
     out
 }
 
+/// One page with a text field and, all over it, a link to [`a_document`], which is embedded in it;
+/// presented first where the file is a `collection` (ISO 32000-2 §12.3.5.1).
+fn a_container(collection: bool) -> Vec<u8> {
+    let inner = a_document().iter().fold(String::new(), |mut hex, byte| {
+        // Writing to a `String` cannot fail.
+        let _ = write!(hex, "{byte:02x}");
+        hex
+    });
+    let first = if collection {
+        "/Collection << /Type /Collection /D (inner.pdf) >>"
+    } else {
+        ""
+    };
+    a_file(&[
+        format!(
+            "<< /Type /Catalog /Pages 2 0 R {first} /AcroForm << /Fields [5 0 R] /DR << /Font << \
+             /F1 4 0 R >> >> /DA (/F1 12 Tf 0 g) >> /Names << /EmbeddedFiles << /Names [(inner.pdf) \
+             7 0 R] >> >> >>"
+        ),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Annots [6 0 R 5 0 R] >>".to_owned(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /V (Outer) /F 4 /P 3 0 R \
+         /DA (/F1 12 Tf 0 g) /Rect [10 10 40 30] >>"
+            .to_owned(),
+        "<< /Type /Annot /Subtype /Link /Rect [0 50 300 300] /A << /Type /Action /S /GoToE \
+         /D [0 /Fit] /T << /R /C /N (inner.pdf) >> >> >>"
+            .to_owned(),
+        "<< /Type /Filespec /F (inner.pdf) /UF (inner.pdf) /EF << /F 8 0 R >> >>".to_owned(),
+        format!(
+            "<< /Type /EmbeddedFile /Filter /ASCIIHexDecode /Length {} >>\nstream\n{inner}>\nendstream",
+            inner.len().saturating_add(1)
+        ),
+    ])
+}
+
 /// A window over a viewer that can die, sending as both confined windows send.
 struct Window {
     /// The document's bytes.
@@ -131,11 +169,19 @@ struct Window {
     /// What a viewer is told of the document's scripts.
     scripting: Scripting,
     viewer: Viewer,
+    /// Whether the viewer has opened a document.
+    open: bool,
     kept: KeptEdits,
     /// The reader's levels.
     levels: RestrictionPolicy,
+    /// Whether the document's open sequence and its report are still owed.
+    report_due: Due,
     /// What the window said.
     said: Vec<String>,
+    /// How many requests for a file reached the window.
+    files_asked: usize,
+    /// What the person says when asked whether the document's scripts run.
+    says_to_scripts: bool,
 }
 
 impl Window {
@@ -148,18 +194,24 @@ impl Window {
             file,
             scripting,
             viewer: Viewer::new(300, 300, 1.0),
+            open: false,
             kept: KeptEdits::default(),
             levels: RestrictionPolicy::uniform(RestrictionLevel::Off),
+            report_due: Due::default(),
             said: Vec::new(),
+            files_asked: 0,
+            says_to_scripts: true,
         };
-        window.start();
+        window.start(false);
         window
     }
 
-    /// A viewer that has the document, with what a window tells it ahead of one.
-    fn start(&mut self) {
+    /// A viewer that has the document, with what a window tells it ahead of one, and behind it
+    /// where it opens `again`.
+    fn start(&mut self, again: bool) {
         self.viewer = Viewer::new(300, 300, 1.0);
-        let opening = [
+        self.open = false;
+        let mut opening = vec![
             Command::Resize {
                 width: 300,
                 height: 300,
@@ -176,9 +228,18 @@ impl Window {
                 fragment: None,
             },
         ];
+        if again {
+            self.said.extend(self.kept.handed_again(true, Vec::new));
+            let presented = self.report_due.reopening(true);
+            opening.extend(self.kept.reopened(DOCUMENT, presented));
+        }
         self.kept.sending(&opening);
-        let events = self.perform(opening.into());
+        let events = self.perform(opening);
         self.take(events);
+        // A frame of it is on the screen.
+        if self.report_due.after_a_frame() {
+            self.send(owed().into());
+        }
     }
 
     fn perform(&mut self, commands: Vec<Command>) -> Vec<Event> {
@@ -196,8 +257,15 @@ impl Window {
         };
         self.said.extend(self.kept.answered(&events, focus));
         for event in &events {
+            if matches!(event, Event::NeedsFile { .. }) && !self.kept.withholds(event) {
+                self.files_asked = self.files_asked.saturating_add(1);
+            }
             match event {
-                Event::Opened { .. } => self.kept.opened(false),
+                Event::Opened { .. } => {
+                    let replaces = std::mem::replace(&mut self.open, true);
+                    self.kept.opened(Shown::of(replaces, false));
+                    self.report_due.opened();
+                }
                 Event::Dirty { dirty, .. } => {
                     let _ = self.kept.told(*dirty);
                 }
@@ -216,23 +284,58 @@ impl Window {
             let rest = commands.split_off(together(&commands));
             self.kept.sending(&commands);
             let answered = self.perform(commands);
-            events.extend(self.take(answered));
+            let answered = self.take(answered);
+            self.answer_about_scripts(&answered);
+            events.extend(answered);
             commands = rest;
         }
         events
+    }
+
+    /// The question about the document's scripts, where `events` hold it, answered as the confined
+    /// GTK window answers it: by the person once, and for the same file from then on by the window.
+    fn answer_about_scripts(&mut self, events: &[Event]) {
+        let Some(number) = events.iter().find_map(|event| match event {
+            Event::AskingToRunScripts { number, .. } => Some(*number),
+            _ => None,
+        }) else {
+            return;
+        };
+        let answer = self
+            .kept
+            .scripts_answered_again(DOCUMENT)
+            .unwrap_or_else(|| {
+                self.kept.scripts_answered(self.says_to_scripts);
+                Command::AnswerScripts {
+                    document: DOCUMENT,
+                    proceed: self.says_to_scripts,
+                }
+            });
+        if let Some(answer) = self.kept.goes_first(answer.in_answer_to(number)) {
+            self.send(vec![answer]);
+        }
+    }
+
+    /// A press of the button at `at`, and its release.
+    fn clicks(&mut self, at: (f32, f32)) {
+        self.send(vec![
+            pointer(at, PointerAction::Pressed),
+            pointer(at, PointerAction::Released),
+        ]);
     }
 
     /// The viewer dies, another opens the file, and it is sent what is owed.
     fn dies(&mut self) {
         let death = self.kept.worker_died();
         assert!(!death.lost, "{death:?}");
-        self.start();
-        while let Some(commands) = self
-            .kept
-            .next_exchange(self.levels, RestrictionOverride::NONE)
+        self.start(true);
+        while let Some(commands) =
+            self.kept
+                .next_exchange(DOCUMENT, self.levels, RestrictionOverride::NONE)
         {
             let events = self.perform(commands);
-            self.take(events);
+            let events = self.take(events);
+            self.answer_about_scripts(&events);
         }
         assert!(!self.kept.is_restoring());
         assert_eq!(self.said.last().map(String::as_str), Some(RESTORED));
@@ -630,4 +733,223 @@ fn a_fields_script_calculates_again_with_the_commit() {
     assert!(answered == undisturbed, "{:?}", answered.0);
     let on_its_way = drive(Window::sends_and_dies);
     assert!(on_its_way == undisturbed, "{:?}", on_its_way.0);
+}
+
+/// A page with the text field `name`; a button that resets the form (§12.7.6.3); the text field
+/// `code`, whose value a script validates (Table 199's `/V`); a line of text whose first word lies
+/// under an annotation that imports form data as it is pressed (Table 197's `/D`, §12.7.6.4); and a
+/// button whose script shows two pages side by side.
+fn a_form_of_actions() -> Vec<u8> {
+    let line = "BT /F1 20 Tf 20 250 Td (Some words) Tj ET";
+    let page = |rest: &str| {
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << /Font << /F1 \
+             8 0 R >> >> /Contents 9 0 R {rest} >>"
+        )
+    };
+    a_file(&[
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 5 0 R 6 0 R 10 0 R] /DR << \
+         /Font << /F1 8 0 R >> >> /DA (/F1 12 Tf 0 g) >> >>"
+            .to_owned(),
+        "<< /Type /Pages /Kids [3 0 R 11 0 R 12 0 R] /Count 3 >>".to_owned(),
+        page("/Annots [4 0 R 5 0 R 6 0 R 7 0 R 10 0 R]"),
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /F 4 /P 3 0 R /Rect [10 10 210 40] >>"
+            .to_owned(),
+        "<< /Type /Annot /Subtype /Widget /FT /Btn /Ff 65536 /T (reset) /F 4 /P 3 0 R \
+         /Rect [10 100 60 130] /A << /S /ResetForm >> >>"
+            .to_owned(),
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (code) /F 4 /P 3 0 R /Rect [10 50 210 80] \
+         /AA << /V << /S /JavaScript /JS (validate\\(\\)) >> >> >>"
+            .to_owned(),
+        "<< /Type /Annot /Subtype /Square /F 4 /P 3 0 R /Rect [20 245 45 270] \
+         /AA << /D << /S /ImportData /F (answers.fdf) >> >> >>"
+            .to_owned(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
+        format!("<< /Length {} >>\nstream\n{line}\nendstream", line.len()),
+        "<< /Type /Annot /Subtype /Widget /FT /Btn /Ff 65536 /T (spread) /F 4 /P 3 0 R \
+         /Rect [100 100 150 130] /A << /S /JavaScript /JS (spread\\(\\)) >> >>"
+            .to_owned(),
+        page(""),
+        page(""),
+    ])
+}
+
+/// The middle of [`a_form_of_actions`]'s button that resets.
+const RESET: (f32, f32) = (35.0, 185.0);
+
+/// The middle of its button that changes the page layout.
+const SPREAD: (f32, f32) = (125.0, 185.0);
+
+/// A runner whose validation refuses the value `bad`, and whose button shows two pages.
+#[derive(Debug)]
+struct Refusing;
+
+impl ScriptRunner for Refusing {
+    fn run(&self, event: &ScriptEvent<'_>) -> ScriptResult {
+        ScriptResult {
+            rc: event.site != ScriptSite::Field(Trigger::Validate) || event.value != "bad",
+            value: None,
+            change: None,
+            edits: if event.script.contains("spread") {
+                vec![ScriptEdit::View {
+                    change: ViewChange::Layout(PageLayout::TwoPageLeft),
+                }]
+            } else {
+                Vec::new()
+            },
+            report: Vec::new(),
+        }
+    }
+}
+
+/// The host's maker of [`Refusing`] runners.
+#[derive(Debug)]
+struct Refusers;
+
+impl ScriptRunners for Refusers {
+    fn runner(&self) -> Arc<dyn ScriptRunner> {
+        Arc::new(Refusing)
+    }
+}
+
+/// `text` typed into the field `field` and committed.
+fn entered(field: &str, text: &str) -> Vec<Command> {
+    vec![
+        Command::Edit(Edit::SetField {
+            field: QualifiedName::root(field),
+            value: Entered::Text(text.to_owned()),
+        }),
+        Command::CommitField {
+            field: QualifiedName::root(field),
+            by: Committing::Enter,
+        },
+    ]
+}
+
+/// **A change that is no command of the window's marks the work unsaved after a restart as before
+/// it** (review 3263's C08, ADR 9937): here a form reset by its own button, over work that was
+/// saved before the worker died.
+#[test]
+fn a_reset_after_a_restart_over_saved_work_is_unsaved() {
+    let drive = |dies: bool| {
+        let mut window = Window::open_with(a_form_of_actions(), Scripting::default());
+        window.send(entered("name", "Grace"));
+        let _ = window.saved();
+        if dies {
+            window.dies();
+        }
+        assert!(!window.kept.mark(), "saved, dies {dies}");
+        window.clicks(RESET);
+        assert_ne!(value(&window, "name").as_deref(), Some("Grace"), "control");
+        assert!(window.kept.mark(), "reset, dies {dies}");
+    };
+    drive(false);
+    drive(true);
+}
+
+/// **An undo and its redo after a restart come back to what the saved file holds**, so the mark is
+/// off there and on between them (ADR 9937).
+#[test]
+fn an_undo_and_its_redo_after_a_restart_are_saved_work() {
+    let mut window = Window::open_with(a_form_of_actions(), Scripting::default());
+    window.send(entered("name", "Grace"));
+    let _ = window.saved();
+    window.dies();
+    window.send(vec![Command::Undo]);
+    assert!(window.kept.mark(), "undone");
+    window.send(vec![Command::Redo]);
+    assert!(!window.kept.mark(), "done again");
+}
+
+/// **The person's yes to the document's scripts judges the edits made again** (review 3263's C09,
+/// ADR 9939): a value a validation refused the first time is refused again.
+#[test]
+fn a_yes_to_scripts_is_there_before_the_edits_it_judges() {
+    let drive = |dies: bool| {
+        let mut window = Window::open_with(a_form_of_actions(), Scripting::Ask(Arc::new(Refusers)));
+        window.send(entered("code", "good"));
+        window.send(entered("code", "fine"));
+        window.send(entered("code", "bad"));
+        if dies {
+            window.dies();
+        }
+        (value(&window, "code"), window.saved())
+    };
+    let undisturbed = drive(false);
+    assert_ne!(undisturbed.0.as_deref(), Some("bad"), "control");
+    let restarted = drive(true);
+    assert!(restarted == undisturbed, "{:?}", restarted.0);
+}
+
+/// **What the press at the start of a drag asks for is not asked for again** (review 3263's C11,
+/// ADR 9940): the markup is there, and no request for the file reaches the window.
+#[test]
+fn a_drag_made_again_asks_for_no_file() {
+    let mut window = Window::open_with(a_form_of_actions(), Scripting::default());
+    window.send(vec![
+        pointer((25.0, 45.0), PointerAction::Pressed),
+        pointer((70.0, 45.0), PointerAction::Dragged),
+        pointer((70.0, 45.0), PointerAction::Released),
+        marked(Markup::Highlight),
+    ]);
+    assert_eq!(window.files_asked, 1, "control: the press asks once");
+    window.dies();
+    assert_eq!(window.files_asked, 1, "and not again");
+}
+
+/// **What was done to the document a collection presents first is made again in it** (ADR 9938): a new
+/// worker presents it as the last did, beside the container and in the same exchange.
+#[test]
+fn an_edit_of_a_collections_first_document_is_made_there_again() {
+    let mut window = Window::open_with(a_container(true), Scripting::default());
+    assert_eq!(value(&window, "name").as_deref(), Some("Ada"), "control");
+    window.send(vec![filled("Grace")]);
+    window.dies();
+    assert_eq!(value(&window, "name").as_deref(), Some("Grace"));
+    assert!(window.kept.mark(), "it is in no file");
+}
+
+/// **What was done to a document a link opened inside the file is made in no other** (ADR 9938): a new
+/// worker has the file open and not that document, whose field has the same name here.
+#[test]
+fn an_edit_of_an_embedded_document_is_not_made_in_its_container() {
+    let mut window = Window::open_with(a_container(false), Scripting::default());
+    assert_eq!(value(&window, "name").as_deref(), Some("Outer"), "control");
+    window.clicks((150.0, 100.0));
+    assert_eq!(value(&window, "name").as_deref(), Some("Ada"), "control");
+    window.send(vec![filled("Grace")]);
+    let _death = window.kept.worker_died();
+    window.start(true);
+    assert!(!window.kept.is_restoring(), "nothing is sent");
+    assert_eq!(value(&window, "name").as_deref(), Some("Outer"));
+    let said = window.said.last().expect("the window says what was lost");
+    assert!(
+        said.contains("made in a document embedded in this file") && said.contains("name"),
+        "{said}"
+    );
+}
+
+/// **A point is measured in the page layout it was made in, a script's included** (ADR 9941): a
+/// text box drawn while a button's script showed two pages side by side is where it was drawn.
+#[test]
+fn an_edit_made_in_a_scripts_layout_is_made_there_again() {
+    let drive = |spreads: bool, dies: bool| {
+        let mut window = Window::open_with(a_form_of_actions(), Scripting::Run(Arc::new(Refusers)));
+        if spreads {
+            window.clicks(SPREAD);
+        }
+        // Over to the second page, where it stands beside the first.
+        window.send(vec![Command::Scroll { dx: 150.0, dy: 0.0 }]);
+        window.send(vec![a_box()]);
+        if dies {
+            window.dies();
+        }
+        window.saved()
+    };
+    let undisturbed = drive(true, false);
+    assert!(
+        undisturbed != drive(false, false),
+        "control: the layout moves the box"
+    );
+    assert!(drive(true, true) == undisturbed);
 }

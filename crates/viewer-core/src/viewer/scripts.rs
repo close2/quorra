@@ -4,7 +4,7 @@ use super::layout::damage;
 use super::{DocumentId, MAX_FOCUS_HOPS, MAX_PAGE_TURNS, Turn, Viewer};
 use crate::command::{Command, PageTarget, Retrace, Zoom};
 use crate::event::Event;
-use crate::open::Open;
+use crate::open::{Open, Report};
 
 impl Viewer {
     /// Hands one document the runner its reader's level and answer call for, and runs what a
@@ -40,6 +40,88 @@ impl Viewer {
             open.view.recalculate_with_runner(&open.document);
         });
         open.stale();
+    }
+
+    /// [`Command::Presented`] about the document `id`, the one in front: its open sequence, its
+    /// presented pages' rich media, and the signatures' report where nothing has said it.
+    pub(super) fn presented(&mut self, id: DocumentId, events: &mut Vec<Event>) {
+        let Some(open) = self.documents.get_mut(&id) else {
+            return;
+        };
+        let first = !open.presented;
+        // Table 29's `/OpenAction` was performed at the open, before the first page's
+        // `/O` (ADR 2964); its scripts are the open sequence's.
+        open_sequence(open);
+        if first {
+            self.rich_media_presented(id, events);
+        }
+        // §12.8.3.4.5: "when the user opens a signed document or requests verification of
+        // these signatures present in the PDF, a PDF processor, as the verifier, shall
+        // perform the following steps". The open's verification is the document's
+        // report, raised once the first frame is on the screen so that page one waits
+        // for no digest (ADR 2969).
+        if first
+            && self
+                .documents
+                .get(&id)
+                .is_some_and(|open| open.report == Report::Owed && open.holds_pades_signature())
+        {
+            self.report_the_document(events);
+        }
+    }
+
+    /// The presented pages' rich media `PO` and `PV`, which the open's page moments left until the
+    /// first frame was shown so that page one pays nothing for them (ADR 3854).
+    fn rich_media_presented(&mut self, id: DocumentId, events: &mut Vec<Event>) {
+        let Some(open) = self.documents.get_mut(&id) else {
+            return;
+        };
+        let pages = pdf_model::Pages::new(&open.document);
+        let current = super::geometry::annotations_on(open, &pages, open.page_index);
+        let visible: Vec<pdf_syntax::ObjectId> = open
+            .visible
+            .iter()
+            .flat_map(|page| super::geometry::annotations_on(open, &pages, *page))
+            .collect();
+        drop(pages);
+        let outcome = crate::interact::rich_media_presented(open, &current, &visible);
+        self.apply(id, outcome, events);
+    }
+
+    /// [`Command::Reopened`]: the open sequence under the person's answer about the scripts, with
+    /// the report counted as said.
+    pub(super) fn reopened(
+        &mut self,
+        id: DocumentId,
+        presented: bool,
+        scripts: Option<bool>,
+        events: &mut Vec<Event>,
+    ) {
+        let Some(open) = self.documents.get_mut(&id) else {
+            return;
+        };
+        let first = presented && !open.presented;
+        if presented {
+            open.report = Report::Said;
+        }
+        if scripts.is_some() && open.consent.answered.is_none() {
+            open.consent.answered = scripts;
+            // A runner stands in for the scripts only where this reader asks. After a yes the
+            // sequence is `supply_scripts`' to run, which walks Table 224's `/CO` behind it as it
+            // did when the person answered, and nothing is said to have been withheld.
+            if open.consent.withheld.is_some() {
+                open.presented |= presented && scripts == Some(true);
+                self.supply_scripts(id);
+            }
+        }
+        if let Some(open) = self.documents.get_mut(&id)
+            && presented
+        {
+            open_sequence(open);
+        }
+        if first {
+            self.rich_media_presented(id, events);
+        }
     }
 
     /// The unsaved mark of every open document whose mark the command moved and no edit said.
@@ -541,7 +623,7 @@ impl Viewer {
 /// RFC 0008 section 6.5 step 1, run once for a document whose first frame a host has presented
 /// (ADR 1602): what a script it ran changed is ink, so the page is interpreted again, and what the
 /// sequence says goes out with every other script's sentence after the command.
-pub(super) fn open_sequence(open: &mut Open) {
+fn open_sequence(open: &mut Open) {
     if std::mem::replace(&mut open.presented, true) {
         return;
     }

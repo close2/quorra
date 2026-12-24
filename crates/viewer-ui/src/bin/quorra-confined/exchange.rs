@@ -43,8 +43,8 @@ use viewer_host::drawing::WARN;
 use viewer_host::trace::Topic;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
-use crate::Host;
 use crate::arguments::brief;
+use crate::{DOCUMENT, Host};
 
 /// An errand out with the worker on a thread of its own: the worker comes back with what it
 /// answered.
@@ -263,9 +263,16 @@ impl Host {
         if self.busy() || self.stopped.is_some() || self.confined.is_none() {
             return;
         }
-        let Some(commands) = self.kept.next_exchange(self.restrictions, self.departures) else {
+        let Some(commands) = self
+            .kept
+            .next_exchange(DOCUMENT, self.restrictions, self.departures)
+        else {
             return;
         };
+        // A file supplied goes ahead of the edits, and its answer is about it.
+        if let Some(last) = commands.last() {
+            self.file.sent(last);
+        }
         if self.trace.on(Topic::Events) {
             self.trace.say(
                 Topic::Events,
@@ -651,10 +658,10 @@ pub(crate) mod tests {
     use std::time::Instant;
 
     use viewer_core::{Command, PageTarget};
-    use winit::keyboard::{Key, NamedKey};
+    use winit::keyboard::{Key, ModifiersState, NamedKey};
 
     use super::{Held, Woken};
-    use crate::Host;
+    use crate::{DOCUMENT, Host};
 
     /// A host with no window and no worker, as `tests::a_host` builds it.
     fn a_host() -> Host {
@@ -814,7 +821,7 @@ pub(crate) mod tests {
         });
         land(&mut host);
         host.send(Command::Open {
-            id: crate::DOCUMENT,
+            id: DOCUMENT,
             bytes: bytes.into(),
             password: None,
             fragment: None,
@@ -884,7 +891,7 @@ pub(crate) mod tests {
                 scale: 1.0,
             },
             Command::Open {
-                id: crate::DOCUMENT,
+                id: DOCUMENT,
                 bytes: handed,
                 password: None,
                 fragment: None,
@@ -1042,6 +1049,93 @@ pub(crate) mod tests {
         assert_eq!(name_holds(&mut host).as_deref(), Some("Ada"));
         let title = host.title();
         assert!(title.contains(viewer_host::unsaved::LOST), "{title}");
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    /// **What waited in the window goes with the edits it was made behind** (review 3263's C10, ADR
+    /// 9938): neither an edit nor a key typed into a field reaches a worker that has another file
+    /// open, nor one that was not sent the list, and the field no longer has the keyboard.
+    #[test]
+    fn what_waited_is_not_done_where_the_edits_are_lost() {
+        let name = || pdf_model::view::QualifiedName::root("name");
+        let waits = |host: &mut Host| {
+            host.hold(Held::Command {
+                command: Command::Edit(viewer_core::Edit::SetField {
+                    field: name(),
+                    value: viewer_core::Entered::Text("Hedy".to_owned()),
+                }),
+                at: Instant::now(),
+            });
+            host.typing = Some(name());
+            host.hold(Held::Key {
+                key: Key::Character("e".into()),
+                modifiers: ModifiersState::empty(),
+                at: Instant::now(),
+            });
+        };
+        let ends = |mut host: Host, directory: PathBuf| {
+            turns(&mut host, |_| false);
+            assert!(host.stopped.is_none(), "{:?}", host.stopped);
+            assert_eq!(name_holds(&mut host).as_deref(), Some("Ada"));
+            assert!(host.typing.is_none() && !host.edits.unsaved());
+            let _ = std::fs::remove_dir_all(&directory);
+        };
+
+        let (mut host, directory) = a_form_on_disk("waiting-changed");
+        fill(&mut host, "Grace");
+        waits(&mut host);
+        let mut other = std::fs::read(host.file.path()).expect("it reads");
+        other.extend_from_slice(b"% another program's\n");
+        std::fs::write(host.file.path(), other).expect("written");
+        killed(&mut host);
+        ends(host, directory);
+
+        let (mut host, directory) = a_form_on_disk("waiting-twice");
+        fill(&mut host, "Grace");
+        killed(&mut host);
+        turns(&mut host, |host| host.kept.is_restoring());
+        waits(&mut host);
+        drop(host.exchanging.take());
+        killed(&mut host);
+        ends(host, directory);
+    }
+
+    /// **A file supplied while the edits are being made again is taken for no later one** (review 3263,
+    /// ADR 9940): it answers what the last worker asked, so the new one opens nothing with it, and the
+    /// next file that does open is not read as this one.
+    #[test]
+    fn a_file_supplied_during_the_list_is_taken_for_no_later_one() {
+        let (mut host, directory) = a_form_on_disk("supplied");
+        fill(&mut host, "Grace");
+        killed(&mut host);
+        turns(&mut host, |host| host.kept.is_restoring());
+        assert!(host.kept.is_restoring(), "control");
+        let other = directory.join("other.pdf");
+        std::fs::copy(host.file.path(), &other).expect("copied");
+        let bytes = pdf_syntax::FileBytes::on_disk(&other).expect("opens");
+        host.file.offer(
+            viewer_core::Purpose::RemoteDocument,
+            other.clone(),
+            bytes.clone(),
+        );
+        host.dispatch(Command::Supply {
+            purpose: viewer_core::Purpose::RemoteDocument,
+            bytes: Some(std::fs::read(&other).expect("it reads")),
+        });
+        assert!(host.kept.is_restoring(), "it goes among the edits");
+        turns(&mut host, |_| false);
+        assert!(host.stopped.is_none(), "{:?}", host.stopped);
+        assert_ne!(
+            host.file.path(),
+            other,
+            "nobody in this worker asked for it"
+        );
+        assert_eq!(name_holds(&mut host).as_deref(), Some("Grace"));
+        host.file.sent(&Command::Supply {
+            purpose: viewer_core::Purpose::RemoteDocument,
+            bytes: Some(b"%PDF-2.0".to_vec()),
+        });
+        assert!(!host.file.opened(), "the offer went with its exchange");
         let _ = std::fs::remove_dir_all(&directory);
     }
 

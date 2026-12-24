@@ -208,6 +208,7 @@ impl Planted {
             .env("DAILY_CLOCKS_SLICES", self.slices(Some("16-47")))
             .env("DAILY_CLOCKS_ALLOWED", "0-31")
             .env("DAILY_CLOCKS_STAT", &self.directory)
+            .env_remove("GPU_LOCK_TIMEOUT")
             .output()
             .expect("bash runs tools/daily-clocks.sh")
     }
@@ -293,6 +294,33 @@ fn the_drain_names_each_build_walk_and_load_it_waits_on() {
         said.contains("drained: nothing building or walking, load 0.50 against 4"),
         "{said}"
     );
+}
+
+/// **The shell that starts the run is not a walk** (ADR 9943): the documented one call starts the run
+/// detached and waits for it, so its text names `tools/wait.sh --start` and it is no ancestor of the
+/// run. A shell handed any text is left out; the walk it starts is a process of its own, as is one
+/// queued behind `flock`.
+#[test]
+fn the_shell_that_starts_the_run_is_not_waited_on() {
+    let planted = Planted::new("starter");
+    let quiet = "0.50 3.00 9.00 1/100 200\n";
+    let starter = "  201 quorra bash /bin/bash -c source /tmp/env.sh && eval 'tools/wait.sh --start L -- \
+                   tools/daily-clocks.sh --wait 1800 && tools/wait.sh L'\n  \
+                   202 quorra sh sh -e -c tools/bounded.sh --lock --long -- true\n";
+    let alone = planted.quiet(starter, quiet);
+    assert_eq!(alone.status.code(), Some(0), "{}", text(&alone));
+    for walk in [
+        "bash tools/bounded.sh --lock --long -- cargo test",
+        "bash -e tools/bounded.sh --lock --long -- cargo test",
+        "bash /home/quorra/tree/tools/wait.sh --start L -- cargo test",
+        "flock -o walk.lock tools/bounded.sh --lock --long -- cargo test",
+        "bash tools/bounded.sh --lock --long -- bash -c true",
+    ] {
+        let held = planted.quiet(&format!("{starter}  203 quorra bash {walk}\n"), quiet);
+        let said = text(&held);
+        assert_eq!(held.status.code(), Some(1), "{walk}: {said}");
+        assert!(said.contains("waiting on pid 203 (quorra) bash"), "{said}");
+    }
 }
 
 /// **Another account's processes are not waited on where its cpuset does not reach the walks'
@@ -447,6 +475,45 @@ fn a_walk_is_told_how_many_processors_its_machine_s_bands_are_filed_under() {
     );
 }
 
+/// **Each build runs with a stated number of jobs under the ceiling its binary is walked in, and each
+/// walk waits for the device longer than another account has held it** (ADR 9943). A cold build at a
+/// job a processor passed 12 GiB, and the other account's holds are ten minutes long, one behind
+/// another, where the lock's own default gives up at ten.
+#[test]
+fn the_plan_states_the_builds_jobs_and_the_walks_wait_for_the_device() {
+    let planted = Planted::new("plan");
+    let (tree, _) = planted.two_commits();
+    let said = text(&planted.dry_run(&tree, &planted.directory.join("records")));
+    let number_behind = |line: &str, name: &str| -> usize {
+        line.split_once(name)
+            .and_then(|(_, rest)| rest.split_whitespace().next())
+            .and_then(|number| number.parse().ok())
+            .unwrap_or_else(|| panic!("no number behind {name}: {line}"))
+    };
+    let lines_of = |what: &str| -> Vec<String> {
+        let lines: Vec<String> = said
+            .lines()
+            .filter(|line| line.contains(what))
+            .map(ToOwned::to_owned)
+            .collect();
+        assert!(!lines.is_empty(), "no `{what}`: {said}");
+        lines
+    };
+    let walks = lines_of("would walk, alone");
+    let walked_in = walks
+        .iter()
+        .map(|walk| number_behind(walk, "--tree "))
+        .max()
+        .unwrap_or_default();
+    for build in lines_of("would build:") {
+        assert!((1..=8).contains(&number_behind(&build, "CARGO_BUILD_JOBS=")));
+        assert!(number_behind(&build, "--tree ") >= walked_in, "{build}");
+    }
+    for walk in walks {
+        assert!(number_behind(&walk, "GPU_LOCK_TIMEOUT=") > 1200, "{walk}");
+    }
+}
+
 /// The walks of each gate `tools/bands.sh` retakes the bands of, as the arguments that name them.
 const WALKS: [(&str, &[&str]); 4] = [
     ("launch", &["-p viewer-ui --test launch_path"]),
@@ -519,16 +586,20 @@ fn the_next_day_starts_from_the_second_record_of_a_day() {
 /// regression merged that day is red only on the day after, and a range starting at the unjudged
 /// day's commit does not hold the merge that made it. Three days are recorded over two commits: the
 /// first, at the first commit, judges every row; the second, at the second, leaves one unjudged — its
-/// walk judged nothing, or one row of a walk that judged others, or its walk stopped before a row.
+/// walk judged nothing, or one row of a walk that judged others, or its walk stopped before a row, or
+/// behind its first, or lost one of the rows it says it printed.
 /// The run after it starts at the first commit, and the run after a day that judged them all at the
 /// second.
 #[test]
 fn a_day_that_left_a_row_unjudged_does_not_move_the_start_of_the_next_range() {
     let launch_whole = LAUNCH_INSIDE.replace("| not judged |", "| inside |");
+    let short_of_a_row = TURN_INSIDE.replace("printed: 2", "printed: 3");
     for (launch, launch_exit, turn, turn_exit) in [
         (launch_whole.as_str(), 0, "", 3),
         (LAUNCH_INSIDE, 0, TURN_INSIDE, 0),
         (launch_whole.as_str(), 0, "error: could not compile\n", 101),
+        (launch_whole.as_str(), 0, TURN_HALFWAY, 101),
+        (launch_whole.as_str(), 0, short_of_a_row.as_str(), 0),
     ] {
         let planted = Planted::new("unjudged-start");
         let (tree, [first, second]) = planted.two_commits();
@@ -628,11 +699,17 @@ impl PlantedRun {
     /// The run, given `settle` seconds for the machine to be drained before a walk and none before
     /// the first build.
     fn run(&self, settle: u32) -> Output {
+        self.run_with(settle, &[])
+    }
+
+    /// [`PlantedRun::run`], with `arguments` behind its own.
+    fn run_with(&self, settle: u32, arguments: &[&str]) -> Output {
         Command::new("bash")
             .arg(&self.script)
             .current_dir(&self.tree)
             .arg("--records")
             .arg(self.records())
+            .args(arguments)
             .env("DAILY_CLOCKS_PS", &self.ps)
             .env("DAILY_CLOCKS_SLICES", self.planted.slices(Some("16-47")))
             .env("DAILY_CLOCKS_ALLOWED", "0-31")
@@ -704,15 +781,104 @@ fn a_run_waits_out_what_its_own_builds_left_busy() {
     assert!(record.contains("- `window_stages`: "), "{record}");
 }
 
+/// **The record names the commit the run began at, and a tree that moved ends the walking and says
+/// so** (ADR 9943): a merge that lands beside the walks is not what was measured, and the next walk
+/// would build it under the clock. The first walk commits, or changes a tracked file; the range after
+/// it stays open.
+#[test]
+fn a_tree_that_moved_is_recorded_at_the_commit_the_run_began_at() {
+    let commit = "git -c user.name=p -c user.email=p@example.org -c commit.gpgsign=false \
+                  -c core.hooksPath=/dev/null commit -q --allow-empty -m three";
+    for (moves, how) in [
+        (commit, "its head is "),
+        (
+            "echo more >> tools/places.sh; git add -f tools/places.sh",
+            "its tracked files changed",
+        ),
+    ] {
+        let planted = PlantedRun::new("moved", "true", &format!("cat \"$ROWS\"; {moves}"));
+        let began = head_of(&planted.tree);
+        let output = planted.run(0);
+        let said = text(&output);
+        assert_eq!(output.status.code(), Some(3), "{said}");
+        let record = planted.record(&said);
+        assert!(
+            record.contains(&format!("Tree: `main` at `{began}` (two).")),
+            "{record}\n{said}"
+        );
+        assert!(
+            record.contains("The tree moved while this was taken") && record.contains(how),
+            "{record}\n{said}"
+        );
+        assert!(
+            record.contains(
+                "Not walked, because the tree had moved before them: turn_path \
+                 toolkit_launch_qt toolkit_launch_gtk window_stages."
+            ),
+            "{record}\n{said}"
+        );
+        assert!(
+            !record.contains(&format!("The next range starts at `{began}`")),
+            "{record}"
+        );
+    }
+}
+
+/// The commit `tree` stands at.
+fn head_of(tree: &Path) -> String {
+    let output = Command::new("git")
+        .current_dir(tree)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .expect("git runs");
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+/// **A start of the range the repository does not hold is refused before anything is built** (ADR
+/// 9943), whether `--from` or the newest record names it: found with the record, it costs the run.
+#[test]
+fn a_start_nobody_can_resolve_is_refused_before_the_first_build() {
+    let planted = PlantedRun::new("no-such-start", "touch built", "cat \"$ROWS\"");
+    let built = planted.tree.join("built");
+    let refused = |arguments: &[&str], named: &str| {
+        let output = planted.run_with(0, arguments);
+        let said = text(&output);
+        assert_eq!(output.status.code(), Some(2), "{said}");
+        assert!(
+            said.contains("refused: this repository holds no commit deadbeef")
+                && said.contains(named),
+            "{said}"
+        );
+        assert!(!built.exists(), "something was built: {said}");
+    };
+    refused(&["--from", "deadbeef"], "--from");
+    let records = planted.records();
+    std::fs::create_dir_all(&records).expect("a planted directory");
+    std::fs::write(
+        records.join("2026-12-20.md"),
+        "The next range starts at `deadbeef`: planted.\n",
+    )
+    .expect("a planted record");
+    refused(&[], "newest record");
+}
+
 const LAUNCH_INSIDE: &str = "launch-path: calibration 1.0 ms\n\
     clock row: | launch_path | doc/a.pdf: the cold open (open_ms) | 4.100 | 3.000 .. 5.000 | inside |\n\
     clock row: | launch_path | doc/a.pdf: page one (first_page_ms) | 9.000 | 7.000 .. 11.000 | not judged |\n\
-    launch-path: 1 documents measured, 0 absent, 4 figures banded, 1 not judged, 0 outside, 0 failed otherwise\n";
+    launch-path: 1 documents measured, 0 absent, 4 figures banded, 1 not judged, 0 outside, 0 failed otherwise\n\
+    clock rows printed: 2\n";
 
 const TURN_INSIDE: &str = "turn path: 1 page(s)\n\
     clock row: | turn_path | b.pdf p1 turn | 12.00 ms | 10.00 .. 14.00 | inside |\n\
     clock row: | turn_path | b.pdf p1 step | 3.00 ms | 4.00 .. 6.00 | BELOW (holds nothing, ADR 7397) |\n\
-    2 figures banded, 2 judged, 0 outside; 0 page(s) absent\n";
+    2 figures banded, 2 judged, 0 outside; 0 page(s) absent\n\
+    clock rows printed: 2\n";
+
+/// A walk that panicked behind its first clock row: what a device lost to another account's hold
+/// leaves.
+const TURN_HALFWAY: &str = "turn path: 1 page(s)\n\
+    clock row: | turn_path | b.pdf p1 turn | 12.00 ms | 10.00 .. 14.00 | inside |\n\
+    thread 'the_turn_path_stays_inside_its_bands' panicked at turn_path.rs:1\n";
 
 /// **A day whose judged rows all held is green, and its record carries every row and the range.**
 #[test]
@@ -865,6 +1031,16 @@ fn every_harness_prints_the_rows_the_record_reads() {
         assert!(
             source.contains(&format!("\"clock row: | {walk} | ")),
             "{harness} prints no `clock row: | {walk} | ` line, so tools/daily-clocks.sh records nothing of it"
+        );
+    }
+    for harness in [
+        "crates/viewer-host/tests/toolkit_launch/launch_machine.rs",
+        "crates/viewer-ui/tests/launch_path.rs",
+        "crates/render-raster/tests/turn_path.rs",
+    ] {
+        assert!(
+            read(harness).contains("\"clock rows printed: {"),
+            "{harness} does not say how many rows it printed, so a day it finished reads as halfway"
         );
     }
     let script = std::fs::read_to_string(repository_root().join("tools/daily-clocks.sh"))

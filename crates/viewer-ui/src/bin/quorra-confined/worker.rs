@@ -240,7 +240,12 @@ impl Host {
                 return;
             }
         };
-        if let Some(said) = self.kept.handed_again(self.file.is_the_same_again()) {
+        let same = self.file.is_the_same_again();
+        let (held, typing) = (&mut self.held, &mut self.typing);
+        let said = self
+            .kept
+            .handed_again(same, || take_the_changes(held, typing));
+        if let Some(said) = said {
             eprintln!("note: {said}");
             self.edits_lost();
             self.retitle();
@@ -313,6 +318,11 @@ impl Host {
                 password,
                 fragment: None,
             });
+            // Ahead of the view, which may be of a page the open sequence first ran without.
+            let presented = host.report_due.reopening(same);
+            if let Some(reopened) = host.kept.reopened(DOCUMENT, presented) {
+                host.dispatch(reopened);
+            }
             host.dispatch(Command::View(reopen.view));
         });
     }
@@ -451,4 +461,33 @@ impl Host {
         self.loading = Some(said);
         self.retitle();
     }
+}
+
+/// Takes out of `held` every change a person made while a worker that has ended was busy, and every
+/// key with them: a key types into the field that has the keyboard, or undoes, and what it would
+/// have been typed behind is gone. `typing` ends with the edits it was one of; the keys typed there
+/// are named as the entry they were part of.
+fn take_the_changes(
+    held: &mut std::collections::VecDeque<Held>,
+    typing: &mut Option<pdf_model::view::QualifiedName>,
+) -> Vec<Command> {
+    let mut typed = typing.take();
+    let mut changes = Vec::new();
+    for one in std::mem::take(held) {
+        match one {
+            Held::Command { command, .. } if viewer_host::kept_edits::is_a_change(&command) => {
+                changes.push(command);
+            }
+            Held::Key { .. } => {
+                if let Some(field) = typed.take() {
+                    changes.push(Command::Edit(viewer_core::Edit::SetField {
+                        field,
+                        value: viewer_core::Entered::Cleared,
+                    }));
+                }
+            }
+            other => held.push_back(other),
+        }
+    }
+    changes
 }

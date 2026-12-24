@@ -89,6 +89,9 @@ impl Viewer {
     /// host composed for itself is held to the same bound as anything else, which is what keeps
     /// the public fields from being a way round the arrangement.
     pub(super) fn restore(&mut self, view: Viewing, events: &mut Vec<Event>) {
+        if let (Some(layout), Some(open)) = (view.layout, self.focused_mut()) {
+            open.layout = layout;
+        }
         self.go_to(PageTarget::Index(view.page), Turn::Requested, events);
         self.set_zoom(view.zoom, None, events);
         let viewport = self.viewport;

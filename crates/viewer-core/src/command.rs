@@ -859,6 +859,17 @@ pub enum Command {
         /// The document whose bytes were written.
         document: DocumentId,
     },
+    /// The host's word that `document` as it now stands is what a file on disk already holds.
+    ///
+    /// [`Self::Written`] for a save this viewer never made: a host whose viewer ended makes the
+    /// person's edits again in another ([`Self::Reopened`]), and says here where among them the
+    /// last save was. From then on [`crate::Event::Dirty`] is right about what that file holds,
+    /// whatever changes the document afterwards — an edit, an undo, or a button's own action that
+    /// no host is told of (ADR 9937).
+    OnDisk {
+        /// The document whose work is on disk.
+        document: DocumentId,
+    },
     /// Ask the focused document what it says about *itself*, and be told in words.
     ///
     /// Answered with [`crate::Event::Reported`] carrying `crate::notes::about`'s clauses
@@ -995,8 +1006,26 @@ pub enum Command {
     /// the same document does nothing. What the sequence says arrives as [`crate::Event::Reported`]
     /// — with no runner supplied, that no document-level script ran. A document holding a
     /// `PAdES` signature is verified here too, §12.8.3.4.5's open, and its report arrives as
-    /// [`Command::Report`]'s does (ADR 2969).
+    /// [`Command::Report`]'s does (ADR 2969) — unless that report was asked for already, which
+    /// is not said a second time.
     Presented,
+    /// `document`, just opened, is one the host showed before in a viewer that has ended, so what
+    /// was settled there holds here: a host sends it behind [`Self::Open`] and ahead of whatever
+    /// it does again to the document.
+    ///
+    /// The open sequence runs as [`Self::Presented`] has it run, once, and ahead of the edits as
+    /// it was the first time: run behind them, its scripts would write over them. **The signatures'
+    /// report is not said**, because the person has read it, and a [`Self::Presented`] sent
+    /// afterwards does nothing (ADRs 9939, 9942).
+    Reopened {
+        /// The document that is open again.
+        document: DocumentId,
+        /// Whether the ended viewer had been told [`Self::Presented`] about it.
+        presented: bool,
+        /// What the person answered to [`crate::Event::AskingToRunScripts`] about it, where they
+        /// were asked: [`Self::AnswerScripts`]' answer, given before anything asks again.
+        scripts: Option<bool>,
+    },
     /// Activate an object the host is showing outside the page — §12.3.3's outline item.
     ///
     /// The clause: "\[c]licking the text of any visible item activates the item, causing the
@@ -2434,6 +2463,10 @@ pub struct Viewing {
     /// Which page, zero-based — the page every question about "the page being shown" is answered
     /// for, and the page the scroll below is measured from.
     pub page: usize,
+    /// How the pages are arranged, which decides what a scroll is measured over: always stated in
+    /// an answer, because the document's own scripts change it as well as a person (ADR 1736).
+    /// `None` in a command leaves the arrangement as it is.
+    pub layout: Option<pdf_model::viewer_preferences::PageLayout>,
     /// How large the page is drawn, as [`Command::Zoom`] would state it.
     ///
     /// A *mode* where the reader chose one, because [`Zoom::FitWidth`] and its two neighbours

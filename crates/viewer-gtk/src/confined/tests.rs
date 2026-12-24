@@ -32,6 +32,9 @@ mod opening;
 /// Which file a tab says it has open, after a link offered it another (ADR 9567).
 mod identity;
 
+/// The opening scripts and the report a first frame asks for (ADRs 9939, 9942).
+mod opening_scripts;
+
 /// What a tab says and ends as its work or its worker goes (ADR 9568).
 mod losing;
 

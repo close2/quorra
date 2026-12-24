@@ -85,6 +85,9 @@
 //!   this program's own object (ADR 2666). A difference and not callgrind's `--toggle-collect`, which
 //!   collects on the thread that enters the function and leaves out what the interpretation gives
 //!   to rayon's pool: a third to three quarters of a page of photographs.
+//! - **The instructions finding a page executes** (`find_page_kinstructions`, ADR 9944), once for the
+//!   gate: a row's two children have both found their page where the first of them stops, so the
+//!   lookup is in no row. The last page of a flat tree of thousands is found, by the same difference.
 //!
 //! **What no count holds**: what the sandbox's worker executes to decode an image, because it is a
 //! program of its own and callgrind follows this one; and everything after the list, the scene walk,
@@ -128,6 +131,8 @@ mod absent_documents;
 mod callgrind;
 #[path = "support/device_clock.rs"]
 mod device_clock;
+#[path = "support/flat_pages.rs"]
+mod flat_pages;
 #[path = "support/frame_cost.rs"]
 mod frame_cost;
 #[path = "../../../tools/conformance/test-support/gpu_lock.rs"]
@@ -177,6 +182,12 @@ const COUNT_THE_TURN: &str = "count-the-turn";
 
 /// The phase of the counted child beside it, which stops where the turn begins.
 const COUNT_BEFORE_THE_TURN: &str = "count-before-the-turn";
+
+/// The phase of a counted child that finds the last page of [`flat_pages`]' document.
+const COUNT_FINDING: &str = "count-finding";
+
+/// The phase of the counted child beside it, which stops with the page before found.
+const COUNT_BEFORE_FINDING: &str = "count-before-finding";
 
 /// How many counted children run beside each other. A count does not move with its neighbours, so
 /// this bounds the children's memory and not their truth.
@@ -248,6 +259,10 @@ fn turn_probe() {
     }
     if phase == COUNT_THE_TURN || phase == COUNT_BEFORE_THE_TURN {
         be_counted(&phase);
+        return;
+    }
+    if phase == COUNT_FINDING || phase == COUNT_BEFORE_FINDING {
+        be_counted_finding(&phase);
         return;
     }
     assert_eq!(
@@ -617,6 +632,9 @@ struct Check {
     calibration_ms: Option<Band>,
     /// The busiest [`device_busy`] a child may be bracketed by and still be judged.
     device_busy_percent: Option<f64>,
+    /// How many thousands of instructions finding a page in the page tree executes
+    /// ([`count_the_finding`]).
+    find_page_kinstructions: Option<Band>,
     pages: Vec<Row>,
 }
 
@@ -686,6 +704,9 @@ fn parse(text: &str) -> Check {
                         .parse()
                         .unwrap_or_else(|_| panic!("line {at}'s threshold is not a number")),
                 );
+            }
+            (None, "find_page_kinstructions") => {
+                check.find_page_kinstructions = Some(band(value, at));
             }
             (Some(row), "path") => row.path = text(),
             (Some(row), "page") => row.page = count(),
@@ -1165,6 +1186,7 @@ fn the_turn_path_stays_inside_its_bands() {
     for row in &check.pages {
         if !is_here(row, &mut documents) {
             println!("  {} — absent, skipped", row.path);
+            tally.not_here(row);
             continue;
         }
         let taken = take(row, &check, pinning.as_ref(), load_limit);
@@ -1176,6 +1198,10 @@ fn the_turn_path_stays_inside_its_bands() {
         tally.judged,
         tally.failures.len(),
         absent(&documents)
+    );
+    println!(
+        "clock rows printed: {}",
+        tally.banded.saturating_add(tally.not_taken)
     );
     assert!(tally.failures.is_empty(), "{}", tally.failures.join("\n"));
     // **A run that judged none of its banded figures is not a pass** (review 2346, Q03; ADR
@@ -1299,6 +1325,30 @@ fn count_the_rows(check: &Check) -> Counted {
             count_moved(row, turn.own),
         );
     }
+    if let Some(band) = check.find_page_kinstructions {
+        if callgrind::is_here() {
+            let found =
+                count_the_finding().unwrap_or_else(|complaint| panic!("turn path: {complaint}"));
+            let held = band.holds(found.own);
+            println!(
+                "  finding page {} of a flat page tree: find_page_kinstructions {:.2} ({:.2} with the C \
+                 library's and the loader's): {}",
+                flat_pages::PAGES,
+                found.own,
+                found.whole,
+                if held { "inside" } else { "OUTSIDE" }
+            );
+            if !held {
+                failures.push(format!(
+                    "find_page_kinstructions {:.2} not in {:.2} .. {:.2}: finding a page in the page \
+                     tree executes more or less than it did",
+                    found.own, band.low, band.high
+                ));
+            }
+        } else {
+            uncounted = uncounted.saturating_add(1);
+        }
+    }
     println!(
         "turn path: {} witnesses counted and {interpretations} interpretations, {uncounted} not \
          counted, {} outside; {} document(s) absent",
@@ -1374,6 +1424,46 @@ fn turn_of(row: &Row, before: CountedChild, after: CountedChild) -> Result<Turn,
         own: after.own - before.own,
         whole: after.whole - before.whole,
     })
+}
+
+/// What finding one page executes: the last of a document whose page tree is one flat array, where the
+/// lookup steps over every leaf before it and its cost is therefore the largest, and with the page
+/// before it found already, as a turn has it (ADR 9944).
+///
+/// Both of a row's children have found their page where the first of them stops, so the lookup is in
+/// no row's `interpret_kinstructions`; this is its own count, by the same difference.
+fn count_the_finding() -> Result<Turn, String> {
+    flat_pages::write();
+    let row = Row {
+        path: "generated/flat-pages.pdf".to_owned(),
+        page: flat_pages::PAGES,
+        commands: 1,
+        ..Row::default()
+    };
+    turn_of(
+        &row,
+        count_a_child(&row, COUNT_BEFORE_FINDING),
+        count_a_child(&row, COUNT_FINDING),
+    )
+}
+
+/// A counted child of [`count_the_finding`]: a turn finds its page as `viewer-core` does, through a
+/// [`pdf_model::Pages`] made for the gesture. Says whether it found the last page, as
+/// one command or none.
+fn be_counted_finding(phase: &str) {
+    let bytes = std::fs::read(flat_pages::path()).expect("the gate wrote it");
+    let document = pdf_syntax::Document::open(bytes).expect("it opens");
+    let find = |page: usize| {
+        pdf_model::Pages::new(std::hint::black_box(&document))
+            .get(page.saturating_sub(1))
+            .is_some()
+    };
+    assert!(
+        find(flat_pages::PAGES.saturating_sub(1)),
+        "the page before is there"
+    );
+    let found = phase == COUNT_FINDING && find(flat_pages::PAGES);
+    println!("{MARKER}commands={}", usize::from(found));
 }
 
 /// Runs one child of `row` in `phase` under callgrind: what it executes, and the commands it says
@@ -1496,6 +1586,8 @@ fn witness_moved(row: &Row, commands: f64) -> Option<String> {
 struct Tally {
     banded: usize,
     judged: usize,
+    /// Banded figures of a document that is not here, each with its clock row all the same.
+    not_taken: usize,
     failures: Vec<String>,
 }
 
@@ -1547,6 +1639,26 @@ impl Tally {
                 stage("step_encode"),
                 stage("step_transfer"),
                 stage("calibration_ms"),
+            );
+        }
+    }
+
+    /// Prints a clock row for each figure `row` bands and nothing was measured of, its document being
+    /// absent, so that the day's record counts them as left unjudged and not as nothing (ADR 9943).
+    fn not_here(&mut self, row: &Row) {
+        let name = row.path.rsplit('/').next().unwrap_or(&row.path);
+        for (figure, band) in [
+            ("turn", row.turn_ms),
+            ("seventh", row.seventh_ms),
+            ("step", row.step_ms),
+        ] {
+            let Some(band) = band else { continue };
+            self.not_taken = self.not_taken.saturating_add(1);
+            clock_row(
+                &format!("{name} p{} {figure}", row.page),
+                None,
+                band,
+                "not judged (the document is not here)",
             );
         }
     }

@@ -385,6 +385,7 @@ pub fn republishes(command: &viewer_core::Command) -> bool {
         | Command::AnswerScripts { .. }
         | Command::AnswerScript { .. }
         | Command::Presented
+        | Command::Reopened { .. }
         | Command::Tick { .. }
         | Command::Print(..)
         | Command::Save
@@ -439,6 +440,7 @@ pub fn republishes(command: &viewer_core::Command) -> bool {
         | Command::SaveRevocation
         // The host's word that a save is on disk, which moves only the unsaved mark.
         | Command::Written { .. }
+        | Command::OnDisk { .. }
         | Command::PlayingIn { .. }
         | Command::InHand { .. }
         | Command::PolicyCopy { .. }

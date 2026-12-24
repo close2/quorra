@@ -30,7 +30,7 @@ fn an_edited_window(stem: &str) -> (Rc<RefCell<ConfinedWindow>>, std::path::Path
 }
 
 /// Fills the field `name` with `value`.
-fn edit(window: &Rc<RefCell<ConfinedWindow>>, value: &str) {
+pub(super) fn edit(window: &Rc<RefCell<ConfinedWindow>>, value: &str) {
     window.borrow_mut().dispatch(Command::Edit(Edit::SetField {
         field: QualifiedName::root("name"),
         value: viewer_core::Entered::Text(value.to_owned()),
@@ -154,7 +154,12 @@ fn an_abort_over_unsaved_work_says_it_is_lost() {
 
 /// Kills the window's worker, and waits until another has the document open and has been sent what
 /// it is owed.
-fn kill_the_worker(window: &Rc<RefCell<ConfinedWindow>>) {
+pub(super) fn kill_the_worker(window: &Rc<RefCell<ConfinedWindow>>) {
+    kill_the_worker_with(window, Command::Report);
+}
+
+/// [`kill_the_worker`], `held` being what the window finds the death with.
+pub(super) fn kill_the_worker_with(window: &Rc<RefCell<ConfinedWindow>>, held: Command) {
     let pid = the_workers_process(&window.borrow()).expect("it has a worker");
     let next = window.borrow().workers.saturating_add(1);
     let kill = std::process::Command::new("kill")
@@ -165,7 +170,7 @@ fn kill_the_worker(window: &Rc<RefCell<ConfinedWindow>>) {
     // An idle worker's death is found, and its process reaped, by the next batch alone, so until one is
     // sent the process may stay a zombie.
     turn_until(window, "saw the killed worker end", |_| ended(pid));
-    window.borrow_mut().dispatch(Command::Report);
+    window.borrow_mut().dispatch(held);
     turn_until(window, "started another worker", |window| {
         window.workers == next && window.file.is_open() && !window.kept.is_restoring()
     });
@@ -173,8 +178,8 @@ fn kill_the_worker(window: &Rc<RefCell<ConfinedWindow>>) {
 }
 
 /// What the field `name` holds, as the worker last answered.
-fn name_holds(window: &Rc<RefCell<ConfinedWindow>>) -> Option<String> {
-    viewer_host::form::fields(&window.borrow().heard)
+pub(super) fn name_holds(window: &ConfinedWindow) -> Option<String> {
+    viewer_host::form::fields(&window.heard)
         .into_iter()
         .find(|field| field.name.qualified == QualifiedName::root("name"))
         .and_then(|field| field.value)
@@ -190,15 +195,19 @@ fn a_worker_that_dies_over_unsaved_work_is_followed_by_one_that_has_it() {
     edit(&window, "Hedy");
     assert!(window.borrow_mut().pressed(Key::z, ModifierType::empty()));
     settled(&window);
-    assert_eq!(name_holds(&window).as_deref(), Some("Grace"), "control");
+    assert_eq!(
+        name_holds(&window.borrow()).as_deref(),
+        Some("Grace"),
+        "control"
+    );
     kill_the_worker(&window);
-    assert_eq!(name_holds(&window).as_deref(), Some("Grace"));
+    assert_eq!(name_holds(&window.borrow()).as_deref(), Some("Grace"));
     let again = title(&window);
     assert!(again.starts_with(unsaved::MARK), "{again}");
     assert!(!again.contains(unsaved::LOST), "{again}");
     assert!(window.borrow_mut().pressed(Key::y, ModifierType::empty()));
     settled(&window);
-    assert_eq!(name_holds(&window).as_deref(), Some("Hedy"));
+    assert_eq!(name_holds(&window.borrow()).as_deref(), Some("Hedy"));
     let _ = std::fs::remove_file(&path);
 }
 
@@ -212,7 +221,7 @@ fn a_file_changed_before_the_worker_died_is_not_given_the_edits() {
     other.extend_from_slice(b"% another program's\n");
     std::fs::write(&path, other).expect("written");
     kill_the_worker(&window);
-    assert_eq!(name_holds(&window).as_deref(), Some("Ada"));
+    assert_eq!(name_holds(&window.borrow()).as_deref(), Some("Ada"));
     let lost = title(&window);
     assert!(!lost.starts_with(unsaved::MARK), "{lost}");
     assert!(lost.contains(unsaved::LOST), "{lost}");
@@ -220,6 +229,39 @@ fn a_file_changed_before_the_worker_died_is_not_given_the_edits() {
     let edited = title(&window);
     assert!(edited.starts_with(unsaved::MARK), "{edited}");
     assert!(!edited.contains(unsaved::LOST), "{edited}");
+    let _ = std::fs::remove_file(&path);
+}
+
+/// **An edit waiting in the window is not made in a file that changed either** (review 3263's C10,
+/// ADR 9938): it was made to the document as it was, so it goes with the ones the worker had.
+#[gtk4::test]
+fn a_waiting_edit_is_not_made_in_a_file_that_changed() {
+    let (window, path) = an_edited_window("unsaved-waiting");
+    let mut other = a_form();
+    other.extend_from_slice(b"% another program's\n");
+    std::fs::write(&path, other).expect("written");
+    // Held behind an exchange the worker's death answers.
+    window
+        .borrow_mut()
+        .worker
+        .as_mut()
+        .expect("it has a worker")
+        .busy = true;
+    window.borrow_mut().dispatch(Command::Edit(Edit::SetField {
+        field: QualifiedName::root("name"),
+        value: viewer_core::Entered::Text("Hedy".to_owned()),
+    }));
+    window
+        .borrow_mut()
+        .died(&viewer_confined::ConfinedError::WorkerDied {
+            detail: "killed by signal 9".to_owned(),
+        });
+    turn_until(&window, "opened the file again", |window| {
+        window.file.is_open() && !window.kept.is_restoring()
+    });
+    settled(&window);
+    assert_eq!(name_holds(&window.borrow()).as_deref(), Some("Ada"));
+    assert!(!window.borrow().edits.unsaved());
     let _ = std::fs::remove_file(&path);
 }
 
@@ -397,7 +439,7 @@ fn both_saves_about_a_death_hold_what_the_window_shows() {
     }));
     settled(&window);
     kill_the_worker(&window);
-    assert_eq!(name_holds(&window).as_deref(), Some("Grace"));
+    assert_eq!(name_holds(&window.borrow()).as_deref(), Some("Grace"));
     assert!(window.borrow().edits.unsaved(), "the choice is in no file");
     save(2);
     assert_eq!(files(), [holds("Grace", "Blue"), holds("Grace", "Red")]);
@@ -415,11 +457,11 @@ fn a_death_in_one_tab_leaves_the_others_edits_alone() {
     edit(&second, "Hedy");
     let going_on = the_workers_process(&second.borrow());
     kill_the_worker(&first);
-    assert_eq!(name_holds(&first).as_deref(), Some("Grace"));
-    assert_eq!(name_holds(&second).as_deref(), Some("Hedy"));
+    assert_eq!(name_holds(&first.borrow()).as_deref(), Some("Grace"));
+    assert_eq!(name_holds(&second.borrow()).as_deref(), Some("Hedy"));
     assert_eq!(the_workers_process(&second.borrow()), going_on);
     kill_the_worker(&second);
-    assert_eq!(name_holds(&second).as_deref(), Some("Hedy"));
+    assert_eq!(name_holds(&second.borrow()).as_deref(), Some("Hedy"));
     assert!(first.borrow().edits.unsaved() && second.borrow().edits.unsaved());
     let _ = std::fs::remove_file(&first_path);
     let _ = std::fs::remove_file(&second_path);
@@ -444,7 +486,7 @@ fn an_encrypted_files_edits_come_back_without_its_password_being_asked() {
     edit(&window, "Grace");
     kill_the_worker(&window);
     assert!(window.borrow().prompt.is_none());
-    assert_eq!(name_holds(&window).as_deref(), Some("Grace"));
+    assert_eq!(name_holds(&window.borrow()).as_deref(), Some("Grace"));
     assert!(window.borrow().edits.unsaved());
     let _ = std::fs::remove_file(&path);
 }
@@ -471,7 +513,7 @@ fn a_markup_over_a_searchs_result_says_the_edits_are_no_longer_kept() {
         Some(viewer_host::kept_edits::Stopped::Selected.said())
     );
     kill_the_worker(&window);
-    assert_eq!(name_holds(&window).as_deref(), Some("Ada"));
+    assert_eq!(name_holds(&window.borrow()).as_deref(), Some("Ada"));
     assert!(title(&window).contains(unsaved::LOST), "{}", title(&window));
     let _ = std::fs::remove_file(&path);
 }
@@ -490,7 +532,11 @@ fn an_import_says_the_edits_are_no_longer_kept() {
         bytes: data.to_vec(),
     });
     settled(&window);
-    assert_eq!(name_holds(&window).as_deref(), Some("Hedy"), "control");
+    assert_eq!(
+        name_holds(&window.borrow()).as_deref(),
+        Some("Hedy"),
+        "control"
+    );
     assert_eq!(
         said(&window).as_deref(),
         Some(viewer_host::kept_edits::Stopped::Imported.said())

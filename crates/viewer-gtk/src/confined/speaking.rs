@@ -37,7 +37,7 @@ pub(super) struct Speaking {
     /// Set by the bridge's own thread when a client asked for something.
     pending: Arc<AtomicBool>,
     /// What the last reading asked for was of, and where the page area sat in the window.
-    spoken: Option<(Showing, (f32, f32))>,
+    pub(super) spoken: Option<(Showing, (f32, f32))>,
     /// The six questions are wanted with the next exchange.
     pub(super) wanted: bool,
     /// The drain of a client's requests, and the interval it runs at.

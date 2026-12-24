@@ -156,6 +156,7 @@ fn a_dead_worker_leaves_a_restart_owed_at_the_readers_view() {
     let mut host = a_host();
     let was = Viewing {
         page: 4,
+        layout: None,
         zoom: Zoom::Scale(2.75),
         scroll: (13.0, 907.5),
     };

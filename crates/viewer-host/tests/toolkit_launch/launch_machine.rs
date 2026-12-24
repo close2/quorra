@@ -211,11 +211,12 @@ impl Load {
 
 /// One figure as a row of a Markdown table behind the prefix `clock row: `, the line
 /// `tools/daily-clocks.sh` copies into the day's record, as `launch_path` and `turn_path` print
-/// theirs: the walk, the figure, its value, its band where the machine has one, and the verdict.
+/// theirs: the walk, the figure, its value or `?` where none was taken, its band where the machine
+/// has one, and the verdict.
 pub(crate) fn clock_row(
     walk: &str,
     figure: &str,
-    value: f64,
+    value: Option<f64>,
     band: Option<(f64, f64)>,
     verdict: &str,
 ) {
@@ -223,7 +224,14 @@ pub(crate) fn clock_row(
         || "none".to_owned(),
         |(low, high)| format!("{low:.2} .. {high:.2}"),
     );
-    println!("clock row: | {walk} | {figure} | {value:.2} ms | {band} | {verdict} |");
+    let value = value.map_or_else(|| "?".to_owned(), |value| format!("{value:.2} ms"));
+    println!("clock row: | {walk} | {figure} | {value} | {band} | {verdict} |");
+}
+
+/// Says that `count` clock rows were printed and that no more follow: what tells the day's record a
+/// run that finished from one that stopped between two of them (ADR 9943).
+pub(crate) fn every_clock_row_is_printed(count: usize) {
+    println!("clock rows printed: {count}");
 }
 
 /// The load above which a run is not judged: the ceiling `tools/daily-clocks.sh` hands over with

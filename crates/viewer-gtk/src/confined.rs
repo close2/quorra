@@ -389,6 +389,9 @@ pub struct ConfinedWindow {
     /// The editing commands sent for the document, which a worker that replaces a dead one is sent
     /// again (ADR 9821).
     kept: viewer_host::kept_edits::KeptEdits,
+    /// Whether the document's report and its open sequence are still owed, which its first frame on
+    /// the screen asks for (ADRs 1044, 1602).
+    report_due: viewer_host::report::Due,
     /// The saves and the copies the worker was asked for and has not answered.
     owed: viewer_host::saving::Owed,
     /// One picture per page shown, reused across frames.
@@ -468,6 +471,9 @@ pub struct ConfinedWindow {
     /// How many draws came back by their interrupt rather than with a picture: what the abort
     /// test reads to know the interrupt, and not the draw's end, took the thread back.
     interrupted: usize,
+    /// Every sentence of every report printed, which a test counts.
+    #[cfg(test)]
+    reported: Vec<String>,
     /// The print job running through the worker, from its grant to its end (ADR 5261).
     print: Option<printing::PrintJob>,
     /// Whether a grant runs GTK's print dialogue, or a test drives the job's signals itself
@@ -488,6 +494,15 @@ pub struct ConfinedWindow {
     screens_asked: Vec<pdf_syntax::ObjectId>,
     /// This window, weakly, for the callbacks it installs.
     me: Weak<RefCell<Self>>,
+}
+
+/// The area the pages are drawn in: all the room there is, and the keyboard's.
+fn page_area() -> gtk4::DrawingArea {
+    let area = gtk4::DrawingArea::new();
+    area.set_hexpand(true);
+    area.set_vexpand(true);
+    area.set_focusable(true);
+    area
 }
 
 impl ConfinedWindow {
@@ -537,10 +552,7 @@ impl ConfinedWindow {
         confining: Confining,
         trace: Trace,
     ) -> Rc<RefCell<Self>> {
-        let area = gtk4::DrawingArea::new();
-        area.set_hexpand(true);
-        area.set_vexpand(true);
-        area.set_focusable(true);
+        let area = page_area();
         let fixed = gtk4::Fixed::new();
         fixed.set_can_target(false);
         let chrome = Rc::new(RefCell::new(crate::host::Chrome::default()));
@@ -584,6 +596,7 @@ impl ConfinedWindow {
                 pressed_a_control: false,
                 edits: viewer_host::unsaved::Edits::default(),
                 kept: viewer_host::kept_edits::KeptEdits::default(),
+                report_due: viewer_host::report::Due::default(),
                 owed: viewer_host::saving::Owed::default(),
                 pictures: Vec::new(),
                 slots: Vec::new(),
@@ -623,6 +636,8 @@ impl ConfinedWindow {
                 on_the_device: 0,
                 workers: 0,
                 interrupted: 0,
+                #[cfg(test)]
+                reported: Vec::new(),
                 print: None,
                 print_dialogue: printing::Dialogue::Run,
                 sounds: media::sounds(),
@@ -893,16 +908,26 @@ impl ConfinedWindow {
             }
         };
         if let Some(reopen) = reopen {
-            // The view the reader was at, as the dead worker's viewer answered it — never the
-            // command that killed it, which was in the batch that did not come back.
-            opening.push(Command::View(reopen.view));
             self.held
                 .retain(|held| !OpenFile::is_for_the_last_worker(held));
-            // What the person did is made again in the file they did it to and in no other.
-            if let Some(said) = self.kept.handed_again(self.file.is_the_same_again()) {
+            // What the person did is made again in the file they did it to and in no other, and
+            // what they did meanwhile goes the same way.
+            let same = self.file.is_the_same_again();
+            let held = &mut self.held;
+            let said = self.kept.handed_again(same, || {
+                held.extract_if(.., |held| viewer_host::kept_edits::is_a_change(held))
+                    .collect()
+            });
+            if let Some(said) = said {
                 self.say(&said);
                 self.edits_lost();
             }
+            // Ahead of the view, which may be of a page the opening scripts first ran without.
+            let presented = self.report_due.reopening(same);
+            opening.extend(self.kept.reopened(DOCUMENT, presented));
+            // The view the reader was at, as the dead worker's viewer answered it — never the
+            // command that killed it, which was in the batch that did not come back.
+            opening.push(Command::View(reopen.view));
             // The dead worker's questions went with its viewer, and the new one's numbers begin
             // again: what stands on the screen is about the file as that worker held it.
             self.follow_the_file(&Event::Closed(DOCUMENT));
@@ -1008,8 +1033,13 @@ impl ConfinedWindow {
         }
         // A command the tree follows asks for it again with the batch it goes out in, as the
         // in-process window forgets what it spoke (ADR 0623).
+        // Nobody listening, what was spoken is out of date for whoever attends next (ADR 8568).
         if self.speaking.is_up() && viewer_accessibility::republishes(&command) {
-            self.speaking.wanted = true;
+            if self.listened_to() {
+                self.speaking.wanted = true;
+            } else {
+                self.speaking.spoken = None;
+            }
         }
         self.held.push(command);
         self.send_held();
@@ -1019,7 +1049,7 @@ impl ConfinedWindow {
     fn send_held(&mut self) {
         let screens = self.screens_held_up();
         let holding = self.holding();
-        let free_texts = self.free_texts_asked();
+        let mut free_texts = self.free_texts_asked();
         let pointer = self.asked_point();
         let Some(worker) = self.worker.as_mut() else {
             return;
@@ -1031,6 +1061,7 @@ impl ConfinedWindow {
         // The edits a dead worker was sent go to the new one before what was done since.
         let again = if restoring {
             self.kept.next_exchange(
+                DOCUMENT,
                 self.confining.restrictions,
                 viewer_core::RestrictionOverride::NONE,
             )
@@ -1038,6 +1069,7 @@ impl ConfinedWindow {
             None
         };
         self.reask = false;
+        let making_again = again.is_some();
         let commands = if let Some(again) = again {
             again
         } else {
@@ -1047,6 +1079,13 @@ impl ConfinedWindow {
         };
         if let Some(last) = commands.last() {
             self.file.sent(last);
+        }
+        // What a gesture waits for is asked behind everything done before it: an answer beside a
+        // command still held would say what the page was before that command.
+        let caught_up = !making_again && self.held.is_empty();
+        if !caught_up {
+            self.reask |= !free_texts.is_empty() || self.arranging.typing.removal_owed;
+            free_texts.clear();
         }
         self.changed_in_the_batch = commands
             .iter()
@@ -1067,7 +1106,7 @@ impl ConfinedWindow {
             screens: screens.clone(),
             holding,
             free_texts,
-            attachments: self.arranging.typing.removal_owed,
+            attachments: caught_up && self.arranging.typing.removal_owed,
         };
         if worker.asks.send(batch).is_err() {
             // The courier has ended; what it said on the way out is in `told`, and `look` takes it.
@@ -1670,7 +1709,8 @@ impl ConfinedWindow {
         // A file a link named, or one the worker's viewer had embedded in the file it showed.
         let replaces = self.file.is_open();
         let afresh = self.file.opened();
-        self.kept.opened(replaces || afresh);
+        self.kept
+            .opened(viewer_host::kept_edits::Shown::of(replaces, afresh));
         if replaces || afresh {
             self.place_controls_afresh();
         }
@@ -1685,6 +1725,7 @@ impl ConfinedWindow {
             self.retitle();
         }
         self.opening_is_due(afresh);
+        self.report_due.opened();
     }
 
     /// `Event::OpenFailed`: the tab's reading ends where its own document did not open, and where
@@ -1752,7 +1793,11 @@ impl ConfinedWindow {
                 self.ask_whether_to_proceed(document, operation, &notes, number);
             }
             // The report is in this window's charter, printed as every window prints it.
-            Event::Reported { page, notes, .. } => print_the_report(page, notes),
+            Event::Reported { page, notes, .. } => {
+                #[cfg(test)]
+                self.reported.extend(notes.iter().cloned());
+                print_the_report(page, notes);
+            }
             Event::Copied {
                 logical,
                 page_order,
@@ -2031,6 +2076,18 @@ impl ConfinedWindow {
         }
     }
 
+    /// A page is on the screen: what the document says of itself, its signatures above all, and its
+    /// open sequence, once a document and never in front of page one (ADRs 1044, 1602, 9942).
+    ///
+    /// Not of a page left on the screen while another worker opens the file.
+    fn ask_what_it_owes(&mut self) {
+        if self.file.is_open() && self.report_due.after_a_frame() {
+            for command in viewer_host::report::owed() {
+                self.dispatch(command);
+            }
+        }
+    }
+
     /// Puts every page with pixels on the screen at its origin.
     fn present(&mut self) {
         let scale = f64::from(self.viewport.map_or(1.0, |(_, _, scale)| scale));
@@ -2080,6 +2137,7 @@ impl ConfinedWindow {
         }
         if used > 0 {
             self.ask_the_presentation();
+            self.ask_what_it_owes();
             if self.strip.is_front(self.column.upcast_ref()) {
                 self.strip.a_page_is_shown();
             }

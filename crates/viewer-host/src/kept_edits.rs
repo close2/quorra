@@ -25,8 +25,9 @@
 //! A save is written beside the document and never over it ([`crate::saving::saved`]), so the file
 //! another worker opens holds none of what was saved. Sending only what came after the save would
 //! show the person their document without the saved half, and the next save would write a file
-//! without it. So a save drops nothing here; it is remembered as a place in the list, which is what
-//! the unsaved mark is put back by ([`KeptEdits::mark`]).
+//! without it. So a save drops nothing here; it is remembered as a place in the list, and the new
+//! worker is told there that what it holds is on disk ([`Command::OnDisk`], ADR 9937). Its own word
+//! about unsaved work is then right, for whatever changes the document afterwards.
 //!
 //! # What ends the keeping
 //!
@@ -87,9 +88,9 @@ pub const RESTORED: &str = "the changes you made were made again in the new conf
 pub const SAVE_UNANSWERED: &str = "the save you asked for was not answered before the confined viewer ended, and nothing was \
      written: save again";
 
-/// What a window says where making a change again asked it to open a link or send a form.
-pub const WITHHELD: &str = "a link or a form the document asked for while your changes were being \
-                            made again was not followed: it was asked for when you first made them";
+/// What a window says where making a change again asked for something outside the document.
+pub const WITHHELD: &str = "a link, a form, a file or a clip the document asked for while it was \
+                            being put back as it was is passed over: it was asked for the first time";
 
 /// What an import of form data the dead worker never answered is called.
 const IMPORT: &str = "the form data you imported";
@@ -405,6 +406,10 @@ enum Phase {
 
 /// What the exchange out with the worker carries.
 #[derive(Debug, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "which kinds of command are in the exchange, any of them beside any other"
+)]
 struct Out {
     /// The commands that may be kept, in order, whose outcome its answer tells.
     acts: Vec<Kept>,
@@ -416,6 +421,32 @@ struct Out {
     saves: bool,
     /// Whether form data is, which ends the keeping once the worker has answered for it.
     imports: bool,
+    /// Whether [`Command::Reopened`] is, so that what the document asks for was asked for before.
+    reopens: bool,
+}
+
+/// Which document an `Event::Opened` puts in the window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shown {
+    /// The one in the window's file, which each worker opens.
+    ItsOwn,
+    /// One the worker found embedded in the document it showed, or the one that is embedded in.
+    Embedded,
+    /// One from a file supplied, which is the window's file from here on.
+    Another,
+}
+
+impl Shown {
+    /// What opened, where the worker had a document open before or `replaces` none, and where the
+    /// file was `supplied` by the window or not.
+    #[must_use]
+    pub const fn of(replaces: bool, supplied: bool) -> Self {
+        match (replaces, supplied) {
+            (_, true) => Self::Another,
+            (true, false) => Self::Embedded,
+            (false, false) => Self::ItsOwn,
+        }
+    }
 }
 
 /// The editing commands sent for the document in one window or tab.
@@ -464,13 +495,21 @@ pub struct KeptEdits {
     save_point: usize,
     /// Whether the worker says its document holds unsaved work.
     worker_dirty: bool,
-    /// Whether the worker was sent the list, so that it knows of no save made before.
+    /// Whether the worker has just been given again what its predecessor had, so that its word about
+    /// unsaved work is due and was not passed on while it was given.
     restored: bool,
-    /// Whether the events now read answer commands sent again.
+    /// Whether the events now read answer what was done before.
     replayed: bool,
+    /// Why the list was given up as the last worker ended, until what waits in the window has been
+    /// given up with it.
+    given_up: Option<&'static str>,
+    /// Whether a document opened in the exchange whose events are being read.
+    opening: bool,
+    /// Whether the document is one embedded in the window's file, which a new worker does not open.
+    embedded: bool,
     /// The person's answer to whether the document's scripts run.
     scripts: Option<bool>,
-    /// Answers to go to the worker ahead of the list.
+    /// What goes to the worker ahead of the list, an exchange each.
     first: Vec<Command>,
 }
 
@@ -605,6 +644,7 @@ impl KeptEdits {
                 self.chosen = (Chosen::Unstated, None);
             }
             Command::Pointer { at, action } => self.send_pointer(*at, *action),
+            Command::Reopened { .. } => self.out.reopens = true,
             command if imports(command) => self.out.imports = true,
             _ => {}
         }
@@ -690,7 +730,8 @@ impl KeptEdits {
     /// worker's focus is on `focus` after it, where that was asked ([`may_leave_a_field`]) and is on
     /// a widget the view shows. Answers what the window says.
     pub fn answered(&mut self, events: &[Event], focus: Option<ObjectId>) -> Option<String> {
-        self.replayed = false;
+        self.replayed = self.out.reopens;
+        self.opening = false;
         match self.phase {
             Phase::Sending(sent) => {
                 self.replayed = true;
@@ -882,7 +923,6 @@ impl KeptEdits {
         self.bytes = 0;
         self.typed.clear();
         self.written = None;
-        self.restored = false;
     }
 
     /// The bytes a save answered with are on the disk.
@@ -899,29 +939,26 @@ impl KeptEdits {
         if self.is_restoring() || self.replayed {
             return None;
         }
-        if !dirty {
-            // From here on the worker's word is about the same saves as this side's.
-            self.restored = false;
-        }
         Some(self.mark())
     }
 
-    /// Whether the document holds an edit no save has written.
-    ///
-    /// The worker's word, except that a worker sent the list knows of no save made before it: there
-    /// the work is saved while nothing has been done since the last save. An undo and a redo of it
-    /// since count as something done, which leaves the mark on over work that is in the saved file
-    /// and never off over work that is not.
+    /// Whether the document holds an edit no save has written: the worker's word, which was told of
+    /// the last save in its place among the edits it was sent ([`Command::OnDisk`]).
     #[must_use]
-    pub fn mark(&self) -> bool {
-        self.worker_dirty && !(self.restored && self.written == Some(self.entries.len()))
+    pub const fn mark(&self) -> bool {
+        self.worker_dirty
     }
 
-    /// The mark, where it can move with no `Event::Dirty`: a worker sent the list has said already
-    /// that there is unsaved work, and says no more at the first edit after the save.
+    /// The mark, once, behind what a new worker was given again: what it said of unsaved work
+    /// meanwhile was about a document on its way to what it was, and was not passed on.
+    ///
+    /// Where the list was given up nothing was given again, and a mark that is off says nothing: the
+    /// window goes on saying what was lost.
     #[must_use]
-    pub fn moved_mark(&self) -> Option<bool> {
-        (self.restored && self.phase == Phase::Together).then(|| self.mark())
+    pub fn moved_mark(&mut self) -> Option<bool> {
+        let given_again = std::mem::take(&mut self.restored);
+        let opened_again = std::mem::take(&mut self.replayed) && self.worker_dirty;
+        (self.phase == Phase::Together && (given_again || opened_again)).then(|| self.mark())
     }
 
     /// The worker is gone and another will be started for the same document.
@@ -968,13 +1005,15 @@ impl KeptEdits {
                 }
             };
             death.said.extend(self.give_up(why));
+            self.given_up = Some(why);
             death.lost = true;
             return death;
         }
         if self.entries.is_empty() && self.unanswered.is_empty() {
-            death
-                .said
-                .extend(self.give_up("the confined viewer ended before it made them"));
+            let why = "the confined viewer ended before it made them";
+            let named = self.give_up(why);
+            self.given_up = named.is_some().then_some(why);
+            death.said.extend(named);
             death.lost = true;
             return death;
         }
@@ -1015,28 +1054,70 @@ impl KeptEdits {
 
     /// The new worker is handed the file, which is `same` as the last was handed or has changed
     /// since. Answers what is said where the edits are not made in a file they were not made in.
-    pub fn handed_again(&mut self, same: bool) -> Option<String> {
-        if same {
-            return None;
+    ///
+    /// `waiting` takes out of the window's own queue the changes a person made while the last
+    /// worker was busy ([`is_a_change`]). It is called where the list was given up, and its changes
+    /// go the same way: each was made to a document that held what is lost, and where the file has
+    /// changed, the annotation or the point it names is another's (ADR 9938).
+    pub fn handed_again(
+        &mut self,
+        same: bool,
+        waiting: impl FnOnce() -> Vec<Command>,
+    ) -> Option<String> {
+        let given_up = self.given_up.take();
+        let why = if self.embedded {
+            self.scripts = None;
+            "they were made in a document embedded in this file, and the file is what is open again"
+        } else if same {
+            given_up?
+        } else {
+            // Whether its scripts may run was answered about the file as it was.
+            self.scripts = None;
+            "the file on the disk has changed since you made them"
+        };
+        for command in waiting() {
+            if let Command::Edit(edit) = command {
+                self.untold.add(&Kept::plain(Act::Edit(edit)));
+            }
         }
-        // Whether its scripts may run was answered about the file as it was.
-        self.scripts = None;
-        if self.phase != Phase::Reopening {
-            return None;
-        }
-        self.give_up("the file on the disk has changed since you made them")
+        self.give_up(why)
     }
 
-    /// `Event::Opened`: `another` document stands in the window now, of which nothing is kept; or
-    /// the window's own opened, in a new worker, which is sent the list next.
-    pub fn opened(&mut self, another: bool) {
-        if another {
-            *self = Self {
-                extent: self.extent,
-                ..Self::default()
-            };
-        } else if self.phase == Phase::Reopening {
-            self.phase = Phase::Sending(0);
+    /// What a worker that replaces another is told of `document` as it opens it again, ahead of the
+    /// edits: that it was `presented` before, so that its opening scripts run where they first ran,
+    /// and the person's answer about its scripts, so that they judge the first edit as they did.
+    /// `None` where neither is so.
+    #[must_use]
+    pub fn reopened(&self, document: DocumentId, presented: bool) -> Option<Command> {
+        (presented || self.scripts.is_some()).then_some(Command::Reopened {
+            document,
+            presented,
+            scripts: self.scripts,
+        })
+    }
+
+    /// `Event::Opened`: what stands in the window now, which is `shown`. The window's own document in a
+    /// new worker is sent the list next; of any other nothing is kept yet.
+    ///
+    /// The document a collection presents first (ISO 32000-2 §12.3.5.1) opens beside its container
+    /// and at every opening of the file, so it is the window's own.
+    pub fn opened(&mut self, shown: Shown) {
+        let beside_another = std::mem::replace(&mut self.opening, true);
+        match shown {
+            Shown::ItsOwn => {
+                if self.phase == Phase::Reopening {
+                    self.phase = Phase::Sending(0);
+                }
+            }
+            Shown::Embedded if beside_another => {}
+            Shown::Embedded | Shown::Another => {
+                *self = Self {
+                    extent: self.extent,
+                    opening: true,
+                    embedded: shown == Shown::Embedded,
+                    ..Self::default()
+                };
+            }
         }
     }
 
@@ -1054,13 +1135,18 @@ impl KeptEdits {
     /// it, and ahead of the exchange the dead worker did not answer, whose edit nobody has judged.
     pub fn next_exchange(
         &mut self,
+        document: DocumentId,
         levels: RestrictionPolicy,
         departures: RestrictionOverride,
     ) -> Option<Vec<Command>> {
         let Phase::Sending(sent) = self.phase else {
             return None;
         };
-        let mut commands = std::mem::take(&mut self.first);
+        // Alone, so that every event answering it is about it and about the file it may carry.
+        if !self.first.is_empty() {
+            return Some(vec![self.first.remove(0)]);
+        }
+        let mut commands = Vec::new();
         let restrict = |levels, departures| {
             [
                 Command::Restrict(RestrictionScope::Window(levels)),
@@ -1068,7 +1154,11 @@ impl KeptEdits {
             ]
         };
         let left = self.entries.get(sent..).unwrap_or_default();
+        let on_disk = || Command::OnDisk { document };
         if left.is_empty() {
+            if self.entries.is_empty() && self.written.is_some() {
+                commands.push(on_disk());
+            }
             self.phase = Phase::SendingTheLast;
             for kept in std::mem::take(&mut self.unanswered) {
                 kept.done_again(&mut commands);
@@ -1093,10 +1183,16 @@ impl KeptEdits {
             })
             .count()
             .max(1);
-        for kept in left.iter().take(now) {
+        for (at, kept) in (sent..).zip(left.iter().take(now)) {
+            if self.written == Some(at) {
+                commands.push(on_disk());
+            }
             kept.done_again(&mut commands);
         }
         if now == left.len() {
+            if self.written == Some(self.entries.len()) {
+                commands.push(on_disk());
+            }
             commands.extend(self.seen().into_iter().flat_map(Seen::shown));
             commands.extend(restrict(levels, departures));
         }
@@ -1107,8 +1203,13 @@ impl KeptEdits {
     /// `command`, unless it answers something the worker asked while the list is being sent: that
     /// goes ahead of what is left of the list, since what the worker does next may wait on it.
     ///
-    /// Form data is no such answer: it changes the document, so it waits as an edit does.
+    /// Form data is no such answer: it changes the document, so it waits as an edit does. And
+    /// [`Self::reopened`]'s command goes there too, whose place is ahead of the first edit.
     pub fn goes_first(&mut self, command: Command) -> Option<Command> {
+        if matches!(command, Command::Reopened { .. }) && self.phase == Phase::Reopening {
+            self.first.push(command);
+            return None;
+        }
         if matches!(self.phase, Phase::Sending(_))
             && !imports(&command)
             && matches!(
@@ -1126,11 +1227,21 @@ impl KeptEdits {
         Some(command)
     }
 
-    /// Whether `event` is the document asking, on account of a command sent again, for something
-    /// that leaves the window: it was asked for and served when the person first did it.
+    /// Whether `event` is the document asking, on account of what is done again, for something
+    /// outside itself: it was asked for and served when that was first done, at the reader's level
+    /// for it (ADR 9940).
     #[must_use]
     pub const fn withholds(&self, event: &Event) -> bool {
-        self.replayed && matches!(event, Event::OpenUri { .. } | Event::Submit { .. })
+        self.replayed
+            && matches!(
+                event,
+                Event::OpenUri { .. }
+                    | Event::Submit { .. }
+                    | Event::NeedsFile { .. }
+                    | Event::Media { .. }
+                    | Event::OperateMedia { .. }
+                    | Event::Extracted { .. }
+            )
     }
 
     /// The person answered whether the document's scripts run.
@@ -1138,14 +1249,27 @@ impl KeptEdits {
         self.scripts = Some(proceed);
     }
 
-    /// That answer again, for the same file in a new worker, which asks again: the document's
-    /// opening scripts then run ahead of the edits sent again, as they first did, and not over
-    /// them. `None` where the person has not answered for this file.
+    /// That answer again, for the same file in a new worker that asks although it was told
+    /// ([`Self::reopened`]). `None` where the person has not answered for this file.
     #[must_use]
     pub fn scripts_answered_again(&self, document: DocumentId) -> Option<Command> {
         self.scripts
             .map(|proceed| Command::AnswerScripts { document, proceed })
     }
+}
+
+/// Whether `command` changes the document as a person's own act, so that what it was done to has to
+/// be there when it is carried out.
+#[must_use]
+pub fn is_a_change(command: &Command) -> bool {
+    matches!(
+        command.bare(),
+        Command::Edit(_)
+            | Command::Undo
+            | Command::Redo
+            | Command::CommitField { .. }
+            | Command::CancelField { .. }
+    )
 }
 
 /// Whether `command` brings form data into the document (§12.7.6.4, §12.7.8).
@@ -1170,7 +1294,9 @@ mod tests {
         RestrictionPolicy, RestrictionScope, Selection, Viewing, Zoom,
     };
 
-    use super::{KeptEdits, MOST_BYTES, RESTORED, RESTORING, SAVE_UNANSWERED, Stopped, together};
+    use super::{
+        KeptEdits, MOST_BYTES, RESTORED, RESTORING, SAVE_UNANSWERED, Shown, Stopped, together,
+    };
 
     const DOCUMENT: DocumentId = DocumentId(0);
 
@@ -1191,6 +1317,7 @@ mod tests {
     fn page(page: usize) -> Viewing {
         Viewing {
             page,
+            layout: None,
             zoom: Zoom::FitPage,
             scroll: (0.0, 0.0),
         }
@@ -1231,12 +1358,16 @@ mod tests {
     fn sent_again(kept: &mut KeptEdits) -> (Vec<String>, Option<String>) {
         let death = kept.worker_died();
         assert!(!death.lost, "{death:?}");
-        assert_eq!(kept.handed_again(true), None);
-        kept.opened(false);
+        assert_eq!(kept.handed_again(true, Vec::new), None);
+        kept.opened(Shown::ItsOwn);
         let (mut sent, mut said) = (Vec::new(), None);
         while kept.is_restoring() {
             let commands = kept
-                .next_exchange(RestrictionPolicy::default(), RestrictionOverride::NONE)
+                .next_exchange(
+                    DOCUMENT,
+                    RestrictionPolicy::default(),
+                    RestrictionOverride::NONE,
+                )
                 .expect("one is owed");
             sent.extend(
                 commands
@@ -1283,8 +1414,12 @@ mod tests {
         );
         assert_eq!(said.as_deref(), Some(RESTORED));
         assert!(
-            kept.next_exchange(RestrictionPolicy::default(), RestrictionOverride::NONE)
-                .is_none(),
+            kept.next_exchange(
+                DOCUMENT,
+                RestrictionPolicy::default(),
+                RestrictionOverride::NONE
+            )
+            .is_none(),
             "sent once"
         );
     }
@@ -1299,13 +1434,18 @@ mod tests {
         let _ = exchange(&mut kept, filled("a", "1"), &[]);
         kept.sending(&[filled("b", "2")]);
         let _ = kept.worker_died();
-        kept.opened(false);
+        kept.opened(Shown::ItsOwn);
         let levels = RestrictionPolicy::uniform(RestrictionLevel::Ask);
         let departures =
             RestrictionOverride::NONE.with(Operation::FillInForm, Some(RestrictionLevel::On));
-        let mut commands = kept.next_exchange(levels, departures).expect("the list");
+        let mut commands = kept
+            .next_exchange(DOCUMENT, levels, departures)
+            .expect("the list");
         let _ = kept.answered(&[], None);
-        commands.extend(kept.next_exchange(levels, departures).expect("the last"));
+        commands.extend(
+            kept.next_exchange(DOCUMENT, levels, departures)
+                .expect("the last"),
+        );
         let window = |levels| Command::Restrict(RestrictionScope::Window(levels));
         let document = |levels| Command::Restrict(RestrictionScope::Document(levels));
         assert_eq!(
@@ -1360,14 +1500,22 @@ mod tests {
         let _ = exchange(&mut kept, filled("a", "1"), &[]);
         kept.sending(&[filled("b", "2")]);
         let _ = kept.worker_died();
-        kept.opened(false);
+        kept.opened(Shown::ItsOwn);
         let first = kept
-            .next_exchange(RestrictionPolicy::default(), RestrictionOverride::NONE)
+            .next_exchange(
+                DOCUMENT,
+                RestrictionPolicy::default(),
+                RestrictionOverride::NONE,
+            )
             .expect("the list");
         assert!(matches!(first.last(), Some(Command::Restrict(_))));
         assert_eq!(kept.answered(&[], None), None);
         let last = kept
-            .next_exchange(RestrictionPolicy::default(), RestrictionOverride::NONE)
+            .next_exchange(
+                DOCUMENT,
+                RestrictionPolicy::default(),
+                RestrictionOverride::NONE,
+            )
             .expect("the last");
         assert_eq!(texts(&last), texts(&[filled("b", "2")]));
         assert_eq!(kept.answered(&[], None).as_deref(), Some(RESTORED));
@@ -1398,17 +1546,18 @@ mod tests {
         let _ = exchange(&mut kept, filled("b", "2"), &[]);
         let _ = kept.told(true);
         let (sent, _) = sent_again(&mut kept);
-        assert_eq!(sent.len(), 3, "{sent:?}");
+        assert_eq!(sent.len(), 4, "{sent:?}");
         assert!(sent[1].contains("CommitField"), "{sent:?}");
+        assert!(sent[2].contains("OnDisk"), "{sent:?}");
         assert_eq!(kept.told(true), None, "it answers the list");
         assert_eq!(kept.moved_mark(), Some(true), "b is in no file");
     }
 
-    /// **After a restart the mark is off while the saved file has everything, and goes on at the
-    /// next edit**, which a worker that thinks everything unsaved says nothing of. A save that did
-    /// not reach the disk counts for nothing.
+    /// **The new worker is told of the last save where it stood among the edits**, so that its word
+    /// is the mark's from then on, off as well as on (ADR 9937). A save that did not reach the disk
+    /// is told of nowhere.
     #[test]
-    fn the_mark_after_a_restart_is_about_the_last_save() {
+    fn the_new_worker_is_told_where_the_last_save_was() {
         for reached in [true, false] {
             let mut kept = KeptEdits::default();
             let _ = exchange(&mut kept, filled("a", "1"), &[]);
@@ -1418,12 +1567,52 @@ mod tests {
                 kept.saved();
                 assert_eq!(kept.told(false), Some(false));
             }
-            let _ = sent_again(&mut kept);
-            assert_eq!(kept.told(true), None);
+            let (sent, _) = sent_again(&mut kept);
+            let told = sent.iter().position(|command| command.contains("OnDisk"));
+            assert_eq!(told, reached.then_some(sent.len() - 1), "{sent:?}");
+            assert_eq!(kept.told(!reached), None, "it answers the list");
             assert_eq!(kept.moved_mark(), Some(!reached));
-            let _ = exchange(&mut kept, filled("a", "12"), &[]);
-            assert_eq!(kept.moved_mark(), Some(true));
+            assert_eq!(kept.moved_mark(), None, "and is stated once");
         }
+    }
+
+    /// **What waited in the window goes the way of the list** (ADR 9938): a change is taken out of
+    /// the queue and named where the file changed or a second death gave the list up, and stays
+    /// where the list is sent again.
+    #[test]
+    fn a_waiting_edit_is_not_sent_where_the_list_is_given_up() {
+        let waiting = || vec![Command::Undo, filled("b", "2")];
+        let died = || {
+            let mut kept = KeptEdits::default();
+            let _ = exchange(&mut kept, filled("a", "1"), &[]);
+            let _ = kept.worker_died();
+            kept
+        };
+        let mut kept = died();
+        assert_eq!(kept.handed_again(true, || panic!("nothing is taken")), None);
+        let said = died().handed_again(false, waiting).expect("both are named");
+        assert!(
+            said.contains("field a") && said.contains("field b"),
+            "{said}"
+        );
+
+        kept.opened(Shown::ItsOwn);
+        assert!(kept.worker_died().lost);
+        let said = kept.handed_again(true, waiting).expect("it is named");
+        assert!(
+            said.contains("second time") && said.contains("field b"),
+            "{said}"
+        );
+        assert!(!said.contains("field a"), "already said: {said}");
+
+        // Nothing was kept, and still the waiting edit was made in another file.
+        let mut kept = KeptEdits::default();
+        let _ = kept.worker_died();
+        let said = kept.handed_again(false, waiting).expect("it is named");
+        assert!(
+            said.contains("has changed") && said.contains("field b"),
+            "{said}"
+        );
     }
 
     /// The worker commits what was typed into a field as its focus leaves the widget, with no
@@ -1515,9 +1704,13 @@ mod tests {
         let _ = exchange(&mut kept, filled("a", "1"), &[asking(1)]);
         kept.sending(&[answer(true, 1)]);
         let _ = kept.worker_died();
-        kept.opened(false);
+        kept.opened(Shown::ItsOwn);
         let commands = kept
-            .next_exchange(RestrictionPolicy::default(), RestrictionOverride::NONE)
+            .next_exchange(
+                DOCUMENT,
+                RestrictionPolicy::default(),
+                RestrictionOverride::NONE,
+            )
             .expect("the list");
         let at = |wanted: &str| {
             texts(&commands)
@@ -1542,11 +1735,13 @@ mod tests {
             let _ = exchange(&mut kept, filled("a", text), &[]);
         }
         let _ = kept.worker_died();
-        kept.opened(false);
+        kept.opened(Shown::ItsOwn);
         let mut sizes = Vec::new();
-        while let Some(commands) =
-            kept.next_exchange(RestrictionPolicy::default(), RestrictionOverride::NONE)
-        {
+        while let Some(commands) = kept.next_exchange(
+            DOCUMENT,
+            RestrictionPolicy::default(),
+            RestrictionOverride::NONE,
+        ) {
             let edits = commands
                 .iter()
                 .filter(|command| matches!(command, Command::Edit(_)));
@@ -1563,16 +1758,24 @@ mod tests {
         let mut kept = KeptEdits::default();
         let _ = exchange(&mut kept, filled("name", "1"), &[]);
         let _ = kept.worker_died();
-        kept.opened(false);
-        let _ = kept.next_exchange(RestrictionPolicy::default(), RestrictionOverride::NONE);
+        kept.opened(Shown::ItsOwn);
+        let _ = kept.next_exchange(
+            DOCUMENT,
+            RestrictionPolicy::default(),
+            RestrictionOverride::NONE,
+        );
         let death = kept.worker_died();
         assert!(death.lost);
         assert!(death.said[0].contains("the field name"), "{death:?}");
-        kept.opened(false);
+        kept.opened(Shown::ItsOwn);
         assert!(!kept.is_restoring());
         assert!(
-            kept.next_exchange(RestrictionPolicy::default(), RestrictionOverride::NONE)
-                .is_none()
+            kept.next_exchange(
+                DOCUMENT,
+                RestrictionPolicy::default(),
+                RestrictionOverride::NONE
+            )
+            .is_none()
         );
     }
 
@@ -1594,17 +1797,17 @@ mod tests {
         let _ = exchange(&mut kept, filled("a", "1"), &[]);
         kept.scripts_answered(true);
         let _ = kept.worker_died();
-        let said = kept.handed_again(false).expect("said");
+        let said = kept.handed_again(false, Vec::new).expect("said");
         assert!(
             said.contains("changed") && said.contains("the field a"),
             "{said}"
         );
         assert!(kept.scripts_answered_again(DOCUMENT).is_none());
-        kept.opened(false);
+        kept.opened(Shown::ItsOwn);
         assert!(!kept.is_restoring());
 
         let _ = exchange(&mut kept, filled("a", "1"), &[]);
-        kept.opened(true);
+        kept.opened(Shown::Another);
         assert!(kept.worker_died().lost, "nothing to send");
     }
 
@@ -1767,7 +1970,7 @@ mod tests {
         let mut kept = KeptEdits::default();
         let _ = exchange(&mut kept, filled("a", "1"), &[]);
         let _ = kept.worker_died();
-        kept.opened(false);
+        kept.opened(Shown::ItsOwn);
         let scripts = Command::AnswerScripts {
             document: DOCUMENT,
             proceed: true,
@@ -1775,9 +1978,22 @@ mod tests {
         assert!(kept.goes_first(scripts).is_none());
         assert!(kept.goes_first(filled("b", "2")).is_some());
         let commands = kept
-            .next_exchange(RestrictionPolicy::default(), RestrictionOverride::NONE)
+            .next_exchange(
+                DOCUMENT,
+                RestrictionPolicy::default(),
+                RestrictionOverride::NONE,
+            )
+            .expect("the answer");
+        assert!(matches!(commands[..], [Command::AnswerScripts { .. }]));
+        assert_eq!(kept.answered(&[], None), None);
+        let commands = kept
+            .next_exchange(
+                DOCUMENT,
+                RestrictionPolicy::default(),
+                RestrictionOverride::NONE,
+            )
             .expect("the list");
-        assert!(matches!(commands[0], Command::AnswerScripts { .. }));
+        assert!(matches!(commands[0], Command::Restrict(_)));
 
         // One given while the last of the list is out goes in an exchange of its own.
         let answer = || Command::AnswerScripts {
@@ -1787,13 +2003,13 @@ mod tests {
         assert!(kept.goes_first(answer()).is_none());
         assert_eq!(kept.answered(&[], None), None);
         let last = kept
-            .next_exchange(RestrictionPolicy::default(), RestrictionOverride::NONE)
+            .next_exchange(
+                DOCUMENT,
+                RestrictionPolicy::default(),
+                RestrictionOverride::NONE,
+            )
             .expect("the answer");
         assert_eq!(texts(&last), texts(&[answer()]));
-        assert!(
-            kept.goes_first(answer()).is_some(),
-            "nothing is left to go ahead of"
-        );
         assert_eq!(kept.answered(&[], None).as_deref(), Some(RESTORED));
     }
 }

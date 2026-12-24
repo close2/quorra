@@ -3,7 +3,6 @@
 //! Methods of [`crate::Host`], which this file continues (ADR 2352).
 
 use viewer_confined::{Payload, Reply};
-use viewer_core::Command;
 use viewer_host::trace::Topic;
 
 use crate::device::Presented;
@@ -291,12 +290,13 @@ impl Host {
         // The reader has their page, so the document may now be asked what it says about itself
         // — §12.8's signatures above all, whose answer reads and digests the signed part of the
         // file behind the filter. Once per opened document; `viewer_host::report::Due` is the
-        // rule all four hosts follow. ADR 1044.
-        if self.presented.is_some() && self.report_due.after_a_frame() {
-            self.dispatch(Command::Report);
-            // And its open sequence, which runs in the worker beside the scripts' view, after the
-            // first present and never in front of it (ADR 1602).
-            self.dispatch(Command::Presented);
+        // rule every host follows (ADR 1044). And its open sequence, which runs in the worker, after
+        // the first present and never in front of it (ADR 1602). A page left on the screen while
+        // another worker opens the file is no frame of what that worker has.
+        if self.presented.is_some() && self.file.is_open() && self.report_due.after_a_frame() {
+            for command in viewer_host::report::owed() {
+                self.dispatch(command);
+            }
         }
     }
 

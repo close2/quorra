@@ -490,6 +490,65 @@ fn every_machine_s_clock_bands_merge_and_parse() {
     }
 }
 
+/// **A clock band whose figure no child answered with is named** (review 3263's C04, ADR 9943), so
+/// that its row goes to the day's record as not judged: a driver that wrote no shader where it was
+/// pointed, a document that is not here, a child that failed. A figure that was taken is not, and
+/// neither is a band stated `none` nor a count.
+#[test]
+fn a_clock_figure_that_was_not_taken_is_named() {
+    let root = root();
+    let dirs = machine_bands::machine_dirs(&root);
+    // A machine whose device has a shader cache to empty, so that every kind of clock band is stated.
+    let check = dirs
+        .iter()
+        .filter_map(|dir| machine_bands::for_dir(&root, "launch-path", dir).ok())
+        .filter_map(|text| parse(&text).ok())
+        .find(|check| check.cold_shaders_first_page_ms.is_some())
+        .expect("a machine's bands state one");
+    let named = |judged: &[(String, Judged)]| -> Vec<(String, &'static str)> {
+        clock_figures_not_taken(&check, judged)
+            .into_iter()
+            .map(|(what, key, _)| (what, key))
+            .collect()
+    };
+    let every = named(&[]);
+    assert!(
+        every.iter().all(|(_, key)| key.ends_with("_ms")),
+        "{every:?}"
+    );
+    let wanted = [
+        (
+            "page one of the calibration document, its shader cache empty",
+            "cold_shaders_first_page_ms",
+        ),
+        ("doc/PDF20_AN001-BPC.pdf: the warm open", "warm_open_ms"),
+        (
+            "doc/pdf.js/test/pdfs/opt_demo.pdf: starting the script worker",
+            "script_spawn_ms",
+        ),
+    ];
+    for (what, key) in wanted {
+        assert!(every.contains(&(what.to_owned(), key)), "{what}: {every:?}");
+    }
+    let mut taken = Vec::new();
+    // Counted as steady, so that it is remembered by a run no clock was asked of.
+    band_it(
+        &mut taken,
+        "the graphics device".to_owned(),
+        "bring_up_ms",
+        50.0,
+        check.bring_up_ms.map_or(Pin::Nothing, Pin::Within),
+        true,
+        Sample {
+            fields: &Vec::new(),
+            waited: None,
+        },
+    );
+    let mut left = every;
+    left.retain(|(_, key)| *key != "bring_up_ms");
+    assert_eq!(named(&taken), left);
+}
+
 /// A row stating one figure twice is refused, naming the second line, rather than read with the
 /// second band in place of the first (review 2346, Q05).
 #[test]
@@ -3765,6 +3824,24 @@ enum Declined {
     Nothing,
 }
 
+impl Declined {
+    /// The reason in the few words a row of the day's record has room for; [`why_not`] has the rest.
+    const fn briefly(self) -> &'static str {
+        match self {
+            Self::TheRun => "the run is not judging",
+            Self::TheLoad => "the load",
+            Self::ItsProbe => "its child's calibration",
+            Self::ItsFirstPass => "its child's first pass",
+            Self::TheCarveOut => "the carve-out",
+            Self::TheDisk => "the disk's rate",
+            Self::TheDiskLatency => "the disk's latency",
+            Self::ItWaited => "it waited for a processor",
+            Self::TheCacheStayed => "the document stayed cached",
+            Self::Nothing => "nothing declined it",
+        }
+    }
+}
+
 /// A figure outside its band as the summary names it: the document's file name, the check file's
 /// key, the figure and the band — short enough that a summary naming every figure of a row stays
 /// one line a merge's log can carry, where the line above it gives the figure's whole description.
@@ -5032,7 +5109,7 @@ fn the_launch_path_stays_inside_its_bands() {
         // **A warm open under its floor, not far under, whose open did all its work** is the
         // machine quicker than the band's runs, and is printed rather than failed (ADR 2667 §5,
         // [`QUICKER_THAN_ITS_FLOOR`]).
-        let held = held || {
+        let quicker_than_its_floor = !held && {
             let document = what.split(": ").next().unwrap_or_default();
             let its_work_held = THE_OPENS_WORK.iter().all(|key| {
                 judged.iter().any(|(other, done)| {
@@ -5057,6 +5134,7 @@ fn the_launch_path_stays_inside_its_bands() {
             }
             just_under && its_work_held
         };
+        let held = held || quicker_than_its_floor;
         // **Per figure, and paired with its own child's probe.** A steady figure is judged
         // whatever the machine is doing; every other one is judged only where the process that
         // produced it says the machine was the machine — see [`Judged::steady`] and
@@ -5098,6 +5176,7 @@ fn the_launch_path_stays_inside_its_bands() {
                 clocks_judged = clocks_judged.saturating_add(1);
             }
         }
+        let mut declined_by = Declined::Nothing;
         if !(figure.steady || (judging && machine_was_right)) {
             unjudged = unjudged.saturating_add(1);
             // **The load is asked first, because it is the cause of which the rest are
@@ -5114,7 +5193,7 @@ fn the_launch_path_stays_inside_its_bands() {
             // would otherwise be declined as "the run is not judging at all" — which is true and
             // is the symptom. The cause is the load, and a reader who is told the symptom goes
             // looking for a regression in the machine.
-            let declined = if !load_held {
+            declined_by = if !load_held {
                 Declined::TheLoad
             } else if judging {
                 // The carve-out before the processor's guards: it is the cause of a slow device
@@ -5145,7 +5224,7 @@ fn the_launch_path_stays_inside_its_bands() {
             // finding. One line answers it.
             println!(
                 "launch-path:   ({what}) not judged: {}",
-                why_not(declined, figure)
+                why_not(declined_by, figure)
             );
         } else if held && !figure.steady {
             // **A clock figure judged inside its band prints its child's readings too**, so that
@@ -5196,14 +5275,26 @@ fn the_launch_path_stays_inside_its_bands() {
         }
         if !figure.steady {
             let verdict = if !(judging && machine_was_right) {
-                "not judged"
+                format!("not judged ({})", declined_by.briefly())
+            } else if quicker_than_its_floor {
+                "BELOW (the open's work inside, ADR 2667)".to_owned()
             } else if held {
-                "inside"
+                "inside".to_owned()
             } else {
-                "OUTSIDE"
+                "OUTSIDE".to_owned()
             };
-            clock_row(what, figure, verdict);
+            clock_row(what, figure.key, Some(figure.value), figure.band, &verdict);
         }
+    }
+    if clocks {
+        let not_taken = clock_figures_not_taken(&check, &judged);
+        for (what, key, band) in &not_taken {
+            clock_row(what, key, None, *band, "not judged (not taken)");
+        }
+        println!(
+            "clock rows printed: {}",
+            clock_figures.saturating_add(not_taken.len())
+        );
     }
 
     println!(
@@ -5260,17 +5351,78 @@ fn the_launch_path_stays_inside_its_bands() {
 
 /// One clock figure as a row of a Markdown table behind the prefix `clock row: `, the line
 /// `tools/daily-clocks.sh` copies into the day's record: the figure, its value, its band and the
-/// verdict, whatever the verdict was (ADR 9366). Why a figure was not judged is the line the loop
-/// printed above it; a `|` in a figure's name would split the row, so it is written `/`.
-fn clock_row(what: &str, figure: &Judged, verdict: &str) {
+/// verdict, whatever the verdict was (ADR 9366), `?` for a figure not taken. A `|` in a figure's name would split the row, so it is written `/`.
+fn clock_row(what: &str, key: &str, value: Option<f64>, band: Band, verdict: &str) {
     println!(
-        "clock row: | launch_path | {} ({}) | {:.3} | {:.3} .. {:.3} | {verdict} |",
+        "clock row: | launch_path | {} ({key}) | {} | {:.3} .. {:.3} | {verdict} |",
         what.replace('|', "/"),
-        figure.key,
-        figure.value,
-        figure.band.low,
-        figure.band.high
+        value.map_or_else(|| "?".to_owned(), |value| format!("{value:.3}")),
+        band.low,
+        band.high
     );
+}
+
+/// Every clock band `check` states whose figure is not among `judged`: a document that is not here, a
+/// child that failed, a driver that wrote no shader where it was pointed. Each has its row all the
+/// same, so that the day's record counts it as left unjudged and not as nothing (ADR 9943).
+fn clock_figures_not_taken(
+    check: &Check,
+    judged: &[(String, Judged)],
+) -> Vec<(String, &'static str, Band)> {
+    let device = [
+        ("the graphics device", "bring_up_ms", check.bring_up_ms),
+        (
+            "the graphics device, its shader cache empty",
+            "cold_shaders_bring_up_ms",
+            check.cold_shaders_bring_up_ms,
+        ),
+        (
+            "page one of the calibration document, its shader cache empty",
+            "cold_shaders_first_page_ms",
+            check.cold_shaders_first_page_ms,
+        ),
+    ];
+    let documents = check.documents.iter().flat_map(|row| {
+        [
+            ("the cold open", "cold_open_ms", row.cold_open_ms),
+            ("the warm open", "warm_open_ms", row.warm_open_ms),
+            ("time to first page", "first_page_ms", row.first_page_ms),
+            (
+                "time to first page from a cold page cache",
+                "cold_first_page_ms",
+                row.cold_first_page_ms,
+            ),
+            (
+                "a page turn, read ahead",
+                "turn_ahead_ms",
+                row.turn_ahead_ms,
+            ),
+            ("a page turn, turned back", "turn_back_ms", row.turn_back_ms),
+            ("a page turn", "turn_ms", row.turn_ms),
+            (
+                "starting the script worker",
+                "script_spawn_ms",
+                row.script_spawn_ms,
+            ),
+            (
+                "the script worker's first run",
+                "script_first_run_ms",
+                row.script_first_run_ms,
+            ),
+        ]
+        .map(|(what, key, pin)| (format!("{}: {what}", row.path), key, pin.band()))
+    });
+    device
+        .map(|(what, key, band)| (what.to_owned(), key, band))
+        .into_iter()
+        .chain(documents)
+        .filter_map(|(what, key, band)| Some((what, key, band?)))
+        .filter(|(what, key, _)| {
+            !judged
+                .iter()
+                .any(|(taken, figure)| taken == what && figure.key == *key)
+        })
+        .collect()
 }
 
 /// **A child asked for small pages runs with its huge pages off, and one not asked keeps the

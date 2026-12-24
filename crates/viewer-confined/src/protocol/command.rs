@@ -215,6 +215,12 @@ pub(super) mod command_kind {
     // The number of the question an answer is to, and the answer's own frame whole after it
     // (ADR 9837).
     pub(in crate::protocol) const IN_ANSWER_TO: u8 = 72;
+    // The host's word that the document as the worker has it is on disk, among edits made again
+    // (ADR 9937).
+    pub(in crate::protocol) const ON_DISK: u8 = 73;
+    // A document open again in the worker that replaces a dead one: whether it had been shown, and
+    // the person's answer about its scripts (ADR 9939).
+    pub(in crate::protocol) const REOPENED: u8 = 74;
 }
 
 /// How [`Command::Open`]'s document is held, on the wire.
@@ -650,6 +656,9 @@ pub(crate) fn encode_command(command: &Command) -> Result<Vec<u8>, Uncarried> {
         Command::Written { document } => {
             writer.u8(k::WRITTEN).document(*document);
         }
+        Command::OnDisk { document } => {
+            writer.u8(k::ON_DISK).document(*document);
+        }
         Command::SaveFreshCopy {
             document,
             protection,
@@ -729,6 +738,18 @@ pub(crate) fn encode_command(command: &Command) -> Result<Vec<u8>, Uncarried> {
         }
         Command::Presented => {
             writer.u8(k::PRESENTED);
+        }
+        Command::Reopened {
+            document,
+            presented,
+            scripts,
+        } => {
+            writer
+                .u8(k::REOPENED)
+                .document(*document)
+                .bool(*presented)
+                .bool(scripts.is_some())
+                .bool(scripts.unwrap_or_default());
         }
         Command::Scripts(viewer_core::Scripting::Off) => {
             writer.u8(k::SCRIPTS_OFF);
@@ -1333,6 +1354,9 @@ pub(crate) fn decode_command_holding(
         k::WRITTEN => Command::Written {
             document: reader.document("the document whose save was written")?,
         },
+        k::ON_DISK => Command::OnDisk {
+            document: reader.document("the document whose work is on disk")?,
+        },
         k::SAVE_FRESH_COPY => Command::SaveFreshCopy {
             document: reader.document("the document a copy was offered for")?,
             protection: match reader.u8("a copy's protection")? {
@@ -1484,6 +1508,15 @@ pub(crate) fn decode_command_holding(
             field: panels::decode_qualified(&mut reader)?,
         },
         k::PRESENTED => Command::Presented,
+        k::REOPENED => Command::Reopened {
+            document: reader.document("the document open again")?,
+            presented: reader.bool("whether it was shown before")?,
+            scripts: {
+                let answered = reader.bool("whether its scripts were answered for")?;
+                let proceed = reader.bool("the answer about its scripts")?;
+                answered.then_some(proceed)
+            },
+        },
         k::SCRIPTS_OFF => Command::Scripts(viewer_core::Scripting::Off),
         k::SCRIPTS_ASK => {
             Command::Scripts(viewer_core::Scripting::Ask(crate::relay::Relays::new()))

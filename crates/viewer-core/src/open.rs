@@ -55,6 +55,15 @@ pub const ZOOM_STEP: f32 = 1.25;
 /// `f32` transform stops resolving a pixel.
 const ZOOM_RANGE: (f32, f32) = (0.02, 64.0);
 
+/// Whether the person has been told what a document says about itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Report {
+    /// Not yet.
+    Owed,
+    /// By [`crate::Command::Report`], or in a viewer this one replaces.
+    Said,
+}
+
 /// One document, open.
 #[derive(Debug)]
 pub(crate) struct Open {
@@ -138,6 +147,8 @@ pub(crate) struct Open {
     /// Whether RFC 0008 section 6.5's open sequence has run, which [`crate::Command::Presented`]
     /// asks once for each document (ADR 1602).
     pub(crate) presented: bool,
+    /// The document's report, which its first [`crate::Command::Presented`] does not say again.
+    pub(crate) report: Report,
     /// How many of the window's players hold a clip associated with each annotation now, as
     /// [`crate::Command::InHand`] tells it: a clip with sound and pictures is in two players'
     /// hands, and it has left the window's only when it has left both (ADR 3889).
@@ -1510,6 +1521,7 @@ impl Open {
             layout,
             zoom: INITIAL_ZOOM,
             presented: false,
+            report: Report::Owed,
             in_hand: BTreeMap::new(),
             consent: crate::scripting::Consent::default(),
             scripts_said: 0,

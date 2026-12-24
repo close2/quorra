@@ -58,7 +58,6 @@ use self::layout::damage;
 pub(crate) use self::layout::px;
 pub(crate) use self::media::FormClock;
 pub use self::read_ahead::{AheadRead, ReadAhead};
-use self::scripts::open_sequence;
 
 /// Pixel budget for one rendered page.
 ///
@@ -957,6 +956,11 @@ impl Viewer {
                 protection,
             } => self.save_fresh_copy(document, protection, events),
             Command::Written { document } => self.written(document, events),
+            Command::OnDisk { document } => {
+                if let Some(open) = self.documents.get_mut(&document) {
+                    open.view.mark_saved();
+                }
+            }
             Command::OpenSignedRevision { id, of, signature } => {
                 self.open_signed_revision(id, of, signature, events);
             }
@@ -982,7 +986,12 @@ impl Viewer {
                 };
                 events.push(damage(viewport));
             }
-            Command::Report => self.report_the_document(events),
+            Command::Report => {
+                self.report_the_document(events);
+                if let Some(open) = self.focused_mut() {
+                    open.report = crate::open::Report::Said;
+                }
+            }
             Command::Find(find) => self.find(find, events),
             Command::Focused(move_to) => self.move_focus(move_to, events),
             Command::CommitField { field, by } => {
@@ -1001,41 +1010,15 @@ impl Viewer {
                 }
             }
             Command::Presented => {
-                let Some(open) = self.focused_mut() else {
-                    return;
-                };
-                let first = !open.presented;
-                // Table 29's `/OpenAction` was performed at the open, before the first page's
-                // `/O` (ADR 2964); its scripts are the open sequence's.
-                open_sequence(open);
-                // The presented pages' rich media `PO` and `PV`, which the open's page moments
-                // left until now so that page one pays nothing for them (ADR 3854).
-                if first {
-                    let pages = pdf_model::Pages::new(&open.document);
-                    let current = geometry::annotations_on(open, &pages, open.page_index);
-                    let visible: Vec<pdf_syntax::ObjectId> = open
-                        .visible
-                        .iter()
-                        .flat_map(|page| geometry::annotations_on(open, &pages, *page))
-                        .collect();
-                    drop(pages);
-                    let outcome = interact::rich_media_presented(open, &current, &visible);
-                    if let Some(id) = self.focused {
-                        self.apply(id, outcome, events);
-                    }
-                }
-                let Some(open) = self.focused_mut() else {
-                    return;
-                };
-                // §12.8.3.4.5: "when the user opens a signed document or requests verification of
-                // these signatures present in the PDF, a PDF processor, as the verifier, shall
-                // perform the following steps". The open's verification is the document's
-                // report, raised once the first frame is on the screen so that page one waits
-                // for no digest (ADR 2969).
-                if first && open.holds_pades_signature() {
-                    self.report_the_document(events);
+                if let Some(id) = self.focused {
+                    self.presented(id, events);
                 }
             }
+            Command::Reopened {
+                document,
+                presented,
+                scripts,
+            } => self.reopened(document, presented, scripts, events),
             Command::SetGroup { group, on } => self.set_group(group, on, events),
             Command::Pointer { at, action } => self.pointer(at, action, events),
             Command::Supply { purpose, bytes } => {

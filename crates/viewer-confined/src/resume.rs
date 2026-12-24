@@ -95,6 +95,7 @@ impl Default for Resuming {
             spent: 0,
             view: Viewing {
                 page: 0,
+                layout: None,
                 zoom: viewer_core::Zoom::FitPage,
                 scroll: (0.0, 0.0),
             },
@@ -195,6 +196,7 @@ mod tests {
     fn the_opening_view() -> Viewing {
         Viewing {
             page: 0,
+            layout: None,
             zoom: Zoom::FitPage,
             scroll: (0.0, 0.0),
         }
@@ -205,6 +207,7 @@ mod tests {
     fn a_reader_at_work() -> Viewing {
         Viewing {
             page: 4,
+            layout: None,
             zoom: Zoom::Scale(2.75),
             scroll: (13.0, 907.5),
         }
@@ -260,6 +263,7 @@ mod tests {
         let mut resuming = Resuming::new();
         resuming.showing(Viewing {
             page: 3,
+            layout: None,
             zoom: Zoom::FitWidth,
             scroll: (0.0, 40.0),
         });

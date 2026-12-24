@@ -65,7 +65,9 @@ use std::time::{Duration, Instant};
 mod launch_machine;
 mod x_lock;
 
-use launch_machine::{Display, Load, Verdict, clock_row, the_performance_cores};
+use launch_machine::{
+    Display, Load, Verdict, clock_row, every_clock_row_is_printed, the_performance_cores,
+};
 
 #[path = "../../../../tools/conformance/test-support/gpu_lock.rs"]
 mod gpu_lock;
@@ -342,6 +344,24 @@ pub(crate) fn require_the_sandbox() -> Result<(), String> {
     })
 }
 
+/// Prints a clock row for each band no figure was `measured` for, and answers with the complaints.
+fn not_taken(window: &str, bands: &[Band], measured: &[String]) -> Vec<String> {
+    let left = bands
+        .iter()
+        .filter(|(named, _, _)| !measured.contains(named));
+    left.map(|(named, low, high)| {
+        clock_row(
+            "toolkit_launch",
+            &format!("{window} {named}"),
+            None,
+            Some((*low, *high)),
+            "not judged (not taken)",
+        );
+        format!("{named}: a band with no figure")
+    })
+    .collect()
+}
+
 /// Launches `window` on both lanes and prints every sample and each minimum beside its band.
 ///
 /// # Errors
@@ -437,17 +457,14 @@ pub(crate) fn hold(window: &Window) -> Result<(), String> {
             clock_row(
                 "toolkit_launch",
                 &format!("{} {key}", window.name),
-                least,
+                Some(least),
                 Some((low, high)),
                 verdict,
             );
         }
     }
-    for (named, _, _) in &bands {
-        if !measured.contains(named) {
-            failures.push(format!("{named}: a band with no figure"));
-        }
-    }
+    failures.extend(not_taken(window.name, &bands, &measured));
+    every_clock_row_is_printed(bands.len());
     drop(display);
     match load.verdict(judged, &failures) {
         Verdict::Held => Ok(()),

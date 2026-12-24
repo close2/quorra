@@ -60,3 +60,37 @@ fn a_pades_signature_is_verified_at_the_open_once_page_one_is_shown() {
     let reported: Vec<Event> = viewer.handle(Command::Report).collect();
     assert_eq!(said(&reported), verified);
 }
+
+/// **Said once**: a host that asks for the report at the first frame, as every window does, is not
+/// told it again by the open sequence it asks for beside it; and a document open again in a viewer
+/// that replaces an ended one has been reported on (ADR 9942).
+#[test]
+fn the_report_is_not_said_a_second_time() {
+    let open = || {
+        let mut viewer = Viewer::new(200, 200, 1.0);
+        viewer
+            .handle(Command::Open {
+                id: DOCUMENT,
+                bytes: SIGNED.to_vec().into(),
+                password: None,
+                fragment: None,
+            })
+            .for_each(drop);
+        viewer
+    };
+    let mut viewer = open();
+    let reported: Vec<Event> = viewer.handle(Command::Report).collect();
+    assert!(said(&reported).iter().any(|note| note.contains(VERIFIED)));
+    let presented: Vec<Event> = viewer.handle(Command::Presented).collect();
+    assert!(said(&presented).is_empty(), "{presented:?}");
+
+    let mut again = open();
+    let reopened: Vec<Event> = again
+        .handle(Command::Reopened {
+            document: DOCUMENT,
+            presented: true,
+            scripts: None,
+        })
+        .collect();
+    assert!(said(&reopened).is_empty(), "{reopened:?}");
+}

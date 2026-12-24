@@ -55,6 +55,7 @@ impl History {
     /// page and states where to look on it reaches this from both halves.
     pub(crate) fn left(&mut self, view: Viewing) {
         self.ahead.clear();
+        let view = without_layout(view);
         if self.behind.last() == Some(&view) {
             return;
         }
@@ -90,6 +91,7 @@ impl Open {
     pub(crate) fn viewing(&self) -> Viewing {
         Viewing {
             page: self.page_index,
+            layout: Some(self.layout),
             zoom: self.zoom,
             scroll: self.scroll,
         }
@@ -102,12 +104,21 @@ impl Open {
     }
 }
 
+/// `view` with the page layout unstated: a step back is to a place in the document (§12.3.2.1), and
+/// leaves the pages arranged as they are now.
+const fn without_layout(view: Viewing) -> Viewing {
+    Viewing {
+        layout: None,
+        ..view
+    }
+}
+
 /// Pushes `view`, forgetting the oldest where the stack is at [`MAX_VIEWS`].
 fn push_bounded(stack: &mut Vec<Viewing>, view: Viewing) {
     if stack.len() == MAX_VIEWS {
         stack.remove(0);
     }
-    stack.push(view);
+    stack.push(without_layout(view));
 }
 
 #[cfg(test)]
@@ -118,6 +129,7 @@ mod tests {
     fn page(page: usize) -> Viewing {
         Viewing {
             page,
+            layout: None,
             zoom: Zoom::FitPage,
             scroll: (0.0, 0.0),
         }

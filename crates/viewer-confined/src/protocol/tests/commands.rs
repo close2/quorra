@@ -98,11 +98,13 @@ fn every_carried_command_round_trips() {
         // (ADR 0737).
         Command::View(viewer_core::Viewing {
             page: 7,
+            layout: Some(pdf_model::viewer_preferences::PageLayout::TwoColumnRight),
             zoom: Zoom::Scale(2.25),
             scroll: (-1.5, 812.5),
         }),
         Command::View(viewer_core::Viewing {
             page: 0,
+            layout: None,
             zoom: Zoom::FitWidth,
             scroll: (0.0, 0.0),
         }),
@@ -302,6 +304,21 @@ fn every_carried_command_round_trips() {
         // The host's word that a save's bytes are on disk (ADR 8415).
         Command::Written {
             document: DocumentId(3),
+        },
+        // Where among the edits made again the last save was (ADR 9937).
+        Command::OnDisk {
+            document: DocumentId(3),
+        },
+        // A document open again in the worker that replaces a dead one (ADR 9939).
+        Command::Reopened {
+            document: DocumentId(3),
+            presented: true,
+            scripts: None,
+        },
+        Command::Reopened {
+            document: DocumentId(3),
+            presented: false,
+            scripts: Some(true),
         },
         Command::SaveFreshCopy {
             document: DocumentId(3),

@@ -37,7 +37,12 @@ pub const fn owed() -> [viewer_core::Command; 2] {
 
 /// Whether the document that is open still owes its report.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct Due(bool);
+pub struct Due {
+    /// Whether it is owed.
+    owed: bool,
+    /// Whether the document now opening was shown before, in a viewer that has ended.
+    again: bool,
+}
 
 impl Due {
     /// A document opened, so its report is owed.
@@ -45,8 +50,20 @@ impl Due {
     /// Every document, rather than the first: Annex O's `ef` and §12.6.4.4's embedded go-to both
     /// put a second document in front of the reader without restarting the program, and what the
     /// *new* file says about itself is a different set of sentences.
+    /// Except one that opens again in the viewer that replaces an ended one
+    /// ([`Self::reopening`]): it is the same file, and its report was read.
     pub const fn opened(&mut self) {
-        self.0 = true;
+        if !self.again {
+            self.owed = true;
+        }
+    }
+
+    /// A viewer has ended and another opens the document, which is the `same` file. Answers
+    /// whether the ended one had been told of its first frame, for
+    /// [`crate::kept_edits::KeptEdits::reopened`]: nothing is then owed at the next.
+    pub const fn reopening(&mut self, same: bool) -> bool {
+        self.again = same && !self.owed;
+        self.again
     }
 
     /// Whether the report is still owed, without taking it: a host that asks from its main loop
@@ -54,7 +71,7 @@ impl Due {
     /// front can be checked again.
     #[must_use]
     pub const fn is_owed(&self) -> bool {
-        self.0
+        self.owed
     }
 
     /// A frame has been presented; whether this is the moment to ask.
@@ -63,8 +80,9 @@ impl Due {
     /// open — it is a function of an immutable file — so a host that asked on every frame would
     /// print the same sentences at every scroll.
     pub const fn after_a_frame(&mut self) -> bool {
-        let owed = self.0;
-        self.0 = false;
+        let owed = self.owed;
+        self.owed = false;
+        self.again = false;
         owed
     }
 }

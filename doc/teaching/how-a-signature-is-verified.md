@@ -693,7 +693,11 @@ or when a broken constraint stops withholding the verdict of stage 5.
    a `crates/viewer-host/src/report.rs::Due`, armed when a document opens, and once the window has
    presented a frame `Due::after_a_frame` says the report is due: the `quorra` window then sends
    `Command::Report` itself (`crates/viewer-ui/src/bin/quorra/surface.rs`), and the native windows
-   send the two commands `report.rs::owed` names. `crates/viewer-core/src/viewer/navigation.rs::report_the_document`
+   send the two commands `report.rs::owed` names. A document holding a PAdES signature is
+   reported by the first `Command::Presented` too, §12.8.3.4.5's open, unless `Command::Report` was
+   answered first, so the sentences are said once (`crates/viewer-core/src/viewer/scripts.rs::presented`,
+   ADR 9942); and a confined window whose worker was replaced opens the same file with
+   `Command::Reopened`, which says none of them again (ADR 9939). `crates/viewer-core/src/viewer/navigation.rs::report_the_document`
    answers with `Event::Reported` with no page, where there is anything to say, built by
    `crates/viewer-core/src/open/deferred.rs::about` — a `OnceLock`, so a second asking is free,
    which `forget_about` drops when `Command::Trust` changes whom the reader believes or a fetched
@@ -753,7 +757,7 @@ flowchart TD
 `crates/pdf-signature/src/verdict/binding.rs`, `crates/pdf-signature/src/revision.rs`
 (`Comparison::signed_revision`), `crates/pdf-signature/src/signature.rs` (`certification`,
 `field_lock_of`, `usage_rights_of`, `as_stated_in`), `crates/pdf-signature/src/revision/reach.rs`, ADR 1044, ADR 1076, ADR 2560, ADR 2834, ADR 3937, ADR 4011,
-ADR 4058, ADR 4063, ADR 5669, ADR 6054, ADR 8366, ADR 8673, ADR 9336, ADR 9701, ADR 9704 and ADR 9830, `crates/pdf-signature/src/signature/security_store.rs`
+ADR 4058, ADR 4063, ADR 5669, ADR 6054, ADR 8366, ADR 8673, ADR 9336, ADR 9701, ADR 9704, ADR 9830, ADR 9939 and ADR 9942, `crates/pdf-signature/src/signature/security_store.rs`
 (`vri_key`, `Vri::names`). Redraw it when a second function can make a `Valid`, when the
 level or the rights stop being read from the signed revision, when the order of
 `Verdict::reached`'s checks or the `Binding` it reads changes, or when the report moves in front of the first page.

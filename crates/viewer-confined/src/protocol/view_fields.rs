@@ -103,6 +103,10 @@ pub(super) fn decode_zoom(reader: &mut Reader<'_>) -> Result<Zoom, ProtocolError
 /// out — which is what makes the restore exact on this side of the pipe as well as on the other.
 pub(super) fn encode_viewing(writer: &mut Writer, view: viewer_core::Viewing) {
     writer.usize(view.page);
+    // One past the arrangement's own code, so that nothing stated is a byte of its own.
+    writer.u8(view.layout.map_or(0, |layout| {
+        super::panels::layout_code(layout).saturating_add(1)
+    }));
     encode_zoom(writer, view.zoom);
     writer.f32(view.scroll.0).f32(view.scroll.1);
 }
@@ -112,6 +116,10 @@ pub(super) fn decode_viewing(
 ) -> Result<viewer_core::Viewing, ProtocolError> {
     Ok(viewer_core::Viewing {
         page: reader.usize("a page index")?,
+        layout: match reader.u8("a page layout")? {
+            0 => None,
+            code => Some(super::panels::layout_of(code.saturating_sub(1))?),
+        },
         zoom: decode_zoom(reader)?,
         scroll: (reader.f32("a scroll")?, reader.f32("a scroll")?),
     })

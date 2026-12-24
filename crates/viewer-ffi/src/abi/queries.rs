@@ -116,6 +116,7 @@ pub unsafe extern "C" fn quorra_set_view(
     };
     *events = Box::into_raw(Box::new(viewer.set_view(viewer_core::Viewing {
         page: view.page,
+        layout: None,
         zoom: kind.zoom(view.scale),
         scroll: (view.scroll_x, view.scroll_y),
     })));

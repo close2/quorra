@@ -71,7 +71,9 @@ mod own_processors;
 #[path = "../../../tools/conformance/test-support/physical_cores.rs"]
 mod physical_cores;
 
-use launch_machine::{Display, Load, Verdict, clock_row, the_performance_cores};
+use launch_machine::{
+    Display, Load, Verdict, clock_row, every_clock_row_is_printed, the_performance_cores,
+};
 use render_raster::QuorraRasterizer;
 
 /// Fresh windows, and each figure is their minimum: `launch_path`'s count and its reason.
@@ -363,6 +365,7 @@ fn hold() -> Result<(), String> {
                 values.len(),
                 launches.len()
             ));
+            clock_row("window_stages", key, None, *band, "not judged (not taken)");
             continue;
         }
         let least = values.iter().copied().fold(f64::INFINITY, f64::min);
@@ -370,7 +373,13 @@ fn hold() -> Result<(), String> {
         println!("window stages: {key} {least:.2}, of {}", spelled.join(" "));
         let Some((low, high)) = *band else {
             println!("window stages: {key} has no band on this machine (`none`): printed only");
-            clock_row("window_stages", key, least, None, "not judged");
+            clock_row(
+                "window_stages",
+                key,
+                Some(least),
+                None,
+                "not judged (no band)",
+            );
             continue;
         };
         gate_ratchet::band(&format!("quorra {key}"), least, low, high);
@@ -383,8 +392,15 @@ fn hold() -> Result<(), String> {
             "OUTSIDE"
         };
         judged = judged.saturating_add(usize::from(quiet));
-        clock_row("window_stages", key, least, Some((low, high)), verdict);
+        clock_row(
+            "window_stages",
+            key,
+            Some(least),
+            Some((low, high)),
+            verdict,
+        );
     }
+    every_clock_row_is_printed(bands.len());
     match load.verdict(judged, &failures) {
         Verdict::Held => Ok(()),
         Verdict::Moved(said) => Err(format!("quorra's window stages: {said}")),

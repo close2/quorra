@@ -474,6 +474,8 @@ pub(crate) fn describe_command(command: &Command) -> String {
             protection,
         } => format!("save a fresh copy of {document:?} ({protection:?})"),
         Command::Written { document } => format!("the save of {document:?} is on disk"),
+        Command::OnDisk { document } => format!("{document:?} as it stands is on disk"),
+        Command::Reopened { document, .. } => format!("{document:?} is open again"),
         Command::OpenSignedRevision { id, of, signature } => {
             format!("open {id:?} as signature {signature} of {of:?} signed it")
         }
