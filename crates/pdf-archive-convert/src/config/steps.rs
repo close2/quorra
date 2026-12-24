@@ -73,9 +73,9 @@ const NO_PAGE_HOLDS_IT: &str = "a picture of a page takes the page's content and
      the file whatever becomes of the page";
 
 /// Why `picture:page` is passed over at a target whose level asks for text.
-const NO_PICTURE_AT_THIS_LEVEL: &str = "a page kept as a picture holds no text, and ISO 19005-2's \
-     levels U and A ask every character shown to have a Unicode value, so a picture without text \
-     claims less than this target; it is offered at level B of part 2 and at part 4";
+const NO_PICTURE_AT_THIS_LEVEL: &str = "a page kept as a picture is described by no structure tree, \
+     and ISO 19005-2's level A asks one of all a page shows, so the picture claims less than this \
+     target; it is offered at levels B and U of part 2 and at part 4";
 
 /// Why a `discard:<loss>` is refused where the site's answer never costs that loss.
 const NOT_A_LOSS_OF_THIS_SITE: &str = "discard:<loss> takes one loss of the site it is written at, \
@@ -767,7 +767,7 @@ mod tests {
     #[test]
     fn a_target_that_offers_no_picture_stops_there_and_lists_the_step() {
         let transfer = "graphics/no-transfer-function-in-a-graphics-state";
-        let target = Target::Two(Level::U);
+        let target = Target::Two(Level::A);
         let config = Configuration::read(
             &format!("[site.\"{transfer}\"]\ntry = [\"picture:page\"]\n"),
             target,

@@ -844,8 +844,22 @@ pub(super) fn producer_open_depth(
     document: &Document,
     content: &[u8],
     resources: &Dictionary,
+    target: pdf_archive::Target,
 ) -> Result<usize, Because> {
-    Ok(bracket_depths(document, content, resources)?.open)
+    let depths = if limits_bind(target) {
+        bracket_depths(document, content, resources)?
+    } else {
+        content_depths(document, content, resources)?
+    };
+    Ok(depths.open)
+}
+
+/// Whether ISO 19005 holds a file of `target` to an architectural limit: the table's own rows of
+/// section 6.1.13, which part 2 states and part 4 does not (ADR 9982).
+pub(super) fn limits_bind(target: pdf_archive::Target) -> bool {
+    pdf_archive::table::requirements()
+        .find(|requirement| requirement.id == "implementation-limits/graphics-state-nesting")
+        .is_some_and(|requirement| requirement.clauses.citation(target).is_some())
 }
 
 /// The graphics-state depths a content leaves open and reaches at its deepest.
@@ -860,7 +874,7 @@ pub(super) struct Depths {
 /// [`producer_open_depth`]'s count, with the deepest nesting beside the depth left open, or
 /// [`UNBALANCED_PRODUCER`] where a `Q` pops below zero; and, for a bracket that adds one level
 /// under the whole content, [`PRODUCER_TOO_DEEP`] where `deepest + 1` passes the limit ISO
-/// 19005-2 section 6.1.13 holds a file to.
+/// 19005-2 section 6.1.13 holds a file to. Asked for part 2 alone ([`limits_bind`]).
 pub(super) fn bracket_depths(
     document: &Document,
     content: &[u8],
@@ -1372,7 +1386,8 @@ pub(super) const TOO_MANY_ANNOTATIONS_TO_COMPARE: &str = "the document lists mor
 
 /// ISO 32000-1:2008 Annex C Table C.1's implementation limit on `q`/`Q` nesting.
 ///
-/// ISO 32000-2 prints no such table, so the bound is the 2008 edition's and is cited as its. The
+/// ISO 32000-2 prints no such table, so the bound is the 2008 edition's and is cited as its, and it
+/// binds a file only at a target whose part repeats it ([`limits_bind`]). The
 /// closing stream issues `depth + 1` `Q` operators, and a `depth` past this is
 /// [`PRODUCER_TOO_DEEP`].
 const NESTING_LIMIT: usize = 28;

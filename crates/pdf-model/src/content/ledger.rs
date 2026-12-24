@@ -27,7 +27,7 @@
 //! comparison A61 asked for is scoped by route: a soft mask's group is one the survey deliberately
 //! does not walk, and a selection made under it is not one the survey failed to judge.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use pdf_syntax::{Object, ObjectId};
 
@@ -125,6 +125,8 @@ pub struct Ledger {
     /// What the marks and the shown strings came to, where the caller asked for it
     /// ([`Ledger::surveying`]).
     survey: Option<Survey>,
+    /// The entries of [`super::Interpretation::text_layer`] whose text the file does not state.
+    assumed_text: BTreeSet<usize>,
 }
 
 impl Ledger {
@@ -159,6 +161,24 @@ impl Ledger {
     #[must_use]
     pub const fn surveys(&self) -> bool {
         self.survey.is_some()
+    }
+
+    /// The entries of [`super::Interpretation::text_layer`] whose text is this reader's own choice
+    /// and no statement of the file's (`pdf_font::LoadedFont::stated_text`), for a caller that
+    /// writes a page's text into a file (ADR 10001).
+    #[must_use]
+    pub const fn assumed_text(&self) -> &BTreeSet<usize> {
+        &self.assumed_text
+    }
+
+    /// Records the entry `at` of the text layer as one whose text this reader assumed.
+    pub(super) fn assumed(&mut self, at: usize) {
+        self.assumed_text.insert(at);
+    }
+
+    /// The file states the text of every entry from `at` on, by a replacement written over them.
+    pub(super) fn stated_from(&mut self, at: usize) {
+        self.assumed_text.split_off(&at);
     }
 
     /// The streams being run, outermost first, and the survey, for the interpreter to fill.

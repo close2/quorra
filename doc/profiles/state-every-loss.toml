@@ -39,18 +39,27 @@
 # fault is on as the picture this viewer draws of it, and only where no step before it answered the
 # document. The picture shows what the window showed, and it loses:
 #
-#   - the page's text as text: it can no longer be searched, copied or read aloud, though the report
-#     and the file's history hold it (`text-as-image`, `page-as-image`);
-#   - its lines and curves as shapes: magnified, or printed large, they show the picture's pixels;
+#   - its letters, lines and curves as shapes: magnified, or printed large, they show the picture's
+#     pixels, 300 to the inch (`text-as-image`, `page-as-image`). The text itself stays: each
+#     character the producer wrote lies at its place under the picture, invisible, to be searched,
+#     copied and read aloud (ADR 9981). A character the file gives no Unicode value for is not there
+#     to be read, and nothing guesses it: the report counts them;
 #   - in a tagged document, the structure tree's leaves on that page (`tagging-of-photographed-pages`,
 #     A707); in a layered one, the choice of layers there, each kept as this viewer shows it
 #     (`optional-content-of-photographed-pages`, A717).
 #
 # Every other page is untouched, and annotations stay annotations. It is last because each step before
-# it keeps the page's text. It is offered at 2b, 4, 4f and 4e; 2u and 2a ask every character shown to
-# have a Unicode value, so there the step is passed over and the site stops (ADR 9870). The appended
-# page lists each page kept as its picture, whichever site took it, and the report and xmpMM:History
-# name them too.
+# it keeps the page as the producer wrote it. It is offered at every target but 2a, which asks for
+# the structure of the text too. 2u asks a Unicode value of every character, so a page with one that
+# has none stops there, and the report says that 2b would convert it (ADR 9870, ADR 9981). The
+# appended page lists the pages kept as pictures, whichever site took them, and the report and
+# xmpMM:History name them too.
+#
+# No number of pages and no size stops it. A page past what one image should hold is kept in several
+# that meet without a seam (ADR 9978). What is lowered is sharpness, and only where the pictures of
+# one document would together pass 17 thousand million pixels or 512 MiB: the largest are then drawn
+# at fewer dots to the inch until all fit, and the report and xmpMM:History state each page's
+# (ADR 9979). The other answer is to refuse the document, or to write a file few programs open.
 
 [profile]
 name = "state-every-loss"
@@ -91,6 +100,14 @@ unmapped-structure-type = "append-statement"
 # the loss `stand-in-outlines` of the row "fonts/font-programs-embedded" below, taken there
 # (ADR 9922).
 program-redrawn = "append-statement"
+# A page kept as its picture (`picture:page` below) that this viewer cannot draw whole: an image packed
+# by a filter no reader of the standard decodes, a font no face stands for, a damaged shading. The
+# answers, by what each costs: refuse the document, which keeps no page of it; or take the picture of
+# what is drawn, with every part that is missing named in the report and in xmpMM:History, the loss
+# `picture-incomplete` (ADR 9980). This profile takes the picture and lists on the
+# appended page what each lacks. It is no site's key, because one page is drawn once whichever row
+# failed.
+picture-incomplete = "append-statement"
 
 [site."embedded-files/embedded-file-is-itself-pdfa"]
 remedy = "preserve"
@@ -261,12 +278,12 @@ try = ["append-statement", "discard"]
 # as its picture, by the rows under "Colour" at the end of this file.
 
 [site."graphics/icc-profiles-carry-the-tags-a-permitted-edition-requires"]
-remedy = "supply"
+try = ["supply", "picture:page"]    # a profile lacking a transform tag: the colours as drawn
 description = "This profile stated no description; this text was supplied when it was archived."
 copyright = "This profile stated no copyright information; this text was supplied when it was archived."
 
 [site."graphics/icc-profiles-carry-the-tags-their-version-requires"]
-remedy = "supply"
+try = ["supply", "picture:page"]    # the same, at part 4
 description = "This profile stated no description; this text was supplied when it was archived."
 copyright = "This profile stated no copyright information; this text was supplied when it was archived."
 
@@ -321,7 +338,7 @@ keep = "attach"
 # inline image's smoothing goes inside the content stream; a page whose stream this converter cannot
 # write that into is kept as its picture, the image smoothed in it.
 [site."graphics/image-interpolation-is-off"]
-try = ["append-statement", "discard"]
+try = ["append-statement", "discard", "picture:page"]    # the picture holds the smoothing at its own size
 
 [site."graphics/inline-image-interpolation-is-off"]
 try = ["append-statement", "discard", "picture:page"]    # the picture holds the smoothing at its own size
@@ -337,7 +354,7 @@ try = ["append-statement", "discard"]
 construct = true
 
 [site."graphics/no-overprint-mode-one-under-icc-cmyk"]
-try = ["append-statement", "discard"]
+try = ["append-statement", "discard", "picture:page"]    # the inks as the window laid them over one another
 
 # A crop, bleed, trim or art box outside the 3 to 14 400 units ISO 19005-2 section 6.1.13 admits. A
 # crop box is what the window shows of the page, so it is written again as the window has it, its
@@ -355,26 +372,26 @@ try = ["append-statement", "discard"]
 # picture, and a PostScript printer or such a server no longer finds what it would have used
 # (ADR 9858). The appended page states it.
 [site."graphics/no-form-xobject-opi"]
-try = ["append-statement", "discard"]
+try = ["append-statement", "discard", "picture:page"]    # an entry that cannot be taken out: the form as drawn
 
 [site."graphics/no-postscript-passthrough-in-a-form-xobject"]
-try = ["append-statement", "discard"]
+try = ["append-statement", "discard", "picture:page"]    # no screen runs PostScript: the form as drawn
 
 [site."graphics/no-postscript-xobjects"]
-try = ["append-statement", "discard"]
+try = ["append-statement", "discard", "picture:page"]    # the same for a PostScript object
 
 # A JPEG 2000 image stating several colour space specifications with none, or more than one, marked
 # as the best, or one whose method the part does not admit: the specification this viewer draws the
 # image by is kept and the others go, the loss `jpeg2000-colour-fallback`. No sample is touched and
 # the image is drawn as it was; what goes is what another reader would have fallen back to.
 [site."graphics/jpeg2000-one-best-colour-space-specification"]
-try = ["append-statement", "discard"]
+try = ["append-statement", "discard", "picture:page"]    # the same
 
 [site."graphics/jpeg2000-colour-specification-method"]
-try = ["append-statement", "discard"]
+try = ["append-statement", "discard", "picture:page"]    # the same
 
 [site."graphics/halftone-type-is-one-or-five"]
-try = ["append-statement", "discard"]
+try = ["append-statement", "discard", "picture:page"]    # a halftone that cannot be taken out: a screen shows none
 
 # A part 2 file drawing in DeviceCMYK beside an RGB destination profile, where the ICCBased
 # DefaultCMYK of the inks the window drew it through cannot be written: the DeviceN DefaultCMYK of ISO 19005-2 6.2.4.3,
@@ -401,13 +418,13 @@ try = ["append-statement", "discard"]
 # written, and the printed one is the loss `printed-rendition`, stated on the appended page
 # (ADR 4187).
 [site."graphics/no-image-alternates-or-opi"]
-try = ["append-statement", "discard"]
+try = ["append-statement", "discard", "picture:page"]    # the image the window chose
 
 [site."graphics/no-halftone-name"]
-try = ["append-statement", "discard"]
+try = ["append-statement", "discard", "picture:page"]    # the same for a halftone's name
 
 [site."graphics/no-halftone-origin-in-a-graphics-state"]
-try = ["append-statement", "discard"]
+try = ["append-statement", "discard", "picture:page"]    # the same for its origin
 
 # A content stream run such as 33600.272.58 that the window draws as the number on its front
 # (ISO 32000-2 7.2.3 and 7.3.3, ADR 1004) is written as that number, the loss `content-as-drawn`,
@@ -437,7 +454,7 @@ try = ["append-statement", "discard", "picture:page"]
 # A blend mode no standard defines is written Normal, which is how this viewer composites it
 # (ADR 3643); the second row is the same fault in an annotation's own BM.
 [site."graphics/graphics-state-blend-modes-are-defined"]
-try = ["append-statement", "discard"]
+try = ["append-statement", "discard", "picture:page"]    # a mode that cannot be restated: the marks as blended
 
 [site."graphics/annotation-blend-modes-are-defined"]
 try = ["append-statement", "discard"]
@@ -446,7 +463,7 @@ try = ["append-statement", "discard"]
 # DeviceGray this viewer draws it in, and a pattern or a shading as nothing painted, which is what
 # it paints (ADR 8733, ADR 8773).
 [site."graphics/named-resources-are-defined"]
-try = ["append-statement", "discard"]
+try = ["append-statement", "discard", "picture:page"]    # a name nothing stands for: the page as drawn without it
 
 # The file header, where the target's part states another version than the source's: writing the file
 # at the lower one takes out a graphics state's halftone origin, which that version does not define,
@@ -477,7 +494,7 @@ try = ["picture:page"]
 # (ADR 6973); the report and xmpMM:History name each stream by its role, its filters and its length
 # (ADR 2689).
 [site."file-structure/stream-filters-are-standard"]
-try = ["append-statement", "discard"]
+try = ["append-statement", "discard", "picture:page"]    # content no filter decodes: the page as far as it is drawn
 
 # ASCIIHexDecode or ASCII85Decode data that stops before its end-of-data marker (ISO 32000-2 7.4.2,
 # 7.4.3), which section 5.1 of both parts forbids through the base standard: the cut group states no
@@ -495,7 +512,7 @@ try = ["append-statement", "discard"]
 # proved to draw what it drew; the loss `font-maps-as-read`, each font and entry named in the
 # report (ADR 3570).
 [site."fonts/font-maps-read-as-written"]
-try = ["append-statement", "discard"]
+try = ["append-statement", "discard", "picture:page"]    # a map with no reading to write: the glyphs as drawn
 
 # An embedded Type 2 CIDFont stating no CIDToGIDMap in a file ISO 32000-2 describes (labelled PDF
 # 2.0, or with no label, at a part 4 target): ISO 32000-2 Table 115 requires the entry and gives it no
@@ -507,7 +524,7 @@ try = ["append-statement", "discard"]
 # as nothing: the program written draws that nothing at the file's widths through a map stream; the
 # loss `refused-map-as-drawn`, the producer's program and value, named in the report (ADR 7382).
 [site."fonts/cid-to-gid-map-present"]
-try = ["append-statement", "discard"]
+try = ["append-statement", "discard", "picture:page"]    # a map no value stands for: the glyphs as drawn
 
 # A Type0 font under Identity-H whose shown string ends one byte into the two-byte range: ISO
 # 32000-2 9.7.6.3 draws that byte as CID 0, the CIDFont's .notdef. The encoding is restated as an
@@ -518,10 +535,10 @@ try = ["append-statement", "discard"]
 # the producer's encoding read them, and xmpMM:History names them (doc/adr/7381,
 # doc/questions/A2379).
 [site."fonts/no-notdef-glyph-shown"]
-try = ["append-statement", "discard"]
+try = ["append-statement", "discard", "picture:page"]    # a code no other glyph answers: the page as drawn
 
 [site."fonts/embedded-programs-define-every-glyph-shown"]
-try = ["append-statement", "discard"]
+try = ["append-statement", "discard", "picture:page"]    # a glyph nothing stands for: the page as drawn
 
 # An embedded Type 1 program whose hstem3 or vstem3 hints break the restrictions Adobe Type 1 Font
 # Format section 6.4 states for them (zones of uneven widths or spacing, or the three-stem form
@@ -531,7 +548,7 @@ try = ["append-statement", "discard"]
 # The loss `counter-control-hint`: the request that the counters between the three stems be
 # controlled, which a hinting rasterizer reads at small sizes (ADR 7445).
 [site."fonts/type1-programs-follow-their-format"]
-try = ["append-statement", "discard"]
+try = ["append-statement", "discard", "picture:page"]    # a program no rewrite reads: the glyphs as drawn
 
 # The loss `unheld-cmap-entries`: an embedded TrueType program's Macintosh Roman format 6 cmap
 # subtable that states more entries than its bytes hold, in a program only CIDFontType2 fonts with a
@@ -547,12 +564,12 @@ try = ["append-statement", "discard"]
 # The producer's bytes before the damage go, and the report and the file's history name the program,
 # its fonts and where its data stops (ADR 9815, doc/questions/A2637).
 [site."fonts/sfnt-programs-follow-their-format"]
-try = ["append-statement", "discard"]
+try = ["append-statement", "discard", "picture:page"]    # a program no rewrite reads: the glyphs as drawn
 
 # A CFF program restated in its format's layout loses nothing; the loss here is
 # `unshown-damaged-program`, as the row above says it.
 [site."fonts/compact-font-programs-follow-their-format"]
-try = ["append-statement", "discard"]
+try = ["append-statement", "discard", "picture:page"]    # a program no rewrite reads: the glyphs as drawn
 
 # Stream data a filter decodes only in part — it runs out before the filter's end-of-data, breaks
 # the filter's grammar part way, or decodes to bytes its check value disagrees with (ISO 32000-2
@@ -567,8 +584,10 @@ try = ["append-statement", "discard"]
 [site."conformance/adheres-to-the-base-standard"]
 try = ["append-statement", "discard", "picture:page"]
 
+# Data the file names and does not hold. No program of the operator's was named to fetch it, so the
+# page is kept as the window draws it, and what was not there is named (ADR 9980, ADR 9984).
 [site."file-structure/no-external-stream-data"]
-remedy = "stop"
+try = ["picture:page"]
 
 [site."graphics/no-destination-profile-reference"]
 remedy = "stop"
@@ -577,19 +596,19 @@ remedy = "stop"
 remedy = "stop"
 
 [site."graphics/no-reference-xobjects"]
-remedy = "preserve"
+try = ["preserve", "picture:page"]    # where the proxy cannot be kept: the page as drawn
 
 [site."graphics/jpeg2000-uses-the-baseline-feature-set"]
-remedy = "preserve"
+try = ["preserve", "picture:page"]    # the same
 
 [site."graphics/jpeg2000-bit-depth"]
-remedy = "preserve"
+try = ["preserve", "picture:page"]    # an image that cannot be written again: as it was drawn
 
 [site."graphics/jpeg2000-channel-count"]
-remedy = "preserve"
+try = ["preserve", "picture:page"]    # the same
 
 [site."graphics/jpeg2000-no-ciejab-colour-space"]
-remedy = "preserve"
+try = ["preserve", "picture:page"]    # the same
 
 [site."metadata/xmp-packets-well-formed"]
 remedy = "preserve"
@@ -688,10 +707,11 @@ try = ["append-statement", "discard"]
 try = ["append-statement", "discard"]
 
 # One ink defined two ways: settling on one repaints every mark painted through the other
-# definition (ISO 32000-2 8.6.6.4), and the statement has no line for a change of colour, so this
-# profile stops rather than take it unsaid (ADR 9555).
+# definition (ISO 32000-2 8.6.6.4), and the statement has no line for a change of colour (ADR 9555).
+# The picture repaints none: it holds each mark in the colour the window drew it in, and the
+# appended page names the page kept so (ADR 9984).
 [site."graphics/separations-of-one-name-agree"]
-remedy = "stop"
+try = ["picture:page"]
 
 # A font this file does not embed, or embeds as a program nothing reads. `discard` takes every loss of
 # embedding one: `machine-face`, `substitute-stretch`, `glyphs-from-to-unicode`,
@@ -716,7 +736,7 @@ try = ["append-statement", "discard", "picture:page"]
 # this viewer lays it out by, the loss `layout-from-this-viewer` (doc/questions/A859,
 # doc/adr/2898), stated on the appended page with its font where one is composed.
 [site."fonts/simple-font-states-its-widths"]
-try = ["append-statement", "discard"]
+try = ["append-statement", "discard", "picture:page"]    # widths no program gives: the text where it was drawn
 
 # An ActualText holding a Unicode Private Use character, which ISO 19005-4 section 6.2.10.8 forbids:
 # where an object states it the entry is removed and the content is read as its own text (ISO 32000-2
@@ -739,7 +759,7 @@ try = ["append-statement", "discard", "picture:page"]
 try = ["append-statement", "discard", "picture:page"]
 
 [site."fonts/embedded-cmap-states-its-own-write-mode"]
-remedy = "supply"
+try = ["supply", "picture:page"]    # where the program states none: the text as it runs
 write-mode = "program"
 
 [site."optional-content/configuration-names"]

@@ -109,6 +109,7 @@ impl Interpreter<'_> {
         // operations still has a position to read, which is where `Tj`'s adjustment and every
         // `Td`, `T*` and `Tm` land.
         let codes = font.decode(bytes);
+        let placed = self.text_layer.len();
         if !codes.is_empty() {
             let to_page = text.matrix.then(state.transform);
             let run = super::readback::ShowRun {
@@ -155,6 +156,34 @@ impl Interpreter<'_> {
             self.count_stand_ins(&state.text, program, &codes);
         }
         self.append_reversed(&show.pieces, show.reversed_quads, show.vertical);
+        self.note_assumed_text(&font, &codes, placed);
+    }
+
+    /// Records, where the caller keeps a ledger, which of the codes just placed from `placed` on
+    /// were read as characters this reader chose and the file does not state (ADR 10001).
+    ///
+    /// Asked once for a show string, after it, so that a page nobody writes down pays one test.
+    fn note_assumed_text(&self, font: &Font, codes: &[Code], placed: usize) {
+        let (Some(ledger), Font::Program(program)) = (self.ledger, font) else {
+            return;
+        };
+        let entries = placed..self.text_layer.len();
+        // §14.8.2.5.3's reversed string is placed last code first.
+        let reversed = self.text_of_a_show() == TextOf::Reversed;
+        let mut stated = String::new();
+        for (nth, at) in entries.clone().enumerate() {
+            let nth = if reversed {
+                entries.len().saturating_sub(nth.saturating_add(1))
+            } else {
+                nth
+            };
+            stated.clear();
+            if let Some(code) = codes.get(nth)
+                && !program.stated_text(*code, &mut stated)
+            {
+                ledger.borrow_mut().assumed(at);
+            }
+        }
     }
 
     /// The font a show draws in, with the sentence the page owes about it said, or `None` where
@@ -860,6 +889,7 @@ impl Interpreter<'_> {
         };
         let painting = GlyphPainting::read(3, self.is_hidden(), state, blank);
         let mut show = ShowString::begin(font, state, state, painting, self.text_of_a_show());
+        let placed = self.text_layer.len();
         for &code in &codes {
             let start = self.text.len();
             self.read_back(font, code, show.text_of, &mut show.pieces);
@@ -874,6 +904,7 @@ impl Interpreter<'_> {
             self.advance_past(&show, text, code, advance_em, program_metrics.0[1]);
         }
         self.append_reversed(&show.pieces, show.reversed_quads, show.vertical);
+        self.note_assumed_text(font, &codes, placed);
     }
 }
 /// A show string's constants and tallies: what §9.4.4's glyph loop carries from one code to the

@@ -464,9 +464,10 @@ pub(crate) const LIMITS_IN_A_CONTENT_STREAM: &str = "ISO 19005-2 section 6.1.13 
      stream of this document exceeds — its q and Q nesting, or a number, string or name written \
      in it — and meeting it inside the stream is an edit to what the page says, except for an \
      integer where a real may stand, which is written as the real of its value. A profile \
-     granting page-as-image photographs every page holding such a stream at PDF/A-2b, which \
-     leaves the stream out of the output (doc/questions/A1176); PDF/A-2u and PDF/A-2a keep this \
-     refusal, because a photograph's page has no text. ISO 19005-4 states no implementation-limits \
+     granting page-as-image photographs every page holding such a stream, which leaves the \
+     stream out of the output (doc/questions/A1176), at PDF/A-2b, and at PDF/A-2u where every \
+     character shown has a Unicode value (doc/adr/9981); PDF/A-2a asks for the structure of what a \
+     page shows and keeps this refusal. ISO 19005-4 states no implementation-limits \
      subclause at all, so the document can be PDF/A-4 as it is. Ask for PDF/A-4";
 
 /// What an operator is told when `/Info` moves into the XMP packet.

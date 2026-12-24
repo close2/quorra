@@ -38,6 +38,7 @@ use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
 use pdf_syntax::repair::Site;
 
 mod reaching;
+pub(super) mod staying;
 
 pub(super) use reaching::{From, Photographs, Reaching};
 
@@ -235,6 +236,8 @@ pub(super) struct Fenced {
     /// The annotations each page's picture is drawn with, whose marks no other step keeps
     /// ([`TakenAlong`]).
     pub(super) along: BTreeMap<usize, BTreeSet<ObjectId>>,
+    /// [`TakenAlong::staying`].
+    pub(super) staying: BTreeSet<ObjectId>,
     /// The rows of [`TakenAlong::of_the_marks`] the pictures answer.
     pub(super) of_the_marks: BTreeSet<&'static str>,
 }
@@ -260,7 +263,8 @@ pub(super) const fn blended_row(part: pdf_archive::Part) -> &'static str {
 }
 
 /// The annotations a picture may take along: those a target forbids and the window shows, which the
-/// output removes from their page whatever becomes of their marks (ADR 9871).
+/// output removes from their page whatever becomes of their marks (ADR 9871), and those that stay
+/// whose own appearance holds the fault ([`staying`]).
 ///
 /// A picture leaves a page's `/Annots`, so an annotation's marks are in it only where they are
 /// drawn into it, and that is asked for only where neither step before the picture keeps them: a
@@ -271,6 +275,8 @@ pub(super) struct TakenAlong {
     /// Each page's (zero-based) annotations no annotation that stays lies under, so that drawing
     /// them into the picture keeps what the window painted over what.
     pub(super) shown: BTreeMap<usize, BTreeSet<ObjectId>>,
+    /// Those of [`Self::shown`] the output keeps, each with an appearance that draws nothing.
+    pub(super) staying: BTreeSet<ObjectId>,
     /// Those of [`Self::shown`] whose marks were to go onto an appended page none could be written
     /// as, each with its page and the row that asked for it. An annotation the picture leaves out is
     /// not here: a page kept as a picture for it would lose its text and its marks both (ADR 9946).
@@ -463,6 +469,7 @@ pub(super) fn pages(
         .collect();
     let mut found = asked(&named, &none);
     let mut with = asked(pictured, along);
+    found.staying.clone_from(&along.staying);
     let content = LazyCell::new(|| Reaching::of(document, From::Everything));
     for row in &along.of_the_marks {
         // No page holding it is a fault nothing here draws, which no picture takes.

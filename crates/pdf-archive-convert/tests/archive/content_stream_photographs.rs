@@ -211,47 +211,49 @@ fn an_unknown_cmap_is_photographed_at_2b_and_4_and_refused_at_2u_and_2a() {
 }
 
 #[test]
-fn a_content_stream_nested_too_deep_is_photographed_at_2b_and_refused_at_2u_and_2a() {
+fn a_content_stream_nested_too_deep_is_photographed_at_2b_and_2u_and_refused_at_2a() {
     // Part 4 states no implementation-limits subclause, so the document is PDF/A-4 as it stands.
     let four = Target::Four(Flavour::Plain);
     assert!(!fails(&nested_too_deep(four), four, NESTING));
-    let target = Target::Two(Level::B);
-    assert_photographed(
-        &nested_too_deep(target),
-        target,
-        NESTING,
-        authorised_by("at-least-a-scan", target),
-    );
-    for target in REFUSED_AT {
-        assert_refused(
+    // At Level U the page's text lies under its picture, and each character states its own.
+    for target in [Target::Two(Level::B), Target::Two(Level::U)] {
+        assert_photographed(
             &nested_too_deep(target),
             target,
             NESTING,
             authorised_by("at-least-a-scan", target),
         );
     }
+    let target = Target::Two(Level::A);
+    assert_refused(
+        &nested_too_deep(target),
+        target,
+        NESTING,
+        authorised_by("at-least-a-scan", target),
+    );
 }
 
 #[test]
-fn a_real_past_its_bound_in_a_content_stream_is_photographed_at_2b_and_refused_at_2u_and_2a() {
+fn a_real_past_its_bound_in_a_content_stream_is_photographed_at_2b_and_2u_and_refused_at_2a() {
     // Part 4 states no implementation-limits subclause, so the document is PDF/A-4 as it stands.
     let four = Target::Four(Flavour::Plain);
     assert!(!fails(&a_real_past_its_bound(four), four, VALUES));
-    let target = Target::Two(Level::B);
-    assert_photographed(
-        &a_real_past_its_bound(target),
-        target,
-        VALUES,
-        authorised_by("at-least-a-scan", target),
-    );
-    for target in REFUSED_AT {
-        assert_refused(
+    // At Level U the page's text lies under its picture, and each character states its own.
+    for target in [Target::Two(Level::B), Target::Two(Level::U)] {
+        assert_photographed(
             &a_real_past_its_bound(target),
             target,
             VALUES,
             authorised_by("at-least-a-scan", target),
         );
     }
+    let target = Target::Two(Level::A);
+    assert_refused(
+        &a_real_past_its_bound(target),
+        target,
+        VALUES,
+        authorised_by("at-least-a-scan", target),
+    );
 }
 
 #[test]
@@ -294,22 +296,23 @@ fn an_unknown_intent_is_written_as_relative_colorimetric_and_the_page_stays_text
 }
 
 #[test]
-fn an_unknown_intent_is_photographed_at_2b_without_content_as_drawn_and_refused_at_2u_and_2a() {
-    let target = Target::Two(Level::B);
-    assert_photographed(
-        &an_unknown_intent(target),
-        target,
-        INTENT_OPERATOR,
-        photographs_only(),
-    );
-    for target in REFUSED_AT {
-        assert_refused(
+fn an_unknown_intent_is_photographed_at_2b_and_2u_without_content_as_drawn_and_refused_at_2a() {
+    // At Level U the page's text lies under its picture, and each character states its own.
+    for target in [Target::Two(Level::B), Target::Two(Level::U)] {
+        assert_photographed(
             &an_unknown_intent(target),
             target,
             INTENT_OPERATOR,
             photographs_only(),
         );
     }
+    let target = Target::Two(Level::A);
+    assert_refused(
+        &an_unknown_intent(target),
+        target,
+        INTENT_OPERATOR,
+        photographs_only(),
+    );
 }
 
 /// ISO 19005-2 section 6.2.11.3.3, ISO 19005-4 section 6.2.10.3.3: an embedded `CMap` whose

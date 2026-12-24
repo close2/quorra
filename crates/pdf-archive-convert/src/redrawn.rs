@@ -563,25 +563,31 @@ impl Trials<'_, '_> {
     /// Whether the document converts with the fonts at `redrawn` redrawn and every other keeping
     /// its producer's program. One conversion is kept back for the output.
     fn stands(&mut self, redrawn: &[usize]) -> bool {
-        let Some(left) = self.left.checked_sub(1).filter(|left| *left > 0) else {
+        let decisions = self.run.decisions.for_a_trial();
+        let left = self.left.checked_sub(1).filter(|left| *left > 0);
+        let Some(left) = left.filter(|_| decisions.allow(1)) else {
             self.ended = Some(CONVERSIONS_SPENT);
             return false;
         };
         self.left = left;
+        let run = Run {
+            decisions,
+            ..self.run
+        };
         let Some(redrawn) = redrawn_file((self.document, self.source), self.drawn, redrawn) else {
             self.ended = Some(NO_SECOND_FILE);
             return false;
         };
         let sinks = MemorySinks::new();
         let mut report = Report::default();
-        let Ok(conversion) = over(self.run, &redrawn, &sinks, &mut report) else {
+        let Ok(conversion) = over(run, &redrawn, &sinks, &mut report) else {
             self.ended = Some(NOT_CONVERTED);
             return false;
         };
         self.stopped = stopped_at(&conversion);
         let pictured = conversion.photographed.len();
         let stands = !report.outputs.is_empty()
-            && carried(self.first, &conversion, self.asked)
+            && carried(self.run.plan, self.first, &conversion, self.asked)
             && self.pictured.is_none_or(|most| pictured <= most);
         if stands && self.pictured.is_none() {
             self.pictured = Some(pictured);
@@ -623,14 +629,17 @@ fn fewest(all: Vec<usize>, mut stands: impl FnMut(&[usize]) -> bool) -> Vec<usiz
 
 /// Whether `second` carries the document better than `first` did: every requirement `first`
 /// refused beside the fonts is answered, and where `first` would have photographed pages, fewer
-/// are, at no loss `first` did not take but the redrawing's own, which the caller granted.
-fn carried(first: &Conversion, second: &Conversion, asked: &Asked<'_>) -> bool {
+/// are, at no loss `first` did not take but the redrawing's own, which the caller granted, and
+/// what a row costs at a step its site names before the picture. The site names that step first
+/// because it keeps more (ADR 9870), so it is no price against the page's text.
+fn carried(plan: &ArchivePlan, first: &Conversion, second: &Conversion, asked: &Asked<'_>) -> bool {
     let Asked::Photographed(pages) = asked else {
         return true;
     };
     let photograph = [
         Loss::TextAsImage,
         Loss::PageAsImage,
+        Loss::PictureIncomplete,
         Loss::TaggingOfPhotographedPages,
         Loss::OptionalContentOfPhotographedPages,
     ];
@@ -640,9 +649,19 @@ fn carried(first: &Conversion, second: &Conversion, asked: &Asked<'_>) -> bool {
         .chain(first.losses().iter())
         .chain(photograph)
         .fold(Losses::default(), Losses::with);
+    let before_a_picture = second
+        .decided
+        .iter()
+        .filter(|decided| plan.pictures_at(decided.requirement))
+        .flat_map(|decided| match &decided.decision {
+            Decision::Authorised { losses, .. } => losses.iter().collect::<Vec<_>>(),
+            _ => Vec::new(),
+        })
+        .fold(Losses::default(), Losses::with);
     second.photographed.len() < pages.len()
         && second.losses().iter().all(|loss| {
             before.contains(loss)
+                || before_a_picture.contains(loss)
                 || matches!(loss, Loss::ProgramRedrawn | Loss::UnreadableProgram)
                 || READINGS.contains(&loss)
         })

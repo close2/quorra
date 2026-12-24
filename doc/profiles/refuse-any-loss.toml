@@ -30,6 +30,10 @@ default = "stop"
 # window drew (the loss `program-redrawn`, ADR 9901) the page would show and read the same, and the
 # producer's program and its hints would still be gone.
 
+# No page is kept as its picture here, so none is kept as an incomplete one (the loss
+# `picture-incomplete`, ADR 9980). The picture would keep how the page looks and its text, and lose its
+# shapes and whatever this viewer could not draw of it, so the document stops.
+
 # A damaged font program of a font no page shows text with (the loss `unshown-damaged-program`) stops
 # here: its removal draws nothing otherwise and takes the producer's bytes, which this profile keeps
 # or refuses over. No row states it, because a `stop` at the three font-format sites would also stop

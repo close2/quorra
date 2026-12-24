@@ -4566,13 +4566,14 @@ impl Rewriter<'_> {
     ) -> bool {
         let photographed =
             self.photographed_page(id, out, applied) | self.inherited_by_none(id, out);
+        let emptied = self.emptied_appearance(id, out);
         // Onto whatever content and resources the page keeps, the photograph's included.
         let relocated = self.relocate_onto_page(id, out, applied);
         // After both, so that the bracket goes round every mark the page now draws.
         let restated = self.restate_in_larger_units(id, out, applied);
         // Last, so that a dictionary an earlier step inserted — a page given the resources it
         // inherited — is searched too.
-        self.reference_direct_fonts(out, applied) | photographed | relocated | restated
+        self.reference_direct_fonts(out, applied) | photographed | emptied | relocated | restated
     }
 
     /// ISO 19005-4 section 6.2.10.8: an `/ActualText` holding a Private Use character, taken off
@@ -4696,6 +4697,28 @@ impl Rewriter<'_> {
             out.remove("StructParents");
         }
         count(applied, Rewrite::SubstituteFontProgram);
+        true
+    }
+
+    /// The appearance of an annotation whose marks are in its page's picture, written to draw
+    /// nothing (`super::fenced::staying`). Everything else the annotation states stays.
+    fn emptied_appearance(&self, id: ObjectId, out: &mut Dictionary) -> bool {
+        if !self.wants(Rewrite::SubstituteFontProgram) {
+            return false;
+        }
+        let Some((_, nothing)) = self
+            .substitutes
+            .and_then(|substitutes| substitutes.emptied.as_ref())
+            .filter(|(annotations, _)| annotations.contains(&id))
+        else {
+            return false;
+        };
+        let appearance = self.document.get_key(out, "AP");
+        let Some(appearance) = appearance.as_dict() else {
+            return false;
+        };
+        let emptied = super::fenced::staying::emptied(self.document, appearance, *nothing);
+        out.insert(Name::new(&b"AP"[..]), Object::Dictionary(emptied));
         true
     }
 

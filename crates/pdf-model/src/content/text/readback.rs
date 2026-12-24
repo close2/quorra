@@ -578,6 +578,9 @@ impl Interpreter<'_> {
             super::super::marked::tests::look_at(1);
             placed.span = range.clone();
         }
+        if let Some(ledger) = self.ledger {
+            ledger.borrow_mut().stated_from(since.text_layer);
+        }
         for (associated, _) in self.associated.iter_mut().skip(since.associated) {
             *associated = range.clone();
         }

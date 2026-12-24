@@ -25,6 +25,9 @@ name = "derive-attachments"
 sentence = "An attachment the target refuses becomes a PDF your program made, and the archive says so."
 default = "stop"
 
+# No page is kept as its picture here, so none is kept as an incomplete one (the loss
+# `picture-incomplete`, ADR 9980). This profile answers attachments alone, and a page's fault stops.
+
 # ---------------------------------------------------------------------------------------------
 # The two spellings of one rule. Part 2 states it in its clause 6.8; PDF/A-4's plain profile states
 # it in clause 6.9 under an identifier of its own, because 4f and 4e lift it. Naming both is how one

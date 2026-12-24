@@ -156,6 +156,7 @@ mod component_counts;
 mod config;
 mod content_edits;
 mod decision;
+mod decisions;
 mod default_gray;
 mod default_rgb;
 mod derived;
@@ -230,6 +231,7 @@ mod unreferenced;
 mod unshown_programs;
 mod xfdf;
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
 
@@ -269,9 +271,8 @@ pub use drawn_twice::{PageDrawnTwice, TransferEvidence, WithoutTheFunction};
 pub use fallback::Fallback;
 pub use fonts::{
     CjkPack, Collection, DOTS_PER_INCH, Described, FaceAuthority, Fitting, FixedGroup, FixedGroups,
-    LgcFace, LgcPack, MAX_GROUP_NAME_CHARS, MAX_GROUPS_NAMED, MAX_PHOTOGRAPHED_PAGES,
-    MAX_TEXT_CHARS, MetricRoute, PackFiles, PackGap, PhotographedPage, RestatedFont,
-    SubstitutedFont,
+    LgcFace, LgcPack, MAX_GROUP_NAME_CHARS, MAX_GROUPS_NAMED, MAX_MISSING_NAMED, MAX_TEXT_CHARS,
+    MetricRoute, PackFiles, PackGap, PhotographedPage, RestatedFont, SubstitutedFont,
 };
 pub use halftones::{
     PRESERVED_HALFTONE_NAME, PRESERVED_HALFTONE_ORIGIN, PRESERVED_THRESHOLD_SCREEN,
@@ -306,6 +307,8 @@ pub use external::{ExternalData, ExternalStream, external_stream_data};
 
 pub use attach::{AttachedFile, KeptAttachment, PRESERVED_AS_AN_ATTACHMENT};
 use decision::decide;
+use decisions::Decisions;
+use fonts::Pictures;
 use prepare::{
     DEFAULT_CMYK_ACTION, DEFAULT_CMYK_PARAMETERS, FlaglessAnnotations, HEADER_ACTION, Prepared,
     Provenance, SUBSTITUTED_FONTS_ACTION,
@@ -636,14 +639,17 @@ pub fn convert(
         *policy,
         budget,
     )?;
+    let taken = Cell::new(0);
     let run = Run {
         plan,
         at: 0,
         documents: &documents,
         budget,
+        decisions: Decisions::over(&taken),
         redrawn: None,
     };
-    let conversion = run_every_step(run, sinks, &mut report, Pass::Source)?;
+    let mut conversion = run_every_step(run, sinks, &mut report, Pass::Source)?;
+    conversion.decisions = taken.get();
     warn_of_the_losses_taken(plan, &conversion, &mut report);
     Ok(Converted { report, conversion })
 }
@@ -683,6 +689,8 @@ struct Run<'a> {
     documents: &'a [Document],
     /// The bounds it runs under.
     budget: &'a Budget,
+    /// How many times the document may still be decided, counted over everything it is tried as.
+    decisions: Decisions<'a>,
     /// The source with fonts written from the outlines the window drew, converted in its place
     /// ([`redrawn::instead`], ADR 9901).
     redrawn: Option<&'a redrawn::Redrawn>,
@@ -784,8 +792,10 @@ fn run_pass(
         at,
         documents,
         budget,
+        decisions,
         redrawn,
     } = run;
+    let pictures = Pictures::default();
     let document = documents.get(at).ok_or(Refusal::NoSuchSource {
         at: plan.source,
         count: documents.len(),
@@ -845,8 +855,9 @@ fn run_pass(
     let document = numbered.as_ref().unwrap_or(document);
     // More places than one check lists are answered in rounds, each round answering the ones
     // listed: the lists are read as whole here, and the output's check says what is left
-    // (`settle`, ADR 9856).
-    let in_rounds = pass != Pass::Once && input.names_more_than_it_lists();
+    // (`settle`, ADR 9856). So are the ones past what a check reads of a document's content.
+    let in_rounds = pass != Pass::Once
+        && (input.names_more_than_it_lists() || settle::the_survey_was_cut(&input.cuts));
     let input = if in_rounds {
         input.as_far_as_named()
     } else {
@@ -863,7 +874,7 @@ fn run_pass(
     // here as **data**. Nothing below starts a process; a request with no recorded result goes back
     // to the caller in `report.requested`, and the requirement it answers stays refused for this
     // pass with `Because::AwaitingTool`.
-    let remedies = Remedies::of(document, &input, plan, budget);
+    let remedies = Remedies::of(document, &input, plan, (budget, decisions));
     report.requested.clone_from(&remedies.pending);
     let derived_history = remedies::derived_history(&remedies.derived_report);
     let supplied_history = remedies::supplied_history(&remedies.supplied_report);
@@ -888,6 +899,7 @@ fn run_pass(
         // written without one was refused (`run_every_step`).
         pictured: left_failing,
         along: None,
+        pictures: Some(&pictures),
         departure: departure_history.as_deref(),
         derived: derived_history.as_deref(),
         supplied: supplied_history.as_deref(),
@@ -956,7 +968,7 @@ fn run_pass(
             &departed_ids,
             departures,
             false,
-            Provenance::default(),
+            &Provenance::default(),
             &Remedies::none(),
         );
         conversion.achieved = Some(Achieved {
@@ -979,10 +991,14 @@ fn run_pass(
         return Ok(conversion);
     }
     // Stage 2: one decision per failed requirement.
-    let decided_with = |provenance| {
+    let decided_with = |provenance: &Provenance<'_>| {
         with_the_pictures_last(
-            (plan, document),
-            |provenance: Provenance<'_>| {
+            (plan, document, &input, decisions),
+            |provenance: &Provenance<'_>| {
+                // A round's first decision is the rounds' own to bound (`settle`).
+                if pass != Pass::Round || !provenance.pictured.is_empty() {
+                    decisions.take();
+                }
                 decide_every_failure(
                     plan,
                     document,
@@ -999,7 +1015,7 @@ fn run_pass(
         )
     };
     let (mut conversion, version, prepared) =
-        with_a_packet_that_takes_the_history(decided_with, provenance, omit_identification);
+        with_a_packet_that_takes_the_history(decided_with, &provenance, omit_identification);
     // Fonts the decisions refuse, or would photograph a page for, are written from the outlines
     // the window drew, and the document is converted with them. Not again over a file already
     // written so, nor where the picture is being taken because nothing before it made a file.
@@ -1034,7 +1050,17 @@ fn run_pass(
             preservation.keeps_the_claim
         })
         .is_empty();
-    if (!provenance.stated.is_empty() || signatures_stated) && conversion.statement.is_none() {
+    let missing_stated = plan.authorised.picture_incomplete_stated
+        && conversion.proceeds()
+        && prepared.substitutes.as_ref().is_ok_and(|substitutes| {
+            substitutes
+                .photographed
+                .iter()
+                .any(|page| !page.missing.is_empty())
+        });
+    if (!provenance.stated.is_empty() || signatures_stated || missing_stated)
+        && conversion.statement.is_none()
+    {
         let because = prepared
             .preserved
             .as_ref()
@@ -1046,6 +1072,7 @@ fn run_pass(
             (!provenance.stated.unmapped.is_empty()).then_some("unmapped-structure-type"),
             (!provenance.stated.redrawn.is_empty()).then_some("program-redrawn"),
             signatures_stated.then_some("signature-assertion"),
+            missing_stated.then_some("picture-incomplete"),
         ]
         .into_iter()
         .flatten()
@@ -1125,7 +1152,7 @@ fn run_pass(
         omit_identification,
         sinks,
         (pass, in_rounds),
-        budget,
+        (budget, decisions),
     )?;
     match written {
         Written::Refused(declined) => {
@@ -1286,7 +1313,7 @@ fn decide_every_failure(
     departed_ids: &BTreeSet<&'static str>,
     departures: Vec<Departed>,
     omit_identification: bool,
-    provenance: Provenance<'_>,
+    provenance: &Provenance<'_>,
     remedies: &Remedies,
 ) -> (Conversion, Option<Version>, Prepared) {
     let mut conversion =
@@ -1456,16 +1483,16 @@ fn blended_beside_pictures(
 /// The decisions with the pages of `pictured` kept as pictures, and of every row those pictures
 /// leave unanswered in their turn, until none is added or [`MOST_TURNS`] is met.
 fn pictured_until_answered(
-    plan: &ArchivePlan,
-    decide: &impl Fn(Provenance<'_>) -> (Conversion, Option<Version>, Prepared),
-    provenance: Provenance<'_>,
+    (plan, decisions): (&ArchivePlan, Decisions<'_>),
+    decide: &impl Fn(&Provenance<'_>) -> (Conversion, Option<Version>, Prepared),
+    provenance: &Provenance<'_>,
     pictured: &mut Vec<&'static str>,
 ) -> (Conversion, Option<Version>, Prepared) {
     let mut turns = 0_usize;
     loop {
-        let last = decide(Provenance {
+        let last = decide(&Provenance {
             pictured,
-            ..provenance
+            ..*provenance
         });
         turns = turns.saturating_add(1);
         let more: Vec<&'static str> = rows_to_picture(plan, &last.0)
@@ -1473,7 +1500,7 @@ fn pictured_until_answered(
             .chain(blended_beside_pictures(plan, &last.0))
             .filter(|row| !pictured.contains(row))
             .collect();
-        if more.is_empty() || turns == MOST_TURNS {
+        if more.is_empty() || turns == MOST_TURNS || !decisions.allow(1) {
             return last;
         }
         pictured.extend(more);
@@ -1509,8 +1536,9 @@ fn pages_of(prepared: &Prepared, row: &str) -> usize {
 /// whoever else asked for the page. A document with one picture or one row has nothing to give back
 /// and is decided no further.
 fn with_the_fewest_pictures(
-    decide: &impl Fn(Provenance<'_>) -> (Conversion, Option<Version>, Prepared),
-    provenance: Provenance<'_>,
+    decisions: Decisions<'_>,
+    decide: &impl Fn(&Provenance<'_>) -> (Conversion, Option<Version>, Prepared),
+    provenance: &Provenance<'_>,
     last: (Conversion, Option<Version>, Prepared),
     pictured: &mut Vec<&'static str>,
 ) -> (Conversion, Option<Version>, Prepared) {
@@ -1543,15 +1571,15 @@ fn with_the_fewest_pictures(
         if held < 2 || rows.len() < 2 {
             break;
         }
-        if spent == MOST_GIVEN_BACK {
+        if spent == MOST_GIVEN_BACK || !decisions.allow(1) {
             unasked.push(row);
             continue;
         }
         spent = spent.saturating_add(1);
         let without: Vec<&'static str> = rows.iter().copied().filter(|kept| *kept != row).collect();
-        let fewer = decide(Provenance {
+        let fewer = decide(&Provenance {
             pictured: &without,
-            ..provenance
+            ..*provenance
         });
         if refused(&fewer.0).next().is_none()
             && pages(&fewer) <= held
@@ -1574,10 +1602,10 @@ fn with_the_fewest_pictures(
 
 /// How many rows are decided once more without their picture ([`with_the_fewest_pictures`]).
 ///
-/// Each decision prepares the document again and draws its pictures, up to
-/// [`fonts::MAX_PHOTOGRAPHED_PAGES`] pages, so asking every row a picture can answer would cost a
-/// hostile file of a few pages some seventy conversions. The rows on the most pages are the ones
-/// asked, and the report names the ones that were not.
+/// Each decision prepares the document again, so asking every row a picture can answer would cost a
+/// hostile file of a few pages some seventy preparations. The rows on the most pages are the ones
+/// asked, and the report names the ones that were not. The document's own count ([`Decisions`]) may
+/// be spent before this one is.
 const MOST_GIVEN_BACK: usize = 8;
 
 /// How many times rows the pictures themselves leave unanswered are given theirs in turn
@@ -1610,23 +1638,36 @@ fn refused(conversion: &Conversion) -> impl Iterator<Item = &'static str> {
 /// where their row does not name the picture, where every page's own steps kept them and every row
 /// is answered, or where the document holds none a picture can take.
 fn marks_to_take_along(
-    (plan, document): (&ArchivePlan, &Document),
+    (plan, document, input): (&ArchivePlan, &Document, &pdf_archive::Report),
     (conversion, _, prepared): &(Conversion, Option<Version>, Prepared),
 ) -> Option<fenced::TakenAlong> {
     let named = prepare::SUBTYPE_REQUIREMENTS
         .into_iter()
         .any(|site| plan.pictures_at(site));
     let of_the_marks = rows_of_the_marks(plan, conversion);
-    let rows_answered = of_the_marks.is_empty() && rows_to_picture(plan, conversion).is_empty();
-    if !named || (rows_answered && prepared.unplaced_marks.is_empty()) {
+    let left = rows_to_picture(plan, conversion);
+    let rows_answered = of_the_marks.is_empty() && left.is_empty();
+    if rows_answered && (!named || prepared.unplaced_marks.is_empty()) {
         return None;
     }
-    let shown = prepare::shown_and_removed(
-        document,
-        plan,
-        prepared.forbidden_annotations.as_ref().ok()?,
-        prepared.hidden_annotations.as_ref().ok(),
-    );
+    let removals = prepared.forbidden_annotations.as_ref().ok();
+    let mut shown = removals
+        .filter(|_| named)
+        .map_or_else(BTreeMap::new, |removals| {
+            prepare::shown_and_removed(
+                document,
+                plan,
+                removals,
+                prepared.hidden_annotations.as_ref().ok(),
+            )
+        });
+    // A row whose fault an appearance that stays holds is answered with that one's marks.
+    let removed = removals.map_or_else(BTreeSet::new, |removals| removals.at.clone());
+    let with_a_fault = fenced::staying::with_a_fault(document, input, &left, &removed);
+    let staying = with_a_fault.values().flatten().copied().collect();
+    for (page, held) in with_a_fault {
+        shown.entry(page).or_default().extend(held);
+    }
     // A picture answers for the marks it holds, so an annotation it leaves out asks for none.
     let unplaced: BTreeMap<_, _> = prepared
         .unplaced_marks
@@ -1639,6 +1680,7 @@ fn marks_to_take_along(
     }
     Some(fenced::TakenAlong {
         shown,
+        staying,
         unplaced,
         of_the_marks,
     })
@@ -1692,9 +1734,14 @@ fn with_what_came_before(
 /// Where a picture does not answer its row either, the first decisions stand, whose sentences say
 /// what the document holds, and the report adds why the picture could not be taken.
 fn with_the_pictures_last(
-    (plan, document): (&ArchivePlan, &Document),
-    decide: impl Fn(Provenance<'_>) -> (Conversion, Option<Version>, Prepared),
-    provenance: Provenance<'_>,
+    (plan, document, input, decisions): (
+        &ArchivePlan,
+        &Document,
+        &pdf_archive::Report,
+        Decisions<'_>,
+    ),
+    decide: impl Fn(&Provenance<'_>) -> (Conversion, Option<Version>, Prepared),
+    provenance: &Provenance<'_>,
 ) -> (Conversion, Option<Version>, Prepared) {
     let mut first = decide(provenance);
     let mut pictured = provenance.pictured.to_vec();
@@ -1704,14 +1751,14 @@ fn with_the_pictures_last(
         }
     }
     let kept_alone = (!pictured.is_empty())
-        .then(|| pictured_until_answered(plan, &decide, provenance, &mut pictured));
+        .then(|| pictured_until_answered((plan, decisions), &decide, provenance, &mut pictured));
     let unanswered = kept_alone
         .as_ref()
         .map_or_else(Vec::new, |last| rows_to_picture(plan, &last.0));
     // The annotations' marks are drawn into the picture only where it does not answer without them,
     // or where the step before it had no page to put them on.
     let before = kept_alone.as_ref().unwrap_or(&first);
-    if let Some(along) = marks_to_take_along((plan, document), before) {
+    if let Some(along) = marks_to_take_along((plan, document, input), before) {
         let mut pictured = pictured.clone();
         pictured.extend(
             along
@@ -1723,11 +1770,12 @@ fn with_the_pictures_last(
         pictured.extend(&along.of_the_marks);
         let provenance = Provenance {
             along: Some(&along),
-            ..provenance
+            ..*provenance
         };
-        let last = pictured_until_answered(plan, &decide, provenance, &mut pictured);
+        let last = pictured_until_answered((plan, decisions), &decide, &provenance, &mut pictured);
         if answers_more(&last, before) {
-            let mut last = with_the_fewest_pictures(&decide, provenance, last, &mut pictured);
+            let mut last =
+                with_the_fewest_pictures(decisions, &decide, &provenance, last, &mut pictured);
             let unanswered = rows_to_picture(plan, &last.0);
             let refused = why_no_picture(&last, unanswered);
             last.0.tried.extend(refused);
@@ -1738,7 +1786,7 @@ fn with_the_pictures_last(
         return first;
     };
     if unanswered.is_empty() {
-        let last = with_the_fewest_pictures(&decide, provenance, last, &mut pictured);
+        let last = with_the_fewest_pictures(decisions, &decide, provenance, last, &mut pictured);
         return with_what_came_before(last, &first.0, &pictured);
     }
     first.0.tried.extend(why_no_picture(&last, unanswered));
@@ -1757,8 +1805,7 @@ fn why_no_picture(
         .as_ref()
         .err()
         .map(Because::sentence)
-        .filter(|because| *because != prepare::NOT_ASKED_FOR)
-        .unwrap_or(fenced::NO_PAGE_TAKES_IT);
+        .filter(|because| *because != prepare::NOT_ASKED_FOR);
     unanswered
         .into_iter()
         .map(|site| {
@@ -1769,8 +1816,12 @@ fn why_no_picture(
             Tried {
                 site,
                 step: Some(config::PICTURE_PAGE),
-                because: unauthorised
-                    .map_or_else(|| because.to_owned(), |row| describe_decision(row, false)),
+                because: match (because, unauthorised) {
+                    // No picture was made, so what the row's own remedy costs is not why.
+                    (Some(because), _) => because.to_owned(),
+                    (None, Some(row)) => describe_decision(row, false),
+                    (None, None) => fenced::NO_PAGE_TAKES_IT.to_owned(),
+                },
             }
         })
         .collect()
@@ -1785,9 +1836,9 @@ fn why_no_picture(
 /// the producer's is kept or lost by those rows' own remedy (ADR 9854). The first decisions stand
 /// where the second gain nothing: a conversion that needs no entry keeps its packet, and one
 /// refused either way says what it said.
-fn with_a_packet_that_takes_the_history<'a>(
-    decide: impl Fn(Provenance<'a>) -> (Conversion, Option<Version>, Prepared),
-    provenance: Provenance<'a>,
+fn with_a_packet_that_takes_the_history(
+    decide: impl Fn(&Provenance<'_>) -> (Conversion, Option<Version>, Prepared),
+    provenance: &Provenance<'_>,
     omit_identification: bool,
 ) -> (Conversion, Option<Version>, Prepared) {
     let first = decide(provenance);
@@ -1802,9 +1853,9 @@ fn with_a_packet_that_takes_the_history<'a>(
     {
         return first;
     }
-    let second = decide(Provenance {
+    let second = decide(&Provenance {
         packet_takes_no_entry: true,
-        ..provenance
+        ..*provenance
     });
     if second.0.proceeds() || (!conversion.proceeds() && second.2.metadata.is_ok()) {
         second
@@ -1827,7 +1878,7 @@ fn prepared_after_the_stated_decisions(
     input: &pdf_archive::Report,
     departed_ids: &BTreeSet<&'static str>,
     omit_identification: bool,
-    provenance: Provenance<'_>,
+    provenance: &Provenance<'_>,
     remedies: &Remedies,
 ) -> Prepared {
     let prepare = |plan: &ArchivePlan, decided| {
@@ -1837,9 +1888,9 @@ fn prepared_after_the_stated_decisions(
             source,
             input,
             omit_identification,
-            Provenance {
+            &Provenance {
                 decided,
-                ..provenance
+                ..*provenance
             },
             remedies,
         )
@@ -3004,7 +3055,7 @@ enum Written {
 /// them because a second pass folds its own into the conversion (`settle`).
 fn settle_claim(
     document: &Document,
-    bytes: &[u8],
+    bytes: &pdf_syntax::FileBytes,
     conversion: &Conversion,
     rewrites: &BTreeSet<Rewrite>,
 ) -> Result<pdf_model::pdfua::Settlement, Refusal> {
@@ -3012,7 +3063,7 @@ fn settle_claim(
     let Some(claim) = Claim::of(document) else {
         return Ok(Settlement::Unclaimed);
     };
-    let output = Document::open(bytes.to_vec()).map_err(|error| {
+    let output = Document::open(bytes.clone()).map_err(|error| {
         Refusal::Assembly(format!(
             "the converted file could not be read back for its PDF/UA identification: {error}"
         ))
@@ -3080,7 +3131,7 @@ fn apply_the_decisions(
     omit_identification: bool,
     sinks: &dyn Sinks,
     (pass, in_rounds): (Pass, bool),
-    budget: &Budget,
+    (budget, decisions): (&Budget, Decisions<'_>),
 ) -> Result<Written, Refusal> {
     // Asked here for a document whose header already conformed, which is every document that
     // reaches this line without a `FileHeader` decision.
@@ -3647,9 +3698,13 @@ fn apply_the_decisions(
     }
     count_signature_places(conversion, &converted.applied.places);
 
-    let (mut output, mut achieved, mut findings) =
-        hold_the_output_to_the_target(document, &converted.bytes, input, plan.target)?;
+    // One buffer from here on, shared by whoever reads it and no longer than it is: a file of
+    // pictures is hundreds of mebibytes, and each copy of it is as many again in a confined worker.
     let mut bytes = converted.bytes;
+    bytes.shrink_to_fit();
+    let mut bytes = pdf_syntax::FileBytes::from(bytes);
+    let (mut output, mut achieved, mut findings) =
+        hold_the_output_to_the_target(document, bytes.clone(), input, plan.target)?;
     // **An output that would be refused is converted once more** where this conversion
     // constructed appearances, where the output fails a requirement the source met, or where it
     // still fails one whose places this pass changed: each is content no earlier pass judged
@@ -3667,8 +3722,14 @@ fn apply_the_decisions(
             || !achieved.regressions.is_empty()
             || changed_and_still_failed)
         && !stands_as_departed(&achieved, departed_ids, omit_identification)
-        && let Ok(second) =
-            settle::converted_again(plan, document, &bytes, input, Pass::Once, budget)
+        && let Ok(second) = settle::converted_again(
+            plan,
+            document,
+            &bytes,
+            input,
+            Pass::Once,
+            (budget, decisions),
+        )
         && stands_as_departed(&second.achieved, departed_ids, omit_identification)
     {
         settle::fold(conversion, second.conversion, settle::Joined::NewPlaces);
@@ -3681,31 +3742,44 @@ fn apply_the_decisions(
     let mut past_the_rounds = None;
     if pass == Pass::Source && in_rounds {
         let mut rounds = settle::Rounds::new();
+        let mut reads_further = false;
         while !stands_as_departed(&achieved, departed_ids, omit_identification) {
-            let next = rounds.admit(bytes.len(), findings).map_err(|bound| {
-                format!(
-                    "the source fails at more places than one check lists \
-                     (pdf_archive::MAX_NAMED, 4096), so its output was converted again for the \
-                     rest, and {bound}"
-                )
-            });
+            let next = rounds
+                .admit(bytes.len(), findings, reads_further)
+                .map_err(|bound| {
+                    format!(
+                        "the source fails at more places than one check lists \
+                     (pdf_archive::MAX_NAMED, 4096) or holds more content than one check reads, so \
+                     its output was converted again for the rest, and {bound}"
+                    )
+                });
             let second = next.and_then(|()| {
-                settle::converted_again(plan, document, &bytes, input, Pass::Round, budget).map_err(
-                    |declined| {
-                        declined.map_or_else(
-                            || "a later round over its own output could not be made".to_owned(),
-                            |declined| {
-                                format!(
-                                    "a later round over its own output is refused at {}: {}",
-                                    declined.subject, declined.detail
-                                )
-                            },
-                        )
-                    },
+                settle::converted_again(
+                    plan,
+                    document,
+                    &bytes,
+                    input,
+                    Pass::Round,
+                    (budget, decisions),
                 )
+                .map_err(|declined| {
+                    declined.map_or_else(
+                        || "a later round over its own output could not be made".to_owned(),
+                        |declined| {
+                            format!(
+                                "a later round over its own output is refused at {}: {}",
+                                declined.subject, declined.detail
+                            )
+                        },
+                    )
+                })
             });
             match second {
                 Ok(second) => {
+                    // A page kept as its picture is content the next check need not read, so it
+                    // reads as much further, and finds as many new places there.
+                    reads_further = !second.conversion.photographed.is_empty()
+                        && settle::the_survey_was_cut(&second.achieved.cuts);
                     settle::fold(conversion, second.conversion, settle::Joined::PlacesLeft);
                     bytes = second.bytes;
                     output = second.output;
@@ -3755,7 +3829,9 @@ fn apply_the_decisions(
         name: expanded.name.clone(),
         error,
     };
-    writer.write_all(&bytes).map_err(sank)?;
+    writer
+        .write_all(&bytes.read(0..bytes.len()))
+        .map_err(sank)?;
     writer.flush().map_err(sank)?;
     drop(writer);
 
@@ -4249,11 +4325,11 @@ fn declined_undecrypted(
 /// ([`unjudged::writings`], ADR 5677).
 fn hold_the_output_to_the_target(
     source: &Document,
-    bytes: &[u8],
+    bytes: pdf_syntax::FileBytes,
     input: &pdf_archive::Report,
     target: Target,
 ) -> Result<(Document, Achieved, usize), Refusal> {
-    let output = Document::open(bytes.to_vec()).map_err(|error| {
+    let output = Document::open(bytes).map_err(|error| {
         Refusal::Assembly(format!("the converted document does not re-open: {error}"))
     })?;
     let held = pdf_archive::check(&output, target);
@@ -4569,7 +4645,7 @@ mod tests {
             "the source defines the name it invokes"
         );
         let (_, achieved, _) =
-            hold_the_output_to_the_target(&source, &invoking_x0(""), &input, target)
+            hold_the_output_to_the_target(&source, invoking_x0("").into(), &input, target)
                 .expect("the output re-opens");
         assert!(!achieved.conforms);
         assert!(achieved.still_failing.contains(&named), "{achieved:?}");

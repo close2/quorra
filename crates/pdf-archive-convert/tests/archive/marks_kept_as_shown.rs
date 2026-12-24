@@ -264,9 +264,8 @@ fn marks_no_page_can_be_appended_for_are_drawn_into_the_picture_of_their_page() 
 /// Two pages of a document no page can be appended to. The first shows a Square that stays (object
 /// 8), a Sound listed after it over the same rectangle (object 9) and, where `beside`, a second
 /// Sound clear of both (object 10); the second page (object 6) shows a Sound alone (object 7). The
-/// second page's content saves the graphics state to the 28 levels ISO 19005-2 section 6.1.13 allows
-/// and leaves none for the pair that would go round it, so no marks go into it, and where `tagged` none
-/// go into the first's either.
+/// second page's `/Contents` is an array one part of which is no reference, so no marks go into it at
+/// either part of the standard, and where `tagged` none go into the first's either.
 fn marks_no_picture_holds_beside_marks_one_does(
     target: Target,
     tagged: bool,
@@ -280,7 +279,9 @@ fn marks_no_picture_holds_beside_marks_one_does(
         format!("<< /Type /Annot /Subtype /{subtype} /Rect [{rect}] /F 4 /AP << /N 11 0 R >> >>")
     };
     let second = if beside { " 10 0 R" } else { "" };
-    let nested = format!("{}{BLUE_SQUARE}{}", "q ".repeat(28), " Q".repeat(28));
+    // An array one of whose parts is stated in its place, which neither part of the standard asks to
+    // be mended and which no stream can be put before and after.
+    let nested = BLUE_SQUARE;
     Conforming {
         catalog: if tagged {
             "/PageLabels << /Nums 7 >> /MarkInfo << /Marked true >> /StructTreeRoot << /Type \
@@ -291,7 +292,7 @@ fn marks_no_picture_holds_beside_marks_one_does(
         .to_owned(),
         page: format!("/Annots [8 0 R 9 0 R{second}]"),
         objects: vec![
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << >> /Contents 12 0 R \
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << >> /Contents [12 0 R null] \
              /Annots [7 0 R] >>"
                 .to_owned(),
             marked("Sound", "20 30 60 70"),
@@ -364,6 +365,33 @@ fn a_page_whose_marks_no_picture_holds_is_not_kept_as_one() {
                     "{profile} {target}: {covered}"
                 );
             }
+        }
+    }
+}
+
+/// ISO 19005-2 section 6.1.13 holds a file to 28 nested graphics states and ISO 19005-4 states no
+/// such limit, so the bracket round a page's content that already nests 28 is refused for part 2
+/// alone: at part 4 the marks go into the page and it stays text (ADR 9982).
+#[test]
+fn a_limit_part_two_states_sends_no_marks_away_at_part_four() {
+    for (target, in_the_page) in [(TARGETS[0], false), (TARGETS[1], true)] {
+        let content = format!("{}{BLUE_SQUARE}{}", "q ".repeat(28), " Q".repeat(28));
+        let source = a_sound_drawn_by(target, RED, "", &content);
+        for profile in &PROFILES[..2] {
+            let (report, output) = convert_with_plan(&source, &shipped(profile, target));
+            let text = conversion(&report).render();
+            let output = output.unwrap_or_else(|| panic!("{text}"));
+            assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+            assert_eq!(conversion(&report).photographed, [], "{text}");
+            let placed: Vec<&str> = conversion(&report)
+                .preserved
+                .iter()
+                .map(|kept| kept.placement)
+                .collect();
+            assert_eq!(placed.len(), 1, "{text}");
+            let document = Document::open(output).expect("it opens");
+            let pages = pdf_model::Pages::new(&document).every().len();
+            assert_eq!(pages == 1, in_the_page, "{profile} {target}: {text}");
         }
     }
 }

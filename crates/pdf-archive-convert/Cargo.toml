@@ -28,6 +28,8 @@ pdf-render.workspace = true
 pdf-syntax.workspace = true
 render-cpu.workspace = true
 png.workspace = true
+# The parts of a large page's picture are drawn several at a time (ADR 9978).
+rayon.workspace = true
 # The descriptor a standard font stated by name alone is given (ADR 2146) is read off the shipped
 # face's own program — its bounding box, italic angle, stem and the extents its outlines reach —
 # through the one font reader this tree already holds under `pdf-font`, rather than a second.
@@ -49,8 +51,6 @@ pdf-jpx-write.workspace = true
 # `tests/pdf_ua_claim.rs` shares its walk with `pdf-transform`'s, which holds what it declines by
 # name through this crate.
 gate-ratchet.workspace = true
-# The corpus walk runs each input on a thread of its own, sized by the pool (`tests/archive_corpus.rs`).
-rayon.workspace = true
 # `tests/encrypted_sources.rs` writes an RC4 source by §7.6.4's algorithms, which the serializer
 # does not write (it writes `/R` 6 only), so the test holds the two primitives those algorithms
 # name — the same crates `pdf-syntax`'s reader and its encryption fixtures take.

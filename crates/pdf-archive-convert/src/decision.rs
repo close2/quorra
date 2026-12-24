@@ -461,7 +461,7 @@ pub enum Loss {
     ///
     /// No face can be keyed to such a font, because the per-CID correspondence §9.7.4.2 makes the
     /// missing program's is what is missing; the window draws those marks blank (ADR 0270), and so
-    /// does the photograph. What is lost is the page as content — its vector marks, its text in
+    /// does the photograph. What is lost is the page as content — its vector marks, its letters in
     /// every other font, its resolution independence — and **nothing a reader could extract**: the
     /// owner's gate admits only a page whose readback names no character (`doc/questions/A570`,
     /// `doc/adr/2394`), so both shipped profiles carry it.
@@ -473,10 +473,9 @@ pub enum Loss {
     ///
     /// The wider gate of [`Self::TextAsImage`], and a loss of its own because what it takes is
     /// different in kind: the narrow gate admits only a page with nothing a reader could extract,
-    /// and this one turns a page's extractable text into pixels. It is the last resort of
-    /// `doc/profiles/README.md`, granted by `at-least-a-scan` (`doc/questions/A694`,
-    /// `doc/adr/2516`). The text each such page held is named in the report and in the file's
-    /// history.
+    /// and this one turns letters a reader could into pixels, with the text itself laid invisible
+    /// under them (`doc/adr/9981`). It is the last resort of `doc/profiles/README.md`
+    /// (`doc/questions/A694`, `doc/adr/2516`).
     PageAsImage,
     /// ISO 32000-2 section 14.7.5's content items: where a photographed page belongs to a document
     /// that states a structure tree, the tree's leaves that name the page — the marked-content
@@ -782,11 +781,18 @@ pub enum Loss {
     /// The page shows what the window showed. What is lost is the producer's drawing: the shapes
     /// are another face's, and where the file held a program, damaged as it was, that goes too.
     StandInOutlines,
+    /// A page kept as its picture asks for a mark this reader could not draw, so the picture does
+    /// not show it (ADR 9980). Taken beside [`Self::PageAsImage`] or [`Self::TextAsImage`],
+    /// whichever row asked for the picture.
+    ///
+    /// The window does not show it either. What is lost is what another reader may have drawn
+    /// there: it goes with the page's content.
+    PictureIncomplete,
 }
 
 impl Loss {
     /// Every loss this converter knows how to ask about.
-    pub const ALL: [Self; 58] = [
+    pub const ALL: [Self; 59] = [
         Self::ImageSmoothing,
         Self::MetadataProperty,
         Self::MetadataPacket,
@@ -844,6 +850,7 @@ impl Loss {
         Self::UnshownDamagedProgram,
         Self::DestinationProfileReplaced,
         Self::ProgramRedrawn,
+        Self::PictureIncomplete,
         Self::StandInOutlines,
     ];
 
@@ -908,6 +915,7 @@ impl Loss {
             Self::UnshownDamagedProgram => "unshown-damaged-program",
             Self::DestinationProfileReplaced => "destination-profile-replaced",
             Self::ProgramRedrawn => "program-redrawn",
+            Self::PictureIncomplete => "picture-incomplete",
             Self::StandInOutlines => "stand-in-outlines",
         }
     }
@@ -1138,17 +1146,17 @@ impl Loss {
                  viewer's window draws it, the marks of that font blank as the window leaves them: \
                  the graphics, the images and every other mark survive as pixels rather than as \
                  content. Only a page whose text no reader can extract is photographed, so no \
-                 extractable text is lost. Name the producer's program with --font to keep the \
+                 letter anybody could copy becomes a picture. Name the producer's program with --font to keep the \
                  page as content instead"
             }
             Self::PageAsImage => {
                 "a page showing a font the file does not embed and no route of this program can \
                  carry, or holding a fault of its content stream that the target refuses, is \
-                 replaced by a photograph of itself as this viewer's window draws it, whatever \
-                 text it also shows: the graphics, the images and every mark the window draws \
-                 survive as pixels rather than as content, and the text the page held can no \
-                 longer be selected or searched. The text of each such page is named in the \
-                 report, and the other pages keep theirs"
+                 replaced by a photograph of itself as this viewer's window draws it: the letters, \
+                 the graphics and the images survive as pixels rather than as shapes. The page's \
+                 text lies at its place under the photograph, invisible, to be searched, copied \
+                 and read aloud, but for a character the file gives no Unicode value, which the \
+                 report counts. The other pages are untouched"
             }
             Self::TaggingOfPhotographedPages => {
                 "the structure tree's leaves that name a photographed page are taken out of the \
@@ -1349,6 +1357,12 @@ impl Loss {
                  program is gone, with its hinting - which fits a glyph to a coarse pixel grid and \
                  never decides its outline - and with every glyph no page shows, and the report \
                  and the file's history name each font"
+            }
+            Self::PictureIncomplete => {
+                "a page kept as its picture asks for something this viewer could not draw - an \
+                 image behind a filter it does not run, a drawing past a bound it sets - and the \
+                 picture leaves it out as the window does; what is missing is gone from the page, \
+                 and the report and the file's history name it"
             }
             Self::StandInOutlines => {
                 "a font whose own program is absent or cannot be read is written from the outlines \
@@ -1586,6 +1600,11 @@ pub struct Authorisations {
     pub unshown_damaged_program: bool,
     /// Whether [`Loss::DestinationProfileReplaced`] was authorised.
     pub destination_profile_replaced: bool,
+    /// Whether [`Loss::PictureIncomplete`] was authorised.
+    pub picture_incomplete: bool,
+    /// Whether [`Loss::PictureIncomplete`], where it is taken, is also stated on the appended page
+    /// (`[profile] picture-incomplete = "append-statement"`, ADR 9980).
+    pub picture_incomplete_stated: bool,
     /// Whether [`Loss::ProgramRedrawn`] was authorised.
     pub program_redrawn: bool,
     /// Whether [`Loss::ProgramRedrawn`], where it is taken, is also stated on the appended page
@@ -1658,6 +1677,7 @@ impl Authorisations {
             Loss::UnshownDamagedProgram => self.unshown_damaged_program,
             Loss::DestinationProfileReplaced => self.destination_profile_replaced,
             Loss::ProgramRedrawn => self.program_redrawn,
+            Loss::PictureIncomplete => self.picture_incomplete,
             Loss::StandInOutlines => self.stand_in_outlines,
         }
     }
@@ -1745,6 +1765,7 @@ impl Authorisations {
             Loss::UnshownDamagedProgram => self.unshown_damaged_program = true,
             Loss::DestinationProfileReplaced => self.destination_profile_replaced = true,
             Loss::ProgramRedrawn => self.program_redrawn = true,
+            Loss::PictureIncomplete => self.picture_incomplete = true,
             Loss::StandInOutlines => self.stand_in_outlines = true,
         }
     }

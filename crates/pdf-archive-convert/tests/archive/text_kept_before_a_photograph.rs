@@ -174,7 +174,8 @@ fn only_the_page_no_rewrite_reaches_is_photographed() {
             .map(|page| page.page)
             .collect();
         assert_eq!(photographed, [2], "{target}");
-        assert_eq!(texts(&output), ["Hello", ""], "{target}");
+        // The photographed page's lies under its picture.
+        assert_eq!(texts(&output), ["Hello", "Hello"], "{target}");
         assert!(
             states(&decoded_contents(&output), b"/F /FlateDecode"),
             "{target}"

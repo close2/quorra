@@ -64,6 +64,10 @@ unmapped-structure-type = "append-statement"
 # this profile stops for it as it does for every other face's shapes (ADR 9922). So it does for a
 # width, a map or a choice of glyph the file does not state and this viewer made.
 program-redrawn = "append-statement"
+# No page is kept as its picture here, so none is kept as an incomplete one (the loss
+# `picture-incomplete`, ADR 9980). A picture keeps the page's text under it and turns its shapes into
+# pixels, and one that lacks a part this viewer could not draw loses what that part held, which is
+# data: the document stops.
 
 [site."embedded-files/embedded-file-is-itself-pdfa"]
 remedy = "preserve"

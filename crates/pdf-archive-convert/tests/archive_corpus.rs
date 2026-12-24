@@ -441,6 +441,26 @@ fn written_for(held: &Document, redrawn: &[RedrawnFont]) -> BTreeSet<u32> {
         .collect()
 }
 
+/// The fonts that hold the text laid invisible under a page's picture (ADR 9981), by the name their
+/// descriptor carries.
+fn under_a_picture(held: &Document) -> BTreeSet<u32> {
+    held.xref()
+        .object_numbers()
+        .filter(|&number| {
+            let object = held.get(pdf_syntax::ObjectId::new(number, 0));
+            object.as_dict().is_some_and(|dict| {
+                held.get_key(dict, "FontDescriptor")
+                    .as_dict()
+                    .is_some_and(|descriptor| {
+                        held.get_key(descriptor, "FontName")
+                            .as_name()
+                            .is_some_and(|name| name.as_bytes() == b"TextUnderThePicture")
+                    })
+            })
+        })
+        .collect()
+}
+
 /// Property 3 for one converted document: every width the source states is still stated, and
 /// the only additions are the `/Widths` of fonts the report says were given a descriptor.
 fn no_width_is_rewritten(kept: &[u8], output: Vec<u8>, report: &Converted, path: &Path) {
@@ -477,7 +497,12 @@ fn no_width_is_rewritten(kept: &[u8], output: Vec<u8>, report: &Converted, path:
         fonts.iter().filter_map(|font| font.object).collect();
     let reached = (!photographed.is_empty() || !removed.is_empty() || !redrawn.is_empty())
         .then(|| reached_after_photographing(&source, &photographed, &removed, &redrawn));
-    let written = written_for(&held, fonts);
+    let mut written = written_for(&held, fonts);
+    // A picture's text lies in a font of its own, whose widths place each character where the
+    // page showed it and move nothing the source wrote.
+    if !photographed.is_empty() {
+        written.extend(under_a_picture(&held));
+    }
     let beside: BTreeSet<u32> = held
         .xref()
         .object_numbers()

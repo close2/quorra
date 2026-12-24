@@ -430,16 +430,20 @@ rebuilt document to decide over (ADR 9135).
    otherwise every decision is taken again with a fresh packet in the producer's place, which stands
    only where the profile's own answer for a packet that cannot be kept lets it (ADR 9854). And where the profile answered the row's own site `stop`, a loss accepted for the
    whole document is unauthorised here (`as_the_site_was_answered`, ADR 9554). **Then the pictures**:
-   `with_the_pictures_last` takes the decisions with no picture first. Where a row does not proceed
-   and its own site ends in `picture:page`, `pictured_until_answered` takes them again with that
-   row's pages photographed, and again for each row those pictures leave unanswered, and
-   `with_the_fewest_pictures` gives back each picture another row's made needless, the row on the
-   most pages asked first. Each asking is a preparation of its own, so both are bounded, and the
-   report names the rows that kept their pictures unasked (`MOST_GIVEN_BACK`, `MOST_TURNS`, ADR 9923).
-   A picture draws
-   the marks of a forbidden annotation too where the page could not be kept without them, or where
-   no appended page could be written to carry them (`marks_to_take_along`, ADR 9871). What was
-   tried and why it did not answer goes into the report (`report.rs::Tried`, ADR 9870). A document no
+   `with_the_pictures_last` takes the decisions with no picture first. Where a row does not proceed and
+   its own site ends in `picture:page`, `pictured_until_answered` takes them again with that row's pages
+   photographed, and again for each row those pictures leave unanswered, and `with_the_fewest_pictures`
+   gives back each picture another row's made needless, the row on the most pages asked first. Each asking
+   is a preparation of its own, so both are bounded, and the report names the rows that kept their pictures
+   unasked (`MOST_GIVEN_BACK`, `MOST_TURNS`, ADR 9923). Each page
+   is drawn once and kept compressed (`crates/pdf-archive-convert/src/fonts/photographed/pictures.rs`),
+   a large one in several pictures that meet, and its text is laid under it, invisible
+   (`crates/pdf-archive-convert/src/fonts/photographed/text_layer.rs`, ADRs 9977, 9978, 9981). All these
+   decisions, and those of the search for fonts, draw on one count
+   (`crates/pdf-archive-convert/src/decisions.rs`, ADR 9983). A picture draws the marks of a forbidden
+   annotation too where the page could not be kept without them, or where no appended page could be
+   written to carry them (`marks_to_take_along`, ADR 9871). What was tried and why it did not answer
+   goes into the report (`report.rs::Tried`, ADR 9870). A document no
    row of which wants a picture takes its decisions once. The three tables are per-family slices under `crates/pdf-archive-convert/src/decision/`;
    `REMEDIES` and `WRITER_EMITS` are concatenated into one array each, and the refused-by-name rows
    are read through the slices, because a `Because` can carry the error behind it and so is not

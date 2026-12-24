@@ -11,11 +11,16 @@ const TRANSFER: &str = "graphics/no-transfer-function-in-a-graphics-state";
 /// colour (ISO 32000-2 §10.5), the first holding a Sound of the layer object 9 whose appearance
 /// holds an operator no standard defines where `sound`.
 fn inverted(target: Target, pages: usize, sound: bool) -> Vec<u8> {
-    inverted_beside(target, pages, sound, "")
+    inverted_beside(target, (pages, sound), "", b"")
 }
 
-/// [`inverted`], the first page stating the entries `beside` too.
-fn inverted_beside(target: Target, pages: usize, sound: bool, beside: &str) -> Vec<u8> {
+/// [`inverted`], the first page stating the entries `beside` too and every page painting `then`.
+fn inverted_beside(
+    target: Target,
+    (pages, sound): (usize, bool),
+    beside: &str,
+    then: &[u8],
+) -> Vec<u8> {
     let resources = "/ExtGState << /G1 7 0 R >>";
     let first_page = 10_usize;
     let appearance = first_page.saturating_add(pages).saturating_sub(1);
@@ -45,7 +50,10 @@ fn inverted_beside(target: Target, pages: usize, sound: bool, beside: &str) -> V
             "/Type /XObject /Subtype /Form /BBox [0 0 40 40]",
             b"1 0 0 rg 0 0 40 40 re f 1 2 zz",
         )],
-        contents: Some((String::new(), b"/G1 gs 0 0 1 rg 10 10 50 50 re f".to_vec())),
+        contents: Some((
+            String::new(),
+            [b"/G1 gs 0 0 1 rg 10 10 50 50 re f ".as_slice(), then].concat(),
+        )),
         ..match target {
             Target::Two(_) => Conforming::part_two(),
             Target::Four(_) => Conforming::default(),
@@ -83,14 +91,18 @@ fn a_layer_an_annotation_drawn_into_the_picture_stands_in_is_named() {
     }
 }
 
-/// A picture is taken of at most 32 pages, so a fault on 33 is refused; the marks a picture was tried
-/// for change nothing of what the report says of that row: which step failed and why, and never that
-/// its page was kept as a picture.
+/// Where a picture that lacks a part is not accepted, a page holding an image nobody decodes is
+/// refused;
+/// the marks a picture was tried for change nothing of what the report says of that row: which step
+/// failed and why, and never that its page was kept as a picture.
 #[test]
 fn a_row_no_picture_answered_says_why_and_not_that_its_page_is_one() {
     for target in TARGETS {
-        let source = inverted(target, 33, true);
-        let (report, output) = convert_with_plan(&source, &shipped("at-least-a-scan", target));
+        let image = b"q 9 0 0 9 0 0 cm BI /W 2 /H 2 /CS /G /BPC 8 /F /Frobnicate ID abcd EI Q";
+        let source = inverted_beside(target, (1, true), "", image);
+        let mut plan = shipped("at-least-a-scan", target);
+        plan.authorised.picture_incomplete = false;
+        let (report, output) = convert_with_plan(&source, &plan);
         let text = conversion(&report).render();
         assert!(output.is_none(), "{text}");
         assert!(conversion(&report).photographed.is_empty(), "{text}");
@@ -101,8 +113,10 @@ fn a_row_no_picture_answered_says_why_and_not_that_its_page_is_one() {
             .collect();
         assert!(said.iter().all(|tried| tried.step.is_some()), "{text}");
         assert!(
-            said.iter()
-                .any(|tried| tried.step == Some("picture:page") && tried.because.contains("32")),
+            said.iter().any(|tried| tried.step == Some("picture:page")
+                && tried
+                    .because
+                    .contains("unless picture-incomplete is authorised")),
             "{text}"
         );
     }
@@ -115,7 +129,7 @@ fn a_row_no_picture_answered_says_why_and_not_that_its_page_is_one() {
 fn a_row_the_picture_of_the_marks_leaves_is_given_the_reason() {
     const INTEGERS: &str = "implementation-limits/integer-values";
     let target = Target::Two(Level::B);
-    let source = inverted_beside(target, 1, true, "/Private 99999999999");
+    let source = inverted_beside(target, (1, true), "/Private 99999999999", b"");
     let (report, output) = convert_with_plan(&source, &shipped("at-least-a-scan", target));
     let text = conversion(&report).render();
     assert!(output.is_none(), "{text}");

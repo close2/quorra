@@ -44,6 +44,13 @@ unmapped-structure-type = "discard"
 # (ADR 9921). An outline that is a stand-in face's is the loss `stand-in-outlines` of the row
 # "fonts/font-programs-embedded" below, which its `discard` takes (ADR 9922).
 program-redrawn = "discard"
+# A page kept as its picture (`picture:page` below) that this viewer cannot draw whole: an image packed
+# by a filter no reader of the standard decodes, a font no face stands for, a damaged shading. The
+# answers, by what each costs: refuse the document, which keeps no page of it; or take the picture of
+# what is drawn, with every part that is missing named in the report and in xmpMM:History, the loss
+# `picture-incomplete` (ADR 9980). This profile takes the picture: a scan of the page would
+# show no more. It is no site's key, because one page is drawn once whichever row failed.
+picture-incomplete = "discard"
 # A PDF 2.0 source's associated files - /AF in the catalog or a structure element, /AFRelationship
 # and /Thumb in a file specification - are kept byte for byte when the file is written at PDF/A-2,
 # the loss `associated-file-relationship` (doc/questions/A2332, ADR 7029): what goes is a PDF 1.7
@@ -113,17 +120,26 @@ remedy = "discard"
 # fault is on as the picture this viewer draws of it, and only where no step before it answered the
 # document. The picture shows what the window showed, and it loses:
 #
-#   - the page's text as text: it can no longer be searched, copied or read aloud, though the report
-#     and the file's history hold it (`text-as-image`, `page-as-image`);
-#   - its lines and curves as shapes: magnified, or printed large, they show the picture's pixels;
+#   - its letters, lines and curves as shapes: magnified, or printed large, they show the picture's
+#     pixels, 300 to the inch (`text-as-image`, `page-as-image`). The text itself stays: each
+#     character the producer wrote lies at its place under the picture, invisible, to be searched,
+#     copied and read aloud (ADR 9981). A character the file gives no Unicode value for is not there
+#     to be read, and nothing guesses it: the report counts them;
 #   - in a tagged document, the structure tree's leaves on that page (`tagging-of-photographed-pages`,
 #     A707); in a layered one, the choice of layers there, each kept as this viewer shows it
 #     (`optional-content-of-photographed-pages`, A717).
 #
 # Every other page is untouched, and annotations stay annotations. It is last because each step before
-# it keeps the page's text. It is offered at 2b, 4, 4f and 4e; 2u and 2a ask every character shown to
-# have a Unicode value, so there the step is passed over and the site stops. Each site below that names
-# it says what a picture answers there (ADR 9870).
+# it keeps the page as the producer wrote it. It is offered at every target but 2a, which asks for
+# the structure of the text too. 2u asks a Unicode value of every character, so a page with one that
+# has none stops there, and the report says that 2b would convert it (ADR 9870, ADR 9981). Each site
+# below that names it says what a picture answers there.
+#
+# No number of pages and no size stops it. A page past what one image should hold is kept in several
+# that meet without a seam (ADR 9978). What is lowered is sharpness, and only where the pictures of
+# one document would together pass 17 thousand million pixels or 512 MiB: the largest are then drawn
+# at fewer dots to the inch until all fit, and the report and xmpMM:History state each page's
+# (ADR 9979). The other answer is to refuse the document, or to write a file few programs open.
 # ---------------------------------------------------------------------------------------------
 
 # ---------------------------------------------------------------------------------------------
@@ -683,8 +699,8 @@ remedy = "discard"
 # The last step is the picture of the page: `text-as-image` for the page of an Adobe-Identity font no
 # reader can name (A570, doc/adr/2394) and `page-as-image` for any page that shows a font no route can
 # carry (A694 item 1, doc/adr/2516). What it loses is what the head of this file says; here it loses
-# most, because the page's text goes for a font's sake. It is last because every route before it keeps
-# the text.
+# most, because the text of the font no route can carry often names no character either. It is last
+# because every route before it keeps the text as text.
 #
 # A font whose program this viewer could not read is embedded from the substitute face the window
 # draws it from, and takes the route of a font naming no program (doc/adr/2870); one for which the
@@ -779,7 +795,7 @@ try = ["discard", "picture:page"]    # the image as it is drawn
 # The page's picture where nothing else is built. A fault at these sites is repaired where the repair
 # loses nothing, whatever this file says; where it is not, the page is kept as its picture rather than
 # the document refused. The picture answers a fault the page's own content or resources hold. A fault
-# in an object more pages use makes every one of them a picture, up to 32 of a document, and what each
+# in an object more pages use makes every one of them a picture, however many, and what each
 # loses is what the head of this file says. It stands alone
 # because no other mitigation of the site is built; one that is comes before it (ADR 9870).
 # ---------------------------------------------------------------------------------------------
@@ -993,9 +1009,9 @@ try = ["picture:page"]
 # What still stops a document here. None of it is wanted: each has a mitigation that is not built, or
 # one an operator can name.
 #
-#   a site answered `picture:page` where no picture can be taken: at 2u and 2a, which ask for text;
-#                                  where more than 32 pages hold the fault; and where a page is too
-#                                  large to draw. The refusal says which
+#   a site answered `picture:page` where no picture can be taken: at 2a, which asks for structure,
+#                                  and at 2u where a character has no Unicode value. The refusal
+#                                  says which, and which level would convert the document
 #   forms/no-xfa-key               a dynamic form, whose real pages nothing here lays out yet
 #   file-structure/no-encryption   a document whose password was not given
 #   annotations/three-dimensional-stream-format, and every site this file does not name

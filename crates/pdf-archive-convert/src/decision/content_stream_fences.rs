@@ -188,8 +188,9 @@ const CONTENT_STREAM_IS_THE_PRODUCERS: &str = "this requirement is failed by byt
      table defines taken out with its operands inside a BX/EX compatibility section, where \
      §7.8.2 has every reader ignore both (doc/adr/8302); and an inline image's LZWDecode data \
      written as FlateDecode inside its BI … EI, the decoded bytes the same (doc/adr/8453) — and none of them answers these bytes. A profile granting page-as-image photographs the \
-     page at PDF/A-2b and PDF/A-4, which leaves the stream out of the output (doc/questions/A1176); \
-     PDF/A-2u and PDF/A-2a keep this refusal, because a photograph's page has no text";
+     page, which leaves the stream out of the output (doc/questions/A1176), at every target but \
+     PDF/A-2a, which asks for the structure of what a page shows, and at PDF/A-2u only where every \
+     character shown has a Unicode value (doc/adr/9981)";
 
 /// Why an operator the base standard does not define stays where nothing granted the loss its one
 /// write takes: whether the operators are runs is surveyed only for a conversion that may write
@@ -201,9 +202,10 @@ const RUN_NOT_GRANTED: &str = "a content stream of this file holds an operator I
      content-as-drawn, or a profile granting it, writes that number in its place (doc/adr/2638), \
      and takes out with its operands one inside a BX/EX compatibility section, which §7.8.2 has \
      every reader ignore (doc/adr/8302); nothing here granted that loss, so whether these operators are such runs was not asked. A \
-     profile granting page-as-image photographs the page at PDF/A-2b and PDF/A-4, which leaves \
-     the stream out of the output (doc/questions/A1176); PDF/A-2u and PDF/A-2a keep this refusal, \
-     because a photograph's page has no text";
+     profile granting page-as-image photographs the page, which leaves the stream out of the \
+     output (doc/questions/A1176), at every target but PDF/A-2a, which asks for the structure of \
+     what a page shows, and at PDF/A-2u only where every character shown has a Unicode value \
+     (doc/adr/9981)";
 
 /// Why an unrecognised `ri` operand is not restated, where an `/RI` entry's answer differs.
 const RENDERING_INTENT_OPERAND: &str = "the rendering intent operator's operand names an intent \

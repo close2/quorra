@@ -76,7 +76,7 @@ fn photographing(target: Target) -> ArchivePlan {
 }
 
 /// The first page of `bytes` as the oracle backend draws it at 300 dpi.
-fn drawn(bytes: &[u8]) -> pdf_render::Raster {
+pub(super) fn drawn(bytes: &[u8]) -> pdf_render::Raster {
     let document = Document::open_with_limits(bytes.to_vec(), Limits::DEFAULT).expect("it opens");
     let page = Pages::new(&document).get(0).expect("a first page");
     pdf_transform::render::render_page(
@@ -97,7 +97,7 @@ fn drawn(bytes: &[u8]) -> pdf_render::Raster {
 }
 
 /// The largest difference of one channel between two rasters of one size.
-fn largest_difference(left: &pdf_render::Raster, right: &pdf_render::Raster) -> u8 {
+pub(super) fn largest_difference(left: &pdf_render::Raster, right: &pdf_render::Raster) -> u8 {
     assert_eq!(
         (left.width, left.height),
         (right.width, right.height),
@@ -209,7 +209,7 @@ fn a_page_whose_other_text_a_reader_can_extract_is_not_photographed() {
 }
 
 #[test]
-fn level_u_keeps_the_refusal_the_font_had() {
+fn level_u_refuses_a_page_whose_codes_name_no_character() {
     let source = a_page_no_reader_can_read("", b"", "", &[]);
     let mut plan = photographing(Target::Two(Level::U));
     plan.authorised.authorise(Loss::TextAsImage);
@@ -219,7 +219,9 @@ fn level_u_keeps_the_refusal_the_font_had() {
         panic!("Level U is not offered a page with no text");
     };
     assert!(
-        because.sentence().contains("no program was named for it"),
+        because
+            .sentence()
+            .contains("PDF/A-2b does not, and would convert"),
         "{}",
         because.sentence()
     );
@@ -355,7 +357,7 @@ fn a_font_an_annotation_on_the_photographed_page_still_shows_is_reported_embedde
 // the page's text is named in the report, `as-shown`, Level U and Level A keep the refusal).
 
 /// A page showing `Hello` in Helvetica and then an operator the base standard does not define.
-fn a_page_with_text_and_an_undefined_operator() -> Vec<u8> {
+pub(super) fn a_page_with_text_and_an_undefined_operator() -> Vec<u8> {
     Conforming {
         resources: "/Font << /F1 6 0 R >>".to_owned(),
         contents: Some((
@@ -427,17 +429,17 @@ fn a_page_with_a_fault_of_its_content_stream_is_photographed_under_as_if_printed
     assert_eq!(pages[0].text, "Hello");
     assert_eq!(pages[0].requirements, [OPERATORS]);
     assert!(pages[0].anywhere);
-    // The text the photograph turned into pixels is named in the file's own history and in the
-    // JSON report, and the operator is in no content stream of the output.
+    // The file's own history says that the page's text lies under its picture, the JSON report names
+    // that text, and the operator is in no content stream of the output.
     let recorded = conversion(&report)
         .recorded
         .as_ref()
         .expect("a history entry");
-    assert!(recorded.contains("\"Hello\""), "{recorded}");
+    assert!(recorded.contains("invisible"), "{recorded}");
     let packet = String::from_utf8(super::document_packet(&output)).expect("the packet is UTF-8");
     assert!(
-        packet.contains("Hello"),
-        "the file's own history names the text:\n{packet}"
+        packet.contains("invisible"),
+        "the file's own history says where the text is:\n{packet}"
     );
     let json = conversion(&report).to_json().render();
     assert!(json.contains("\"text\": \"Hello\""), "{json}");
@@ -585,11 +587,10 @@ fn a_page_whose_own_content_stream_is_damaged_part_way_is_photographed_as_the_wi
 }
 
 #[test]
-fn a_page_the_window_could_not_draw_whole_is_not_photographed() {
+fn a_page_the_window_could_not_draw_whole_is_photographed_at_a_loss_of_its_own() {
     // An image behind a filter this reader does not run: the window draws a page without the
-    // picture, and a photograph would record that gap of this reader as the document's loss. An
-    // image whose own bytes stop short of its grid is the file's fault instead, and is drawn as the
-    // file carries it (ADR 3325).
+    // picture, and the photograph takes it at a loss that says so. An image whose own bytes stop
+    // short of its grid is the file's fault instead, and is drawn as the file carries it (ADR 3325).
     let image = String::from_utf8_lossy(&super::stream(
         "/Type /XObject /Subtype /Image /Width 4 /Height 4 /ColorSpace /DeviceGray \
          /BitsPerComponent 8 /Filter /Frobnicate /Length 16",
@@ -601,8 +602,10 @@ fn a_page_the_window_could_not_draw_whole_is_not_photographed() {
         vec![image],
         "/XObject << /Im0 7 0 R >>",
     );
-    let (report, output) =
-        convert_with_plan(&source, &printing("at-least-a-scan", Target::Two(Level::B)));
+    let target = Target::Two(Level::B);
+    let mut plan = printing("at-least-a-scan", target);
+    plan.authorised.picture_incomplete = false;
+    let (report, output) = convert_with_plan(&source, &plan);
     assert!(output.is_none(), "no file is written");
     assert_eq!(
         conversion(&report).photographed,
@@ -612,6 +615,10 @@ fn a_page_the_window_could_not_draw_whole_is_not_photographed() {
         decision(&report, OPERATORS),
         Decision::Refused(pdf_archive_convert::Because::TheFence(_))
     ));
+    let (report, output) = convert_with_plan(&source, &printing("at-least-a-scan", target));
+    let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+    assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+    assert_eq!(conversion(&report).photographed[0].missing.len(), 1);
 }
 
 #[test]
@@ -639,24 +646,22 @@ fn nothing_is_photographed_where_the_loss_was_not_authorised() {
 }
 
 #[test]
-fn levels_u_and_a_keep_the_refusal_of_a_fault_of_the_content_stream() {
+fn level_a_keeps_the_refusal_of_a_fault_of_the_content_stream() {
     let source = a_page_with_text_and_an_undefined_operator();
-    for level in [Level::U, Level::A] {
-        let (report, output) =
-            convert_with_plan(&source, &printing("at-least-a-scan", Target::Two(level)));
-        assert!(output.is_none(), "no file is written at {level:?}");
-        assert!(
-            matches!(
-                decision(&report, OPERATORS),
-                Decision::Refused(pdf_archive_convert::Because::TheFence(_))
-            ),
-            "{level:?}"
-        );
-        assert_eq!(
-            conversion(&report).photographed,
-            [] as [pdf_archive_convert::PhotographedPage; 0]
-        );
-    }
+    let (report, output) =
+        convert_with_plan(&source, &printing("at-least-a-scan", Target::Two(Level::A)));
+    assert!(output.is_none(), "no file is written");
+    assert!(
+        matches!(
+            decision(&report, OPERATORS),
+            Decision::Refused(pdf_archive_convert::Because::TheFence(_))
+        ),
+        "2a"
+    );
+    assert_eq!(
+        conversion(&report).photographed,
+        [] as [pdf_archive_convert::PhotographedPage; 0]
+    );
 }
 
 #[test]
@@ -718,7 +723,7 @@ fn a_photograph_is_in_the_files_own_history_at_level_b_whatever_else_the_packet_
     clippy::arithmetic_side_effects,
     reason = "a fixture builder: object numbers and counts a few dozen at most, no input is hostile"
 )]
-fn with_more_pages(mut bytes: Vec<u8>, faulty: usize, clean: usize) -> Vec<u8> {
+pub(super) fn with_more_pages(mut bytes: Vec<u8>, faulty: usize, clean: usize) -> Vec<u8> {
     let text = String::from_utf8_lossy(&bytes).into_owned();
     let previous = text
         .rsplit_once("startxref\n")
@@ -959,53 +964,13 @@ fn only_the_page_holding_the_fault_is_photographed_and_the_others_keep_their_tex
 }
 
 #[test]
-fn more_faulty_pages_than_the_bound_are_refused_by_name() {
-    use pdf_archive_convert::MAX_PHOTOGRAPHED_PAGES;
+fn the_narrow_gate_photographs_as_many_pages_as_there_are() {
     let target = Target::Two(Level::B);
-    // The first page is faulty too, so `MAX_PHOTOGRAPHED_PAGES` more make one past the bound.
-    let at_the_bound = with_more_pages(
-        a_page_with_text_and_an_undefined_operator(),
-        MAX_PHOTOGRAPHED_PAGES - 1,
-        0,
-    );
-    let (report, output) = convert_with_plan(&at_the_bound, &printing("at-least-a-scan", target));
-    assert!(output.is_some(), "{}", conversion(&report).render());
-    assert_eq!(
-        conversion(&report).photographed.len(),
-        MAX_PHOTOGRAPHED_PAGES
-    );
-    let past = with_more_pages(
-        a_page_with_text_and_an_undefined_operator(),
-        MAX_PHOTOGRAPHED_PAGES,
-        0,
-    );
-    let (report, output) = convert_with_plan(&past, &printing("at-least-a-scan", target));
-    assert!(output.is_none(), "no file is written");
-    // The font has its face, so the row left without an answer is the one whose fault stands on
-    // every page, and the picture's own sentence says what the bound is (ADR 9870).
-    assert!(matches!(decision(&report, OPERATORS), Decision::Refused(_)));
-    let tried = &conversion(&report).tried;
-    assert!(
-        tried.iter().any(|tried| tried.site == OPERATORS
-            && tried.step == Some("picture:page")
-            && tried.because.contains("conversion photographs")),
-        "{tried:?}"
-    );
-}
-
-#[test]
-fn the_narrow_gate_photographs_more_pages_than_the_wider_gate_bound() {
-    use pdf_archive_convert::MAX_PHOTOGRAPHED_PAGES;
-    let target = Target::Two(Level::B);
-    let source = with_more_pages(
-        a_page_no_reader_can_read("", b"", "", &[]),
-        MAX_PHOTOGRAPHED_PAGES,
-        0,
-    );
+    let source = with_more_pages(a_page_no_reader_can_read("", b"", "", &[]), 39, 0);
     let (report, output) = convert_with_plan(&source, &photographing(target));
     assert!(output.is_some(), "{}", conversion(&report).render());
     let pages = &conversion(&report).photographed;
-    assert_eq!(pages.len(), MAX_PHOTOGRAPHED_PAGES + 1);
+    assert_eq!(pages.len(), 40);
     assert!(pages.iter().all(|page| !page.anywhere), "{pages:?}");
 }
 
@@ -1043,13 +1008,13 @@ fn a_page_of_unknown_collections(count: usize) -> Vec<u8> {
 fn fonts_photographed_around_are_bounded_and_the_next_keeps_its_refusal() {
     let target = Target::Two(Level::B);
     let (report, output) = convert_with_plan(
-        &a_page_of_unknown_collections(16),
+        &a_page_of_unknown_collections(256),
         &printing("at-least-a-scan", target),
     );
     assert!(output.is_some(), "{}", conversion(&report).render());
     assert_eq!(conversion(&report).photographed.len(), 1);
     let (report, output) = convert_with_plan(
-        &a_page_of_unknown_collections(17),
+        &a_page_of_unknown_collections(257),
         &printing("at-least-a-scan", target),
     );
     assert!(output.is_none(), "no file is written");
@@ -1379,8 +1344,9 @@ fn a_layered_document_keeps_the_refusal_where_the_optional_content_loss_was_not_
             && rendered.contains("authorise optional-content-of-photographed-pages"),
         "{rendered}"
     );
-    // Level A and Level U are offered no photograph at all.
-    for target in [Target::Two(Level::A), Target::Two(Level::U)] {
+    // Level A is offered no photograph at all.
+    {
+        let target = Target::Two(Level::A);
         let source = a_layered_document_with_a_fault_on_its_first_page(target);
         let (report, output) = convert_with_plan(&source, &printing("at-least-a-scan", target));
         assert!(output.is_none(), "no file is written at {target:?}");
@@ -1443,12 +1409,11 @@ fn the_groups_a_photographed_page_names_are_listed_to_the_bound_and_the_rest_cou
 }
 
 #[test]
-fn an_operator_inside_an_annotation_appearance_keeps_the_refusal_a_photograph_cannot_answer() {
+fn an_operator_inside_an_annotation_appearance_is_drawn_into_the_picture_with_the_pages_own() {
     // The page's content and an annotation's appearance stream (ISO 32000-2 §12.5.5) each use an
     // operator the base standard does not define. A photograph replaces the page's /Contents and
-    // /Resources and leaves its /Annots, so the appearance and its operator would still be in the
-    // output: the row keeps the fence's refusal rather than writing a file its own check refuses
-    // (ADR 2803).
+    // /Resources and leaves its /Annots, so the appearance's marks go into it too and the
+    // annotation keeps one that draws nothing (ADR 9980).
     let source = Conforming {
         resources: "/Font << /F1 6 0 R >>".to_owned(),
         page: "/Annots [7 0 R]".to_owned(),
@@ -1469,16 +1434,11 @@ fn an_operator_inside_an_annotation_appearance_keeps_the_refusal_a_photograph_ca
     .build();
     let target = Target::Two(Level::B);
     let (report, output) = convert_with_plan(&source, &printing("at-least-a-scan", target));
-    assert!(
-        matches!(decision(&report, OPERATORS), Decision::Refused(_)),
-        "{:?}",
-        decision(&report, OPERATORS)
-    );
-    assert!(output.is_none());
-    assert_eq!(
-        conversion(&report).photographed,
-        [] as [pdf_archive_convert::PhotographedPage; 0]
-    );
+    let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+    assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+    assert_eq!(conversion(&report).photographed.len(), 1);
+    assert_eq!(conversion(&report).photographed[0].annotations_drawn, 1);
+    assert!(largest_difference(&drawn(&source), &drawn(&output)) <= 1);
 }
 
 #[test]

@@ -568,7 +568,7 @@ conversion embeds the program of**
 ### `file-structure/inline-image-filters`
 ISO 19005-2 6.1.10, ISO 19005-4 6.1.9 · all six · **built for `LZWDecode`** (`Mechanical`, ADR
 8453), under every profile; `Crypt` and an unlisted name `the-fence`, and under a profile whose
-answer here ends in `picture:page`, at 2b and every part 4 flavour, the page kept as its picture
+answer here ends in `picture:page`, at every target but 2a, the page kept as its picture
 (the loss `page-as-image`, A1176, ADR 3996, ADR 9870)
 
 - **What was built.** §8.9.7 has the bytes after `ID` treated as a stream's data and lets an

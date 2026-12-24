@@ -207,6 +207,7 @@ pub(super) fn the_preserved_pages(
     let content = ContentKept {
         substitutes,
         as_drawn,
+        target: plan.target,
     };
     // ADR 6149: where nobody answered the site and all the removal takes is appearances, the
     // relocation is the default — and only the relocation. Every way the operator's `preserve`
@@ -586,7 +587,7 @@ pub(super) fn the_preserved_pages(
                 spare,
             ),
             super::super::remedies::Drawn::Image(image) => {
-                super::super::drawn::image_page(document, image, spare)
+                super::super::drawn::image_page(document, image, plan.target, spare)
             }
         };
         let pages = match pages {
@@ -1177,12 +1178,11 @@ pub(crate) fn filters_stated(document: &Document, dict: &Dictionary) -> Vec<Stri
 /// the fonts' preparation will run, because the font row failed or a row failed whose own site
 /// keeps its page as a picture (`super::super::fenced`).
 pub(super) fn fonts_may_be_stated(plan: &ArchivePlan, failed: &BTreeSet<&'static str>) -> bool {
-    plan.preservations.iter().any(|preservation| {
-        preservation.site == super::super::config::STATED_FONTS && preservation.statement.is_some()
-    }) && (failed.contains(super::super::config::STATED_FONTS)
-        || failed.iter().any(|row| {
-            super::super::fenced::pictured_by_its_own_step(row) && plan.pictures_at(row)
-        }))
+    asked_of_the_fonts(plan).is_some()
+        && (failed.contains(super::super::config::STATED_FONTS)
+            || failed.iter().any(|row| {
+                super::super::fenced::pictured_by_its_own_step(row) && plan.pictures_at(row)
+            }))
 }
 
 /// Whether a `preserve` row may lay a metadata packet out on an appended page: a packet row or the
@@ -1277,6 +1277,25 @@ pub(super) fn stated_type3_widths<'a>(
     }
 }
 
+/// What says the pages kept as pictures and the faces embedded are listed: the font row's own
+/// `append-statement`, or the profile's at `picture-incomplete`, whose loss is stated in the same
+/// entry (ADR 9980).
+fn asked_of_the_fonts(plan: &ArchivePlan) -> Option<&super::super::config::Statement> {
+    static BY_THE_PROFILE: super::super::config::Statement = super::super::config::Statement {
+        before: None,
+        skipped: Vec::new(),
+    };
+    plan.preservations
+        .iter()
+        .find(|preservation| preservation.site == super::super::config::STATED_FONTS)
+        .and_then(|preservation| preservation.statement.as_ref())
+        .or_else(|| {
+            plan.authorised
+                .picture_incomplete_stated
+                .then_some(&BY_THE_PROFILE)
+        })
+}
+
 /// What the font row states, where its row names `append-statement` and the fonts' preparation
 /// photographed a page or embedded a face with a loss (`doc/adr/2600`).
 ///
@@ -1288,11 +1307,7 @@ fn stated_fonts<'a>(
     plan: &'a ArchivePlan,
     substitutes: Option<&'a Substitutes>,
 ) -> Option<statement::FontsStated<'a>> {
-    let asked = plan
-        .preservations
-        .iter()
-        .find(|preservation| preservation.site == super::super::config::STATED_FONTS)
-        .and_then(|preservation| preservation.statement.as_ref())?;
+    let asked = asked_of_the_fonts(plan)?;
     let substitutes = substitutes?;
     let stated = statement::FontsStated {
         pages: &substitutes.photographed,
@@ -2099,6 +2114,8 @@ struct ContentKept<'a> {
     substitutes: Option<&'a Substitutes>,
     /// The content streams written as this reader drew them.
     as_drawn: Option<&'a super::super::as_drawn::Drawn>,
+    /// The part the file is held to, whose limits marks put into a page's content must keep.
+    target: Target,
 }
 
 impl<'a> ContentKept<'a> {
@@ -2126,7 +2143,8 @@ impl<'a> ContentKept<'a> {
         // loud). §7.8.2 concatenates the parts into the one sequence §8.4.2 is about.
         let content = preserve::content_as_written(document, page, self.as_drawn)
             .ok_or(Because::NotBuiltYet(CONTENT_DID_NOT_DECODE))?;
-        let depth = preserve::producer_open_depth(document, &content, &page.resources)?;
+        let depth =
+            preserve::producer_open_depth(document, &content, &page.resources, self.target)?;
         if page
             .dict
             .get("Contents")

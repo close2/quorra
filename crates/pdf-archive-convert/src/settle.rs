@@ -34,9 +34,14 @@
 //! met. One round may leave more: the one whose own writings, an appearance's font among them, are
 //! judged for the first time. Past a bound the document is refused, naming it. A source every one
 //! of whose failures is listed never reaches this.
+//!
+//! A check also stops reading a document's content past twenty million tokens, and the faults after
+//! that are in no list. Such a source is answered in the same rounds (ADR 9977): a page kept as its
+//! picture leaves its content out of the next check's reading, which goes that much further.
 
-use pdf_syntax::Document;
+use pdf_syntax::{Document, FileBytes};
 
+use super::decisions::Decisions;
 use super::report::Again;
 use super::{ArchivePlan, Conversion, Pass, Report, Run, hold_the_output_to_the_target, run_pass};
 use pdf_transform::Sinks;
@@ -70,13 +75,19 @@ impl Rounds {
         }
     }
 
-    /// Admits one more round over an output of `length` bytes that fails with `findings`.
+    /// Admits one more round over an output of `length` bytes that fails with `findings`, which
+    /// may be as many as before where the check `reads_further` than it did.
     ///
     /// # Errors
     ///
     /// The bound that ends them, for the refusal's sentence.
-    pub(super) fn admit(&mut self, length: usize, findings: usize) -> Result<(), &'static str> {
-        if findings >= self.findings {
+    pub(super) fn admit(
+        &mut self,
+        length: usize,
+        findings: usize,
+        reads_further: bool,
+    ) -> Result<(), &'static str> {
+        if findings >= self.findings && !reads_further {
             if self.stalled {
                 return Err("two rounds left as many places failing as they met");
             }
@@ -95,10 +106,16 @@ impl Rounds {
     }
 }
 
+/// Whether a check stopped before it had read all of a document's content.
+pub(super) fn the_survey_was_cut(cuts: &[pdf_syntax::Cut]) -> bool {
+    cuts.iter()
+        .any(|cut| cut.bound.name == "archive/survey-tokens")
+}
+
 /// What the second conversion produced, held to the target against the *source's* verdict.
 pub(super) struct Second {
     /// The second conversion's file.
-    pub(super) bytes: Vec<u8>,
+    pub(super) bytes: FileBytes,
     /// That file, opened.
     pub(super) output: Document,
     /// The verdict on it, with `regressions` read against the source.
@@ -121,12 +138,12 @@ pub(super) struct Second {
 pub(super) fn converted_again(
     plan: &ArchivePlan,
     source: &Document,
-    first: &[u8],
+    first: &FileBytes,
     input: &pdf_archive::Report,
     pass: Pass,
-    budget: &pdf_transform::Budget,
+    (budget, decisions): (&pdf_transform::Budget, Decisions<'_>),
 ) -> Result<Second, Option<pdf_transform::Declined>> {
-    let document = Document::open_with_limits(first.to_vec(), budget.limits).map_err(|_| None)?;
+    let document = Document::open_with_limits(first.clone(), budget.limits).map_err(|_| None)?;
     let sinks = pdf_transform::MemorySinks::new();
     let mut report = Report::default();
     let run = Run {
@@ -134,6 +151,7 @@ pub(super) fn converted_again(
         at: 0,
         documents: std::slice::from_ref(&document),
         budget,
+        decisions,
         redrawn: None,
     };
     let conversion =
@@ -141,8 +159,10 @@ pub(super) fn converted_again(
     let Some((_, bytes)) = sinks.into_outputs().pop() else {
         return Err(report.refused.into_iter().next());
     };
+    let bytes = FileBytes::from(bytes);
     let (output, achieved, findings) =
-        hold_the_output_to_the_target(source, &bytes, input, plan.target).map_err(|_| None)?;
+        hold_the_output_to_the_target(source, bytes.clone(), input, plan.target)
+            .map_err(|_| None)?;
     Ok(Second {
         bytes,
         output,
@@ -255,6 +275,8 @@ pub(super) fn fold(conversion: &mut Conversion, second: Conversion, joined: Join
         unstated,
         tried,
         pictures_not_weighed,
+        // Counted over every pass together (`super::convert`).
+        decisions: _,
     } = second;
     fold_decided(
         &mut conversion.decided,
@@ -467,23 +489,34 @@ mod tests {
     fn the_rounds_end_at_each_bound() {
         let mut rounds = Rounds::new();
         for round in 0..MOST_ROUNDS {
-            assert!(rounds.admit(1, 10_000 - round).is_ok(), "round {round}");
+            assert!(
+                rounds.admit(1, 10_000 - round, false).is_ok(),
+                "round {round}"
+            );
         }
-        assert!(rounds.admit(1, 1).is_err_and(|why| why.contains("64")));
+        assert!(
+            rounds
+                .admit(1, 1, false)
+                .is_err_and(|why| why.contains("64"))
+        );
         let mut rounds = Rounds {
             bytes: 1,
             ..Rounds::new()
         };
-        assert!(rounds.admit(1, 9).is_ok());
+        assert!(rounds.admit(1, 9, false).is_ok());
         assert!(
             rounds
-                .admit(1, 8)
+                .admit(1, 8, false)
                 .is_err_and(|why| why.contains("gibibytes"))
         );
         let mut rounds = Rounds::new();
-        assert!(rounds.admit(1, 9).is_ok());
-        assert!(rounds.admit(1, 9).is_ok(), "one round may stall");
-        assert!(rounds.admit(1, 9).is_err());
+        assert!(rounds.admit(1, 9, false).is_ok());
+        assert!(rounds.admit(1, 9, false).is_ok(), "one round may stall");
+        assert!(
+            rounds.admit(1, 9, true).is_ok(),
+            "as many places further on are other places"
+        );
+        assert!(rounds.admit(1, 9, false).is_err());
     }
 
     use super::super::Decided;

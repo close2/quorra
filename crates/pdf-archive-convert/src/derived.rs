@@ -45,6 +45,7 @@ use pdf_syntax::{Document, Limits};
 use super::COMPRESSION_LEVEL;
 use super::config::Placement;
 use super::decision::Because;
+use super::decisions::Decisions;
 use super::prepare::Spare;
 use super::preserve::{Marks, Painted, blend_state, group_around, is_a_group, normalise_rect};
 use super::{ArchivePlan, Conversion, Report, run_every_step};
@@ -89,7 +90,7 @@ pub(super) const fn target_for(outer: Target, placement: Placement) -> Target {
 /// past the budget.
 pub(super) fn convert(
     plan: &ArchivePlan,
-    budget: &Budget,
+    (budget, decisions): (&Budget, Decisions<'_>),
     held: &mut usize,
     bytes: &[u8],
     placement: Placement,
@@ -131,6 +132,7 @@ pub(super) fn convert(
         at: 0,
         documents: std::slice::from_ref(&document),
         budget: &child,
+        decisions,
         redrawn: None,
     };
     let conversion = run_every_step(run, &sinks as &dyn Sinks, &mut report, super::Pass::Once)

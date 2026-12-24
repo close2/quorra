@@ -148,7 +148,8 @@ fn evidence_beside_a_discard_is_refused_by_name() {
 }
 
 /// The three shipped profiles that ask for the evidence convert at the two targets that hold the
-/// file, and stop where none is held.
+/// file. Where none is held the two that lose nothing stop, and `state-every-loss` keeps the pages
+/// as pictures.
 #[test]
 fn the_profiles_asking_for_the_evidence_convert_where_the_function_is_kept() {
     for shipped in SHIPPED {
@@ -158,7 +159,10 @@ fn the_profiles_asking_for_the_evidence_convert_where_the_function_is_kept() {
         for (target, converts) in [
             (Target::Four(Flavour::F), true),
             (Target::Four(Flavour::E), true),
-            (Target::Four(Flavour::Plain), false),
+            (
+                Target::Four(Flavour::Plain),
+                shipped.name == "state-every-loss",
+            ),
         ] {
             let config = Configuration::read(shipped.text, target).expect("it reads");
             let plan = ArchivePlan {
@@ -167,6 +171,10 @@ fn the_profiles_asking_for_the_evidence_convert_where_the_function_is_kept() {
                 ..plan_from(shipped.text, target)
             };
             for (key, row) in [("TR", TR), ("TR2", TR2)] {
+                if converts && key == "TR2" && target == Target::Four(Flavour::Plain) {
+                    // The largest page a file may state is drawn whole, which once is enough of.
+                    continue;
+                }
                 let (report, output) = convert_with_plan(&three_pages(key), &plan);
                 assert_eq!(
                     output.is_some(),
@@ -175,7 +183,7 @@ fn the_profiles_asking_for_the_evidence_convert_where_the_function_is_kept() {
                     shipped.name,
                     conversion(&report).render()
                 );
-                if converts {
+                if target != Target::Four(Flavour::Plain) {
                     assert_each_page_is_told(&conversion(&report).pages_drawn_twice);
                 }
             }

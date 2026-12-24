@@ -1756,6 +1756,10 @@ pub struct Configuration {
     /// takes the loss, `append-statement` takes it and names each font on the appended page, and
     /// anything else leaves the refusal.
     program_redrawn: StructureLoss,
+    /// `[profile] picture-incomplete` — whether a page this reader draws in part may be kept as the
+    /// picture of what it draws, the loss [`Loss::PictureIncomplete`] (ADR 9980). No site's key,
+    /// because one picture answers whichever row asked for it.
+    picture_incomplete: StructureLoss,
     /// `[profile] associated-file-relationship` — whether a PDF 2.0 source written at PDF/A-2 may
     /// keep its associated files' `/AF`, `/AFRelationship` and `/Thumb` under the loss
     /// [`Loss::AssociatedFileRelationship`] (Q2332, ADR 7029). No site's key, for
@@ -2177,6 +2181,7 @@ impl Configuration {
             tagging_of_preserved_marks: losses.tagging_of_preserved_marks,
             unmapped_structure_type: losses.unmapped_structure_type,
             program_redrawn: losses.program_redrawn,
+            picture_incomplete: losses.picture_incomplete,
             associated_file_relationship: losses.associated_file_relationship,
             inherited,
         };
@@ -2321,6 +2326,10 @@ impl Configuration {
                 self.unmapped_structure_type == StructureLoss::Stated;
         }
         // The fonts', which any row of theirs may ask for (ADR 9921).
+        if self.picture_incomplete != StructureLoss::Refused {
+            authorised.authorise(Loss::PictureIncomplete);
+            authorised.picture_incomplete_stated = self.picture_incomplete == StructureLoss::Stated;
+        }
         if self.program_redrawn != StructureLoss::Refused {
             authorised.authorise(Loss::ProgramRedrawn);
             authorised.program_redrawn_stated = self.program_redrawn == StructureLoss::Stated;
@@ -3394,6 +3403,8 @@ struct ProfileLosses {
     unmapped_structure_type: StructureLoss,
     /// `program-redrawn`.
     program_redrawn: StructureLoss,
+    /// `picture-incomplete`.
+    picture_incomplete: StructureLoss,
     /// `associated-file-relationship`, read by [`associated_file_key`] since it has no statement.
     associated_file_relationship: bool,
 }
@@ -3407,6 +3418,7 @@ impl ProfileLosses {
             tagging_of_preserved_marks: structure_loss_key(tbl, MARKS_KEY),
             unmapped_structure_type: structure_loss_key(tbl, UNMAPPED_STRUCTURE_KEY),
             program_redrawn: structure_loss_key(tbl, "program-redrawn"),
+            picture_incomplete: structure_loss_key(tbl, "picture-incomplete"),
             associated_file_relationship: false,
         }
     }

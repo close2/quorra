@@ -83,7 +83,9 @@ use colour_and_graphics::{
 };
 pub use colour_and_graphics::{DestinationProfile, ProfileSource};
 use files_and_structure::structure_tree;
-use font_rewrites::{PreparedFonts, metric_directions, prepare_fonts, unicode_fonts};
+use font_rewrites::{
+    KeptAsPictures, PreparedFonts, metric_directions, prepare_fonts, unicode_fonts,
+};
 pub(super) use font_rewrites::{substituted_fonts_recorded, wanted_by};
 pub(super) use history_entries::HistoryCut;
 pub use metadata::{CARRIED_INFORMATION_NAMESPACE, CARRIED_INFORMATION_PREFIX, carried_local_name};
@@ -716,6 +718,8 @@ pub(super) struct Provenance<'a> {
     /// The annotations those pictures may be drawn with, where neither step before the picture
     /// keeps their marks (ADR 9871).
     pub(super) along: Option<&'a super::fenced::TakenAlong>,
+    /// The pictures drawn so far, which every decision of this document shares (ADR 9977).
+    pub(super) pictures: Option<&'a fonts::Pictures>,
 }
 
 /// The requirements that failed, and the device rows an output intent is prepared as where this
@@ -2442,7 +2446,7 @@ impl Prepared {
         source: &Document,
         input: &pdf_archive::Report,
         omit_identification: bool,
-        provenance: Provenance<'_>,
+        provenance: &Provenance<'_>,
         remedies: &super::remedies::Remedies,
     ) -> Self {
         // Read first: the statement page lists what each signature stated where the profile's
@@ -2472,7 +2476,7 @@ impl Prepared {
             input,
             &Provenance {
                 stated,
-                ..provenance
+                ..*provenance
             },
             remedies,
         );
@@ -2690,7 +2694,15 @@ impl Prepared {
             metrics,
             recorded: font_history,
         } = prepare_fonts(
-            (plan, &failed, (provenance.pictured, provenance.along)),
+            (
+                plan,
+                &failed,
+                KeptAsPictures {
+                    rows: provenance.pictured,
+                    along: provenance.along,
+                    drawn: provenance.pictures,
+                },
+            ),
             document,
             &mut spare,
             wanted(Rewrite::SubstituteFontProgram) || refused_maps,

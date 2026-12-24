@@ -10,6 +10,7 @@
 //! optional content group's `/Name`, how many structure leaves named the page), a constant of this
 //! program (the resolution, a requirement's identifier), or this file's fixed line for a loss word.
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use pdf_archive::{Target, table};
@@ -38,8 +39,187 @@ impl FontsStated<'_> {
 
     /// How many entries the page gives the row: one per page photographed and one per face lost.
     pub(crate) fn listed(&self) -> usize {
-        self.pages.len().saturating_add(self.faces_lost().count())
+        self.entries_of_pages()
+            .len()
+            .saturating_add(self.faces_lost().count())
     }
+
+    /// The photographed pages, one entry for all that lost the same: a book of them is a few
+    /// entries, however many pages it has (ADR 9977).
+    fn entries_of_pages(&self) -> Vec<Pages<'_>> {
+        let mut entries: Vec<Pages<'_>> = Vec::new();
+        for page in self.pages {
+            let losses = page.losses();
+            match entries.iter_mut().find(|entry| entry.losses == losses) {
+                Some(entry) => entry.pages.push(page),
+                None => entries.push(Pages {
+                    losses,
+                    pages: vec![page],
+                }),
+            }
+        }
+        entries
+    }
+}
+
+/// The photographed pages that lost the same.
+struct Pages<'a> {
+    /// What each of them lost.
+    losses: Vec<Loss>,
+    /// The pages, in the report's order.
+    pages: Vec<&'a PhotographedPage>,
+}
+
+/// How many names, ranges of pages or lines of one kind an entry writes before it counts the rest,
+/// which the run's report names. A page that lists a book's every page lists nothing a reader finds.
+const MOST_OF_A_KIND: usize = 64;
+
+impl Pages<'_> {
+    /// The entry's own lines, after its heading.
+    fn write(&self, out: &mut String) -> Result<(), &'static str> {
+        // Writing into a `String` cannot fail, so each `write!` result is discarded deliberately.
+        let _ = writeln!(
+            out,
+            "   Page: {}",
+            counted(
+                &self.ranges(),
+                "more, which the report of the conversion names"
+            )
+        );
+        losses(out, self.losses.iter().copied())?;
+        named(
+            out,
+            "Fonts not drawn",
+            self.pages.iter().flat_map(|page| &page.fonts),
+        )?;
+        named(
+            out,
+            "Content stream requirements answered",
+            self.pages.iter().flat_map(|page| &page.requirements),
+        )?;
+        let unnamed = self
+            .pages
+            .iter()
+            .fold(0_usize, |sum, page| sum.saturating_add(page.unnamed_codes));
+        if unnamed > 0 {
+            let _ = writeln!(
+                out,
+                "   Characters shown that the file gives no Unicode value, and so not under the \
+                 photograph: {unnamed}"
+            );
+        }
+        let annotations = self.pages.iter().fold(0_usize, |sum, page| {
+            sum.saturating_add(page.annotations_drawn)
+        });
+        if annotations > 0 {
+            let _ = writeln!(
+                out,
+                "   Annotations that stay, drawn into the photograph, with an appearance that draws \
+                 nothing: {annotations}"
+            );
+        }
+        let mut lines = 0_usize;
+        for page in self.pages.iter().filter(|page| !page.missing.is_empty()) {
+            lines = lines.saturating_add(1);
+            if lines > MOST_OF_A_KIND {
+                continue;
+            }
+            let label = format!("Not drawn on page {}", page.page);
+            named(out, &label, page.missing.iter())?;
+        }
+        if let Some(more @ 1..) = lines.checked_sub(MOST_OF_A_KIND) {
+            let _ = writeln!(out, "   Not drawn in part: {more} more pages");
+        }
+        let leaves = self.pages.iter().fold(0_usize, |sum, page| {
+            sum.saturating_add(page.structure_leaves)
+        });
+        if leaves > 0 {
+            let _ = writeln!(out, "   Structure tree leaves taken out: {leaves}");
+        }
+        self.write_groups(out)
+    }
+
+    /// The pages as ranges, each with the resolution its pictures have.
+    fn ranges(&self) -> Vec<String> {
+        let mut ranges: Vec<(usize, usize, u16)> = Vec::new();
+        for page in &self.pages {
+            match ranges.last_mut() {
+                Some((_, last, dots))
+                    if *dots == page.dots_per_inch && last.saturating_add(1) == page.page =>
+                {
+                    *last = page.page;
+                }
+                _ => ranges.push((page.page, page.page, page.dots_per_inch)),
+            }
+        }
+        ranges
+            .into_iter()
+            .map(|(first, last, dots)| {
+                let sharp = if dots == 0 {
+                    "less than 1 dpi".to_owned()
+                } else {
+                    format!("{dots} dpi")
+                };
+                if first == last {
+                    format!("{first}, photographed at {sharp}")
+                } else {
+                    format!("{first} to {last}, photographed at {sharp}")
+                }
+            })
+            .collect()
+    }
+
+    /// The optional content groups the pages' content named. A group's state is the document's, so
+    /// it is the same on every page and is written once.
+    fn write_groups(&self, out: &mut String) -> Result<(), &'static str> {
+        let fixed: Vec<_> = self
+            .pages
+            .iter()
+            .filter_map(|page| page.optional_content.as_ref())
+            .collect();
+        if fixed.is_empty() {
+            return Ok(());
+        }
+        let mut words = Vec::new();
+        let mut seen = BTreeSet::new();
+        for group in fixed.iter().flat_map(|fixed| &fixed.groups) {
+            if !seen.insert((&group.name, group.drawn)) {
+                continue;
+            }
+            within(out, &group.name)?;
+            words.push(format!(
+                "\"{}\" {}",
+                super::escaped(&group.name),
+                group.state_word()
+            ));
+        }
+        out.push_str("   Optional content groups fixed as drawn: ");
+        if words.is_empty() {
+            out.push_str("none named");
+        } else {
+            out.push_str(&counted(&words, "more"));
+        }
+        let left_out = fixed.iter().map(|fixed| fixed.left_out).max().unwrap_or(0);
+        if left_out > 0 {
+            let _ = write!(out, " and {left_out} more");
+        }
+        out.push('\n');
+        Ok(())
+    }
+}
+
+/// `words` with commas between, the ones past [`MOST_OF_A_KIND`] counted.
+fn counted(words: &[String], rest: &str) -> String {
+    let mut out = words
+        .iter()
+        .take(MOST_OF_A_KIND)
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(", ");
+    if let Some(more @ 1..) = words.len().checked_sub(MOST_OF_A_KIND) {
+        let _ = write!(out, " and {more} {rest}");
+    }
+    out
 }
 
 /// Why a loss the font row's page has no line for is not stated.
@@ -58,8 +238,8 @@ const fn line(loss: Loss) -> Option<&'static str> {
              reader can name is blank as this viewer left it"
         }
         Loss::PageAsImage => {
-            "the page is a photograph of itself as this viewer drew it, so the text it held can no \
-             longer be selected or searched"
+            "the page is a photograph of itself as this viewer drew it, so its letters and lines \
+             are pixels; its text lies at its place under the photograph, invisible"
         }
         Loss::TaggingOfPhotographedPages => {
             "the structure tree's leaves that named the page were taken out of the tree with the \
@@ -68,6 +248,10 @@ const fn line(loss: Loss) -> Option<&'static str> {
         Loss::OptionalContentOfPhotographedPages => {
             "the page was drawn in the configuration this viewer shows, so each optional content \
              group its content named is fixed in the state it was drawn in"
+        }
+        Loss::PictureIncomplete => {
+            "this viewer could not draw everything the page asks for, and the photograph lacks what \
+             it could not"
         }
         Loss::MachineFace => {
             "the font is drawn in the shapes of a face this program ships, at the widths the file \
@@ -121,53 +305,10 @@ pub(crate) fn entries(
         .unwrap_or_default();
     let asks = requirement.map_or("", |requirement| requirement.asks);
     let mut index = listed_before;
-    for page in stated.pages {
+    for pages in stated.entries_of_pages() {
         index = index.saturating_add(1);
         heading(out, index, &citation, asks)?;
-        // Writing into a `String` cannot fail, so each `write!` result is discarded deliberately.
-        let _ = writeln!(
-            out,
-            "   Page: {}, photographed at {} dpi",
-            page.page, page.dots_per_inch
-        );
-        losses(out, page.losses().into_iter())?;
-        named(
-            out,
-            "Fonts not drawn",
-            page.fonts.iter().map(String::as_str),
-        )?;
-        named(
-            out,
-            "Content stream requirements answered",
-            page.requirements.iter().map(String::as_str),
-        )?;
-        if page.structure_leaves > 0 {
-            let _ = writeln!(
-                out,
-                "   Structure tree leaves taken out: {}",
-                page.structure_leaves
-            );
-        }
-        if let Some(fixed) = &page.optional_content {
-            out.push_str("   Optional content groups fixed as drawn:");
-            if fixed.groups.is_empty() {
-                out.push_str(" none named");
-            }
-            for (at, group) in fixed.groups.iter().enumerate() {
-                within(out, &group.name)?;
-                let _ = write!(
-                    out,
-                    "{} \"{}\" {}",
-                    if at == 0 { "" } else { "," },
-                    super::escaped(&group.name),
-                    group.state_word()
-                );
-            }
-            if fixed.left_out > 0 {
-                let _ = write!(out, " and {} more", fixed.left_out);
-            }
-            out.push('\n');
-        }
+        pages.write(out)?;
         tried(out, stated.asked);
     }
     for face in stated.faces_lost() {
@@ -211,29 +352,22 @@ fn losses(out: &mut String, losses: impl Iterator<Item = Loss>) -> Result<(), &'
     Ok(())
 }
 
-/// A labelled list of the file's names, written only where it names any.
+/// A labelled list of the file's names, each once, written only where it names any.
 fn named<'a>(
     out: &mut String,
     label: &str,
-    names: impl Iterator<Item = &'a str>,
+    names: impl Iterator<Item = &'a String>,
 ) -> Result<(), &'static str> {
-    let mut any = false;
+    let mut seen = BTreeSet::new();
+    let mut words = Vec::new();
     for name in names {
-        within(out, name)?;
-        let _ = write!(
-            out,
-            "{}{}",
-            if any {
-                ", ".to_owned()
-            } else {
-                format!("   {label}: ")
-            },
-            super::escaped(name)
-        );
-        any = true;
+        if seen.insert(name) {
+            within(out, name)?;
+            words.push(super::escaped(name));
+        }
     }
-    if any {
-        out.push('\n');
+    if !words.is_empty() {
+        let _ = writeln!(out, "   {label}: {}", counted(&words, "more"));
     }
     Ok(())
 }

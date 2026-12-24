@@ -1682,6 +1682,9 @@ pub struct Conversion {
     /// decision each finds out; past a bound on those decisions a row keeps its pictures and is
     /// named here. Empty for nearly every conversion.
     pub pictures_not_weighed: Vec<&'static str>,
+    /// How many times the document was decided before its file was written, over everything it was
+    /// tried as: with its pictures, with fewer of them, with its fonts redrawn (ADR 9983).
+    pub decisions: usize,
     /// What the source's encryption asserted about its reader, where the source carried one.
     ///
     /// **`doc/pdf-a-mitigations.md` section 2's `preserve` beside the `discard`**, and
@@ -1792,6 +1795,7 @@ impl Conversion {
             unstated: Vec::new(),
             tried: Vec::new(),
             pictures_not_weighed: Vec::new(),
+            decisions: 0,
             protection: None,
             recovered_structure: None,
             redrawn: crate::Redrawing::default(),
@@ -3308,11 +3312,16 @@ impl Conversion {
                 why.extend(page.requirements.iter().cloned());
                 let _ = writeln!(
                     out,
-                    "      page {} at {} dpi, {} by {} pixels, for {}; it loses {}{}",
+                    "      page {} at {}, {} by {} pixels{}, for {}; it loses {}{}",
                     page.page,
-                    page.dots_per_inch,
+                    page.resolution_named(),
                     page.width,
                     page.height,
+                    if page.parts > 1 {
+                        format!(" in {} pictures side by side", page.parts)
+                    } else {
+                        String::new()
+                    },
                     why.join(", "),
                     page.loss_words(),
                     super::fonts::leaves_named(page.structure_leaves),
@@ -3320,10 +3329,19 @@ impl Conversion {
                 if let Some(groups) = &page.optional_content {
                     let _ = writeln!(out, "          {}", groups.named());
                 }
+                for clause in [
+                    page.missing_named(),
+                    page.annotations_named(),
+                    page.text_layer_named(),
+                ] {
+                    if !clause.is_empty() {
+                        let _ = writeln!(out, "          {clause}");
+                    }
+                }
                 if !page.text.is_empty() {
                     let _ = writeln!(
                         out,
-                        "          its text was: \"{}\"{}",
+                        "          its text: \"{}\"{}",
                         page.text,
                         super::fonts::elided(page.text_elided),
                     );
@@ -3500,6 +3518,7 @@ fn fixed_groups_to_json(groups: &super::fonts::FixedGroups) -> Value {
 
 /// One photographed page as JSON.
 fn photographed_to_json(page: &super::PhotographedPage) -> Value {
+    let count = |number: usize| Value::Integer(i64::try_from(number).unwrap_or(i64::MAX));
     Value::Object(vec![
         (
             "page".to_owned(),
@@ -3511,6 +3530,23 @@ fn photographed_to_json(page: &super::PhotographedPage) -> Value {
         ),
         ("width".to_owned(), Value::Integer(i64::from(page.width))),
         ("height".to_owned(), Value::Integer(i64::from(page.height))),
+        ("pictures".to_owned(), count(page.parts)),
+        (
+            "not_drawn".to_owned(),
+            Value::Array(page.missing.iter().cloned().map(Value::text).collect()),
+        ),
+        (
+            "not_drawn_left_out".to_owned(),
+            count(page.missing_left_out),
+        ),
+        (
+            "annotations_drawn_into_it".to_owned(),
+            count(page.annotations_drawn),
+        ),
+        (
+            "codes_without_a_character".to_owned(),
+            count(page.unnamed_codes),
+        ),
         (
             "fonts".to_owned(),
             Value::Array(page.fonts.iter().cloned().map(Value::text).collect()),

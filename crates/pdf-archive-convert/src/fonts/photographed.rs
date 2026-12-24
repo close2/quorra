@@ -19,16 +19,16 @@
 //!
 //! # The owner's gate, and how it is decided
 //!
-//! A570: the image is taken only where the input's text was never machine-readable anywhere, so
-//! that nothing extractable is lost. The page is interpreted once, with its annotations left out,
-//! because they stay annotations and keep whatever they carry; that one interpretation is both the
-//! evidence for the gate and the picture that is written, so what was judged is what was drawn.
-//! The page is refused by name where:
+//! A570: without any wider permission the picture is taken only where the page's text was never
+//! machine-readable. The page is interpreted once, with its annotations left out, because they stay
+//! annotations and keep whatever they carry; that one interpretation is the evidence for the gate,
+//! the picture and the text under it, so what was judged is what was drawn. The page is refused by
+//! name where:
 //!
 //! - **its readback names any character** — §9.10.2's mapping, §14.9.4's replacement text, any font
-//!   on the page: the image would turn text a reader can extract into pixels;
-//! - **the interpreter reports anything but the fonts it could not draw**: a mark the window did
-//!   not draw is one another reader might, and the photograph would fix its absence into the file;
+//!   on the page: its letters would become pixels;
+//! - **the interpreter reports anything but the fonts it could not draw**, unless the profile
+//!   authorised [`crate::Loss::PictureIncomplete`] (below);
 //! - **the document states a structure tree** (§14.7), whose content items would be left pointing
 //!   at marked content no longer on the page, unless the profile authorised
 //!   [`crate::Loss::TaggingOfPhotographedPages`] (below), **or optional content** (§8.11),
@@ -37,11 +37,23 @@
 //!
 //! # The wider gate (A694 item 1)
 //!
-//! Where the profile authorises [`crate::Loss::PageAsImage`] (`at-least-a-scan`), the first
-//! condition is lifted and two populations join the pages photographed: a page showing a font that
-//! any route of this program refused to embed a face into, and a page holding a fault of its
-//! content stream the target refuses (`super::super::fenced`). The page's text is then named — in
-//! the report and in the file's history — because it is what the photograph turns into pixels.
+//! Where the profile authorises [`crate::Loss::PageAsImage`], the first condition is lifted and two
+//! populations join the pages photographed: a page showing a font that any route of this program
+//! refused to embed a face into, and a page holding a fault of its content stream the target refuses
+//! (`super::super::fenced`).
+//!
+//! # A page drawn in part (ADR 9980)
+//!
+//! A mark this viewer could not draw is one another reader might, and the picture fixes its absence
+//! into the file. That is a loss of its own, [`crate::Loss::PictureIncomplete`]: where the profile
+//! accepts it, the page is kept as far as it is drawn, and each thing missing is named.
+//!
+//! # The text under the picture (ADR 9981)
+//!
+//! Every character the page shows that states a Unicode value lies under the picture at its own
+//! place, invisible ([`text_layer`]), so the page is still searched, copied and read aloud. It is
+//! the producer's own text as §9.10 reads it: nothing is recognised in the picture, and a code that
+//! names no character is counted in the report and left out.
 //!
 //! # A tagged document (A707)
 //!
@@ -65,8 +77,10 @@
 //!
 //! # Where it is offered
 //!
-//! At Level B of ISO 19005-2 and at every flavour of ISO 19005-4, which ask no Unicode of a page;
-//! Level U and Level A exist to keep a page's text, so there the font keeps the refusal it had.
+//! At every target but Level A of ISO 19005-2, whose section 6.7 asks a structure tree to describe
+//! what a page shows. Level U asks a Unicode value of every character (section 6.2.11.7.2), so there a
+//! page is photographed only where each code it shows names one, and the refusal says that Level B
+//! asks none.
 //!
 //! # The picture
 //!
@@ -75,11 +89,13 @@
 //! legible on paper. The samples are the oracle backend's, composited onto white by §11.4.7 before
 //! they leave it, and are written as `ICCBased` over the shipped sRGB profile: the colour the
 //! window showed, which `super::super::default_rgb` explains is what that profile states on this
-//! reader. The image is placed by the inverse of the page's own transform from default user space
+//! reader. No count of pages and no size stops it: a large page is several images side by side
+//! ([`pictures`]), and each page's are encoded as it is drawn. They are placed by the inverse of the page's own transform from default user space
 //! (`pdf_model::content::base_transform`), so `/Rotate`, the crop box's origin and `/UserUnit` stay
 //! the page's and the annotations keep their places over it.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 
 use pdf_archive::survey::SelectedFont;
 use pdf_archive::{Level, Target};
@@ -90,22 +106,27 @@ use pdf_model::optional_content::{
     OptionalContent, groups_referenced_by, groups_referenced_by_content,
 };
 use pdf_model::page::ContentIssue;
-use pdf_render::{Point, Rasterizer as _, TargetSpec, Transform};
+use pdf_render::{Point, Transform};
 use pdf_syntax::Document;
-use pdf_syntax::object::{Dictionary, Name, Object, ObjectId, Stream};
-use pdf_syntax::serialize::flate_encode;
-use render_cpu::CpuRasterizer;
+use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
 
-use super::super::COMPRESSION_LEVEL;
 use super::super::decision::{Because, Loss};
 use super::super::prepare::{SRGB, Spare, profile_stream};
 use super::Substitutes;
 
-/// The resolution a page is photographed at, in dots per inch.
+mod pictures;
+mod text_layer;
+
+pub(in super::super) use pictures::Pictures;
+use pictures::{Asked, Picture};
+
+/// The resolution a page is photographed at, in dots per inch, unless the document's pictures
+/// together would make no file anybody could use (ADR 9979).
 pub const DOTS_PER_INCH: u16 = 300;
 
-/// The name the one image goes under in the photographed page's resources.
-const IMAGE: &[u8] = b"Photograph";
+/// The name the first image goes under in the photographed page's resources; the parts after it
+/// are numbered.
+const IMAGE: &str = "Photograph";
 
 /// A font the window cannot draw, held until the pages that show it are known.
 #[derive(Debug)]
@@ -133,8 +154,19 @@ pub struct PhotographedPage {
     pub page: usize,
     /// The fonts on it the window could not draw, by the `/BaseFont` each states.
     pub fonts: Vec<String>,
-    /// The resolution it was photographed at.
+    /// The resolution it was photographed at: [`DOTS_PER_INCH`], or fewer where the pictures of
+    /// the document would together have made too large a file.
     pub dots_per_inch: u16,
+    /// How many images the picture is written as: one, or the parts of a large page.
+    pub parts: usize,
+    /// How many of the page's character codes name no character, so that they are only in the
+    /// picture. Every other code's characters lie invisible under it.
+    pub unnamed_codes: usize,
+    /// What the picture does not show although the page asks for it, because this reader could not
+    /// draw it, as far as [`MAX_MISSING_NAMED`]: the loss [`crate::Loss::PictureIncomplete`].
+    pub missing: Vec<String>,
+    /// How many more such things there are than [`Self::missing`] names.
+    pub missing_left_out: usize,
     /// The picture's width in pixels.
     pub width: u32,
     /// Its height in pixels.
@@ -149,6 +181,9 @@ pub struct PhotographedPage {
     /// Whether the wider gate admitted the page, which the narrow one would have refused; the
     /// loss [`crate::Loss::PageAsImage`] is incurred then, beside [`crate::Loss::TextAsImage`].
     pub anywhere: bool,
+    /// How many annotations that stay on the page have their marks in the picture and an appearance
+    /// that draws nothing, because theirs held a fault or lay under one that did (ADR 9980).
+    pub annotations_drawn: usize,
     /// How many leaves of the document's structure tree named this page and were taken out of the
     /// tree with its content (ISO 32000-2 section 14.7.5): the loss
     /// [`crate::Loss::TaggingOfPhotographedPages`] where it is not zero.
@@ -219,6 +254,23 @@ impl FixedGroups {
 }
 
 impl PhotographedPage {
+    /// The resolution, and where it is not [`DOTS_PER_INCH`] why.
+    #[must_use]
+    pub fn resolution_named(&self) -> String {
+        let sharp = match self.dots_per_inch {
+            0 => "less than 1 dpi".to_owned(),
+            dots => format!("{dots} dpi"),
+        };
+        if self.dots_per_inch < DOTS_PER_INCH {
+            format!(
+                "{sharp} rather than {DOTS_PER_INCH}, because the document's pictures together \
+                 would make a file few programs open"
+            )
+        } else {
+            sharp
+        }
+    }
+
     /// The losses this page incurred, in the order the report names them.
     #[must_use]
     pub fn losses(&self) -> Vec<Loss> {
@@ -232,7 +284,59 @@ impl PhotographedPage {
         if self.optional_content.is_some() {
             losses.push(Loss::OptionalContentOfPhotographedPages);
         }
+        if !self.missing.is_empty() {
+            losses.push(Loss::PictureIncomplete);
+        }
         losses
+    }
+
+    /// What became of the page's text, for the report and the file's history: nothing for a page
+    /// that showed none.
+    #[must_use]
+    pub fn text_layer_named(&self) -> String {
+        match (self.text.is_empty(), self.unnamed_codes) {
+            (true, 0) => String::new(),
+            (true, codes) => format!(
+                "{codes} character codes on it name no character, so its text is only in the picture"
+            ),
+            (false, 0) => "its text lies invisible under the picture".to_owned(),
+            (false, codes) => format!(
+                "its text lies invisible under the picture but for {codes} character codes that \
+                 name no character"
+            ),
+        }
+    }
+
+    /// What became of the annotations drawn into the picture that stay on the page, as a clause;
+    /// nothing where there are none.
+    #[must_use]
+    pub fn annotations_named(&self) -> String {
+        if self.annotations_drawn == 0 {
+            return String::new();
+        }
+        format!(
+            "the marks of {} annotation(s) that stay on it are in the picture, because an \
+             appearance held the fault, and each keeps all it states but an appearance that draws \
+             nothing",
+            self.annotations_drawn
+        )
+    }
+
+    /// What the picture does not show, as a clause; nothing where it shows the whole page.
+    #[must_use]
+    pub fn missing_named(&self) -> String {
+        if self.missing.is_empty() {
+            return String::new();
+        }
+        let more = if self.missing_left_out == 0 {
+            String::new()
+        } else {
+            format!("; and {} more", self.missing_left_out)
+        };
+        format!(
+            "the picture does not show what this viewer could not draw: {}{more}",
+            self.missing.join("; ")
+        )
     }
 
     /// [`Self::losses`] as the words a caller authorises them by, joined for a sentence.
@@ -260,11 +364,21 @@ pub(in super::super) struct Photograph {
     pub(in super::super) untagged: bool,
 }
 
-/// Whether a target admits a page photographed with no text on it: Level B of ISO 19005-2 and
-/// every flavour of ISO 19005-4 (the module comment's *Where it is offered*).
+/// Whether a target admits a photographed page (the module comment's *Where it is offered*): every
+/// one but Level A of ISO 19005-2, whose section 6.7 asks a structure tree to describe what the page
+/// shows.
 pub(super) const fn offered(target: Target) -> bool {
-    matches!(target, Target::Two(Level::B) | Target::Four(_))
+    !matches!(target, Target::Two(Level::A))
 }
+
+/// Whether `target` asks a character of every code shown, so that a page is photographed only where
+/// its text can lie under the picture whole: ISO 19005-2 section 6.2.11.7.2 at Level U.
+const fn asks_every_character(target: Target) -> bool {
+    matches!(target, Target::Two(Level::U | Level::A))
+}
+
+/// How many things a picture does not show the report and the history name; the rest are counted.
+pub const MAX_MISSING_NAMED: usize = 16;
 
 /// How many characters of a photographed page's text the report and the history name; the rest is
 /// counted, so that a page of a book does not become a megabyte of report.
@@ -278,22 +392,23 @@ pub const MAX_GROUPS_NAMED: usize = 64;
 /// How many characters of one group's `/Name` the report and the history repeat.
 pub const MAX_GROUP_NAME_CHARS: usize = 200;
 
-/// How many pages the wider gate photographs in one conversion. Each is a raster at
-/// [`DOTS_PER_INCH`] held until the file is written, so a document that fails on every page of a
-/// long book is refused by name rather than held in memory. The pages the narrow gate admits are
-/// not counted.
-pub const MAX_PHOTOGRAPHED_PAGES: usize = 32;
-
-/// How many pixels the pages the wider gate photographs hold together: what one page may be drawn
-/// to (`Budget::max_pixels`), so that a document of hostile pages costs what one hostile page did.
-/// About thirty-one letter-size pages at [`DOTS_PER_INCH`].
-const MAX_PHOTOGRAPHED_PIXELS: u64 = 1 << 28;
-
 /// What decides whether pages are photographed beyond the narrow gate.
 #[derive(Debug, Clone, Copy)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "four answers independent of one another, two of the target's and two of the profile's"
+)]
 pub(in super::super) struct Gate<'a> {
-    /// Whether the target admits a page with no text layer ([`offered`]).
+    /// Whether the target admits a photographed page ([`offered`]).
     pub(in super::super) offered: bool,
+    /// Whether it admits one only where every code shown names a character
+    /// ([`asks_every_character`]).
+    every_character: bool,
+    /// Whether [`crate::Loss::PictureIncomplete`] is accepted, so that a page this reader draws in
+    /// part is kept as far as it is drawn, with what is missing named (ADR 9980).
+    pub(in super::super) incomplete: bool,
+    /// The pictures drawn so far.
+    pub(in super::super) pictures: &'a Pictures,
     /// Whether the font row admits [`crate::Loss::PageAsImage`], so that a page is photographed
     /// whatever text it shows and the fonts the other routes refused are photographed around.
     pub(in super::super) anywhere: bool,
@@ -324,11 +439,15 @@ impl<'a> Gate<'a> {
     /// all, and nothing fenced is photographed where it does not.
     pub(in super::super) fn new(
         target: Target,
-        (anywhere, untags, layers): (bool, bool, bool),
+        (anywhere, untags, layers, incomplete): (bool, bool, bool, bool),
         fenced: &'a super::super::fenced::Fenced,
+        pictures: &'a Pictures,
     ) -> Self {
         Self {
             offered: offered(target),
+            every_character: asks_every_character(target),
+            incomplete,
+            pictures,
             anywhere: anywhere && offered(target),
             fenced,
             beyond: Beyond {
@@ -338,7 +457,7 @@ impl<'a> Gate<'a> {
         }
     }
 
-    /// Whether `target` offers a photographed page with no text layer.
+    /// Whether `target` offers a photographed page.
     pub(in super::super) const fn admits(target: Target) -> bool {
         offered(target)
     }
@@ -384,16 +503,38 @@ pub(super) fn defer(
     });
 }
 
+/// A page that is to be photographed, read once: everything but its picture.
+struct Seen {
+    /// The page's object.
+    id: ObjectId,
+    /// The page as its picture is drawn ([`content_to_draw`]).
+    content: pdf_model::Page,
+    /// Its place in the document (zero-based) and the annotations it is drawn with.
+    key: (usize, BTreeSet<ObjectId>),
+    /// Its size in the display list's space.
+    size: pdf_render::Size,
+    /// The display list's space to the default user space its content is written in.
+    into_user: Transform,
+    /// Its text, laid under the picture.
+    text: text_layer::Layer,
+    /// What the report and the history name, but for the picture's own size.
+    record: PhotographedPage,
+}
+
 /// Photographs every page that shows a deferred font or holds a fenced fault, or refuses the first
 /// that may not be.
 ///
-/// `gate.offered` is whether the target admits a page with no text at all (the module comment's
+/// `gate.offered` is whether the target admits a photographed page at all (the module comment's
 /// *Where it is offered*); where it does not, the first deferred font's own refusal stands.
+///
+/// **Which pages first, and their pictures after**: the resolution of each depends on how large
+/// they are together (ADR 9979). Where the pages' boxes already say that all of them are drawn at
+/// [`DOTS_PER_INCH`], each is drawn as it is read, so that it is interpreted once.
 ///
 /// # Errors
 ///
 /// The gate's sentence for a page it refuses, a deferred font's own refusal where no page's content
-/// shows it, and a sentence for a page that cannot be drawn within the budget.
+/// shows it, and a sentence for a page that cannot be drawn.
 pub(super) fn photograph(
     document: &Document,
     gate: Gate<'_>,
@@ -409,41 +550,106 @@ pub(super) fn photograph(
             None => Err(Because::NotBuiltYet(NOT_OFFERED)),
         };
     }
-    let Stated {
-        structured,
-        layered,
-        configuration,
-    } = what_the_document_states(document, gate)?;
-    let every = Pages::new(document).every();
-    refuse_fenced_pages_past_the_bounds(&every, gate)?;
-    let mut reached = vec![false; substitutes.deferred.len()];
-    let mut profile = None;
+    let stated = what_the_document_states(document, gate)?;
+    let mut fonts = text_layer::Fonts::default();
+    let seen = pages_to_photograph(document, gate, &stated, (spare, &mut fonts), substitutes)?;
+    let asked: Vec<Asked<'_>> = seen
+        .iter()
+        .map(|page| Asked {
+            key: page.key.clone(),
+            size: page.size,
+            list: Box::new(|| {
+                pdf_model::content::interpret_ledgered(document, &page.content)
+                    .0
+                    .display_list
+            }),
+        })
+        .collect();
+    let drawn = gate.pictures.of(&asked)?;
+    drop(asked);
+    let mut icc = None;
     // Each page photographed here, by its object and its place in `substitutes.photographed`.
     let mut taken_here: Vec<(ObjectId, usize)> = Vec::new();
+    let mut emptied: BTreeSet<ObjectId> = BTreeSet::new();
+    for (page, picture) in seen.into_iter().zip(&drawn) {
+        let colours = srgb_profile(document, spare, substitutes, &mut icc)?;
+        let photograph = written(document, (&page, picture), colours, spare, substitutes)?;
+        substitutes.photographs.insert(page.id, photograph);
+        emptied.extend(page.key.1.intersection(&gate.fenced.staying));
+        substitutes.along.extend(page.key.1);
+        taken_here.push((page.id, substitutes.photographed.len()));
+        substitutes.photographed.push(PhotographedPage {
+            dots_per_inch: picture.resolution.dots_per_inch(),
+            width: picture.width,
+            height: picture.height,
+            parts: picture.parts.len(),
+            ..page.record
+        });
+    }
+    substitutes.written.extend(fonts.written(document, spare)?);
+    if !emptied.is_empty() {
+        let nothing = spare
+            .take(document)
+            .ok_or(Because::NotBuiltYet(NO_SPARE_OBJECT))?;
+        substitutes
+            .written
+            .insert(nothing, super::super::fenced::staying::draws_nothing());
+        substitutes.emptied = Some((emptied, nothing));
+    }
+    if stated.structured && !taken_here.is_empty() {
+        untag(document, &taken_here, substitutes)?;
+    }
+    // A substituted font only the photographed content selected went with that content, so the
+    // report and the file's history name only the fonts the output still holds (`doc/adr/2454`).
+    if !substitutes.photographs.is_empty() {
+        substitutes.inherited_by_none = inherited_by_none(document, &substitutes.photographs);
+        let fonts: BTreeSet<&Outcome> = substitutes.done.iter().map(|font| &font.font).collect();
+        let held = still_held(document, substitutes, &fonts);
+        substitutes.done.retain(|font| held.contains(&font.font));
+    }
+    Ok(())
+}
+
+/// The pages to photograph, each interpreted and held to the gate.
+fn pages_to_photograph(
+    document: &Document,
+    gate: Gate<'_>,
+    stated: &Stated,
+    (spare, fonts): (&mut Spare, &mut text_layer::Fonts),
+    substitutes: &Substitutes,
+) -> Result<Vec<Seen>, Because> {
+    let every = Pages::new(document).every();
+    // Which pages show a deferred font is not known before they are read, so with one every page
+    // counts.
+    let at_full = pictures::all_at_full(
+        every
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| {
+                !substitutes.deferred.is_empty() || gate.fenced.pages.contains_key(index)
+            })
+            .filter_map(|(_, page)| page.as_ref().map(size_of_the_box)),
+    );
+    let mut waiting = pictures::Waiting::default();
+    let mut reached = vec![false; substitutes.deferred.len()];
+    let mut seen = Vec::new();
     for (index, page) in every.into_iter().enumerate() {
         let Some(page) = page else {
             continue;
         };
-        let along = gate.fenced.along.get(&index);
-        let content = content_to_draw(document, &page, along);
-        let (interpretation, ledger) = pdf_model::content::interpret_ledgered(document, &content);
-        if ledger.truncated() {
-            return Err(Because::NotBuiltYet(LEDGER_TRUNCATED));
-        }
-        let shown = shown_here(&ledger, &substitutes.deferred);
         let fenced = gate.fenced.pages.get(&index);
-        if shown.is_empty() && fenced.is_none() {
+        if fenced.is_none() && substitutes.deferred.is_empty() {
             continue;
         }
-        // The bounds belong to the wider gate: a page the narrow gate admits is not counted.
-        let wide = fenced.is_some()
-            || interpretation.text.chars().any(|c| !c.is_whitespace())
-            || shown
-                .iter()
-                .any(|&font| substitutes.deferred.get(font).is_some_and(|d| d.anywhere));
-        let held = || substitutes.photographed.iter().filter(|p| p.anywhere);
-        if wide && held().count() >= MAX_PHOTOGRAPHED_PAGES {
-            return Err(Because::NotBuiltYet(TOO_MANY_PAGES));
+        let along = gate.fenced.along.get(&index);
+        let content = content_to_draw(document, &page, along);
+        let (read, ledger) = pdf_model::content::interpret_ledgered(document, &content);
+        let shown = shown_here(&ledger, &substitutes.deferred);
+        // A page naming more resources than the ledger keeps may show any of the fonts, so it is
+        // photographed as if it showed them all (ADR 9980).
+        let any = ledger.truncated() && !substitutes.deferred.is_empty();
+        if shown.is_empty() && fenced.is_none() && !any {
+            continue;
         }
         // A page another site's fault asks a picture of is photographed whatever text it shows,
         // which that site answered (ADR 9870).
@@ -451,39 +657,52 @@ pub(super) fn photograph(
             anywhere: gate.anywhere || fenced.is_some(),
             ..gate
         };
-        admitted(&interpretation, &shown, &substitutes.deferred, page_gate)?;
+        let missing = admitted(&read, &shown, &substitutes.deferred, page_gate)?;
         let id = page.id.ok_or(Because::NotBuiltYet(PAGE_NOT_AN_OBJECT))?;
-        let pixels_left = pixels_left(held());
-        let raster = taken(
-            &interpretation.display_list,
-            if wide { pixels_left } else { u64::MAX },
-        )?;
-        let placed = placement(
-            &content,
-            interpretation.display_list.page_size.height,
-            &raster,
-        )?;
-        let icc = srgb_profile(document, spare, substitutes, &mut profile)?;
-        let photograph = written(document, &raster, icc, placed, spare, substitutes)?;
-        substitutes.photographs.insert(id, photograph);
-        substitutes.along.extend(along.into_iter().flatten());
-        for &font in &shown {
-            if let Some(seen) = reached.get_mut(font) {
-                *seen = true;
-            }
+        let into_user = pdf_model::content::base_transform(&content)
+            .invert()
+            .ok_or(Because::NotBuiltYet(PAGE_NOT_DRAWN))?;
+        let text = fonts.layer(document, spare, (&read, ledger.assumed_text()), into_user)?;
+        if gate.every_character && (text.unnamed > 0 || leaves_text_unread(&read)) {
+            return Err(Because::NotBuiltYet(TEXT_HAS_NO_CHARACTER));
         }
-        taken_here.push((id, substitutes.photographed.len()));
-        let mut taken = photographed_page(
+        for (font, reached) in reached.iter_mut().enumerate() {
+            *reached |= any || shown.contains(&font);
+        }
+        let key = (index, along.cloned().unwrap_or_default());
+        let mut record = photographed_page(
             index,
-            &interpretation.text,
+            &read.text,
             (&shown, fenced),
-            &raster,
             &substitutes.deferred,
+            (text.unnamed, &missing),
         );
-        let with_them = along.map(|_| &content);
-        taken.optional_content =
-            layered.then(|| fixed_groups(document, &page, with_them, configuration.as_ref()));
-        substitutes.photographed.push(taken);
+        record.annotations_drawn =
+            along.map_or(0, |along| along.intersection(&gate.fenced.staying).count());
+        record.optional_content = stated.layered.then(|| {
+            fixed_groups(
+                document,
+                &page,
+                along.map(|_| &content),
+                stated.configuration.as_ref(),
+            )
+        });
+        let size = read.display_list.page_size;
+        if at_full
+            && !gate.pictures.holds_at_full(&key)
+            && waiting.with(key.clone(), read.display_list)
+        {
+            gate.pictures.at_full(&mut waiting)?;
+        }
+        seen.push(Seen {
+            id,
+            content,
+            key,
+            size,
+            into_user,
+            text,
+            record,
+        });
     }
     // A font no page's content showed was reached some other way — an annotation's appearance is
     // the one the content-only interpretation leaves out — and a photograph of a page cannot take
@@ -496,18 +715,23 @@ pub(super) fn photograph(
     {
         return Err(font.refusal.clone());
     }
-    if structured && !taken_here.is_empty() {
-        untag(document, &taken_here, substitutes)?;
-    }
-    // A substituted font only the photographed content selected went with that content, so the
-    // report and the file's history name only the fonts the output still holds (`doc/adr/2454`).
-    if !substitutes.photographs.is_empty() {
-        substitutes.inherited_by_none = inherited_by_none(document, &substitutes.photographs);
-        let fonts: BTreeSet<&Outcome> = substitutes.done.iter().map(|font| &font.font).collect();
-        let held = still_held(document, substitutes, &fonts);
-        substitutes.done.retain(|font| held.contains(&font.font));
-    }
-    Ok(())
+    gate.pictures.at_full(&mut waiting)?;
+    Ok(seen)
+}
+
+/// Whether this reader read no codes of some of the page's text, so that how many of them name a
+/// character is not known.
+fn leaves_text_unread(read: &pdf_model::content::Interpretation) -> bool {
+    read.unsupported
+        .iter()
+        .any(|report| matches!(report, Unsupported::Text { .. } | Unsupported::Font { .. }))
+}
+
+/// The size of a page's display box, from which [`pictures::all_at_full`] knows how large its
+/// picture will be. A page turned by a quarter has as many pixels the other way round.
+fn size_of_the_box(page: &pdf_model::Page) -> pdf_render::Size {
+    let [x0, y0, x1, y1] = page.display_box;
+    pdf_render::Size::new((x1 - x0).abs(), (y1 - y0).abs())
 }
 
 /// `page` as its picture is drawn: its content alone, with the annotations of `along` where no other
@@ -641,8 +865,8 @@ fn photographed_page(
     index: usize,
     text: &str,
     (shown, fenced): (&[usize], Option<&BTreeSet<&'static str>>),
-    raster: &pdf_render::Raster,
     deferred: &[Deferred],
+    (unnamed_codes, missing): (usize, &[&Unsupported]),
 ) -> PhotographedPage {
     let (text, text_elided) = named_text(text);
     let requirements: Vec<String> = fenced
@@ -660,12 +884,22 @@ fn photographed_page(
         page: index.saturating_add(1),
         fonts: fonts.iter().map(|font| font.requested.clone()).collect(),
         dots_per_inch: DOTS_PER_INCH,
-        width: raster.width,
-        height: raster.height,
+        width: 0,
+        height: 0,
+        parts: 0,
+        unnamed_codes,
+        missing: missing
+            .iter()
+            .take(MAX_MISSING_NAMED)
+            // The words `pdf_transform` gives the same reports.
+            .map(|report| format!("{report:?}"))
+            .collect(),
+        missing_left_out: missing.len().saturating_sub(MAX_MISSING_NAMED),
         text,
         text_elided,
         requirements,
         anywhere,
+        annotations_drawn: 0,
         structure_leaves: 0,
         optional_content: None,
     }
@@ -827,14 +1061,14 @@ fn still_held(
 }
 
 /// The owner's gate over one page's content-only interpretation: nothing a reader can extract
-/// (unless `anywhere`, the wider gate), and nothing the window left undrawn but the fonts it could
-/// not draw.
-fn admitted(
-    interpretation: &pdf_model::content::Interpretation,
+/// (unless `anywhere`, the wider gate), and what the window left undrawn besides the fonts it could
+/// not draw, which is what the picture will not show and is refused where nobody accepted that loss.
+fn admitted<'a>(
+    interpretation: &'a pdf_model::content::Interpretation,
     shown: &[usize],
     deferred: &[Deferred],
     gate: Gate<'_>,
-) -> Result<(), Because> {
+) -> Result<Vec<&'a Unsupported>, Because> {
     if !gate.anywhere && interpretation.text.chars().any(|c| !c.is_whitespace()) {
         let keyed = shown
             .iter()
@@ -848,12 +1082,17 @@ fn admitted(
     }
     let reports = &interpretation.unsupported;
     let array_left_open = gate.anywhere && an_array_left_open_by_damage(reports);
-    if let Some(report) = reports.iter().find(|report| {
-        leaves_the_page_undrawn(report, gate) && !(array_left_open && is_the_operand_cap(report))
-    }) {
-        return Err(Because::NotBuiltYet(not_drawn_whole(report)));
+    let missing: Vec<&Unsupported> = reports
+        .iter()
+        .filter(|report| {
+            leaves_the_page_undrawn(report, gate)
+                && !(array_left_open && is_the_operand_cap(report))
+        })
+        .collect();
+    match missing.first() {
+        Some(report) if !gate.incomplete => Err(Because::NotBuiltYet(not_drawn_whole(report))),
+        _ => Ok(missing),
     }
-    Ok(())
 }
 
 /// Whether `report` is the interpreter's operand cap, which is also where it stops believing an
@@ -985,104 +1224,6 @@ fn named_text(text: &str) -> (String, usize) {
     (named, total.saturating_sub(kept))
 }
 
-/// The wider gate's refusal by count and by size, before any page is drawn: the pages the fenced
-/// rows name are known from the survey, and their boxes at [`DOTS_PER_INCH`] are a floor on the
-/// pixels the photographs will hold, so a document past either bound costs one survey rather than
-/// the drawing of the pages up to it. [`taken`] still holds each page to what is left.
-fn refuse_fenced_pages_past_the_bounds(
-    every: &[Option<pdf_model::Page>],
-    gate: Gate<'_>,
-) -> Result<(), Because> {
-    let pixels = gate
-        .fenced
-        .pages
-        .keys()
-        .filter_map(|&index| every.get(index)?.as_ref())
-        .map(pixels_of_the_box)
-        .fold(0_u64, u64::saturating_add);
-    past_the_bounds(gate.fenced.pages.len(), pixels)
-}
-
-/// Whether `pages` photographs holding `pixels` between them are more than one conversion holds.
-fn past_the_bounds(pages: usize, pixels: u64) -> Result<(), Because> {
-    if pages > MAX_PHOTOGRAPHED_PAGES {
-        return Err(Because::NotBuiltYet(TOO_MANY_PAGES));
-    }
-    if pixels > MAX_PHOTOGRAPHED_PIXELS {
-        return Err(Because::NotBuiltYet(PAGE_TOO_LARGE));
-    }
-    Ok(())
-}
-
-/// The pixels a page's display box takes at [`DOTS_PER_INCH`], by the rounding its picture is drawn with.
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "a float cast saturates: NaN or a negative side is 0 and a huge one u64::MAX, which the bound reads"
-)]
-fn pixels_of_the_box(page: &pdf_model::Page) -> u64 {
-    let [x0, y0, x1, y1] = page.display_box;
-    let side = |low: f32, high: f32| pdf_render::whole_pixels((high - low).abs(), scale()) as u64;
-    side(x0, x1).saturating_mul(side(y0, y1))
-}
-
-/// What [`MAX_PHOTOGRAPHED_PIXELS`] leaves after the pages already photographed.
-fn pixels_left<'a>(held: impl Iterator<Item = &'a PhotographedPage>) -> u64 {
-    MAX_PHOTOGRAPHED_PIXELS.saturating_sub(
-        held.map(|page| u64::from(page.width).saturating_mul(u64::from(page.height)))
-            .fold(0_u64, u64::saturating_add),
-    )
-}
-
-/// The page's display list drawn by the oracle backend at [`DOTS_PER_INCH`], to no more than
-/// `pixels_left` pixels.
-fn taken(list: &pdf_render::DisplayList, pixels_left: u64) -> Result<pdf_render::Raster, Because> {
-    let target = TargetSpec::for_page(
-        list,
-        scale(),
-        pdf_transform::Budget::default().max_pixels.min(pixels_left),
-    )
-    .map_err(|_| Because::NotBuiltYet(PAGE_TOO_LARGE))?;
-    CpuRasterizer::new()
-        .rasterize(list, target)
-        .map_err(|_| Because::NotBuiltYet(PAGE_NOT_DRAWN))
-}
-
-/// Device pixels to a unit of the display list's space, §8.3.2.3's 72 to the inch.
-fn scale() -> f32 {
-    f32::from(DOTS_PER_INCH) / 72.0
-}
-
-/// The image and the content stream painting it, written as new objects, and the resources that
-/// name the image.
-fn written(
-    document: &Document,
-    raster: &pdf_render::Raster,
-    icc: ObjectId,
-    placed: Transform,
-    spare: &mut Spare,
-    substitutes: &mut Substitutes,
-) -> Result<Photograph, Because> {
-    let missing = Because::NotBuiltYet(NO_SPARE_OBJECT);
-    let image = spare.take(document).ok_or(missing.clone())?;
-    let contents = spare.take(document).ok_or(missing.clone())?;
-    substitutes
-        .written
-        .insert(image, image_stream(raster, icc).ok_or(missing.clone())?);
-    substitutes
-        .written
-        .insert(contents, contents_stream(placed)?.ok_or(missing)?);
-    let mut images = Dictionary::new();
-    images.insert(Name::new(IMAGE), Object::Reference(image));
-    let mut resources = Dictionary::new();
-    resources.insert(Name::new(&b"XObject"[..]), Object::Dictionary(images));
-    Ok(Photograph {
-        contents,
-        resources,
-        untagged: false,
-    })
-}
-
 /// The deferred fonts a page's content selected, by their place in the list.
 fn shown_here(ledger: &Ledger, deferred: &[Deferred]) -> Vec<usize> {
     deferred
@@ -1097,30 +1238,81 @@ fn shown_here(ledger: &Ledger, deferred: &[Deferred]) -> Vec<usize> {
         .collect()
 }
 
-/// The matrix that puts the image's unit square where the raster's pixels were, in default user
-/// space.
+/// The page's text and the images of its picture, written as new objects, and the resources that
+/// name them.
+fn written(
+    document: &Document,
+    (page, picture): (&Seen, &Picture),
+    colours: ObjectId,
+    spare: &mut Spare,
+    substitutes: &mut Substitutes,
+) -> Result<Photograph, Because> {
+    let mut take = || {
+        spare
+            .take(document)
+            .ok_or(Because::NotBuiltYet(NO_SPARE_OBJECT))
+    };
+    // The text is painted first, so that the picture lies over it.
+    let mut content = if page.text.operators.is_empty() {
+        String::new()
+    } else {
+        format!("q\n{}Q\n", page.text.operators)
+    };
+    let mut images = Dictionary::new();
+    for (at, part) in picture.parts.iter().enumerate() {
+        let name = if at == 0 {
+            IMAGE.to_owned()
+        } else {
+            format!("{IMAGE}{at}")
+        };
+        let placed = placement(page, picture, part)?;
+        let mut operands = Vec::new();
+        for value in [placed.a, placed.b, placed.c, placed.d, placed.e, placed.f] {
+            operands.push(super::super::operand(value)?);
+        }
+        let _ = writeln!(content, "q {} cm /{name} Do Q", operands.join(" "));
+        let image = take()?;
+        substitutes.written.insert(image, part.image(colours));
+        images.insert(Name::new(name.as_bytes()), Object::Reference(image));
+    }
+    let contents = take()?;
+    substitutes.written.insert(
+        contents,
+        super::super::to_unicode::stream_object(content.into_bytes()),
+    );
+    let mut resources = Dictionary::new();
+    resources.insert(Name::new(&b"XObject"[..]), Object::Dictionary(images));
+    if !page.text.operators.is_empty() {
+        resources.insert(
+            Name::new(&b"Font"[..]),
+            Object::Dictionary(page.text.fonts.clone()),
+        );
+    }
+    Ok(Photograph {
+        contents,
+        resources,
+        untagged: false,
+    })
+}
+
+/// The matrix that puts a part's unit square where its pixels were, in default user space.
 ///
-/// `TargetSpec::for_page` anchors the raster at the top-left corner of the display list's page and
-/// lets the fraction of a pixel it rounds up to fall off the right and the bottom edges, so the
-/// image is `width / scale` by `height / scale` units of the list's space with its top edge at the
-/// page's: §8.9.4's image space then reaches the list through `[w 0 0 h 0 top − h]`, and default
-/// user space through the inverse of the page's own transform.
-fn placement(
-    page: &pdf_model::Page,
-    top: f32,
-    raster: &pdf_render::Raster,
-) -> Result<Transform, Because> {
-    let scale = scale();
+/// `TargetSpec::for_page` anchors the grid at the top-left corner of the display list's page and
+/// lets the fraction of a pixel it rounds up to fall off the right and the bottom edges, so a part
+/// of `w` by `h` pixels is `w / scale` by `h / scale` units of the list's space, its upper edge as
+/// far under the page's as its first row is: §8.9.4's image space then reaches the list through
+/// `[w 0 0 h x y]`, and default user space through the inverse of the page's own transform.
+fn placement(page: &Seen, picture: &Picture, part: &pictures::Part) -> Result<Transform, Because> {
+    let scale = picture.resolution.scale();
     #[expect(
         clippy::cast_precision_loss,
-        reason = "a raster's extent is bounded by the pixel budget, far inside f32's exact integers"
+        reason = "a side of a picture is far inside f32's exact integers"
     )]
-    let (across, down) = (raster.width as f32 / scale, raster.height as f32 / scale);
-    let into_list = Transform::new(across, 0.0, 0.0, down, 0.0, top - down);
-    let into_user = pdf_model::content::base_transform(page)
-        .invert()
-        .ok_or(Because::NotBuiltYet(PAGE_NOT_DRAWN))?;
-    let placed = into_list.then(into_user);
+    let units = |pixels: u32| pixels as f32 / scale;
+    let (across, down) = (units(part.size.0), units(part.size.1));
+    let left = units(part.at.0);
+    let low = page.size.height - units(part.at.1.saturating_add(part.size.1));
+    let placed = Transform::new(across, 0.0, 0.0, down, left, low).then(page.into_user);
     // A quarter turn's inverse is exact in principle and a few ulps off in `f32`; the corner is
     // checked to be finite so that no NaN reaches the content stream.
     let corner = placed.apply(Point::new(1.0, 1.0));
@@ -1131,137 +1323,101 @@ fn placement(
     }
 }
 
-/// The image `XObject`: the raster's colour samples, deflated, in the sRGB `ICCBased` space.
-///
-/// The alpha is dropped because every sample's is 255: §11.4.7 composited the page onto white
-/// before the raster left the backend (`pdf_transform::render::encode` relies on the same fact).
-fn image_stream(raster: &pdf_render::Raster, space: ObjectId) -> Option<Object> {
-    let samples: Vec<u8> = raster
-        .data
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .flat_map(|pixel| [pixel[0], pixel[1], pixel[2]])
-        .collect();
-    let data = flate_encode(&samples, COMPRESSION_LEVEL)?;
-    let mut dict = Dictionary::new();
-    let name = |word: &[u8]| Object::Name(Name::new(word));
-    dict.insert(Name::new(&b"Type"[..]), name(b"XObject"));
-    dict.insert(Name::new(&b"Subtype"[..]), name(b"Image"));
-    dict.insert(
-        Name::new(&b"Width"[..]),
-        Object::Integer(i64::from(raster.width)),
-    );
-    dict.insert(
-        Name::new(&b"Height"[..]),
-        Object::Integer(i64::from(raster.height)),
-    );
-    dict.insert(
-        Name::new(&b"ColorSpace"[..]),
-        Object::Array(vec![name(b"ICCBased"), Object::Reference(space)].into()),
-    );
-    dict.insert(Name::new(&b"BitsPerComponent"[..]), Object::Integer(8));
-    dict.insert(Name::new(&b"Filter"[..]), name(b"FlateDecode"));
-    dict.insert(
-        Name::new(&b"Length"[..]),
-        Object::Integer(i64::try_from(data.len()).ok()?),
-    );
-    Some(Object::Stream(std::sync::Arc::new(Stream {
-        dict,
-        data: data.into(),
-        decryption_failed: false,
-    })))
-}
-
-/// The content stream that paints the image where [`placement`] puts it, and nothing else; `None`
-/// where it does not encode, and the refusal where a placement operand is not finite.
-fn contents_stream(placed: Transform) -> Result<Option<Object>, Because> {
-    let mut operands = Vec::new();
-    for value in [placed.a, placed.b, placed.c, placed.d, placed.e, placed.f] {
-        operands.push(super::super::operand(value)?);
-    }
-    let operands = operands.join(" ");
-    Ok(encoded(&operands))
-}
-
-/// [`contents_stream`]'s stream, its `operands` written.
-fn encoded(operands: &str) -> Option<Object> {
-    let image = std::str::from_utf8(IMAGE).ok()?;
-    let text = format!("q {operands} cm /{image} Do Q\n");
-    let data = flate_encode(text.as_bytes(), COMPRESSION_LEVEL)?;
-    let mut dict = Dictionary::new();
-    dict.insert(
-        Name::new(&b"Filter"[..]),
-        Object::Name(Name::new(&b"FlateDecode"[..])),
-    );
-    dict.insert(
-        Name::new(&b"Length"[..]),
-        Object::Integer(i64::try_from(data.len()).ok()?),
-    );
-    Some(Object::Stream(std::sync::Arc::new(Stream {
-        dict,
-        data: data.into(),
-        decryption_failed: false,
-    })))
-}
+/// How many photographed pages' texts the file's history repeats: a book of such pages would make
+/// the metadata packet longer than its text, and the run's report names them all.
+const MOST_TEXTS_RECORDED: usize = 32;
 
 /// Every photographed page, as the file's `xmpMM:History` states it.
 pub(super) fn recorded(pages: &[PhotographedPage]) -> String {
-    pages
-        .iter()
-        .map(|page| {
-            let untagged = format!(
-                "{}{}",
-                leaves_named(page.structure_leaves),
-                groups_fixed(page.optional_content.as_ref())
-            );
-            if !page.anywhere {
-                return format!(
-                    "page {} was replaced by a photograph of itself at {} dpi, the text of {} \
-                     that no reader can name left blank as this viewer drew it, losing {}{untagged}",
-                    page.page,
-                    page.dots_per_inch,
-                    page.fonts.join(", "),
-                    page.loss_words(),
-                );
+    // Pages of which the same is said, one after another, are one entry: a book of them is named in
+    // a line.
+    let mut entries: Vec<(usize, usize, String)> = Vec::new();
+    for (at, page) in pages.iter().enumerate() {
+        let said = said_of(at, page);
+        match entries.last_mut() {
+            Some((_, last, before)) if last.saturating_add(1) == page.page && *before == said => {
+                *last = page.page;
             }
-            let mut reasons = Vec::new();
-            if !page.fonts.is_empty() {
-                reasons.push(format!("for the font {}", page.fonts.join(", ")));
-            }
-            let (marks, content): (Vec<&str>, Vec<&str>) = page
-                .requirements
-                .iter()
-                .map(String::as_str)
-                .partition(|row| super::super::prepare::SUBTYPE_REQUIREMENTS.contains(row));
-            if !content.is_empty() {
-                reasons.push(format!("for the content stream's {}", content.join(", ")));
-            }
-            if !marks.is_empty() {
-                reasons.push(format!(
-                    "for the marks of an annotation {} takes off the page",
-                    marks.join(", ")
-                ));
-            }
-            reasons.push(if page.text.is_empty() {
-                "the page showing no text".to_owned()
+            _ => entries.push((page.page, page.page, said)),
+        }
+    }
+    entries
+        .into_iter()
+        .map(|(first, last, said)| {
+            if first == last {
+                format!("page {first} was {said}")
             } else {
-                format!(
-                    "and with it the page's text, which was \"{}\"{}",
-                    page.text,
-                    elided(page.text_elided),
-                )
-            });
-            format!(
-                "page {} was replaced by a photograph of itself at {} dpi, losing {}, {}{untagged}",
-                page.page,
-                page.dots_per_inch,
-                page.loss_words(),
-                reasons.join(", "),
-            )
+                format!("pages {first} to {last} were each {said}")
+            }
         })
         .collect::<Vec<_>>()
         .join("; ")
+}
+
+/// What the history says of the page at `at` of those photographed, after its number.
+fn said_of(at: usize, page: &PhotographedPage) -> String {
+    let untagged = format!(
+        "{}{}",
+        leaves_named(page.structure_leaves),
+        groups_fixed(page.optional_content.as_ref())
+    );
+    if !page.anywhere {
+        return format!(
+            "replaced by a photograph of itself at {}, the text of {} \
+                     that no reader can name left blank as this viewer drew it, losing {}{untagged}{}",
+            page.resolution_named(),
+            page.fonts.join(", "),
+            page.loss_words(),
+            if page.missing.is_empty() {
+                String::new()
+            } else {
+                format!(", and {}", page.missing_named())
+            },
+        );
+    }
+    let mut reasons = Vec::new();
+    if !page.fonts.is_empty() {
+        reasons.push(format!("for the font {}", page.fonts.join(", ")));
+    }
+    let (marks, content): (Vec<&str>, Vec<&str>) = page
+        .requirements
+        .iter()
+        .map(String::as_str)
+        .partition(|row| super::super::prepare::SUBTYPE_REQUIREMENTS.contains(row));
+    if !content.is_empty() {
+        reasons.push(format!("for the content stream's {}", content.join(", ")));
+    }
+    if !marks.is_empty() {
+        reasons.push(format!(
+            "for the marks of an annotation {} takes off the page",
+            marks.join(", ")
+        ));
+    }
+    // Where the whole text lies under the picture the file still says it, and the history
+    // says only that.
+    reasons.push(match (page.text.is_empty(), page.unnamed_codes) {
+        (true, 0) => "the page showing no text".to_owned(),
+        (true, _) => page.text_layer_named(),
+        (false, 0) => format!("and {}", page.text_layer_named()),
+        (false, _) if at < MOST_TEXTS_RECORDED => format!(
+            "and {}, which was \"{}\"{}",
+            page.text_layer_named(),
+            page.text,
+            elided(page.text_elided),
+        ),
+        (false, _) => format!("and {}", page.text_layer_named()),
+    });
+    for clause in [page.annotations_named(), page.missing_named()] {
+        if !clause.is_empty() {
+            reasons.push(clause);
+        }
+    }
+    format!(
+        "replaced by a photograph of itself at {}, losing {}, {}{untagged}",
+        page.resolution_named(),
+        page.loss_words(),
+        reasons.join(", "),
+    )
 }
 
 /// What follows a page's history entry when the structure tree lost leaves that named it.
@@ -1289,12 +1445,15 @@ pub(in super::super) fn elided(left_out: usize) -> String {
 
 /// The wider gate was not authorised and no deferred font is held.
 const NOT_OFFERED: &str = "a page of this document holds a fault of its content stream that the \
-     target refuses, and the target is one at which a page photographed with no text layer is not \
-     offered";
+     target refuses, and PDF/A-2a asks a structure tree to describe what each page shows, which it \
+     cannot do for a picture of a page. PDF/A-2u keeps such a page as a picture over its text, and \
+     PDF/A-2b keeps it whatever its text is";
 
-/// More pages than a conversion photographs.
-const TOO_MANY_PAGES: &str = "more pages of this document would be photographed than one \
-     conversion photographs, each a raster held until the file is written";
+/// A target that asks a character of every code, and a page that has not one for each.
+const TEXT_HAS_NO_CHARACTER: &str = "a page that would be kept as a picture shows text this reader \
+     can name no character for, so that text cannot be laid under the picture, and PDF/A-2u asks a \
+     Unicode value of every character (ISO 19005-2 section 6.2.11.7.2). PDF/A-2b does not, and would \
+     convert this document";
 
 /// The gate: a page whose text a reader can already extract.
 const TEXT_IS_READABLE: &str = "this document renders an Adobe-Identity composite font it does not \
@@ -1302,7 +1461,8 @@ const TEXT_IS_READABLE: &str = "this document renders an Adobe-Identity composit
      extract; a photograph of the page would turn that text into pixels, so the page is not \
      photographed. Name the producer's font program with --font to keep the page as text";
 
-/// The gate: a page the window does not draw whole, by what it did not draw (ADR 2759), so that a
+/// The gate: a page the window does not draw whole where nobody accepted
+/// `picture-incomplete`, by what it did not draw (ADR 2759), so that a
 /// census line counts one cause.
 fn not_drawn_whole(report: &Unsupported) -> &'static str {
     match report {
@@ -1328,24 +1488,25 @@ fn not_drawn_whole(report: &Unsupported) -> &'static str {
 /// [`not_drawn_whole`] for any other report.
 const NOT_DRAWN_WHOLE: &str = "a page that would be photographed has content this reader does not \
      draw whole; a photograph would fix what the window could not draw into the file, so the page \
-     is not photographed";
+     is not photographed unless picture-incomplete is authorised";
 
 /// [`not_drawn_whole`] for a bound this reader sets.
 const NOT_DRAWN_PAST_A_BOUND: &str = "a page that would be photographed has content this reader \
      does not draw whole: a bound this reader sets stopped its drawing, and a photograph would fix \
-     what the bound left out into the file, so the page is not photographed";
+     what the bound left out into the file, so the page is not \
+     photographed unless picture-incomplete is authorised";
 
 /// [`not_drawn_whole`] for an image or a shading.
 const NOT_DRAWN_AN_IMAGE_OR_SHADING: &str = "a page that would be photographed has content this \
      reader does not draw whole: an image or a shading this reader could not build from the \
      file's bytes, and a photograph would fix its absence into the file, so the page is not \
-     photographed";
+     photographed unless picture-incomplete is authorised";
 
 /// [`not_drawn_whole`] for a part of `/Contents` drawn of nothing.
 const NOT_DRAWN_A_PART_OF_CONTENTS: &str = "a page that would be photographed has content this \
      reader does not draw whole: a part of its /Contents the window drew nothing of, and a \
      photograph would carry content the producer named with no loss to name it, so the page is not \
-     photographed";
+     photographed unless picture-incomplete is authorised";
 
 /// The gate: a structure tree a photograph would leave pointing at nothing, where the profile did
 /// not authorise taking the page's leaves out of it.
@@ -1360,20 +1521,15 @@ const LAYERED: &str = "this document has a page that would be photographed, and 
      viewer shows would discard; authorise optional-content-of-photographed-pages to photograph \
      the page in that configuration and name the groups it fixes";
 
-/// The ledger stopped before the page's lookups were all kept.
-const LEDGER_TRUNCATED: &str = "a page of this document names so many resources that the record of \
-     which fonts it shows stopped short, so whether it shows a font that is to be photographed \
-     around is not known and no page is photographed";
-
 /// The page has no object to give new content to.
 const PAGE_NOT_AN_OBJECT: &str = "a page that would be photographed is one this reader recovered \
      rather than one the page tree states as an object, so there is no page object to give the \
      photograph to";
 
-/// The picture would pass the pixel budget.
-const PAGE_TOO_LARGE: &str = "a page that would be photographed is too large to be photographed at \
-     the resolution a page is photographed at within the pixel budget a rendered page is held to, \
-     or the pages photographed together would pass the pixels one conversion holds";
+/// The pictures pass what one file holds at every resolution tried.
+const PICTURES_TOO_LARGE: &str = "the pictures of the pages that would be photographed take more \
+     bytes together than one file this conversion writes is let hold, at every resolution they were \
+     drawn at";
 
 /// The backend refused the page, or its transform has no inverse.
 const PAGE_NOT_DRAWN: &str = "a page that would be photographed could not be drawn to be \
@@ -1388,8 +1544,8 @@ const NO_SPARE_OBJECT: &str = "no unused object number could be found for the ph
 mod tests {
     use super::*;
 
-    /// The placement goes through §7.3.3's one formatter (`doc/adr/3699`): written as the value
-    /// it is, and refused, not written as `NaN`, where it is not finite.
+    /// A placement goes through §7.3.3's one formatter (`doc/adr/3699`): written as the value it
+    /// is, and refused, not written as `NaN`, where it is not finite.
     #[test]
     fn a_placement_is_written_as_its_value_and_refused_where_not_finite() {
         use super::super::super::{NUMBER_NOT_FINITE, operand};
@@ -1397,46 +1553,21 @@ mod tests {
         assert_eq!(operand(-0.25).as_deref(), Ok("-0.25"));
         assert_eq!(operand(-0.000_01).as_deref(), Ok("-0.00001"));
         assert!(matches!(
-            contents_stream(Transform::new(612.0, 0.0, 0.0, -0.25, 0.0, 792.5)),
-            Ok(Some(Object::Stream(_)))
-        ));
-        assert!(matches!(
-            contents_stream(Transform::new(f32::NAN, 0.0, 0.0, 1.0, 0.0, 0.0)),
+            operand(f32::NAN),
             Err(Because::NotBuiltYet(why)) if why == NUMBER_NOT_FINITE
         ));
-    }
-
-    fn page_of(width: u32, height: u32) -> PhotographedPage {
-        PhotographedPage {
-            page: 1,
-            fonts: Vec::new(),
-            dots_per_inch: DOTS_PER_INCH,
-            width,
-            height,
-            text: String::new(),
-            text_elided: 0,
-            requirements: Vec::new(),
-            anywhere: true,
-            structure_leaves: 0,
-            optional_content: None,
-        }
-    }
-
-    #[test]
-    fn the_pages_held_take_their_pixels_from_the_budget_and_it_never_goes_below_nothing() {
-        let held = [page_of(16_384, 8_192), page_of(10, 10)];
-        assert_eq!(
-            pixels_left(held.iter()),
-            MAX_PHOTOGRAPHED_PIXELS - 16_384 * 8_192 - 100
-        );
-        let past = [page_of(u32::MAX, u32::MAX), page_of(u32::MAX, u32::MAX)];
-        assert_eq!(pixels_left(past.iter()), 0);
     }
 
     #[test]
     fn a_construction_this_reader_composites_otherwise_leaves_the_page_refused() {
         let fenced = super::super::super::fenced::Fenced::default();
-        let wide = Gate::new(Target::Two(Level::B), (true, false, false), &fenced);
+        let pictures = Pictures::default();
+        let wide = Gate::new(
+            Target::Two(Level::B),
+            (true, false, false, false),
+            &fenced,
+            &pictures,
+        );
         // §9.3.8, §11.4, §11.6.2 and §11.7.4 define these; a photograph would record this reader's
         // shortfall as the document's loss.
         for gap in [
@@ -1458,15 +1589,35 @@ mod tests {
             takes: 4,
         };
         assert!(!leaves_the_page_undrawn(&fault, wide));
-        let narrow = Gate::new(Target::Two(Level::B), (false, false, false), &fenced);
+        let narrow = Gate::new(
+            Target::Two(Level::B),
+            (false, false, false, false),
+            &fenced,
+            &pictures,
+        );
         assert!(leaves_the_page_undrawn(&fault, narrow));
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one table of what a page may report, each line with the clause that decides it"
+    )]
     fn a_fault_of_the_page_s_own_bytes_is_baked_in_and_a_part_the_window_drew_nothing_of_is_not() {
         let fenced = super::super::super::fenced::Fenced::default();
-        let wide = Gate::new(Target::Two(Level::B), (true, false, false), &fenced);
-        let narrow = Gate::new(Target::Two(Level::B), (false, false, false), &fenced);
+        let pictures = Pictures::default();
+        let wide = Gate::new(
+            Target::Two(Level::B),
+            (true, false, false, false),
+            &fenced,
+            &pictures,
+        );
+        let narrow = Gate::new(
+            Target::Two(Level::B),
+            (false, false, false, false),
+            &fenced,
+            &pictures,
+        );
         let damaged = |damage| Unsupported::Content {
             issue: ContentIssue::Damaged {
                 index: 0,
@@ -1620,29 +1771,5 @@ mod tests {
         }
         assert!(is_the_operand_cap(&cap));
         assert!(!is_the_operand_cap(&other_bound));
-    }
-
-    #[test]
-    fn fenced_pages_past_either_bound_are_refused_before_any_is_drawn() {
-        assert!(past_the_bounds(MAX_PHOTOGRAPHED_PAGES, MAX_PHOTOGRAPHED_PIXELS).is_ok());
-        assert!(matches!(
-            past_the_bounds(MAX_PHOTOGRAPHED_PAGES + 1, 0),
-            Err(Because::NotBuiltYet(TOO_MANY_PAGES))
-        ));
-        assert!(matches!(
-            past_the_bounds(1, MAX_PHOTOGRAPHED_PIXELS + 1),
-            Err(Because::NotBuiltYet(PAGE_TOO_LARGE))
-        ));
-    }
-
-    #[test]
-    fn a_page_larger_than_the_pixels_left_is_not_drawn() {
-        let list = pdf_render::DisplayList::new(pdf_render::Size::new(200.0, 200.0));
-        let fits = 834_u64 * 834;
-        assert!(taken(&list, fits).is_ok());
-        assert!(matches!(
-            taken(&list, fits - 1),
-            Err(Because::NotBuiltYet(PAGE_TOO_LARGE))
-        ));
     }
 }

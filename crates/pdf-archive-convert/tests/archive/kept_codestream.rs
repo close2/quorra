@@ -310,13 +310,15 @@ fn a_codestream_with_no_stated_space_and_a_profile_that_answers_nothing_keep_the
     pdf_sandbox::set_isolation(pdf_sandbox::Isolation::InProcess);
     let target = Target::Two(Level::B);
     let unstated = a_page_with(target, &bare(&[8, 8, 8]), "", vec![]);
-    // The profile whose answer ends in the picture keeps the image as it is drawn (ADR 9870).
+    // A profile whose answer ends in the picture keeps the image as it is drawn (ADRs 9870, 9984).
     photographed::assert_pictured(&unstated, target, ROW);
     for (name, text) in ANSWERING {
-        if name == "at-least-a-scan" {
+        let (report, output) = convert_with_plan(&unstated, &planned(text, target));
+        if ["at-least-a-scan", "state-every-loss"].contains(&name) {
+            assert!(output.is_some(), "{name}");
+            assert_eq!(conversion(&report).photographed.len(), 1, "{name}");
             continue;
         }
-        let (report, output) = convert_with_plan(&unstated, &planned(text, target));
         assert!(output.is_none(), "{name}");
         let Decision::Refused(because) = decision(&report, ROW) else {
             panic!("{name}: the data's own colour keeps the refusal");

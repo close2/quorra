@@ -22,6 +22,7 @@
 
 use std::io::Cursor;
 
+use pdf_archive::Target;
 use pdf_archive::survey::DeviceFamily;
 use pdf_syntax::Document;
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId, Stream};
@@ -279,7 +280,9 @@ fn jpeg_image(bytes: &[u8], max_pixels: u64) -> Result<Image, &'static str> {
 /// `pHYs` or a JFIF density is the producer's statement for a printer rather than for this page.
 /// It is scaled down, both sides alike, where a side would pass 14 400 units, and up where one
 /// would fall under 3 — ISO 19005-2 section 6.1.13's page boundary limit, held at part 4 too so
-/// that one drawn page is one page at every target — and refused where no one scale fits both.
+/// that one drawn page is one page at every target. An image no one scale brings between them is
+/// refused at part 2 and keeps its shorter side under 3 at part 4, which states no such limit
+/// (ADR 9982).
 ///
 /// # Errors
 ///
@@ -287,9 +290,11 @@ fn jpeg_image(bytes: &[u8], max_pixels: u64) -> Result<Image, &'static str> {
 pub(super) fn image_page(
     source: &Document,
     image: &Image,
+    target: Target,
     spare: &mut Spare,
 ) -> Result<ImportedPages, Because> {
-    let (width, height) = page_size(image.width, image.height)?;
+    let limited = super::preserve::limits_bind(target);
+    let (width, height) = page_size(image.width, image.height, limited)?;
     let mut written = Vec::new();
     let mut take = || {
         spare
@@ -363,8 +368,9 @@ pub(super) fn image_page(
     })
 }
 
-/// The page's width and height in units for an image of `width` by `height` samples.
-fn page_size(width: u32, height: u32) -> Result<(f32, f32), Because> {
+/// The page's width and height in units for an image of `width` by `height` samples, on a page
+/// `limited` to the boundaries part 2 states.
+fn page_size(width: u32, height: u32, limited: bool) -> Result<(f32, f32), Because> {
     const LEAST: f64 = 3.0;
     const MOST: f64 = 14_400.0;
     let (width, height) = (f64::from(width), f64::from(height));
@@ -372,17 +378,16 @@ fn page_size(width: u32, height: u32) -> Result<(f32, f32), Because> {
     let scale = if long > MOST {
         MOST / long
     } else if short < LEAST {
-        LEAST / short
+        (LEAST / short).min(MOST / long)
     } else {
         1.0
     };
-    if short * scale < LEAST - f64::EPSILON || long * scale > MOST + f64::EPSILON {
+    if limited && short * scale < LEAST - f64::EPSILON {
         return Err(Because::NotBuiltYet(IMAGE_PAGE_SIZE));
     }
-    // Both within Table C.1's range by the check above, so the narrowing loses no unit.
     #[expect(
         clippy::cast_possible_truncation,
-        reason = "both values lie between 3 and 14 400 by the check above, well inside f32"
+        reason = "no side is over 14 400, well inside f32"
     )]
     Ok(((width * scale) as f32, (height * scale) as f32))
 }
@@ -464,13 +469,16 @@ mod tests {
 
     #[test]
     fn a_page_keeps_its_image_inside_the_sizes_a_page_may_take() {
-        assert_eq!(page_size(200, 100).ok(), Some((200.0, 100.0)));
-        assert_eq!(page_size(28_800, 100).ok(), Some((14_400.0, 50.0)));
-        assert_eq!(page_size(1, 2).ok(), Some((3.0, 6.0)));
+        assert_eq!(page_size(200, 100, true).ok(), Some((200.0, 100.0)));
+        assert_eq!(page_size(28_800, 100, true).ok(), Some((14_400.0, 50.0)));
+        assert_eq!(page_size(1, 2, true).ok(), Some((3.0, 6.0)));
         assert!(
-            page_size(100_000, 1).is_err(),
+            page_size(100_000, 1, true).is_err(),
             "no one scale fits both sides"
         );
+        // Part 4 states no limit on a page's sides, so the image is shown whole there.
+        assert_eq!(page_size(100_000, 1, false).ok(), Some((14_400.0, 0.144)));
+        assert_eq!(page_size(10_000, 1, false).ok(), Some((14_400.0, 1.44)));
     }
 
     #[test]

@@ -785,6 +785,40 @@ fn neither_of_two_pages_becomes_a_picture_where_both_fonts_can_be_redrawn() {
     assert_eq!(report.conversion.redrawn.fonts.len(), 2);
 }
 
+/// A step a row names before its picture is no price against that picture: the pages come back as
+/// text, and the glyph procedure whose fault the picture had hidden is restated as its row asks.
+#[test]
+fn a_step_before_the_picture_at_another_row_does_not_keep_the_pictures() {
+    let procedure = "500 0 d0 0 0 500 500 re f";
+    let source = two_pages(
+        "/Font << /F1 14 0 R /F2 16 0 R >>",
+        "/CS0 cs 0 sc BT /F1 48 Tf 20 120 Td <00010002> Tj /F2 12 Tf (A) Tj ET",
+        &[
+            "<< /Type /Font /Subtype /Type0 /BaseFont /LiberationSans /Encoding /Identity-H \
+             /DescendantFonts [15 0 R] /ToUnicode 9 0 R >>"
+                .to_owned(),
+            "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /LiberationSans /CIDSystemInfo << \
+             /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor 8 0 R \
+             /CIDToGIDMap 11 0 R /DW 1000 /W [1 [667 800 667]] >>"
+                .to_owned(),
+            "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] \
+             /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /A 17 0 R >> /Encoding << \
+             /Type /Encoding /Differences [65 /A] >> /FirstChar 65 /LastChar 65 /Widths [1000] \
+             /Resources << >> >>"
+                .to_owned(),
+            format!(
+                "<< /Length {} >>\nstream\n{procedure}\nendstream",
+                procedure.len()
+            ),
+        ],
+    );
+    let (report, output) = under(&plan_of("at-least-a-scan", TWO_B), &source);
+    let output = output.unwrap_or_else(|| panic!("{}", report.conversion.render()));
+    assert_eq!(holds(&output, TWO_B).verdict(), Verdict::Conforms);
+    assert_eq!(report.conversion.photographed, []);
+    assert_eq!(report.conversion.redrawn.fonts.len(), 2);
+}
+
 /// A page's own fault that a picture answers does not keep a font of another page from being
 /// redrawn, nor does a font keep the picture from being taken.
 #[test]
@@ -821,6 +855,97 @@ fn a_font_is_redrawn_beside_a_page_another_row_keeps_as_a_picture() {
     assert_eq!(pages, [2]);
     assert_eq!(report.conversion.redrawn.fonts.len(), 1);
     the_same_page(&source, &output);
+}
+
+/// How many times one document may be decided (`decisions::MOST_DECISIONS`).
+const MOST_DECISIONS: usize = 96;
+
+/// Eight fonts only the outlines answer, on a page of their own, beside two pages that each hold
+/// nine faults a picture answers and a Sound whose marks hold one too: every bound of a conversion
+/// inside another, in a file of a few kilobytes. All of it is decided within one count (ADR 9983).
+#[test]
+fn the_conversions_that_look_for_a_font_and_the_pictures_inside_them_share_one_count() {
+    let resources = "/ExtGState << /G1 16 0 R >> /Properties << /P1 17 0 R >> \
+                     /ColorSpace << /CS1 18 0 R >>";
+    let contents = format!(
+        "{}/G1 gs /Note /P1 BDC EMC /CS1 cs 0 0 1 rg 10 10 50 50 re f 1 2 zz [99999999999] 0 d {}",
+        "q ".repeat(40),
+        "Q ".repeat(40)
+    );
+    let fonts = [21_u32, 23, 25, 27, 29, 31, 33];
+    let shown_in: String = fonts.iter().fold(String::new(), |shown, font| {
+        shown + &format!(" Tj /F{font} 12 Tf <00010002>")
+    });
+    let named: String = fonts.iter().fold(String::new(), |named, font| {
+        named + &format!("/F{font} {font} 0 R ")
+    });
+    let mut fixture = the_fixture(
+        TWO_B,
+        Font::Object,
+        "/Identity-H",
+        "/DW 1000 /W [1 [667 900 667]]",
+        "3 beginbfchar\n<0001> <0041>\n<0002> <0041>\n<0003> <0042>\nendbfchar",
+        &format!("<000100020003>{shown_in}"),
+    );
+    fixture.resources = fixture
+        .resources
+        .replacen("/F1 6 0 R", &format!("/F1 6 0 R {named}"), 1);
+    // Objects 6 to 11 are the fixture's.
+    let faulty = format!(
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 14 0 R \
+         /Resources << {resources} >> >>"
+    );
+    let mut more = vec![
+        faulty.clone(),
+        faulty.replace(
+            "/Contents",
+            "/Annots [<< /Type /Annot /Subtype /Sound /Rect [20 30 60 70] /F 4 \
+             /AP << /N 19 0 R >> >>] /Contents",
+        ),
+    ];
+    more.push(String::from_utf8(stream("", contents.as_bytes())).expect("ASCII"));
+    more.push("<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >>".to_owned());
+    more.push("<< /Type /ExtGState /TR 15 0 R >>".to_owned());
+    more.push(format!(
+        "<< /A 99999999999 /B 1{}.0 /C ({}) /D /{} >>",
+        "0".repeat(45),
+        "s".repeat(40_000),
+        "N".repeat(200)
+    ));
+    let inks: String = (0..40).fold(String::new(), |inks, ink| inks + &format!("/Ink{ink} "));
+    more.push(format!("[/DeviceN [{inks}] /DeviceGray 15 0 R]"));
+    let marks = b"1 0 0 rg 0 0 40 40 re f 1 2 zz";
+    let form = stream("/Type /XObject /Subtype /Form /BBox [0 0 40 40]", marks);
+    more.push(String::from_utf8(form).expect("ASCII"));
+    more.push("null".to_owned());
+    for font in fonts {
+        let width = font.saturating_add(700);
+        more.push(format!(
+            "<< /Type /Font /Subtype /Type0 /BaseFont /LiberationSans /Encoding /Identity-H \
+             /DescendantFonts [{} 0 R] /ToUnicode 9 0 R >>",
+            font.saturating_add(1)
+        ));
+        more.push(format!(
+            "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /LiberationSans /CIDSystemInfo << \
+             /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor 8 0 R \
+             /CIDToGIDMap 11 0 R /DW 1000 /W [1 [667 {width} 667]] >>"
+        ));
+    }
+    for object in more {
+        fixture.binary_objects.push(object.into_bytes());
+    }
+    fixture.more_pages = vec![12, 13];
+    let (report, output) = under(&plan_of("at-least-a-scan", TWO_B), &fixture.build());
+    let conversion = &report.conversion;
+    let output = output.unwrap_or_else(|| panic!("{}", conversion.render()));
+    assert_eq!(holds(&output, TWO_B).verdict(), Verdict::Conforms);
+    assert_eq!(conversion.redrawn.fonts.len(), 8, "{}", conversion.render());
+    assert_eq!(conversion.photographed.len(), 2, "{}", conversion.render());
+    assert!(
+        conversion.decisions <= MOST_DECISIONS,
+        "the document was decided {} times",
+        conversion.decisions
+    );
 }
 
 /// A page that stays a picture for a fault of its own has no font redrawn for it: nothing would

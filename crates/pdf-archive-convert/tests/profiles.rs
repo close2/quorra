@@ -427,7 +427,7 @@ fn the_profiles_say_every_page_an_object_is_on_becomes_a_picture_and_is_listed()
     assert!(lowest.contains("in an object more pages use makes every one of them a picture"));
     assert!(!lowest.contains("no other page needs"));
     let stated = joined(&profile("state-every-loss"));
-    assert!(stated.contains("lists each page kept as its picture, whichever site took it"));
+    assert!(stated.contains("lists the pages kept as pictures, whichever site took them"));
 }
 
 /// `doc/pdfa-remedies.md` prints each profile's answer beside each row; one that ends in the picture
@@ -560,10 +560,13 @@ fn every_site_that_names_the_picture_says_what_it_answers_and_names_it_last() {
         if naming.contains(name) {
             for said in [
                 "the last resort",
-                "text as text",
+                "invisible",
+                "Unicode value",
+                "picture-incomplete",
+                "512 MiB",
                 "text-as-image",
                 "page-as-image",
-                "2u and 2a",
+                "every target but 2a",
             ] {
                 assert!(text.contains(said), "{name}.toml does not say {said:?}");
             }

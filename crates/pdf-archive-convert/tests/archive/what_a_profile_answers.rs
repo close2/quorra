@@ -70,7 +70,7 @@ fn a_profile_that_keeps_the_windows_colours_stops_at_one_ink_defined_two_ways() 
         ),
     ] {
         let source = a_colourant_defined_twice_in(base(), 1);
-        for profile in ["as-shown", "no-data-loss", "state-every-loss"] {
+        for profile in ["as-shown", "no-data-loss"] {
             let (report, output) = convert_with_plan(&source, &shipped(profile, target));
             assert!(
                 matches!(decision(&report, SEPARATIONS), Decision::Refused(_)),
@@ -79,6 +79,17 @@ fn a_profile_that_keeps_the_windows_colours_stops_at_one_ink_defined_two_ways() 
             );
             assert!(output.is_none(), "{profile}, {target}");
         }
+        // The one that converts whatever the window shows keeps the page as its picture, in which
+        // each definition's marks have the colour they were drawn in (ADR 9984).
+        let (report, output) = convert_with_plan(&source, &shipped("state-every-loss", target));
+        let output = written(&report, output);
+        assert_eq!(conversion(&report).photographed.len(), 1);
+        assert!(
+            photographed::largest_difference(
+                &photographed::drawn(&source),
+                &photographed::drawn(&output)
+            ) <= 1
+        );
         // The lowest bar converts it: one definition wins, what a screen shows of the other's marks
         // changes, and the report says so.
         let (report, output) = convert_with_plan(&source, &shipped("at-least-a-scan", target));

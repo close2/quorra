@@ -103,9 +103,9 @@ pub(super) use names::{
 pub(super) use notdef_format::notdef_not_given;
 pub use photographed::{
     DOTS_PER_INCH, FixedGroup, FixedGroups, MAX_GROUP_NAME_CHARS, MAX_GROUPS_NAMED,
-    MAX_PHOTOGRAPHED_PAGES, MAX_TEXT_CHARS, PhotographedPage,
+    MAX_MISSING_NAMED, MAX_TEXT_CHARS, PhotographedPage,
 };
-pub(super) use photographed::{Gate, elided, leaves_named, taken_away};
+pub(super) use photographed::{Gate, Pictures, elided, leaves_named, taken_away};
 pub(super) use truetype_cmap::ANSWERED as TRUETYPE_CMAP_ROWS;
 pub(super) use truetype_cmap::NOTDEF_ROWS as TRUETYPE_NOTDEF_ROWS;
 pub(super) use truetype_cmap::STANDARD_ROUTE_ROWS as TRUETYPE_ENCODING_ROWS;
@@ -743,6 +743,9 @@ pub(super) struct Substitutes {
     /// The annotations the photographs were drawn with, whose marks are in them and which no page
     /// of the output lists (`super::fenced::TakenAlong`).
     pub(super) along: BTreeSet<ObjectId>,
+    /// Those of `along` that stay on their page, and the form that draws nothing each is given for
+    /// its appearance (`super::fenced::staying`).
+    pub(super) emptied: Option<(BTreeSet<ObjectId>, ObjectId)>,
     /// The font objects this conversion itself added, which `gains` writes whole into `written`
     /// where it would otherwise restate an object of the source (`doc/adr/2522`).
     added_fonts: BTreeSet<ObjectId>,
@@ -1747,8 +1750,9 @@ pub(super) struct Routes<'a> {
     pub(super) embed_machine_face: bool,
 }
 
-/// How many fonts one conversion photographs around ([`embed_faces`]).
-const MAX_FONTS_PHOTOGRAPHED_AROUND: usize = 16;
+/// How many fonts one conversion photographs around ([`embed_faces`]): far more than a document of
+/// real fonts shows, at a quarter of a second for as many (ADR 9977).
+const MAX_FONTS_PHOTOGRAPHED_AROUND: usize = 256;
 
 /// Whether a refusal of one font is one a photograph of the pages showing it answers.
 ///

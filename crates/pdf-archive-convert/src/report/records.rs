@@ -191,6 +191,8 @@ impl Conversion {
             unstated: _,
             tried: _,
             pictures_not_weighed: _,
+            // What finding the answer cost, and nothing the archive holds.
+            decisions: _,
             // The face that ran the conversion says both itself: which source it was given, and
             // which configuration it read.
             source: _,

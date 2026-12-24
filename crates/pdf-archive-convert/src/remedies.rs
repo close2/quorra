@@ -47,6 +47,7 @@ use super::config::{
     Derivation, Placement, Resolution, Supplied, Supply, Winner, WriteModeSource,
     specification_name,
 };
+use super::decisions::Decisions;
 use super::external::{ExternalData, external_stream_data};
 use super::report::{ConvertedTo, Derived, DerivedOutcome, Resolved, SuppliedFact};
 use super::rewrite::Rewrite;
@@ -221,11 +222,11 @@ impl Remedies {
         document: &Document,
         input: &pdf_archive::Report,
         plan: &super::ArchivePlan,
-        budget: &pdf_transform::Budget,
+        (budget, decisions): (&pdf_transform::Budget, Decisions<'_>),
     ) -> Self {
         let mut out = Self::none();
         for derivation in &plan.derivations {
-            out.derive(document, input, plan, budget, derivation);
+            out.derive(document, input, plan, (budget, decisions), derivation);
         }
         for supply in &plan.supplies {
             out.supply(document, input, plan.target, supply);
@@ -233,7 +234,7 @@ impl Remedies {
         for resolution in &plan.resolutions {
             out.resolve(document, input, plan.target, resolution, &plan.tool_outputs);
         }
-        out.draw(document, input, plan, budget);
+        out.draw(document, input, plan, (budget, decisions));
         out
     }
 
@@ -249,7 +250,7 @@ impl Remedies {
         document: &Document,
         input: &pdf_archive::Report,
         plan: &super::ArchivePlan,
-        budget: &pdf_transform::Budget,
+        (budget, decisions): (&pdf_transform::Budget, Decisions<'_>),
     ) {
         for site in super::prepare::ATTACHMENT_REQUIREMENTS {
             let asked = plan.preservations.iter().any(|preservation| {
@@ -284,7 +285,7 @@ impl Remedies {
                 } else if shape == super::drawn::Shape::Pdf {
                     super::derived::convert(
                         plan,
-                        budget,
+                        (budget, decisions),
                         &mut self.held,
                         &bytes,
                         Placement::Append,
@@ -395,7 +396,7 @@ impl Remedies {
         document: &Document,
         input: &pdf_archive::Report,
         plan: &super::ArchivePlan,
-        budget: &pdf_transform::Budget,
+        (budget, decisions): (&pdf_transform::Budget, Decisions<'_>),
         derivation: &Derivation,
     ) {
         let (target, recorded) = (plan.target, &plan.tool_outputs);
@@ -439,7 +440,7 @@ impl Remedies {
                 (at, specification),
                 &name,
                 result,
-                (plan, budget),
+                (plan, budget, decisions),
             );
         }
         if answered {
@@ -474,7 +475,7 @@ impl Remedies {
         at: (ObjectId, ObjectId),
         name: &str,
         result: &ToolResult,
-        nested: (&super::ArchivePlan, &pdf_transform::Budget),
+        nested: (&super::ArchivePlan, &pdf_transform::Budget, Decisions<'_>),
     ) -> bool {
         let tool = &derivation.tool;
         let (at, specification) = at;
@@ -524,10 +525,10 @@ impl Remedies {
             self.derived_report.push(row);
             return true;
         }
-        let (plan, budget) = nested;
+        let (plan, budget, decisions) = nested;
         let converted = match super::derived::convert(
             plan,
-            budget,
+            (budget, decisions),
             &mut self.held,
             &result.output,
             derivation.placement,

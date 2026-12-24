@@ -51,6 +51,14 @@ unmapped-structure-type = "discard"
 # would show the same marks and lose the text, so no row of a font's names it here. It is no site's
 # key, because one act answers whichever row failed (ADR 9921); `stop` at a row refuses it there.
 program-redrawn = "discard"
+# A page kept as its picture (`picture:page` below) that this viewer cannot draw whole: an image packed
+# by a filter no reader of the standard decodes, a font no face stands for, a damaged shading. The
+# answers, by what each costs: refuse the document, which keeps no page of it; or take the picture of
+# what is drawn, with every part that is missing named in the report and in xmpMM:History, the loss
+# `picture-incomplete` (ADR 9980). This profile takes the picture: what is
+# missing from it is what the window did not show either. It is no site's key, because one page is
+# drawn once whichever row failed.
+picture-incomplete = "discard"
 # A PDF 2.0 source's associated files - /AF in the catalog or a structure element, /AFRelationship
 # and /Thumb in a file specification - are kept byte for byte when the file is written at PDF/A-2,
 # the loss `associated-file-relationship` (doc/questions/A2332, ADR 7029): what goes is a PDF 1.7
@@ -100,11 +108,18 @@ remedy = "discard"         # a type nobody stated is written application/octet-s
 # report and in xmpMM:History, and every other one's marks stay.
 #
 # The picture is the last resort, and it is taken here only so that a mark the window showed stays. The
-# page draws what it drew and loses its text as text (`text-as-image`, `page-as-image`): it can no
-# longer be searched, copied or read aloud, though the report and the file's history hold it. Its
-# lines and curves are pixels when magnified, and a tagged document loses the structure tree's leaves
-# on it. It is offered at 2b, 4, 4f and 4e; 2u and 2a ask every character shown to have a Unicode
-# value, so there the step is passed over (ADR 9870).
+# page draws what it drew, 300 dots to the inch, and its letters, lines and curves are pixels when
+# magnified (`text-as-image`, `page-as-image`). Its text stays, invisible under the picture, to be
+# searched, copied and read aloud, but for a character the file gives no Unicode value for, which the
+# report counts (ADR 9981). A tagged document loses the structure tree's leaves on the page. It is
+# offered at every target but 2a; at 2u a page showing a character with no Unicode value stops, and
+# the report says that 2b would convert it (ADR 9870).
+#
+# No number of pages and no size stops it. A page past what one image should hold is kept in several
+# that meet without a seam (ADR 9978). What is lowered is sharpness, and only where the pictures of
+# one document would together pass 17 thousand million pixels or 512 MiB: the largest are then drawn
+# at fewer dots to the inch until all fit, and the report and xmpMM:History state each page's
+# (ADR 9979). The other answer is to refuse the document, or to write a file few programs open.
 #
 # At 2a the document is refused instead: its marks may stand neither outside the structure tree
 # (doc/questions/A1011) nor in a picture without text, and this profile promises what the screen shows.

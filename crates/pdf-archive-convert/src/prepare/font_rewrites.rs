@@ -115,6 +115,18 @@ fn sites_that_keep_a_picture(
     sites
 }
 
+/// What one preparation keeps as pictures of its pages.
+#[derive(Clone, Copy)]
+pub(super) struct KeptAsPictures<'a> {
+    /// The rows whose pages are kept so ([`Provenance::pictured`](super::Provenance::pictured)).
+    pub(super) rows: &'a [&'static str],
+    /// The annotations those pictures are drawn with
+    /// ([`Provenance::along`](super::Provenance::along)).
+    pub(super) along: Option<&'a super::super::fenced::TakenAlong>,
+    /// The pictures drawn so far ([`Provenance::pictures`](super::Provenance::pictures)).
+    pub(super) drawn: Option<&'a fonts::Pictures>,
+}
+
 /// Works out both font rewrites, from one walk of the document's content.
 ///
 /// **The content walk is made once and only where a font rewrite asked for it.** Both
@@ -123,14 +135,10 @@ fn sites_that_keep_a_picture(
 /// own rules without keeping it. Walking a second time is the cost of that seam; a document
 /// whose fonts all conform pays none of it.
 ///
-/// `failed` is every failed row with the raised ones, and `pictured` the rows this preparation keeps
-/// the pages of as pictures ([`Provenance::pictured`](super::Provenance::pictured)).
+/// `failed` is every failed row with the raised ones, and `kept` what this preparation keeps as
+/// pictures.
 pub(super) fn prepare_fonts(
-    (plan, failed, (pictured, along)): (
-        &ArchivePlan,
-        &BTreeSet<&'static str>,
-        (&[&'static str], Option<&super::super::fenced::TakenAlong>),
-    ),
+    (plan, failed, kept): (&ArchivePlan, &BTreeSet<&'static str>, KeptAsPictures<'_>),
     document: &Document,
     spare: &mut Spare,
     wants_substitutes: bool,
@@ -147,6 +155,7 @@ pub(super) fn prepare_fonts(
     ),
     defined: &BTreeMap<Vec<u8>, ObjectId>,
 ) -> PreparedFonts {
+    let (pictured, along) = (kept.rows, kept.along);
     // **The pages another site keeps as pictures** (A694 item 1, ADR 9870), which ask for the same
     // preparation a font asks for even when no font failed.
     let fenced = match survey {
@@ -184,6 +193,7 @@ pub(super) fn prepare_fonts(
                 .iter()
                 .any(|row| plan.authorised_at(row).grants(loss))
     };
+    let none_drawn = fonts::Pictures::default();
     let substitutes = match (wants_substitutes || keeps_pictures, survey) {
         (true, _) if !plan.substitute_fonts => Err(Because::Declined(SUBSTITUTION_DECLINED)),
         (true, Some(survey)) => fonts::embed_faces(
@@ -202,8 +212,10 @@ pub(super) fn prepare_fonts(
                         taken_with_a_picture(Loss::TaggingOfPhotographedPages),
                         keeps_pictures
                             || of_the_fonts.grants(Loss::OptionalContentOfPhotographedPages),
+                        plan.authorised.grants(Loss::PictureIncomplete),
                     ),
                     &fenced,
+                    kept.drawn.unwrap_or(&none_drawn),
                 ),
                 defined,
                 write_fitting: !faces.grants(Loss::SubstituteStretch),

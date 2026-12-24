@@ -144,9 +144,13 @@ fn a_picture_is_taken_only_at_the_site_that_names_it() {
     assert_eq!(holds(&output, TWO_B).verdict(), Verdict::Conforms);
     assert_eq!(conversion(&report).photographed.len(), 1);
 
-    // ISO 19005-2 section 6.2.11.7.2 asks every character shown at level U to have a Unicode value.
+    // ISO 19005-2 section 6.2.11.7.2 asks a Unicode value of every character shown at level U, and
+    // the page shows none; section 6.7 asks a structure tree at level A, which a picture has none of.
     let two_u = Target::Two(Level::U);
     let (report, output) = convert_with_plan(&source, &plan(&here, two_u));
+    written(&report, output);
+    let two_a = Target::Two(Level::A);
+    let (report, output) = convert_with_plan(&source, &plan(&here, two_a));
     wrote_nothing_and_names(&report, output.as_ref(), TRANSFER);
 }
 
@@ -196,9 +200,10 @@ fn a_step_before_the_picture_keeps_the_page_and_a_failed_one_is_named() {
 }
 
 #[test]
-fn a_picture_that_would_leave_the_fault_in_the_file_is_not_taken() {
-    // The state with the function is drawn with by a widget's appearance too, which a picture of the
-    // page's content leaves, so the refusal stands and says so.
+fn a_picture_takes_the_fault_an_annotations_appearance_holds_with_it() {
+    // The state with the function is drawn with by an annotation's appearance too, which a picture of
+    // the page's content would leave: its marks go into the picture, and it keeps an appearance that
+    // draws nothing (ADR 9980).
     let source = Conforming {
         resources: "/ExtGState << /G1 6 0 R >>".to_owned(),
         page: "/Annots [8 0 R]".to_owned(),
@@ -219,5 +224,7 @@ fn a_picture_that_would_leave_the_fault_in_the_file_is_not_taken() {
     .build();
     let here = format!("[site.\"{TRANSFER}\"]\ntry = [\"picture:page\"]\n");
     let (report, output) = convert_with_plan(&source, &plan(&here, TWO_B));
-    wrote_nothing_and_names(&report, output.as_ref(), TRANSFER);
+    let output = written(&report, output);
+    assert_eq!(holds(&output, TWO_B).verdict(), Verdict::Conforms);
+    assert_eq!(conversion(&report).photographed[0].annotations_drawn, 1);
 }

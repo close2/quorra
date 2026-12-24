@@ -45,7 +45,14 @@ It was called `as-if-printed`. That name still works wherever a profile is named
 
 The page is drawn as this program shows it and archived as an image. A profile asks for it with the step `picture:page`, at
 each problem it wants it for: the losses are `page-as-image`, or `text-as-image` where the page's text could not be read
-anyway. It loses the page's text as text, its lines and curves as shapes, and what a structure tree or a layer said of it.
+anyway. It loses the page's letters, lines and curves as shapes, and what a structure tree or a layer said of it. The text
+the producer wrote stays, invisible, each character at its place under the picture (ADR 9981); nothing is recognised or guessed.
+
+No number of pages and no size of page stops it: a large page is kept in several pictures that meet without a seam (ADR 9978).
+Past 17 thousand million pixels or 512 MiB for one document the largest pages are drawn at fewer dots to the inch, and the
+report and the file's history state each page's (ADR 9979). A page this program cannot draw whole is a loss of its own,
+`picture-incomplete`, which a profile answers once in its `[profile]` table: `discard`, `append-statement` or, left out, a stop
+(ADR 9980).
 
 It is always the last step. The converter first decides the whole document without it, and takes pictures only of the pages
 whose problem no earlier step answered. It is taken only for a problem that names it, and never where a problem says `stop`.
@@ -56,7 +63,8 @@ The report says, for each such problem, what was tried before and why that did n
 It answers a problem that sits in a page's content or in what only that content draws with. A problem that sits nowhere on a
 page (the file's structure, its metadata) is not answered by it, and a profile naming it there does not load. At the four
 rows of an annotation PDF/A does not admit it holds the annotation's marks, where neither the page nor an appended one can.
-At PDF/A-2u and PDF/A-2a a page without text does not conform, so the step is passed over there.
+At PDF/A-2a, which asks for structure, the step is passed over; at PDF/A-2u it is where a character of the page has no Unicode
+value, and the report names the level that converts.
 
 **Owed**: the picture of a whole document whose problem sits on no page. Until then such a problem is a `stop` where no
 other mitigation is built.
@@ -104,5 +112,5 @@ stream, a font's name, an ink's name, or the type of a structure element.
 | 3 | Shorten the name everywhere, write the full names on an appended page | the full name in its place | each use must change together: the dictionary, the content streams, both of a font's names, every colour space with the ink, the role map. An ink must not become `Cyan`, `All` or `None`. A press finds the ink by its new name only | owed |
 | 4 | Shorten it everywhere, full names in the report and the file's history | as 3, and a reader of the pages is not told | as 3 | owed |
 | 5 | Cut it to 127 bytes | the end of the name | the cut can split a character, so it falls before one. Two names can become the same bytes and one object take the other's place, so the second gets a number | owed, for an operator who accepts it; no shipped profile will choose it |
-| 6 | The page as a picture | the page's text as text, its tags, the ink | it does not reach a name outside any page, or a structure type | built for a name in a page's content or in an object only that content draws with, and for a font's name: `at-least-a-scan` and `state-every-loss` |
+| 6 | The page as a picture | the page's letters as shapes, its tags, the ink | it does not reach a name outside any page, or a structure type | built for a name in a page's content or in an object only that content draws with, and for a font's name: `at-least-a-scan` and `state-every-loss` |
 | 7 | `stop` | the archive | | every other case, in every profile |
