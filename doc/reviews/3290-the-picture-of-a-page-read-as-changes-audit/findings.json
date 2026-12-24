@@ -1,0 +1,145 @@
+[
+ {
+  "id": "3290-C01",
+  "kind": "a loss nobody is told of",
+  "severity": "high",
+  "principle": "ADR 9980 point 1 (what is missing is named in the report, the history and the statement page); converter-principles.md (every loss is named); CLAUDE.md principle 1 (no silent error)",
+  "summary": "A page kept as its picture for any fault can lack glyphs, and nothing says so. `leaves_the_page_undrawn` answers false for every `Unsupported::Font` and `Unsupported::Text`, on the ground that the font row has them. The font row holds only the fonts in `deferred`, which are those a font requirement failed for. An embedded font that passes its rows, and in which this reader refuses the outline of some glyphs, is not there. The interpreter reports it ('the evaluator refuses the outline of glyph N, and M of the codes the page shows through it are not drawn'), and the report is dropped. The page is then pictured for, say, an operator no standard defines: the glyphs are missing from the picture, the font program that held them is gone from the file, and neither `picture-incomplete`, the report, xmpMM:History nor the statement page has a word of it. A profile that takes the picture and does not name `picture-incomplete` is not asked either. The mark is in the source and cannot be had back from the archive.",
+  "code": "crates/pdf-archive-convert/src/fonts/photographed.rs:1141-1143 (Font and Text answer false), :1085-1095 (what `missing` is made of); the reports dropped: crates/pdf-model/src/content.rs:2657-2766",
+  "source": "Read at the lines given. Tried to refute: `shown_here` and `deferred` name a font only where a font row failed; `picture_of` names no other report. Not every `Unsupported::Font` is a missing mark ('drawn from its outline unhinted' is none, content.rs:2626), so the fix has to tell them apart by kind and not by the enum variant.",
+  "failing_test": "the_picture_is_always_had.rs: a page showing two glyphs of an embedded, conforming CFF font, one of whose charstrings the evaluator refuses, then `1 2 Frobnicate`; at-least-a-scan, 2b. Assert that the report says `picture-incomplete` and names the font. Control: the same page with both charstrings sound names nothing. Then with a plan that takes the picture and not the loss: assert no output.",
+  "fix_group": "G1-what-the-picture-lacks: crates/pdf-archive-convert/src/fonts/photographed.rs"
+ },
+ {
+  "id": "3290-C02",
+  "kind": "cost without a word",
+  "severity": "high",
+  "principle": "ADR 9977 point 2 (a page is drawn once for a document); ADR 9979 (a document past the bytes is drawn again until it fits); CLAUDE.md principle 3 (explicit time budgets)",
+  "summary": "A document whose pictures pass 512 MiB is drawn anew at every decision. `within` always begins at 300 dots to the inch, and a held picture is used only where its resolution is the one asked for. After the first decision settled on a lower resolution, the next asks for the full one: no held picture matches. As the pages are drawn, `keep` clears all that is held each time the total passes the bound, so the settled pictures go too, and the whole search of up to nine drawings runs again. The pages drawn beside one another by `at_full` are cleared the same way and drawn once more, one by one, in `of`. ADR 9979 measures ONE such search, for 600 pages, at 62 minutes. A conversion decides with its pictures at least twice where any is weighed or given back, and up to 96 times. It is hours to days, with nothing said and no stop.",
+  "code": "crates/pdf-archive-convert/src/fonts/photographed/pictures.rs:431-463 (match by resolution; keep clears all), :477-506 (`within` starts at the full share each time), :418 (`at_full`)",
+  "source": "Read at the lines given, with the callers in lib.rs and photographed.rs:718. The multiplier is counted from the code and the 62 minutes are the ADR's; nothing was run.",
+  "failing_test": "pictures_tests.rs, with a small `Bounds`: ask `within` for the same three pages twice on one `Pictures`, with byte bounds that force one lowering. Count the calls of `list`. Assert that the second asking calls none. Then with a fourth page added: assert that only what changed is drawn. A fix keeps the pixel share that fitted beside the pictures and begins there.",
+  "fix_group": "G3-what-the-pictures-cost: crates/pdf-archive-convert/src/fonts/photographed/pictures.rs, crates/pdf-archive-convert/src/lib.rs, crates/pdf-archive-convert/src/settle.rs, crates/pdf-archive-convert/src/redrawn.rs"
+ },
+ {
+  "id": "3290-C03",
+  "kind": "text lost without a word",
+  "severity": "medium",
+  "principle": "ISO 32000-2 section 9.10.3 (a bfchar destination 'may be a string of up to 512 bytes'); section 14.9.4; ADR 9981 (the page can be searched)",
+  "summary": "A replacement text (/ActualText) of more than 256 UTF-16 units is written as one bfchar destination of any length. The clause lets a destination have 512 bytes, and this program's own reader maps nothing where one is longer. So the whole text of that section cannot be read back at 2b or 4, while the history says that the page's text lies under the picture. At 2u the output is then judged to hold a code without a character, and the document is refused although the file states every character.",
+  "code": "crates/pdf-archive-convert/src/to_unicode.rs:557 (cmap_stream), crates/pdf-archive-convert/src/fonts/photographed/text_layer.rs:127-180 (one glyph for a whole replacement); the reader's bound: crates/pdf-font/src/tounicode.rs:100-107",
+  "source": "Read at the lines given; the clause in the held text of ISO 32000-2, section 9.10.3.",
+  "failing_test": "the_picture_is_always_had.rs: `/Span << /ActualText (300 letters) >> BDC (x) Tj EMC 1 2 Frobnicate`, at 2b, 2u and 4. Assert that `read_back` of the output holds the 300 letters. A fix that writes the replacement as section 14.9.4 does, a marked-content sequence round the glyphs, also answers C07.",
+  "fix_group": "G2-the-text-under-the-picture: crates/pdf-archive-convert/src/fonts/photographed/text_layer.rs, crates/pdf-archive-convert/src/to_unicode.rs, crates/pdf-model/src/content/text/show.rs, crates/pdf-model/src/content/text/readback.rs"
+ },
+ {
+  "id": "3290-C04",
+  "kind": "text lost without a word",
+  "severity": "medium",
+  "principle": "ISO 32000-2 section 14.9.4 (replacement text stands for content of any kind); ADR 9981 point 2",
+  "summary": "An /ActualText over content that shows no text (an initial drawn as a path, a line of text that is an image) is extracted by this reader and is not laid under the picture. The layer is built from the placed glyphs, and such a section places none. Nothing is counted: `unnamed` stays 0, and the report and history say that the text of the page lies under it.",
+  "code": "crates/pdf-archive-convert/src/fonts/photographed/text_layer.rs:150-166 (the walk over `text_layer`)",
+  "source": "Read at the lines given; `replace_content` in crates/pdf-model/src/content/text/readback.rs puts the replacement in `text` and makes no placed entry where there is none.",
+  "failing_test": "the_picture_is_always_had.rs: section 14.9.4's case of a letter drawn as a path, `/Span << /ActualText (W) >> BDC 10 10 20 20 re f EMC BT /F1 12 Tf 40 10 Td (ord) Tj ET 1 2 Frobnicate`. Assert that the output reads back `Word`, or that the report counts what was left out.",
+  "fix_group": "G2-the-text-under-the-picture: crates/pdf-archive-convert/src/fonts/photographed/text_layer.rs, crates/pdf-archive-convert/src/to_unicode.rs, crates/pdf-model/src/content/text/show.rs, crates/pdf-model/src/content/text/readback.rs"
+ },
+ {
+  "id": "3290-C05",
+  "kind": "a refusal for a reason that is not so",
+  "severity": "medium",
+  "principle": "ISO 19005-2 section 6.2.11.7.2 as ADR 9981 reads it (a page whose every code has a character is kept at 2u); converter-principles.md (refusing is the worst outcome)",
+  "summary": "The count of codes without a character takes in codes the layer does not owe. It counts a code in a layer that is off, which the layer rightly leaves out, and a code that an /ActualText replaces, whose text is laid. One such code refuses the document at 2u with the sentence that the page shows a code no character names, and at 2b and 4 the report counts text as lost that is there.",
+  "code": "crates/pdf-archive-convert/src/fonts/photographed/text_layer.rs:145 (`codes_without_a_character.total()`); crates/pdf-model/src/content/text/show.rs:309-339 (counted without asking `is_hidden`, and never taken back by a replacement)",
+  "source": "Read at the lines given. `text_the_file_replaces_is_laid_once` does not see it, because its codes are ones this reader assumes a character for, which another list holds.",
+  "failing_test": "the_picture_is_always_had.rs: `a_code_no_character_names_stops_level_u...`'s page with its shown code inside `/Span << /ActualText (a) >> BDC ... EMC`; at 2u assert output that conforms and reads back `a`. The same with the code in an optional content group that is off: assert output, and `unnamed_codes` 0 at 2b.",
+  "fix_group": "G2-the-text-under-the-picture: crates/pdf-archive-convert/src/fonts/photographed/text_layer.rs, crates/pdf-archive-convert/src/to_unicode.rs, crates/pdf-model/src/content/text/show.rs, crates/pdf-model/src/content/text/readback.rs"
+ },
+ {
+  "id": "3290-C06",
+  "kind": "a refusal for a reason that is not so",
+  "severity": "medium",
+  "principle": "ADR 9981 (2u refuses only where a code has no character); converter-principles.md",
+  "summary": "At 2u any report of the kind `Unsupported::Font` or `Unsupported::Text` refuses the picture as text without a character. Most such reports say nothing of characters. A glyph drawn unhinted because its instructions fail, a glyph whose outline the evaluator refuses, and a font drawn as nothing all have their codes read (ADR 8709). A page with one unhinted glyph and a fault a picture answers is refused at 2u with a false reason, and the person is told to take 2b. The other half: the codes of a refused font that name no character are not counted by the interpreter, which says so at its site, so this test is all that stands for them and cannot simply go.",
+  "code": "crates/pdf-archive-convert/src/fonts/photographed.rs:674-676 and :724-728 (leaves_text_unread); crates/pdf-model/src/content.rs:2626 (the unhinted report), crates/pdf-model/src/content/text/show.rs:856-862 (codes not counted)",
+  "source": "Read at the lines given. Round 3282 item 2 works on the rows about characters at 2u and may touch this function.",
+  "failing_test": "the_picture_is_always_had.rs: a page in an embedded, hint-reliant TrueType font with a /ToUnicode and one glyph whose instructions fail, then `1 2 Frobnicate`; at 2u assert output that conforms and one photographed page.",
+  "fix_group": "G1-what-the-picture-lacks: crates/pdf-archive-convert/src/fonts/photographed.rs"
+ },
+ {
+  "id": "3290-C07",
+  "kind": "text that no search finds",
+  "severity": "medium",
+  "principle": "ISO 32000-2 section 9.7.4.3 (vertical writing); ADR 9981's question (the page could no longer be searched)",
+  "summary": "Text written vertically comes back with a line break between any two characters. Each glyph is laid with a text matrix of its own, in a font of horizontal writing, one em below the last. A reader takes a step across the line of more than half its height as a new line, as this one does. `find` skips no break the needle does not state, so no word of a vertical Japanese or Chinese page is found after conversion, and a copy gives one character a line. The source reads as whole lines.",
+  "code": "crates/pdf-archive-convert/src/fonts/photographed/text_layer.rs:139-190 (`Placed::vertical` is not read), :465 (gap_before answers None); crates/pdf-model/src/content/text/readback.rs:417-424; crates/viewer-core/src/select.rs:1112-1195",
+  "source": "Read at the lines given. The placement is right; only the order of reading breaks. No test and no ADR of the round names vertical writing.",
+  "failing_test": "the_picture_is_always_had.rs: three characters in a font under `Identity-V` with a /ToUnicode, then `1 2 Frobnicate`. Assert that `read_back(&output)` equals `read_back(&source)`, with no newline in it.",
+  "fix_group": "G2-the-text-under-the-picture: crates/pdf-archive-convert/src/fonts/photographed/text_layer.rs, crates/pdf-archive-convert/src/to_unicode.rs, crates/pdf-model/src/content/text/show.rs, crates/pdf-model/src/content/text/readback.rs"
+ },
+ {
+  "id": "3290-C08",
+  "kind": "text the page does not show",
+  "severity": "medium",
+  "principle": "ADR 9981 and the module's own words (every character the page shows); the principle that what a person removed from sight does not come back",
+  "summary": "Text outside the page's display box, and text wholly clipped away, is written under the picture. The layer asks only whether a layer that is off hides it. A scan or a cut-out page (crop box over a corner of a larger sheet) shows a part; its archive states the rest as invisible text off the page, although the picture that replaced the content no longer holds it. At 2u one unnamed code out there refuses a page whose shown text is all named. The interpreter has no crop box to ask (2368-X10, low, open, says so for extraction); here the converter knows it, and it writes a new file.",
+  "code": "crates/pdf-archive-convert/src/fonts/photographed/text_layer.rs:151 (Presence::Shown alone); the box is at hand as `size_of_the_box`, crates/pdf-archive-convert/src/fonts/photographed.rs:732",
+  "source": "Read at the lines given. The source held the text too, so nothing leaks that a reader of the source could not have; the finding is that the archive claims it as text of the page.",
+  "failing_test": "the_picture_is_always_had.rs: `/CropBox [0 0 100 200]`, `(Shown)` at x 10 and `(Cut)` at x 150, then `1 2 Frobnicate`. Assert that the output reads back `Shown` alone and that the report says text off the page was left out.",
+  "fix_group": "G2-the-text-under-the-picture: crates/pdf-archive-convert/src/fonts/photographed/text_layer.rs, crates/pdf-archive-convert/src/to_unicode.rs, crates/pdf-model/src/content/text/show.rs, crates/pdf-model/src/content/text/readback.rs"
+ },
+ {
+  "id": "3290-C09",
+  "kind": "cost without a word",
+  "severity": "medium",
+  "principle": "ADR 9977 point 2 (kept until the document is done); ADR 9979 (the pictures of one document)",
+  "summary": "The store of pictures lives for one pass and not for a document. Every conversion tried to find which font to redraw, up to eighteen, begins with none, and so do the second pass of `run_every_step` and the pass over the output. Each draws every page again that is still a picture. ADR 9977 measures 300 pages of text at 215 s for one drawing. In rounds, which begin past what one check lists, the 512 MiB and the 2^34 pixels are likewise allowed anew each round, where the ADR states them for the document.",
+  "code": "crates/pdf-archive-convert/src/lib.rs:798 (Pictures::default in run_pass); crates/pdf-archive-convert/src/redrawn.rs:63 (MOST_CONVERSIONS), :568",
+  "source": "Read at the lines given. A page's key names it by its index and its annotations, so a store shared between trials needs the fonts redrawn in the key, or to be asked only for pages that show none of them.",
+  "failing_test": "redrawn.rs tests: two pages, one pictured for an operator, one with a font only a redrawing answers. Count the drawings through a test-only counter on `Pictures`. Assert that the first page is drawn once however many conversions were tried.",
+  "fix_group": "G3-what-the-pictures-cost: crates/pdf-archive-convert/src/fonts/photographed/pictures.rs, crates/pdf-archive-convert/src/lib.rs, crates/pdf-archive-convert/src/settle.rs, crates/pdf-archive-convert/src/redrawn.rs"
+ },
+ {
+  "id": "3290-C10",
+  "kind": "one document spends the count of another",
+  "severity": "medium",
+  "principle": "ADR 9983 point 3 (it costs a font or a page kept in a weaker way, never the document)",
+  "summary": "PDFs embedded in a document are converted on the document's own count of 96 decisions, before the document has taken its first. The limit is 64 files. With 64 of them the share of the trials is spent before one begins, so a document with two fonts only a redrawing answers is refused where the same document without its attachments converts. With 96 decisions spent, the pictures stop after one turn, rows found by the next check stay unanswered, and the document is refused. Neither refusal says that the count was the reason. ADR 9983 promises the opposite.",
+  "code": "crates/pdf-archive-convert/src/derived.rs:91-110 (the parent's `Decisions` passed on whole); crates/pdf-archive-convert/src/remedies.rs:225-288; crates/pdf-archive-convert/src/decisions.rs:14, :18; crates/pdf-archive-convert/src/lib.rs:1503 (`!decisions.allow(1)`)",
+  "source": "Read at the lines given; 64 is `preserve::MOST_PAGES`, which bounds the attachments drawn as pages. Not run.",
+  "failing_test": "In attachments_as_pages.rs: the source of a redrawing test that needs two fonts, with 64 one-page PDFs attached under a profile that draws them as pages. Assert that it converts, as it does with none attached. A smaller test sits in decisions.rs: a nested share leaves the outer one KEPT_FOR_THE_FILE and a trial's part.",
+  "fix_group": "G4-one-count-of-decisions: crates/pdf-archive-convert/src/decisions.rs, crates/pdf-archive-convert/src/derived.rs, crates/pdf-archive-convert/src/remedies.rs"
+ },
+ {
+  "id": "3290-C11",
+  "kind": "a loss nobody is told of",
+  "severity": "medium",
+  "principle": "ADR 9980 point 4 (the annotation's marks are drawn into the picture); converter-principles.md (every loss is named)",
+  "summary": "An annotation whose fault lies in a state that is not shown loses that state, and the report says the marks are in the picture. `holds_one` looks for the fault in every appearance stream, and `emptied` puts a form that draws nothing in place of every state. For a check box that is off, with the fault in its `/Yes`, the picture holds the box as it is, off. The look of the ticked box is gone from the file, and the field, still there to be filled, shows nothing when it is ticked. The sentence 'the marks of 1 annotation(s) that stay on it are in the picture' is not true of it.",
+  "code": "crates/pdf-archive-convert/src/fenced/staying.rs:99-107 (holds_one), :171-190 (emptied); crates/pdf-archive-convert/src/fonts/photographed.rs:313-323 (the sentence)",
+  "source": "Read at the lines given. Where only an unshown state is at fault, emptying that state alone would do, with no picture of the page at all.",
+  "failing_test": "the_picture_is_always_had.rs: a check box with `/AS /Off`, a sound `/Off`, and `3 Twirl` in `/Yes`; at-least-a-scan, 2b. Assert that `/Off` keeps its stream and the page is no picture, or that the report names the state that was lost.",
+  "fix_group": "G5-annotations-that-stay: crates/pdf-archive-convert/src/fenced/staying.rs, crates/pdf-archive-convert/src/fenced.rs"
+ },
+ {
+  "id": "3290-C12",
+  "kind": "a sentence that is not so",
+  "severity": "low",
+  "principle": "ADR 9995 (what a document asks for on the way back was asked for before); ISO 32000-2 section 12.6.4",
+  "summary": "After a restart over a file that has changed on the disk, what the new file asks for as it opens is withheld, and the window says that it was asked for the first time. It was not: the file of the first time is another. `handed_again` begins the way back before it looks whether the file is the same. The report is owed again and the answer about scripts is forgotten in that case, as they should be; this one is not. A person whose file was rebuilt with an opening action to a chapter in another file is not taken there.",
+  "code": "crates/viewer-host/src/kept_edits.rs:1389 (coming_back set whatever `same` is), :100 (WITHHELD); crates/viewer-gtk/src/confined.rs:1678; crates/viewer-ui/src/bin/quorra-confined/exchange.rs:297",
+  "source": "Read at the lines given. Only a restart of the worker with a changed file reaches it.",
+  "failing_test": "kept_edits.rs tests: open, answer, `worker_died`, `handed_again(false, ..)`, `opened(ItsOwn)`, then `answered` with an `OpenUri`. Assert that `withholds` is false. Control: with `true` it is true.",
+  "fix_group": "G6-the-kept-edits (joins F3-the-kept-edits of review 3263): crates/viewer-host/src/kept_edits.rs"
+ },
+ {
+  "id": "3290-C13",
+  "kind": "a test that passes without its subject",
+  "severity": "low",
+  "principle": "CLAUDE.md principle 5 (a test's expected value comes from the specification)",
+  "summary": "The test that a page three metres wide is kept without a seam compares every pixel with the first pixel of the same drawing and never says what colour that is. A picture that paints nothing gives a white page, on which no pixel differs, and the test passes.",
+  "code": "crates/pdf-archive-convert/tests/archive/the_picture_is_always_had.rs:125-155",
+  "source": "Read at the lines given.",
+  "failing_test": "Assert that the first pixel is the colour the content states, `0.2 0.1 0.4 rg`: 51, 26, 102 of 255, within one.",
+  "fix_group": "G3-what-the-pictures-cost: crates/pdf-archive-convert/src/fonts/photographed/pictures.rs, crates/pdf-archive-convert/src/lib.rs, crates/pdf-archive-convert/src/settle.rs, crates/pdf-archive-convert/src/redrawn.rs, crates/pdf-archive-convert/tests/archive/the_picture_is_always_had.rs"
+ }
+]
